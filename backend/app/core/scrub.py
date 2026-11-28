@@ -17,21 +17,29 @@ REQUEST_HEADER_ALLOWLIST = ("content-type", "content-length", "accept", "user-ag
 # Underscores delimit filename parts; preceding digits may delimit an IBAN.
 _EMAIL = re.compile(r"(?<![^\W_]|[.!#$%&'*+/=?^`{|}~-])[\w.!#$%&'*+/=?^`{|}~-]{1,64}@(?:[^\W_]|-){1,63}(?:\.(?:[^\W_]|-){1,63}){1,127}(?![^\W_]|[.-])")
 _IBAN = re.compile(r"(?<![^\W\d_])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?![^\W_])", re.I)
+# Candidates that _IBAN refuses (dots between groups, letters before the country code) are masked only
+# when the ISO 13616 checksum holds; the greedy tail may swallow a following word, see _checked_iban_end.
+_IBAN_CHECKED = re.compile(r"[A-Z]{2}\d{2}(?:[ .-]?[A-Z0-9]){11,30}(?![^\W_])", re.I | re.A)
+_IBAN_GROUP = re.compile(r"[A-Z0-9]+", re.I | re.A)
+_IBAN_DIGITS = str.maketrans({chr(code): str(code - 55) for code in range(65, 91)} | {chr(code): str(code - 87) for code in range(97, 123)})
 _UUID = re.compile(r"(?<![a-f0-9])[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![a-f0-9])", re.I)
 _PHONE_NUMBER = r"(?:\+\d|\(\d|\d)[\d ()/-]{5,62}\d"
+# A phone number is no part of a word, path or decimal ("1.2345678"); a letter or
+# a sentence-final "." around it is fine, a word character after "." is not.
+_PHONE_BEFORE = r"(?<![\w+/-])(?<!\d\.)"
+_PHONE_AFTER = r"(?![\w-]|\.\w)"
 # A protected UUID is a token boundary. Keep the existing anchors elsewhere;
 # capture phone-grammar separators at those edges so they survive redaction.
 # The leading separator branch is lazy to retain a semantic '(' phone prefix.
 _PHONE_AT_UUID = {
     (left, right): re.compile(
-        rf"(?P<prefix>{'^[ ()/-]*?|' if left else ''}(?<![\w.+/-]))"
+        rf"(?P<prefix>{'^[ ()/-]*?|' if left else ''}{_PHONE_BEFORE})"
         rf"(?P<number>{_PHONE_NUMBER})"
-        rf"(?P<suffix>{'[ ()/-]*$|' if right else ''}(?![\w.-]))"
+        rf"(?P<suffix>{'[ ()/-]*$|' if right else ''}{_PHONE_AFTER})"
     )
     for left in (False, True)
     for right in (False, True)
 }
-_PHONE = _PHONE_AT_UUID[False, False]
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ADDRESS = re.compile(r"(?<![\w-])[\w-]{1,64}(?:straße|strasse|str\.)[ \t]{1,8}\d{1,6}[a-z]?(?:[ \t]{0,4}[-/][ \t]{0,4}\d{1,6}[a-z]?)?(?!\w)", re.I)
 _TITLE_WORD = r"[A-ZÀ-ÖØ-Þ][a-zßà-öø-ÿ]{1,63}(?:-[A-ZÀ-ÖØ-Þ][a-zßà-öø-ÿ]{1,31})?"
@@ -77,15 +85,55 @@ def _mask_assignments(value: str) -> str:
     return "".join(parts)
 
 
-def _mask_outside_uuids(value: str, pattern: re.Pattern, replacement) -> str:
-    # Exclude canonical UUID spans from IBAN/phone matching. Other candidates
-    # retain their existing conservative filtering, without bank validation.
+def _checked_iban_end(candidate: str) -> int | None:
+    # The tail of a candidate may run into the words after an IBAN ("... 00 invalid"), so every
+    # group boundary is a possible end and the longest one whose checksum holds wins. One pass
+    # over the groups keeps a hostile candidate bounded; core/iban.py's mod97 would run once per boundary.
+    head = candidate[:4].translate(_IBAN_DIGITS)
+    shift, head_value = 10 ** len(head), int(head)
+    remainder = count = 0
+    end = None
+    for group in _IBAN_GROUP.finditer(candidate, 4):
+        digits = group[0].translate(_IBAN_DIGITS)
+        remainder = (remainder * 10 ** len(digits) + int(digits)) % 97
+        count += group.end() - group.start()
+        if count >= 11 and (remainder * shift + head_value) % 97 == 1:
+            end = group.end()
+    return end
+
+
+def _mask_checked_ibans(value: str) -> str:
+    parts = []
+    start = position = 0
+    while match := _IBAN_CHECKED.search(value, position):
+        end = _checked_iban_end(match[0])
+        if end is None:
+            position = match.start() + 1
+            continue
+        parts.extend((value[start:match.start()], "[redacted:iban]"))
+        start = position = match.start() + end
+    parts.append(value[start:])
+    return "".join(parts)
+
+
+def _mask_iban_text(text: str, left: bool, right: bool) -> str:
+    # Checked candidates first: _IBAN could otherwise mask the tail of a valid IBAN from an inner start.
+    return _IBAN.sub("[redacted:iban]", _mask_checked_ibans(text))
+
+
+def _mask_phone_text(text: str, left: bool, right: bool) -> str:
+    return _PHONE_AT_UUID[left, right].sub(_mask_phone, text)
+
+
+def _mask_outside_uuids(value: str, mask) -> str:
+    # Exclude canonical UUID spans from IBAN/phone matching. `mask` learns whether
+    # a UUID bounds the text on the left or right. Other candidates retain their
+    # existing conservative filtering; only dotted or glued IBANs need a checksum.
     parts = []
     start = 0
     for identity in (*_UUID.finditer(value), None):
         end = identity.start() if identity is not None else len(value)
-        matcher = _PHONE_AT_UUID[start > 0, identity is not None] if pattern is _PHONE else pattern
-        parts.append(matcher.sub(replacement, value[start:end]))
+        parts.append(mask(value[start:end], start > 0, identity is not None))
         if identity is not None:
             parts.append(identity[0])
             start = identity.end()
@@ -129,9 +177,9 @@ def scrub_text(value: str, *, error_context: bool = False) -> str:
     value = _BEARER.sub("[redacted:token]", value)
     value = _JWT.sub("[redacted:token]", value)
     value = _EMAIL.sub("[redacted:email]", value)
-    value = _mask_outside_uuids(value, _IBAN, "[redacted:iban]")
+    value = _mask_outside_uuids(value, _mask_iban_text)
     value = _ADDRESS.sub("[redacted:address]", value)
-    value = _mask_outside_uuids(value, _PHONE, _mask_phone)
+    value = _mask_outside_uuids(value, _mask_phone_text)
     value = _KEY_VALUE.sub(r"\1([redacted:name])", value)
     value = _OWNER_NAME.sub(r"\1[redacted:name]\2", value)
     value = _mask_names(value, error_context=error_context)

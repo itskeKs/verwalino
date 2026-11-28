@@ -2055,8 +2055,11 @@ objects, stack locals and source snippets. Request headers are dropped except
 tags, `extra`, contexts and breadcrumb messages/data at every level. Postgres `DETAIL:`, `HINT:`,
 `Failing row contains (...)` and `Key (...)=(...)` lines are removed while the
 constraint name and SQLSTATE in the error summary remain.
-It masks email addresses, compact/space/hyphen-grouped IBANs (either case), phone
-shapes (international prefix, leading zero or separators), recognizable German
+It masks email addresses, compact/space/hyphen-grouped IBANs (either case; also IBANs with
+dots between the groups or glued to a preceding word, which are masked only when the ISO 13616
+checksum holds), phone shapes (international prefix, leading zero or separators, also right
+before a sentence-final period or after a period that follows a letter, such as `Tel.`; a
+decimal or version number such as `1.2345678` is no phone shape), recognizable German
 street addresses (`straße`, `strasse`, `str.` plus house number), surname-first
 names, names with particles and accented capitals, and structured owner/key
 values. Generic capitalized multiword names are masked only in error contexts;

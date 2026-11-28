@@ -236,6 +236,155 @@ def test_phone_shapes_are_masked(phone):
     assert "[redacted:phone]" in scrub_text(phone)
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Rückruf an 0151 23456789.", "Rückruf an [redacted:phone]."),
+    ("Tel.: 030/1234567.", "Tel.: [redacted:phone]."),
+    ("Tel.030 1234567", "Tel.[redacted:phone]"),
+    ("IBAN DE89.3704.0044.0532.0130.00", "IBAN [redacted:iban]"),
+    ("KontoDE89370400440532013000", "Konto[redacted:iban]"),
+    ("tel 0049 30 1234567.", "tel [redacted:phone]."),
+])
+def test_phone_numbers_and_ibans_beside_punctuation_and_words_are_masked(text, expected):
+    assert scrub_text(text) == expected
+
+
+def test_phone_numbers_are_masked_before_every_kind_of_sentence_punctuation():
+    phones = ["+49 30 1234567", "0049 30 1234567", "+49-151-23456789", "030 1234567", "030/1234567", "030-1234567",
+              "(030) 1234567", "+49 (0) 30 1234567", "0151 23456789", "0151/23456789", "0301234567"]
+    befores = ["Tel ", "Tel.", "Tel.: ", "Rückruf an ", '{"phone": "', "phone=", "Mobil:"]
+    afters = ["", ".", ",", ")", ":", ";", "!", "?", "...", '"', '"}', ".\nnächste Zeile", ". Danke", " und Mail"]
+    wrong = []
+    for phone in phones:
+        for before in befores:
+            for after in afters:
+                text = before + phone + after
+                if scrub_text(text) != before + "[redacted:phone]" + after:
+                    wrong.append((text, scrub_text(text)))
+    assert wrong == []
+
+
+@pytest.mark.parametrize("text", [
+    "Datei 030 1234567.pdf", "Version 10.0123456 ok", "Wert 1.2345678 EUR",
+    "Datei 030 1234567.pdf.", "Version 1.2.3.", "Python 3.13.0123456.", "Host 192.168.100.1234567 down",
+    "gestartet 12:34:56.0123456", "Dauer 3.0123456 s", "Wert 0.1234567.",
+    "Betrag 1.234,56 EUR", "Summe 1.234.567,89.", "Betrag 1234567,89.", "Betrag 12.345.678 EUR",
+    "Rechnung RE-2026-0001234.", "Rechnung RE2026-0001234.", "Beleg INV/2026/0042.", "Rechnung Nr-2026-0001234, offen",
+    "Stichtag 2026-01-01.", "Stichtag 2026-01-01,", "bis 28.11.2026.", "created 2026-01-01T12:34:56Z.",
+    "organization 12345678-1234-4234-8234-123456789012.", "run_ab123456-7890-4abc-8def-123456789abc.json",
+])
+def test_dates_amounts_versions_files_and_identifiers_beside_punctuation_stay_readable(text):
+    assert scrub_text(text) == text
+
+
+@pytest.mark.parametrize("identity", ["12345678-1234-4234-8234-123456789012", "ab123456-7890-4abc-8def-123456789abc"])
+@pytest.mark.parametrize("template", ["organization {identity}; {phone}. erased", "{phone}. organization {identity}", "{phone}.{identity}", "{phone}: {identity}"])
+@pytest.mark.parametrize("phone", ["030 1234567", "+49 30 12345678", "0151/23456789"])
+def test_phone_numbers_before_a_period_are_masked_next_to_a_uuid(template, phone, identity):
+    expected = template.format(identity=identity, phone="[redacted:phone]")
+    assert scrub_text(template.format(identity=identity, phone=phone)) == expected
+
+
+@pytest.mark.parametrize("iban", [
+    "DE89.3704.0044.0532.0130.00", "de89.3704.0044.0532.0130.00", "GB82.WEST.1234.5698.7654.32", "gb82.west.1234.5698.7654.32",
+    "DE89 3704.0044 0532.0130 00", "DE89-3704.0044-0532.0130-00",
+])
+@pytest.mark.parametrize(("before", "after"), [
+    ("IBAN ", ""), ("iban: ", ""), ("Konto ", "."), ("(", ")"), ("IBAN ", ", Betrag"), ("IBAN ", " invalid"), ("IBAN ", " ungültig"),
+    ("IBAN ", ".Danke"), ('{"iban": "', '"}'), ("IBAN=", ";"), ("IBAN ", ".\nnächste Zeile"),
+])
+def test_ibans_with_dots_between_groups_are_masked_when_the_checksum_holds(iban, before, after):
+    assert scrub_text(before + iban + after) == before + "[redacted:iban]" + after
+
+
+@pytest.mark.parametrize("iban", [
+    "DE89370400440532013000", "de89370400440532013000", "DE89 3704 0044 0532 0130 00", "DE89-3704-0044-0532-0130-00",
+    "GB82WEST12345698765432", "gb82west12345698765432", "DE89.3704.0044.0532.0130.00", "gb82.west.1234.5698.7654.32",
+])
+@pytest.mark.parametrize(("before", "after"), [
+    ("Konto", ""), ("konto", ""), ("iban", "."), ("Kto:Konto", ")"), ("x", ","), ("a1", ""), ("IBAN", " invalid"),
+    ("https://bank.example/konto", ""), ("https://bank.example/iban/Konto", "/details"), ('{"konto": "Konto', '"}'),
+])
+def test_ibans_glued_to_a_word_are_masked_when_the_checksum_holds(iban, before, after):
+    # Letters directly before the country code or a word right behind the last group must not hide the account.
+    filtered = scrub_text(before + iban + after)
+    assert filtered == before + "[redacted:iban]" + after
+
+
+def test_two_dotted_ibans_in_one_line_are_both_masked():
+    assert scrub_text("von DE89.3704.0044.0532.0130.00 an GB82.WEST.1234.5698.7654.32.") == "von [redacted:iban] an [redacted:iban]."
+    assert scrub_text("DE89.3704.0044.0532.0130.00 DE89.3704.0044.0532.0130.00") == "[redacted:iban] [redacted:iban]"
+    assert scrub_text("AB12 DE89.3704.0044.0532.0130.00") == "AB12 [redacted:iban]"
+
+
+@pytest.mark.parametrize("identity", ["12345678-1234-4234-8234-123456789012", "ab123456-7890-4abc-8def-123456789abc"])
+@pytest.mark.parametrize("template", [
+    "{identity} {iban}", "{iban} {identity}", "{identity}.{iban}.", "{identity}/Konto{iban}", "Konto{iban};{identity}", "{iban}.{identity}",
+])
+@pytest.mark.parametrize("iban", ["DE89.3704.0044.0532.0130.00", "DE89370400440532013000", "gb82.west.1234.5698.7654.32"])
+def test_dotted_and_glued_ibans_next_to_a_uuid_are_masked_and_the_uuid_survives(template, iban, identity):
+    message = template.format(identity=identity, iban=iban)
+    filtered = scrub_text(message)
+    assert identity in filtered
+    assert "[redacted:iban]" in filtered
+    assert iban.lower() not in filtered.lower()
+
+
+def test_generated_ibans_of_every_length_are_masked_whole_in_every_layout():
+    # ISO 13616: the check digits make the digits of BBAN + country + check leave remainder 1 modulo 97.
+    def digits(value):
+        return "".join(str(int(character, 36)) for character in value)
+
+    generator = random.Random(418)
+    befores = ["", "IBAN ", "Konto", "x", "iban:", "https://bank.example/", '{"iban":"', "a1", "("]
+    afters = ["", ".", ",", ")", " invalid", " test", ".Danke", "/details", '"}', " ungültig", "\n", ": ok"]
+    leaks = []
+    for _ in range(3000):
+        country = generator.choice(["DE", "GB", "FR", "NL", "AT", "CH", "TR", "AE"])
+        alphabet = "0123456789" if generator.random() < 0.7 else "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        bban = "".join(generator.choice(alphabet) for _ in range(generator.randint(11, 30)))
+        iban = f"{country}{98 - int(digits(bban + country + '00')) % 97:02d}{bban}"
+        assert int(digits(iban[4:] + iban[:4])) % 97 == 1
+        separator = generator.choice(["", " ", ".", "-"])
+        shown = separator.join(iban[start:start + 4] for start in range(0, len(iban), 4))
+        text = generator.choice(befores) + (shown.lower() if generator.random() < 0.3 else shown) + generator.choice(afters)
+        filtered = scrub_text(text)
+        if "[redacted:iban]" not in filtered or any(iban[start:start + 4].lower() in filtered.lower() for start in range(0, len(iban) - 3, 4)):
+            leaks.append((text, filtered))
+    assert leaks == []
+
+
+@pytest.mark.parametrize("text", [
+    "de12.abcdefghijklmnop", "app.core.scrub.module_x", "DE00.3704.0044.0532.0130.00", "KontoDE00370400440532013000",
+    "DE89.3704.0044.0532.0131.00", "ab12.cd34.ef56.gh78.ij90.kl", "release 2026.11.28",
+])
+def test_dotted_or_glued_candidates_with_a_wrong_checksum_stay_readable(text):
+    assert scrub_text(text) == text
+
+
+def test_error_logs_and_tracker_events_mask_punctuated_phones_and_dotted_or_glued_ibans():
+    message = "Rückruf an 0151 23456789. IBAN DE89.3704.0044.0532.0130.00 KontoDE89370400440532013000 tel 0049 30 1234567."
+    error = RuntimeError(message)
+    record = logging.LogRecord("app.test", logging.ERROR, __file__, 1, message, (), (type(error), error, None))
+    event = scrub({"exception": {"values": [{"type": "RuntimeError", "value": message}]}, "breadcrumbs": {"values": [{"message": message}]}})
+    for filtered in (RequestFormatter().format(record), json.dumps(event, ensure_ascii=False)):
+        for private in ("0151", "23456789", "DE89", "0532", "0049", "1234567"):
+            assert private not in filtered
+        for mask in ("phone", "iban"):
+            assert f"[redacted:{mask}]" in filtered
+
+
+@pytest.mark.parametrize("unit", [
+    "0151 ", "030/", "(0", "+49 ", "1.", "a1.", "0.", "ab12.", "ab12 ", "ab12", "DE89.3704.", "de89 3704.0044 ", "KontoDE89", "9 ", "-0", " (0",
+])
+def test_phone_and_iban_rules_scan_long_repetitions_within_two_seconds(unit):
+    text = unit * (20000 // len(unit))
+    started = time.perf_counter()
+    filtered = scrub_text(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 2, f"scrubbing {unit!r} repeated took {elapsed:.3f} s"
+    assert filtered.endswith("[truncated]")
+
+
 @pytest.mark.parametrize("status", list(HTTPStatus))
 def test_http_reason_phrases_are_preserved_even_in_exceptions(status):
     assert scrub_text("Exception: " + status.phrase) == "Exception: " + status.phrase
