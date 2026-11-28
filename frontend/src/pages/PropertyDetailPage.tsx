@@ -12,6 +12,7 @@ import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MeterPanel } from "../components/MeterPanel";
+import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 
@@ -426,7 +427,10 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   <td>{u.heated_area ?? "-"}</td>
                   <td>{u.building_part || "-"}</td>
                   <td>{formatLegalMea(u.mea, property)}</td>
-                  <td>{isWrite && <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>}</td>
+                  <td>{isWrite && <div className="flex flex-wrap gap-2">
+                    <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
+                    {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)}>Eigentümer zuweisen</Link>}
+                  </div>}</td>
                 </tr>
               ))}
             </tbody>

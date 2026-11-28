@@ -618,6 +618,38 @@ test database at 1280 × 900 and 360 × 900:
 | New tenancy | [before](docs/assets/design/profile-hints/before-tenancy-1280.png) · [after](docs/assets/design/profile-hints/after-tenancy-1280.png) | [before](docs/assets/design/profile-hints/before-tenancy-360.png) · [after](docs/assets/design/profile-hints/after-tenancy-360.png) |
 | New ownership | [before](docs/assets/design/profile-hints/before-ownership-1280.png) · [after](docs/assets/design/profile-hints/after-ownership-1280.png) | [before](docs/assets/design/profile-hints/before-ownership-360.png) · [after](docs/assets/design/profile-hints/after-ownership-360.png) |
 
+### Assigning a unit to its owner
+
+The unit page's “Neues Eigentum anlegen” form has two more entries, so that nobody has to find the
+small unit number by accident. Neither writes anything; both open the unit page with that form.
+
+- **Person page.** A person with an owner profile gets a `.card` “Eigentümer von Einheiten” below “Rollen
+  / Profile”. It holds a `data-table` of the units the person owns (“Einheit 1 · Sonnenhof” as `.link`,
+  “Von”, “Bis” or “offen”, “MEA-Anteil”; corrected rows left out) or the `.empty-hint` “Diese Person ist
+  noch keiner Einheit als Eigentümer zugeordnet.”. Writers with preparation rights for the person also get
+  the select “Einheit *” (units of WEG, MISCH and SEV objects, one group per object, placeholder
+  “-- wählen --”), a muted line that the unit asks for the start date and the MEA-Anteil, and the primary
+  button “Eigentum zuordnen”. A failed load reads “Die Einheiten und das Eigentum konnten nicht geladen
+  werden.” (`role="alert"`) instead of the card's content.
+- **Unit list.** In a WEG, MISCH or SEV object every row of “Einheiten” has the `btn btn--small` link
+  “Eigentümer zuweisen” beside “Bearbeiten” (writers only; the cell wraps at 360 px).
+
+The unit page opens the form with the person of the person page selected and the cursor in “Gültig ab *”,
+or, from the unit list, with the owner still to be chosen and the cursor in “Eigentuemer *”; the form's
+card is scrolled to the top. The address that asks for this (`?eigentum=neu`, with `&eigentuemer=<id>`) is
+removed once the form is open, so a reload does not bring it back.
+
+Synthetic Anna Beispiel, owner of nothing yet, and the unit “1” of the WEG object “Sonnenhof”, on the
+shared test database at 1280 × 900 and 360 × 900:
+
+| Screen | Desktop before / after | 360 px before / after |
+| --- | --- | --- |
+| Person page | [before](docs/assets/design/unit-ownership-entry/before-person-1280.png) · [after](docs/assets/design/unit-ownership-entry/after-person-1280.png) | [before](docs/assets/design/unit-ownership-entry/before-person-360.png) · [after](docs/assets/design/unit-ownership-entry/after-person-360.png) |
+| Unit list | [before](docs/assets/design/unit-ownership-entry/before-units-1280.png) · [after](docs/assets/design/unit-ownership-entry/after-units-1280.png) | [before](docs/assets/design/unit-ownership-entry/before-units-360.png) · [after](docs/assets/design/unit-ownership-entry/after-units-360.png) |
+| Form opened from the person page | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-360.png) |
+| Form opened from the unit list | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-360.png) |
+| Person page with the saved assignment | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-360.png) |
+
 ### Tenant advance modes
 
 Lease and rent-change forms offer “Vorauszahlungsart”. “Gemeinsam inkl.

@@ -282,3 +282,17 @@ it.each(["CLERK", "OWNER_ADMIN", "READ_ONLY", "UNKNOWN"])("T42 offers context ta
     expect(link).toHaveAttribute("href", "/aufgaben?property_id=loaded%2Fp%261&create=1");
   } else expect(link).toBeNull();
 });
+
+// #610: the unit list leads to the unit's ownership form (the page opens it for this address).
+it.each<[ManagementType, string, boolean]>([
+  ["WEG", "CLERK", true], ["MISCH", "OWNER_ADMIN", true], ["SEV", "CLERK", true],
+  ["MIET", "CLERK", false], ["WEG", "READ_ONLY", false],
+])("offers 'Eigentümer zuweisen' per unit of a %s object to %s: %s", async (managementType, role, offered) => {
+  renderMeaProperty(managementType, ["500.000000", "500.000000"], "CONFIRMED", role);
+  await screen.findByRole("heading", { name: "Musterhaus" });
+  const links = screen.queryAllByRole("link", { name: "Eigentümer zuweisen" });
+  if (!offered) return expect(links).toHaveLength(0);
+  expect(links.map(link => link.getAttribute("href"))).toEqual([
+    "/objekte/property/einheiten/unit-0?eigentum=neu", "/objekte/property/einheiten/unit-1?eigentum=neu",
+  ]);
+});
