@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { CostEntryDetailPage } from "./CostEntryDetailPage";
 import * as api from "../api/endpoints";
+import { ApiError } from "../api/client";
 import type { CostEntry } from "../api/types";
 
 vi.mock("../api/endpoints", () => ({ getCostEntry: vi.fn(), updateCostEntry: vi.fn(), confirmCostEntry: vi.fn(), rejectCostEntry: vi.fn(), createCostEntryCorrection: vi.fn(), listCostCategories: vi.fn(), listProperties: vi.fn(), listInvoiceDocuments: vi.fn() }));
@@ -54,4 +55,28 @@ it.each(["edit", "correction"])("sends only canonical database vocabulary throug
   const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
   await waitFor(() => expect(mutate).toHaveBeenCalledWith("cost", expectedBody));
   if (mode === "correction") expect(api.updateCostEntry).not.toHaveBeenCalled();
+});
+it("shows the details of the new version and closes the form after a correction", async () => {
+  const original: CostEntry = { ...entry, status: "confirmed", gross_amount: "238.00" };
+  const corrected: CostEntry = { ...original, id: "new-cost", gross_amount: "250.00", status: "needs_review" };
+  vi.mocked(api.getCostEntry).mockImplementation(async id => structuredClone(id === "new-cost" ? corrected : original));
+  vi.mocked(api.createCostEntryCorrection).mockResolvedValue(corrected);
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Korrektur erstellen" }));
+  fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "250.00" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Korrektur erstellen$/ }));
+  await waitFor(() => expect(api.createCostEntryCorrection).toHaveBeenCalledWith("cost", expect.objectContaining({ gross_amount: "250.00" })));
+  expect(await screen.findByRole("heading", { name: "Details" })).toBeInTheDocument();
+  expect(api.getCostEntry).toHaveBeenLastCalledWith("new-cost");
+  expect(screen.getByText("250,00 €")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Korrekturversion erstellen" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Bruttobetrag")).not.toBeInTheDocument();
+});
+it("keeps the correction form open with the error when the correction is refused", async () => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: "confirmed" });
+  vi.mocked(api.createCostEntryCorrection).mockRejectedValue(new ApiError(409, "Synthetic refusal"));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Korrektur erstellen" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Korrektur erstellen$/ }));
+  expect(await screen.findByText("Synthetic refusal")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Korrekturversion erstellen" })).toBeInTheDocument();
+  expect(api.getCostEntry).toHaveBeenCalledTimes(1);
 });
