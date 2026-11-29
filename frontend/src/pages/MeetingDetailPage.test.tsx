@@ -46,3 +46,20 @@ it.each([true, false])("uses backend short-notice metadata (%s), not browser dat
   if (shortNotice) expect(screen.getByText(/Weniger als drei Wochen/)).toBeInTheDocument();
   else expect(screen.queryByText(/Weniger als drei Wochen/)).not.toBeInTheDocument();
 });
+
+it("shows the missing owner address as a note instead of a failed Versandhistorie", async () => {
+  const blocker = { code: "owner_address_missing", owners: [{ person_id: "person-1", name: "Anna Berg" }] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/properties") return json([{ id: "property-1", name: "WEG" }]);
+    if (url.endsWith("/agenda") || url.endsWith("/resolutions")) return json([]);
+    if (url === "/api/mail/invitation/meeting-1") return json({ recipients: [{ person_id: "person-1", name: "Anna Berg", email: null }], attempts: [], blocker });
+    return json(meeting);
+  }));
+  mount();
+  const note = await screen.findByText(/Für die Einladung fehlt die Postanschrift von/);
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg");
+  expect(screen.getByRole("link", { name: "Anna Berg" })).toHaveAttribute("href", "/personen/person-1");
+  expect(screen.queryByText(/Versandhistorie konnte nicht geladen werden|HTTP 422/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("E-Mail-Empfänger")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Einladung als PDF" })).toBeEnabled();
+});
