@@ -36,3 +36,12 @@ it("requests exact preparable choices, preserves searched selection and clears i
   expect(screen.queryByRole("option", { name: /scope-a/ })).toBeNull();
   expect(screen.getByText("No scope selected")).toBeInTheDocument();
 });
+
+it("names the choice by the label of its form when one is given", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [scope("scope-a")], next_cursor: null }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<AccountingScopeSelector propertyId="property-a" value={null} onChange={() => {}} kind="WEG" label="Abrechnungskreis der Sonderumlage" />);
+  await screen.findByRole("option", { name: /scope-a/ });
+  expect(screen.getByRole("combobox", { name: "Abrechnungskreis der Sonderumlage" })).toBeVisible();
+  expect(screen.getByRole("searchbox", { name: "Abrechnungskreis der Sonderumlage suchen" })).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Abrechnungskreis" })).toBeNull();
+});
