@@ -63,6 +63,54 @@ can show a payment for December that the statement counts in January. The page a
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
 
+## Hausgeld after a sale: the owner on the due date owes the installment
+
+An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is
+split by days (#898, owner decisions on #788). The owner account, owner dunning, the Fristen monitor, „Hausgeld
+buchen“ and the annual settlement's Hausgeld-Soll read the same dated charges, so they agree. With Hausgeld of
+400,00 € due on the 1st, Karl owner until 15.07.2026 and Lena from 16.07.2026, Karl owes January to July (July is
+due on 01.07.2026) and Lena August to December (August is due on Monday 03.08.2026, the 1st is a Saturday): Karl's
+Soll is 2.800,00 €, Lena's 2.000,00 €. A change on the due date itself gives that month to the buyer, a change
+on the day after it leaves it with the seller.
+
+The due date lies inside the plan's period. A plan that begins after the due day of its first month has its first
+installment due on the plan's first day, moved to the next working day when that is a Saturday, a Sunday or a
+public holiday of the property's state (plan 15.07.–10.09.2026: July is due on 15.07.); a plan that ends before the
+due day of its last month has that installment due on its last day (due day 25, plan ending 10.09.: due on
+10.09.). The owner on that day owes it. The buyer of a unit sold before a plan began owes every installment of it,
+the seller nothing.
+
+A payment stays with the owner who paid: Lena paying 400,00 € for July is a credit on her account, Karl's July
+stays open, and nothing moves between them. A draft owner dunning notice of an accounting scope (its economic plan is
+recorded with it) written before a sale or an ownership correction is refused at issue (409 `dunning_hausgeld_moved`) when the Soll of one of its Hausgeld months
+differs from what the owner is now charged for that month; delete the draft and create the notice again. Issued
+notices stay as they are. The Wirtschaftsplan PDF prints no due dates and does not change; statements finalized
+under engine `m4.12.0` or earlier keep their figures, digest and PDF
+([M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
+[§5.3a](../m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602)).
+
+## The Abrechnungsspitze after a sale: one amount per unit for the owner on the key date
+
+The Abrechnungsspitze of the annual settlement is one amount for each unit: its costs plus its planned reserve
+minus the Hausgeld Soll of the unit (all its owners together) minus its Sonderumlage Soll (#899, owner decisions on
+#788). It goes to the owners of the unit on the **key date**, the last day of the statement year, co-owners by their
+shares on that day; it is not split between seller and buyer by their days. Until a resolution is linked to the
+statement the Spitze is called provisional, and the Einzelabrechnung names the key date: „Einheit 1: Eigentümer am
+31.12.2026“. Example: Anna owns unit 1 until 30.06.2026 and Bernd from 01.07.2026, the plan is 12.000,00 €, each
+paid 6 × 1.000,00 €. With costs of 13.500,00 € Bernd's Einzelabrechnung shows the Spitze of unit 1, +1.500,00 € provisional, and a Zahlbetrag of
+1.500,00 €; Anna's shows no Spitze, a Hausgeld-Soll of 6.000,00 €, 6.000,00 € gezahlt and a Zahlbetrag of 0,00 €, and
+says that on 31.12.2026 another owner owns the unit. Costs of 10.800,00 € give Bernd a Guthaben of −1.200,00 €, costs of
+12.000,00 € nothing (before engine `m4.14.0`: +694,52 € and +805,48 €, −644,38 € and −555,62 €).
+
+Each owner keeps their own Hausgeld block: the Soll of their time, what they paid, arrears or credit, and their
+Sonderumlage block, so a seller's late payment is credited to the seller only. The Zahlbetrag is the Spitzen received
+plus the owner's own arrears or credit plus their own Sonderumlage balance; an owner of several units receives one
+Spitze per unit. A statement finalized by engine `m4.13.0` or earlier keeps its figures, digest and PDF with the
+Spitze split by days; open drafts take the new rule at their next calculation. Engine `m4.14.0` should be
+in use before a statement of a year with a sale is finalized
+([M4 §2.1](../m4-weg-abrechnung.md#21-what-the-settlement-balance-is-legally-post-wemog--28-ii-weg),
+[ADR 0007](../adr/0007-weg-settlement-balance-and-economic-plan.md)).
+
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction

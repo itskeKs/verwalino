@@ -204,6 +204,21 @@ def dated_plan_soll(
     return {owner: amount for owner, amount in per_owner.items() if amount != Decimal('0.00')}
 
 
+def planned_soll_per_unit(
+    shares: dict[tuple[uuid.UUID, uuid.UUID], tuple[Decimal, Decimal]],
+) -> dict[uuid.UUID, Decimal]:
+    """Per-unit plan Soll: the unit's planned amount, whoever owed which installment (#899).
+
+    The owners' dated Soll of a unit adds up to the unit's OWNER_ADVANCE planned amount to the cent
+    (`dated_plan_soll`), so the unit's Soll is the sum of the frozen line amounts of its owners. A unit
+    whose planned amount is 0.00 has no entry.
+    """
+    per_unit: dict[uuid.UUID, Decimal] = {}
+    for (unit_id, _owner_id), (line_amount, _dated) in shares.items():
+        per_unit[unit_id] = per_unit.get(unit_id, Decimal('0.00')) + line_amount
+    return {unit: amount for unit, amount in per_unit.items() if amount != Decimal('0.00')}
+
+
 class PaymentService:
     def __init__(self, session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID):
         self._session = session
