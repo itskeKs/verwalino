@@ -40,6 +40,16 @@ const STATUS_CSS: Record<string, string> = {
   issued: "badge--confirmed",
 };
 
+/**
+ * 409 refusals of the issue whose German sentence already says what to do next (set up an account, make the draft
+ * again); the page shows that sentence instead of the generic one about the notice's status.
+ */
+const SHOWN_REFUSALS = [
+  "dunning_bank_account_missing",
+  "dunning_bank_account_ineligible",
+  "dunning_level_changed",
+];
+
 const LEVEL_LABELS: Record<number, string> = {
   1: "Zahlungserinnerung",
   2: "Mahnung",
@@ -71,6 +81,7 @@ export function DunningNoticeDetailPage() {
   >(null);
   const [selectedBankId, setSelectedBankId] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
+  const actionErrorRef = useRef<HTMLDivElement>(null);
 
   const reload = useCallback(() => {
     if (!dunningId) return;
@@ -106,6 +117,11 @@ export function DunningNoticeDetailPage() {
   useEffect(() => {
     return reload();
   }, [reload]);
+
+  // The buttons are at the end of a long page, the refusal sentence above: bring it into view.
+  useEffect(() => {
+    if (actionError) actionErrorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [actionError]);
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
@@ -162,11 +178,7 @@ export function DunningNoticeDetailPage() {
           setBankChoices(accounts.length > 0 ? accounts : null);
           setSelectedBankId(accounts[0]?.id ?? "");
           setActionError(err.message);
-        } else if (
-          err.status === 409 &&
-          (err.code === "dunning_bank_account_missing" ||
-            err.code === "dunning_bank_account_ineligible")
-        ) {
+        } else if (err.status === 409 && err.code && SHOWN_REFUSALS.includes(err.code)) {
           setActionError(err.message);
         } else if (err.status === 409) {
           setActionError(
@@ -260,6 +272,7 @@ export function DunningNoticeDetailPage() {
 
       {actionError && (
         <div
+          ref={actionErrorRef}
           className="card"
           style={{
             marginBottom: "1rem",

@@ -156,7 +156,7 @@ open_item(person, period, type) = expected(person, period, type)  −  Σ assign
 ```
 
 - **Soll** (expected amount) is itself derived (§2): from `lease_agreement`/`economic_plan`, monthly basis. **Ist** (actual) is `Σ amount` of the `booked`, **non-reversed** `payment` rows with the same type/period/person.
-- **Accounting scopes and a lease's Ist (#803):** a rent statement (`PaymentService.tenant_statement_in_current_scope`, which the lease statement, open items, tenant dunning, bank matching and the deadline monitor all call) counts **every** booked payment of the lease for the period, whichever accounting scope's account received it (the payments of the complete calendar years the period touches take part in the set-off of a surplus, see the next point). The selected scope still decides whether the caller may open the lease and the period; it does not decide what the lease owes. The payments the caller cannot read through the scope come from the database function `lease_payments_outside_scope` (0194) as amounts with their type, direction, assigned month and value date, never with id, account, counterparty or text, and are shown as one summed amount (`other_scope_ist`, “davon Zahlungen aus anderen Abrechnungskreisen” in Mietkonto, absent when none counts). They follow the same rules as any payment of the lease: booked, not reversed and not a reversal, no deposit (`KAUTION`), assigned to a month of a calendar year the requested period touches, `OUT` reducing. A booked payment of the lease that belongs to no scope counts the same way. Hausgeld payments belong to owners and never reach a lease. Overlapping rental scopes are not refused. Owner accounts and WEG statements keep their own property's payments (#675).
+- **Accounting scopes and a lease's Ist (#803):** a rent statement (`PaymentService.tenant_statement_in_current_scope`, which the lease statement, open items, tenant dunning, bank matching and the deadline monitor all call) counts **every** booked payment of the lease for the period, whichever accounting scope's account received it (the payments of the complete calendar years the period touches take part in the set-off of a surplus, see the next point). The selected scope still decides whether the caller may open the lease and the period; it does not decide what the lease owes. The payments the caller cannot read through the scope come from the database function `lease_payments_outside_scope` (0194) as amounts with their type, direction, assigned month and value date, never with id, account, counterparty or text, and are shown as one summed amount (`other_scope_ist`, “davon Zahlungen aus anderen Abrechnungskreisen” in Mietkonto, absent when none counts). They follow the same rules as any payment of the lease: booked, not reversed and not a reversal, no deposit (`KAUTION`), assigned to a month of a calendar year the requested period touches, `OUT` reducing. A booked payment of the lease that belongs to no scope counts the same way. Hausgeld payments belong to owners and never reach a lease. Overlapping rental scopes are not refused. Owner accounts and WEG statements keep their own property's payments (#675). The same rule holds for the other two places that compute an amount of a lease (#805): the **cumulative arrears of the dashboard** (`DashboardKpiService`, which reads the payments of other scopes for all its leases in one query through `PaymentRepository.list_outside_scope_for_leases`, the same function) equal the open items of the same scope and date, and the **advance credit of a Nebenkosten statement** (`PaymentService._nk_advance_inputs`, NK and HK advances) credits an advance booked into another scope's account by the month it is assigned to and is reconciled with what every finalized statement of the lease froze, whichever scope it belongs to (`PaymentService.nk_advance_credits_for_period`, which reads the frozen credits through `lease_frozen_advance_credits`, 0216, as amounts per year and month only), so no advance is credited twice across scopes: not by statements of disjoint periods after a refund or a changed lease end, and not by statements of identical bounds, where the second credits only what the first did not freeze (a database guard refuses overlapping, non-identical periods across scopes, 0182). The dashboard's receipts of the month and its unassigned amount remain what the selected scope itself received. A test (`test_every_lease_amount_of_the_services_counts_the_payments_of_every_scope`) fails when a service reads a lease's payments through the selected scope only and does not also ask for those of other scopes. A second test (`test_no_other_code_reads_the_frozen_advance_credits_of_the_snapshots`) fails when code other than the statement that writes the frozen breakdown reads it, which would reconcile a credit with the statements of one scope only.
 - **Set-off of a surplus on a lease (#806):** what a position was paid beyond its Soll settles the oldest due open position **of the same calendar year and the same payment type** (owner decision of 2026-11-23, „Je Jahr und Art“; it narrows the one of 2026-11-22), so that the open items, the rent account, the bank matching, the deadline monitor and a tenant dunning notice read the same positions. A surplus of rent settles the oldest due open rent of that year, a surplus of an operating advance the oldest due open operating advance of that year, a surplus of a heating advance the oldest due open heating advance of that year. The pure engine does it in `account_statement(…, set_off_surplus=True, period=…)` after the allocation per month and type; only the tenant statement asks for it. The operating-cost settlement does not read the statement (it sums the booked advance payments per type) and is untouched: the money a surplus moves stays within its type and year, so the settlement's advance sums and this set-off never count the same money differently.
   - **Which types take part:** only the payment types that have a Soll in the tenant statement, the lease's periodic rent and advance payments: `KALTMIETE`, `NK_VORAUSZAHLUNG` and `HK_VORAUSZAHLUNG` (`TENANT_SOLL_TYPES` in `engine/mietkonto.py`, next to `tenant_expected_charges` that charges exactly these; a test fails when the two differ), each type within itself. A payment of any other type on a lease, a `NACHZAHLUNG` (the balance of a settlement) or a `KAUTION`, has no Soll in the statement: it is no money paid beyond a charge, so it never feeds a surplus, and a refund of such a type is no charge a surplus was meant for, so it is never settled by one. A `NACHZAHLUNG` stays a position of its own (a credit of what was paid); a deposit is not part of the statement at all.
   - **Which year:** the year of a position is the calendar year of its month. A payment without an assigned year counts in the year of its value date (one without a value date in no year and settles nothing). A payment assigned to a year without a month is a credit of that year. A statement reads the complete calendar years its period touches, the positions of the lease as the lease defines them (a lease that begins or ends inside a month shortens it, the edge of the requested period does not), and every booked payment assigned to those years. It computes no other year: the Soll and the payments it works on are those of the years of the period, so the work of a statement grows with the years the period names and not with the age of the lease (the payments of the lease are loaded by the one query they always were, and only filtered in memory).
@@ -362,8 +362,11 @@ notice for the same June is level 2 with the level-2 fee of the organization (2,
 principal of 600,00 EUR in both. A draft, a discarded draft, a demand for other months and a demand for
 another lease of the same tenant raise nothing, as inside one scope, and a notice of the selected scope is
 counted once. A member with a grant for one scope still sees no notice of the other: its notices are hidden by
-row security, so the count comes from the database function `lease_item_demand_count` (0203), which answers
-only where the statement itself is admitted and returns one number, never a notice id, scope, date or text.
+row security, so the count comes from the database function `lease_item_demand_count` (0203, 0217), which answers
+for the caller's own organization and returns one number, never a notice id, scope, date or text. It reads issued
+notices, not money, so it does not depend on whether the inputs of the lease's property are classified: while a bank
+account, a payment or another input of the property has no accounting scope, a new draft is refused, but the issue of
+an existing draft still counts the earlier demands and so still finds a level that moved (#755, 0217).
 The second scope's notice, list, PDF and rent account therefore show nothing of the first scope's notice, only
 a level that counts it. Owner notices (below, #670, #675) and notices without a scope count as before.
 
@@ -397,6 +400,21 @@ several properties the notice is refused (422, choose a plan or an Abrechnungskr
 owner notice carries a property. An owner
 notice issued before this rule carries none and counts for every property, as it always did.
 Issued notices are not changed. Rent and the other tenant notices are not affected.
+
+**Creditor of an owner notice (#799):** the letter of an owner notice whose property is managed as a community
+of owners (`management_type` WEG or MISCH) names who demands the Hausgeld in a row
+**Gläubigerin**: „Gemeinschaft der Wohnungseigentümer“ followed by the name and the address of the
+notice's property (`Birkenhof, Gartenstraße 5, 10115 Berlin`; a property named after its street, `Gartenstraße 5`
+at `Gartenstraße 5, 10115 Berlin`, shows the address once) and, below it, „vertreten durch“ and the name of the
+organization that issued the notice. Issuing freezes both next to the addressee's name in
+`frozen_display_names` (`weg_property`, `organization_name`; ADR-0012), so a later rename of the property or the
+organization does not change an issued PDF. The property is the one the notice stores in its first frozen item
+(`_dunning_property_id`, above). An owner notice of a rental (MIET) or single-owner (SEV) property has no
+community of owners to name and issues without the row, as does a tenant notice (owner payments can be booked on any
+property, so such a notice exists). A notice issued before, and a draft created before the
+notice stored its property, has no creditor values: it renders without the row, as it always did, and the mail
+copies already sent keep their stored PDF. The payment destination of an owner notice is a separate decision
+(#578); the letter still says „auf unser Konto“.
 
 Notices issued before the lease link was stored carry neither `_dunning_lease_id` in
 their frozen items nor a scope context. When a new unscoped tenant notice is created, such
@@ -809,6 +827,17 @@ panel shows the server amounts as `1.234,56 €`, including zero lines, exclusio
 and unknown categories. A changed selection removes the old panel and download;
 loading, retry and export failures are shown inline without discarding the overview.
 
+Anlage V is the tax form of an owner who lets a unit, not of the community (owner
+decision on #472, implemented in #579): `offers_anlage_v` in `engine/anlage_v.py` is the
+one place that says which management types get it, every type but WEG. Both endpoints
+(`/property-year/anlage-v` and `.csv`) depend on the year report and then refuse a WEG
+property with 422 and the German reason „Die Anlage V ist das Steuerformular eines
+Eigentümers, der seine Einheit vermietet, nicht der Gemeinschaft. Für ein WEG-Objekt wird
+sie nicht angeboten.“; unknown or foreign properties, scopes and missing rights answer as
+before (the refusal comes last). `/berichte` shows no panel for a WEG property and does
+not request the summary; the year overview, its tables and its CSV are unchanged. An
+Anlage V per owner share is deferred to the owner portal.
+
 The separate `GET /api/reports/property-year/anlage-v.csv` keeps the existing year
 CSV contract unchanged. It requires the same additional scope and source export
 permissions, rechecked after rendering. Its seven German columns are `Objekt`,
@@ -858,8 +887,9 @@ calendar year and complete authorized scope do not enter the mapping. Every amou
 eligible for the section total is counted once: **mapped + unassigned = report total**.
 The visible unassigned list also retains deposits and non-WEG owner receipts with
 their original amounts; those non-income rows are excluded from the income
-reconciliation's unassigned total. WEG owner receipts remain counted but unassigned
-for Anlage V. Excluded expense categories still count in expense reconciliation. Refunds/credits keep
+reconciliation's unassigned total. WEG owner receipts count as income of the year
+overview only; no Anlage V is offered for a WEG property. Excluded expense categories
+still count in expense reconciliation. Refunds/credits keep
 their signs. No redistribution or sub-cent rounding is needed; the source is already
 cent-exact. An inconsistent input total is refused. Tables are validated at import
 (duplicate categories cannot silently overwrite each other); organization-specific

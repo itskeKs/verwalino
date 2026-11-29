@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { AuthCtx, type AuthContextValue } from "../auth/useAuth";
@@ -180,6 +180,20 @@ it("counts the installment months from the plan's first month", async () => {
   expect(row.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (Nov–Jun)");
 });
 it.each([
+  ["a plan shorter than twelve months", "2026-07-01", "2026-09-30", "Vorschuss im Zeitraum"],
+  ["a plan of twelve calendar months touched but not a year", "2026-03-15", "2027-02-28", "Vorschuss im Zeitraum"],
+  ["a calendar year", "2026-01-01", "2026-12-31", "Jahresvorschuss"],
+  ["a year starting mid-year", "2026-07-01", "2027-06-30", "Jahresvorschuss"],
+  ["a year starting mid-month", "2026-07-15", "2027-07-14", "Jahresvorschuss"],
+])("labels the owner advance of %s (%s to %s) %s", async (_case, start, end, label) => {
+  const line = { id: "advance", owner_profile_id: "owner", unit_id: "unit-01", planned_amount: "3000.00", monthly_amount: "1000.00" };
+  mocks({ ...draft, status: "finalized", plan_year: Number(start.slice(0, 4)), period_start: start, period_end: end, lines: [line] });
+  show();
+  const row = (await screen.findByText("3.000,00 €", { exact: true })).closest("table")!;
+  const headers = within(row).getAllByRole("columnheader").map(header => header.textContent);
+  expect(headers).toEqual(["Eigentümer / Einheit", "Anteilsbasis", label, "monatlich"]);
+});
+it.each([
   ["absent lookup data", []],
   ["empty current number", [{ id: "unit-01", number: "", location: "" }]],
   ["lookup failure", new Error("Synthetic lookup failure")],
@@ -283,12 +297,39 @@ it.each([
 
 it.each(["Berechnen", "Finalisieren"])("shows the co-owner share refusal of %s with the unit, the sum and the action", async button => {
   const message = "Die Miteigentumsanteile der Eigentümer von Einheit 1 ergeben zum Planbeginn am 01.01.2027 zusammen 80 statt 1 oder 100. Bitte korrigieren Sie die MEA-Anteile mit „Korrigieren“ in der Eigentümer-Historie der Einheit und berechnen Sie den Wirtschaftsplan erneut.";
-  const advance = { id: "advance", owner_profile_id: "owner", planned_amount: "7100.10", monthly_amount: "591.68" };
-  mocks({ ...draft, lines: [advance] }); vi.spyOn(window, "confirm").mockReturnValue(true);
-  vi.spyOn(api, "post").mockRejectedValue(new ApiError(422, message, "weg_co_owner_shares_mismatch"));
+  const advance = { id: "advance", owner_profile_id: "owner", planned_amount: "7200.00", monthly_amount: "600.00" };
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  // The refusal discards the earlier result on the server, so the page loaded afterwards has no lines.
+  let refused = false;
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans/new") return { ...draft, lines: refused ? [] : [advance] } as never;
+    return [] as never;
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.spyOn(api, "post").mockImplementation(async () => { refused = true; throw new ApiError(422, message, "weg_co_owner_shares_mismatch"); });
+  try {
+    show();
+    expect(await screen.findByRole("cell", { name: "600,00 €" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    const banner = await screen.findByText(/Fehler:/);
+    expect(banner.parentElement).toHaveTextContent(message);
+    expect(screen.getByDisplayValue("7100.10")).toBeInTheDocument();
+    // No amount of the earlier calculation stays under the refusal.
+    await waitFor(() => expect(screen.queryByRole("cell", { name: "600,00 €" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("heading", { name: "Hausgeld-Vorschüsse je Eigentümer" })).not.toBeInTheDocument();
+    // The message is brought into view: it sits above the table, out of view of the button.
+    expect(scroll).toHaveBeenCalled();
+    expect(scroll.mock.contexts[0]).toBe(banner.parentElement);
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});
+
+it("keeps the stored result visible when the failed request left it on the server", async () => {
+  const advance = { id: "advance", owner_profile_id: "owner", planned_amount: "7200.00", monthly_amount: "600.00" };
+  mocks({ ...draft, lines: [advance] });
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(503, "Berechnung vorübergehend nicht verfügbar."));
   show();
-  fireEvent.click(await screen.findByRole("button", { name: button }));
-  const banner = await screen.findByText(/Fehler:/);
-  expect(banner.parentElement).toHaveTextContent(message);
-  expect(screen.getByDisplayValue("7100.10")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/Fehler:/)).toBeVisible();
+  expect(screen.getByRole("cell", { name: "600,00 €" })).toBeVisible();
 });

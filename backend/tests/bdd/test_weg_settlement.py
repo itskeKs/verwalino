@@ -298,6 +298,8 @@ def balance_pdf(world, weg_balance):
                      'Hausgeld gezahlt', 'Rückstand / Guthaben aus Hausgeld', 'Zahlbetrag',
                      '-800,00', '7.200,00', '6.600,00', '600,00', '-200,00'):
         assert expected in content
+    # No resolution is linked to the statement (#900): the Spitze is provisional, not „beschlossen“.
+    assert 'beschlossen am' not in content and 'Abrechnungsspitze (beschlossen' not in content
 
 
 @then('finalization has not changed the booked Hausgeld payments')
@@ -1216,6 +1218,43 @@ def plan_advances_of_the_co_owners(world, co_owned):
 def plan_engine_version(co_owned):
     assert co_owned['planned']['engine_version'] == 'm4.2.0'
 
+
+@then('the Wirtschaftsplan shows no amounts, also when it is opened again')
+def plan_shows_no_amounts(world, co_owned):
+    for _opened in range(2):
+        page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+        assert (page['status'], page['lines'], page['addressees']) == ('draft', [], [])
+
+
+@then('the Wirtschaftsplan still offers its costs for editing')
+def plan_still_offers_its_costs(world, co_owned):
+    page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+    assert [Decimal(row['planned_amount']) for row in page['draft_inputs']['planned_costs']] == [Decimal('1000')]
+
+
+@when('I finalize the Wirtschaftsplan of the co-owned units')
+def finalize_plan_of_co_owned(world, co_owned):
+    response = plan_request(world, co_owned, 'finalize')
+    assert response.status_code == 200, response.text
+    co_owned['frozen'] = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+
+
+@when('I try to compute and to finalize the finalized Wirtschaftsplan')
+def try_compute_and_finalize_finalized(world, co_owned):
+    co_owned['responses'] = [world.act('POST', f"/api/economic-plans/{co_owned['plan']}/{action}", json=co_owned['values'])
+                             for action in ('compute', 'finalize')]
+
+
+@then('both are refused because the Wirtschaftsplan is finalized')
+def both_refused_as_finalized(co_owned):
+    assert [response.status_code for response in co_owned['responses']] == [409, 409]
+
+
+@then('the finalized Wirtschaftsplan is unchanged')
+def finalized_plan_is_unchanged(world, co_owned):
+    page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+    assert page['status'] == 'finalized' and page == co_owned['frozen']
+
 # ---------------------------------------------------------------------------
 # #405: a special levy is an additional Soll of the owner
 # ---------------------------------------------------------------------------
@@ -1426,3 +1465,161 @@ def sale_recorded_after_the_levy(world, weg_balance):
 def successor_levy_payment(world, weg_balance):
     w = weg_balance
     book_payment(world, w, w['successor'], '2000.00', 'SONDERZAHLUNG', '2026-10-05', period_year=2026, period_month=10)
+
+
+# ---------------------------------------------------------------------------
+# #900: the accepted resolution of the owners' meeting is linked to the finalized statement; only then is the
+# Abrechnungsspitze „beschlossen“, on the day of the resolution
+# ---------------------------------------------------------------------------
+def held_meeting(world, property_id, day):
+    meeting = create(world, '/api/meetings', {'property_id': property_id, 'meeting_date': day,
+        'meeting_type': 'ORDENTLICH', 'location': 'Gemeinschaftsraum'})
+    assert world.act('POST', f"/api/meetings/{meeting['id']}/hold").status_code == 200
+    return meeting['id']
+
+
+def meeting_resolution(world, meeting, result, wording, agenda_item=None):
+    return create(world, '/api/meetings/resolutions', {'meeting_id': meeting, 'agenda_item_id': agenda_item,
+        'wording': wording, 'votes_yes': 2, 'votes_no': 0 if result == 'ANGENOMMEN' else 2, 'votes_abstain': 0,
+        'result': result})['id']
+
+
+def statement_pdf_text(world, w):
+    response = world.look(world.actor, f"/api/weg-settlements/{w['run']}/pdf")
+    assert response.status_code == 200, response.text
+    # Long labels and sentences may wrap in the PDF: compare with single spaces.
+    return ' '.join(pdf_text(response.content).split())
+
+
+@given("the owners' meeting on 20 April 2027 accepted the annual settlement 2026 and rejected another motion")
+def resolving_meeting(world, weg_balance, seed_data):
+    w = weg_balance
+    meeting = held_meeting(world, w['property'], '2027-04-20')
+    agenda = create(world, f'/api/meetings/{meeting}/agenda', {'meeting_id': meeting, 'title': 'Jahresabrechnung 2026'})
+    w['accepted'] = meeting_resolution(world, meeting, 'ANGENOMMEN',
+        'Die Jahresabrechnung 2026 und die Abrechnungsspitzen werden beschlossen.', agenda['id'])
+    w['rejected'] = meeting_resolution(world, meeting, 'ABGELEHNT', 'Die Hausgeldvorschüsse werden erhöht.')
+    user = str(seed_data['user_a_admin_id'])
+    neighbour = create(world, '/api/properties', {'name': 'WEG Nachbarhaus 7', 'management_type': 'WEG',
+        'mea_denominator': 1000, 'data_audience': {'label': 'Nachbarhaus', 'reason': 'Synthetic settlement',
+            'grants': [{'user_id': user, 'capabilities': ['read', 'prepare', 'approve', 'export'],
+                        'reason': 'Synthetic settlement'}]}}, keyed=True)
+    w['elsewhere'] = meeting_resolution(world, held_meeting(world, neighbour['id'], '2027-04-20'), 'ANGENOMMEN',
+        'Die Jahresabrechnung 2026 des Nachbarhauses wird beschlossen.')
+
+
+@then('the statement and its PDF do not say that the Abrechnungsspitze is beschlossen')
+def statement_not_resolved(world, weg_balance):
+    w = weg_balance
+    statement = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    assert (statement['resolution_id'], statement['resolution_date']) == (None, None)
+    content = statement_pdf_text(world, w)
+    assert 'Abrechnungsspitze erhalten (vorläufig)' in content
+    assert 'beschlossen am' not in content and 'Abrechnungsspitze (beschlossen' not in content
+    w['unlinked'] = statement
+
+
+@when('I try to link the rejected resolution and an accepted resolution of another property')
+def refused_resolution_links(world, weg_balance):
+    w = weg_balance
+    w['refused'] = [world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w[key]})
+                    for key in ('rejected', 'elsewhere')]
+
+
+@then('both links are refused with a German message and the statement has no resolution')
+def resolution_links_refused(world, weg_balance):
+    w = weg_balance
+    assert [(r.status_code, r.json()) for r in w['refused']] == [
+        (422, {'detail': 'Die Abrechnungsspitze braucht einen angenommenen Beschluss.'}),
+        (404, {'detail': 'Beschluss in diesem Objekt nicht gefunden.'})]
+    assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == w['unlinked']
+
+
+@when('I link the accepted resolution of the meeting on 20 April 2027 to the statement')
+def link_accepted_resolution(world, weg_balance):
+    w = weg_balance
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert response.status_code == 200, response.text
+    w['linked'] = response.json()
+
+
+@then('the statement and its PDF say that the Abrechnungsspitze is beschlossen am 20.04.2027')
+def statement_resolved(world, weg_balance):
+    w = weg_balance
+    assert (w['linked']['resolution_id'], w['linked']['resolution_date']) == (w['accepted'], '2027-04-20')
+    content = statement_pdf_text(world, w)
+    for expected in ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)',
+                     'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)',
+                     'und ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG)', '-800,00', '-200,00'):
+        assert expected in content, expected
+    assert 'vorläufig' not in content
+
+
+@then('the link has not changed the finalized figures, digest and lines of the statement')
+def link_keeps_the_statement(world, weg_balance):
+    w = weg_balance
+    reloaded = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    assert reloaded == w['linked']
+    link_fields = ('resolution_id', 'resolution_date')
+    assert {k: v for k, v in reloaded.items() if k not in link_fields} == {
+        k: v for k, v in w['unlinked'].items() if k not in link_fields}
+
+
+@then("on the statement page I link the accepted resolution and Anna's Spitze reads beschlossen am 20.04.2027 "
+      "without horizontal scrolling")
+def link_resolution_on_the_page(browser_world, weg_balance):
+    import os
+    from playwright.async_api import expect
+    b, w = browser_world, weg_balance
+    # VERWALINO_CAPTURE_DESIGN=1 refreshes the "after" captures of DESIGN.md, =before the "before" ones.
+    phase = {'1': 'after', 'before': 'before'}.get(os.environ.get('VERWALINO_CAPTURE_DESIGN', ''))
+    directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-statement-resolution'
+
+    async def capture(state, width, parts=('beschluss', 'anna')):
+        directory.mkdir(parents=True, exist_ok=True)
+        await b.page.wait_for_load_state('networkidle')  # the reserve ledger above the cards loads on its own
+        located = {'beschluss': b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung'),
+                   'anna': b.page.get_by_role('heading', name='Anna Berg', exact=True).locator('..')}
+        for name in parts:
+            if await located[name].count():
+                # A viewport as tall as the part keeps the sticky header off the capture (as for #899).
+                height = await located[name].evaluate('el => Math.ceil(el.getBoundingClientRect().height) + 400')
+                await b.page.set_viewport_size({'width': width, 'height': max(1000, height)})
+                await located[name].screenshot(path=str(directory / f'{state}-{name}-{width}.png'), animations='disabled')
+        await b.page.set_viewport_size({'width': width, 'height': 1000})
+
+    async def check():
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        anna = b.page.get_by_role('region', name='Hausgeld-Abgleich · Anna Berg', exact=True)
+        await expect(anna).to_contain_text('Abrechnungsspitze erhalten (vorläufig)')
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            if phase == 'before':
+                await capture('before', width)
+            elif phase == 'after':
+                await capture('choice', width, parts=('beschluss',))
+        await b.page.set_viewport_size({'width': 1280, 'height': 1000})
+        section = b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung', exact=True)
+        await expect(section).to_contain_text('Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.')
+        choice = section.get_by_label('Beschluss einmalig zuordnen')
+        # Only the accepted resolution of this property is offered, with the day of the resolution.
+        await expect(choice.locator('option')).to_have_count(2)
+        offered = await choice.locator('option').nth(1).inner_text()
+        assert offered.startswith('20.04.2027 · ') and 'Die Jahresabrechnung 2026 und die Abrechnungsspitzen' in offered
+        await choice.select_option(value=w['accepted'])
+        await section.get_by_role('button', name='Beschluss zuordnen', exact=True).click()
+        await expect(section).to_contain_text('Die Abrechnungsspitze ist am 20.04.2027 beschlossen.')
+        await expect(section.get_by_role('button', name='Beschluss zuordnen')).to_have_count(0)
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1', exact=True)
+            for part, label, value in ((unit, 'Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', '-800,00'),
+                                       (anna, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', '-800,00')):
+                row = part.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
+                await expect(row).to_contain_text(value)
+                assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+            await expect(anna).not_to_contain_text('vorläufig')
+            assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+            if phase == 'after':
+                await capture('after', width)
+    b.run(check())

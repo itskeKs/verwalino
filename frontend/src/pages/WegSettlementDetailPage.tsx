@@ -18,6 +18,11 @@ import {
   listOwnerProfiles,
   listPersons,
   derivePaidAdvances,
+  linkWegRunResolution,
+  listMeetings,
+  listRegisterEntries,
+  listAgendaItems,
+  listResolutions,
 } from "../api/endpoints";
 import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person } from "../api/types";
 import { ApiError } from "../api/client";
@@ -40,14 +45,19 @@ function engineVersionAtLeast(version: string | null | undefined, floor: string)
   return true;
 }
 
-function balanceRows(o: WegOwnerBalance): [string, string][] {
+/** „beschlossen am <Tag des Beschlusses>“ only with a linked resolution (#900), otherwise provisional. */
+function spitzeStatus(resolvedOn: string | null | undefined): string {
+  return resolvedOn ? `beschlossen am ${formatDate(resolvedOn)}` : "vorläufig";
+}
+
+function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined): [string, string][] {
   const levy: [string, string][] = o.levy_soll != null && o.levy_paid != null && o.levy_balance != null
     ? [["Sonderumlage-Soll", o.levy_soll], ["Sonderumlage gezahlt", o.levy_paid], ["Rückstand / Guthaben aus Sonderumlage", o.levy_balance]]
     : [];
   // Per unit (#899) the Spitze of each unit has its own block; here only the sum the owner received, and only an owner who received one.
   const spitze: [string, string][] = o.units == null
-    ? [["Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)", o.abrechnungsspitze]]
-    : o.units.length > 0 ? [["Abrechnungsspitze erhalten (vorläufig)", o.abrechnungsspitze]] : [];
+    ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, o.abrechnungsspitze]]
+    : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, o.abrechnungsspitze]] : [];
   return [
     ...spitze,
     ["Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll],
@@ -59,19 +69,69 @@ function balanceRows(o: WegOwnerBalance): [string, string][] {
 }
 
 /** The Abrechnungsspitze of one unit, apart from the owner's Hausgeld block (#899): one amount for the owners on the key date. */
-function UnitSpitzeBlock({ unit }: { unit: WegOwnerUnitSpitze }) {
+function UnitSpitzeBlock({ unit, resolvedOn }: { unit: WegOwnerUnitSpitze; resolvedOn: string | null | undefined }) {
   const rows: [string, string][] = [["Kosten der Einheit (Ist)", unit.cost_total]];
   if (Number(unit.plan_reserve_soll) !== 0) rows.push(["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", unit.plan_reserve_soll]);
   rows.push(["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", unit.plan_advance]);
   if (Number(unit.levy_soll) !== 0) rows.push(["abzüglich Sonderumlage-Soll der Einheit", unit.levy_soll]);
-  rows.push(["Abrechnungsspitze der Einheit (vorläufig)", unit.abrechnungsspitze]);
-  if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push(["Ihr Anteil an der Abrechnungsspitze (vorläufig)", unit.amount]);
+  rows.push([`Abrechnungsspitze der Einheit (${spitzeStatus(resolvedOn)})`, unit.abrechnungsspitze]);
+  if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push([`Ihr Anteil an der Abrechnungsspitze (${spitzeStatus(resolvedOn)})`, unit.amount]);
   return (
     <section className="weg-owner-balance" aria-label={`Abrechnungsspitze Einheit ${unit.unit_number}`}>
       <h4 style={{ margin: "0 0 0.25rem" }}>Einheit {unit.unit_number}: Eigentümer am {formatDate(unit.key_date)}</h4>
       <dl>
         {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{eur(value)}</dd></div>)}
       </dl>
+    </section>
+  );
+}
+
+interface ResolutionChoice { id: string; label: string }
+
+/**
+ * The accepted resolution of the owners' meeting that resolved the Abrechnungsspitze (#900): linked once to the
+ * finalized statement, chosen among the property's accepted resolutions like on the special levy page.
+ */
+function StatementResolution({ run, disabled, onLink }: { run: WegRun; disabled: boolean; onLink: (resolutionId: string) => void }) {
+  const [choices, setChoices] = useState<ResolutionChoice[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selected, setSelected] = useState("");
+  const linked = !!run.resolution_date;
+  useEffect(() => {
+    if (linked) return;
+    let current = true;
+    Promise.all([listMeetings(run.property_id), listRegisterEntries(run.property_id)]).then(async ([meetings, entries]) => {
+      const perMeeting = await Promise.all(meetings.map(async meeting => {
+        const [items, resolutions] = await Promise.all([listAgendaItems(meeting.id), listResolutions(meeting.id)]);
+        // Only a resolution whose day is settled: entered in the Beschluss-Sammlung, or of a meeting that was held.
+        return resolutions.filter(resolution => resolution.result === "ANGENOMMEN"
+          && (meeting.status === "HELD" || entries.some(entry => entry.resolution_id === resolution.id))).map(resolution => {
+          // The day of the resolution: its Beschluss-Sammlung entry, else its meeting (owner decision on #900).
+          const date = entries.find(entry => entry.resolution_id === resolution.id)?.resolution_date ?? meeting.meeting_date;
+          const top = items.find(item => item.id === resolution.agenda_item_id)?.item_number ?? null;
+          return { id: resolution.id, label: `${formatDate(date)} · ${top === null ? "ohne TOP" : `TOP ${top}`} · ${resolution.wording}` };
+        });
+      }));
+      if (current) { setChoices(perMeeting.flat()); setLoadError(null); }
+    }).catch(err => { if (current) { setChoices([]); setLoadError(err instanceof ApiError ? err.message : String(err)); } });
+    return () => { current = false; };
+  }, [run.property_id, linked]);
+  return (
+    <section className="card" aria-label="Beschluss der Eigentümerversammlung" style={{ marginBottom: "1rem" }}>
+      <h2>Beschluss der Eigentümerversammlung</h2>
+      {linked ? <p>Die Abrechnungsspitze ist am {formatDate(run.resolution_date!)} beschlossen.</p> : <>
+        <p>Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.</p>
+        {loadError && <p role="alert" className="error-text">{loadError}</p>}
+        <label>Beschluss einmalig zuordnen
+          <select className="w-full min-w-0" value={selected} disabled={disabled || choices === null}
+            onChange={event => setSelected(event.target.value)}>
+            <option value="">-- Angenommenen Beschluss wählen --</option>
+            {(choices ?? []).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+          </select>
+        </label>
+        <p className="muted">Der Beschlussbezug wird einmalig festgeschrieben. Beträge, Positionen und Prüfsumme der Abrechnung bleiben unverändert.</p>
+        <button className="btn" disabled={disabled || !selected} onClick={() => onLink(selected)}>Beschluss zuordnen</button>
+      </>}
     </section>
   );
 }
@@ -289,6 +349,8 @@ export function WegSettlementDetailPage() {
           <button className="btn btn--primary" onClick={() => runId && window.open(wegRunPdfUrl(runId), "_blank")}>PDF herunterladen</button>
         </div>
       )}
+      {isFinalized && <StatementResolution key={`resolution-${run.id}`} run={run} disabled={busy}
+        onLink={resolutionId => { void run_(() => linkWegRunResolution(run.id, resolutionId)); }} />}
 
       {run.lines.length === 0 ? (
         <p className="empty-hint">Noch nicht berechnet. Klicken Sie „Berechnen".</p>
@@ -298,19 +360,19 @@ export function WegSettlementDetailPage() {
             <h3 style={{ marginTop: 0 }}>{ownerName(oid === "—" ? null : oid)}</h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
               <div key={o.owner_profile_id}>
-              {o.units?.map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} />)}
+              {o.units?.map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} resolvedOn={run.resolution_date} />)}
               <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
                 {o.units == null && <p>Kostenanteil (Ist): {eur(o.owner_cost_total)}</p>}
                 <dl>
-                  {balanceRows(o).map(([label, value]) => <div key={label}>
+                  {balanceRows(o, run.resolution_date).map(([label, value]) => <div key={label}>
                     <dt>{label}</dt><dd>{eur(value)}</dd>
                   </div>)}
                 </dl>
                 <p><strong>{Number(o.payment_amount) < 0 ? "Guthaben zugunsten des Eigentümers" : Number(o.payment_amount) > 0 ? "Zahlung an die Gemeinschaft" : "Ausgeglichen"}</strong></p>
                 {o.units == null
-                  ? <p>Nur die Abrechnungsspitze ist beschlossen; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                  ? <p>{run.resolution_date ? `Nur die Abrechnungsspitze ist am ${formatDate(run.resolution_date)} beschlossen` : "Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist"}; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
                   : <>
-                    <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag {formatDate(run.period_end)} zugerechnet, Miteigentümern nach ihren Anteilen, und ist vorläufig, solange kein Beschluss verknüpft ist. Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                    <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag {formatDate(run.period_end)} zugerechnet, Miteigentümern nach ihren Anteilen, und ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} beschlossen (§ 28 Abs. 2 WEG).` : "vorläufig, solange kein Beschluss verknüpft ist."} Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
                     {o.ownership_periods.filter(p => p.valid_to < run.period_end).map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
                   </>}
                 <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>

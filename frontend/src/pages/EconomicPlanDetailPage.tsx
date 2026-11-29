@@ -5,7 +5,7 @@ import { HausgeldBooking } from "../components/HausgeldBooking";
  * Wirtschaftsplan detail (M4): planned-cost editor, compute (per-owner monthly
  * Hausgeld), finalize, PDF, correction.
  */
-import { useEffect, useState, useCallback, useContext } from "react";
+import { useEffect, useState, useCallback, useContext, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getEconomicPlan,
@@ -34,6 +34,7 @@ import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
 import { HAUSGELD_DUE_DATE_RULE, hausgeldDueDayLabel } from "../lib/hausgeldDueDate";
+import { planAdvanceLabel } from "../lib/planPeriod";
 import { normalizePlanAmount } from "../api/previousPlan";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
@@ -93,6 +94,7 @@ export function EconomicPlanDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const actionErrorCard = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
 
   const reserveAmount = normalizePlanAmount(reserve);
@@ -134,6 +136,11 @@ export function EconomicPlanDetailPage() {
   }, [planId]);
 
   useEffect(() => reload(), [reload]);
+
+  // The message sits above "Übersicht", out of view of the buttons that raise it.
+  useEffect(() => {
+    if (actionError) actionErrorCard.current?.scrollIntoView?.({ block: "nearest" });
+  }, [actionError]);
 
   function propName(id: string): string {
     return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
@@ -198,6 +205,9 @@ export function EconomicPlanDetailPage() {
       setPlan(await fn());
       if (submittedKey !== undefined) setComputedKey(submittedKey);
     } catch (err) {
+      // A refused calculation discards the draft's stored result on the server: show what it holds now.
+      const stored = planId ? await getEconomicPlan(planId).catch(() => null) : null;
+      if (stored) setPlan(stored);
       setActionError(err instanceof ApiError ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -261,7 +271,7 @@ export function EconomicPlanDetailPage() {
       <p className="muted">{HAUSGELD_DUE_DATE_RULE}</p>
 
       {actionError && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
+        <div ref={actionErrorCard} className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
           <strong>Fehler:</strong> {actionError}
         </div>
       )}
@@ -369,7 +379,7 @@ export function EconomicPlanDetailPage() {
           <h2>Hausgeld-Vorschüsse je Eigentümer</h2>
           <div className="overflow-x-auto">
             <table className="data-table">
-              <thead><tr><th>Eigentümer / Einheit</th><th>Anteilsbasis</th><th style={{ textAlign: "right" }}>Jahresvorschuss</th><th style={{ textAlign: "right" }}>monatlich</th></tr></thead>
+              <thead><tr><th>Eigentümer / Einheit</th><th>Anteilsbasis</th><th style={{ textAlign: "right" }}>{planAdvanceLabel(plan.period_start, plan.period_end)}</th><th style={{ textAlign: "right" }}>monatlich</th></tr></thead>
               <tbody>
                 {ownerLines.map((l: EconomicPlanLine) => (
                   <tr key={l.id}>

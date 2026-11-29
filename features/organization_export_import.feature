@@ -74,6 +74,15 @@ Feature: Organization export import
     And a required person is removed from the archive before import
     Then the import lists missing dependencies and writes nothing
 
+  Scenario: An archive that names a colleague's address is refused and the colleague keeps their access
+    Given a separate organization has rental records and an original for export
+    And the empty organization has a colleague with their own password
+    When its administrator downloads the organization archive
+    And the archive names the colleague's address in its user list
+    And the administrator of the empty organization imports the archive
+    Then the import is refused with a sentence that names that address and writes nothing
+    And the colleague signs in with their own password
+
   @browser
   Scenario: Import refusals keep technical identifiers in a disclosure
     Given a separate organization has rental records and an original for export
