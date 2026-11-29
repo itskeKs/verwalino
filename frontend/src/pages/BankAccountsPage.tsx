@@ -235,7 +235,7 @@ function BankAccounts() {
                     setIbanError(null);
                     setForm({ ...form, iban: e.target.value || null });
                   }}
-                  placeholder="DE89370400440532013000"
+                  placeholder="DE89 3704 0044 0532 0130 00"
                 />
               </label>
               {ibanError && <p id="bank-account-iban-error" role="alert" className="error-text mt-1">{ibanError}</p>}

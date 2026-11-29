@@ -1186,10 +1186,10 @@ imports and on a design token nothing reads.
   import has its own status page without a progress bar (see "Declaration import: status page of a
   started import").
 - **Money and date fields.** Date: `<input type="date">` (63 uses), value ISO `YYYY-MM-DD`, the browser
-  shows its locale format. Money: `<input type="text" inputMode="decimal">` (62 uses) with placeholder
-  `0.00`; the user may type a comma, helpers turn it into a dot (`moneyInput` in `SpecialLeviesPage.tsx`,
-  `decimal()` in `lib/heatingInputs.ts`, `normalizePlanAmount` in `api/previousPlan.ts`, `exactCents` in
-  `api/allocationProposals.ts`). The API carries money as decimal strings: no floats.
+  shows its locale format. Money: `<input type="text" inputMode="decimal">` with placeholder `700,00`; the
+  user types `1234,56`, `1.234,56` or `1234.56` and `parseGermanAmount` in `lib/germanAmount.ts` turns it into
+  the decimal string `1234.56` (see "German amounts in the money forms"). The API carries money as decimal
+  strings: no floats.
 
 ## States
 
@@ -1359,7 +1359,8 @@ displayed money, date, datetime, percentage and IBAN value renders through them.
 `frontend/src/lib/format.test.ts` tests the helpers, and
 `frontend/src/lib/callSites.test.ts` fails when a hand-rolled date, a `toLocaleDateString`
 call, an amount followed by `EUR` or a raw date or timestamp field returns to a call site.
-Inputs show and accept what the user types: they are not display call sites.
+Inputs show and accept what the user types: they are not display call sites; see
+"German amounts in the money forms" for them.
 
 | What | Contract | Implemented by |
 |---|---|---|
@@ -1374,7 +1375,48 @@ Inputs show and accept what the user types: they are not display call sites.
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` (kit, newer pages), `-` (older tables), `–` (`BankTransactionsPage.tsx`) | `MandatePage.tsx`, `InvoiceDocumentsPage.tsx`, `BankTransactionsPage.tsx`, respectively |
-| Money input | accept `1234,56` and `1234.56`, send `1234.56` | `moneyInput`, `exactCents`, `normalizePlanAmount` (see above) |
+| Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
+
+### German amounts in the money forms
+
+Every money input reads what the user typed with the one parser `parseGermanAmount` (`lib/germanAmount.ts`) and
+sends the API decimal `1234.56`; the API never sees the text of the field.
+
+- **Accepted:** `1234,56`, `1.234,56`, `1234.56`, a whole number (`600`), a leading minus where the field allows a
+  negative amount (an account balance), at most twelve integer digits and two decimals. `-0,00` is `0.00`.
+- **Refused, never guessed:** a thousands dot without the decimal comma (`1.234`, which could be read two ways),
+  three decimals (`0.001`), `1,234.56`, a euro sign, spaces and any other text. Typing `abc` or `6.000,0x` keeps
+  the text in the field, sends nothing and shows “Rücklagenzuführung (Jahr): Bitte eine Zahl wie 1.234,56 mit
+  höchstens zwei Nachkommastellen eingeben.” with the label of the field in front (“nichtnegative Zahl” for a
+  field that does not take a minus); the invalid input is `aria-invalid` and described by the message where the
+  field has its own message line.
+- **Empty and zero:** a field the user left empty is “nothing entered” (not sent, or the “Unbekannt” of an
+  account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The new
+  tenancy's “Heizkosten-Vorauszahlung (EUR) *” starts empty with the placeholder `0,00` instead of assuming zero.
+- **Stored amounts open in the same notation:** a field filled from a stored amount shows `600,00` or
+  `1.250,50` (`amountInputValue`, no euro sign), never `600.00`; saving it unchanged sends the same decimal, and the
+  edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
+- **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”), the economic plan
+  (create form, positions, “Rücklagenzuführung (Jahr)”), the asset report (reserve opening balance, account
+  balances, receivables and payables), the WEG settlement (opening balance, paid Hausgeld), the settlement's
+  external and manual amounts, a new payment, and the tenancy forms, which `rentAmount` serves through the same
+  parser. The “Datengrundlage bestätigen” card saves the same decimals and refuses while an amount is invalid.
+- **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
+  `replace(",", ".")` of the application: converted (`parsed`), no amount (`other`) or a place of issue #635 that
+  is still open (`open`). A new input fails the test until it is listed; no place is added to `open`.
+  `lib/germanAmount.test.ts` holds the accepted and refused formats.
+
+Synthetic records on the test database, captured by `features/german_amount_forms.feature`
+(`VERWALINO_CAPTURE_DESIGN=1`, `VERWALINO_CAPTURE_STATE=before|after`). Before: the economic plan
+refuses “4.000,00” with “Invalid decimal for planned_amount”, the receipt form refuses “238,00” without
+naming a field and the stored tenancy opens as `700.00`; after: the plan calculates 7.800,00 € and
+5.200,00 € for the owners at 600/400, the receipt saves 238,00 € and the tenancy opens as `700,00`.
+
+| Form | Before 1280 px | After 1280 px | Before 360 px | After 360 px |
+| --- | --- | --- | --- | --- |
+| Economic plan | [View](docs/assets/design/german-amount-forms/plan-before-1280.png) | [View](docs/assets/design/german-amount-forms/plan-after-1280.png) | [View](docs/assets/design/german-amount-forms/plan-before-360.png) | [View](docs/assets/design/german-amount-forms/plan-after-360.png) |
+| Cost item from a receipt | [View](docs/assets/design/german-amount-forms/receipt-before-1280.png) | [View](docs/assets/design/german-amount-forms/receipt-after-1280.png) | [View](docs/assets/design/german-amount-forms/receipt-before-360.png) | [View](docs/assets/design/german-amount-forms/receipt-after-360.png) |
+| Stored tenancy, edit form | [View](docs/assets/design/german-amount-forms/tenancy-before-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-before-360.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-360.png) |
 
 ### Unit areas, dunning fees and bank split amounts
 
@@ -1408,10 +1450,13 @@ Synthetic data in the portable installation, captured at both viewport widths.
 A new draft without saved input rows pre-fills “Rücklagenzuführung (Jahr)” with
 the amount from “Übersicht”, including zero. A blank or invalid reserve blocks
 “Berechnen” and “Finalisieren” without changing the cost rows. The field shows
-“Bitte geben Sie die Rücklagenzuführung als gültigen EUR-Betrag ein.” underneath,
-with an alert associated through `aria-describedby` and `aria-invalid` on the
-input. Editing the reserve clears the alert. Decimal comma and dot are accepted;
-the request carries an exact decimal string.
+“Rücklagenzuführung (Jahr): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei
+Nachkommastellen eingeben.” underneath, with an alert associated through
+`aria-describedby` and `aria-invalid` on the input. An invalid cost amount shows the same
+message with “<Kategorie> – Jahresbetrag” in front. Editing the reserve or an amount clears
+the alert. Decimal comma, thousands dot and decimal dot are accepted (“6.000,00”, “6000,00”,
+“6000.00”); the editor opens with the stored amounts in German notation (“6.200,20”) and the
+request carries an exact decimal string.
 
 The screenshots use synthetic WEG records on a disposable PostgreSQL installation.
 EUR 7,200.00 in planned costs and zero reserve produce a EUR 600.00 monthly advance.

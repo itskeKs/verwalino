@@ -810,7 +810,7 @@ def paid_hausgeld_browser(browser_world, world, dated_owners, tmp_path):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             await b.visit(f"/weg-abrechnungen/{w['run']}")
             await b.page.get_by_role('button', name='Aus Zahlenstand übernehmen').click()
-            for name, amount in [('Anna Berg', '7200.00'), ('Karl Weiß', '2400.00'), ('Lena Roth', '2400.00')]:
+            for name, amount in [('Anna Berg', '7.200,00'), ('Karl Weiß', '2.400,00'), ('Lena Roth', '2.400,00')]:
                 await expect(b.page.get_by_role('textbox', name=f'Tatsächlich gezahltes Hausgeld · {name}')).to_have_value(amount)
             await b.page.get_by_role('textbox', name='Tatsächlich gezahltes Hausgeld · Lena Roth').fill('')
             await b.page.get_by_role('button', name='Berechnen', exact=True).click()

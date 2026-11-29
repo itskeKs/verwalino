@@ -33,7 +33,7 @@ import { AuthCtx } from "../auth/useAuth";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
-import { normalizePlanAmount } from "../api/previousPlan";
+import { amountInputValue, amountReader, parseGermanAmount, type AmountRefusal } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
@@ -51,15 +51,19 @@ function editableRows(stored: NonNullable<EconomicPlan["draft_inputs"]>): CostRo
   return stored.planned_costs.map(row => ({
     category_code: row.category_code,
     label: row.label,
-    planned_amount: row.planned_amount,
+    planned_amount: amountInputValue(row.planned_amount),
     distribution_key: row.distribution_key ?? "MEA",
     cost_group: row.cost_group ?? "UMLAGEFAEHIG",
     category_id: row.category_id ?? null,
   }));
 }
 
-function comparableCostAmount(value: string): string {
+const RESERVE_LABEL = "Rücklagenzuführung (Jahr)";
+const positionLabel = (row: { label: string }) => `${row.label || "Position"} – Jahresbetrag`;
+
+function comparableCostAmount(text: string): string {
   // Match the attested decimal string without rounding or changing the request.
+  const value = parseGermanAmount(text) ?? text;
   const match = /^(-?)([0-9]+)(?:\.([0-9]+))?$/.exec(value);
   if (!match) return value;
   const [, sign, whole, fraction = ""] = match;
@@ -70,7 +74,7 @@ function comparableCostAmount(value: string): string {
 function calculationKey(rows: CostRow[], reserve: string) {
   return JSON.stringify([
     rows.map(row => ({ ...row, planned_amount: comparableCostAmount(row.planned_amount) })),
-    normalizePlanAmount(reserve) ?? reserve,
+    parseGermanAmount(reserve) ?? reserve,
   ]);
 }
 
@@ -88,13 +92,12 @@ export function EconomicPlanDetailPage() {
   const [rows, setRows] = useState<CostRow[]>([]);
   const [reserve, setReserve] = useState("");
   const [computedKey, setComputedKey] = useState<string | null>(null);
-  const [reserveError, setReserveError] = useState(false);
+  const [amountError, setAmountError] = useState<AmountRefusal | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const reserveAmount = normalizePlanAmount(reserve);
   const isDraft = plan?.status === "draft";
   const isFinalized = plan?.status === "finalized";
   const needsRecompute = canWrite && isDraft && plan.lines.length > 0 &&
@@ -121,11 +124,11 @@ export function EconomicPlanDetailPage() {
         const stored = pl.status === "draft" ? pl.draft_inputs : null;
         const savedRows = stored ? editableRows(stored) : [];
         const storedReserve = stored?.reserve_contribution_total ?? pl.reserve_contribution_total;
-        const savedReserve = normalizePlanAmount(storedReserve) ?? storedReserve;
+        const savedReserve = amountInputValue(storedReserve);
         setRows(savedRows);
         setReserve(savedReserve);
         setComputedKey(stored && pl.lines.length > 0 ? calculationKey(savedRows, savedReserve) : null);
-        setReserveError(false);
+        setAmountError(null);
       })
       .catch((err) => { if (current) setError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)); })
       .finally(() => { if (current) setLoading(false); });
@@ -173,20 +176,22 @@ export function EconomicPlanDetailPage() {
     setRows(next);
   }
   function removeRow(idx: number) {
+    setAmountError(null);
     setRows(rows.filter((_, i) => i !== idx));
   }
 
   function buildRequest() {
-    const planned_costs: PlannedCostIn[] = rows
-      .map((r) => ({
-        category_code: r.category_code,
-        label: r.label,
-        planned_amount: r.planned_amount,
-        distribution_key: r.distribution_key,
-        cost_group: r.cost_group,
-        category_id: r.category_id,
-      }));
-    return { planned_costs, reserve_contribution_total: reserveAmount ?? reserve };
+    const amounts = amountReader();
+    const planned_costs: PlannedCostIn[] = rows.map((r) => ({
+      category_code: r.category_code,
+      label: r.label,
+      planned_amount: amounts.required(positionLabel(r), r.planned_amount),
+      distribution_key: r.distribution_key,
+      cost_group: r.cost_group,
+      category_id: r.category_id,
+    }));
+    const reserve_contribution_total = amounts.required(RESERVE_LABEL, reserve, { nonNegative: true });
+    return { request: { planned_costs, reserve_contribution_total }, refusal: amounts.refusal };
   }
 
   async function run(fn: () => Promise<EconomicPlan>, submittedKey?: string) {
@@ -203,26 +208,28 @@ export function EconomicPlanDetailPage() {
     }
   }
 
-  function validateReserve() {
-    // The database stores up to 12 integer digits and two decimal places.
-    if (reserveAmount !== null && reserveAmount.length <= 15) return true;
-    setActionError(null);
-    setReserveError(true);
-    return false;
+  /** The request of the editor, or null after showing which amount is no amount: nothing is sent then. */
+  function checkedRequest() {
+    const { request, refusal } = buildRequest();
+    setAmountError(refusal);
+    if (refusal) setActionError(null);
+    return refusal ? null : request;
   }
 
   async function handleCompute() {
-    if (!planId || !validateReserve()) return;
-    const request = buildRequest();
+    const request = checkedRequest();
+    if (!planId || !request) return;
     // The response can canonicalize amounts and the editor may change while it is pending.
     const submittedKey = calculationKey(rows, request.reserve_contribution_total);
     await run(() => computeEconomicPlan(planId, request), submittedKey);
   }
 
   async function handleFinalize() {
-    if (!planId || needsRecompute || !validateReserve()) return;
+    if (!planId || needsRecompute) return;
+    const request = checkedRequest();
+    if (!request) return;
     if (!window.confirm("Wirtschaftsplan finalisieren? Danach unveränderbar (GoBD); Änderung nur als Korrektur.")) return;
-    await run(() => finalizeEconomicPlan(planId, buildRequest()));
+    await run(() => finalizeEconomicPlan(planId, request));
   }
 
   async function handleCorrection() {
@@ -242,6 +249,7 @@ export function EconomicPlanDetailPage() {
   if (loading) return <p>Lade...</p>;
   if (!plan) return <p className="error-text">{error ?? "Wirtschaftsplan nicht gefunden."}</p>;
 
+  const editor = buildRequest();
   const ownerLines = plan.lines.filter((l) => l.owner_profile_id);
   const costLines = plan.lines.filter((l) => !l.owner_profile_id);
 
@@ -312,8 +320,10 @@ export function EconomicPlanDetailPage() {
                     </td>
                     <td>{r.distribution_key}</td>
                     <td>
-                      <input aria-label={`${r.label || "Position"} – Jahresbetrag`} type="text" inputMode="decimal" placeholder="700,00" value={r.planned_amount}
-                        onChange={(e) => setRowAmount(idx, e.target.value)} />
+                      <input aria-label={positionLabel(r)} type="text" inputMode="decimal" placeholder="700,00" value={r.planned_amount}
+                        aria-invalid={amountError?.field === positionLabel(r)}
+                        aria-describedby={amountError?.field === positionLabel(r) ? "economic-plan-amount-error" : undefined}
+                        onChange={(e) => { setAmountError(null); setRowAmount(idx, e.target.value); }} />
                     </td>
                     <td><button className="btn btn--small" onClick={() => removeRow(idx)}>×</button></td>
                   </tr>
@@ -327,20 +337,16 @@ export function EconomicPlanDetailPage() {
           <div className="form-grid" style={{ marginTop: "1rem" }}>
             <div>
               <label>
-                Rücklagenzuführung (Jahr)
+                {RESERVE_LABEL}
                 <input type="text" inputMode="decimal" placeholder="700,00" value={reserve}
-                  aria-invalid={reserveError}
-                  aria-describedby={reserveError ? "economic-plan-reserve-error" : undefined}
-                  onChange={(e) => { setReserve(e.target.value); setReserveError(false); }} />
+                  aria-invalid={amountError?.field === RESERVE_LABEL}
+                  aria-describedby={amountError?.field === RESERVE_LABEL ? "economic-plan-amount-error" : undefined}
+                  onChange={(e) => { setReserve(e.target.value); setAmountError(null); }} />
               </label>
-              {reserveError && (
-                <p id="economic-plan-reserve-error" role="alert" className="error-text">
-                  Bitte geben Sie die Rücklagenzuführung als gültigen EUR-Betrag ein.
-                </p>
-              )}
             </div>
           </div>
-      {plan.status === "draft" && <FinancialCoverageReview kind="economic_plan" subjectId={plan.id} values={buildRequest()} />}
+          {amountError && <p id="economic-plan-amount-error" role="alert" className="error-text">{amountError.message}</p>}
+      {plan.status === "draft" && <FinancialCoverageReview kind="economic_plan" subjectId={plan.id} values={editor.request} blocked={editor.refusal?.message} />}
           {needsRecompute && <p role="status">Die Berechnung passt nicht zu den aktuellen Eingaben. Bitte vor dem Finalisieren neu berechnen.</p>}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
             <button className="btn btn--primary" disabled={busy} onClick={handleCompute}>

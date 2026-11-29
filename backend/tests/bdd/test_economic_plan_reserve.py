@@ -33,11 +33,11 @@ def compute_draft(browser_world, plan_property, width):
         await page.get_by_label("Wirtschaftsjahr *", exact=True).fill("2026")
         await expect(page.get_by_label("Zeitraum von *", exact=True)).to_have_value("2026-01-01")
         reserve = page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)
-        await expect(reserve).to_have_value("0.00")
+        await expect(reserve).to_have_value("0,00")
         await page.get_by_role("button", name="Anlegen", exact=True).click()
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Entwurf")).to_be_visible()
         await expect(page.get_by_role("row", name="Rücklagenzuführung 0,00 €", exact=True)).to_be_visible()
-        await expect(reserve).to_have_value("0.00")
+        await expect(reserve).to_have_value("0,00")
         await page.get_by_role("button", name="+ Position", exact=True).click()
         await b.select("Kategorie 1", "GARTENPFLEGE")
         await page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$")).fill("7200.00")
@@ -55,7 +55,7 @@ def verify_advance(browser_world):
         page = b.page
         await expect(page.get_by_role("cell", name="600,00 €", exact=True)).to_be_visible()
         await expect(page.get_by_role("row", name="Rücklagenzuführung 0,00 €", exact=True)).to_be_visible()
-        await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0.00")
+        await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0,00")
 
     b.run(run())
 
@@ -83,8 +83,8 @@ def reopen_plan(browser_world):
 
 async def expect_reopened_inputs(page: Page):
     await expect(page.get_by_role("cell", name="600,00 €", exact=True)).to_be_visible()
-    await expect(page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$"))).to_have_value(re.compile(r"^7200(?:\.00)?$"))
-    await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0.00")
+    await expect(page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$"))).to_have_value("7.200,00")
+    await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0,00")
 
 
 @then("the editable annual cost is still 7200 euros and the monthly advance is still 600 euros")
