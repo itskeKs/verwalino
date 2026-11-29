@@ -1189,6 +1189,7 @@ IP windows (scopes `user_invitation_recipient` and `user_invitation`) reserve an
 a refusal sends no mail and must not spend those windows (the hosted IP window is 10),
 and a request that fails later (an open invitation for the address, a window) is rolled
 back with its reservation, so only taken addresses count. No migration.
+
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,
 with IP-only submit/resend accounting and failure-only confirmation accounting
