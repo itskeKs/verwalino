@@ -89,6 +89,28 @@ under engine `m4.12.0` or earlier keep their figures, digest and PDF
 ([M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
 [§5.3a](../m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602)).
 
+## The Abrechnungsspitze after a sale: one amount per unit for the owner on the key date
+
+The Abrechnungsspitze of the annual settlement is one amount for each unit: its costs plus its planned reserve
+minus the Hausgeld Soll of the unit (all its owners together) minus its Sonderumlage Soll (#899, owner decisions on
+#788). It goes to the owners of the unit on the **key date**, the last day of the statement year, co-owners by their
+shares on that day; it is not split between seller and buyer by their days. Until a resolution is linked to the
+statement the Spitze is called provisional, and the Einzelabrechnung names the key date: „Einheit 1: Eigentümer am
+31.12.2026“. Example: Anna owns unit 1 until 30.06.2026 and Bernd from 01.07.2026, the plan is 12.000,00 €, each
+paid 6 × 1.000,00 €. With costs of 13.500,00 € Bernd's Einzelabrechnung shows the Spitze of unit 1, +1.500,00 € provisional, and a Zahlbetrag of
+1.500,00 €; Anna's shows no Spitze, a Hausgeld-Soll of 6.000,00 €, 6.000,00 € gezahlt and a Zahlbetrag of 0,00 €, and
+says that on 31.12.2026 another owner owns the unit. Costs of 10.800,00 € give Bernd a Guthaben of −1.200,00 €, costs of
+12.000,00 € nothing (before engine `m4.14.0`: +694,52 € and +805,48 €, −644,38 € and −555,62 €).
+
+Each owner keeps their own Hausgeld block: the Soll of their time, what they paid, arrears or credit, and their
+Sonderumlage block, so a seller's late payment is credited to the seller only. The Zahlbetrag is the Spitzen received
+plus the owner's own arrears or credit plus their own Sonderumlage balance; an owner of several units receives one
+Spitze per unit. A statement finalized by engine `m4.13.0` or earlier keeps its figures, digest and PDF with the
+Spitze split by days; open drafts take the new rule at their next calculation. Engine `m4.14.0` should be
+in use before a statement of a year with a sale is finalized
+([M4 §2.1](../m4-weg-abrechnung.md#21-what-the-settlement-balance-is-legally-post-wemog--28-ii-weg),
+[ADR 0007](../adr/0007-weg-settlement-balance-and-economic-plan.md)).
+
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction

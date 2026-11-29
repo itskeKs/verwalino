@@ -185,12 +185,38 @@ def temporary_auth_rows(rows: list[dict]):
             connection.close()
 
 
-def test_session_token_contains_only_uuid_identities():
+def test_session_token_contains_only_uuid_identities_and_a_random_token_id():
     token = create_session_token(uuid.uuid4(), uuid.uuid4())
     payload = decode_session_token(token)
     assert payload is not None
-    assert set(payload) == {"uid", "oid"}
+    # Who (two ids) and which session (an opaque random id, 128 bits); never a role or any other claim.
+    assert set(payload) == {"uid", "oid", "jti"}
+    uuid.UUID(payload["uid"])
+    uuid.UUID(payload["oid"])
+    assert len(payload["jti"]) == 22
     assert decode_session_token("not-a-valid-token") is None
+
+
+def test_every_session_token_has_its_own_id_even_for_the_same_user_in_the_same_second():
+    user, organization = uuid.uuid4(), uuid.uuid4()
+    ids = {decode_session_token(create_session_token(user, organization))["jti"] for _ in range(50)}
+    assert len(ids) == 50
+
+
+@pytest.mark.parametrize("jti", [1, None, "", "short", "x" * 23, "A" * 21 + "!", ["A" * 22]])
+def test_decode_session_token_rejects_a_malformed_token_id(jti):
+    signed = URLSafeTimedSerializer(settings.session_secret).dumps(
+        {"uid": str(uuid.uuid4()), "oid": str(uuid.uuid4()), "jti": jti}, salt="hv-session"
+    )
+    assert decode_session_token(signed) is None
+
+
+def test_decode_session_token_still_accepts_the_tokens_issued_before_the_token_id_existed():
+    serializer = URLSafeTimedSerializer(settings.session_secret)
+    identities = {"uid": str(uuid.uuid4()), "oid": str(uuid.uuid4())}
+    for claims in (identities, {**identities, "sv": 3}):
+        decoded = decode_session_token(serializer.dumps(claims, salt="hv-session"))
+        assert decoded == claims
 
 
 def test_decode_session_token_rejects_signed_payload_with_non_string_identities():

@@ -270,3 +270,58 @@ The owner's liability towards the seller or buyer under their contract is out of
 the rule; payload shape, version-gated wording and finalized statements, plans and asset reports (payload,
 digest, PDF bytes) are unchanged, and the change needs no migration. The Abrechnungsspitze per unit and the
 costs of the statement are not part of this amendment.
+
+## Amendment 2026-11-29 (#899)
+
+The owner decided on #788 („Fälligkeit entscheidet", 2026-11-22) that the Abrechnungsspitze concerns the owner at
+the time of the resolution on the statement, and that the split by days (Anna −49,32 €, Bernd +49,32 € on a plan of
+12.000,00 € with costs of 12.000,00 €) goes; and on 2026-11-23, point 2 („Letzter Tag des Jahres"), that as long as no
+resolution is linked to the statement the Abrechnungsspitze falls to the owners on the last day of the statement year
+and is marked as provisional. **The Abrechnungsspitze is one amount per unit:** the unit's costs plus its planned
+reserve Soll minus its Hausgeld Soll (the planned amount of the unit, all owners together) minus its levy Soll. The
+costs are distributed over the units only; nothing of the cost is split by ownership days. The amount is given to the
+owners of the unit on the key date, which is the last day of the settlement period, co-owners by their shares on that
+day (cent-exact, largest remainder). Two changes in a year give it to the last owner; the owners before receive none of it.
+It supersedes the per-owner formula of this ADR (`owner_cost_total + plan_reserve_soll − plan_advance − levy_soll`),
+which stays the formula of statements finalized by engine `m4.13.0` and earlier.
+
+Every owner of the period keeps a block of their own from their own charges: the Hausgeld Soll of their time (the due
+date decides, #898), what they paid, arrears or credit, and their levy block. `Zahlbetrag = Spitzen received + own
+arrears or credit from Hausgeld + own levy balance`, so a seller's late payments count in the seller's block only and
+nothing moves between owners. An owner of several units receives one Spitze per unit, shown apart. Example (plan 12.000,00 €,
+Anna until 30.06., Bernd from 01.07., each paid 6.000,00 €): costs 13.500,00 € give Bernd +1.500,00 € (before: +694,52 € and
++805,48 €), costs 10.800,00 € give him −1.200,00 € (before: −644,38 € and −555,62 €), costs of 12.000,00 € give 0,00 €. The
+sum over the units equals the sum over the owners of the earlier formula on the same inputs.
+
+The day of the resolution as key date and the link between statement and resolution are separate issues (#900, #901);
+until they land the key date is the last day of the statement year, and page and PDF name it („Eigentümer am 31.12.2026")
+and call the Spitze provisional. Engine `m4.14.0` carries the rule: the snapshot freezes the Soll per unit
+(`inputs.plan_units`) and each unit's figures and recipients (`result.units`); the owner's `abrechnungsspitze` is the sum
+of their shares; the per-owner planned reserve input of #449 is still frozen, but the Spitze no longer depends on who owned
+the unit when the plan began. Finalized statements keep payload, digest and PDF bytes, including their split Spitzen,
+and the page shows them as before; a correction run computes per unit and leaves the superseded run unchanged. The change
+needs no migration. The liability of co-owners for each other's share (#785, question 3) is not decided here.
+
+## Amendment 2026-11-29 (#900)
+
+The statement links the accepted resolution of the owners' meeting that resolved its Abrechnungsspitze, and says
+„beschlossen" only with that link, whatever its engine version. The owner decided on #788 (2026-11-23, point 3,
+„Erst festschreiben") that the statement is finalized first and the resolution is linked afterwards; there is no
+separate draft PDF for the invitation. A finalized statement is frozen (ADR 0003), so the link is a row of its own
+(`settlement_run_resolution`, migration 0214): one per statement, written once, never changed or removed, for a
+finalized Jahresabrechnung and an accepted resolution of a meeting of the same property only, and only for a
+resolution that is entered in the Beschluss-Sammlung or belongs to a meeting that was held: the date of a planned
+meeting can still change, and the day of the resolution is frozen with the link. The day of the resolution is the date
+of its entry in the Beschluss-Sammlung, also for an Umlaufbeschluss, and the date of its meeting when it has none
+(owner decision on #900, 2026-11-28).
+
+With a link the Spitze rows read „beschlossen am <Tag>" instead of „vorläufig", and a statement of an engine before
+`m4.14.0` reads „Abrechnungsspitze (beschlossen am <Tag>, § 28 Abs. 2 WEG)". Without a link no statement says
+„beschlossen": from `m4.14.0` on it is provisional as before, and a statement of an earlier engine, which printed
+„Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)" and „Nur die Abrechnungsspitze ist beschlossen" unconditionally
+because no link existed, now reads „Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)" and „Die Abrechnungsspitze ist
+vorläufig, solange kein Beschluss verknüpft ist". The word was wrong before; this corrects what is rendered, not what
+is stored. What the amendments above say about finalized statements keeping their PDF bytes holds for payload, digest and
+lines only; the PDF of a statement of an earlier engine without a link changes by exactly those words (a
+test pins the rest of the page to the bytes of the earlier layout). The link changes no amount, line, payload or digest and needs no
+engine change. Moving the Spitze to the owners on the day of the resolution stays #901.

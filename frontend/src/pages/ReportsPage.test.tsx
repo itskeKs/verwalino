@@ -3,11 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import * as endpoints from "../api/endpoints";
 import { api, ApiError } from "../api/client";
-import type { AnlageVSummary, Property, PropertyYearReport } from "../api/types";
+import type { AnlageVSummary, ManagementType, Property, PropertyYearReport } from "../api/types";
 import { ReportsPage } from "./ReportsPage";
 import { AuthCtx } from "../auth/useAuth";
 
-const property = (id: string, name: string): Property => ({ id, name, street: "", zip_code: "", city: "", management_type: "MIET", fiscal_year_start_month: 1, mea_denominator: null, mea_scale_status: "CONFIRMED" });
+const property = (id: string, name: string, management_type: ManagementType = "MIET"): Property => ({ id, name, street: "", zip_code: "", city: "", management_type, fiscal_year_start_month: 1, mea_denominator: null, mea_scale_status: "CONFIRMED" });
 const report: PropertyYearReport = {
   property_id: "p1", property_name: "Sonnenhof", year: 2026,
   period_start: "2026-01-01", period_end: "2026-12-31", accounting_scope_id: null,
@@ -90,6 +90,30 @@ describe("Objekt-Jahresübersicht", () => {
     expect(within(panel).getByText("Zuordnungshilfe, keine Steuerberatung")).toBeVisible();
     expect(within(panel).getByRole("table", { name: "Abgleich mit der Jahresübersicht" })).toBeVisible();
     expect(endpoints.getAnlageVSummary).toHaveBeenCalledWith({ property_id: "p1", year: 2026 });
+  });
+  it("shows the Anlage V panel for a rental and a mixed property", async () => {
+    for (const type of ["MIET", "MISCH"] as const) {
+      vi.mocked(endpoints.listProperties).mockResolvedValue([property("p1", "Sonnenhof", type), property("p2", "Parkhof")]);
+      render(<ReportsPage />); await load();
+      expect(await screen.findByRole("region", { name: "Anlage V" })).toBeVisible();
+      expect(endpoints.getAnlageVSummary).toHaveBeenLastCalledWith({ property_id: "p1", year: 2026 });
+      cleanup();
+    }
+  });
+  it("shows the year overview of a WEG property without the Anlage V panel and without asking for it", async () => {
+    vi.mocked(endpoints.listProperties).mockResolvedValue([property("p1", "Sonnenhof", "WEG"), property("p2", "Parkhof")]);
+    vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report,
+      income: [{ payment_type: "HAUSGELD_VORSCHUSS", amount: "24000.00" }],
+      expenses: [{ ...report.expenses[1], category_code: "INSTANDSETZUNG", amount: "8000.00" }],
+      income_total: "24000.00", expense_total: "8000.00", balance: "16000.00" });
+    render(<ReportsPage />); await load();
+    const overview = screen.getByRole("region", { name: "Jahresübersicht" });
+    expect(within(screen.getByRole("table", { name: "Einnahmen" })).getByText("24.000,00 €")).toBeVisible();
+    expect(within(screen.getByRole("table", { name: "Ausgaben" })).getByText("8.000,00 €")).toBeVisible();
+    expect(within(overview).getByRole("button", { name: "CSV herunterladen" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Anlage V" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Anlage V als CSV herunterladen" })).toBeNull();
+    expect(endpoints.getAnlageVSummary).not.toHaveBeenCalled();
   });
   it("downloads the separate Anlage V CSV with the displayed scope", async () => {
     render(<ReportsPage />); const user = await choose();
