@@ -281,6 +281,70 @@ def test_the_plan_pdf_names_the_number_of_monthly_rates_frozen_with_the_plan(rat
     assert hint in build_wirtschaftsplan_html(doc, [], WirtschaftsplanDisplayNames())
 
 
+def _advance_cells(annual, start, end):
+    """The two money cells (Jahresvorschuss, Monatlich) of the one owner advance row of a plan."""
+    import re
+    from app.engine.periods import plan_instalment_count
+    from app.engine.rounding import distribute_amount
+    from app.models.economic_plan import EconomicPlan
+    from app.models.economic_plan_line import EconomicPlanLine
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html, WirtschaftsplanDisplayNames
+
+    plan = EconomicPlan(plan_year=start.year, period_start=start, period_end=end,
+                        snapshot_sha256="b" * 64, engine_version="m4.1.0")
+    # The engine stores the first installment as monthly_amount, the number the old output printed alone.
+    first = distribute_amount(Decimal(annual), [Decimal(1)] * plan_instalment_count(start, end))[0]
+    line = EconomicPlanLine(line_type="OWNER_ADVANCE", owner_profile_id=UUID(int=1), sort_order=0,
+                            planned_amount=Decimal(annual), monthly_amount=first)
+    html = build_wirtschaftsplan_html(plan, [line], WirtschaftsplanDisplayNames())
+    row = re.search(r"<tr><td>Eigentuemer</td><td class='num'>(.*?)</td><td class='num'>(.*?)</td></tr>", html)
+    assert row, html
+    return row.groups()
+
+
+@pytest.mark.parametrize("annual,start,end,monthly", [
+    # 1.000,00 is 4 x 83,34 + 8 x 83,33; the Mietkonto charges the same installments (#437).
+    ("1000.00", date(2026, 1, 1), date(2026, 12, 31), "83,34 EUR (Jan–Apr)<br/>83,33 EUR (Mai–Dez)"),
+    ("1200.00", date(2026, 1, 1), date(2026, 12, 31), "100,00 EUR"),
+    ("1000.00", date(2026, 7, 1), date(2027, 6, 30), "83,34 EUR (Jul–Okt)<br/>83,33 EUR (Nov–Jun)"),
+    ("1000.00", date(2026, 7, 15), date(2027, 7, 14), "83,34 EUR (Jul–Okt)<br/>83,33 EUR (Nov–Jun)"),
+    # Short plans, M4 section 5.3a: one installment per calendar month, the spare cents to the first ones.
+    ("1000.00", date(2025, 7, 1), date(2025, 9, 30), "333,34 EUR (Jul)<br/>333,33 EUR (Aug–Sep)"),
+    ("3000.00", date(2025, 7, 1), date(2025, 9, 30), "1.000,00 EUR"),
+    ("1000.01", date(2025, 1, 1), date(2025, 5, 31), "200,01 EUR (Jan)<br/>200,00 EUR (Feb–Mai)"),
+    ("2500.00", date(2025, 11, 1), date(2026, 1, 31), "833,34 EUR (Nov)<br/>833,33 EUR (Dez–Jan)"),
+])
+def test_the_plan_pdf_names_the_installments_of_an_uneven_annual_advance(annual, start, end, monthly):
+    shown_annual, shown_monthly = _advance_cells(annual, start, end)
+    assert shown_monthly == monthly
+    assert shown_annual == f"{Decimal(annual):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".") + " EUR"
+
+
+@pytest.mark.parametrize("annual,start,end", [
+    ("1000.00", date(2026, 1, 1), date(2026, 12, 31)),
+    ("1000.00", date(2026, 7, 15), date(2027, 7, 14)),
+    ("1000.00", date(2025, 7, 1), date(2025, 9, 30)),
+    ("1000.01", date(2025, 1, 1), date(2025, 5, 31)),
+    ("12345.67", date(2026, 1, 1), date(2026, 12, 31)),
+    ("3086.41", date(2026, 1, 1), date(2026, 12, 31)),
+])
+def test_the_plan_pdf_names_exactly_the_amounts_the_owner_ledger_charges(annual, start, end):
+    import re
+    from app.engine.mietkonto import OwnerAdvanceChargeInput, owner_expected_charges
+
+    owner = UUID(int=1)
+    charges = owner_expected_charges([OwnerAdvanceChargeInput(owner, None, Decimal(annual))], owner, start, end,
+                                     plan_start=start, plan_end=end)
+    charged = []
+    for charge in charges:
+        if charge.amount not in charged:
+            charged.append(charge.amount)
+    _, monthly = _advance_cells(annual, start, end)
+    shown = re.findall(r"[\d.]+,\d\d EUR", monthly)
+    expected = [f"{amount:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".") + " EUR" for amount in charged]
+    assert shown == expected
+
+
 @pytest.mark.parametrize('kind,expected', [
     ('dunning', '5bb62e2b96ff3f23f04f5e103e8c465dc50cd6a239f1d8ea7023c973e90550c4'),
     ('dunning_interest', 'f274d3a14ba4bb516552c2fbbd171e78d970a9b802af96bb5869ceaba6beed43'),

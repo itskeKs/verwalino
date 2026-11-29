@@ -38,7 +38,7 @@ def recipient_asset_report(world, seed_data):
     }, keyed=True)
     bank = create(world, '/api/bank-accounts', {
         'property_id': home['id'], 'accounting_scope_id': scope['id'],
-        'account_type': 'LAUFEND', 'label': 'Girokonto',
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Girokonto',
     })
     report = create(world, '/api/weg-settlements/asset-reports', {
         'property_id': home['id'], 'accounting_scope_id': scope['id'],

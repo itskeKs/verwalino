@@ -157,7 +157,7 @@ async def cost_assignment_graph(api, property_id, *, scope_id=None):
     assert (await api.post(f'/api/cost-entries/{cost}/confirm')).status_code == 200
     response = await api.post('/api/bank-accounts', json={
         'property_id': str(property_id), 'accounting_scope_id': scope_id,
-        'account_type': 'LAUFEND', 'label': 'Electricity instalments',
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Electricity instalments',
     })
     assert response.status_code == 201, response.text
     bank = response.json()['id']
@@ -416,7 +416,7 @@ async def test_later_scope_classification_cannot_separate_matched_bank_and_cost(
     successor = corrected.json()['id']
     assert (await api.post(f'/api/cost-entries/{successor}/confirm')).status_code == 200
     account = await api.post('/api/bank-accounts', json={'property_id': str(ids['property']),
-        'account_type': 'LAUFEND', 'label': 'Second legacy account'})
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Second legacy account'})
     assert account.status_code == 201, account.text
     another = await transaction(bank_db, {**ids, 'bank': uuid.UUID(account.json()['id'])}, amount='-1.00')
     scopes = []
@@ -877,7 +877,7 @@ async def test_named_master_data_write_visible_before_response(bank_seed, app_rw
         'person-create': ('POST', '/api/persons', {'last_name': marker}, 'SELECT last_name FROM person WHERE last_name=:marker'),
         'person-update': ('PUT', f"/api/persons/{ids['person']}", {'last_name': marker}, 'SELECT last_name FROM person WHERE last_name=:marker'),
         'tenant-create': ('POST', '/api/tenant-profiles', {'person_id': str(ids['owner_person'])}, 'SELECT CAST(person_id AS text) FROM tenant_profile WHERE person_id=CAST(:marker AS uuid)'),
-        'account-create': ('POST', '/api/bank-accounts', {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': marker}, 'SELECT label FROM bank_account WHERE label=:marker'),
+        'account-create': ('POST', '/api/bank-accounts', {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': marker}, 'SELECT label FROM bank_account WHERE label=:marker'),
         'account-update': ('PATCH', f"/api/bank-accounts/{ids['bank']}", {'label': marker}, 'SELECT label FROM bank_account WHERE label=:marker'),
         'lease-create': ('POST', '/api/leases', {'unit_id': str(ids['unit']), 'tenant_profile_id': str(ids['tenant']), 'valid_from': '2020-01-01', 'valid_to': '2020-12-31', 'base_rent': '700.00', 'advance_payment': '150.00', 'notes': marker}, 'SELECT notes FROM lease_agreement WHERE notes=:marker'),
         'lease-update': ('PATCH', f"/api/leases/{ids['lease']}", {'notes': marker}, 'SELECT notes FROM lease_agreement WHERE notes=:marker'),

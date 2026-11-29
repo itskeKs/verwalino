@@ -37,7 +37,7 @@ def funded_repair(world, seed_data):
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'],
         'reason': 'Synthetic reserve financing'}, keyed=True)
     basis = {'property_id': home['id'], 'accounting_scope_id': scope['id']}
-    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'label': 'WEG Giro'})
+    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
     categories = {row['code']: row for row in world.act('GET', '/api/cost-categories').json()}
     for code, amount in [('GARTENPFLEGE', '6000.00'), ('INSTANDSETZUNG', '1000.00')]:
         category = categories[code]

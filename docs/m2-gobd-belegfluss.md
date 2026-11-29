@@ -304,6 +304,7 @@ Symmetric to §3.4, but at the file level:
 1. Write the new file to the object store, compute SHA-256.
 2. New `invoice_document` row (`version+1`, `supersedes_id`=old active, `chain_root_id` unchanged, `status='active'`); old row → `superseded`.
 3. If required by the domain, a `cost_entry` correction version in parallel (§3.4).
+   A receipt whose cost item is `confirmed` never gets a new version in place: `POST /api/invoice-documents/{id}/version` answers 409 with the code `cost_correction_required` and a German message (`detail.code`, `detail.message`) and changes nothing. After the correction exists, the same call with `cost_entry_id` = the correction moves the chain to it; the confirmed original keeps its first version. The receipt page (`/belege/:id`) reads the linked cost item and follows this: without a correction it explains that one is needed first and links to the cost item, with a correction it uploads to that correction, and a refusal is shown beside the upload form.
 4. `audit_event`: `document.superseded` + `document.version_created` (+ if applicable `document.released` of the new version, if it is released immediately).
 
 The original remains physically and in the DB (8-year retention, §7) — a correction adds, never replaces.

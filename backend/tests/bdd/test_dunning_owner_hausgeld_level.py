@@ -58,7 +58,7 @@ def reminded(world, name, day):
 def paid(world, name, amount):
     data = world.data["hausgeld_wegs"]
     account = world.run(create(world.actor, "/api/bank-accounts", {
-        "property_id": data["properties"][name], "account_type": "LAUFEND", "label": f"Hausgeld {name}"}))
+        "property_id": data["properties"][name], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": f"Hausgeld {name}"}))
     payment = world.run(create(world.actor, "/api/payments", {
         "bank_account_id": account["id"], "direction": "IN", "amount": amount, "value_date": "2026-03-05",
         "payment_type": "HAUSGELD_VORSCHUSS", "owner_profile_id": data["owner"]["id"],
