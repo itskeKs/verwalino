@@ -5,6 +5,7 @@ from pathlib import Path
 from playwright.async_api import Page, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.bdd.steps.browser_common import capture_amount_form
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.settlement_period_support import period_property
 
@@ -33,6 +34,7 @@ def compute_draft(browser_world, plan_property, width):
         await page.get_by_label("Wirtschaftsjahr *", exact=True).fill("2026")
         await expect(page.get_by_label("Zeitraum von *", exact=True)).to_have_value("2026-01-01")
         reserve = page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)
+        await capture_amount_form(page, "plan-create", width)
         await expect(reserve).to_have_value("0,00")
         await page.get_by_role("button", name="Anlegen", exact=True).click()
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Entwurf")).to_be_visible()

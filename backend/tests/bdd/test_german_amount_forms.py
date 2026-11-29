@@ -5,7 +5,6 @@ Expected amounts are the domain's: 4.000,00 and 3.000,00 euros of costs and a re
 captured at its width for the PR and DESIGN.md; ``VERWALINO_CAPTURE_STATE`` names the state (``after`` unless a run on
 the previous frontend says ``before``).
 """
-import os
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -13,7 +12,7 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.bdd.steps.browser_common import button, field
+from tests.bdd.steps.browser_common import button, capture_amount_form as capture, field
 from tests.bdd.steps.browser_scope_forms import unique
 from tests.bdd.steps.browser_setup import create, create_scope, rental
 from tests.bdd.steps.records import create_person
@@ -21,25 +20,6 @@ from tests.declaration_fixtures import make_text_pdf
 
 ROOT = Path(__file__).resolve().parents[3]
 scenarios(str(ROOT / "features/german_amount_forms.feature"))
-
-
-async def capture(page, form, width, card=None):
-    """The form at its width: ``card`` limits the picture to one card, otherwise the whole page on a tall viewport."""
-    if os.environ.get("VERWALINO_CAPTURE_DESIGN") != "1":
-        return
-    directory = ROOT / "docs/assets/design/german-amount-forms"
-    directory.mkdir(parents=True, exist_ok=True)
-    await page.wait_for_load_state("networkidle")
-    file = str(directory / f"{form}-{os.environ.get('VERWALINO_CAPTURE_STATE', 'after')}-{width}.png")
-    if card is not None:
-        await card.screenshot(path=file)
-        return
-    await page.set_viewport_size({"width": width, "height": 3200})
-    try:
-        await page.evaluate("() => { window.scrollTo(0, 0); document.querySelectorAll('main').forEach(el => el.scrollTo(0, 0)); }")
-        await page.screenshot(path=file)
-    finally:
-        await page.set_viewport_size({"width": width, "height": 900})
 
 
 @given("a WEG property whose two owners hold 600 and 400 of 1000 shares", target_fixture="plan")
@@ -145,7 +125,11 @@ def create_cost_from_receipt(browser_world, receipt, width):
             await field(page, label).fill(value)
         await b.scope()
         await button(page, "Entwurf erstellen").click()
-        await page.wait_for_load_state("networkidle")
+        # The outcome is either the saved cost item or the refusal; a capture before one of them shows the filled form only.
+        await page.wait_for_function(
+            "() => /\\/kosten\\/[0-9a-f-]+$/.test(location.pathname) || !!document.querySelector('p.error-text')")
+        if "/kosten/" in page.url:
+            await expect(page.get_by_text("238,00").first).to_be_visible()
         await capture(page, "receipt", width)
 
     b.run(create_cost())

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
-from tests.bdd.steps.browser_common import resize_window
+from tests.bdd.steps.browser_common import capture_amount_form, resize_window
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
@@ -806,6 +806,16 @@ def paid_hausgeld_browser(browser_world, world, dated_owners, tmp_path):
     world.run(attest_fixture(world.actor, 'settlement', w['run'], values))
 
     async def check():
+        if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
+            # Before the assertions, so that a run on the previous frontend (which shows 7200.00) still captures both widths.
+            for width in (1280, 360):
+                await b.page.set_viewport_size({'width': width, 'height': 1000})
+                await b.visit(f"/weg-abrechnungen/{w['run']}")
+                await b.page.get_by_role('button', name='Aus Zahlenstand übernehmen').click()
+                await expect(b.page.get_by_role('textbox', name='Tatsächlich gezahltes Hausgeld · Anna Berg')).not_to_have_value('')
+                form = b.page.locator('fieldset.card').filter(
+                    has=b.page.get_by_role('heading', name='Berechnung & begründete Rücklagenwerte', exact=True))
+                await capture_amount_form(b.page, 'weg-settlement', width, form)
         for width in (1280, 360):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             await b.visit(f"/weg-abrechnungen/{w['run']}")
