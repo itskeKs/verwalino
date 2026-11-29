@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 
 from app.core.document_limits import MAX_UPLOAD_BYTES
 
@@ -127,14 +128,29 @@ class _BoundedWriter:
         return self.stream.write(data)
 
 
+def _append_page(extract, font, number, page_size, raster_size, raster):
+    """One output page: the deflated RGB pixels scaled to the CropBox size, a footer line below naming the source page."""
+    import pikepdf
+    name = pikepdf.Name
+    width, height = page_size
+    image = extract.make_stream(b'')
+    image.write(raster, filter=name.FlateDecode)
+    image.Type, image.Subtype = name.XObject, name.Image
+    image.Width, image.Height = raster_size
+    image.ColorSpace, image.BitsPerComponent = name.DeviceRGB, 8
+    page = extract.add_blank_page(page_size=(width, height + FOOTER_POINTS))
+    page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im0=image), Font=pikepdf.Dictionary(F1=font))
+    page.Contents = extract.make_stream(
+        f'q {width:.4f} 0 0 {height:.4f} 0 {FOOTER_POINTS} cm /Im0 Do Q\n'
+        f'0 g BT /F1 8 Tf 5 6 Td (Visual extract - source page {number}) Tj ET\n'.encode('ascii'))
+
+
 def _render(data, expected_hash, start, end, count, output):
     """Private child function: no caller-side document parsing."""
     import pdfplumber
+    import pikepdf
     import PIL
     from PIL import Image
-    import reportlab
-    from reportlab.pdfgen import canvas
-    from reportlab.lib.utils import ImageReader
     from app.core.intake_inspection import inspect_structure
 
     error = selection_error(data, expected_hash, start, end, count)
@@ -147,7 +163,7 @@ def _render(data, expected_hash, start, end, count, output):
         raise FileNotFoundError('renderer_unavailable')
     version = subprocess.run([renderer, '-v'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                              timeout=2, check=True, env=child_environment()).stderr.decode('utf-8', errors='replace').splitlines()[0][:160]
-    profile = {**_fixed_profile(), 'rasterizer': version, 'pdf_writer': str(reportlab.Version),
+    profile = {**_fixed_profile(), 'rasterizer': version, 'pdf_writer': f'pikepdf {pikepdf.__version__} qpdf {pikepdf.__libqpdf_version__}',
                'image_library': str(PIL.__version__)}
     # Parent-owned scratch survives a killed child's context managers and is
     # removed by the parent after the complete process group has been reaped.
@@ -160,11 +176,13 @@ def _render(data, expected_hash, start, end, count, output):
                         * math.ceil(height / max(width, height) * MAX_EDGE) for width, height in dimensions)
         if estimated > MAX_TOTAL_PIXELS:
             raise ValueError('aggregate_pixel_limit')
-        total_pixels = 0
+        total_pixels = encoded_bytes = 0
         with output.open('wb') as target:
-            pdf = canvas.Canvas(_BoundedWriter(target), invariant=1, pageCompression=1)
-            pdf.setTitle('Visual extract'); pdf.setAuthor(''); pdf.setSubject('Reviewed page appearance required')
-            pdf.setCreator('Hausverwaltung ' + VERSION)
+            extract = pikepdf.Pdf.new()
+            extract.docinfo = extract.make_indirect(pikepdf.Dictionary(
+                Title='Visual extract', Author='', Subject='Reviewed page appearance required', Creator='Hausverwaltung ' + VERSION))
+            font = extract.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
+                                                            BaseFont=pikepdf.Name.Helvetica, Encoding=pikepdf.Name.WinAnsiEncoding))
             for number, (width, height) in zip(range(start, end + 1), dimensions, strict=True):
                 stem = directory / 'page'
                 subprocess.run([renderer, '-f', str(number), '-l', str(number), '-singlefile',
@@ -181,17 +199,17 @@ def _render(data, expected_hash, start, end, count, output):
                             or total_pixels > MAX_TOTAL_PIXELS
                             or abs(rendered.width / rendered.height - width / height) > max(0.01, width / height * 0.01)):
                         raise ValueError('raster_geometry_mismatch')
-                    # Fresh pixels remove PNG metadata, profiles and ancillary chunks.
-                    rgb = rendered.convert('RGB')
-                    clean = Image.frombytes('RGB', rgb.size, rgb.tobytes())
-                    pdf.setPageSize((width, height + FOOTER_POINTS))
-                    pdf.drawImage(ImageReader(clean), 0, FOOTER_POINTS, width=width, height=height)
-                    pdf.setFillColorRGB(0, 0, 0); pdf.setFont('Helvetica', 8)
-                    pdf.drawString(5, 6, f'Visual extract - source page {number}')
-                    pdf.showPage()
-                    clean.close(); rgb.close()
+                    # Only the raw pixels are carried over: PNG metadata, profiles and ancillary chunks stay behind.
+                    raster, raster_size = zlib.compress(rendered.convert('RGB').tobytes()), rendered.size
+                # The pages stay in memory until the document is saved, so the limit applies before the next page.
+                encoded_bytes += len(raster)
+                if encoded_bytes > MAX_OUTPUT_BYTES:
+                    raise ValueError('output_size_limit')
+                _append_page(extract, font, number, (width, height), raster_size, raster)
                 image_path.unlink()
-            pdf.save()
+            document = io.BytesIO()
+            extract.save(document, deterministic_id=True)
+            _BoundedWriter(target).write(document.getvalue())
     result = output.read_bytes()
     return {'status': 'succeeded', 'version': VERSION, 'source_sha256': expected_hash, 'page_start': start, 'page_end': end,
             'verified_page_count': count, 'output_page_count': end - start + 1,
