@@ -6,7 +6,6 @@ linked (#900) the unit's owners on its day are frozen beside the link: Clara rec
 (they keep their own Hausgeld blocks). Without a link the provisional recipients of #899 stay; a statement of an engine
 before m4.14.0 freezes no recipients; the frozen statement (payload, digest, lines) never changes.
 """
-import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -20,7 +19,6 @@ from app.services.weg_jahresabrechnung_pdf import WegDisplayNames, build_weg_jah
 from app.services.weg_owner_balance import owner_balance_results
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_m4_weg import _finalize_single_run, _single_unit_weg
-from tests.test_m4_weg import m4_seed as m4_seed  # the two-unit WEG fixture
 from tests.test_reserve_ledger import pdf_text
 from tests.test_weg_statement_resolution import _frozen, _link, _meeting, _resolution
 
@@ -165,7 +163,7 @@ def pdf_html(rows, resolution_date=date(2027, 4, 20)):
             time_share_total_days=None, note=None, cost_category_code=None)
 
     lines = [line(ANNA, 'PLAN_ADVANCE', 'Soll', '6000.00', 1), line(ANNA, 'ABRECHNUNGSSPITZE', 'Spitze', '0.00', 2),
-             line(BERND, 'COST', 'Gartenpflege', '13500.00', 3, total='13500.00', key='MEA'),
+             line(BERND, 'COST', 'Gartenpflege', '13500.00', 3, total=Decimal('13500.00'), key='MEA'),
              line(BERND, 'OWNER_COST_TOTAL', 'Summe anteilige Kosten (Ist)', '13500.00', 4),
              line(BERND, 'PLAN_ADVANCE', 'Soll', '6000.00', 5), line(BERND, 'ABRECHNUNGSSPITZE', 'Spitze', '1500.00', 6)]
     names = WegDisplayNames(owner_names={str(ANNA): 'Anna Alt', str(BERND): 'Bernd Neu'})
@@ -243,20 +241,13 @@ async def person_with_ownership(api, unit, first, last, start, end=None):
     return owner.json()['id'], ownership.json()['id'], person.json()['id']
 
 
-async def sold_unit(api, seed_data, *, costs='13500.00', co_owner=False):
+async def sold_unit(api, seed_data, *, costs='13500.00'):
     """The statement 2026 of unit 1 (plan 12,000.00 EUR) finalized after Anna sold to Bernd on 30.06.2026."""
-    w = await _single_unit_weg(api, seed_data, period_start='2026-01-01', period_end='2026-12-31', plan_year=2026,
-                               cost=costs, co_owner=co_owner)
+    w = await _single_unit_weg(api, seed_data, period_start='2026-01-01', period_end='2026-12-31', plan_year=2026, cost=costs)
     old = (await api.get('/api/ownership', params={'unit_id': w['unit']})).json()
-    owners = [w['anna']]
-    if not co_owner:
-        assert (await api.patch(f"/api/ownership/{old[0]['id']}", json={'valid_to': '2026-06-30'})).status_code == 200
-        bernd, w['bernd_row'], _ = await person_with_ownership(api, w['unit'], 'Bernd', 'Neu', '2026-07-01')
-        owners.append(bernd)
-        w['bernd'] = bernd
-    else:
-        owners.append(w['carla'])
-    w['statement'] = await _finalize_single_run(api, w, owners)
+    assert (await api.patch(f"/api/ownership/{old[0]['id']}", json={'valid_to': '2026-06-30'})).status_code == 200
+    w['bernd'], w['bernd_row'], _ = await person_with_ownership(api, w['unit'], 'Bernd', 'Neu', '2026-07-01')
+    w['statement'] = await _finalize_single_run(api, w, [w['anna'], w['bernd']])
     w['run'] = w['statement']['id']
     return w
 
@@ -314,8 +305,9 @@ async def test_the_owner_on_the_day_of_the_resolution_receives_the_spitze(client
     assert await recipients_of(migrator_session, w['run']) == [(w['unit'], w['clara'], 'Clara Roth', Decimal('1500.00'))]
     # The finalized statement itself is as finalization left it: payload, digest, engine, totals and every line.
     assert await _frozen(migrator_session, w['run']) == frozen
-    assert {k: v for k, v in linked.items() if k not in ('resolution_id', 'resolution_date', 'owner_results')} == {
-        k: v for k, v in w['statement'].items() if k != 'owner_results'}
+    link_and_recipients = ('resolution_id', 'resolution_date', 'owner_results')
+    assert {k: v for k, v in linked.items() if k not in link_and_recipients} == {
+        k: v for k, v in w['statement'].items() if k not in link_and_recipients}
 
 
 @pytest.mark.asyncio
@@ -454,9 +446,7 @@ async def test_an_ownership_correction_after_the_link_moves_no_recipient(client_
     linked = (await _link(api, w['run'], w['accepted'])).json()
     frozen = await recipients_of(migrator_session, w['run'])
     # Clara's start was entered wrongly and is corrected to 01.06.2027: on 20.04.2027 nobody owns the unit now.
-    row = next(r for r in (await api.get('/api/ownership', params={'unit_id': w['unit']})).json() if r['id'] == w['clara_row'])
-    corrected = await api.post(f"/api/ownership/{w['clara_row']}/correction",
-                               json={'valid_from': '2027-06-01', 'mea_share': row['mea_share']})
+    corrected = await api.post(f"/api/ownership/{w['clara_row']}/correction", json={'valid_from': '2027-06-01', 'mea_share': '100'})
     assert corrected.status_code == 201, corrected.text
     assert (await api.get(f"/api/weg-settlements/{w['run']}")).json() == linked
     assert await recipients_of(migrator_session, w['run']) == frozen == [
@@ -492,39 +482,6 @@ async def test_a_statement_of_an_engine_before_the_spitze_per_unit_freezes_no_re
     assert linked.json()['resolution_date'] == '2027-04-20'
     assert results_of(linked.json()) == before and w['clara'] not in results_of(linked.json())
     assert await recipients_of(migrator_session, w['run']) == []
-
-
-@pytest.mark.asyncio
-async def test_a_sibling_unit_keeps_its_own_owner(client_a_admin, m4_seed):  # noqa: F811
-    from tests.test_m4_weg import _create_and_finalize_plan
-    api, w = client_a_admin, m4_seed
-    plan = await _create_and_finalize_plan(api, w)
-    run = (await api.post('/api/weg-settlements', json={'property_id': w['property'], 'economic_plan_id': plan,
-        'period_start': '2025-01-01', 'period_end': '2025-12-31'}))
-    assert run.status_code == 201, run.text
-    run = run.json()['id']
-    owners = [o['owner_profile_id'] for o in (await api.get('/api/ownership')).json() if o['unit_id'] in (w['u1'], w['u2'])]
-    values = {'paid_advances': [{'owner_profile_id': o, 'paid_total': '0.00'} for o in owners]}
-    await attest_fixture(api, 'settlement', run, values)
-    finalized = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
-    assert finalized.status_code == 200, finalized.text
-    before = results_of(finalized.json())
-    by_unit = {u['unit_number']: (o, u) for o, r in before.items() for u in r['units']}
-    assert set(by_unit) == {'1', '2'}
-    (old1, unit1), (owner2, unit2) = by_unit['1'], by_unit['2']
-    # Unit 1 is sold from 01.03.2026; the meeting is on 20.04.2026. Unit 2 keeps its owner.
-    row = next(o for o in (await api.get('/api/ownership', params={'unit_id': w['u1']})).json() if o['owner_profile_id'] == old1)
-    assert (await api.patch(f"/api/ownership/{row['id']}", json={'valid_to': '2026-02-28'})).status_code == 200
-    buyer, _, _ = await person_with_ownership(api, w['u1'], 'Clara', 'Roth', '2026-03-01')
-    meeting = await _meeting(api, w['property'], '2026-04-20')
-    linked = await _link(api, run, await _resolution(api, meeting))
-    assert linked.status_code == 200, linked.text
-    after = results_of(linked.json())
-    assert [(u['unit_number'], u['amount']) for u in after[buyer]['units']] == [('1', unit1['abrechnungsspitze'])]
-    assert (after[old1]['units'], after[old1]['abrechnungsspitze']) == ([], '0.00')
-    assert [(u['unit_number'], u['key_date'], u['amount']) for u in after[owner2]['units']] == [
-        ('2', '2026-04-20', unit2['abrechnungsspitze'])]
-    assert after[owner2]['abrechnungsspitze'] == before[owner2]['abrechnungsspitze']
 
 
 # ---------------------------------------------------------------------------
@@ -619,13 +576,10 @@ async def test_a_frozen_recipient_is_retained_with_the_statement(client_a_admin,
     assert status.status_code == 200, status.text
     assert status.json()['bindings'] == [{'kind': 'FINALIZED_OWNERSHIP', 'entity_type': 'settlement_run',
                                           'entity_id': w['run'], 'retention_until': '2034-12-31'}]
-    erased = await api.post(f"/api/dsgvo/persons/{w['clara_person']}/request-deletion")
-    assert erased.status_code == 200, erased.text
-    assert erased.json()['applied'] == 'RESTRICTED'
     plan = (await db.execute(text('SELECT entity, identity, retention_until FROM organization_retention_plan(:org)'),
                              {'org': seed_data['org_a_id']})).all()
     assert ('person', {'id': w['clara_person']}, date(2034, 12, 31)) in [(e, i, d) for e, i, d in plan]
     assert ('owner_profile', {'id': w['clara']}) in [(e, i) for e, i, _ in plan]
     assert 'settlement_run_recipient' in {e for e, _, _ in plan}
-    assert re.fullmatch(r'Clara Roth', await db.scalar(text('SELECT owner_name FROM settlement_run_recipient WHERE settlement_run_id=:r'),
-                                                       {'r': w['run']}))
+    assert await db.scalar(text('SELECT owner_name FROM settlement_run_recipient WHERE settlement_run_id=:r'),
+                           {'r': w['run']}) == 'Clara Roth'

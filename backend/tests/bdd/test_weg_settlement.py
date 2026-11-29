@@ -1678,9 +1678,14 @@ def link_keeps_the_statement(world, weg_balance):
     w = weg_balance
     reloaded = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
     assert reloaded == w['linked']
-    link_fields = ('resolution_id', 'resolution_date')
+    link_fields = ('resolution_id', 'resolution_date', 'owner_results')
     assert {k: v for k, v in reloaded.items() if k not in link_fields} == {
         k: v for k, v in w['unlinked'].items() if k not in link_fields}
+    # The owners keep their figures; the unit blocks name the day of the resolution as their key date (#901).
+    def figures(statement, key_date):
+        return [{**o, 'units': [{**u, 'key_date': key_date} for u in o['units']]} for o in statement['owner_results']]
+    assert figures(reloaded, None) == figures(w['unlinked'], None)
+    assert {u['key_date'] for o in reloaded['owner_results'] for u in o['units']} == {'2027-04-20'}
 
 
 @then("on the statement page I link the accepted resolution and Anna's Spitze reads beschlossen am 20.04.2027 "

@@ -26,7 +26,7 @@ from pathlib import Path
 from app.core.pdf import render_pdf
 from app.models.settlement_line import SettlementLine
 from app.models.settlement_run import SettlementRun
-from app.services.weg_owner_balance import owner_balance_results
+from app.services.weg_owner_balance import owner_balance_results, recipients_of_the_day_apply
 
 _CSS = (Path(__file__).resolve().parent.parent / "templates" / "weg_abrechnung.css").read_text(
     encoding="utf-8"
@@ -133,12 +133,16 @@ def build_weg_jahresabrechnung_html(
     lines: list[SettlementLine],
     names: WegDisplayNames | None = None,
     resolution_date: date | None = None,
+    recipients=None,
 ) -> str:
     """`resolution_date` is the day of the linked resolution (#900). Whatever the engine, the Spitze is called
-    „beschlossen“ only with it and „vorläufig“ without; amounts and lines come from the frozen statement."""
+    „beschlossen“ only with it and „vorläufig“ without; amounts and lines come from the frozen statement.
+    `recipients` are the owners of each unit on that day frozen with the link (#901, engine m4.14.0): the Spitze
+    of a unit is theirs, and an owner of the statement who is none shows none."""
     dn = names or WegDisplayNames()
     status = _spitze_status(resolution_date)
     day = resolution_date.strftime('%d.%m.%Y') if resolution_date else None
+    on_the_day = recipients_of_the_day_apply(run.snapshot_payload, recipients, resolution_date)
     ordered = sorted(lines, key=lambda l: l.sort_order)
 
     # Group per-owner lines; collect object-wide reserve development separately.
@@ -155,10 +159,17 @@ def build_weg_jahresabrechnung_html(
         per_owner.setdefault(str(ln.addressee_owner_profile_id), []).append(ln)
 
     owner_blocks = []
-    balances = {o['owner_profile_id']: o for o in owner_balance_results(run.snapshot_payload)}
+    balances = {o['owner_profile_id']: o for o in owner_balance_results(run.snapshot_payload, recipients, resolution_date)}
+    recipient_names = {str(r.owner_profile_id): r.owner_name for r in recipients or ()}
+    if on_the_day:
+        # A recipient who owned no unit in the statement period has no line in it, only the unit's Spitze.
+        for owner_id in balances.keys() - per_owner.keys():
+            per_owner[owner_id] = []
     for owner_id, olines in per_owner.items():
-        owner_name = dn.owner_names.get(owner_id, "Eigentuemer")
+        owner_name = dn.owner_names.get(owner_id, recipient_names.get(owner_id, "Eigentuemer"))
         balance = balances.get(owner_id)
+        # A recipient of the day without a result in the statement has no Hausgeld figure of the period to show.
+        own_figures = balance is not None and balance.get('plan_soll') is not None
         rows = []
         for ln in olines:
             if balance and ln.line_type in ('PLAN_ADVANCE', 'ABRECHNUNGSSPITZE', 'ADVANCE_PAYMENT'):
@@ -233,9 +244,9 @@ def build_weg_jahresabrechnung_html(
                     # and the Spitze received appears only for an owner who receives one.
                     *((('abrechnungsspitze', f'Abrechnungsspitze ({status}, § 28 Abs. 2 WEG)'),) if 'units' not in balance else
                       (('abrechnungsspitze', f'Abrechnungsspitze erhalten ({status})'),) if balance['units'] else ()),
-                    ('plan_soll', 'Hausgeld-Soll laut Wirtschaftsplan'),
-                    ('paid', 'Hausgeld gezahlt'),
-                    ('account_balance', 'Rückstand / Guthaben aus Hausgeld'),
+                    *((('plan_soll', 'Hausgeld-Soll laut Wirtschaftsplan'),
+                       ('paid', 'Hausgeld gezahlt'),
+                       ('account_balance', 'Rückstand / Guthaben aus Hausgeld')) if own_figures else ()),
                     *((('levy_soll', 'Sonderumlage-Soll'),
                        ('levy_paid', 'Sonderumlage gezahlt'),
                        ('levy_balance', 'Rückstand / Guthaben aus Sonderumlage')) if levy_block else ()),
@@ -253,22 +264,26 @@ def build_weg_jahresabrechnung_html(
                 f"Einheit {_esc(p['unit_number'])}: {_date(p['valid_from'])} bis {_date(p['valid_to'])}"
                 for p in balance['ownership_periods']
             )
+            assigned = 'am Tag des Beschlusses' if on_the_day else f"am Stichtag {_date(run.period_end.isoformat())}"
             direction = ('Guthaben zugunsten des Eigentümers' if Decimal(balance['payment_amount']) < 0 else
                          'Zahlung an die Gemeinschaft' if Decimal(balance['payment_amount']) > 0 else 'Ausgeglichen')
             if 'units' in balance:
                 spitze_note = (
                     '<p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich '
-                    'Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag '
-                    f"{_date(run.period_end.isoformat())} zugerechnet, Miteigentümern nach ihren Anteilen, und ist "
+                    f'Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit {assigned} '
+                    'zugerechnet, Miteigentümern nach ihren Anteilen, und ist '
                     + (f'am {day} beschlossen (§ 28 Abs. 2 WEG). ' if day else
                        'vorläufig, solange kein Beschluss verknüpft ist. ') +
                     'Frühere Eigentümer der Einheit erhalten sie nicht. '
                     'Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit '
                     'Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>')
+                # A unit of the owner's period whose Spitze the owner does not receive goes to another owner on that day.
+                received_units = {unit['unit_number'] for unit in balance['units']}
                 earlier = ''.join(
-                    f"<p>Einheit {_esc(p['unit_number'])}: Am {_date(run.period_end.isoformat())} ist ein anderer "
-                    'Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>'
-                    for p in balance['ownership_periods'] if p['valid_to'] < run.period_end.isoformat())
+                    f"<p>Einheit {_esc(p['unit_number'])}: Am {day if on_the_day else _date(run.period_end.isoformat())} "
+                    'ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>'
+                    for p in balance['ownership_periods']
+                    if (p['unit_number'] not in received_units if on_the_day else p['valid_to'] < run.period_end.isoformat()))
             else:
                 spitze_note = (
                     '<p>' + (f'Nur die Abrechnungsspitze ist am {day} beschlossen' if day else
@@ -280,14 +295,18 @@ def build_weg_jahresabrechnung_html(
                 f"{unit_blocks}"
                 f"<table class='lines'>{balance_rows}</table><p>{direction}</p>"
                 f'{spitze_note}{earlier}'
-                '<p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten '
-                'Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum '
-                f'({hausgeld_basis}, einschließlich Erstattungen). '
-                f'{reserve_payment_source}'
-                'Offene oder ungebuchte Zahlungen zählen nicht. '
-                'Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>'
-                f'{levy_source}'
-                f'<p>Eigentümerzuordnung im Abrechnungszeitraum:<br>{ownership}</p>'
+                + (
+                    '<p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten '
+                    'Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum '
+                    f'({hausgeld_basis}, einschließlich Erstattungen). '
+                    f'{reserve_payment_source}'
+                    'Offene oder ungebuchte Zahlungen zählen nicht. '
+                    'Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>'
+                    f'{levy_source}'
+                    f'<p>Eigentümerzuordnung im Abrechnungszeitraum:<br>{ownership}</p>'
+                    if own_figures else
+                    '<p>Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des Abrechnungszeitraums aus, '
+                    'nur die Abrechnungsspitze.</p>')
             )
         # An owner of the per-unit engine without a cost line (a former owner of the unit) bears no cost: no table of zeros (#899).
         no_costs = (balance is not None and 'units' in balance and not any(
@@ -380,5 +399,6 @@ def render_weg_jahresabrechnung_pdf(
     lines: list[SettlementLine],
     names: WegDisplayNames | None = None,
     resolution_date: date | None = None,
+    recipients=None,
 ) -> bytes:
-    return render_pdf(build_weg_jahresabrechnung_html(run, lines, names, resolution_date))
+    return render_pdf(build_weg_jahresabrechnung_html(run, lines, names, resolution_date, recipients))

@@ -547,6 +547,28 @@ def _split(amount: Decimal, recipients: list[tuple[uuid.UUID, Fraction]]) -> lis
     return distribute_amount(amount, [fraction for _, fraction in recipients])
 
 
+def spitze_recipients_on(
+    unit: UnitInput, owner_periods: list[OwnerPeriodInput], spitze: Decimal, day: date
+) -> list[UnitRecipient]:
+    """The owners of a unit on `day` with their cent-exact shares of its Abrechnungsspitze (#901).
+
+    The rule of the key date (_key_date_recipients), applied to the day of the resolution instead: a
+    sole owner bears the whole Spitze, co-owners their mea_share over the sum of the shares active on
+    that day, the cents by largest remainder (ADR-0005) in the cover's order, and shares that add up to
+    neither 1 nor 100 are refused (#404). `owner_periods` is the unit's whole ownership history, also
+    of days outside the settlement period; a day without an owner is refused (a unit is never owner-less).
+    """
+    try:
+        cover = build_owner_cover(unit.id, day, day, owner_periods)
+    except (PeriodOverlapError, DistributionError) as exc:
+        raise WegValidationError(str(exc)) from exc
+    spans = _unit_owner_spans(unit, cover)
+    _require_share_sums(unit, spans)
+    recipients = _key_date_recipients(unit, cover, spans, day)
+    return [UnitRecipient(owner_profile_id=owner_id, amount=share)
+            for (owner_id, _fraction), share in zip(recipients, _split(spitze, recipients))]
+
+
 def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
     """Compute the objektweite WEG-Jahresabrechnung (m4 section 2, ADR-0007)."""
     _validate(inp)
