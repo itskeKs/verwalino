@@ -977,6 +977,15 @@ months in muted small text (`83,34 € (Jan–Apr)`, `83,33 € (Mai–Dez)`, fo
 date and size formats"). The amounts stay unbroken and the column scrolls with its table at
 360 px. The plan PDF prints the same lines with `EUR` in its `Monatlich (Hausgeld)` column.
 
+Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
+1.000,00 € and zero reserve, 1.000,00 € being 4 × 83,34 € + 8 × 83,33 €; the 360 px views are
+scrolled to the amounts. Before views show main revision `4057fd78`, after views this change.
+
+| Installments state | 1280 px | 360 px |
+| --- | --- | --- |
+| Calculated | [before](docs/assets/design/economic-plan-installments/calculated-before-1280.png) · [after](docs/assets/design/economic-plan-installments/calculated-after-1280.png) | [before](docs/assets/design/economic-plan-installments/calculated-before-360.png) · [after](docs/assets/design/economic-plan-installments/calculated-after-360.png) |
+| Finalized | [before](docs/assets/design/economic-plan-installments/finalized-before-1280.png) · [after](docs/assets/design/economic-plan-installments/finalized-after-1280.png) | [before](docs/assets/design/economic-plan-installments/finalized-before-360.png) · [after](docs/assets/design/economic-plan-installments/finalized-after-360.png) |
+
 Each owner-advance row shows `Einheit {number} – {location}` below the owner's
 name (location omitted when empty). The existing unit reference is resolved against
 the property's current units in calculated and finalized views; these are current

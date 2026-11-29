@@ -207,7 +207,7 @@ def installment_split(browser_world, table_plan):
     b, w = browser_world, table_plan
 
     async def check():
-        console_errors = []
+        console_errors, failures = [], []
         b.page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
         table = b.page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True).locator("..").locator("table")
         for width in (1280, 360):
@@ -222,13 +222,15 @@ def installment_split(browser_world, table_plan):
                 directory = Path(__file__).resolve().parents[3] / "docs/assets/design/economic-plan-installments"
                 directory.mkdir(parents=True, exist_ok=True)
                 await b.page.screenshot(path=str(directory / f"{w['state']}-{phase}-{width}.png"), animations="disabled")
-            row = table.locator("tbody tr")
-            assert await row.count() == 1
-            await expect(row).to_contain_text("1.000,00 €")
-            await expect(row).to_contain_text("83,34 € (Jan–Apr)")
-            await expect(row).to_contain_text("83,33 € (Mai–Dez)")
+            rows = await table.locator("tbody tr").all_inner_texts()
+            text = " ".join(" ".join(rows).split())
+            for expected in ("1.000,00 €", "83,34 € (Jan–Apr)", "83,33 € (Mai–Dez)"):
+                if len(rows) != 1 or expected not in text:
+                    failures.append(f"{width}: {len(rows)} rows, {expected!r} not in {text!r}")
             geometry = await b.page.locator("main").evaluate("el => ({width: el.clientWidth, content: el.scrollWidth})")
-            assert geometry["content"] <= geometry["width"], geometry
+            if geometry["content"] > geometry["width"]:
+                failures.append(f"{width}: main content overflows: {geometry}")
+        assert not failures, "\n".join(failures)
         assert not console_errors and not b.errors, (console_errors, b.errors)
 
     b.run(check())
