@@ -1662,8 +1662,12 @@ live/source/contact rights and the existing financial lock. The existing pure
 tenant ledger (Mietkonto) computes expected amount (Soll) and net balance separately per lease with rent history and
 exclusive database end dates. Actual (Ist) follows exclusively the assigned rent month
 of active booked KALTMIETE/NK (IN minus OUT); unassigned amounts are reported
-separately. Credit balances from other leases are not offset. The scope must cover the entire
-relevant history; incoherent sources yield 409 instead of partial figures.
+separately. Credit balances from other leases are not offset. The cumulative arrears of a lease count
+every booked rent payment of it, whichever accounting scope's account received it, like the open items (#805,
+#803): the payments of other scopes come from the database function `lease_payments_outside_scope` (0194) as
+amounts only, for all leases in one query (`PaymentRepository.list_outside_scope_for_leases`), never one query
+per lease. The month's receipts and the unassigned amount stay what the selected scope itself received. The
+scope must cover the entire relevant history; incoherent sources yield 409 instead of partial figures.
 Vacancy uses current units and the occupancy at month end. No new
 persistence, migration, rebooking or reconstruction of historical unit versions.
 

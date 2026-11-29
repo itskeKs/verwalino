@@ -162,7 +162,10 @@ the interest is computed from the payments). A booked payment of the lease that
 belongs to no scope at all is counted in the same summed amount. Hausgeld
 payments of a WEG scope, deposit payments, payments of another lease of the
 tenant, reversed payments and their reversals, drafts and payments assigned to a
-month outside the requested period never count. Owner accounts and WEG
+month outside the requested period never count. The arrears on the dashboard
+and the advances credited by a Nebenkosten statement follow the same rule: a
+payment or advance booked into another scope's account counts, and only its
+amount, never the payment, reaches the caller. Owner accounts and WEG
 statements are unchanged. Nothing prevents two rental scopes on one property;
 a payment on a wrong account is booked as it happened.
 

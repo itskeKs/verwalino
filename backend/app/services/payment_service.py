@@ -997,18 +997,6 @@ class PaymentService:
                 return True
         return False
 
-    async def derive_nk_advance_total(
-        self, lease_agreement_id: uuid.UUID, period_year: int
-    ) -> Decimal:
-        """DERIVED NK-Vorauszahlung sum for the BK abrechnung (§6.2)."""
-        rows = await self._repo.derived_for_nk(lease_agreement_id, period_year)
-        filt = AdvanceFilter(
-            types=frozenset({"NK_VORAUSZAHLUNG"}),
-            year=period_year,
-            lease_agreement_id=lease_agreement_id,
-        )
-        return derive_advance_total([to_payment_input(p) for p in rows], filt)
-
     async def derive_nk_advance_total_for_period(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,
         *, payment_type: str = "NK_VORAUSZAHLUNG",
@@ -1089,6 +1077,11 @@ class PaymentService:
         if lease is None:
             raise HTTPException(404, "Lease agreement not found")
         rows = await self._repo.derived_for_nk_for_lease(lease_agreement_id, payment_type=payment_type)
+        # The advances of a lease credit its statement whichever accounting scope's account received them (#805, as
+        # the debt of #803): the ones the selected scope cannot read come as amounts only, selected like the ones it
+        # reads (the type and an assigned year), and are credited by the month they are assigned to.
+        elsewhere = await self._repo.list_outside_scope_for_lease(lease.id, [p.id for p in rows])
+        rows = [*rows, *(p for p in elsewhere if p.payment_type == payment_type and p.period_year is not None)]
         if not classify or not rows or payment_type != "NK_VORAUSZAHLUNG":
             return lease, [to_payment_input(p) for p in rows]
         history = await LeaseRentChangeRepository(self._session, self._org_id).list_for_lease(lease.id)
