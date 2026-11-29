@@ -22,6 +22,12 @@ it.each([1, 3, 28, 31, null])("shows resolved due day %s without changing histor
   mocks({ ...draft, monthly_due_day: day }); show();
   expect(await screen.findByText(`Fälligkeit: jeweils zum ${day ?? 1}. des Monats`)).toBeVisible();
 });
+it("names the rule that moves a due date below the plan's due day", async () => {
+  mocks({ ...draft, monthly_due_day: 1 }); show();
+  expect(await screen.findByText("Fälligkeit: jeweils zum 1. des Monats")).toBeVisible();
+  expect(screen.getByText("Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste Werktag. "
+    + "Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach dem Ende des Plans, gilt der letzte Tag des Plans.")).toBeVisible();
+});
 it("rehydrates uncomputed stored rows and reserve on reload and computes exact category IDs/strings", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue(draft);
   let view = show(); await screen.findByDisplayValue("7100.10");

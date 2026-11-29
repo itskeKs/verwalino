@@ -3333,11 +3333,34 @@ def test_the_property_an_owner_account_reads_payments_for_comes_from_the_request
 
     asked, scope, plan = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     read = PaymentService.owner_payments_property
-    assert read(SimpleNamespace(property_id=scope), SimpleNamespace(property_id=plan), asked) == asked
+    # A property asked for is read when the scope and the plan name the same one, or when they name none.
+    assert read(SimpleNamespace(property_id=asked), SimpleNamespace(property_id=asked), asked) == asked
+    assert read(SimpleNamespace(property_id=asked), None, asked) == asked
+    assert read(None, SimpleNamespace(property_id=asked), asked) == asked
+    assert read(None, None, asked) == asked
     assert read(SimpleNamespace(property_id=scope), SimpleNamespace(property_id=plan)) == scope
     assert read(None, SimpleNamespace(property_id=plan)) == plan
     # Without a property, a scope and a plan the account is the owner's over every property.
     assert read(None, None) is None
+
+
+@pytest.mark.no_db
+def test_an_owner_account_refuses_a_property_that_differs_from_its_scope_or_its_plan():
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    from app.services.payment_service import PaymentService
+
+    asked, other = uuid.uuid4(), uuid.uuid4()
+    read = PaymentService.owner_payments_property
+    for sphere, plan, detail in (
+        (SimpleNamespace(property_id=other), None, "Property differs from accounting scope"),
+        (SimpleNamespace(property_id=other), SimpleNamespace(property_id=asked), "Property differs from accounting scope"),
+        (None, SimpleNamespace(property_id=other), "Property differs from economic plan"),
+        (SimpleNamespace(property_id=asked), SimpleNamespace(property_id=other), "Property differs from economic plan"),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            read(sphere, plan, asked)
+        assert (refused.value.status_code, refused.value.detail) == (422, detail)
 
 
 @pytest.mark.no_db
