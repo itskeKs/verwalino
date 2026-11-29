@@ -55,7 +55,7 @@ The bounded provider transport/settings decision is described in [ADR 0014](adr/
 
 | Feature | Status | Location |
 | --- | --- | --- |
-| Create/edit property (rental/WEG/SEV/mixed) | ✅ including reference-protected deletion | `api/properties.py`, `pages/PropertiesPage.tsx`, T56, [usage](operations/selector-pages.md) |
+| Create/edit property (rental/WEG/SEV/mixed) | ✅ including reference-protected deletion; the PLZ is five digits or empty and a wrong one is refused at the field (#611) | `api/properties.py`, `pages/PropertiesPage.tsx`, T56, [usage](operations/selector-pages.md) |
 | Year built, total area | ✅ optional, stored explicitly | `models/property.py` (`construction_year`, `total_area`), `pages/PropertyDetailPage.tsx`, T55, [usage](operations/selector-pages.md) |
 | Photos | ❌ | – |
 | Units (name, type, area, heated area) | ✅ names over 50 characters are rejected when editing; the form keeps the entered name and shows the error at the field | `api/units.py`, `pages/PropertyDetailPage.tsx`, #214 |
@@ -136,7 +136,7 @@ The bounded provider transport/settings decision is described in [ADR 0014](adr/
 | Asset report (Vermögensbericht) § 28 Abs. 4 WEG | ✅ includes confirmed deletion of empty drafts; bookings, ledger and retained evidence refuse deletion (#199) | `engine/vermoegensbericht.py`, `services/vermoegensbericht_pdf.py`, `pages/AssetReportsPage.tsx` |
 | Special levy (Sonderumlage) | ✅ new levies require an adopted same-property resolution; historical unlinked levies can be linked once without changing frozen MEA shares, owner accounts or dunning; register/levy cross-links respect disclosure grants; the WEG annual settlement counts the levies due in its period as an additional Soll of the owner (Spitze, “Sonderumlage gezahlt”, payment amount; engine `m4.10.0`, #405; the rule awaits confirmation by a WEG specialist); a sale, a start or end moved across the due date or a corrected share moves the unit's amount to the owners of the due date by superseding the allocation rows (#681) | `models/special_levy.py`, `api/special_levies.py`, `services/special_levy_service.py`, `pages/SpecialLeviesPage.tsx`, T32, T33, [usage](operations/weg.md) |
 | Mid-year owner change | ✅ annual settlement remains day-accurate and its plan Soll follows dated ownership (#402); dated plan/report recipients, successor Hausgeld and shared recipient retention (#207) | `api/ownership.py`, `services/weg_settlement_service.py`, T26, [usage](operations/tenancies-and-rent.md) |
-| Owners' meeting, minutes, resolution register | ✅ immutable meeting date and separate entry date in page and new PDF extracts | `api/meetings.py`, `pages/MeetingDetailPage.tsx`, `pages/ResolutionRegisterPage.tsx` |
+| Owners' meeting, minutes, resolution register | ✅ immutable meeting date and separate entry date in page and new PDF extracts; a planned meeting is deleted with its TOPs and resolutions unless one of them is in the register (#529) | `api/meetings.py`, `pages/MeetingDetailPage.tsx`, `pages/ResolutionRegisterPage.tsx` |
 | Meeting invitation as PDF | ✅ one page per owner, hint for less than three weeks' notice (§ 24 Abs. 4 WEG) | `api/meetings.py` (`/{id}/invitation.pdf`), `services/meeting_pdf.py`, T34, [usage](operations/weg.md) |
 
 ## Dunning, deadlines, tasks
