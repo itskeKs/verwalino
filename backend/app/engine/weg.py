@@ -21,20 +21,21 @@ Flow (m4 section 10.1):
        - if reserve_relevant: it is a RESERVE CONTRIBUTION (Vermoegensbildung),
          distributed to owners by key but summed into the reserve subtotal, NOT
          into OWNER_COST_TOTAL (m4 section 3).
-       - else: a normal cost; distribute over all (unit, owner-slice) cells via
-         the SINGLE central Largest-Remainder pass (distribute_amount, ADR-0005),
-         with the co-ownership mea_share split folded into the cell weights so a
-         co-owned unit's share is split exactly among co-owners.
-  4. per owner: sum the rounded position shares into three subtotals
-     (umlagefaehig / nicht umlagefaehig / reserve), OWNER_COST_TOTAL = the first
-     two; ABRECHNUNGSSPITZE = OWNER_COST_TOTAL + planned reserve Soll - PLAN_ADVANCE
-     - the owner's special levy Soll (WEMoG, ADR-0007, amendment #405).
+       - else: a normal cost; distribute over the UNITS via the SINGLE central
+         Largest-Remainder pass (distribute_amount, ADR-0005). Costs are not split by
+         ownership days (#899): a unit's amount goes to the owners of the unit on the
+         key date, the last day of the settlement period, co-owners by their shares.
+  4. per UNIT: ABRECHNUNGSSPITZE = unit costs + planned reserve Soll - the unit's
+     Hausgeld Soll - the unit's special levy Soll (WEMoG, ADR-0007, amendments #405,
+     #899); one amount per unit, given to the owners of the unit on the key date
+     (UnitResult). Per owner: the sum of the shares received, the owner's cost shares
+     and the owner's OWN Hausgeld Soll, payments and levy block.
   5. build the reserve development (opening + Σ contributions - withdrawals ==
      closing, checked fail-loud).
 
 The Decimal arithmetic for the per-cell weight and the single rounding pass is
-the SAME as M3's distribution.py -- only the cell universe (owner slices) and
-the addressee aggregation (per owner) differ.
+the SAME as M3's distribution.py -- only the cell universe (units) and the
+addressee aggregation (per owner on the key date) differ.
 """
 
 from __future__ import annotations
@@ -69,6 +70,8 @@ from app.engine.types import (
     ReserveDevelopment,
     ResultLine,
     UnitInput,
+    UnitRecipient,
+    UnitResult,
     WegCostPositionInput,
     WegResult,
     WegSettlementInput,
@@ -343,27 +346,6 @@ def _require_levy_owners(
                 raise WegLevyOwnerError(levy_id, amounts[levy_id], unit_id, numbers.get(unit_id, str(unit_id)), due)
 
 
-def _owner_time_weight(
-    spans: list[_OwnerSpan], index: int, sp_from: date, sp_to: date
-) -> Fraction:
-    """The fraction of its unit's key share an owner slice bears for one service period.
-
-    Sum over the unit's spans of (service-period days inside the span / service-period days)
-    times the owner's fraction in that span. Over all slices of a unit this is exactly the
-    service-period days inside the settlement period over the service-period days, whatever
-    scale the shares were entered in. Exact rational, like the cell weights (ADR-0005).
-    """
-    sp_total = day_count(sp_from, sp_to)
-    return sum(
-        (
-            Fraction(overlap_days(sp_from, sp_to, span.start, span.end), sp_total) * span.fractions[index]
-            for span in spans
-            if index in span.fractions
-        ),
-        Fraction(0),
-    )
-
-
 def _validate(inp: WegSettlementInput) -> None:
     """Pre-computation validation (m4 section 10.1). Escalate, never guess."""
     if inp.period_end < inp.period_start:
@@ -430,46 +412,62 @@ def _validate(inp: WegSettlementInput) -> None:
             )
         seen.add(adv.owner_profile_id)
 
+    # The Soll per unit (#899): one entry per unit of the property, and the owners' Hausgeld Soll
+    # adds up to the units' Soll, so Σ owner payments and Σ unit Spitzen describe the same money.
+    unit_ids = {unit.id for unit in inp.units}
+    seen_units: set[uuid.UUID] = set()
+    for plan_unit in inp.plan_units:
+        if plan_unit.unit_id not in unit_ids:
+            raise WegValidationError(f"Plan Soll for unit {plan_unit.unit_id}, which is not a unit of the property")
+        if plan_unit.unit_id in seen_units:
+            raise WegValidationError(f"Duplicate plan Soll for unit {plan_unit.unit_id}")
+        seen_units.add(plan_unit.unit_id)
+    owners_soll = sum((_money(adv.plan_advance_total) for adv in inp.plan_advances), Decimal("0.00"))
+    units_soll = sum((_money(unit.plan_advance_total) for unit in inp.plan_units), Decimal("0.00"))
+    if owners_soll != units_soll:
+        raise WegValidationError(
+            f"Hausgeld Soll of the owners ({owners_soll}) differs from the Soll of the units ({units_soll}) "
+            f"-- the plan Soll per owner and per unit must add up to the same amount (escalate, #899)."
+        )
+    for levy in inp.special_levies:
+        if levy.unit_id not in unit_ids:
+            raise WegValidationError(
+                f"Special levy {levy.special_levy_id} names unit {levy.unit_id}, which is not a unit of the property"
+            )
+
 
 def _distribute_one_position(
     pos: WegCostPositionInput,
     units: list[UnitInput],
-    owner_covers: dict[uuid.UUID, list[OwnerCoverPeriod]],
-    owner_spans: dict[uuid.UUID, list[_OwnerSpan]],
     period_start: date,
     period_end: date,
-) -> list[tuple[uuid.UUID, OwnerCoverPeriod, Decimal, Decimal | None, Decimal | None, int, int]]:
-    """Build the rounded (owner-slice) cells for ONE position.
+) -> list[tuple[uuid.UUID, Decimal, Decimal | None, Decimal | None, int, int]]:
+    """Build the rounded per-UNIT cells for ONE position (#899).
 
     Returns tuples
-      (unit_id, owner_slice, amount, key_base_share, key_base_total,
-       billed_days, sp_total_days)
-    one per (unit, owner-slice) cell with a non-zero time factor. The single
-    Largest-Remainder pass (distribute_amount, ADR-0005) runs over ALL cells of
-    the position so Σ rounded == total exactly, where total is the effective
-    total windowed to the settlement period for weighted keys (ADR-0004).
+      (unit_id, amount, key_base_share, key_base_total, billed_days, sp_total_days)
+    one per unit the position reaches. The single Largest-Remainder pass
+    (distribute_amount, ADR-0005) runs over ALL units of the position so Σ rounded == total
+    exactly, where total is the effective total windowed to the settlement period for weighted
+    keys (ADR-0004). The cost is not split by ownership days: a unit's amount belongs to the
+    owners of the unit on the key date (compute_weg_jahresabrechnung).
 
-    Cell exact weight (mirrors M3 distribution.py, plus the co-owner stage):
-       weight = (unit_key_share) * _owner_time_weight(slice, service period)
-    where the owner time weight is the days of each ownership span inside the service
-    period over its days, times the owner's fraction of the unit in that span (1 for a
-    sole owner, else mea_share over the sum of the active mea_share values, #404).
+    Cell exact weight (mirrors M3 distribution.py): the unit's key share, or for the direct keys
+    (EXTERNE_ABRECHNUNG / MANUELLER_BETRAG, m4 section 4.5) the unit's own amount. `billed_days`
+    are the days of the service period inside the settlement period, `sp_total_days` all of them.
     """
     key = pos.owner_distribution_key
     total = _windowed_effective_total(pos, period_start, period_end)
     sp_from = pos.service_period_from
     sp_to = pos.service_period_to
     sp_total = day_count(sp_from, sp_to)
+    billed = overlap_days(sp_from, sp_to, period_start, period_end)
 
-    # spec: (unit_id, slice, exact_weight, base_share, base_total, billed_days)
-    cell_specs: list[
-        tuple[uuid.UUID, OwnerCoverPeriod, Decimal, Decimal | None, Decimal | None, int]
-    ] = []
+    # spec: (unit_id, exact_weight, base_share, base_total)
+    cell_specs: list[tuple[uuid.UUID, Fraction, Decimal | None, Decimal | None]] = []
 
     if key in DIRECT_KEYS:
-        # Direct per-unit amounts (EXTERNE_ABRECHNUNG / MANUELLER_BETRAG): the
-        # owner side still attributes the per-unit amount to that unit's owner(s),
-        # split by time and co-ownership.
+        # Direct per-unit amounts (EXTERNE_ABRECHNUNG / MANUELLER_BETRAG).
         if key == "EXTERNE_ABRECHNUNG":
             items = [(e.unit_id, e.tenant_amount) for e in pos.external_amounts]
         else:
@@ -492,14 +490,7 @@ def _distribute_one_position(
             amt = per_unit.get(unit.id)
             if amt is None:
                 continue
-            slices = owner_covers.get(unit.id, [])
-            for index, sl in enumerate(slices):
-                time_weight = _owner_time_weight(owner_spans[unit.id], index, sp_from, sp_to)
-                if time_weight == 0:
-                    continue
-                weight = Fraction(amt) * time_weight
-                billed = overlap_days(sp_from, sp_to, sl.start, sl.end)
-                cell_specs.append((unit.id, sl, weight, amt, None, billed))
+            cell_specs.append((unit.id, Fraction(amt), amt, None))
     elif key in WEIGHTED_KEYS:
         participating = [u for u in units if _participates(u, key)]
         weights = {u.id: _unit_weight(u, key) for u in participating}
@@ -517,30 +508,43 @@ def _distribute_one_position(
         # the exact shares exact, so Σ rounded == windowed total always.
         for unit in participating:
             w = weights[unit.id]
-            key_share = Fraction(w) / Fraction(weight_sum)
-            slices = owner_covers.get(unit.id, [])
-            for index, sl in enumerate(slices):
-                time_weight = _owner_time_weight(owner_spans[unit.id], index, sp_from, sp_to)
-                if time_weight == 0:
-                    continue
-                weight = key_share * time_weight
-                billed = overlap_days(sp_from, sp_to, sl.start, sl.end)
-                cell_specs.append((unit.id, sl, weight, w, weight_sum, billed))
+            cell_specs.append((unit.id, Fraction(w) / Fraction(weight_sum), w, weight_sum))
     else:
         raise DistributionError(f"Unsupported distribution key: {key}")
 
     if not cell_specs:
         return []
 
-    cell_weights = [spec[2] for spec in cell_specs]
-    rounded = distribute_amount(total, cell_weights)
+    rounded = distribute_amount(total, [spec[1] for spec in cell_specs])
+    return [
+        (unit_id, amount, base_share, base_total, billed, sp_total)
+        for (unit_id, _w, base_share, base_total), amount in zip(cell_specs, rounded)
+    ]
 
-    out = []
-    for (unit_id, sl, _w, base_share, base_total, billed), amount in zip(
-        cell_specs, rounded
-    ):
-        out.append((unit_id, sl, amount, base_share, base_total, billed, sp_total))
-    return out
+
+def _key_date_recipients(
+    unit: UnitInput, slices: list[OwnerCoverPeriod], spans: list[_OwnerSpan], key_date: date
+) -> list[tuple[uuid.UUID, Fraction]]:
+    """The owners of a unit on the key date with their fractions of the unit (#899).
+
+    A sole owner bears the whole unit, co-owners their mea_share over the sum of the shares active
+    on that day (the span of `_unit_owner_spans` holding the key date). The order is the cover's
+    (start, owner id), so a cent that cannot be split goes to the same co-owner on every run. The
+    fractions add up to exactly 1. The cover is gap-free (build_owner_cover), so a span holds the day.
+    """
+    span = next((sp for sp in spans if sp.start <= key_date <= sp.end), None)
+    if span is None:
+        raise WegValidationError(f"No owner of unit {unit.number} ({unit.id}) on the key date {key_date} (escalate).")
+    shares: dict[uuid.UUID, Fraction] = {}
+    for index, fraction in span.fractions.items():
+        owner = slices[index].owner_profile_id
+        shares[owner] = shares.get(owner, Fraction(0)) + fraction
+    return list(shares.items())
+
+
+def _split(amount: Decimal, recipients: list[tuple[uuid.UUID, Fraction]]) -> list[Decimal]:
+    """Divide a cent-exact amount among the key date's owners; Σ shares == amount (ADR-0005)."""
+    return distribute_amount(amount, [fraction for _, fraction in recipients])
 
 
 def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
@@ -549,6 +553,7 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
 
     units = list(inp.units)
     owner_periods = list(inp.owner_periods)
+    key_date = inp.period_end
 
     # 2. Build each unit's gap-free owner cover (escalates on an ownership gap).
     #    build_owner_cover raises PeriodOverlapError (a ValueError subclass) on a
@@ -572,52 +577,63 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
         _require_share_sums(unit, owner_spans[unit.id])
     _require_levy_owners(inp, units, owner_periods)
 
+    # The owners of every unit on the key date (#899): they receive the unit's costs and its Spitze.
+    recipients = {
+        unit.id: _key_date_recipients(unit, owner_covers[unit.id], owner_spans[unit.id], key_date)
+        for unit in units
+    }
+
     # Deterministic position order (by category_code then id) -> reproducible
     # sort_order + snapshot.
     positions = sorted(
         inp.cost_positions, key=lambda p: (p.category_code, str(p.cost_entry_id))
     )
 
-    # Accumulators per owner.
+    # Accumulators per owner and per unit.
     owner_cost_lines: dict[uuid.UUID, list[ResultLine]] = {}
     owner_umlagefaehig: dict[uuid.UUID, Decimal] = {}
     owner_nicht: dict[uuid.UUID, Decimal] = {}
     owner_reserve: dict[uuid.UUID, Decimal] = {}
     computation: list[OwnerCostStep] = []
+    unit_cost: dict[uuid.UUID, Decimal] = {}
+    units_with_cells: set[uuid.UUID] = set()
 
     cost_total = Decimal("0.00")
     reserve_contrib_total = Decimal("0.00")
 
     sort_order = 0
     for pos in positions:
-        cells = _distribute_one_position(
-            pos, units, owner_covers, owner_spans, inp.period_start, inp.period_end
-        )
+        cells = _distribute_one_position(pos, units, inp.period_start, inp.period_end)
         if not cells:
             continue
 
-        # Aggregate the cells per owner for THIS position (a co-owner or an
-        # unterjaehriger Eigentuemerwechsel yields several cells per owner; sum
-        # them -- already cent-exact per cell, add without re-rounding).
+        # The unit's amount goes to the owners of the unit on the key date, co-owners by their
+        # shares (cent-exact). Aggregate per owner for THIS position (an owner of several units
+        # yields several cells; sum them -- already cent-exact per cell, add without re-rounding).
         per_owner: dict[
             uuid.UUID,
             tuple[Decimal, Decimal | None, Decimal | None, int, int],
         ] = {}
         # value: (amount, base_share, base_total, billed_days, sp_total)
-        for unit_id, sl, amount, base_share, base_total, billed, sp_total in cells:
-            owner_id = sl.owner_profile_id
-            prev = per_owner.get(owner_id)
-            if prev is None:
-                per_owner[owner_id] = (amount, base_share, base_total, billed, sp_total)
-            else:
-                p_amt, p_bs, p_bt, p_billed, p_sp = prev
-                per_owner[owner_id] = (
-                    p_amt + amount,
-                    p_bs,
-                    p_bt,
-                    max(p_billed, billed),
-                    p_sp,
-                )
+        for unit_id, unit_amount, base_share, base_total, billed, sp_total in cells:
+            units_with_cells.add(unit_id)
+            if not pos.reserve_relevant:
+                unit_cost[unit_id] = unit_cost.get(unit_id, Decimal("0.00")) + unit_amount
+            for (owner_id, _fraction), amount in zip(
+                recipients[unit_id], _split(unit_amount, recipients[unit_id])
+            ):
+                prev = per_owner.get(owner_id)
+                if prev is None:
+                    per_owner[owner_id] = (amount, base_share, base_total, billed, sp_total)
+                else:
+                    p_amt, p_bs, p_bt, p_billed, p_sp = prev
+                    per_owner[owner_id] = (
+                        p_amt + amount,
+                        p_bs,
+                        p_bt,
+                        max(p_billed, billed),
+                        p_sp,
+                    )
 
         eff_total = _money(_windowed_effective_total(pos, inp.period_start, inp.period_end))
         is_reserve = pos.reserve_relevant
@@ -685,30 +701,72 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
             )
         sort_order += 1
 
-    # Plan-Soll per owner (the Abrechnungsspitze subtrahend, ADR-0007).
+    # Soll per owner (the owner's own Hausgeld block, ADR-0007) and per unit (the Spitze subtrahend, #899).
     plan_by_owner = {a.owner_profile_id: _money(a.plan_advance_total) for a in inp.plan_advances}
-    reserve_soll_by_owner = {a.owner_profile_id: _money(a.plan_advance_total) for a in inp.plan_reserve}
+    plan_by_unit = {u.unit_id: u for u in inp.plan_units}
     paid_by_owner = {a.owner_profile_id: _money(a.plan_advance_total) for a in inp.paid_advances}
     # Special levies are an additional Soll of the owner the allocation names (#405); their
     # payments are the net booked SONDERZAHLUNG. The shares are cent-exact allocations of the
-    # levy, so nothing is rounded here.
+    # levy, so nothing is rounded here. The owner's own block keeps the owner's shares, the unit's
+    # Spitze subtracts the levies of the unit.
     levy_soll_by_owner: dict[uuid.UUID, Decimal] = {}
+    levy_soll_by_unit: dict[uuid.UUID, Decimal] = {}
     for levy in inp.special_levies:
         levy_soll_by_owner[levy.owner_profile_id] = (
             levy_soll_by_owner.get(levy.owner_profile_id, Decimal("0.00")) + levy.amount)
+        levy_soll_by_unit[levy.unit_id] = levy_soll_by_unit.get(levy.unit_id, Decimal("0.00")) + levy.amount
     levy_paid_by_owner = {a.owner_profile_id: _money(a.plan_advance_total) for a in inp.levy_paid}
+
+    # The Abrechnungsspitze per unit (#899): costs + planned reserve Soll - Hausgeld Soll - levy Soll,
+    # one amount, cent-exact, divided among the owners of the unit on the key date.
+    unit_results: list[UnitResult] = []
+    spitze_by_owner: dict[uuid.UUID, Decimal] = {}
+    reserve_soll_by_owner: dict[uuid.UUID, Decimal] = {}
+    unit_owner_ids: set[uuid.UUID] = set()
+    abr_total = Decimal("0.00")
+    for unit in sorted(units, key=lambda u: (u.number, str(u.id))):
+        planned = plan_by_unit.get(unit.id)
+        plan_advance = _money(planned.plan_advance_total) if planned else Decimal("0.00")
+        plan_reserve = _money(planned.plan_reserve_total) if planned else Decimal("0.00")
+        levy_soll = _money(levy_soll_by_unit.get(unit.id, Decimal("0.00")))
+        if not (unit.id in units_with_cells or plan_advance or plan_reserve or levy_soll):
+            continue
+        unit_costs = _money(unit_cost.get(unit.id, Decimal("0.00")))
+        spitze = _money(unit_costs + plan_reserve - plan_advance - levy_soll)
+        shares = _split(spitze, recipients[unit.id])
+        for (owner_id, _fraction), share, reserve_share in zip(
+            recipients[unit.id], shares, _split(plan_reserve, recipients[unit.id])
+        ):
+            spitze_by_owner[owner_id] = spitze_by_owner.get(owner_id, Decimal("0.00")) + share
+            reserve_soll_by_owner[owner_id] = reserve_soll_by_owner.get(owner_id, Decimal("0.00")) + reserve_share
+            unit_owner_ids.add(owner_id)
+        abr_total += spitze
+        unit_results.append(
+            UnitResult(
+                unit_id=unit.id,
+                unit_number=unit.number,
+                key_date=key_date,
+                cost_total=unit_costs,
+                plan_reserve_soll=plan_reserve,
+                plan_advance=plan_advance,
+                levy_soll=levy_soll,
+                abrechnungsspitze=spitze,
+                recipients=tuple(
+                    UnitRecipient(owner_profile_id=owner_id, amount=share)
+                    for (owner_id, _fraction), share in zip(recipients[unit.id], shares)
+                ),
+            )
+        )
 
     # Payment-only owners still need their own account balance and credit;
     # this does not add any costs or plan Soll to their resolved Spitze.
     if inp.reserve_paid_contributions is not None:
         owner_reserve = {item.owner_profile_id: item.plan_advance_total for item in inp.reserve_paid_contributions}
-    billed_owner_ids = set(owner_cost_lines) | set(plan_by_owner) | set(reserve_soll_by_owner) | set(
-        levy_soll_by_owner)
+    billed_owner_ids = set(owner_cost_lines) | set(plan_by_owner) | unit_owner_ids | set(levy_soll_by_owner)
     all_owner_ids = billed_owner_ids | set(owner_reserve) | set(paid_by_owner) | set(levy_paid_by_owner)
 
     owners: list[OwnerResult] = []
     plan_advances_total = Decimal("0.00")
-    abr_total = Decimal("0.00")
     for owner_id in sorted(all_owner_ids, key=str):
         uml = owner_umlagefaehig.get(owner_id, Decimal("0.00"))
         nicht = owner_nicht.get(owner_id, Decimal("0.00"))
@@ -719,11 +777,10 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
         levy_soll = _money(levy_soll_by_owner.get(owner_id, Decimal("0.00")))
         levy_paid = levy_paid_by_owner.get(owner_id, Decimal("0.00"))
         levy_balance = _money(levy_soll - levy_paid)
-        spitze = _money(owner_cost_total + plan_reserve_soll - plan_advance - levy_soll)
+        spitze = _money(spitze_by_owner.get(owner_id, Decimal("0.00")))
         paid = paid_by_owner.get(owner_id)
         account_balance = _money(plan_advance - paid) if paid is not None else None
         plan_advances_total += plan_advance
-        abr_total += spitze
         owners.append(
             OwnerResult(
                 owner_profile_id=owner_id,
@@ -768,6 +825,7 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
         reserve_contributions_total=contributions,
         plan_advances_total=_money(plan_advances_total),
         abrechnungsspitze_total=_money(abr_total),
+        units=tuple(unit_results),
     )
 
 

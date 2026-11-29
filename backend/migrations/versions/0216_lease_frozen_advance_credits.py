@@ -27,16 +27,16 @@ The function has the attributes of the other reach functions (definer rights, fi
 EXECUTE for the runtime role only). No row is read or rewritten by the migration and no data can be lost:
 ``downgrade()`` drops the function.
 
-Revision ID: 0213
-Revises: 0212
+Revision ID: 0216
+Revises: 0215
 Create Date: 2026-11-29
 """
 from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0213"
-down_revision: Union[str, None] = "0212"
+revision: str = "0216"
+down_revision: Union[str, None] = "0215"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -93,7 +93,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         """What the finalized statements of the lease credited of one advance type, in every accounting scope (#805).
 
         The active finalized tenant statements whose period shares a calendar year with `period_start`..`period_end`,
-        the ones of the selected scope and of the others alike, from `lease_frozen_advance_credits` (0213): row
+        the ones of the selected scope and of the others alike, from `lease_frozen_advance_credits` (0216): row
         security shows a session its own scope's runs only, and a credit has to be reconciled with what every
         statement of the lease froze. Only the frozen credits come back (period, credit per year and month, and for
         a snapshot without a breakdown its lease end and total), never a run, its scope or anything else of it. One

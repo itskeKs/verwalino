@@ -99,11 +99,11 @@ async def inventory(db):
         AND (c.relname IN ('organization','cost_category') OR EXISTS(
           SELECT 1 FROM pg_attribute org WHERE org.attrelid=c.oid AND org.attname='organization_id'))
       GROUP BY c.oid,c.relname ORDER BY c.relname"""))).mappings().all()
-    # Password-reset links, invitations and second-factor credentials are
+    # Password-reset links, invitations, second-factor credentials and signed-out sessions are
     # credential infrastructure, never data.
     return {r["name"]: r for r in rows if r["name"] not in {
         "password_reset_request", "user_invitation",
-        "user_second_factor", "user_recovery_code",
+        "user_second_factor", "user_recovery_code", "session_revocation",
         "organization_deletion", "organization_ai_settings",
         # Working data of the declaration import: copies of text the exported originals already hold.
         "declaration_page_reading",
