@@ -284,6 +284,7 @@ PROBES: dict[str, Probe] = {
         run(WEG, "x.id AS run_id,e.id AS entry_id", "JOIN reserve_ledger_entry e ON e.organization_id=x.organization_id AND e.settlement_run_id=x.id"),
         body={'reason': 'Foreign deletion probe'}),
     "GET /api/weg-settlements/{run_id}/pdf": Probe(run(WEG)),
+    "PUT /api/weg-settlements/{run_id}/resolution": Probe(run(WEG), body={"resolution_id": "00000000-0000-0000-0000-000000000001"}),
     "PATCH /api/weg-settlements/{run_id}/economic-plan": Probe(
         run(WEG, "x.id AS run_id, x.economic_plan_id AS expected_plan_id, x.economic_plan_id AS successor_id", WEG_PLAN),
         body={"expected_plan_id": "{expected_plan_id}", "successor_id": "{successor_id}", "reason": "Isolation", "confirmed": True}),

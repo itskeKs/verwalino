@@ -3142,8 +3142,9 @@ def test_pdf_names_the_basis_of_the_paid_hausgeld_by_the_frozen_engine_version(v
     assert ('Sonderzahlungen dieses Eigentümers und Objekts mit Wertstellung im Abrechnungszeitraum' in html) == by_value_date
 
 
-def _statement_html(version, *, units=None, levy=False, owner_periods=None, spitze='-800.00'):
-    """The PDF page of one owner of a hand-built frozen statement; `units` is the per-unit block of engine m4.14.0."""
+def _statement_html(version, *, units=None, levy=False, owner_periods=None, spitze='-800.00', resolution_date=None):
+    """The PDF page of one owner of a hand-built frozen statement; `units` is the per-unit block of engine m4.14.0,
+    `resolution_date` the day of a linked resolution (#900)."""
     import hashlib
     from types import SimpleNamespace
     from app.services.weg_jahresabrechnung_pdf import build_weg_jahresabrechnung_html
@@ -3171,7 +3172,8 @@ def _statement_html(version, *, units=None, levy=False, owner_periods=None, spit
                  ('OWNER_COST_TOTAL', 'Summe anteilige Kosten (Ist)', '4200.00'),
                  ('RESERVE_SOLL', 'Ruecklagenzufuehrung laut Wirtschaftsplan (Soll)', '100.00'),
                  ('PLAN_ADVANCE', 'Soll', '7800.00'), ('ABRECHNUNGSSPITZE', 'Spitze', spitze)])]
-    html = build_weg_jahresabrechnung_html(run, lines)
+    html = (build_weg_jahresabrechnung_html(run, lines, resolution_date=resolution_date) if resolution_date
+            else build_weg_jahresabrechnung_html(run, lines))
     return html, hashlib.sha256(html.encode()).hexdigest()
 
 
