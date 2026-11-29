@@ -342,13 +342,26 @@ async def capture(browser, screen):
         await browser.page.screenshot(path=str(directory / f'levy-{screen}-after-{browser.page.viewport_size["width"]}.png'), full_page=True)
 
 
-async def prepare_levy_form(browser, width):
+async def capture_tall(browser, screen):
+    """The whole form and the new levy card; a 1000 px viewport cuts them off at 360 px."""
+    if os.environ.get('VERWALINO_CAPTURE_DESIGN') != '1':
+        return
+    page = browser.page
+    width = page.viewport_size['width']
+    await page.set_viewport_size({'width': width, 'height': 1500})
+    await capture(browser, screen)
+    await page.set_viewport_size({'width': width, 'height': 1000})
+
+
+async def prepare_levy_form(browser, width, with_scope=True):
     await browser.page.set_viewport_size({'width': width, 'height': 1000})
     await browser.visit('/sonderumlagen')
     await browser.select('WEG-Objekt *', browser.world.data['property']['id'])
-    await browser.scope(scope=browser.page.locator('div.card').first)
+    if with_scope:
+        await browser.scope(scope=browser.page.locator('div.card').first)
     form = browser.page.locator('form').filter(has=browser.page.get_by_role('heading', name='Sonderumlage anlegen'))
-    await browser.scope(scope=form)
+    if with_scope:
+        await browser.scope(scope=form, label='Abrechnungskreis der Sonderumlage')
     await form.get_by_label('Betrag (EUR) *', exact=True).fill('1200,00')
     await form.get_by_label('Fällig am *', exact=True).fill('2026-07-01')
     return form
@@ -378,6 +391,31 @@ async def browser_missing_resolution_feedback(browser_world):
     await capture(browser, 'missing-reference')
 
 
+@when(parsers.parse('the manager clicks create without an accounting scope in the browser at {width:d} pixels'))
+@browser_step
+async def browser_missing_scope(browser_world, width):
+    browser = browser_world
+    form = await prepare_levy_form(browser, width, with_scope=False)
+    await browser.select('Beschluss *', browser.world.data['levy_resolution']['id'], form)
+    requests = []
+    browser.page.on('request', lambda request: requests.append(request)
+        if request.method == 'POST' and '/api/special-levies' in request.url else None)
+    await form.get_by_role('button', name='Sonderumlage anlegen', exact=True).click()
+    browser.world.data['missing_scope_posts'] = requests
+
+
+@then("the browser names the Abrechnungskreis of the levy form and retains the inputs")
+@browser_step
+async def browser_missing_scope_feedback(browser_world):
+    browser = browser_world
+    await expect(browser.page.get_by_role('alert')).to_have_text('Bitte den Abrechnungskreis der Sonderumlage wählen.')
+    await expect(browser.page.get_by_label('Beschluss *', exact=True)).to_have_value(browser.world.data['levy_resolution']['id'])
+    await expect(browser.page.get_by_label('Betrag (EUR) *', exact=True)).to_have_value('1200,00')
+    await expect(browser.page.get_by_label('Fällig am *', exact=True)).to_have_value('2026-07-01')
+    assert browser.world.data['missing_scope_posts'] == []
+    await capture(browser, 'missing-scope')
+
+
 @when(parsers.parse('the manager creates the roof repair levy in the browser at {width:d} pixels'))
 @browser_step
 async def browser_create_levy(browser_world, width):
@@ -392,6 +430,16 @@ async def browser_create_levy(browser_world, width):
     browser.world.data['levy'] = await response.json()
     await expect(browser.page.get_by_role('cell', name='Anna Berg', exact=True)).to_be_visible()
     await capture(browser, 'page')
+
+
+@then('the browser confirms the saved levy and empties the amount')
+@browser_step
+async def browser_levy_confirmed(browser_world):
+    page = browser_world.page
+    await expect(page.get_by_role('status').filter(has_text='Sonderumlage gespeichert.')).to_be_visible()
+    await expect(page.get_by_label('Betrag (EUR) *', exact=True)).to_have_value('')
+    await expect(page.get_by_text('Bitte WEG-Objekt und Abrechnungskreis wählen.')).to_have_count(0)
+    await capture_tall(browser_world, 'saved')
 
 
 @then('the levy links to the meeting of 15 May and TOP 3')

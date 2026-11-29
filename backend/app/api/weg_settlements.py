@@ -151,6 +151,19 @@ class OwnerBalancePeriodOut(BaseModel):
     valid_to: str
 
 
+class OwnerUnitSpitzeOut(BaseModel):
+    """The Abrechnungsspitze of one unit and this owner's share of it (#899)."""
+
+    unit_number: str
+    key_date: str
+    cost_total: str
+    plan_reserve_soll: str
+    plan_advance: str
+    levy_soll: str
+    abrechnungsspitze: str
+    amount: str
+
+
 class OwnerBalanceOut(BaseModel):
     owner_profile_id: str
     owner_cost_total: str
@@ -162,6 +175,9 @@ class OwnerBalanceOut(BaseModel):
     levy_soll: str | None = None
     levy_paid: str | None = None
     levy_balance: str | None = None
+    # The units whose Abrechnungsspitze the owner receives as owner on the key date; absent in statements of
+    # engines before m4.14.0, whose Spitze is the owner's own.
+    units: list[OwnerUnitSpitzeOut] | None = None
     ownership_periods: list[OwnerBalancePeriodOut]
 
 

@@ -626,7 +626,32 @@ def owner_due_date(
     day = monthly_due_day if monthly_due_day is not None else 1
     if not 1 <= day <= 31:
         raise ValueError('Monthly due day must be between 1 and 31')
-    current = date(year, month, min(day, monthrange(year, month)[1]))
-    while current.weekday() >= 5 or current in public_holidays(current.year, federal_state):
-        current += timedelta(days=1)
-    return current
+    return next_working_day(date(year, month, min(day, monthrange(year, month)[1])), federal_state)
+
+
+def next_working_day(day: date, federal_state: FederalState | None = None) -> date:
+    """`day` itself when it is a working day, otherwise the next one: not a Saturday, a Sunday or a holiday (§ 193 BGB)."""
+    while day.weekday() >= 5 or day in public_holidays(day.year, federal_state):
+        day += timedelta(days=1)
+    return day
+
+
+def owner_installment_due_date(
+    year: int, month: int, monthly_due_day: int | None = None,
+    *, plan_start: date | None = None, plan_end: date | None = None,
+    federal_state: FederalState | None = None,
+) -> date:
+    """The day the Hausgeld installment of a calendar month falls due, inside its plan's period (#898).
+
+    The regular due date (`owner_due_date`), moved to the next working day on or after the plan's first
+    day when it lies before it (a plan that begins after the due day of its first month, § 193 BGB when
+    that day is a weekend or a holiday), and to the plan's last day when it lies after it (the last
+    installment of a plan that ends before its due day). Without a plan start or end that side stays as it
+    is. The owner on this date owes the whole installment.
+    """
+    due = owner_due_date(year, month, monthly_due_day, federal_state=federal_state)
+    if plan_start is not None and due < plan_start:
+        due = next_working_day(plan_start, federal_state)
+    if plan_end is not None and due > plan_end:
+        due = plan_end
+    return due

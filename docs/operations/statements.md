@@ -21,6 +21,25 @@ the application does not infer it. Direct per-unit amounts and internal
 HeizkostenV positions do not offer this combination. After the first affected
 statement is finalized, the shared rule cannot be changed or removed.
 
+## Objection notice in the tenant PDF
+
+The PDF of a finalized operating cost statement for a flat (unit usage “Wohnung”) ends with
+the Hinweis on the objection period of § 556 Abs. 3 BGB, in the wording the owner decided
+(#625):
+
+„Hinweis: Einwendungen gegen diese Abrechnung sind dem Vermieter spätestens bis zum Ablauf
+des zwölften Monats nach Zugang dieser Abrechnung mitzuteilen. Nach Ablauf dieser Frist können
+Einwendungen nicht mehr geltend gemacht werden, es sei denn, die verspätete Geltendmachung ist
+nicht zu vertreten (§ 556 Abs. 3 Satz 5 und 6 BGB).“
+
+§ 556 BGB covers residential leases, so the statements of commercial units, parking spaces and
+other units carry no such Hinweis. The usage is read from the unit frozen in the statement's
+snapshot, never from the live unit; a snapshot that does not name its addressee unit prints no
+Hinweis. The PDF is rendered from the snapshot on every download, so a statement finalized
+before this wording shows it from the next download on, with unchanged amounts and snapshot
+checksum; a PDF that was already sent by e-mail stays as sent, because the dispatch history
+opens the retained file.
+
 ## HeizkostenV calculation engine
 
 `app.engine.heizkosten.calculate_heating_costs(pools, context=...)` distributes
