@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { PersonDetailPage } from "./PersonDetailPage";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
-import type { Person } from "../api/types";
+import type { OwnershipRecord, Person, Property, Unit } from "../api/types";
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -110,4 +110,101 @@ it("clears retained contact values when a refresh confirms lost access", async (
   await screen.findByText(/Zugriff verweigert/);
   expect(screen.queryByText("private@example.test")).not.toBeInTheDocument();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+// "Eigentümer von Einheiten" (#610): the way from an owner to the unit's existing ownership form.
+function Where() { const here = useLocation(); return <p data-testid="where">{here.pathname}{here.search}</p>; }
+const sonnenhof = { id: "property", name: "Sonnenhof", management_type: "WEG" } as Property;
+const mietshaus = { id: "rental", name: "Mietshaus", management_type: "MIET" } as Property;
+const unitIn = (id: string, property_id: string, number: string): Unit => ({ id, property_id, number, location: "", area: null,
+  heated_area: null, usage_type: "WOHNUNG", mea: null, building_part: "" });
+const owned = (id: string, unit_id: string, extra: Partial<OwnershipRecord> = {}): OwnershipRecord => ({ id, unit_id,
+  owner_profile_id: "owner-one", valid_from: "2020-01-01", valid_to: null, mea_share: null, ...extra });
+function asOwner(rows: OwnershipRecord[] = [], canPrepare = true) {
+  vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: canPrepare });
+  vi.spyOn(endpoints, "listOwnerProfiles").mockResolvedValue([{ id: "owner-one", person_id: "one", notes: "" }]);
+  vi.spyOn(endpoints, "listTenantProfiles").mockResolvedValue([]);
+  vi.spyOn(endpoints, "listVendors").mockResolvedValue([]);
+  vi.spyOn(endpoints, "listProperties").mockResolvedValue([sonnenhof, mietshaus]);
+  vi.spyOn(endpoints, "listUnits").mockResolvedValue([unitIn("unit-1", "property", "1"), unitIn("unit-2", "property", "2"), unitIn("unit-rent", "rental", "7")]);
+  vi.spyOn(endpoints, "listOwnership").mockResolvedValue(rows);
+}
+function showWithUnitPage() {
+  render(<MemoryRouter initialEntries={["/personen/one"]}><Routes>
+    <Route path="/personen/:personId" element={<PersonDetailPage />} />
+    <Route path="/objekte/:propertyId/einheiten/:unitId" element={<Where />} />
+  </Routes></MemoryRouter>);
+}
+
+// Ownership rows of a property data area the viewer may not read are filtered out by the API: an empty list is
+// not proof that the person owns no unit, so the hint says only what the viewer sees.
+const NOTHING_VISIBLE = "Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.";
+it("does not claim that the person owns no unit when no ownership row is visible", async () => {
+  asOwner(); show();
+  const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
+  const hint = await within(card).findByText(/Einheit/, { selector: ".empty-hint" });
+  expect(hint).toHaveTextContent(NOTHING_VISIBLE);
+  expect(hint.textContent).not.toMatch(/noch keiner Einheit/);
+});
+
+it("leads an owner without a unit to the ownership form of the chosen unit", async () => {
+  asOwner(); showWithUnitPage();
+  const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
+  expect(await within(card).findByText(NOTHING_VISIBLE)).toBeVisible();
+  const unit = within(card).getByRole("combobox", { name: "Einheit *" });
+  expect(within(unit).getAllByRole("option").map(option => option.textContent)).toEqual(["-- wählen --", "Einheit 1", "Einheit 2"]);
+  const groups = within(unit).getAllByRole("group");
+  expect(groups.map(group => group.getAttribute("label"))).toEqual(["Sonnenhof"]);
+  expect(within(groups[0]).getAllByRole("option")).toHaveLength(2);
+  fireEvent.click(within(card).getByRole("button", { name: "Eigentum zuordnen" }));
+  expect(screen.queryByTestId("where")).not.toBeInTheDocument();
+  fireEvent.change(unit, { target: { value: "unit-2" } });
+  fireEvent.click(within(card).getByRole("button", { name: "Eigentum zuordnen" }));
+  expect(await screen.findByTestId("where")).toHaveTextContent("/objekte/property/einheiten/unit-2?eigentum=neu&eigentuemer=owner-one");
+});
+
+it("lists the units the person owns and leaves out corrected rows and other owners", async () => {
+  asOwner([
+    owned("a", "unit-1", { mea_share: "250.000000" }),
+    owned("b", "unit-2", { valid_to: "2022-06-30", corrected_at: "2026-01-01T10:00:00Z" }),
+    owned("c", "unit-2", { owner_profile_id: "someone-else" }),
+    owned("d", "unit-rent", { valid_from: "2021-07-01", valid_to: "2023-12-31" }),
+  ]);
+  show();
+  const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
+  const rows = await within(card).findAllByRole("row");
+  expect(rows.map(row => row.textContent)).toEqual([
+    "EinheitVonBisMEA-Anteil",
+    "Einheit 1 · Sonnenhof01.01.2020offen250.000000",
+    "Einheit 7 · Mietshaus01.07.202131.12.2023-",
+  ]);
+  expect(within(card).getByRole("link", { name: "Einheit 1 · Sonnenhof" })).toHaveAttribute("href", "/objekte/property/einheiten/unit-1");
+  expect(within(card).queryByText(NOTHING_VISIBLE)).not.toBeInTheDocument();
+});
+
+it.each([
+  ["without preparation rights", "CLERK", false],
+  ["to a read-only role", "READ_ONLY", true],
+])("shows the owned units but offers no assignment %s", async (_case, role, canPrepare) => {
+  authRole.value = role; asOwner([owned("a", "unit-1")], canPrepare); show();
+  const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
+  expect(await within(card).findByRole("link", { name: "Einheit 1 · Sonnenhof" })).toBeVisible();
+  expect(within(card).queryByRole("combobox")).not.toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Eigentum zuordnen" })).not.toBeInTheDocument();
+});
+
+it("asks nothing about units from a person without an owner profile", async () => {
+  profiles(); vi.spyOn(endpoints, "getPerson").mockResolvedValue({ ...person, can_prepare: true });
+  const units = vi.spyOn(endpoints, "listUnits").mockResolvedValue([]);
+  show(); await screen.findByRole("heading", { name: "Rollen / Profile" });
+  expect(screen.queryByRole("region", { name: "Eigentümer von Einheiten" })).not.toBeInTheDocument();
+  expect(units).not.toHaveBeenCalled();
+});
+
+it("reports in German that the units could not be loaded and keeps the rest of the page", async () => {
+  asOwner(); vi.spyOn(endpoints, "listOwnership").mockRejectedValue(new Error("Synthetic outage")); show();
+  const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
+  expect(await within(card).findByRole("alert")).toHaveTextContent("Die Einheiten und das Eigentum konnten nicht geladen werden.");
+  expect(within(card).queryByRole("combobox")).not.toBeInTheDocument();
+  expect(screen.getByText("private@example.test")).toBeVisible();
 });
