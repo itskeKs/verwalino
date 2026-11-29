@@ -880,6 +880,14 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
   Planbeginn am 01.01.2026 zusammen 80 statt 1 oder 100. Bitte korrigieren Sie die MEA-Anteile mit
   „Korrigieren“ in der Eigentümer-Historie der Einheit und berechnen Sie den Wirtschaftsplan erneut.“).
   The plan page shows the message in its „Fehler“ banner; classification uses the code, never the text.
+- A refusal by the engine (the sum above, a missing or non-positive co-owner share, a unit without an
+  owner on the plan start, a distribution or period error) leaves the draft with no result of an
+  earlier calculation: `EconomicPlanService._compute_engine` deletes the draft's `economic_plan_line`
+  rows and the `addressees` of its `snapshot_payload`, and the endpoint answers 422 through
+  `PlanCalculationRefused` so that the request commits that removal (#683). `GET` then returns no
+  lines and no addressees, also on every later load, while `draft_inputs` still carries the attested
+  inputs of the last calculation for the editor. Refusals before the engine runs (incomplete data
+  basis, period conflict) and a finalized plan (409) are not touched.
 - „Finalisieren“ does not rely on the stored result: it loads the current ownership history and runs
   the same engine (`EconomicPlanService.finalize` -> `_compute_engine`), so shares that were
   changed or corrected after the last „Berechnen“ are refused there, and nothing is frozen.

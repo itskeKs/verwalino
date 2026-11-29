@@ -1440,6 +1440,29 @@ required. The 360 px after image scrolls the cost table to the annual amount.
 | Before: missing editor row | [Desktop](docs/assets/design/economic-plan-reserve/reopen-before-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-before-360.png) |
 | After: editable 7,200 EUR cost | [Desktop](docs/assets/design/economic-plan-reserve/reopen-after-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-after-360.png) |
 
+### Economic plan refused calculation
+
+When “Berechnen” or “Finalisieren” of a draft is refused by the calculation (for example co-owner
+shares that add up to neither 1 nor 100), the draft shows no result of an earlier calculation: the
+refusal discards the draft's stored lines and addressees, so `Hausgeld-Vorschüsse je Eigentümer`,
+`Geplante Kosten (berechnet)` and the document addressees disappear, and they stay away after
+loading the page again. The cost rows and the reserve of the last calculation stay editable. After a
+refusal the page loads the plan again and replaces what it shows; any other failed request leaves
+the shown plan as the server holds it. The “Fehler:” card is scrolled into view
+(`scrollIntoView({ block: "nearest" })` on the page's scroll area) when its text appears, because the
+buttons that raise it sit below it. A finalized plan is never touched by a refusal.
+
+Synthetic test-database WEG with two units of 500 MEA, Bernd and Carla owning unit 1 with shares of 50
+and 50, 12.000,00 € of planned costs and zero reserve (250,00 € per month each). Carla's share is then
+corrected to 30 and the plan is calculated again. Before views show main revision `cd8d1737`, after
+views this change.
+
+| Refused calculation | 1280 px | 360 px |
+|---|---|---|
+| Right after “Berechnen” | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-360.png) |
+| Same page scrolled to its end | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-360.png) |
+| After loading the page again | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-360.png) |
+
 ### Rent and owner account due-date split
 
 “Mietkonto” retains the full reporting period and adds the labelled date input

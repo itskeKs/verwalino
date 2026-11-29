@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import { AuthCtx, type AuthContextValue } from "../auth/useAuth";
@@ -277,12 +277,39 @@ it.each([
 
 it.each(["Berechnen", "Finalisieren"])("shows the co-owner share refusal of %s with the unit, the sum and the action", async button => {
   const message = "Die Miteigentumsanteile der Eigentümer von Einheit 1 ergeben zum Planbeginn am 01.01.2027 zusammen 80 statt 1 oder 100. Bitte korrigieren Sie die MEA-Anteile mit „Korrigieren“ in der Eigentümer-Historie der Einheit und berechnen Sie den Wirtschaftsplan erneut.";
-  const advance = { id: "advance", owner_profile_id: "owner", planned_amount: "7100.10", monthly_amount: "591.68" };
-  mocks({ ...draft, lines: [advance] }); vi.spyOn(window, "confirm").mockReturnValue(true);
-  vi.spyOn(api, "post").mockRejectedValue(new ApiError(422, message, "weg_co_owner_shares_mismatch"));
+  const advance = { id: "advance", owner_profile_id: "owner", planned_amount: "7200.00", monthly_amount: "600.00" };
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  // The refusal discards the earlier result on the server, so the page loaded afterwards has no lines.
+  let refused = false;
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans/new") return { ...draft, lines: refused ? [] : [advance] } as never;
+    return [] as never;
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.spyOn(api, "post").mockImplementation(async () => { refused = true; throw new ApiError(422, message, "weg_co_owner_shares_mismatch"); });
+  try {
+    show();
+    expect(await screen.findByRole("cell", { name: "600,00 €" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    const banner = await screen.findByText(/Fehler:/);
+    expect(banner.parentElement).toHaveTextContent(message);
+    expect(screen.getByDisplayValue("7100.10")).toBeInTheDocument();
+    // No amount of the earlier calculation stays under the refusal.
+    await waitFor(() => expect(screen.queryByRole("cell", { name: "600,00 €" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("heading", { name: "Hausgeld-Vorschüsse je Eigentümer" })).not.toBeInTheDocument();
+    // The message is brought into view: it sits above the table, out of view of the button.
+    expect(scroll).toHaveBeenCalled();
+    expect(scroll.mock.contexts[0]).toBe(banner.parentElement);
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView"); }
+});
+
+it("keeps the stored result visible when the failed request left it on the server", async () => {
+  const advance = { id: "advance", owner_profile_id: "owner", planned_amount: "7200.00", monthly_amount: "600.00" };
+  mocks({ ...draft, lines: [advance] });
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(503, "Berechnung vorübergehend nicht verfügbar."));
   show();
-  fireEvent.click(await screen.findByRole("button", { name: button }));
-  const banner = await screen.findByText(/Fehler:/);
-  expect(banner.parentElement).toHaveTextContent(message);
-  expect(screen.getByDisplayValue("7100.10")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/Fehler:/)).toBeVisible();
+  expect(screen.getByRole("cell", { name: "600,00 €" })).toBeVisible();
 });
