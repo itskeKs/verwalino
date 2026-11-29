@@ -2536,6 +2536,35 @@ run with `VERWALINO_CAPTURE_STATE=before` against the previous frontend the "bef
 | AI settings card of an installation that processes invoices: one switch for declarations and invoices, invoice paragraph | [view](docs/assets/design/invoice-processing/settings-card-before-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-before-360.png) | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) |
 | AI settings card of an installation that processes no invoices (the local stack, as an installation whose operator switched invoice processing off) as of #500: declarations only; the before files are the card above, which named invoices there. Since #501 the card of such an installation names the inbox, see the inbox rows below | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-360.png) |
 
+### Receipt: a new version for the receipt of a confirmed cost item (#436)
+
+The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to (read once with
+`GET /api/cost-entries/:id`). A confirmed cost item and its receipt are never changed in place (GoBD), so the card guides the person to
+the correction instead of letting the upload fail:
+
+- the cost item is confirmed and has no correction: the card says „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar
+  (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs
+  hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts it. There is
+  no file field and no button until the correction exists;
+- the cost item is confirmed and has a correction: the card says that the new version is attached to the correction of the cost item
+  and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload carries the
+  correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version);
+- a draft cost item, no cost item, or one that cannot be read: the card as before.
+
+A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
+viewport, and the chosen file stays. The 409 of the API for a confirmed target carries the code `cost_correction_required` and a
+German text that names the correction. The file field is labelled „Datei der neuen Version“.
+
+Screenshots come from the real-browser scenario `features/receipt_version_correction.feature` on the test database with synthetic data
+(`VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same run with `VERWALINO_CAPTURE_STATE=before` against the previous
+frontend the "before" files):
+
+| Receipt screen (#436) | Before, 1280 px | Before, 360 px | After, 1280 px | After, 360 px |
+|---|---|---|---|---|
+| Card for a confirmed cost item without a correction (before: the upload form, no hint) | [view](docs/assets/design/receipt-version/no-correction-before-1280.png) | [view](docs/assets/design/receipt-version/no-correction-before-360.png) | [view](docs/assets/design/receipt-version/no-correction-after-1280.png) | [view](docs/assets/design/receipt-version/no-correction-after-360.png) |
+| Card once the correction exists (before: the same form, no hint) | [view](docs/assets/design/receipt-version/with-correction-before-1280.png) | [view](docs/assets/design/receipt-version/with-correction-before-360.png) | [view](docs/assets/design/receipt-version/with-correction-after-1280.png) | [view](docs/assets/design/receipt-version/with-correction-after-360.png) |
+| Page after the upload (before: the English refusal above the heading; after: the new version attached to the correction) | [view](docs/assets/design/receipt-version/uploaded-before-1280.png) | [view](docs/assets/design/receipt-version/uploaded-before-360.png) | [view](docs/assets/design/receipt-version/uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/uploaded-after-360.png) |
+
 ### Inbox processing: outcomes, evidence and usage (#501)
 
 The documents of the inbox are read by the organization's two models like invoices (`declarations/intake_pipeline.py`); the
