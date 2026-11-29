@@ -300,6 +300,7 @@ from tests.bdd.steps.special_levy import *  # noqa: E402,F401,F403
 from tests.bdd.steps.bank_account_scope import *  # noqa: E402,F401,F403
 from tests.bdd.steps.settlement_finalize_blocked import *  # noqa: E402,F401,F403
 from tests.bdd.steps.vorwegabzug import *  # noqa: E402,F401,F403
+from tests.bdd.steps.objection_notice import *  # noqa: E402,F401,F403
 
 
 @pytest.fixture

@@ -14,7 +14,7 @@ from app.core.live_principal import get_live_member_db
 from app.core.rbac import ScopeCapability
 from app.core.storage import attachment_content_disposition
 from app.core.tenant import AuthContext, get_current_user
-from app.engine.anlage_v import AnlageVSummary, counts_as_income, map_property_year
+from app.engine.anlage_v import AnlageVSummary, counts_as_income, map_property_year, offers_anlage_v
 from app.services.authorization_service import AuthorizationService
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.report_service import PropertyYearReport, ReportService
@@ -100,9 +100,17 @@ async def property_year_csv(
     })
 
 
+async def anlage_v_report(report: PropertyYearReport = Depends(property_year_report)) -> PropertyYearReport:
+    # After the report's own admission, so that a property the caller may not read is still a 404.
+    if not offers_anlage_v(report._management_type):
+        raise HTTPException(422, 'Die Anlage V ist das Steuerformular eines Eigentümers, der seine Einheit vermietet, '
+                                 'nicht der Gemeinschaft. Für ein WEG-Objekt wird sie nicht angeboten.')
+    return report
+
+
 @router.get('/property-year/anlage-v', response_model=AnlageVSummary)
 async def anlage_v_summary(
-    report: PropertyYearReport = Depends(property_year_report),
+    report: PropertyYearReport = Depends(anlage_v_report),
 ) -> AnlageVSummary:
     return map_property_year(report)
 
@@ -130,7 +138,7 @@ def _render_anlage_v_csv(summary: AnlageVSummary) -> bytes:
 
 @router.get('/property-year/anlage-v.csv')
 async def anlage_v_csv(
-    report: PropertyYearReport = Depends(property_year_report),
+    report: PropertyYearReport = Depends(anlage_v_report),
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_live_member_db),
 ) -> Response:

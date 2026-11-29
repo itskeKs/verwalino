@@ -31,6 +31,16 @@ def planned_reserve_per_owner(rows: list[dict]) -> dict[str, Decimal]:
     return totals
 
 
+def planned_reserve_per_unit(rows: list[dict]) -> dict[str, Decimal]:
+    """Sum the canonical PLANNED rows of each unit, whoever owns it (#899)."""
+    totals = {}
+    for row in rows:
+        if row.get('kind') == 'PLANNED' and row.get('unit_id'):
+            unit = row['unit_id']
+            totals[unit] = totals.get(unit, Decimal('0.00')) + Decimal(row['amount'])
+    return totals
+
+
 def money(value: Decimal) -> Decimal:
     if not value.is_finite():
         raise ValueError('Reserve amounts must be finite')
