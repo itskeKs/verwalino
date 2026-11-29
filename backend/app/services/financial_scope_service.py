@@ -67,17 +67,27 @@ class FinancialScopeService:
             message = f'Das Bankkonto „{labels[0]}“ und {others} haben noch keinen Abrechnungskreis. Ordnen Sie ihnen {action}'
         return HTTPException(409, {'code': 'SCOPE_ACCOUNT_UNCLASSIFIED', 'message': message})
 
-    async def unclassified_refusal_for(self, subject):
-        """The refusal that names the unclassified inputs keeping the scope of `subject` from being calculated, or None.
+    async def unclassified_refusal_for(self, subject, operation):
+        """The refusal that names the unclassified inputs of the scope of `subject`, only when they alone refused it, else None.
 
-        Asked after the database refused a computation without saying why. It is the test `enter` makes for a
-        calculation, so the user reads the same sentence whichever step meets the blocker first.
+        The database refuses a computation with one code for every missing authority
+        (`require_computation_authority`, migration 0115). The unclassified inputs are the reason only
+        when every other condition of that function holds, so the same conditions are asked here: a role
+        or a missing right on the scope, missing property sources or disclosure, and a paused organization
+        keep their earlier answer and give out no account name.
         """
         scope_id = await self.session.scalar(select(AccountingScopeBinding.scope_id).where(
             AccountingScopeBinding.organization_id == self.org_id,
             getattr(AccountingScopeBinding, subject.__tablename__ + '_id') == subject.id))
-        if scope_id is None or await self.session.scalar(text('SELECT scope_financial_inputs_classified(:org,:scope)'),
-                {'org': self.org_id, 'scope': scope_id}):
+        if scope_id is None or not await self.session.scalar(text(
+                "SELECT COALESCE(scope_actor_role(:org) IN ('OWNER_ADMIN','CLERK'),false)"
+                ' AND financial_scope_access(:org,:kind,:target,:capability)'
+                ' AND property_financial_source_access(:org,:property)'
+                " AND property_financial_disclosure_access(:org,:property,'read')"
+                " AND property_source_security_mode(:org) IS DISTINCT FROM 'PAUSED'"
+                ' AND NOT scope_financial_inputs_classified(:org,:scope)'),
+                {'org': self.org_id, 'kind': subject.__tablename__, 'target': subject.id, 'property': subject.property_id,
+                 'capability': 'approve' if operation == 'finalize' else 'prepare', 'scope': scope_id}):
             return None
         return await self.unclassified_refusal(subject.property_id)
 

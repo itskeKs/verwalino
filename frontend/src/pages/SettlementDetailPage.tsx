@@ -1244,7 +1244,7 @@ export function SettlementDetailPage() {
             ) : null}
           </div>
         )}
-        {isDraft && consumptionBlocked && consumptionError && (
+        {consumptionBlocked && consumptionError && (
           <div role="alert" className="card" style={{ flexBasis: "100%", background: "#ffebee", borderColor: "#ef9a9a" }}>
             <strong>Berechnen, Vorschau und Finalisieren sind gesperrt, solange die Zählerbasis nicht geladen ist.</strong>{" "}
             {consumptionError}{" "}

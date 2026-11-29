@@ -5,6 +5,7 @@ import pytest
 
 from tests.settlement_period_support import create, period_data_cleanup as period_data_cleanup  # noqa: F401
 from tests.settlement_period_support import period_property, period_scope, statement
+from tests.test_property_source_enforcement import change_mode, synthetic_enforcement
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("period_data_cleanup")]
 
@@ -28,9 +29,10 @@ async def blocked_draft(client_a_admin, seed_data):
     await keyed(api, f"/api/accounting-scopes/{scope['id']}/grants", {
         "user_id": str(seed_data["user_a_admin_id"]), "capabilities": ["read", "prepare", "approve", "confirm"],
         "reason": "Synthetic finalize fixture"})
-    return await create(api, "/api/settlements", {
+    run = await create(api, "/api/settlements", {
         **statement(data, "2025-01-01", "2025-12-31"), "accounting_scope_id": scope["id"],
         "advance_payments_total": "0.00", "heating_advance_payments_total": "0.00"})
+    return {**run, "accounting_scope_id": scope["id"]}  # The statement does not echo its Abrechnungskreis.
 
 
 def assert_names_the_account(answer):
@@ -58,3 +60,34 @@ async def test_a_plan_calculation_in_such_a_scope_names_the_account_too(client_a
         "planned_costs": [{"category_code": "GARTENPFLEGE", "label": "Garten", "planned_amount": "1200.00"}],
         "reserve_contribution_total": "0.00"})
     assert_names_the_account(answer)
+
+
+def assert_refused_without_the_account(answer):
+    """Another refusal than the unclassified account keeps its status and gives out no account name."""
+    assert answer.status_code == 404, answer.text
+    assert ACCOUNT not in answer.text, answer.text
+
+
+async def test_a_user_without_approve_does_not_learn_the_account_when_finalizing(
+        client_a_admin, client_a_clerk, blocked_draft, seed_data):
+    answer = await client_a_admin.post(f"/api/accounting-scopes/{blocked_draft['accounting_scope_id']}/grants",
+        json={"user_id": str(seed_data["user_a_clerk_id"]), "capabilities": ["read", "prepare"],
+              "reason": "Synthetic clerk without approve"}, headers={"Idempotency-Key": str(uuid4())})
+    assert answer.status_code == 201, answer.text
+    assert_refused_without_the_account(await client_a_clerk.post(f"/api/settlements/{blocked_draft['id']}/finalize", json={}))
+    # Calculating needs `prepare` only, so the account is the one thing that refuses the clerk there.
+    assert_names_the_account(await client_a_clerk.post(f"/api/settlements/{blocked_draft['id']}/compute", json={}))
+
+
+@pytest.mark.parametrize("action", ["compute", "finalize"])
+async def test_a_paused_organization_does_not_give_out_the_account(client_a_admin, blocked_draft, seed_data, action):
+    async with synthetic_enforcement(seed_data):
+        await change_mode(seed_data, "PAUSED")
+        assert_refused_without_the_account(await client_a_admin.post(f"/api/settlements/{blocked_draft['id']}/{action}", json={}))
+
+
+@pytest.mark.parametrize("action", ["compute", "finalize"])
+async def test_a_user_without_access_to_the_property_sources_does_not_learn_the_account(
+        client_a_admin, blocked_draft, seed_data, action):
+    async with synthetic_enforcement(seed_data):
+        assert_refused_without_the_account(await client_a_admin.post(f"/api/settlements/{blocked_draft['id']}/{action}", json={}))

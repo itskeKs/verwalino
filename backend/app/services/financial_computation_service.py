@@ -44,8 +44,9 @@ async def begin_computation(session, org_id, subject, operation):
     except DBAPIError as error:
         code=getattr(error.orig,'sqlstate',None)
         if code in {'42501','23514'}:
-            # The database refuses without a reason. Unclassified inputs are the one it can be asked for afterwards.
-            refusal=await FinancialScopeService(session, org_id, None).unclassified_refusal_for(subject)
+            # The database refuses without a reason. Unclassified inputs are the one it can be asked for afterwards,
+            # and only the authority guard (42501) refuses for them.
+            refusal=await FinancialScopeService(session, org_id, None).unclassified_refusal_for(subject, operation) if code == '42501' else None
             if refusal is not None:
                 raise refusal from None
             raise HTTPException(404 if code == '42501' else 422,
