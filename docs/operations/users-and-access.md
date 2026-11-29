@@ -120,7 +120,16 @@ the colleague receives an e-mail with a link that is valid for 72 hours and can 
 used once. The link opens a public page where the colleague sets a password and is
 then signed in-capable with the invited role; no admin-chosen password travels by
 chat or phone. An address that belongs to a user of any organization is refused
-with the same message, so an invitation can never collide with an existing sign-in.
+with the same message as in user creation, „Diese E-Mail-Adresse kann nicht
+verwendet werden.“, wherever the address is used (also in the own organization), so
+an invitation can never collide with an existing sign-in and never says whose
+address it is. So that the form cannot be used to find out which addresses exist,
+those refusals count like the refusals of user creation (see below), and the
+administrator whose 20 refusals within ten minutes are used up waits ten minutes:
+the next invitation (with any address, also a free one) answers „Zu viele abgelehnte
+Versuche, einen Benutzer einzuladen. Bitte versuchen Sie es später erneut.“ Refused
+invitations send no mail and do not use up the invitation limits per address and per
+IP. The note that an invitation is already open for an address does not count.
 „Offene Einladungen“ lists pending invitations with validity and
 offers „Erneut senden“ (issues a new link, invalidates the old one and makes the
 resending administrator the inviter) and „Widerrufen“. Issuing, resending and
@@ -152,6 +161,9 @@ Benutzer anzulegen. Bitte versuchen Sie es später erneut.“ and works again te
 minutes after the 20th refusal. Only refusals count, per administrator: successful
 creations do not, and a colleague's or another organization's administrators are
 not slowed down. Mistyping a colleague's address a few times is never throttled.
+Creating and inviting count into the same 20: an administrator who has used up the
+refusals in one form waits in the other form too, so that using both forms does not
+double what can be tried.
 
 Under „Benutzer“ (users), admins edit role and active status or set a new
 password (12–128 characters). Deactivation requires a confirmation; deactivating or

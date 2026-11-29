@@ -170,7 +170,7 @@ def invite_foreign_admin_address(world, organization):
 def refused_like_an_own_address(world):
     assert world.response.status_code == 409, world.describe_response()
     assert world.response.json() == {
-        "detail": "Diese E-Mail-Adresse wird bereits verwendet."
+        "detail": "Diese E-Mail-Adresse kann nicht verwendet werden."
     }
 
 

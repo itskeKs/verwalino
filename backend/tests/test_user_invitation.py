@@ -15,6 +15,8 @@ REFUSED = {
     "detail": "Diese Einladung ist nicht mehr gültig. Bitte wenden Sie sich an Ihre Verwaltung."
 }
 SUBJECT = "Verwalino: Einladung von Verwaltung Alpha"
+# The sentence for a taken sign-in address, whichever organization holds it (issues #134, #940).
+SIGNIN_ADDRESS_TAKEN = {"detail": "Diese E-Mail-Adresse kann nicht verwendet werden."}
 
 
 def unique(email):
@@ -168,7 +170,7 @@ async def test_create_refuses_existing_addresses_and_pending_duplicates(
         "/api/users/invitations", json={"email": "ADMIN@alpha.de", "role": "CLERK"}
     )
     assert taken.status_code == 409
-    assert taken.json() == {"detail": "Diese E-Mail-Adresse wird bereits verwendet."}
+    assert taken.json() == SIGNIN_ADDRESS_TAKEN
     doubled = unique("doppelt@example.test")
     await invite(client_a_admin, doubled)
     duplicate = await client_a_admin.post(
@@ -190,7 +192,7 @@ async def test_create_refuses_addresses_of_any_organization(
         json={"email": "admin@beta.de", "role": "CLERK"},
     )
     assert foreign.status_code == 409
-    assert foreign.json() == {"detail": "Diese E-Mail-Adresse wird bereits verwendet."}
+    assert foreign.json() == SIGNIN_ADDRESS_TAKEN
     own = await client_a_admin.post(
         "/api/users/invitations",
         json={"email": "admin@alpha.de", "role": "CLERK"},
