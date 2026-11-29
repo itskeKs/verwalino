@@ -1499,6 +1499,20 @@ export interface WegLine {
   note: string | null;
 }
 
+/** The Abrechnungsspitze of one unit and this owner's share of it (#899, engine m4.14.0). */
+export interface WegOwnerUnitSpitze {
+  unit_number: string;
+  /** The key date: the last day of the settlement period; the owners of the unit on it receive the Spitze. */
+  key_date: string;
+  cost_total: string;
+  plan_reserve_soll: string;
+  plan_advance: string;
+  levy_soll: string;
+  abrechnungsspitze: string;
+  /** This owner's share of the unit's Spitze (the whole of it for a sole owner). */
+  amount: string;
+}
+
 export interface WegOwnerBalance {
   owner_profile_id: string;
   owner_cost_total: string;
@@ -1511,6 +1525,8 @@ export interface WegOwnerBalance {
   levy_soll?: string | null;
   levy_paid?: string | null;
   levy_balance?: string | null;
+  /** The units whose Spitze this owner receives as owner on the key date; absent before engine m4.14.0, where the Spitze is the owner's own. */
+  units?: WegOwnerUnitSpitze[] | null;
   ownership_periods: { unit_number: string; valid_from: string; valid_to: string }[];
 }
 
