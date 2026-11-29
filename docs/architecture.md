@@ -1148,6 +1148,26 @@ finalizes a failure's lockout or refunds a successful reservation: the email key
 and its history are cleared, and the IP reservation is decremented while previous
 IP failures remain. Refusals from a locked IP also count against the email key.
 The handler commits outcomes before raising an HTTP refusal.
+
+**User creation refusals (issue #562):** `POST /api/users` answers an address that
+is already a sign-in address, of the own or of any other organization, with the
+same generic `409 {"detail":"Diese E-Mail-Adresse kann nicht verwendet werden."}`.
+Because `uq_user_signin_email` is global, repeating that request is an oracle for
+which addresses exist on the instance, so refused creations are counted per acting
+administrator in `auth_throttle` (scope `user_create_refusal`, one `email` key
+derived from the administrator's user id, never from the address and never shared
+by two users or two organizations). The 21st creation within ten minutes after
+20 refusals is answered `429 {"detail":"Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}`
+with `Retry-After` (seconds until the lock ends, 600 at most), whatever the address
+is, and creates nothing; after ten minutes the count starts again. The numbers are
+the constant `USER_CREATE_REFUSAL_RULES` in `api/users.py`, not configuration, and
+identical in both deployment modes. The handler reserves one count in its own
+transaction before the lookup, and a second transaction either records the refusal
+(409 paths: the own-organization lookup and the unique index) or refunds the
+reservation; a success refunds without clearing earlier refusals, so successful
+creations neither count nor reset the count. The 429 never depends on the address
+and the 409 body is unchanged below the bound. No migration: the table and its
+grants are the ones of 0142.
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,
 with IP-only submit/resend accounting and failure-only confirmation accounting

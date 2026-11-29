@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import uuid
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr, field_validator, model_validator
@@ -13,7 +15,9 @@ from sqlalchemy.exc import IntegrityError
 from app.core.tenant import AuthContext, get_current_user, get_db, require_admin_dep
 from app.core.live_principal import require_live_principal
 from app.core.auth_db import validate_session_principal
-from app.core.deployment_policy import get_deployment_policy
+from app.core.db import get_session_factory
+from app.core.deployment_policy import RateLimitRules, get_deployment_policy
+from app.core.rate_limit import ThrottleAttempt, ThrottleRequest, check_and_record, throttled
 from app.core.security import hash_password, normalize_email, validate_new_password
 from app.core.rbac import Role
 from app.repositories.user_repo import UserRepository
@@ -31,6 +35,16 @@ router = APIRouter(prefix="/api/users", tags=["users"])
 # the own organization and for an address held by another organization, so
 # the response never reveals where an address is used (issue #134).
 SIGNIN_ADDRESS_TAKEN = "Diese E-Mail-Adresse kann nicht verwendet werden."
+
+# Every refusal above is a probe of the sign-in addresses of the whole instance
+# (issue #562): after 20 refused creations within ten minutes the acting
+# administrator waits ten minutes. Documented constants, the same in both
+# deployment modes; the IP and cleanup fields are unused by this scope.
+USER_CREATE_REFUSAL_RULES = RateLimitRules(
+    ip_failures=20, email_failures=20, window_minutes=10, lockout_minutes=10, lockout_multiplier=1,
+    max_lockout_minutes=10, lockout_decay_minutes=10, cleanup_every=100, cleanup_batch_size=100,
+)
+USER_CREATE_WAIT = "Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."
 
 
 class UserOut(BaseModel):
@@ -174,23 +188,44 @@ async def get_user(
     return user_out(user, roles.get(user.id))
 
 
-@router.post("", response_model=UserOut, status_code=201)
-async def create_user(
-    body: UserCreate,
-    auth: AuthContext = Depends(require_admin_dep),
-    db: AsyncSession = Depends(user_admin_db),
-):
-    """Create a user -- OWNER_ADMIN only."""
-    # Validate role
-    if body.role not in {r.value for r in Role}:
-        raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
+async def admit_user_creation(
+    session: AsyncSession, auth: AuthContext, throttle: ThrottleRequest
+) -> ThrottleAttempt:
+    """Reserve one creation for the acting administrator, committed before any refusal.
 
+    The key is the administrator's user id, never the address: the wait is the
+    same for a taken, a foreign and a free address.
+    """
+    async with session.begin():
+        attempt = await check_and_record(
+            session, throttle.scope, {"email": f"{auth.user_id}@user-create.invalid"},
+            USER_CREATE_REFUSAL_RULES, request_id=throttle.request_id,
+        )
+    if not attempt.allowed:
+        row = attempt.rows[0]
+        locked = row["locked_until"] is not None and row["locked_until"] > attempt.now
+        ends = row["locked_until"] if locked else row["window_start"] + timedelta(minutes=attempt.rules.window_minutes)
+        wait = max(1, math.ceil((ends - attempt.now).total_seconds()))
+        raise HTTPException(status_code=429, detail=USER_CREATE_WAIT, headers={"Retry-After": str(wait)})
+    return attempt
+
+
+async def settle_user_creation(session: AsyncSession, attempt: ThrottleAttempt, refused: bool) -> None:
+    """Count a refusal; refund the reservation otherwise, keeping earlier refusals."""
+    async with session.begin():
+        if refused:
+            await attempt.record_failure()
+        else:
+            await attempt.refund_reservation()
+
+
+async def add_user(db: AsyncSession, auth: AuthContext, body: UserCreate) -> User | None:
+    """Insert the user; None when the sign-in address is taken in any organization."""
     user_repo = UserRepository(db, auth.organization_id)
 
     # Check uniqueness
-    existing = await user_repo.get_by_email(body.email)
-    if existing is not None:
-        raise HTTPException(status_code=409, detail=SIGNIN_ADDRESS_TAKEN)
+    if await user_repo.get_by_email(body.email) is not None:
+        return None
 
     user = User(
         email=body.email,
@@ -200,14 +235,40 @@ async def create_user(
     )
     try:
         async with db.begin_nested():
-            user = await user_repo.create(user)
+            return await user_repo.create(user)
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
         if getattr(exc.orig, "sqlstate", None) == "23505" and constraint in {
             "uq_user_org_email", "uq_user_signin_email"
         }:
-            raise HTTPException(status_code=409, detail=SIGNIN_ADDRESS_TAKEN) from exc
+            return None
         raise
+
+
+@router.post("", response_model=UserOut, status_code=201)
+async def create_user(
+    body: UserCreate,
+    auth: AuthContext = Depends(require_admin_dep),
+    db: AsyncSession = Depends(user_admin_db),
+    throttle: ThrottleRequest = Depends(throttled("user_create_refusal")),
+):
+    """Create a user -- OWNER_ADMIN only."""
+    # Validate role
+    if body.role not in {r.value for r in Role}:
+        raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
+
+    refused = False
+    # The count lives in its own transactions: the request transaction rolls
+    # back with the 409 and would take the refusal with it.
+    async with get_session_factory()() as throttle_db:
+        attempt = await admit_user_creation(throttle_db, auth, throttle)
+        try:
+            user = await add_user(db, auth, body)
+            refused = user is None
+        finally:
+            await settle_user_creation(throttle_db, attempt, refused)
+    if refused:
+        raise HTTPException(status_code=409, detail=SIGNIN_ADDRESS_TAKEN)
 
     # Create membership
     membership_repo = MembershipRepository(db, auth.organization_id)
