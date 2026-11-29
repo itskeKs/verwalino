@@ -953,8 +953,15 @@ stores them (0144's `request_signup` stays byte-identical as a rehearsed accepte
 source). Revision 0185's trigger `record_signup_assent` fires on the provisioning
 DELETE of `signup_request` and writes two `legal_document_assent` rows — document
 kind TERMS/AV, version, database time and the administrator — in the same
-transaction; it recognizes the provisioning delete by an administrator with the
-request's normalized address created in the same transaction. The table is
+transaction. Since revision 0213 (issue #744) provisioning names its delete:
+`provision_organization` sets the transaction-local setting
+`app.signup_provisioning` to `<request id>:<organization id>` right before the
+DELETE and clears it right after, and the trigger records assent only when the
+setting names the request being deleted, for the user with the request's
+normalized address in the named organization (it refuses the provisioning if
+that user is missing). Every other delete — the expiry cleanup, rehearsals —
+records nothing, even when a user with the same address was created meanwhile;
+the runtime roles can set the setting but cannot learn a request id. The table is
 tenant-scoped (RLS read-only for the runtime, composite user key, lifecycle
 guard), classified as retained contract-conclusion evidence by the retention
 catalog and excluded from import admission. `GET /api/organizations/legal-assents` (OWNER_ADMIN only) returns the latest
