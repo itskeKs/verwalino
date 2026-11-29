@@ -533,6 +533,24 @@ async def import_organization(db, auth, source):
         for row in bindings:
             if row.get('payment_bank_account_id') and (parent := account_bindings.get((row['payment_bank_account_id'], row['scope_id']))):
                 bank_dependencies.setdefault(('accounting_scope_binding', row['id']), []).append(('accounting_scope_binding', parent))
+        # `bind_new_payment_to_account` binds a payment inserted while its account has a binding, with the importer as
+        # reviewer. The archive already holds the binding it made in the source, or none for a payment booked before the
+        # account was classified, so an account's binding waits for every payment on that account. Whichever pass a
+        # payment's parents need (its booking user, the original of a Storno, a settlement run), the trigger then finds
+        # no account binding and adds none, and a Storno is linked to its original before either of them is bound.
+        # A payment that has to follow the account binding keeps that order: a released reserve draft waits for its own
+        # binding above, and a payment of a bank movement whose classified match waits for the account binding.
+        payments_by_account = {}
+        for row in entities.get('payment', []):
+            if ('payment', row['id']) not in bank_dependencies:
+                payments_by_account.setdefault(row.get('bank_account_id'), []).append(row)
+        for row in bindings:
+            if not row.get('bank_account_id'):
+                continue
+            account_binding = ('accounting_scope_binding', row['id'])
+            for payment in payments_by_account.get(row['bank_account_id'], []):
+                if account_binding not in bank_dependencies.get(('bank_transaction', payment.get('bank_transaction_id')), ()):
+                    bank_dependencies.setdefault(account_binding, []).append(('payment', payment['id']))
         context_notices = {row['dunning_notice_id'] for row in entities.get('dunning_scope_context', [])}
         registrations = {}
         for row in entities.get('document_ref', []):

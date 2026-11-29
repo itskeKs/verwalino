@@ -6,7 +6,7 @@ import tarfile
 import uuid
 
 import pytest
-from pytest_bdd import given, when, then
+from pytest_bdd import given, parsers, when, then
 
 from tests.bdd.browser import browser_world as browser_world
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
@@ -122,6 +122,23 @@ def export_organization_with_clerk_payment(world, rent_world, export_client):
     assert account.status_code == 200, world.describe_response()
     world.data["clerk_account"] = {key: account.json()[key] for key in ("soll_total", "ist_total", "balance")}
     assert world.data["clerk_account"]["ist_total"] == "700.00"
+
+
+@given("a separate organization has a rent payment that a clerk booked on a scope-classified bank account and the administrator reversed for export")
+def export_organization_with_reversed_clerk_payment(world, rent_world, export_client):
+    export_organization_with_clerk_payment(world, rent_world, export_client)
+    original = world.data["clerk_payment"]
+    # The administrator reverses it with „Stornieren (Gegenbuchung)“; the database names the administrator as the
+    # reviewer of the Storno's binding.
+    storno = world.act("POST", f"/api/payments/{original}/reverse")
+    assert storno.status_code == 201, world.describe_response()
+    world.data["payment_original"], world.data["payment_storno"] = original, storno.json()["id"]
+    account = world.act("GET", f"/api/payments/mietkonto/lease/{rent_world['lease']}", params={
+        "accounting_scope_id": world.data["scope"]["id"], "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    assert account.status_code == 200, world.describe_response()
+    world.data["clerk_account"] = {key: account.json()[key] for key in ("soll_total", "ist_total", "balance")}
+    # The 700.00 received and the same 700.00 paid back by the Storno.
+    assert world.data["clerk_account"]["ist_total"] == "0.00"
 
 
 @given("a separate organization has a task on its property and a task without a property from the task form for export")
@@ -542,6 +559,19 @@ def missing_person(world, empty_import_organization):
             return await target.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
     world.data['missing_import'] = world.run(restore())
     world.data['import_target'] = empty_import_organization
+
+
+@when(parsers.parse('the archive lists the Storno {position} the payment it reverses'))
+def archive_lists_the_storno(world, position):
+    # The export orders the rows of an entity by their content, so either order occurs; the import must take both.
+    assert position in {'before', 'after'}
+    original, storno = world.data['payment_original'], world.data['payment_storno']
+    files = world.data['export_files']
+    rows = sorted((json.loads(line) for line in files['entities/payment.jsonl'].splitlines()),
+                  key=lambda row: (row['id'] == storno) == (position == 'after'))
+    listed = [row['id'] for row in rows]
+    assert (listed.index(storno) < listed.index(original)) == (position == 'before')
+    world.data['export_files'] = {**files, 'entities/payment.jsonl': b''.join(json.dumps(row).encode() + b'\n' for row in rows)}
 
 
 @then('the import lists missing dependencies and writes nothing')
