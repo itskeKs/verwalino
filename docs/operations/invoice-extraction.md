@@ -150,6 +150,18 @@ failed ones. The explanation of a failure that followed a request says so; an at
 `provider_unreachable` sent nothing, so starting it again costs nothing by itself. The original is never
 changed and no cost is posted.
 
+**What counts as an attempt.** The limit of three bounds paid work, so an attempt counts only when it sent a request:
+the ledger `invoice_model_call` holds a row of it that is not settled as `PROVIDER_REQUEST_NOT_SENT`, whether the request
+succeeded, failed, timed out or was lost with a killed worker. An attempt that ended without any request uses none of the
+three: the provider could not be reached, the AI import is not set up or switched off, the confirmation, the reading
+model or the key is missing, the monthly limit was reached before the first request, or the original was
+released or replaced. A run that was abandoned (its lease ran out and the next claim took it over) counts as
+well, so that the automatic claims stay bounded: three attempts that sent a request or were abandoned end the restarts,
+the automatic one with `retry_budget_exhausted` and the manual one with the refusal that the budget is exhausted. Both read
+the one count, `InvoiceProcessingRepository.attempts_used`, so no sequence of failures reaches a fourth attempt that sent
+a request. The invoice page shows no count of attempts used; the inbox counts the same way
+([inbox review chain](inbox-review-chain.md)).
+
 ## What the invoice screen shows
 
 Under its status line the invoice screen explains in German how the processing ended, from one map
@@ -176,7 +188,7 @@ The worker uses the isolated app_worker login and tenant context. Claims commit 
 extraction. A private child process performs all parsing; results commit in a new
 transaction only if the attempt token and lease still match. A crash
 expires the lease; a later claim records timeout and makes the next attempt,
-up to three attempts per original. A late worker cannot publish. Human cost edits
+up to three attempts per original that sent a request or were abandoned ([what counts](#retry-costs-again)). A late worker cannot publish. Human cost edits
 are never changed, and release/supersession cancels publication of proposals.
 
 Local limits for the inspection: 25 MiB input; valid, unencrypted PDFs of at most 200 pages; 120 seconds
