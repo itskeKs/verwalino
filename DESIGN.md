@@ -2102,7 +2102,8 @@ its backing Hausgeld was reversed, on both pages and at both viewport widths.
 The owner table shows “Rücklagenzuführung laut Wirtschaftsplan (Soll)” as a separate
 summary row between the actual cost sum and plan advances when nonzero (#401).
 Each owner block starts with its actual cost share and a wrapping definition list:
-“Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)”, “Hausgeld-Soll laut Wirtschaftsplan”,
+“Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)” (“beschlossen am TT.MM.JJJJ” once a resolution is linked, #900),
+“Hausgeld-Soll laut Wirtschaftsplan”,
 “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld” and the bold “Zahlbetrag”.
 Use German EUR formatting, explicit payment/credit direction and tabular numerals.
 Labels wrap above amounts when needed at 360 px; the five amounts require no horizontal
@@ -2128,15 +2129,15 @@ definition list: “Kosten der Einheit (Ist)”, “zuzüglich Rücklagenzuführ
 “abzüglich Sonderumlage-Soll der Einheit” (both only when not zero), “abzüglich Hausgeld-Soll der Einheit laut
 Wirtschaftsplan”, the Spitze as “Abrechnungsspitze der Einheit (vorläufig)” and, for a co-owner whose share
 differs from it, the bold “Ihr Anteil an der Abrechnungsspitze (vorläufig)”. “vorläufig” stays until a
-resolution is linked to the statement. The Hausgeld block below it keeps the owner's own figures (“Hausgeld-Soll
+resolution is linked to the statement (#900, below). The Hausgeld block below it keeps the owner's own figures (“Hausgeld-Soll
 laut Wirtschaftsplan”, “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld”, the levy rows, the bold
 “Zahlbetrag”) and shows “Abrechnungsspitze erhalten (vorläufig)”, the sum of the shares, only for an owner who
 receives one; the line “Kostenanteil (Ist)” is dropped, the unit block and the cost table show the costs. A former
 owner has no Spitze row, no unit block and no cost table, and one sentence per unit says that on the key date
 another owner owns it and receives its Spitze.
 Amounts, direction text and the 360 px rules are those of the block above; the unit block needs no horizontal
-scrolling either. Statements of earlier engines keep the old rows (“Abrechnungsspitze (beschlossen, § 28 Abs. 2
-WEG)”); the PDF has the same blocks and rows.
+scrolling either. Statements of earlier engines keep the old rows (“Abrechnungsspitze (vorläufig, § 28 Abs. 2
+WEG)”, #900); the PDF has the same blocks and rows.
 
 | WEG unit Spitze (#899) | 1280 px | 360 px |
 | --- | --- | --- |
@@ -2144,6 +2145,31 @@ WEG)”); the PDF has the same blocks and rows.
 | After: Bernd, the unit's Spitze and his Hausgeld block | [view](docs/assets/design/weg-unit-spitze/after-bernd-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-bernd-360.png) |
 | Before: Anna (seller) | [view](docs/assets/design/weg-unit-spitze/before-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-anna-360.png) |
 | After: Anna, no Spitze | [view](docs/assets/design/weg-unit-spitze/after-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-anna-360.png) |
+
+### WEG annual statement: the resolution of the owners' meeting (#900)
+
+A finalized statement shows the card “Beschluss der Eigentümerversammlung” (a `card` section with that label, below
+“PDF herunterladen”). Without a link it says “Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.”
+and offers the one-time choice of the special levy page: the full-width select “Beschluss einmalig zuordnen” with the
+placeholder “-- Angenommenen Beschluss wählen --” and one option per accepted resolution of the property
+(“TT.MM.JJJJ · TOP n · Wortlaut”, “ohne TOP” without an agenda item; the date is that of the Beschluss-Sammlung entry,
+else of the meeting; only accepted resolutions that are entered in the Beschluss-Sammlung or belong to a held meeting
+are offered), the muted hint “Der Beschlussbezug wird einmalig festgeschrieben. Beträge, Positionen und
+Prüfsumme der Abrechnung bleiben unverändert.” and the button “Beschluss zuordnen”, disabled until a resolution is
+chosen. A refusal appears in the page's error card with the server's German message. With a link the card says “Die
+Abrechnungsspitze ist am TT.MM.JJJJ beschlossen.” and offers nothing, and the Spitze rows of the unit and Hausgeld
+blocks read “(beschlossen am TT.MM.JJJJ)” instead of “(vorläufig)”; the explanation reads “… und ist am TT.MM.JJJJ
+beschlossen (§ 28 Abs. 2 WEG).” A linked statement of an earlier engine reads “Abrechnungsspitze (beschlossen am
+TT.MM.JJJJ, § 28 Abs. 2 WEG)”, and without a link “Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)” and “Die
+Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist; …”: no statement says “beschlossen” without a
+link, whatever its engine. The PDF has the same rows.
+
+| WEG statement resolution (#900) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Anna's card, „(vorläufig)“, no resolution card (desktop: the #899 capture of the same card) | [view](docs/assets/design/weg-owner-balance/after-1280.png) | [view](docs/assets/design/weg-statement-resolution/before-anna-360.png) |
+| After: the card before the link, the choice among the accepted resolutions | [view](docs/assets/design/weg-statement-resolution/choice-beschluss-1280.png) | [view](docs/assets/design/weg-statement-resolution/choice-beschluss-360.png) |
+| After: the card with the linked resolution | [view](docs/assets/design/weg-statement-resolution/after-beschluss-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-beschluss-360.png) |
+| After: Anna's Spitze „beschlossen am 20.04.2027“ | [view](docs/assets/design/weg-statement-resolution/after-anna-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-anna-360.png) |
 
 ### WEG annual statement: payments by value date (#904)
 
