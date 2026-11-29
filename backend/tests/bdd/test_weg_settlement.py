@@ -384,8 +384,9 @@ def value_date_browser(browser_world, weg_balance):
         for width in (1280, 360):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             region = b.page.get_by_role('region', name=region_name, exact=True)
+            # Clara's Zahlbetrag is the Spitze of unit 2 she receives (-533,33) plus her arrears (2.400,00) (#899).
             for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '2.400,00'), ('Hausgeld gezahlt', '0,00'),
-                                 ('Rückstand / Guthaben aus Hausgeld', '2.400,00'), ('Zahlbetrag', '0,00')):
+                                 ('Rückstand / Guthaben aus Hausgeld', '2.400,00'), ('Zahlbetrag', '1.866,67')):
                 row = region.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
