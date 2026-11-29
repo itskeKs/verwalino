@@ -315,6 +315,35 @@ def notices_without_context(entities):
         tenants.get(row.get('tenant_profile_id'), set()) | owners.get(row.get('owner_profile_id'), set())))
 
 
+def refuse_held_addresses(archived_users, accounts, importer):
+    """Refuse an archive whose user list names the sign-in address of an account of the destination that is not the
+    importing administrator's own (issue #819).
+
+    The importer maps an archived user to the account that holds the same normalized address. For any account but the
+    importing administrator's that meant setting it inactive with the unusable password `!` before the first row was
+    inserted: a living colleague was locked out without a word. Nothing is changed instead. `accounts` maps the normalized
+    address to the account id for the destination organization only, so an address another organization holds is never
+    looked at and the answer cannot tell whether one does. The sentence names the first address (alphabetical order, as the
+    archive writes it) and how many more there are; the archived users are in `source_ids`."""
+    held, written = [], {}
+    for row in archived_users:
+        address = row['email'].strip()
+        holder = accounts.get(address.lower())
+        if holder is not None and holder != str(importer):
+            held.append(row['id'])
+            written.setdefault(address.lower(), address)
+    if not held:
+        return
+    first, others = sorted(written)[0], len(written) - 1
+    if others:
+        message = (f'Das Archiv enthält die Anmeldeadresse {written[first]} und {others} weitere, die bereits zu anderen Konten '
+                   'dieser Organisation gehören. Der Import würde diese Konten sperren und wurde nicht ausgeführt; es wurde nichts geändert.')
+    else:
+        message = (f'Das Archiv enthält die Anmeldeadresse {written[first]}, die bereits zu einem anderen Konto dieser '
+                   'Organisation gehört. Der Import würde dieses Konto sperren und wurde nicht ausgeführt; es wurde nichts geändert.')
+    refuse(message, code='IMPORT_USER_ADDRESS_HELD', entity='user', source_ids=sorted(held), count=len(held))
+
+
 def remap(value, identities):
     """Resolve UUID references, including typed UUIDs embedded in JSON snapshots."""
     if isinstance(value, dict):
@@ -432,7 +461,9 @@ async def import_organization(db, auth, source):
         existing_users = (await db.execute(text('SELECT id,email FROM "user" WHERE organization_id=:org'),
                                           {'org': auth.organization_id})).all()
         users_by_email = {email.strip().lower(): str(identity) for identity, email in existing_users}
-        reused_users, reused_other_users = set(), set()
+        refuse_held_addresses(entities.get('user', []), users_by_email, auth.user_id)
+        # Only the importing administrator's own account can match from here on.
+        reused_users = set()
         for name, ids in identity_rows.items():
             collisions = set(state['collisions'].get(name, []))
             id_map[name] = {identity: str(uuid.uuid4()) if identity in collisions else identity for identity in ids}
@@ -441,8 +472,6 @@ async def import_organization(db, auth, source):
             if target:
                 id_map['user'][row['id']] = target
                 reused_users.add(row['id'])
-                if target != str(auth.user_id):
-                    reused_other_users.add(target)
         flat = {}
         for mapping in id_map.values():
             for identity, target in mapping.items():
@@ -508,10 +537,6 @@ async def import_organization(db, auth, source):
         columns = ','.join(f'"{c}"' for c in organization)
         projection = ','.join(f'(v)."{c}"' for c in organization)
         try:
-            if reused_other_users:
-                await db.execute(text("UPDATE \"user\" SET is_active=false,password_hash='!' "
-                    'WHERE organization_id=:org AND id=ANY(CAST(:ids AS uuid[]))'),
-                    {'org': auth.organization_id, 'ids': sorted(reused_other_users)})
             await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
                 'FROM json_populate_record(NULL::public.organization,CAST(:row AS json)) v) WHERE id=:org'),
                 {'org': auth.organization_id, 'row': json_bytes(organization).decode()})
