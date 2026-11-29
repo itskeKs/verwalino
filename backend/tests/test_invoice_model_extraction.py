@@ -933,11 +933,12 @@ async def the_original_so_far(api, org, doc):
     return attempts, sent, abandoned
 
 
-async def walk(api, org, rng, steps, length):
-    """Walk over one original; after every step the three attempts of paid work hold, whatever the walk did before."""
+async def walk(api, org, rng, steps):
+    """Walk over one original until its three attempts are used and four steps beyond; after every step the bound holds."""
     doc = await upload(api, scan_pdf(2))
-    done, by_hand = [], 1  # the upload queued the first attempt by hand
-    for _ in range(length):
+    done, by_hand, beyond = [], 1, 0  # the upload queued the first attempt by hand
+    while beyond < 4:
+        assert len(done) < 80, f"the three attempts were never used up: {done}"
         attempts, sent, abandoned = await the_original_so_far(api, org, doc)
         step = rng.choice(steps)
         used = len(sent | abandoned)
@@ -954,6 +955,7 @@ async def walk(api, org, rng, steps, length):
         assert len([row for row in await ledger(org) if row.error_code != REQUEST_NOT_SENT]) <= 3, done
         # Only a start by hand queues an attempt, and a takeover follows an abandoned one: the automatic claims are bounded.
         assert len(attempts) - by_hand <= len(abandoned) <= 3, (done, len(attempts), by_hand)
+        beyond += len(sent | abandoned) == 3
     # Once the three are used nothing can be started or claimed, and asking costs nothing.
     attempts, sent, abandoned = await the_original_so_far(api, org, doc)
     if len(sent | abandoned) == 3 and attempts[0]["status"] not in {"queued", "running"}:
@@ -971,8 +973,7 @@ async def test_no_sequence_of_failures_restarts_and_lost_workers_sends_a_fourth_
     api, ids = worker_tenant
     org = ids["org_a_id"]
     ai(org)
-    # The walk is long enough to use up the three: the end of the restarts is part of what it walked.
-    assert await walk(api, org, random.Random(seed), WALK, 22) == 3
+    assert await walk(api, org, random.Random(seed), WALK) == 3
 
 
 @pytest.mark.asyncio
@@ -982,7 +983,7 @@ async def test_the_automatic_claims_are_bounded_when_no_request_is_ever_sent(wor
     org = ids["org_a_id"]
     ai(org)
     # Nothing was ever sent: only the workers that were lost used up attempts, three, and no more claims follow.
-    assert await walk(api, org, random.Random(seed), NO_REQUEST_WALK, 18) == 3
+    assert await walk(api, org, random.Random(seed), NO_REQUEST_WALK) == 3
     assert {row.error_code for row in await ledger(org)} <= {REQUEST_NOT_SENT}
 
 
