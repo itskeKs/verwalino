@@ -6,6 +6,7 @@ linked (#900) the unit's owners on its day are frozen beside the link: Clara rec
 (they keep their own Hausgeld blocks). Without a link the provisional recipients of #899 stay; a statement of an engine
 before m4.14.0 freezes no recipients; the frozen statement (payload, digest, lines) never changes.
 """
+import re
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -215,6 +216,22 @@ def test_the_owner_of_the_day_who_owned_the_unit_in_the_period_gets_the_unit_blo
     assert "<td>Abrechnungsspitze erhalten (beschlossen am 15.02.2027)</td><td class='num'>1.500,00 EUR" in block
     assert 'Am 15.02.2027 ist ein anderer Eigentümer' not in block
     assert 'Am 15.02.2027 ist ein anderer Eigentümer der Einheit' in owner_block(html, 'Anna Alt')
+
+
+@pytest.mark.no_db
+def test_the_blocks_of_recipients_without_a_line_come_in_the_order_of_the_owner_results_on_every_render():
+    # Eight recipients who owned no unit in the period have no line, so their blocks follow those of the owners with
+    # lines in one fixed order: by owner id, like the owner results of the statement page, however the rows come. Their
+    # names run against their ids, so that neither the order of the rows nor the order of the names is mistaken for it.
+    owners = [uuid.UUID(int=0x100 + n) for n in range(8)]
+    rows = [recipient(owner, '187.50', f'Owner {7 - n}') for n, owner in enumerate(owners)]
+    shuffled = [rows[n] for n in (5, 2, 7, 0, 3, 6, 1, 4)]
+
+    def block_names(html):
+        return re.findall(r"<div class='owner-name'>([^<]*)</div>", html)
+
+    expected = ['Anna Alt', 'Bernd Neu'] + [f'Owner {7 - n}' for n in range(8)]
+    assert block_names(pdf_html(rows)) == block_names(pdf_html(shuffled)) == expected
 
 
 @pytest.mark.no_db
@@ -559,6 +576,33 @@ async def test_a_link_cannot_be_committed_without_the_whole_spitze_of_every_unit
             await db.execute(share, {**values, 'amount': '1500.00'})
             await db.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
             raise _Undo
+
+
+@pytest.mark.asyncio
+async def test_a_later_transaction_adds_no_recipient_to_a_linked_statement(
+        client_a_admin, seed_data, migrator_session, app_rw_session):
+    api = client_a_admin
+    w = await sold_unit(api, seed_data)
+    await hand_over(api, w)
+    await resolve_on(api, w, '2027-04-20')
+    assert (await _link(api, w['run'], w['accepted'])).status_code == 200
+    frozen = [(w['unit'], w['clara'], 'Clara Roth', Decimal('1500.00'))]
+    assert await recipients_of(migrator_session, w['run']) == frozen
+    # Afterwards Clara's ownership is entered as ending on 31.03.2027 and Dora's as starting on 01.04.2027: Dora owns the
+    # unit on the day of the resolution now, but the statement named Clara and her 1,500.00 EUR are the unit's whole Spitze.
+    assert (await api.patch(f"/api/ownership/{w['clara_row']}", json={'valid_to': '2027-03-31'})).status_code == 200
+    dora, _, _ = await person_with_ownership(api, w['unit'], 'Dora', 'Dietz', '2027-04-01')
+    await as_administrator(app_rw_session, seed_data)
+    # Another transaction adds a row of 0.00 EUR for her: the owner is right and the sum stays 1,500.00 EUR, but the
+    # recipients are written once, in the transaction of the link.
+    with pytest.raises(DBAPIError, match='in the transaction of the resolution link') as refused:
+        async with app_rw_session.begin_nested():
+            await app_rw_session.execute(text('''INSERT INTO settlement_run_recipient(settlement_run_id, organization_id,
+                unit_id, owner_profile_id, owner_name, amount) VALUES (:run, :org, :unit, :owner, 'Dora Dietz', '0.00')'''),
+                {'run': w['run'], 'org': seed_data['org_a_id'], 'unit': w['unit'], 'owner': dora})
+            await app_rw_session.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+    assert refused.value.orig.sqlstate == '23514'
+    assert await recipients_of(migrator_session, w['run']) == frozen
 
 
 # ---------------------------------------------------------------------------

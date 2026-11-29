@@ -605,6 +605,9 @@ async def import_organization(db, auth, source):
             if row.get('payment_bank_account_id') and (parent := account_bindings.get((row['payment_bank_account_id'], row['scope_id']))):
                 bank_dependencies.setdefault(('accounting_scope_binding', row['id']), []).append(('accounting_scope_binding', parent))
         context_notices = {row['dunning_notice_id'] for row in entities.get('dunning_scope_context', [])}
+        # A row without an `id` is known by the row it hangs on: the link of a statement to its resolution, the
+        # context of a notice.
+        hangs_on = {'dunning_scope_context': 'dunning_notice_id', 'settlement_run_resolution': 'settlement_run_id'}
         registrations = {}
         for row in entities.get('document_ref', []):
             kind = row['source_kind']
@@ -630,6 +633,11 @@ async def import_organization(db, auth, source):
                         # must precede finalized runs even after FK retry passes.
                         dependencies.extend(('commercial_preallocation', rule['id'])
                             for rule in entities.get('commercial_preallocation', []))
+                    if name == 'settlement_run_recipient':
+                        # A frozen recipient names the resolution link of its statement by (organization_id,
+                        # settlement_run_id), a key without an `id` and so no edge below; its guard refuses a row
+                        # whose link does not exist yet (#901).
+                        dependencies.append(('settlement_run_resolution', original['settlement_run_id']))
                     for child, parent, child_columns, parent_columns in keys:
                         if child == name and 'id' in parent_columns and parent not in {'organization', 'cost_category'}:
                             if name == 'accounting_scope_binding' and parent == 'payment' and original['id'] in early_payment_bindings:
@@ -743,7 +751,7 @@ async def import_organization(db, auth, source):
                         if linked.rowcount != 1:
                             refuse('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
                                    code='IMPORT_PAYMENT_REVERSAL_CHAIN', entity=name, source_ids=[original['id']], count=1)
-                    inserted.add((name, original['dunning_notice_id'] if name == 'dunning_scope_context' else original.get('id')))
+                    inserted.add((name, original.get(hangs_on.get(name, 'id'))))
                     pending.remove((name, original))
                     progress = True
                 if not progress:

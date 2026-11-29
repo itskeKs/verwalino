@@ -292,8 +292,9 @@ received on the day. The unit blocks name the day („Einheit 1: Eigentümer am 
 Nothing stored in the statement changes: payload, digest, engine version, lines and totals are as finalization left
 them, and the PDF of a statement without frozen recipients (a link written before migration 0216 or a statement of an
 engine before `m4.14.0`, which has no Spitze per unit) is that statement's page to the byte. The recipients are frozen,
-so an ownership correction after the link moves none of them; a correction run is a statement of its own, links its own
-resolution and freezes its own recipients. The cost lines of the frozen statement stay with the owners of its key date.
+so an ownership correction after the link moves none of them, and closed with the link: the database refuses a recipient
+that any other transaction than the link's writes, so a later transaction adds none, whoever owns the unit by then; a
+correction run is a statement of its own, links its own resolution and freezes its own recipients. The cost lines of the frozen statement stay with the owners of its key date.
 
 From engine `m4.14.0` the owner's cost lines, subtotals and `owner_cost_total` are the owner's shares of the
 cost of the units the owner owns on the key date (a sole owner bears the whole unit, co-owners their shares of

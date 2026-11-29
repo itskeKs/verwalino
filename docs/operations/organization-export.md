@@ -467,7 +467,11 @@ before its notice) are still required, and a context stays immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 
 Rows are inserted in dependency order in one transaction under ordinary runtime
-RLS and integrity guards. Original registration reuses its native validated
+RLS and integrity guards. The frozen recipients of a statement's Abrechnungsspitze
+(`settlement_run_recipient`, #901) name the resolution link of their statement
+(`settlement_run_resolution`) by a key without an `id`, so the importer orders each after
+its link explicitly; the link and its recipients are written by this one transaction, which
+the database's rule that recipients are written once, with the link, requires. Original registration reuses its native validated
 trigger; a transaction-local registration map supplies the chosen reference ID
 while kind/hash/size and the new registration timestamp still come from the
 native original/registration path. Registration time is local import provenance,

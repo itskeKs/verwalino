@@ -162,9 +162,10 @@ def build_weg_jahresabrechnung_html(
     balances = {o['owner_profile_id']: o for o in owner_balance_results(run.snapshot_payload, recipients, resolution_date)}
     recipient_names = {str(r.owner_profile_id): r.owner_name for r in recipients or ()}
     if on_the_day:
-        # A recipient who owned no unit in the statement period has no line in it, only the unit's Spitze.
-        for owner_id in balances.keys() - per_owner.keys():
-            per_owner[owner_id] = []
+        # A recipient who owned no unit in the statement period has no line in it, only the unit's Spitze. Their blocks
+        # follow the others in the order of the owner results (by owner id), so that every render gives the same bytes.
+        for owner_id in balances:
+            per_owner.setdefault(owner_id, [])
     for owner_id, olines in per_owner.items():
         owner_name = dn.owner_names.get(owner_id, recipient_names.get(owner_id, "Eigentuemer"))
         balance = balances.get(owner_id)

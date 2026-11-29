@@ -20,7 +20,11 @@ transaction, in the new organization-scoped table `settlement_run_recipient`, on
   lookup answers nothing about other organizations' rows;
 * the deferred constraint trigger `settlement_run_recipients_complete`, on both tables, fails the transaction unless
   every unit of a linked statement of that shape has recipients whose shares add up to exactly the unit's frozen
-  Abrechnungsspitze, so a link cannot be committed without the recipients (the link and its recipients are one write);
+  Abrechnungsspitze, so a link cannot be committed without the recipients (the link and its recipients are one write),
+  and unless every recipient of the statement was written by the same transaction as its link (the same `xmin`), so the
+  recipients are complete and closed once the link exists: a later transaction adds none, whatever the owners of the day
+  are by then. The link transaction itself and the organization import, which writes link and recipients in one
+  transaction, pass;
 * row-level security: recipients are visible with their statement; writing one needs the roles and the `approve`
   capability of the statement's accounting scope that writing the link needs (as 0214), and the link of its statement;
 * the retention catalog of 0147 classifies the new table as `retain` (the guard refuses DELETE; no existing table gains
@@ -149,6 +153,14 @@ def upgrade():
                   WHERE r.settlement_run_id=s.id AND r.unit_id=(pu->>'unit_id')::uuid)
                  IS DISTINCT FROM (pu->>'abrechnungsspitze')::numeric)) THEN
         RAISE EXCEPTION 'The recipients of a linked statement are the owners of every unit on the day of the resolution, their shares adding up to the Abrechnungsspitze of the unit'
+          USING ERRCODE='23514';
+      END IF;
+      IF EXISTS(SELECT 1 FROM public.settlement_run_recipient r
+          JOIN public.settlement_run_resolution l
+            ON l.organization_id=r.organization_id AND l.settlement_run_id=r.settlement_run_id
+          WHERE r.organization_id=NEW.organization_id AND r.settlement_run_id=NEW.settlement_run_id
+            AND r.xmin::text<>l.xmin::text) THEN
+        RAISE EXCEPTION 'A recipient of the Abrechnungsspitze is written once, in the transaction of the resolution link of its statement'
           USING ERRCODE='23514';
       END IF;
       RETURN NULL;

@@ -343,7 +343,9 @@ day refuses the link; a buyer who owned the unit on no day of the period becomes
 a statement with a Spitze per unit (engine `m4.14.0` or later) freezes recipients; earlier statements and links written
 before migration 0216 keep their layout and digest. Engine and payload do not change, so the engine version stays
 `m4.14.0`: a draft shows the Spitze of its key date as before, because only a finalized statement can be linked. The
-recipients are frozen, so an ownership correction after the link moves none of them; a correction run links its own
+recipients are frozen, so an ownership correction after the link moves none of them, and closed with the link: the
+database refuses a recipient that another transaction than the link's writes (the deferred check compares the writing
+transaction of every recipient with that of the link), so a later transaction adds none; a correction run links its own
 resolution. The recipient table is retained and its persons are bound like the addressees of a dated document (#207).
 The liability of co-owners for each other's share (#785, question 3) and the transfer of the Spitze to the owner's
 current account (#903) are not decided here.
