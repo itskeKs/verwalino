@@ -12,6 +12,7 @@ import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MeterPanel } from "../components/MeterPanel";
+import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 
@@ -222,6 +223,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   if (!property) return <p className="error-text">Objekt nicht gefunden.</p>;
 
   const showMea = property.management_type !== "MIET" || units.some(unit => unit.mea !== null);
+  const documentCount = knowledge?.documents.length ?? 0;
+  const ruleCount = Object.values(knowledge?.rules_by_topic ?? {}).flat().length;
 
   return (
     <div style={{ overflowAnchor: "none" }}>
@@ -281,7 +284,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
 
       <section className="card" aria-labelledby="property-knowledge-heading" style={{ marginBottom: "1.5rem" }}>
         <h2 id="property-knowledge-heading">Dokumente &amp; Wissen</h2>
-        <p>{knowledge?.documents.length ?? 0} Dokumente · {Object.values(knowledge?.rules_by_topic ?? {}).flat().length} Regeln</p>
+        <p>{documentCount} {documentCount === 1 ? "Quelldokument" : "Quelldokumente"} · {ruleCount} {ruleCount === 1 ? "Regel" : "Regeln"}</p>
+        <p className="muted">Die Quelldokumente finden Sie unter „Dokumente &amp; Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt die zu diesem Objekt hochgeladenen Dateien.</p>
         <Link className="btn" to={`/objekte/${propertyId}/wissen`}>Dokumente &amp; Wissen öffnen</Link>
       </section>
 
@@ -426,7 +430,10 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   <td>{u.heated_area ?? "-"}</td>
                   <td>{u.building_part || "-"}</td>
                   <td>{formatLegalMea(u.mea, property)}</td>
-                  <td>{isWrite && <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>}</td>
+                  <td>{isWrite && <div className="flex flex-wrap gap-2">
+                    <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
+                    {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
+                  </div>}</td>
                 </tr>
               ))}
             </tbody>

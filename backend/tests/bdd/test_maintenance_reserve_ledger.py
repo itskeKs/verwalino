@@ -197,7 +197,8 @@ def reserve_correction_property(world, seed_data, *, scoped=True, actor=None):
         basis['accounting_scope_id'] = scope['id']
     for key, kind, label in [('bank_giro', 'LAUFEND', 'Girokonto'),
                              ('bank_ruecklage', 'RUECKLAGE', 'Ruecklagenkonto')]:
-        account = create(world, '/api/bank-accounts', {**basis, 'account_type': kind, 'label': label})
+        account = create(world, '/api/bank-accounts', {**basis, 'account_type': kind, 'label': label,
+                                                    **({'iban': 'DE89370400440532013000'} if kind == 'LAUFEND' else {})})
         w[key] = account['id']
     categories = world.act('GET', '/api/cost-categories')
     assert categories.status_code == 200, categories.text
@@ -498,7 +499,7 @@ def reserve_scenario(world, seed_data):
     create(world, f"/api/accounting-scopes/{scope['id']}/grants", {'user_id': user,
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic reserve journey'}, keyed=True)
     account = create(world, '/api/bank-accounts', {'property_id': home['id'], 'accounting_scope_id': scope['id'],
-        'account_type': 'LAUFEND', 'label': 'WEG Girokonto'})
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Girokonto'})
     plan = create(world, '/api/economic-plans', {'property_id': home['id'], 'accounting_scope_id': scope['id'],
         'plan_year': 2025, 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
     plan_values = {'planned_costs': [], 'reserve_contribution_total': '6000.00'}

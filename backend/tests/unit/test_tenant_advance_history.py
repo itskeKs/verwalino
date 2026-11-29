@@ -33,7 +33,7 @@ def advance_history(request, monkeypatch):
                                    lease_agreement_id=LEASE_ID))
 
     def finalize(start, end, total, buckets):
-        # What `lease_frozen_advance_credits` (0212) answers for a statement: the credit per month, or for a
+        # What `lease_frozen_advance_credits` (0213) answers for a statement: the credit per month, or for a
         # snapshot without a breakdown the lease end and the total it froze.
         start, end = date.fromisoformat(start), date.fromisoformat(end)
         if buckets is None:

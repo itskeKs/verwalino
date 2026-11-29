@@ -108,7 +108,7 @@ async def test_dashboard_kpis_invalid_month_and_year(rent_world, values):
 async def kpi_world(rent_world):
     async with api_client(rent_world) as api:
         response = await api.post('/api/bank-accounts', json={
-            'property_id': str(rent_world['property']), 'account_type': 'LAUFEND', 'label': 'T52 rent'})
+            'property_id': str(rent_world['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'T52 rent'})
         assert response.status_code == 201, response.text
         rent_world['bank'] = response.json()['id']
     return rent_world

@@ -1,4 +1,4 @@
-"""A statement's advance credit reconciles with what the lease's finalized statements froze in every scope (#805, 0212).
+"""A statement's advance credit reconciles with what the lease's finalized statements froze in every scope (#805, 0213).
 
 Since #805 a Nebenkosten statement credits the advances of the lease whichever accounting scope's account received them.
 Two statements of one lease in two scopes therefore share each advance, and the credit of a statement is right only
@@ -311,8 +311,8 @@ async def test_it_has_definer_rights_a_fixed_search_path_and_executes_for_the_ru
     assert not await migrator_session.scalar(text("SELECT has_function_privilege('public',CAST(:signature AS regprocedure),'EXECUTE')"), {'signature': SIGNATURE})
 
 
-def test_0212_adds_and_drops_only_the_function():
-    migration = importlib.import_module('migrations.versions.0212_lease_frozen_advance_credits')
+def test_0213_adds_and_drops_only_the_function():
+    migration = importlib.import_module('migrations.versions.0213_lease_frozen_advance_credits')
     functions = text("""SELECT p.oid::regprocedure::text,pg_get_functiondef(p.oid),p.proacl::text,p.proconfig,p.proowner
         FROM pg_proc p WHERE p.pronamespace='public'::regnamespace ORDER BY 1""")
     engine = create_engine(MIGRATOR_SYNC_URL)

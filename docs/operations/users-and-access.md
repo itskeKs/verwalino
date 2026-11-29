@@ -143,6 +143,15 @@ Tab through the fields, choose the role and submit „Benutzer anlegen“ with E
 While creation is pending the fields and submit action are disabled. A failed
 request keeps all entries for correction or retry; success clears the form and
 refreshes the user list with the chosen role.
+An address that already signs in to any organization is refused with the same
+message, wherever it is used; that message never says whose address it is. So that
+the form cannot be used to find out which addresses exist, an administrator whose
+creations were refused 20 times within ten minutes has to wait: the next creation
+(with any address, also a free one) answers „Zu viele abgelehnte Versuche, einen
+Benutzer anzulegen. Bitte versuchen Sie es später erneut.“ and works again ten
+minutes after the 20th refusal. Only refusals count, per administrator: successful
+creations do not, and a colleague's or another organization's administrators are
+not slowed down. Mistyping a colleague's address a few times is never throttled.
 
 Under „Benutzer“ (users), admins edit role and active status or set a new
 password (12–128 characters). Deactivation requires a confirmation; deactivating or

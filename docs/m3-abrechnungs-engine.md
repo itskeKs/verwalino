@@ -215,7 +215,7 @@ like the others (#805): they come from `lease_payments_outside_scope` (0194) as
 amounts with type, assigned month and direction only, and are credited by the
 month they are assigned to. The frozen credits come from every active finalized
 statement of the lease, whichever accounting scope it belongs to:
-`lease_frozen_advance_credits` (0212) returns, per statement and advance type,
+`lease_frozen_advance_credits` (0213) returns, per statement and advance type,
 its period and the credit it froze per assigned year and month, never the
 statement itself, so a statement is reconciled with what the statements of the
 other scopes froze. A refund booked after another scope finalized its months,
