@@ -81,6 +81,7 @@ export function DunningNoticeDetailPage() {
   >(null);
   const [selectedBankId, setSelectedBankId] = useState("");
   const [actionLoading, setActionLoading] = useState(false);
+  const actionErrorRef = useRef<HTMLDivElement>(null);
 
   const reload = useCallback(() => {
     if (!dunningId) return;
@@ -116,6 +117,11 @@ export function DunningNoticeDetailPage() {
   useEffect(() => {
     return reload();
   }, [reload]);
+
+  // The buttons are at the end of a long page, the refusal sentence above: bring it into view.
+  useEffect(() => {
+    if (actionError) actionErrorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [actionError]);
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
@@ -266,6 +272,7 @@ export function DunningNoticeDetailPage() {
 
       {actionError && (
         <div
+          ref={actionErrorRef}
           className="card"
           style={{
             marginBottom: "1rem",

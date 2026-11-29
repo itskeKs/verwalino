@@ -106,10 +106,18 @@ it("shows the sentence of a draft that is refused because its level moved, not t
     "Seit dem Anlegen dieses Entwurfs hat sich geändert, wie oft dieselben Positionen schon angemahnt wurden: " +
     "Der Entwurf ist als Mahnstufe 1 angelegt, wäre jetzt aber Mahnstufe 2. " +
     "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.";
+  const scroll = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scroll });
   vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, message, code, undefined, { code, message }));
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
-  expect(await screen.findByText(message)).toBeVisible();
-  expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
+  try {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
+    // The buttons end a long page and the sentence stands above them: it is brought into view.
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  }
 });
