@@ -20,7 +20,7 @@ def blocked_draft(world, seed_data, period_data_cleanup):
     home = rental(world, seed_data)
     label = f"Girokonto {hashlib.sha256(world.data['scenario'].encode()).hexdigest()[:8]}"
     world.data['account'] = create(world, '/api/bank-accounts', {
-        'property_id': home['id'], 'account_type': 'LAUFEND', 'label': label})
+        'property_id': home['id'], 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': label})
     world.data['draft'] = create(world, '/api/settlements', {
         'property_id': home['id'], 'lease_agreement_id': world.data['leases'][0]['id'], 'accounting_scope_id': world.data['scope']['id'],
         'period_start': '2026-01-01', 'period_end': '2026-12-31', **{key: value for key, value in ZERO_ADVANCES.items() if 'total' in key}})
