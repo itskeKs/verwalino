@@ -901,6 +901,21 @@ native mobile PDF gestures and printer output remain untested.
 | Before | [View](docs/assets/design/dunning-destination/before-1280.png) | [View](docs/assets/design/dunning-destination/before-360.png) |
 | After | [View](docs/assets/design/dunning-destination/after-1280.png) | [View](docs/assets/design/dunning-destination/after-360.png) |
 
+A draft whose level moved since it was made (another notice for the same items was issued meanwhile) is
+refused at issue and stays a draft with both buttons usable. The detail page shows the API's sentence in its
+red `Fehler:` banner and scrolls the banner into view, because the buttons end a long page and the banner
+stands above the first card: „Seit dem Anlegen dieses Entwurfs hat sich geändert, wie oft dieselben
+Positionen schon angemahnt wurden: Der Entwurf ist als Mahnstufe 1 angelegt, wäre jetzt aber Mahnstufe 2.
+Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ It wraps within the page width at 360 px.
+
+Synthetic January rent of 700,00 EUR with two drafts for it, the first issued, from the shared test
+database; before the change the second draft was issued as a second `Zahlungserinnerung`:
+
+| Draft whose level moved | 1280 px | 360 px |
+|---|---|---|
+| Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
+| After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
+
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
 the standard responsive form grid, with fees stacked at 360 px. Organization
