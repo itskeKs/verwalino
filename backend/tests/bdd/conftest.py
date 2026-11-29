@@ -222,6 +222,7 @@ def pytest_collection_modifyitems(config, items):
                     "bank_cost_correction.feature": "needs local reviewed intake and its document store",
                     "password_reset.feature": "needs the Mailpit test mailbox",
                     "user_invitation.feature": "needs the Mailpit test mailbox and the local app's public host",
+                    "sign_in_address_probing.feature": "External probing requires two organizations and would lock the external administrator out of user creation",
                     "profile_hints.feature": "needs a fresh organization seeded through the local database fixture",
                     "second_factor.feature": "the audit-log assertion reads the database directly",
                     "cost_table_browser.feature": "needs an isolated organization seeded through the local database fixture",
@@ -267,6 +268,7 @@ from tests.bdd.steps.settlement_period import *  # noqa: E402,F401,F403
 from tests.bdd.steps.heating_settlement import *  # noqa: E402,F401,F403
 from tests.bdd.steps.advance_split import *  # noqa: E402,F401,F403
 from tests.bdd.steps.login_lockout import *  # noqa: E402,F401,F403
+from tests.bdd.steps.user_creation_wait import *  # noqa: E402,F401,F403
 from tests.bdd.mailpit import mailpit  # noqa: E402,F401
 from tests.bdd.steps.signup import signup_isolation  # noqa: E402,F401
 from tests.bdd.steps.signup import *  # noqa: E402,F401,F403
@@ -297,6 +299,7 @@ from tests.bdd.steps.meetings import *  # noqa: E402,F401,F403
 from tests.bdd.steps.special_levy import *  # noqa: E402,F401,F403
 from tests.bdd.steps.bank_account_scope import *  # noqa: E402,F401,F403
 from tests.bdd.steps.vorwegabzug import *  # noqa: E402,F401,F403
+from tests.bdd.steps.objection_notice import *  # noqa: E402,F401,F403
 
 
 @pytest.fixture

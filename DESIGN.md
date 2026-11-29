@@ -2137,6 +2137,33 @@ identifiers and keep the existing detail tables within the phone viewport.
 | Before | [view](docs/assets/design/weg-owner-balance/before-1280.png) | [view](docs/assets/design/weg-owner-balance/before-360.png) |
 | After | [view](docs/assets/design/weg-owner-balance/after-1280.png) | [view](docs/assets/design/weg-owner-balance/after-360.png) |
 
+### WEG annual statement: the Spitze of a unit (#899)
+
+From engine `m4.14.0` the Abrechnungsspitze is one amount per unit and belongs to the owners of the unit on the
+key date, the last day of the statement year. An owner block therefore starts, for each unit whose Spitze the
+owner receives, with a unit block above the Hausgeld block: a `weg-owner-balance` section labelled
+“Abrechnungsspitze Einheit N” with the heading “Einheit N: Eigentümer am TT.MM.JJJJ” and the same wrapping
+definition list: “Kosten der Einheit (Ist)”, “zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)” and
+“abzüglich Sonderumlage-Soll der Einheit” (both only when not zero), “abzüglich Hausgeld-Soll der Einheit laut
+Wirtschaftsplan”, the Spitze as “Abrechnungsspitze der Einheit (vorläufig)” and, for a co-owner whose share
+differs from it, the bold “Ihr Anteil an der Abrechnungsspitze (vorläufig)”. “vorläufig” stays until a
+resolution is linked to the statement. The Hausgeld block below it keeps the owner's own figures (“Hausgeld-Soll
+laut Wirtschaftsplan”, “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld”, the levy rows, the bold
+“Zahlbetrag”) and shows “Abrechnungsspitze erhalten (vorläufig)”, the sum of the shares, only for an owner who
+receives one; the line “Kostenanteil (Ist)” is dropped, the unit block and the cost table show the costs. A former
+owner has no Spitze row, no unit block and no cost table, and one sentence per unit says that on the key date
+another owner owns it and receives its Spitze.
+Amounts, direction text and the 360 px rules are those of the block above; the unit block needs no horizontal
+scrolling either. Statements of earlier engines keep the old rows (“Abrechnungsspitze (beschlossen, § 28 Abs. 2
+WEG)”); the PDF has the same blocks and rows.
+
+| WEG unit Spitze (#899) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Bernd (owner on the key date), the Spitze split by days | [view](docs/assets/design/weg-unit-spitze/before-bernd-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-bernd-360.png) |
+| After: Bernd, the unit's Spitze and his Hausgeld block | [view](docs/assets/design/weg-unit-spitze/after-bernd-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-bernd-360.png) |
+| Before: Anna (seller) | [view](docs/assets/design/weg-unit-spitze/before-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-anna-360.png) |
+| After: Anna, no Spitze | [view](docs/assets/design/weg-unit-spitze/after-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-anna-360.png) |
+
 ### WEG annual statement: payments by value date (#904)
 
 The source note under the balance block names the basis of the paid amounts. A statement of engine
@@ -2294,6 +2321,30 @@ at 360 px. Register access alone grants no financial disclosure.
 | Missing resolution after | [Desktop](docs/assets/design/levy-missing-reference-after-1280.png) | [Phone](docs/assets/design/levy-missing-reference-after-360.png) |
 | Register before | [Desktop](docs/assets/design/levy-register-before-1280.png) | [Phone](docs/assets/design/levy-register-before-360.png) |
 | Register after | [Desktop](docs/assets/design/levy-register-after-1280.png) | [Phone](docs/assets/design/levy-register-after-360.png) |
+
+### Special-levy save feedback (#763)
+
+The Sonderumlagen page has two Abrechnungskreis selects. The one in the filter card above the list
+keeps the label “Abrechnungskreis” (read scope); the one in the creation form is labelled
+“Abrechnungskreis der Sonderumlage” (prepare scope). `AccountingScopeSelector` takes an optional
+`label` for this, every other page keeps “Abrechnungskreis”. “Bitte WEG-Objekt und Abrechnungskreis
+wählen.” below the form is the hint of the filter.
+
+“Sonderumlage anlegen” is enabled while the form has no Abrechnungskreis. Pressing it then shows
+“Bitte den Abrechnungskreis der Sonderumlage wählen.” as a `role="alert"` paragraph (`error-text`)
+directly under that select, sends no request and keeps the inputs. The alert goes away when an
+Abrechnungskreis is chosen or the property changes.
+
+A save that the server confirms shows “Sonderumlage gespeichert.” (`role="status"`, below the
+button), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
+refused save shows no confirmation and keeps all inputs. The confirmation disappears when a form field
+changes, when the next save or “Beschluss zuordnen” starts and when the property changes.
+
+| Save feedback | Desktop | 360 px |
+| --- | --- | --- |
+| Saved, before | [Desktop](docs/assets/design/levy-saved-before-1280.png) | [Phone](docs/assets/design/levy-saved-before-360.png) |
+| Saved, after | [Desktop](docs/assets/design/levy-saved-after-1280.png) | [Phone](docs/assets/design/levy-saved-after-360.png) |
+| Missing Abrechnungskreis | [Desktop](docs/assets/design/levy-missing-scope-after-1280.png) | [Phone](docs/assets/design/levy-missing-scope-after-360.png) |
 
 
 ### Bank account form: the IBAN of a Laufendes Konto (#618)

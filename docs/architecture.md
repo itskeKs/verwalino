@@ -622,9 +622,20 @@ bound parameters. Canonical hexadecimal UUID spans (`8-4-4-4-12`, case-insensiti
 are excluded from IBAN and phone matching so diagnostic identifiers, including
 all-numeric UUIDs, remain complete. Phone matching treats excluded UUID edges as
 token boundaries and retains surrounding phone-grammar separators, including
-whitespace, while masking adjacent phone numbers. Other
-IBAN-shaped candidates are conservatively redacted even with an invalid country,
-length or checksum; the filter does not validate bank details. UUID-shaped values
+whitespace, while masking adjacent phone numbers. IBAN-shaped
+candidates with spaces, hyphens or nothing between the groups are conservatively redacted even
+with an invalid country, length or checksum. A candidate with dots between the groups, or glued to a
+preceding word, is redacted only for a country of the SWIFT IBAN registry, with that country's length
+and a valid ISO 13616 checksum, and every such candidate is tried on its own start, so a token in
+front of an IBAN cannot end a mask inside it. The IBAN, address and phone masks are decided on one text
+that keeps its length until they become tags, and a checked IBAN is applied on top of them at the end, so it
+never changes what the phone rule sees: a phone number or date behind an IBAN is masked as before.
+A phone number is read in steps of at most 65 characters; a masked number that ends before more phone
+characters goes on in further steps, so a run is masked to its end whatever its length. The
+`Key (...)=(...)` rule takes the same text and judges its caps (128 for the key, 512 for the value) as
+main did on the text with the tags in it: a run of one mask counts as its tag, at most as its own length,
+so the masks of this scrubber cannot push a detail over a cap.
+The filter does not look up bank details. UUID-shaped values
 in credentials or URL queries still follow the normal secret/query redaction.
 Text filtering remains bounded to the first 8192 characters per string.
 No person directory is loaded: names are matched heuristically,
@@ -1148,6 +1159,31 @@ finalizes a failure's lockout or refunds a successful reservation: the email key
 and its history are cleared, and the IP reservation is decremented while previous
 IP failures remain. Refusals from a locked IP also count against the email key.
 The handler commits outcomes before raising an HTTP refusal.
+
+**User creation refusals (issue #562):** `POST /api/users` answers an address that
+is already a sign-in address, of the own or of any other organization, with the
+same generic `409 {"detail":"Diese E-Mail-Adresse kann nicht verwendet werden."}`.
+Because `uq_user_signin_email` is global, repeating that request is an oracle for
+which addresses exist on the instance, so refused creations are counted per acting
+administrator in `auth_throttle` (scope `user_create_refusal`, one `email` key
+derived from the administrator's user id, never from the address and never shared
+by two users or two organizations). The 21st creation within ten minutes after
+20 refusals is answered `429 {"detail":"Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}`
+with `Retry-After` (seconds until the lock ends, 600 at most), whatever the address
+is, and creates nothing; after ten minutes the count starts again. The numbers are
+the constant `USER_CREATE_REFUSAL_RULES` in `api/users.py`, not configuration, and
+identical in both deployment modes. The handler counts on the request's own
+connection, under the organization's exclusive lock that already serializes the
+administrator's creations, and never asks the pool for a second connection while it
+holds one (with as many concurrent creations as the pool has connections, that
+would leave every request waiting for the lock holder's second connection). It
+reserves one count before the lookup and either records the refusal (409 paths: the
+own-organization lookup and the unique index) or refunds the reservation; a success
+refunds without clearing earlier refusals, so successful creations neither count nor
+reset the count. A refusal is answered, not raised, so that the request transaction
+commits and keeps the count; the answer has the body and headers the error handler
+builds. The 429 never depends on the address and the 409 body is unchanged below the
+bound. No migration: the table and its grants are the ones of 0142.
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,
 with IP-only submit/resend accounting and failure-only confirmation accounting

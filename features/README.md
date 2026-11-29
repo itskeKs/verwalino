@@ -136,8 +136,11 @@ Its synthetic captures use the existing `VERWALINO_CAPTURE_DESIGN=1` opt-in.
 ## How the step library is organised
 
 - `features/<name>.feature` - the spec.
-- `backend/tests/bdd/test_<name>.py` - one module per feature; it only binds the file
-  (`scenarios(<absolute path>)`). No logic.
+- `backend/tests/bdd/test_<name>.py` - binds a feature (`scenarios(<absolute path>)`, or
+  `@scenario()` for single scenarios); a module may bind several files. No logic. A feature or
+  scenario that no module binds is never run, so `backend/tests/bdd/test_feature_binding.py` fails
+  with `<file>: <scenario>` for each one. It reads what pytest-bdd bound, so the verdict is the
+  same alone, under `-k` and in any shard.
 - `backend/tests/bdd/steps/` - the shared step library, one module per area
   (`common.py`, `organization.py`, `password.py`, `setup.py`, `bank_import.py`, plus `records.py` for
   master data created through the API and `browser_*.py` for browser journeys). Each `Given`/`When`/`Then` phrase is defined once
@@ -335,6 +338,9 @@ database fixtures and the in-process deletion CLI), `organization_export_import.
 (the Mailpit test mailbox). `user_invitation.feature` is in the same class: its emailed link
 needs the local app's public host, which the installer's configuration never sets (DEPLOY.md),
 and its mail needs the test mailbox; the hosted leg and PR CI run it.
+`sign_in_address_probing.feature` is skipped on external targets as well: it needs a
+second organization, and the wait it provokes would keep the external administrator
+from creating users for ten minutes; the hosted leg and PR CI run it.
 The four `journeys/profile_hints.feature` and the four `unit_ownership_entry.feature` browser examples
 seed a fresh organization through the local database fixture and are skipped on external targets; they run
 against the local browser stack and in PR CI's browser job. The second one walks from a person marked as
@@ -423,6 +429,12 @@ BDD steps can drive browser actions without interfering with the API World's
 per-scenario async fixtures. It logs in through the real UI once per session, keeps
 authentication in memory and opens a fresh authenticated context for each scenario.
 Only the selected application origin is allowed; pages are not mocked.
+
+A step waits for the state it acts on or measures, never for a fixed time. After a resize, `resize_window`
+(`backend/tests/bdd/steps/browser_common.py`) waits until the app frame has switched between the sidebar and the
+drawer, so a layout measurement sees the width it names. Before a click on a page whose nested panels fetch one
+after another, create `PageRequests` before opening the page and `await requests.settled()`: Playwright's
+`networkidle` is reached once per navigation and returns at once afterwards.
 
 One-time setup (repeat the browser install when the locked Playwright version changes):
 
