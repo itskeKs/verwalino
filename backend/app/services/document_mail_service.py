@@ -46,6 +46,7 @@ SUBJECT = {"dunning": "Mahnung", "settlement": "Betriebskostenabrechnung", "invi
 class MailDocument:
     source: object
     recipients: list
+    blocker: dict | None = None
 
 
 class DocumentMailService:
@@ -68,7 +69,10 @@ class DocumentMailService:
             raise HTTPException(409, "Kontaktverarbeitung ist eingeschränkt")
         return person
 
-    async def resolve(self, kind, document_id):
+    async def resolve(self, kind, document_id, *, strict=True):
+        """The source and its recipients. An invitation whose recipients are incomplete refuses with 422
+        when `strict`; otherwise it resolves with the reason in `blocker` (history and stored PDFs need
+        no complete letter)."""
         if kind not in ENTITY:
             raise HTTPException(404, "Dokumentart nicht gefunden")
         # Same lock order as source mutations: live ACL, financial inputs, source row.
@@ -76,6 +80,7 @@ class DocumentMailService:
         await FinancialScopeService(self.db, self.org, self.auth.user_id).lock_inputs()
         await self.db.execute(text(f'SELECT id FROM {ENTITY[kind]} WHERE organization_id=:org AND id=:id FOR SHARE'),
                               {"org": self.org, "id": document_id})
+        blocker = None
         if kind == "dunning":
             source = await DunningNoticeRepository(self.db, self.org).get_by_id(document_id)
             if source is None:
@@ -102,13 +107,16 @@ class DocumentMailService:
             source = await OwnersMeetingRepository(self.db, self.org).get_by_id(document_id)
             if source is None:
                 raise HTTPException(404, "Versammlung nicht gefunden")
-            await svc.invitation_recipients(source)
+            if strict:
+                await svc.invitation_recipients(source)
+            else:
+                blocker = await svc.invitation_blocker(source)
             owner_ids = set()
             for unit in await UnitRepository(self.db, self.org).list_by_property(source.property_id):
                 for history in await OwnershipHistoryRepository(self.db, self.org).owners_at_date(unit.id, source.meeting_date):
                     owner_ids.add(history.owner_profile_id)
             people = [await self._person("owner_profile", owner) for owner in sorted(owner_ids)]
-        return MailDocument(source, list({p.id: p for p in people}.values()))
+        return MailDocument(source, list({p.id: p for p in people}.values()), blocker)
 
     @staticmethod
     def recipient(person):
@@ -137,9 +145,9 @@ class DocumentMailService:
         return list(attempts.values())
 
     async def info(self, kind, document_id):
-        document = await self.resolve(kind, document_id)
+        document = await self.resolve(kind, document_id, strict=False)
         return {"recipients": [self.recipient(p) for p in document.recipients],
-                "attempts": await self.attempts(kind, document_id)}
+                "attempts": await self.attempts(kind, document_id), "blocker": document.blocker}
 
     async def render(self, kind, document, person):
         source = document.source
@@ -161,7 +169,7 @@ class DocumentMailService:
             raise HTTPException(422, str(exc)) from exc
 
     async def retained_pdf(self, kind, document_id, attempt_id):
-        await self.resolve(kind, document_id)
+        await self.resolve(kind, document_id, strict=False)
         events = await AuditRepository(self.db, self.org).list_for_entity(ENTITY[kind], document_id)
         event = next((e for e in events if e.action == "mail_prepared"
                       and (e.payload_diff or {}).get("id") == str(attempt_id)), None)
