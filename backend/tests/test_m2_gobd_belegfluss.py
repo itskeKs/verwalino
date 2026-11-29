@@ -1366,6 +1366,87 @@ class TestUploadFirstAtomic:
         assert refused.json()["detail"]["code"] == "cost_has_active_source"
         assert "Document" not in refused.json()["detail"]["message"]
 
+    async def successor_outcome(self, session, previous_id, target_id, keep=None):
+        """Insert the next receipt version on ``target_id`` as the migrator and report ``accepted`` or the trigger's refusal."""
+        from sqlalchemy.exc import DBAPIError
+
+        new_id = uuid.uuid4()
+        savepoint = await session.begin_nested()
+        try:
+            await session.execute(text("""INSERT INTO invoice_document(id, organization_id, cost_entry_id, storage_uri, storage_backend,
+                    mime_type, content_byte_size, content_sha256, version, supersedes_id, chain_root_id, status)
+                SELECT :new, organization_id, :target, storage_uri, storage_backend, mime_type, content_byte_size, content_sha256,
+                    version + 1, id, chain_root_id, 'active' FROM invoice_document WHERE id = :previous"""),
+                {"new": new_id, "target": target_id, "previous": previous_id})
+        except DBAPIError as error:
+            await savepoint.rollback()
+            # The custody trigger's own refusal reads "refused"; anything else shows its message and fails the comparison.
+            return "refused" if "Invoice successor must retain cost or its correction" in str(error.orig) else str(error.orig)
+        if keep is not None:
+            keep.append(new_id)
+        else:
+            await savepoint.rollback()
+        return "accepted"
+
+    @pytest.mark.asyncio
+    async def test_custody_trigger_accepts_any_later_item_of_the_chain_and_nothing_wider(self, client_a_admin, m2_seed, tmp_store, migrator_session):
+        """The database refuses what the service never asks for: the chain of ``superseded_by_id`` decides, as far as it goes."""
+        import importlib
+
+        migration = importlib.import_module("migrations.versions.0212_receipt_successor_follows_correction_chain")
+        doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
+        first = await self.correct(client_a_admin, original["id"], "110.00", confirm=True)
+        second = await self.correct(client_a_admin, first["id"], "120.00", confirm=True)
+        third = await self.correct(client_a_admin, second["id"], "130.00", confirm=False)
+        unrelated = (await client_a_admin.post("/api/cost-entries", json=await self.payload(client_a_admin, m2_seed))).json()
+        session = migrator_session
+        savepoint = await session.begin_nested()
+        try:
+            # A cost item of another organization, which no chain of this organization can reach.
+            other_property = uuid.uuid4()
+            await session.execute(text("INSERT INTO property (id, organization_id, name, management_type) VALUES (:id, :org, 'Fremdhaus', 'WEG')"),
+                {"id": other_property, "org": m2_seed["org_b_id"]})
+            foreign = uuid.uuid4()
+            await session.execute(text("""INSERT INTO cost_entry(id, organization_id, property_id, cost_category_id, cost_category_plan_version,
+                    invoice_date, service_period_from, service_period_to, gross_amount, tenant_apportionable, status, source)
+                SELECT :foreign, :org, :property, cost_category_id, cost_category_plan_version, invoice_date, service_period_from,
+                    service_period_to, gross_amount, tenant_apportionable, status, source FROM cost_entry WHERE id = :cost"""),
+                {"foreign": foreign, "org": m2_seed["org_b_id"], "property": other_property, "cost": unrelated["id"]})
+            targets = {"direct correction": first["id"], "past one confirmed correction": second["id"],
+                       "past two confirmed corrections": third["id"], "unrelated cost item": unrelated["id"],
+                       "cost item of another organization": str(foreign)}
+            refused = "refused"
+
+            async def outcomes(previous_id, names):
+                return {name: await self.successor_outcome(session, previous_id, targets[name]) for name in names}
+
+            # Before the revision only the direct correction is accepted: the state the issue describes.
+            await session.run_sync(lambda sync: self.run_revision(migration.downgrade, sync))
+            assert await outcomes(doc["id"], targets) == {
+                "direct correction": "accepted", "past one confirmed correction": refused, "past two confirmed corrections": refused,
+                "unrelated cost item": refused, "cost item of another organization": refused}
+            await session.run_sync(lambda sync: self.run_revision(migration.upgrade, sync))
+            assert await outcomes(doc["id"], targets) == {
+                "direct correction": "accepted", "past one confirmed correction": "accepted", "past two confirmed corrections": "accepted",
+                "unrelated cost item": refused, "cost item of another organization": refused}
+            # The walk goes forward only: from the open end no earlier item of the chain and not the confirmed original takes the next version.
+            kept: list = []
+            assert await self.successor_outcome(session, doc["id"], third["id"], keep=kept) == "accepted"
+            assert {name: await self.successor_outcome(session, kept[0], target) for name, target in (
+                ("second item", second["id"]), ("first item", first["id"]), ("original", original["id"]))} == {
+                "second item": refused, "first item": refused, "original": refused}
+        finally:
+            await savepoint.rollback()
+
+    @staticmethod
+    def run_revision(step, sync_session):
+        """Run a revision's upgrade() or downgrade() on the session's connection."""
+        from alembic.migration import MigrationContext
+        from alembic.operations import Operations
+
+        with Operations.context(MigrationContext.configure(sync_session.connection())):
+            step()
+
     @pytest.mark.asyncio
     async def test_link_racing_replacement_keeps_cost_source(self, client_a_admin, m2_seed, tmp_store, monkeypatch):
         import asyncio

@@ -2558,22 +2558,32 @@ run with `VERWALINO_CAPTURE_STATE=before` against the previous frontend the "bef
 
 ### Receipt: a new version for the receipt of a confirmed cost item (#436)
 
-The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to (read once with
-`GET /api/cost-entries/:id`). A confirmed cost item and its receipt are never changed in place (GoBD), so the card guides the person to
-the correction instead of letting the upload fail:
+The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to and the chain of its
+corrections (read with `GET /api/cost-entries/:id`, one item after the other until an item has no correction). A confirmed cost item
+and its receipt are never changed in place (GoBD), so the card guides the person to the end of that chain instead of letting the
+upload fail; the page and the API (`InvoiceDocumentService._correction_end`) apply the same rule, the last item of the chain decides:
 
 - the cost item is confirmed and has no correction: the card says „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar
   (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs
   hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts it. There is
   no file field and no button until the correction exists;
-- the cost item is confirmed and has a correction: the card says that the new version is attached to the correction of the cost item
-  and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload carries the
-  correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version);
-- a draft cost item, no cost item, or one that cannot be read: the card as before.
+- the cost item is confirmed and its last correction is not: the card says that the new version is attached to the correction of the
+  cost item and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload
+  carries the correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version).
+  With more than one correction the card says „an die letzte Korrektur“ and links „Zur letzten Korrektur der Kostenposition“;
+  the confirmed corrections in between keep no receipt;
+- the last correction of the chain is confirmed (a manual correction needs no receipt to be confirmed): the card says „Die letzte
+  Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese Korrektur eine weitere
+  Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen.“ and links „Weitere Korrektur der
+  Kostenposition erstellen“ to that correction, where „Korrektur erstellen“ starts the next one. No file field and no button, as
+  without a correction;
+- a draft cost item, no cost item, or a chain that cannot be read to its end: the card as before (the API's refusal then explains).
 
 A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
-viewport, and the chosen file stays. The 409 of the API for a confirmed target carries the code `cost_correction_required` and a
-German text that names the correction. The file field is labelled „Datei der neuen Version“.
+viewport, and the chosen file stays. Every 409 of the API for the version upload carries a code and a German text:
+`cost_correction_required` for a chain that ends in a confirmed item (the text names the item and the correction to create),
+`receipt_destination_mismatch` for a target that is not the last item of the chain (for example from a page that was opened before a
+correction was confirmed), `receipt_revision_changed` and `cost_has_active_source`. The file field is labelled „Datei der neuen Version“.
 
 Screenshots come from the real-browser scenario `features/receipt_version_correction.feature` on the test database with synthetic data
 (`VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same run with `VERWALINO_CAPTURE_STATE=before` against the previous

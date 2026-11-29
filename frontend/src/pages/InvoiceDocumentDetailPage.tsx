@@ -69,6 +69,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** The cost item and its corrections in order: a confirmed item points at its correction (`superseded_by_id`), each item is read once. */
+async function readCorrectionChain(costId: string): Promise<CostEntry[]> {
+  const items: CostEntry[] = [];
+  for (let next: string | null = costId; next && !items.some((item) => item.id === next); next = items[items.length - 1].superseded_by_id) {
+    items.push(await getCostEntry(next));
+  }
+  return items;
+}
+
 export function InvoiceDocumentDetailPage() {
   const { docId } = useParams<{ docId: string }>();
   const navigate = useNavigate();
@@ -86,7 +95,7 @@ export function InvoiceDocumentDetailPage() {
   // Version upload: its refusal is shown beside the form, and the cost item decides where the new version goes
   const versionFileRef = useRef<HTMLInputElement>(null);
   const [versionError, setVersionError] = useState<string | null>(null);
-  const [linkedCost, setLinkedCost] = useState<CostEntry | null>(null);
+  const [costChain, setCostChain] = useState<CostEntry[] | null>(null);
 
   const costAttempt = useRef<{ payload: string; key: string } | null>(null);
 
@@ -133,15 +142,15 @@ export function InvoiceDocumentDetailPage() {
     reload();
   }, [reload]);
 
-  // The cost item of the receipt: a confirmed one is never changed, so a new version goes to its correction.
+  // The cost item of the receipt and its corrections: a confirmed one is never changed, so a new version goes to the end of the chain.
   const linkedCostId = doc?.cost_entry_id ?? null;
   useEffect(() => {
     if (!linkedCostId) return;
     let active = true;
-    getCostEntry(linkedCostId)
-      .then((cost) => { if (active) setLinkedCost(cost); })
+    readCorrectionChain(linkedCostId)
+      .then((items) => { if (active) setCostChain(items); })
       // Unreadable: the plain form stays, and the API's refusal explains what is needed.
-      .catch(() => { if (active) setLinkedCost(null); });
+      .catch(() => { if (active) setCostChain(null); });
     return () => { active = false; };
   }, [linkedCostId]);
 
@@ -259,11 +268,22 @@ export function InvoiceDocumentDetailPage() {
 
   const ext = doc.extraction_payload;
   const isReleased = doc.released_at !== null;
-  // A confirmed cost item and its receipt are frozen: the new version waits for a correction and then goes to it.
-  const cost = linkedCost && linkedCost.id === doc.cost_entry_id ? linkedCost : null;
-  const costConfirmed = cost?.status === "confirmed";
-  const correctionId = costConfirmed ? cost.superseded_by_id : null;
-  const correctionNeeded = costConfirmed && !correctionId;
+  // A confirmed cost item and its receipt are frozen: the new version goes to the last correction of the chain, and
+  // waits for one more correction when that item is confirmed too (the API enforces the same rule).
+  const chain = costChain && costChain[0]?.id === doc.cost_entry_id ? costChain : null;
+  const lastCost = chain ? chain[chain.length - 1] : null;
+  const frozen = chain?.[0].status === "confirmed";
+  const correctionNeeded = frozen && lastCost?.status === "confirmed";
+  const correctionId = frozen && !correctionNeeded ? lastCost?.id ?? null : null;
+  const corrections = (chain?.length ?? 1) - 1;
+  const frozenIntro = "Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). ";
+  const versionHint = !frozen ? null : correctionNeeded
+    ? corrections === 0
+      ? { text: `${frozenIntro}Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen. `, link: "Korrektur der Kostenposition erstellen" }
+      : { text: "Die letzte Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese Korrektur eine weitere Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen. ", link: "Weitere Korrektur der Kostenposition erstellen" }
+    : corrections === 1
+      ? { text: `${frozenIntro}Die neue Version wird an die Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten. `, link: "Zur Korrektur der Kostenposition" }
+      : { text: `${frozenIntro}Die neue Version wird an die letzte Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten. `, link: "Zur letzten Korrektur der Kostenposition" };
 
   return (
     <div>
@@ -531,7 +551,7 @@ export function InvoiceDocumentDetailPage() {
       {/* New version upload */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Neue Version hochladen</h2>
-        {cost && costConfirmed ? (
+        {versionHint && lastCost ? (
           <p
             style={{
               fontSize: "0.85rem",
@@ -539,12 +559,9 @@ export function InvoiceDocumentDetailPage() {
               marginBottom: "0.75rem",
             }}
           >
-            Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD).{" "}
-            {correctionNeeded
-              ? "Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen. "
-              : "Die neue Version wird an die Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten. "}
-            <Link to={`/kosten/${correctionNeeded ? cost.id : correctionId}`} className="link">
-              {correctionNeeded ? "Korrektur der Kostenposition erstellen" : "Zur Korrektur der Kostenposition"}
+            {versionHint.text}
+            <Link to={`/kosten/${lastCost.id}`} className="link">
+              {versionHint.link}
             </Link>
           </p>
         ) : (
