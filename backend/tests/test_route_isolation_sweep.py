@@ -72,7 +72,7 @@ EXEMPT: dict[str, str] = {
     "GET /api/health/live": "organization-free: answers without a session and reads no organization data",
     "GET /api/health/ready": "organization-free: answers without a session and reads no organization data",
     "POST /api/auth/login": "runs before an organization is known; sign-in rules are tested in test_auth_hardening.py",
-    "POST /api/auth/logout": "ends the session the sweep signs in with; tested in test_auth_hardening.py",
+    "POST /api/auth/logout": "ends the session the sweep signs in with and acts on the session named by the signed cookie only; its organization isolation is tested in test_session_revocation.py",
     "POST /api/auth/password": "changes the sweeping user's own password and session generation; "
     "tested in features/password_change.feature",
 }
