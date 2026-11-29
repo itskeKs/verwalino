@@ -456,7 +456,8 @@ class DunningService:
         level refuses the issue and the user makes the draft again; the level is never changed on the draft, because an
         issued notice is a document and a draft is what the user saw.
         """
-        items = [self._frozen_item(row) for row in notice.included_items or ()]
+        # A row without a payment type is no item (a hand-made draft keeps only its lease link in it).
+        items = [self._frozen_item(row) for row in notice.included_items or () if "payment_type" in row]
         if not items:
             return
         demanded = await self._repo.highest_item_demand_count(
