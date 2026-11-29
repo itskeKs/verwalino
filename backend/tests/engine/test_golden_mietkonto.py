@@ -1322,7 +1322,7 @@ def test_the_ledger_charges_the_instalments_the_plan_shows(start, end):
     assert ledger_total == plan.total_advance_volume == Decimal('9012.33')
 
 
-def test_a_transfer_inside_a_short_plan_splits_the_instalment_not_a_twelfth():
+def test_a_transfer_inside_a_short_plan_charges_each_whole_instalment_to_the_owner_on_its_due_date():
     from app.engine.types import OwnerPeriodInput
 
     unit, karl, lena = _U(10), _U(1), _U(2)
@@ -1335,14 +1335,18 @@ def test_a_transfer_inside_a_short_plan_splits_the_instalment_not_a_twelfth():
         return owner_expected_charges(lines, owner, start, end, owner_periods=history,
                                       plan_start=start, plan_end=end)
 
-    # Sold with effect from 16 August: August 1,000.00 splits by owner days, 15 : 16 of 31.
+    # The instalments are due on Tuesday 01.07., Friday 01.08. and Monday 01.09.2025. Sold with effect from
+    # 16 August: Karl owned the unit on 01.08. and owes August in full (was 483.87 / 516.13 by owner days).
     karl_charges, lena_charges = charged(karl, date(2025, 8, 16)), charged(lena, date(2025, 8, 16))
-    assert _months(karl_charges) == [(2025, 7, '1000.00'), (2025, 8, '483.87')]
-    assert _months(lena_charges) == [(2025, 8, '516.13'), (2025, 9, '1000.00')]
+    assert _months(karl_charges) == [(2025, 7, '1000.00'), (2025, 8, '1000.00')]
+    assert _months(lena_charges) == [(2025, 9, '1000.00')]
     assert sum(c.amount for c in karl_charges + lena_charges) == Decimal('3000.00')
-    # Sold with effect from 1 August: the whole of August goes to the buyer.
+    # Sold on 1 August, the due date itself: the buyer owes August.
     assert _months(charged(karl, date(2025, 8, 1))) == [(2025, 7, '1000.00')]
     assert _months(charged(lena, date(2025, 8, 1))) == [(2025, 8, '1000.00'), (2025, 9, '1000.00')]
+    # Sold on 2 August, the day after: the seller still owes it.
+    assert _months(charged(karl, date(2025, 8, 2))) == [(2025, 7, '1000.00'), (2025, 8, '1000.00')]
+    assert _months(charged(lena, date(2025, 8, 2))) == [(2025, 9, '1000.00')]
 
 
 def test_every_continuing_coowner_of_a_short_plan_keeps_the_cents_of_the_plan_line():
@@ -1374,190 +1378,381 @@ def test_every_continuing_coowner_of_a_short_plan_keeps_the_cents_of_the_plan_li
 
 
 # ===========================================================================
-# #662: owners outside the plan period do not share its first and last instalment.
-#   The instalment of a month the plan starts or ends in is shared only by the
-#   days of that month INSIDE the plan period; its amount stays whole (#602).
-#   Plan 15.07.-10.09.2026, 3,000.00 = 3 x 1,000.00. Karl owns until the day before
-#   the sale, Lena from the sale day; the line is Karl's. Hand-computed:
-#     first instalment: 15.07.-31.07. = 17 days; last: 01.09.-10.09. = 10 days.
-#     Shares are weighted rate x owner days and rounded by the engine's own
-#     largest-remainder rule (floor to the cent, spare cents to the largest
-#     remainder, ties by larger share, then by owner id).
+# #898: an installment is owed in full by whoever owns the unit on its due date.
+#   Hausgeld of 400.00 a month (4,800.00 a year), due on the 1st; Karl owns until 15.07.2026,
+#   Lena from 16.07.: July is Karl's (400.00), August is Lena's, nothing is split by days.
+#   The 2026 due dates at due day 1, shifted past weekends and nationwide holidays (§ 193 BGB),
+#   read off the calendar: 02.01. (1.1. is a holiday), 02.02. and 02.03. (Sundays), 01.04.,
+#   04.05. (1.5. is a Friday holiday), 01.06., 01.07., 03.08. (a Saturday), 01.09., 01.10.,
+#   02.11. (a Sunday), 01.12.
+#   Owner decision of 2026-11-28: a plan that begins on a weekend or a holiday moves the due
+#   date of its first installment to the next working day; a last installment whose regular due
+#   date lies after the plan's last day is due on that day.
 # ===========================================================================
 _PLAN_START, _PLAN_END = date(2026, 7, 15), date(2026, 9, 10)
-_KARL, _LENA, _MIA, _UNIT = _U(1), _U(2), _U(3), _U(10)
+_KARL, _LENA, _MIA, _EVA, _UNIT = _U(1), _U(2), _U(3), _U(4), _U(10)
+_DUE_2026 = {1: date(2026, 1, 2), 2: date(2026, 2, 2), 3: date(2026, 3, 2), 4: date(2026, 4, 1),
+             5: date(2026, 5, 4), 6: date(2026, 6, 1), 7: date(2026, 7, 1), 8: date(2026, 8, 3),
+             9: date(2026, 9, 1), 10: date(2026, 10, 1), 11: date(2026, 11, 2), 12: date(2026, 12, 1)}
+_JUL, _AUG, _SEP = (7, '1000.00'), (8, '1000.00'), (9, '1000.00')
+_ALL_THREE = [_JUL, _AUG, _SEP]
 
 
 def _after(day):
     return date.fromordinal(day.toordinal() - 1)
 
 
-def _sale_charges(amount, sale_day, owner, *, start=_PLAN_START, end=_PLAN_END):
+def _owned(owner, first, last=None, share=None, unit=_UNIT):
     from app.engine.types import OwnerPeriodInput
 
+    return OwnerPeriodInput(unit, owner, first, last, share)
+
+
+def _sale_charges(amount, sale_day, owner, *, start=_PLAN_START, end=_PLAN_END, due_day=None, state=None):
+    """The charges of `owner` when Karl's unit is sold with effect from `sale_day` to Lena."""
     lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal(amount))]
-    history = [OwnerPeriodInput(_UNIT, _KARL, date(2020, 1, 1), _after(sale_day)),
-               OwnerPeriodInput(_UNIT, _LENA, sale_day, None)]
+    history = [_owned(_KARL, date(2020, 1, 1), _after(sale_day)), _owned(_LENA, sale_day)]
     return owner_expected_charges(lines, owner, start, end, owner_periods=history,
-                                  plan_start=start, plan_end=end)
+                                  plan_start=start, plan_end=end, monthly_due_day=due_day,
+                                  federal_state=state)
+
+
+def _year_charges(amount, sale_day, owner, **more):
+    return _sale_charges(amount, sale_day, owner, start=date(2026, 1, 1), end=date(2026, 12, 31), **more)
 
 
 def _amounts(charges):
     return [(c.period_month, str(c.amount)) for c in charges]
 
 
-_ALL_THREE = [(7, '1000.00'), (8, '1000.00'), (9, '1000.00')]
+def _dues(*charge_lists):
+    return [c.due_date for charges in charge_lists for c in charges]
+
+
+def test_the_owner_on_the_due_date_owes_the_whole_installment_and_the_other_owner_nothing():
+    karl, lena = (_year_charges('4800.00', date(2026, 7, 16), owner) for owner in (_KARL, _LENA))
+    assert _amounts(karl) == [(month, '400.00') for month in range(1, 8)]
+    assert _amounts(lena) == [(month, '400.00') for month in range(8, 13)]
+    assert (sum(c.amount for c in karl), sum(c.amount for c in lena)) == (Decimal('2800.00'), Decimal('2000.00'))
+    # The decisive date is the due date the account shows: Karl's July is due on 01.07., Lena's first
+    # installment on Monday 03.08., because the 1st is a Saturday.
+    assert (karl[-1].due_date, lena[0].due_date) == (date(2026, 7, 1), date(2026, 8, 3))
+    assert _dues(karl, lena) == [_DUE_2026[month] for month in range(1, 13)]
+
+
+@pytest.mark.parametrize('lena_from,karl_months', [
+    # July is due on 01.07.: the owner on that day owes it, whoever owned the days after.
+    (date(2026, 6, 30), range(1, 7)),
+    (date(2026, 7, 1), range(1, 7)),
+    (date(2026, 7, 2), range(1, 8)),   # the day split gave Karl 12.90 and Lena 387.10 of 400.00
+    # August is due on Monday 03.08., not on Saturday 01.08.
+    (date(2026, 8, 1), range(1, 8)),
+    (date(2026, 8, 2), range(1, 8)),   # Karl owns until Saturday 01.08.: the buyer owes August
+    (date(2026, 8, 3), range(1, 8)),
+    (date(2026, 8, 4), range(1, 9)),
+])
+def test_a_change_before_on_or_after_a_due_date_moves_the_installment_only_with_the_due_date(lena_from, karl_months):
+    karl, lena = (_year_charges('4800.00', lena_from, owner) for owner in (_KARL, _LENA))
+    assert [c.period_month for c in karl] == list(karl_months)
+    assert [c.period_month for c in lena] == [m for m in range(1, 13) if m not in karl_months]
+    assert {c.amount for c in karl + lena} == {Decimal('400.00')}
+
+
+def test_every_installment_belongs_to_the_owner_on_its_due_date_whatever_the_day_of_the_change():
+    from datetime import timedelta
+
+    day = date(2025, 12, 1)
+    while day <= date(2027, 1, 31):
+        karl, lena = (_year_charges('4800.00', day, owner) for owner in (_KARL, _LENA))
+        assert [c.period_month for c in karl] == [m for m, due in _DUE_2026.items() if due < day], day
+        assert [c.period_month for c in lena] == [m for m, due in _DUE_2026.items() if due >= day], day
+        assert {c.amount for c in karl + lena} == {Decimal('400.00')}
+        day += timedelta(days=1)
+
+
+def test_two_changes_in_one_year_give_each_owner_the_installments_due_while_he_owned_the_unit():
+    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('4800.00'))]
+    history = [_owned(_KARL, date(2020, 1, 1), date(2026, 7, 15)), _owned(_LENA, date(2026, 7, 16), date(2026, 10, 31)),
+               _owned(_MIA, date(2026, 11, 1))]
+    charges = {owner: owner_expected_charges(lines, owner, date(2026, 1, 1), date(2026, 12, 31),
+                                             owner_periods=history, plan_start=date(2026, 1, 1),
+                                             plan_end=date(2026, 12, 31))
+               for owner in (_KARL, _LENA, _MIA)}
+    assert [c.period_month for c in charges[_KARL]] == list(range(1, 8))
+    assert [c.period_month for c in charges[_LENA]] == [8, 9, 10]
+    assert [c.period_month for c in charges[_MIA]] == [11, 12]   # 02.11. is November's due date
+    assert [sum(c.amount for c in charges[owner]) for owner in (_KARL, _LENA, _MIA)] == [
+        Decimal('2800.00'), Decimal('1200.00'), Decimal('800.00')]
+
+
+def test_a_coowner_who_sells_his_half_leaves_the_installment_of_the_day_to_the_seller_and_the_other_half_alone():
+    # Karl and Eva own a unit 50:50 and each pays 2,400.00 a year; Karl sells his half to Lena from 16.07.
+    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('2400.00')),
+             OwnerAdvanceChargeInput(_EVA, _UNIT, Decimal('2400.00'))]
+    history = [_owned(_KARL, date(2020, 1, 1), date(2026, 7, 15), Decimal('50')),
+               _owned(_LENA, date(2026, 7, 16), None, Decimal('50')),
+               _owned(_EVA, date(2020, 1, 1), None, Decimal('50'))]
+    charges = {owner: owner_expected_charges(lines, owner, date(2026, 1, 1), date(2026, 12, 31),
+                                             owner_periods=history, plan_start=date(2026, 1, 1),
+                                             plan_end=date(2026, 12, 31))
+               for owner in (_KARL, _LENA, _EVA)}
+    assert _amounts(charges[_KARL]) == [(month, '200.00') for month in range(1, 8)]
+    assert _amounts(charges[_LENA]) == [(month, '200.00') for month in range(8, 13)]
+    assert _amounts(charges[_EVA]) == [(month, '200.00') for month in range(1, 13)]
+    july = sum(c.amount for rows in charges.values() for c in rows if c.period_month == 7)
+    assert july == Decimal('400.00')
+    assert sum(c.amount for rows in charges.values() for c in rows) == Decimal('4800.00')
 
 
 @pytest.mark.parametrize('sale_day,karl,lena', [
-    # The issue: sold 10.07., before the plan starts: the seller owned nothing while the plan ran.
-    (date(2026, 7, 10), [], _ALL_THREE),
-    (date(2026, 7, 1), [], _ALL_THREE),
+    # Plan 15.07.-10.09.2026, 3,000.00 = 3 x 1,000.00, due on the 1st: July's due date lies before the
+    # plan, so it moves to the plan's first day, Wednesday 15.07.; August is due on 03.08., September on 01.09.
     (date(2026, 6, 20), [], _ALL_THREE),
-    # Sold on the plan start day itself: the buyer owns every plan day.
-    (date(2026, 7, 15), [], _ALL_THREE),
-    # Sold 16.07.: Karl owns 15.07. only, 1 of 17 days = 58.8235 -> 58.82; Lena 941.1764 -> 941.17,
-    # and the spare cent goes to the larger remainder (Lena): 941.18.
-    (date(2026, 7, 16), [(7, '58.82')], [(7, '941.18'), (8, '1000.00'), (9, '1000.00')]),
-    # Sold 20.07. (the issue's user check): Karl 15.-19. = 5 of 17 days = 294.1176 -> 294.11,
-    # Lena 12 of 17 = 705.8823 -> 705.88; the spare cent goes to the larger remainder (Karl).
-    (date(2026, 7, 20), [(7, '294.12')], [(7, '705.88'), (8, '1000.00'), (9, '1000.00')]),
-    # Sold 31.07.: Lena owns the last day only, 1 of 17 days.
-    (date(2026, 7, 31), [(7, '941.18')], [(7, '58.82'), (8, '1000.00'), (9, '1000.00')]),
-    # Sold 01.08.: the whole of August on, the first instalment stays with the seller.
-    (date(2026, 8, 1), [(7, '1000.00')], [(8, '1000.00'), (9, '1000.00')]),
-    # Sold 05.09. inside the last month: 01.-04.09. = 4 of 10 plan days -> 400.00, 05.-10.09. -> 600.00.
-    (date(2026, 9, 5), [(7, '1000.00'), (8, '1000.00'), (9, '400.00')], [(9, '600.00')]),
-    # Sold on the plan end day 10.09.: Lena owns 1 of 10 days.
-    (date(2026, 9, 10), [(7, '1000.00'), (8, '1000.00'), (9, '900.00')], [(9, '100.00')]),
-    # Sold the day after the plan end, and later: the seller owned every plan day.
-    (date(2026, 9, 11), _ALL_THREE, []),
+    (date(2026, 7, 1), [], _ALL_THREE),
+    (date(2026, 7, 10), [], _ALL_THREE),   # sold before the plan: the buyer owes every installment (was 0.00 / 3,000.00)
+    (date(2026, 7, 15), [], _ALL_THREE),   # sold on the plan's first day
+    (date(2026, 7, 16), [_JUL], [_AUG, _SEP]),
+    (date(2026, 7, 20), [_JUL], [_AUG, _SEP]),   # was 294.12 for the seller and 705.88 for the buyer
+    (date(2026, 8, 3), [_JUL], [_AUG, _SEP]),
+    (date(2026, 8, 4), [_JUL, _AUG], [_SEP]),
+    (date(2026, 9, 1), [_JUL, _AUG], [_SEP]),
+    (date(2026, 9, 2), _ALL_THREE, []),
+    (date(2026, 9, 5), _ALL_THREE, []),
+    (date(2026, 9, 10), _ALL_THREE, []),
     (date(2026, 9, 20), _ALL_THREE, []),
     (date(2026, 10, 1), _ALL_THREE, []),
 ])
-def test_owners_outside_the_plan_period_do_not_share_its_first_and_last_instalment(sale_day, karl, lena):
-    karl_charges = _sale_charges('3000.00', sale_day, _KARL)
-    lena_charges = _sale_charges('3000.00', sale_day, _LENA)
+def test_a_mid_month_plan_is_owed_by_the_owners_on_its_due_dates_the_first_one_being_the_plan_start(sale_day, karl, lena):
+    karl_charges, lena_charges = (_sale_charges('3000.00', sale_day, owner) for owner in (_KARL, _LENA))
     assert _amounts(karl_charges) == karl
     assert _amounts(lena_charges) == lena
-    # The instalment is never made larger or smaller by who shares it.
+    assert _dues(karl_charges, lena_charges) == [date(2026, 7, 15), date(2026, 8, 3), date(2026, 9, 1)]
+    # The instalment is never made larger or smaller by who owes it.
     by_month = {}
     for charge in karl_charges + lena_charges:
         by_month[charge.period_month] = by_month.get(charge.period_month, Decimal('0.00')) + charge.amount
     assert by_month == {7: Decimal('1000.00'), 8: Decimal('1000.00'), 9: Decimal('1000.00')}
 
 
-@pytest.mark.parametrize('amount', ['3000.00', '1000.01', '1000.00', '0.01', '0.00'])
-def test_the_owners_of_every_month_sum_to_the_instalment_on_every_sale_day(amount):
-    from datetime import timedelta
-
-    instalments = _amounts(_short_plan_charges(amount, _PLAN_START, _PLAN_END))
-    day = date(2026, 6, 1)
-    while day <= date(2026, 10, 15):
-        totals = {}
-        for owner in (_KARL, _LENA):
-            for charge in _sale_charges(amount, day, owner):
-                totals[charge.period_month] = totals.get(charge.period_month, Decimal('0.00')) + charge.amount
-        assert [(month, str(total)) for month, total in sorted(totals.items())] == instalments, day
-        day += timedelta(days=1)
-
-
-def test_three_owners_in_the_first_month_share_only_its_plan_days():
-    from app.engine.types import OwnerPeriodInput
-
-    # Karl until 19.07., Lena 20.-24.07., Mia from 25.07.: 5 + 5 + 7 = 17 plan days of July.
-    # 1,000.00 x 5/17 = 294.1176 (twice), x 7/17 = 411.7647; floors 294.11 + 294.11 + 411.76 =
-    # 999.98: two spare cents go to the larger remainders, the two equal ones, i.e. both.
-    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('3000.00'))]
-    history = [OwnerPeriodInput(_UNIT, _KARL, date(2020, 1, 1), date(2026, 7, 19)),
-               OwnerPeriodInput(_UNIT, _LENA, date(2026, 7, 20), date(2026, 7, 24)),
-               OwnerPeriodInput(_UNIT, _MIA, date(2026, 7, 25), None)]
-    charges = {owner: owner_expected_charges(lines, owner, _PLAN_START, _PLAN_END,
-                                             owner_periods=history, plan_start=_PLAN_START,
-                                             plan_end=_PLAN_END)
-               for owner in (_KARL, _LENA, _MIA)}
-    assert _amounts(charges[_KARL]) == [(7, '294.12')]
-    assert _amounts(charges[_LENA]) == [(7, '294.12')]
-    assert _amounts(charges[_MIA]) == [(7, '411.76'), (8, '1000.00'), (9, '1000.00')]
-    assert sum(c.amount for rows in charges.values() for c in rows) == Decimal('3000.00')
-
-
-@pytest.mark.parametrize('sale_day,anna,carla', [
-    # Anna's share of the plan sold 10.07., before the plan: Carla owes it from the first instalment.
-    (date(2026, 7, 10), [], [(7, '500.00'), (8, '500.00'), (9, '500.00')]),
-    # Sold 20.07.: July 1,000.00 over Anna 500 x 5, Bernd 500 x 17, Carla 500 x 12 plan days:
-    # 147.0588 / 500.00 / 352.9411 -> the spare cent goes to Anna (larger remainder): 147.06.
-    (date(2026, 7, 20), [(7, '147.06')], [(7, '352.94'), (8, '500.00'), (9, '500.00')]),
-    # Sold 05.09. inside the last month: Anna 500 x 4, Bernd 500 x 10, Carla 500 x 6 of the 10 days.
-    (date(2026, 9, 5), [(7, '500.00'), (8, '500.00'), (9, '200.00')], [(9, '300.00')]),
-    # Sold 20.09., after the plan end: Anna keeps her share of every instalment.
-    (date(2026, 9, 20), [(7, '500.00'), (8, '500.00'), (9, '500.00')], []),
+@pytest.mark.parametrize('sale_day,karl,lena', [
+    # Due on the 25th: 25.07. is a Saturday, so July is due on Monday 27.07.; August on Tuesday 25.08.;
+    # September's 25.09. lies after the plan's last day 10.09., so it is due on 10.09. itself.
+    (date(2026, 7, 27), [], _ALL_THREE),
+    (date(2026, 7, 28), [_JUL], [_AUG, _SEP]),
+    (date(2026, 8, 25), [_JUL], [_AUG, _SEP]),
+    (date(2026, 8, 26), [_JUL, _AUG], [_SEP]),
+    (date(2026, 9, 10), [_JUL, _AUG], [_SEP]),   # sold on the plan's last day: the buyer owes September
+    (date(2026, 9, 11), _ALL_THREE, []),
+    (date(2026, 9, 20), _ALL_THREE, []),         # sold after the plan ended: the seller owned the unit on 10.09.
 ])
-def test_a_coowner_selling_around_the_plan_edges_leaves_the_other_one_untouched(sale_day, anna, carla):
-    from app.engine.types import OwnerPeriodInput
+def test_the_last_installment_due_after_the_plan_end_is_due_on_the_plans_last_day(sale_day, karl, lena):
+    karl_charges, lena_charges = (_sale_charges('3000.00', sale_day, owner, due_day=25) for owner in (_KARL, _LENA))
+    assert _amounts(karl_charges) == karl
+    assert _amounts(lena_charges) == lena
+    assert _dues(karl_charges, lena_charges) == [date(2026, 7, 27), date(2026, 8, 25), date(2026, 9, 10)]
 
-    anna_id, bernd, carla_id = _U(1), _U(2), _U(3)
-    lines = [OwnerAdvanceChargeInput(anna_id, _UNIT, Decimal('1500.00')),
-             OwnerAdvanceChargeInput(bernd, _UNIT, Decimal('1500.00'))]
-    history = [OwnerPeriodInput(_UNIT, anna_id, date(2020, 1, 1), _after(sale_day), Decimal('50')),
-               OwnerPeriodInput(_UNIT, bernd, date(2020, 1, 1), None, Decimal('50')),
-               OwnerPeriodInput(_UNIT, carla_id, sale_day, None, Decimal('50'))]
-    charges = {owner: owner_expected_charges(lines, owner, _PLAN_START, _PLAN_END,
-                                             owner_periods=history, plan_start=_PLAN_START,
-                                             plan_end=_PLAN_END)
-               for owner in (anna_id, bernd, carla_id)}
-    assert _amounts(charges[anna_id]) == anna
-    assert _amounts(charges[carla_id]) == carla
-    # The continuing co-owner keeps exactly the instalments of the plan line, the unit its total.
-    assert _amounts(charges[bernd]) == [(7, '500.00'), (8, '500.00'), (9, '500.00')]
-    assert sum(c.amount for rows in charges.values() for c in rows) == Decimal('3000.00')
+
+def test_the_due_dates_of_a_plan_do_not_depend_on_the_ownership_history():
+    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('3000.00'))]
+    for history in (None, [_owned(_KARL, date(2020, 1, 1))]):
+        charges = owner_expected_charges(lines, _KARL, _PLAN_START, _PLAN_END, owner_periods=history,
+                                         plan_start=_PLAN_START, plan_end=_PLAN_END, monthly_due_day=25)
+        assert _dues(charges) == [date(2026, 7, 27), date(2026, 8, 25), date(2026, 9, 10)]
+
+
+@pytest.mark.parametrize('start,end,state,dues', [
+    # A plan that begins on a Saturday or a Sunday: the 03.08. due date lies before it, so the first
+    # installment is due on the next working day, Monday 17.08.
+    (date(2026, 8, 15), date(2026, 10, 31), None, [date(2026, 8, 17), date(2026, 9, 1), date(2026, 10, 1)]),
+    (date(2026, 8, 16), date(2026, 10, 31), None, [date(2026, 8, 17), date(2026, 9, 1), date(2026, 10, 1)]),
+    # Christmas Day, then Saturday and Sunday: Monday 28.12.; January's 01.01. holiday shifts to Monday 04.01.
+    (date(2026, 12, 25), date(2027, 2, 28), None, [date(2026, 12, 28), date(2027, 1, 4), date(2027, 2, 1)]),
+    # Epiphany is a holiday in Bavaria only: the plan begin 06.01.2027 is a working day elsewhere.
+    (date(2027, 1, 6), date(2027, 3, 31), None, [date(2027, 1, 6), date(2027, 2, 1), date(2027, 3, 1)]),
+    (date(2027, 1, 6), date(2027, 3, 31), 'BY', [date(2027, 1, 7), date(2027, 2, 1), date(2027, 3, 1)]),
+])
+def test_a_plan_that_begins_on_a_weekend_or_a_holiday_has_its_first_installment_due_on_the_next_working_day(
+        start, end, state, dues):
+    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('3000.00'))]
+    for history in (None, [_owned(_KARL, date(2020, 1, 1))]):
+        charges = owner_expected_charges(lines, _KARL, start, end, owner_periods=history,
+                                         plan_start=start, plan_end=end, federal_state=state)
+        assert _dues(charges) == dues
+    # The buyer from the due date owes the first installment, the buyer from the day after does not.
+    assert [c.period_month for c in _sale_charges('3000.00', dues[0], _LENA, start=start, end=end, state=state)] == [
+        c.period_month for c in charges]
+    after = date.fromordinal(dues[0].toordinal() + 1)
+    assert [c.period_month for c in _sale_charges('3000.00', after, _KARL, start=start, end=end, state=state)][:1] == [
+        charges[0].period_month]
+
+
+def test_a_plan_that_ends_on_a_sunday_has_its_last_installment_due_on_that_sunday():
+    # Due on the 31st: July's 31.07. is a Friday; August's 31.08. is a Monday after the plan's last day,
+    # Sunday 30.08., and a due date outside the plan is not allowed: the installment is due on the 30th.
+    start, end = date(2026, 7, 1), date(2026, 8, 30)
+    assert _dues(_sale_charges('2000.00', date(2026, 8, 30), _KARL, start=start, end=end, due_day=31),
+                 _sale_charges('2000.00', date(2026, 8, 30), _LENA, start=start, end=end, due_day=31)) == [
+        date(2026, 7, 31), date(2026, 8, 30)]
+    assert _amounts(_sale_charges('2000.00', date(2026, 8, 30), _LENA, start=start, end=end, due_day=31)) == [
+        (8, '1000.00')]
+    assert _amounts(_sale_charges('2000.00', date(2026, 8, 31), _LENA, start=start, end=end, due_day=31)) == []
 
 
 @pytest.mark.parametrize('sale_day,karl,lena', [
-    # A plan inside one month is the first and the last month at once: 15.-20.07. = 6 days.
+    # A plan inside one month has one installment, due on the plan's first day 15.07. (the 1st lies before it).
     (date(2026, 7, 10), [], [(7, '3000.00')]),
     (date(2026, 7, 15), [], [(7, '3000.00')]),
-    (date(2026, 7, 17), [(7, '1000.00')], [(7, '2000.00')]),
-    (date(2026, 7, 20), [(7, '2500.00')], [(7, '500.00')]),
+    (date(2026, 7, 16), [(7, '3000.00')], []),
+    (date(2026, 7, 17), [(7, '3000.00')], []),   # was 1,000.00 / 2,000.00 by the owner days of the plan
     (date(2026, 7, 21), [(7, '3000.00')], []),
-    (date(2026, 7, 25), [(7, '3000.00')], []),
 ])
-def test_a_plan_inside_one_month_shares_its_only_instalment_by_its_own_days(sale_day, karl, lena):
+def test_a_plan_inside_one_month_is_owed_in_full_by_the_owner_on_its_first_day(sale_day, karl, lena):
     start, end = date(2026, 7, 15), date(2026, 7, 20)
     assert _amounts(_sale_charges('3000.00', sale_day, _KARL, start=start, end=end)) == karl
     assert _amounts(_sale_charges('3000.00', sale_day, _LENA, start=start, end=end)) == lena
 
 
 @pytest.mark.parametrize('sale_day,karl,lena', [
-    # A plan from the 1st to the last day of its months: nothing outside the plan to clamp,
-    # the owner days of the first and last month are the calendar days as before (#601).
-    (date(2026, 7, 10), [(7, '290.32')], [(7, '709.68'), (8, '1000.00'), (9, '1000.00')]),
-    (date(2026, 7, 1), [], _ALL_THREE),
-    # Sold 22.09.: Karl owns 21 of the 30 days of September, Lena 9.
-    (date(2026, 9, 22), [(7, '1000.00'), (8, '1000.00'), (9, '700.00')], [(9, '300.00')]),
+    # Due on the 25th a plan inside one month (15.-20.07.) has its only installment due on its last day, 20.07.
+    (date(2026, 7, 20), [], [(7, '3000.00')]),
+    (date(2026, 7, 21), [(7, '3000.00')], []),
 ])
-def test_a_plan_from_the_first_to_the_last_day_of_its_months_keeps_the_calendar_day_split(
-        sale_day, karl, lena):
-    start, end = date(2026, 7, 1), date(2026, 9, 30)
-    assert _amounts(_sale_charges('3000.00', sale_day, _KARL, start=start, end=end)) == karl
-    assert _amounts(_sale_charges('3000.00', sale_day, _LENA, start=start, end=end)) == lena
+def test_a_plan_inside_one_month_with_a_due_day_after_its_end_is_due_on_its_last_day(sale_day, karl, lena):
+    start, end = date(2026, 7, 15), date(2026, 7, 20)
+    for owner, expected in ((_KARL, karl), (_LENA, lena)):
+        charges = _sale_charges('3000.00', sale_day, owner, start=start, end=end, due_day=25)
+        assert _amounts(charges) == expected
+        assert _dues(charges) == [date(2026, 7, 20)] * len(expected)
 
 
 @pytest.mark.parametrize('sale_day,karl,lena', [
-    # 12 instalments July 2026..June 2027 over a plan of 15.07.2026-14.07.2027 (13 touched months):
-    # the first month is clamped to the 15th; the thirteenth has no instalment, so a sale in it
-    # changes nothing, and the last instalment (June) is a whole month.
+    # 12 installments July 2026..June 2027 over a plan of 15.07.2026-14.07.2027 (13 touched months): the
+    # first is due on the plan's first day, the thirteenth month has no installment, so a sale in it
+    # changes nothing, and the last installment (June) is due on 01.06.2027.
     (date(2026, 7, 5), [], [(m, '1000.00') for m in (7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6)]),
-    (date(2026, 7, 20), [(7, '294.12')],
-     [(7, '705.88')] + [(m, '1000.00') for m in (8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6)]),
+    (date(2026, 7, 20), [(7, '1000.00')], [(m, '1000.00') for m in (8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6)]),
+    (date(2027, 6, 1), [(m, '1000.00') for m in (7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5)], [(6, '1000.00')]),
+    (date(2027, 6, 2), [(m, '1000.00') for m in (7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6)], []),
     (date(2027, 7, 5), [(m, '1000.00') for m in (7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6)], []),
-    (date(2027, 6, 16), [(m, '1000.00') for m in (7, 8, 9, 10, 11, 12, 1, 2, 3, 4, 5)] + [(6, '500.00')],
-     [(6, '500.00')]),
 ])
-def test_a_twelve_month_plan_from_the_15th_clamps_only_its_first_instalment(sale_day, karl, lena):
+def test_a_twelve_month_plan_from_the_15th_is_owed_by_the_owners_on_its_twelve_due_dates(sale_day, karl, lena):
     start, end = date(2026, 7, 15), date(2027, 7, 14)
     assert _amounts(_sale_charges('12000.00', sale_day, _KARL, start=start, end=end)) == karl
     assert _amounts(_sale_charges('12000.00', sale_day, _LENA, start=start, end=end)) == lena
+
+
+def test_the_installments_of_every_owner_add_up_to_the_unit_and_the_annual_amount_to_the_cent():
+    # 1,000.03 = 7 x 83.34 + 5 x 83.33: the spare cents go to the first installments, in one place,
+    # and a change moves whole installments, so the sum stays the line's amount.
+    karl, lena = (_year_charges('1000.03', date(2026, 7, 16), owner) for owner in (_KARL, _LENA))
+    assert [c.amount for c in karl] == [Decimal('83.34')] * 7
+    assert [c.amount for c in lena] == [Decimal('83.33')] * 5
+    assert sum(c.amount for c in karl + lena) == Decimal('1000.03')
+
+
+@pytest.mark.parametrize('amount', ['4800.00', '1000.03', '1000.01', '0.01', '-1200.00', '-1000.01'])
+def test_the_owners_of_every_installment_sum_to_it_on_every_day_of_change(amount):
+    from datetime import timedelta
+
+    whole = _amounts(_year_charges(amount, date(2027, 6, 1), _KARL))   # sold long after the plan: every installment
+    day = date(2025, 12, 15)
+    while day <= date(2027, 1, 15):
+        totals = {}
+        for owner in (_KARL, _LENA):
+            for charge in _year_charges(amount, day, owner):
+                assert charge.period_month not in totals
+                totals[charge.period_month] = charge.amount
+        assert [(month, str(total)) for month, total in sorted(totals.items())] == whole, day
+        day += timedelta(days=7)
+    assert sum(Decimal(value) for _, value in whole) == Decimal(amount)
+
+
+@pytest.mark.parametrize('amount,karl_amount,lena_amount', [
+    # A credit (negative planned amount) follows the same rule; the sign stays with the owner on the date.
+    ('-4800.00', '-400.00', '-400.00'),
+    ('4800.00', '400.00', '400.00'),
+])
+def test_a_negative_planned_amount_is_owed_by_the_owner_on_the_due_date_like_a_positive_one(
+        amount, karl_amount, lena_amount):
+    karl, lena = (_year_charges(amount, date(2026, 7, 16), owner) for owner in (_KARL, _LENA))
+    assert [(c.period_month, str(c.amount)) for c in karl] == [(m, karl_amount) for m in range(1, 8)]
+    assert [(c.period_month, str(c.amount)) for c in lena] == [(m, lena_amount) for m in range(8, 13)]
+
+
+def test_a_zero_planned_amount_charges_nobody_on_any_due_date():
+    assert [_year_charges('0.00', date(2026, 7, 16), owner) for owner in (_KARL, _LENA)] == [[], []]
+
+
+def test_an_unknown_plan_period_does_not_move_a_due_date():
+    # Unknown is not "short": without the plan's first and last day the regular due dates apply.
+    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('4800.00'))]
+    history = [_owned(_KARL, date(2020, 1, 1), date(2026, 7, 15)), _owned(_LENA, date(2026, 7, 16))]
+    for owner, months in ((_KARL, range(1, 8)), (_LENA, range(8, 13))):
+        charges = owner_expected_charges(lines, owner, date(2026, 1, 1), date(2026, 12, 31), owner_periods=history)
+        assert [c.period_month for c in charges] == list(months)
+        assert _dues(charges) == [_DUE_2026[month] for month in months]
+    # Nor is a due date clamped to a plan end nobody named: December's 31st stays December's.
+    late = owner_expected_charges(lines, _KARL, date(2026, 1, 1), date(2026, 12, 31), monthly_due_day=31)
+    assert _dues(late)[-1] == date(2026, 12, 31)
+
+
+def test_an_owner_of_two_units_owes_each_installment_of_each_unit_by_that_units_owner_on_the_due_date():
+    other = _U(11)
+    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('4800.00')),
+             OwnerAdvanceChargeInput(_KARL, other, Decimal('1200.00'))]
+    history = [_owned(_KARL, date(2020, 1, 1), date(2026, 7, 15)), _owned(_LENA, date(2026, 7, 16)),
+               _owned(_KARL, date(2020, 1, 1), unit=other)]
+    karl = owner_expected_charges(lines, _KARL, date(2026, 1, 1), date(2026, 12, 31), owner_periods=history,
+                                  plan_start=date(2026, 1, 1), plan_end=date(2026, 12, 31))
+    lena = owner_expected_charges(lines, _LENA, date(2026, 1, 1), date(2026, 12, 31), owner_periods=history,
+                                  plan_start=date(2026, 1, 1), plan_end=date(2026, 12, 31))
+    assert _amounts(karl) == [(m, '500.00') for m in range(1, 8)] + [(m, '100.00') for m in range(8, 13)]
+    assert _amounts(lena) == [(m, '400.00') for m in range(8, 13)]
+
+
+@pytest.mark.parametrize('karl_until,lena_from', [
+    # April has no owner at all, and no due date lies in the gap of the second case: both are refused.
+    (date(2026, 3, 31), date(2026, 5, 1)),
+    (date(2026, 4, 10), date(2026, 4, 20)),
+    # The day the due date falls on has no owner.
+    (date(2026, 6, 30), date(2026, 7, 2)),
+])
+def test_a_unit_without_an_owner_on_some_day_of_the_plan_is_still_refused(karl_until, lena_from):
+    lines = [OwnerAdvanceChargeInput(_KARL, _UNIT, Decimal('4800.00'))]
+    history = [_owned(_KARL, date(2020, 1, 1), karl_until), _owned(_LENA, lena_from)]
+    for owner in (_KARL, _LENA):
+        with pytest.raises(ValueError):
+            owner_expected_charges(lines, owner, date(2026, 1, 1), date(2026, 12, 31), owner_periods=history,
+                                   plan_start=date(2026, 1, 1), plan_end=date(2026, 12, 31))
+
+
+def test_the_ownership_of_a_whole_property_over_a_full_year_is_charged_installment_by_installment():
+    # 36 units of one property, each sold on another day of 2026: every unit's installments add up
+    # to its line, every installment to its owner on the due date.
+    from datetime import timedelta
+
+    first_day, last_day = date(2026, 1, 1), date(2026, 12, 31)
+    sellers = {n: _U(100 + n) for n in range(36)}
+    buyers = {n: _U(200 + n) for n in range(36)}
+    units = {n: _U(300 + n) for n in range(36)}
+    lines = [OwnerAdvanceChargeInput(sellers[n], units[n], Decimal(1200 + 12 * n)) for n in range(36)]
+    sale_day = {n: first_day + timedelta(days=11 * n + 3) for n in range(36)}
+    history = []
+    for n in range(36):
+        history += [_owned(sellers[n], date(2020, 1, 1), _after(sale_day[n]), unit=units[n]),
+                    _owned(buyers[n], sale_day[n], unit=units[n])]
+    for n in range(36):
+        both = {owner: owner_expected_charges(
+            [ln for ln in lines if ln.unit_id == units[n]], owner, first_day, last_day, owner_periods=history,
+            plan_start=first_day, plan_end=last_day) for owner in (sellers[n], buyers[n])}
+        owed = {owner: [c.period_month for c in charges] for owner, charges in both.items()}
+        assert owed[sellers[n]] == [m for m, due in _DUE_2026.items() if due < sale_day[n]]
+        assert owed[buyers[n]] == [m for m, due in _DUE_2026.items() if due >= sale_day[n]]
+        assert sum(c.amount for charges in both.values() for c in charges) == Decimal(1200 + 12 * n)
+    # The owner of several units asks once for all of them, as the Hausgeld offer does.
+    every_unit = owner_expected_charges(lines, sellers[0], first_day, last_day, owner_periods=history,
+                                        plan_start=first_day, plan_end=last_day)
+    assert [c.period_month for c in every_unit] == [m for m, due in _DUE_2026.items() if due < sale_day[0]]
 
 
 def test_payments_of_other_accounting_scopes_count_like_any_payment_and_are_summed_up():

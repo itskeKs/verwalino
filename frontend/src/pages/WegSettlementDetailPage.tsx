@@ -19,7 +19,7 @@ import {
   listPersons,
   derivePaidAdvances,
 } from "../api/endpoints";
-import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, Property, OwnerProfile, Person } from "../api/types";
+import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person } from "../api/types";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
@@ -45,14 +45,36 @@ function balanceRows(o: WegOwnerBalance): [string, string][] {
   const levy: [string, string][] = o.levy_soll != null && o.levy_paid != null && o.levy_balance != null
     ? [["Sonderumlage-Soll", o.levy_soll], ["Sonderumlage gezahlt", o.levy_paid], ["Rückstand / Guthaben aus Sonderumlage", o.levy_balance]]
     : [];
+  // Per unit (#899) the Spitze of each unit has its own block; here only the sum the owner received, and only an owner who received one.
+  const spitze: [string, string][] = o.units == null
+    ? [["Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)", o.abrechnungsspitze]]
+    : o.units.length > 0 ? [["Abrechnungsspitze erhalten (vorläufig)", o.abrechnungsspitze]] : [];
   return [
-    ["Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)", o.abrechnungsspitze],
+    ...spitze,
     ["Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll],
     ["Hausgeld gezahlt", o.paid],
     ["Rückstand / Guthaben aus Hausgeld", o.account_balance],
     ...levy,
     ["Zahlbetrag", o.payment_amount],
   ];
+}
+
+/** The Abrechnungsspitze of one unit, apart from the owner's Hausgeld block (#899): one amount for the owners on the key date. */
+function UnitSpitzeBlock({ unit }: { unit: WegOwnerUnitSpitze }) {
+  const rows: [string, string][] = [["Kosten der Einheit (Ist)", unit.cost_total]];
+  if (Number(unit.plan_reserve_soll) !== 0) rows.push(["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", unit.plan_reserve_soll]);
+  rows.push(["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", unit.plan_advance]);
+  if (Number(unit.levy_soll) !== 0) rows.push(["abzüglich Sonderumlage-Soll der Einheit", unit.levy_soll]);
+  rows.push(["Abrechnungsspitze der Einheit (vorläufig)", unit.abrechnungsspitze]);
+  if (Number(unit.amount) !== Number(unit.abrechnungsspitze)) rows.push(["Ihr Anteil an der Abrechnungsspitze (vorläufig)", unit.amount]);
+  return (
+    <section className="weg-owner-balance" aria-label={`Abrechnungsspitze Einheit ${unit.unit_number}`}>
+      <h4 style={{ margin: "0 0 0.25rem" }}>Einheit {unit.unit_number}: Eigentümer am {formatDate(unit.key_date)}</h4>
+      <dl>
+        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{eur(value)}</dd></div>)}
+      </dl>
+    </section>
+  );
 }
 
 const LINE_LABELS: Record<string, string> = {
@@ -187,6 +209,11 @@ export function WegSettlementDetailPage() {
   function ownerLines(oid: string): WegLine[] {
     return run!.lines.filter((l) => (l.addressee_owner_profile_id ?? "—") === oid);
   }
+  // From engine m4.14.0 an owner without a cost line (a former owner of the unit) bears no cost: no table of zeros (#899).
+  function ownerBearsNoCost(oid: string): boolean {
+    const units = run!.owner_results?.find(o => o.owner_profile_id === oid)?.units;
+    return units != null && !ownerLines(oid).some(l => l.line_type === "COST" || l.line_type === "RESERVE_CONTRIBUTION");
+  }
   function spitzeColor(amount: string): string | undefined {
     const v = parseFloat(amount);
     return v > 0 ? "#b71c1c" : v < 0 ? "#2e7d32" : undefined;
@@ -284,22 +311,30 @@ export function WegSettlementDetailPage() {
           <div className="card" key={oid} style={{ marginBottom: "1rem" }}>
             <h3 style={{ marginTop: 0 }}>{ownerName(oid === "—" ? null : oid)}</h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
-              <section key={o.owner_profile_id} className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
-                <p>Kostenanteil (Ist): {eur(o.owner_cost_total)}</p>
+              <div key={o.owner_profile_id}>
+              {o.units?.map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} />)}
+              <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
+                {o.units == null && <p>Kostenanteil (Ist): {eur(o.owner_cost_total)}</p>}
                 <dl>
                   {balanceRows(o).map(([label, value]) => <div key={label}>
                     <dt>{label}</dt><dd>{eur(value)}</dd>
                   </div>)}
                 </dl>
                 <p><strong>{Number(o.payment_amount) < 0 ? "Guthaben zugunsten des Eigentümers" : Number(o.payment_amount) > 0 ? "Zahlung an die Gemeinschaft" : "Ausgeglichen"}</strong></p>
-                <p>Nur die Abrechnungsspitze ist beschlossen; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                {o.units == null
+                  ? <p>Nur die Abrechnungsspitze ist beschlossen; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                  : <>
+                    <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag {formatDate(run.period_end)} zugerechnet, Miteigentümern nach ihren Anteilen, und ist vorläufig, solange kein Beschluss verknüpft ist. Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                    {o.ownership_periods.filter(p => p.valid_to < run.period_end).map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
+                  </>}
                 <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>
                 {o.levy_soll != null && <p>Sonderumlage: Soll aus den beschlossenen Sonderumlagen, die im Abrechnungszeitraum fällig waren, verteilt auf die Eigentümer am Fälligkeitstag. Sie vermindert die Abrechnungsspitze als zusätzliches Soll; ein Überschuss oder Fehlbetrag erscheint als Guthaben oder Nachschuss. Gezahlt aus gebuchten, nicht stornierten Sonderzahlungen dieses Eigentümers und Objekts {byValueDate && "mit Wertstellung "}im Abrechnungszeitraum. Der Zahlbetrag verrechnet zusätzlich den Rückstand oder das Guthaben aus der Sonderumlage.</p>}
                 <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>
                 {o.ownership_periods.map((p, i) => <p key={i}>Einheit {p.unit_number}: {formatDate(p.valid_from)} bis {formatDate(p.valid_to)}</p>)}
               </section>
+              </div>
             ))}
-            <div className="overflow-x-auto">
+            {!ownerBearsNoCost(oid) && <div className="overflow-x-auto">
               <table className="data-table weg-statement-table">
                 <thead><tr><th>Position</th><th>Schlüssel</th><th style={{ textAlign: "right" }}>Gesamt</th><th style={{ textAlign: "right" }}>Betrag</th></tr></thead>
                 <tbody>
@@ -322,7 +357,7 @@ export function WegSettlementDetailPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </div>}
           </div>
         ))
       )}
