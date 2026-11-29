@@ -147,9 +147,12 @@ def read_session_token(token: str) -> SessionToken | None:
     if loaded is None:
         return None
     data, issued_at = loaded
-    # A token without an id (issued before ids existed) is identified by its whole signed value, which is unique per
-    # issue and unforgeable; only the digest is ever stored.
-    identity = f"jti:{data['jti']}" if "jti" in data else f"token:{token}"
+    # A token without an id (issued before ids existed) is identified by its signed part, "payload.timestamp" (the
+    # text before the signature): unique per issue and unforgeable, and the same for every cookie text that verifies
+    # as this token. The cookie text itself cannot name the session: the signature is decoded leniently, so extra "="
+    # padding and the ignored low bits of its last character give other texts of the same token. Only a digest is
+    # ever stored.
+    identity = f"jti:{data['jti']}" if "jti" in data else f"signed:{token.rpartition('.')[0]}"
     return SessionToken(
         user_id=uuid.UUID(data["uid"]),
         organization_id=uuid.UUID(data["oid"]),

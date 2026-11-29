@@ -834,13 +834,19 @@ sign a revoked token back in; a dormant organization keeps at most the sign-outs
 its last session window until its erasure; no worker or timer is added). Tokens
 issued before the revision carry no token id: nobody is signed out by the upgrade,
 they stay valid until they expire (at most `session_max_age_seconds`, 7200 s by
-default) and are identified by the digest of the whole signed cookie value, so a
-sign-out revokes them as well. While the organization is in the cooling-off period
-of its deletion the lifecycle guard lets the writes of this table pass (signing out
-stays possible and is recorded); after the erasure nothing is written, because the
-sessions of an erased organization are unusable, and the retention catalog erases
-the rows with the organization. The table is not part of the organization export and
-the import admission ignores it (everyone who ever signed out has a row).
+default) and are identified by the digest of their signed part (payload and
+timestamp). The signature is decoded leniently, so one token has several cookie
+texts that verify (extra `=` padding, the other values of the signature's last
+character); the signed part is the same for all of them, so a sign-out revokes
+them as well and a second sign-out with another text adds no row. While the
+organization is in the cooling-off period of its deletion the lifecycle guard lets
+the writes of this table pass (signing out stays possible and is recorded); after
+the erasure nothing is written, because the sessions of an erased organization are
+unusable, and the retention catalog erases the rows with the organization. The
+table is credential infrastructure like the second-factor tables: it is on the
+exclusion list of `inventory()` in `organization_export_service.py`, so the
+organization export never carries it, and the import admission ignores its rows
+(everyone who ever signed out has one).
 
 **Second factor (revision 0188, issue #208):** staff accounts can enrol a TOTP
 authenticator (RFC 6238, 30-second step, 6 digits, tolerance one step each way,

@@ -271,6 +271,97 @@ async def test_a_token_issued_before_the_change_carries_no_id_and_is_still_revoc
     assert len(revocations(person)) == 2
 
 
+_URL_SAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+
+def other_texts_of_the_same_signature(token):
+    """Texts that verify as the very same token although they are not its text: the signature is decoded leniently,
+    so extra padding and the three other values of the last character (its two low bits are not part of the
+    signature) are accepted too. Only the signature part of the cookie can vary: everything before it is signed."""
+    last = token[-1]
+    group = _URL_SAFE.index(last) & ~3
+    variants = [token + "=", token + "==="]
+    variants += [token[:-1] + _URL_SAFE[group + low] for low in range(4) if _URL_SAFE[group + low] != last]
+    assert len(variants) == 5
+    for variant in variants:
+        assert variant != token and decode_session_token(variant) is not None  # the premise: it verifies
+    return variants
+
+
+@pytest_asyncio.fixture
+async def token_of(people, sign_in):
+    """A token of the first person in the given format: issued before this change (no id) or by this version."""
+
+    async def make(kind):
+        if kind == "issued":
+            return (await sign_in(people[0])).cookies[COOKIE]
+        return signed_for(people[0], **({"sv": 0} if kind == "legacy_with_generation" else {}))
+
+    return make
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["legacy", "legacy_with_generation", "issued"])
+async def test_a_signed_out_token_is_refused_in_every_text_that_verifies_as_the_same_signature(
+    people, token_of, holder, kind
+):
+    token = await token_of(kind)
+    variants = other_texts_of_the_same_signature(token)
+    for variant in variants:
+        assert (await holder(variant).get("/api/auth/session")).status_code == 200  # the same session while it lives
+
+    assert (await holder(token).post("/api/auth/logout")).status_code == 204
+
+    for text_of_the_token in (token, *variants):
+        await refused_everywhere(holder(text_of_the_token))
+    # Signing out again with any of those texts is the same session: no further row, however often it is repeated.
+    for variant in variants:
+        assert (await holder(variant).post("/api/auth/logout")).status_code == 204
+    assert len(revocations(people[0])) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["legacy", "legacy_with_generation", "issued"])
+async def test_signing_out_with_another_text_of_the_same_signature_ends_the_session_for_every_text(
+    people, token_of, holder, kind
+):
+    token = await token_of(kind)
+    variants = other_texts_of_the_same_signature(token)
+
+    assert (await holder(variants[0]).post("/api/auth/logout")).status_code == 204
+
+    for text_of_the_token in (token, *variants):
+        await refused_everywhere(holder(text_of_the_token))
+    assert (await holder(token).post("/api/auth/logout")).status_code == 204
+    assert len(revocations(people[0])) == 1
+
+
+@pytest.mark.parametrize("kind", ["legacy", "legacy_with_generation", "issued"])
+def test_every_text_that_verifies_as_one_token_names_one_session(people, kind):
+    """The identity of a session is the same for each text of its token, also for texts no browser would send
+    (non-ASCII characters in the signature part are skipped by the lenient decoding as well)."""
+    from app.core.security import read_session_token
+
+    person = people[0]
+    token = (
+        create_session_token(person["user_id"], person["organization_id"])
+        if kind == "issued"
+        else signed_for(person, **({"sv": 0} if kind == "legacy_with_generation" else {}))
+    )
+    variants = [*other_texts_of_the_same_signature(token), token + "\u00e9", token[:-3] + "\u00e9" + token[-3:]]
+    for variant in variants:
+        assert decode_session_token(variant) is not None
+    assert {read_session_token(text_of_the_token).digest for text_of_the_token in (token, *variants)} == {
+        read_session_token(token).digest}
+    # Another token of the same user is another session.
+    other = (
+        create_session_token(person["user_id"], person["organization_id"])
+        if kind == "issued"
+        else signed_for(people[1])
+    )
+    assert read_session_token(other).digest != read_session_token(token).digest
+
+
 @pytest.mark.asyncio
 async def test_a_forged_token_id_does_not_match_a_revoked_one(people, sign_in, holder):
     client = await sign_in(people[0])

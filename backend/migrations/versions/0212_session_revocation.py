@@ -10,8 +10,10 @@ token), the user it belonged to and the moment the token stops verifying anyway 
 expiry plus a fixed clock margin), after which the row has no effect and is deleted by the next sign-out of the
 organization. ``get_current_user`` refuses a token whose digest is present, in the statement that already reads the
 deletion state and the second factor, so a request costs one more primary-key lookup and no round trip. Tokens issued
-before this revision carry no id; the application identifies such a token by the digest of the whole signed cookie
-value, so it stays valid until its own expiry and is revocable like any other.
+before this revision carry no id; the application identifies such a token by the digest of its signed part (payload
+and timestamp), which is the same for every text of the cookie that verifies as that token (the signature is decoded
+leniently: extra padding and the last character's ignored bits give other texts). It stays valid until its own
+expiry and is revocable like any other.
 
 Tenant data like the neighbouring auth tables: ``organization_id``, a composite key to the user (deleted with it),
 row-level security with the organization policy, and the lifecycle guard trigger. The runtime role reads the
@@ -23,7 +25,8 @@ period where the account is most exposed. After the erasure the table is refused
 application records nothing then: the session is unusable by then). The retention catalog classifies the table as
 ``delete`` (the runtime role may delete under a permissive policy and no DELETE trigger other than the lifecycle guard
 exists), so organization erasure removes the rows; the import admission ignores them (everyone who ever signed out
-has one) and the export never carries them (credential infrastructure).
+has one) and the organization export leaves the table out (the exclusion list of ``inventory()``, credential
+infrastructure like the second-factor tables), so an archive never names it.
 
 The 0147 guard and import-admission bodies are replaced, not edited, as 0184, 0185, 0188 and 0189 did. The downgrade
 refuses while a revocation is live: dropping the table would make a signed-out token valid again. Expired rows are no
