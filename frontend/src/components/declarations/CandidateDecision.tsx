@@ -3,10 +3,17 @@ import { ApiError } from "../../api/client";
 import { reviewDeclarationCandidate } from "../../api/endpoints";
 import type { CandidateReviewResult, DeclarationCandidate, NonNullJsonValue } from "../../api/types";
 
+/** One decision at a time for the whole review page: `acquire` is refused (null) while a decision or the reload after it runs. */
+export interface DecisionLock {
+  pending: boolean;
+  acquire: () => (() => void) | null;
+}
+
 interface CandidateDecisionProps {
   importId: string;
   candidate: DeclarationCandidate;
   draftRevision: number;
+  decisionLock: DecisionLock;
   onSaved: (result: CandidateReviewResult) => Promise<void> | void;
   onStale: () => Promise<void> | void;
 }
@@ -22,16 +29,14 @@ function riskText(candidate: DeclarationCandidate): string {
   return "Niedriges Risiko";
 }
 
-export function CandidateDecision({ importId, candidate, draftRevision, onSaved, onStale }: CandidateDecisionProps) {
+export function CandidateDecision({ importId, candidate, draftRevision, decisionLock, onSaved, onStale }: CandidateDecisionProps) {
   const [correction, setCorrection] = useState(() => initialCorrection(candidate));
   const [comment, setComment] = useState(candidate.review_comment ?? "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mutationInFlight = useRef(false);
   const reviewRequest = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const submit = async (decision: "ACCEPTED" | "CORRECTED" | "REJECTED" | "NEEDS_CLARIFICATION") => {
-    if (pending || mutationInFlight.current) return;
     setError(null);
     let correctedValue: NonNullJsonValue | undefined;
     if (decision === "CORRECTED") {
@@ -49,7 +54,8 @@ export function CandidateDecision({ importId, candidate, draftRevision, onSaved,
       return;
     }
 
-    mutationInFlight.current = true;
+    const release = decisionLock.acquire();
+    if (!release) return;
     setPending(true);
     try {
       const body = decision === "CORRECTED"
@@ -72,8 +78,8 @@ export function CandidateDecision({ importId, candidate, draftRevision, onSaved,
         setError(caught instanceof Error ? caught.message : "Die Entscheidung konnte nicht gespeichert werden.");
       }
     } finally {
-      mutationInFlight.current = false;
       setPending(false);
+      release();
     }
   };
 
@@ -95,10 +101,10 @@ export function CandidateDecision({ importId, candidate, draftRevision, onSaved,
       <textarea id={`candidate-comment-${candidate.id}`} value={comment} onChange={(event) => setComment(event.target.value)} rows={2} />
       {error && <p className="error-text" role="alert">{error}</p>}
       <div className="declaration-decision-actions">
-        <button type="button" className="btn btn--primary" onClick={() => void submit("ACCEPTED")}>Akzeptieren</button>
-        <button type="button" className="btn" onClick={() => void submit("CORRECTED")}>Korrektur speichern</button>
-        <button type="button" className="btn" onClick={() => void submit("NEEDS_CLARIFICATION")}>Klärung anfordern</button>
-        <button type="button" className="btn btn--danger" onClick={() => void submit("REJECTED")}>Ablehnen</button>
+        <button type="button" className="btn btn--primary" disabled={decisionLock.pending} onClick={() => void submit("ACCEPTED")}>Akzeptieren</button>
+        <button type="button" className="btn" disabled={decisionLock.pending} onClick={() => void submit("CORRECTED")}>Korrektur speichern</button>
+        <button type="button" className="btn" disabled={decisionLock.pending} onClick={() => void submit("NEEDS_CLARIFICATION")}>Klärung anfordern</button>
+        <button type="button" className="btn btn--danger" disabled={decisionLock.pending} onClick={() => void submit("REJECTED")}>Ablehnen</button>
       </div>
     </fieldset>
   );
