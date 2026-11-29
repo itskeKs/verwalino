@@ -1,5 +1,6 @@
 """Resolved Hausgeld dates through the real API and owner-notice PDF."""
 from calendar import monthrange
+from datetime import date, timedelta
 import os
 from pathlib import Path
 
@@ -19,14 +20,19 @@ def month_params(month):
     return {'period_start': f'{month}-01', 'period_end': f'{month}-{monthrange(year, number)[1]}'}
 
 
-@given('a finalized plan with annual Hausgeld of 1000 euros for one owner')
-def annual_plan(world, period_data_cleanup):
+MONTHS = {name: number for number, name in enumerate(
+    ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+     'November', 'December'], start=1)}
+
+
+@given(parsers.parse('a finalized plan with annual Hausgeld of {amount:d} euros for one owner'))
+def annual_plan(world, period_data_cleanup, amount):
     world.actor = world.administrator_of('Verwaltung Alpha')
     data = world.run(period_property(world.actor, month=1))
     plan = world.run(create(world.actor, '/api/economic-plans', {
         'property_id': data['property']['id'], 'plan_year': 2026}))
     inputs = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Garten',
-        'planned_amount': '1000.00'}], 'reserve_contribution_total': '0.00'}
+        'planned_amount': f'{amount}.00'}], 'reserve_contribution_total': '0.00'}
     world.run(attest_fixture(world.actor, 'economic_plan', plan['id'], inputs))
     answer = world.act('POST', f"/api/economic-plans/{plan['id']}/finalize", json=inputs)
     assert answer.status_code == 200, world.describe_response()
@@ -78,16 +84,17 @@ def mid_month_plan(world, period_data_cleanup):
     finalize_short_plan(world, '2026-07-15', '2026-09-10')
 
 
-@given('the unit is sold with effect from 10 July 2026')
-def unit_sold_before_the_plan(world):
+@given(parsers.parse('the unit is sold with effect from {day:d} {month} 2026'))
+def unit_sold(world, day, month):
     data = world.data['hausgeld']
+    first = date(2026, MONTHS[month], day)
     old = world.act('GET', f"/api/ownership?unit_id={data['unit']['id']}").json()[0]
-    answer = world.act('PATCH', f"/api/ownership/{old['id']}", json={'valid_to': '2026-07-09'})
+    answer = world.act('PATCH', f"/api/ownership/{old['id']}", json={'valid_to': (first - timedelta(days=1)).isoformat()})
     assert answer.status_code == 200, world.describe_response()
     person = world.run(create(world.actor, '/api/persons', {'last_name': 'Kaeufer'}))
     buyer = world.run(create(world.actor, '/api/owner-profiles', {'person_id': person['id']}))
     world.run(create(world.actor, '/api/ownership', {
-        'unit_id': data['unit']['id'], 'owner_profile_id': buyer['id'], 'valid_from': '2026-07-10'}))
+        'unit_id': data['unit']['id'], 'owner_profile_id': buyer['id'], 'valid_from': first.isoformat()}))
     data['buyer'] = buyer
 
 
@@ -131,6 +138,69 @@ def mid_month_buyer_ledger(world):
 def seller_charged_nothing(world):
     ledger = world.response.json()
     assert (ledger['soll_total'], ledger['open_items']) == ('0.00', [])
+
+
+def read_year_ledger(world, owner):
+    data = world.data['hausgeld']
+    answer = world.act('GET', f"/api/payments/mietkonto/owner/{owner}", params={
+        'period_start': '2026-01-01', 'period_end': '2026-12-31', 'economic_plan_id': data['plan']['id']})
+    assert answer.status_code == 200, world.describe_response()
+
+
+@when("the manager reads the seller's ledger for 2026")
+def seller_year_ledger(world):
+    read_year_ledger(world, world.data['hausgeld']['owner']['id'])
+
+
+@when("the manager reads the buyer's ledger for 2026")
+def buyer_year_ledger(world):
+    read_year_ledger(world, world.data['hausgeld']['buyer']['id'])
+
+
+@then(parsers.parse('the {party} owes {first} to {last} at 400 euros each, {total:d} euros in total'))
+def owes_months(world, party, first, last, total):
+    ledger = world.response.json()
+    assert [(item['period_month'], item['soll']) for item in ledger['open_items']] == [
+        (month, '400.00') for month in range(MONTHS[first], MONTHS[last] + 1)]
+    assert ledger['soll_total'] == f'{total}.00'
+
+
+@then(parsers.parse('the installment of {month} is due on {due}'))
+def installment_due(world, month, due):
+    item = next(item for item in world.response.json()['open_items'] if item['period_month'] == MONTHS[month])
+    assert item['due_date'] == due
+
+
+@when(parsers.parse('the manager creates an owner notice for the buyer as of {cutoff}'))
+def buyer_notice(world, cutoff):
+    data = world.data['hausgeld']
+    answer = world.act('POST', '/api/dunning/owner', json={
+        'period_start': '2026-01-01', 'period_end': '2026-12-31', 'owner_profile_id': data['buyer']['id'],
+        'economic_plan_id': data['plan']['id'], 'reference_date': cutoff})
+    assert answer.status_code == 201, world.describe_response()
+
+
+@then(parsers.parse('the notice lists {first} to {last} and demands {total:d} euros'))
+def notice_lists_months(world, first, last, total):
+    notice = world.response.json()
+    assert [item['period_month'] for item in notice['included_items']] == list(range(MONTHS[first], MONTHS[last] + 1))
+    assert notice['principal_amount'] == f'{total}.00'
+
+
+@when('the manager reads the Hausgeld booking offer of the plan')
+def hausgeld_offer(world):
+    answer = world.act('GET', f"/api/economic-plans/{world.data['hausgeld']['plan']['id']}/hausgeld-booking")
+    assert answer.status_code == 200, world.describe_response()
+
+
+@then('the booking offer holds the seller for January to July and the buyer for August to December at 400 euros each')
+def offer_follows_the_due_dates(world):
+    data = world.data['hausgeld']
+    offered = {}
+    for row in world.response.json():
+        offered.setdefault(row['owner_profile_id'], []).append((row['period_month'], row['amount']))
+    assert offered == {data['owner']['id']: [(month, '400.00') for month in range(1, 8)],
+                       data['buyer']['id']: [(month, '400.00') for month in range(8, 13)]}
 
 
 @when("the manager reads the owner's ledger from 1 July 2026 to 30 September 2026")

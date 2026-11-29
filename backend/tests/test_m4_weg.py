@@ -1575,7 +1575,8 @@ async def _single_unit_weg(client, seed_data, *, period_start='2025-01-01', peri
 @pytest.mark.asyncio
 @pytest.mark.parametrize('valid_to,valid_from,anna_cost,bernd_cost,anna_soll,bernd_soll,anna_spitze,bernd_spitze', [
     ('2025-06-30', '2025-07-01', '5950.68', '6049.32', '6000.00', '6000.00', '-49.32', '49.32'),
-    ('2025-06-15', '2025-06-16', '5457.53', '6542.47', '5500.00', '6500.00', '-42.47', '42.47'),
+    # June's installment is due on Monday 02.06.2025, when Anna still owns the unit: it is hers in full (#898, was 5500.00 / 6500.00).
+    ('2025-06-15', '2025-06-16', '5457.53', '6542.47', '6000.00', '6000.00', '-542.47', '542.47'),
 ])
 async def test_mid_year_owner_change_charges_the_plan_soll_to_the_dated_owner(
         client_a_admin, seed_data, valid_to, valid_from, anna_cost, bernd_cost,
@@ -1706,37 +1707,75 @@ async def test_short_plan_shows_one_monthly_hausgeld_on_every_output(client_a_ad
 
 
 @pytest.mark.asyncio
-async def test_short_plan_splits_a_mid_month_transfer_by_days_of_the_whole_instalment(client_a_admin, seed_data):
-    # Anna owns until 15 August, Bernd from 16 August: July 1,000.00 and 15/31 of August's 1,000.00
-    # are Anna's, 16/31 of August and September are Bernd's -- not a twelfth of anything.
+async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_date(client_a_admin, seed_data):
+    # Anna owns until 15 August, Bernd from 16 August: July and August (due on Friday 01.08.2025) are
+    # Anna's in full, 2,000.00, September is Bernd's, 1,000.00 -- no day split, nothing of a twelfth.
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data, period_start='2025-07-01', period_end='2025-09-30',
                                amount='3000.00')
     bernd = await _sell_unit(api, w['unit'], '2025-08-15', '2025-08-16')
     result = await _finalize_single_run(api, w, [w['anna'], bernd])
     owners = {o['owner_profile_id']: o for o in result['owner_results']}
-    assert owners[w['anna']]['plan_soll'] == '1483.87'
-    assert owners[bernd]['plan_soll'] == '1516.13'
+    assert owners[w['anna']]['plan_soll'] == '2000.00'
+    assert owners[bernd]['plan_soll'] == '1000.00'
     # Computed results of the WEG engine changed (a cent moved back, #602; the edge months, #662;
     # co-owner shares as ratios within their unit, #404; special levies as owner Soll, #405; the planned
-    # reserve input frozen beside plan_advances, #449).
-    assert result['engine_version'] == 'm4.12.0'
+    # reserve input frozen beside plan_advances, #449; paid amounts by value date, #904; the owner on
+    # the due date owes the whole installment, #898).
+    assert result['engine_version'] == 'm4.13.0'
+
+
+@pytest.mark.asyncio
+async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unchanged(client_a_admin, seed_data):
+    # A second sale moves September's due date (01.09.2025) from Bernd to Carla: the owner account follows at
+    # once, the finalized statement keeps the figures, digest and PDF it was finalized with (#898).
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, period_start='2025-07-01', period_end='2025-09-30',
+                               amount='3000.00')
+    bernd = await _sell_unit(api, w['unit'], '2025-08-15', '2025-08-16')
+    result = await _finalize_single_run(api, w, [w['anna'], bernd])
+    run = result['id']
+    assert {o['owner_profile_id']: o['plan_soll'] for o in result['owner_results']} == {
+        w['anna']: '2000.00', bernd: '1000.00'}
+    frozen_pdf = (await api.get(f'/api/weg-settlements/{run}/pdf')).content
+    rows = {row['owner_profile_id']: row for row in (await api.get('/api/ownership', params={'unit_id': w['unit']})).json()}
+    moved = await api.patch(f"/api/ownership/{rows[bernd]['id']}", json={'valid_to': '2025-08-31'})
+    assert moved.status_code == 200, moved.text
+    person = await api.post('/api/persons', json={'first_name': 'Carla', 'last_name': 'Neu'})
+    owner = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+    carla = owner.json()['id']
+    sold = await api.post('/api/ownership', json={'unit_id': w['unit'], 'owner_profile_id': carla,
+                                                  'valid_from': '2025-09-01'})
+    assert sold.status_code == 201, sold.text
+    reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
+    assert reloaded['owner_results'] == result['owner_results']
+    assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
+    assert reloaded['engine_version'] == 'm4.13.0'
+    assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
+    params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
+    for owner_id, months in ((bernd, []), (carla, [(9, '1000.00')])):
+        ledger = await api.get(f'/api/payments/mietkonto/owner/{owner_id}', params=params)
+        assert [(i['period_month'], i['soll']) for i in ledger.json()['open_items']] == months
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('sale_day,seller_amount,buyer_amount,seller_months,buyer_months', [
-    # #662: plan 15.07.-10.09.2026, 3,000.00 = 3 x 1,000.00. Sold 10.07., before the plan starts:
-    # the buyer owes everything, the seller nothing (before: 290.32 / 2,709.68).
+    # Plan 15.07.-10.09.2026, 3,000.00 = 3 x 1,000.00, due on the 1st: July is due on the plan's first day
+    # 15.07., August on 03.08., September on 01.09. (#898). Sold 10.07., before the plan starts:
+    # the buyer owes everything, the seller nothing.
     ('2026-07-10', '0.00', '3000.00', [], [7, 8, 9]),
-    # Sold 20.07.: the seller shares July for 15.-19.07., 5 of the 17 plan days of the month:
-    # 1,000.00 x 5/17 = 294.1176 -> 294.12 (the spare cent goes to the larger remainder).
-    ('2026-07-20', '294.12', '2705.88', [7], [7, 8, 9]),
-    # Sold 05.09. inside the last month: 4 of the 10 plan days of September are the seller's.
-    ('2026-09-05', '2400.00', '600.00', [7, 8, 9], [9]),
-    # Sold 20.09., after the plan end: the seller owned every plan day.
+    # Sold 20.07.: the seller owes July in full, the buyer August and September (was 294.12 / 2,705.88).
+    ('2026-07-20', '1000.00', '2000.00', [7], [8, 9]),
+    # Sold 03.08., the due date of August: the buyer owes August; sold 04.08. the seller does.
+    ('2026-08-03', '1000.00', '2000.00', [7], [8, 9]),
+    ('2026-08-04', '2000.00', '1000.00', [7, 8], [9]),
+    # Sold 05.09. inside the last month, after September's due date 01.09.: the seller owes all three
+    # (was 2,400.00 / 600.00 by the plan days).
+    ('2026-09-05', '3000.00', '0.00', [7, 8, 9], []),
+    # Sold 20.09., after the plan end: the seller owned the unit on every due date.
     ('2026-09-20', '3000.00', '0.00', [7, 8, 9], []),
 ])
-async def test_owners_outside_a_mid_month_plan_share_nothing_of_its_edge_instalments(
+async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_instalment(
         client_a_admin, seed_data, sale_day, seller_amount, buyer_amount, seller_months, buyer_months):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data, period_start='2026-07-15', period_end='2026-09-10',
@@ -1771,7 +1810,7 @@ async def test_owners_outside_a_mid_month_plan_share_nothing_of_its_edge_instalm
             assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
-    assert result['engine_version'] == 'm4.12.0'
+    assert result['engine_version'] == 'm4.13.0'
 
 
 @pytest.mark.asyncio
@@ -2117,9 +2156,10 @@ async def test_unit_without_owner_change_keeps_its_planned_soll(client_a_admin, 
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
     owners = {o['owner_profile_id']: o for o in response.json()['owner_results']}
-    # 650.00 a month: the seller keeps five and a half months, the buyer six and a half.
-    assert owners[w['owner_a']]['plan_soll'] == '3575.00'
-    assert owners[successor]['plan_soll'] == '4225.00'
+    # 650.00 a month, due on the 1st: June's installment is due on Monday 02.06.2025, when the seller still
+    # owns the unit, so the seller owes six installments and the buyer six (#898; was 3575.00 / 4225.00).
+    assert owners[w['owner_a']]['plan_soll'] == '3900.00'
+    assert owners[successor]['plan_soll'] == '3900.00'
     # The unchanged unit keeps its Soll equal to the OWNER_ADVANCE planned_amount to the cent.
     assert owners[w['owner_b']]['plan_soll'] == '5200.00'
 
@@ -2577,7 +2617,7 @@ async def test_input_roster_keeps_original_plan_owner_after_history_correction(c
 
 @pytest.mark.parametrize('payload_version,shown', [(None, False), ('m4.2.0', False), ('m4.3.0', False),
     ('m4.3.2', False), ('m4.4.0', True), ('m4.5.0', True), ('m4.6.0', True), ('m4.7.0', True), ('m4.8.0', True), ('m4.9.0', True),
-    ('m4.10.0', True), ('m4.11.0', True), ('m4.12.0', True)])
+    ('m4.10.0', True), ('m4.11.0', True), ('m4.12.0', True), ('m4.13.0', True)])
 def test_pdf_reserve_payment_source_uses_only_the_frozen_engine_version(payload_version, shown):
     from types import SimpleNamespace
     from app.services.weg_jahresabrechnung_pdf import build_weg_jahresabrechnung_html
