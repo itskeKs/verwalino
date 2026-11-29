@@ -427,6 +427,12 @@ per-scenario async fixtures. It logs in through the real UI once per session, ke
 authentication in memory and opens a fresh authenticated context for each scenario.
 Only the selected application origin is allowed; pages are not mocked.
 
+A step waits for the state it acts on or measures, never for a fixed time. After a resize, `resize_window`
+(`backend/tests/bdd/steps/browser_common.py`) waits until the app frame has switched between the sidebar and the
+drawer, so a layout measurement sees the width it names. Before a click on a page whose nested panels fetch one
+after another, create `PageRequests` before opening the page and `await requests.settled()`: Playwright's
+`networkidle` is reached once per navigation and returns at once afterwards.
+
 One-time setup (repeat the browser install when the locked Playwright version changes):
 
 ```sh
