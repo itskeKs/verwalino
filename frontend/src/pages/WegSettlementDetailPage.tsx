@@ -56,7 +56,7 @@ function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined):
     : [];
   // Per unit (#899) the Spitze of each unit has its own block; here only the sum the owner received, and only an owner who received one.
   const spitze: [string, string][] = o.units == null
-    ? [[resolvedOn ? `Abrechnungsspitze (beschlossen am ${formatDate(resolvedOn)}, § 28 Abs. 2 WEG)` : "Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)", o.abrechnungsspitze]]
+    ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, o.abrechnungsspitze]]
     : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, o.abrechnungsspitze]] : [];
   return [
     ...spitze,
@@ -103,7 +103,9 @@ function StatementResolution({ run, disabled, onLink }: { run: WegRun; disabled:
     Promise.all([listMeetings(run.property_id), listRegisterEntries(run.property_id)]).then(async ([meetings, entries]) => {
       const perMeeting = await Promise.all(meetings.map(async meeting => {
         const [items, resolutions] = await Promise.all([listAgendaItems(meeting.id), listResolutions(meeting.id)]);
-        return resolutions.filter(resolution => resolution.result === "ANGENOMMEN").map(resolution => {
+        // Only a resolution whose day is settled: entered in the Beschluss-Sammlung, or of a meeting that was held.
+        return resolutions.filter(resolution => resolution.result === "ANGENOMMEN"
+          && (meeting.status === "HELD" || entries.some(entry => entry.resolution_id === resolution.id))).map(resolution => {
           // The day of the resolution: its Beschluss-Sammlung entry, else its meeting (owner decision on #900).
           const date = entries.find(entry => entry.resolution_id === resolution.id)?.resolution_date ?? meeting.meeting_date;
           const top = items.find(item => item.id === resolution.agenda_item_id)?.item_number ?? null;
@@ -368,7 +370,7 @@ export function WegSettlementDetailPage() {
                 </dl>
                 <p><strong>{Number(o.payment_amount) < 0 ? "Guthaben zugunsten des Eigentümers" : Number(o.payment_amount) > 0 ? "Zahlung an die Gemeinschaft" : "Ausgeglichen"}</strong></p>
                 {o.units == null
-                  ? <p>Nur die Abrechnungsspitze ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} ` : ""}beschlossen; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                  ? <p>{run.resolution_date ? `Nur die Abrechnungsspitze ist am ${formatDate(run.resolution_date)} beschlossen` : "Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist"}; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
                   : <>
                     <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag {formatDate(run.period_end)} zugerechnet, Miteigentümern nach ihren Anteilen, und ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} beschlossen (§ 28 Abs. 2 WEG).` : "vorläufig, solange kein Beschluss verknüpft ist."} Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
                     {o.ownership_periods.filter(p => p.valid_to < run.period_end).map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}

@@ -305,16 +305,23 @@ needs no migration. The liability of co-owners for each other's share (#785, que
 ## Amendment 2026-11-29 (#900)
 
 The statement links the accepted resolution of the owners' meeting that resolved its Abrechnungsspitze, and says
-„beschlossen" only with that link. The owner decided on #788 (2026-11-23, point 3, „Erst festschreiben") that the
-statement is finalized first and the resolution is linked afterwards; there is no separate draft PDF for the
-invitation. A finalized statement is frozen (ADR 0003), so the link is a row of its own (`settlement_run_resolution`,
-migration 0212): one per statement, written once, never changed or removed, for a finalized Jahresabrechnung and an
-accepted resolution of a meeting of the same property only. The day of the resolution is the date of its entry in the
-Beschluss-Sammlung, also for an Umlaufbeschluss, and the date of its meeting when it has none (owner decision on #900,
-2026-11-28); it is frozen with the link.
+„beschlossen" only with that link, whatever its engine version. The owner decided on #788 (2026-11-23, point 3,
+„Erst festschreiben") that the statement is finalized first and the resolution is linked afterwards; there is no
+separate draft PDF for the invitation. A finalized statement is frozen (ADR 0003), so the link is a row of its own
+(`settlement_run_resolution`, migration 0212): one per statement, written once, never changed or removed, for a
+finalized Jahresabrechnung and an accepted resolution of a meeting of the same property only, and only for a
+resolution that is entered in the Beschluss-Sammlung or belongs to a meeting that was held: the date of a planned
+meeting can still change, and the day of the resolution is frozen with the link. The day of the resolution is the date
+of its entry in the Beschluss-Sammlung, also for an Umlaufbeschluss, and the date of its meeting when it has none
+(owner decision on #900, 2026-11-28).
 
 With a link the Spitze rows read „beschlossen am <Tag>" instead of „vorläufig", and a statement of an engine before
-`m4.14.0` reads „Abrechnungsspitze (beschlossen am <Tag>, § 28 Abs. 2 WEG)". Without a link every statement renders
-exactly as before: provisional from `m4.14.0`, the earlier label on earlier statements. The link changes no amount,
-line, payload or digest and needs no engine change. Moving the Spitze to the owners on the day of the resolution stays
-#901.
+`m4.14.0` reads „Abrechnungsspitze (beschlossen am <Tag>, § 28 Abs. 2 WEG)". Without a link no statement says
+„beschlossen": from `m4.14.0` on it is provisional as before, and a statement of an earlier engine, which printed
+„Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)" and „Nur die Abrechnungsspitze ist beschlossen" unconditionally
+because no link existed, now reads „Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)" and „Die Abrechnungsspitze ist
+vorläufig, solange kein Beschluss verknüpft ist". The word was wrong before; this corrects what is rendered, not what
+is stored. What the amendments above say about finalized statements keeping their PDF bytes holds for payload, digest and
+lines only; the PDF of a statement of an earlier engine without a link changes by exactly those words (a
+test pins the rest of the page to the bytes of the earlier layout). The link changes no amount, line, payload or digest and needs no
+engine change. Moving the Spitze to the owners on the day of the resolution stays #901.

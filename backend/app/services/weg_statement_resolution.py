@@ -2,7 +2,8 @@
 
 The statement is finalized first and the resolution is linked afterwards (owner decision on #788, 2026-11-23); the
 link is a row of ``settlement_run_resolution`` (migration 0212), never a change of the frozen statement. Only with a
-link do the page and the PDF say „beschlossen am <Tag des Beschlusses>“.
+link do the page and the PDF say „beschlossen am <Tag des Beschlusses>“. Only a resolution whose day is settled can be
+linked: one that is entered in the Beschluss-Sammlung or belongs to a meeting that was held.
 """
 from __future__ import annotations
 
@@ -10,13 +11,14 @@ import uuid
 from collections.abc import Iterable
 
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import ScopeCapability
 from app.models.audit_event import AuditEvent
 from app.models.owners_meeting import OwnersMeeting
 from app.models.resolution import Resolution
+from app.models.resolution_register_entry import ResolutionRegisterEntry
 from app.models.settlement_run import SettlementRun
 from app.models.settlement_run_resolution import SettlementRunResolution
 from app.repositories.settlement_repo import SettlementRunRepository
@@ -54,14 +56,21 @@ class WegStatementResolutionService:
         if run.status != 'finalized':
             raise HTTPException(422, 'Ein Beschluss wird erst der finalisierten Jahresabrechnung zugeordnet.')
         # A resolution of a meeting of this property that the user may read (RLS); the guard checks it again on insert.
-        resolution = await self.db.scalar(select(Resolution).join(OwnersMeeting,
+        found = (await self.db.execute(select(Resolution, OwnersMeeting).join(OwnersMeeting,
             (OwnersMeeting.id == Resolution.meeting_id) & (OwnersMeeting.organization_id == Resolution.organization_id),
         ).where(Resolution.organization_id == self.org, Resolution.id == resolution_id,
-                OwnersMeeting.property_id == run.property_id))
-        if resolution is None:
+                OwnersMeeting.property_id == run.property_id))).first()
+        if found is None:
             raise HTTPException(404, 'Beschluss in diesem Objekt nicht gefunden.')
+        resolution, meeting = found
         if resolution.result != 'ANGENOMMEN':
             raise HTTPException(422, 'Die Abrechnungsspitze braucht einen angenommenen Beschluss.')
+        # The day is frozen with the link, so it must be settled: the date of a planned meeting can still change.
+        if meeting.status != 'HELD' and not await self.db.scalar(select(exists().where(
+                ResolutionRegisterEntry.organization_id == self.org,
+                ResolutionRegisterEntry.resolution_id == resolution_id))):
+            raise HTTPException(422, 'Der Beschluss ist weder in die Beschluss-Sammlung eingetragen noch gehört er zu '
+                                     'einer abgehaltenen Versammlung.')
         # The database guard sets the day of the resolution (Beschluss-Sammlung, else the meeting) and freezes the row.
         day = await self.db.scalar(text(
             'INSERT INTO settlement_run_resolution(settlement_run_id,organization_id,resolution_id) '

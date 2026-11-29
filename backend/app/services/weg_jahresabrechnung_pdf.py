@@ -134,12 +134,11 @@ def build_weg_jahresabrechnung_html(
     names: WegDisplayNames | None = None,
     resolution_date: date | None = None,
 ) -> str:
-    """`resolution_date` is the day of the linked resolution (#900); without one a statement renders as before."""
+    """`resolution_date` is the day of the linked resolution (#900). Whatever the engine, the Spitze is called
+    „beschlossen“ only with it and „vorläufig“ without; amounts and lines come from the frozen statement."""
     dn = names or WegDisplayNames()
-    resolved = f"am {resolution_date.strftime('%d.%m.%Y')} " if resolution_date else ''
-    # The layout without unit blocks (engines before m4.14.0) keeps its label to the byte without a link.
-    whole_spitze = f'Abrechnungsspitze (beschlossen {resolved.strip()}, § 28 Abs. 2 WEG)' if resolved else \
-        'Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)'
+    status = _spitze_status(resolution_date)
+    day = resolution_date.strftime('%d.%m.%Y') if resolution_date else None
     ordered = sorted(lines, key=lambda l: l.sort_order)
 
     # Group per-owner lines; collect object-wide reserve development separately.
@@ -232,9 +231,8 @@ def build_weg_jahresabrechnung_html(
                 for key, label in (
                     # Per unit (#899) the Spitze of each unit is in its block above; the owner's own figures follow,
                     # and the Spitze received appears only for an owner who receives one.
-                    *((('abrechnungsspitze', whole_spitze),) if 'units' not in balance else
-                      (('abrechnungsspitze', f'Abrechnungsspitze erhalten ({_spitze_status(resolution_date)})'),)
-                      if balance['units'] else ()),
+                    *((('abrechnungsspitze', f'Abrechnungsspitze ({status}, § 28 Abs. 2 WEG)'),) if 'units' not in balance else
+                      (('abrechnungsspitze', f'Abrechnungsspitze erhalten ({status})'),) if balance['units'] else ()),
                     ('plan_soll', 'Hausgeld-Soll laut Wirtschaftsplan'),
                     ('paid', 'Hausgeld gezahlt'),
                     ('account_balance', 'Rückstand / Guthaben aus Hausgeld'),
@@ -262,7 +260,7 @@ def build_weg_jahresabrechnung_html(
                     '<p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich '
                     'Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag '
                     f"{_date(run.period_end.isoformat())} zugerechnet, Miteigentümern nach ihren Anteilen, und ist "
-                    + (f'{resolved}beschlossen (§ 28 Abs. 2 WEG). ' if resolved else
+                    + (f'am {day} beschlossen (§ 28 Abs. 2 WEG). ' if day else
                        'vorläufig, solange kein Beschluss verknüpft ist. ') +
                     'Frühere Eigentümer der Einheit erhalten sie nicht. '
                     'Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit '
@@ -273,7 +271,9 @@ def build_weg_jahresabrechnung_html(
                     for p in balance['ownership_periods'] if p['valid_to'] < run.period_end.isoformat())
             else:
                 spitze_note = (
-                    f'<p>Nur die Abrechnungsspitze ist {resolved}beschlossen; Rückstände werden aus dem Wirtschaftsplan geschuldet. '
+                    '<p>' + (f'Nur die Abrechnungsspitze ist am {day} beschlossen' if day else
+                             'Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist') +
+                    '; Rückstände werden aus dem Wirtschaftsplan geschuldet. '
                     'Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>')
                 earlier = ''
             balance_section = (

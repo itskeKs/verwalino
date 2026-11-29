@@ -11,9 +11,10 @@ the link is a row of its own, written once and never changed or removed (GoBD):
   the Beschluss-Sammlung, the date of its meeting when it has none (owner decision on #900, 2026-11-28). The guard sets
   it; a caller's value is ignored;
 * the guard refuses any row but one that names a finalized WEG_JAHRESABRECHNUNG and an adopted (``ANGENOMMEN``)
-  resolution of a meeting of the statement's property in the same organization, the signed-in one, and refuses every
-  UPDATE and DELETE. Every refusal is the same error, so the definer lookup answers nothing about other
-  organizations' rows;
+  resolution of a meeting of the statement's property in the same organization, the signed-in one, whose day is
+  settled (the resolution is entered in the Beschluss-Sammlung or its meeting was held: a planned meeting's date can
+  still change, and the day is frozen with the link), and refuses every UPDATE and DELETE. Every refusal is the same
+  error, so the definer lookup answers nothing about other organizations' rows;
 * row-level security: a link is visible with its statement; writing one needs an administrator or clerk with the
   ``approve`` capability of the statement's accounting scope (as finalizing does) who may read the resolution.
 
@@ -60,10 +61,12 @@ def upgrade():
           JOIN public.owners_meeting m ON m.organization_id=r.organization_id AND m.id=r.meeting_id
           WHERE s.organization_id=NEW.organization_id AND s.id=NEW.settlement_run_id
             AND s.run_type='WEG_JAHRESABRECHNUNG' AND s.status='finalized'
-            AND m.property_id=s.property_id AND r.result='ANGENOMMEN';
+            AND m.property_id=s.property_id AND r.result='ANGENOMMEN'
+            AND (m.status='HELD' OR EXISTS(SELECT 1 FROM public.resolution_register_entry e
+                 WHERE e.organization_id=r.organization_id AND e.resolution_id=r.id));
       END IF;
       IF day IS NULL THEN
-        RAISE EXCEPTION 'A statement is linked once to an adopted resolution of its property after it is finalized'
+        RAISE EXCEPTION 'A statement is linked once to an adopted resolution of its property after it is finalized, and the resolution is entered in the Beschluss-Sammlung or belongs to a held meeting'
           USING ERRCODE='23514';
       END IF;
       NEW.resolution_date:=day;

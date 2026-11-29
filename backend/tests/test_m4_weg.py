@@ -3179,8 +3179,8 @@ def _statement_html(version, *, units=None, levy=False, owner_periods=None, spit
 
 @pytest.mark.no_db
 @pytest.mark.parametrize('version,levy,digest', [
-    # Pinned from the PDF page as engine m4.13.0 rendered it: a statement without a per-unit block is the earlier layout
-    # to the byte, whatever its engine version (#899).
+    # Pinned from the PDF page as engine m4.13.0 rendered it (#899). Without a linked resolution (#900) the page says
+    # „vorläufig“ where it said „beschlossen“: it is that page to the byte except for exactly those two places.
     (None, False, '0cbbb51655de8299854889adf97df3f40544ea165dc43fe67e3ea99a4410b78b'),
     ('m4.4.0', True, '9c3afe714933d7324e1d0528409adb8d1f63ca39e6b5cdc29b5a48160e951eab'),
     ('m4.10.0', False, '625638a13c32a0e764426b01c6348317901d18ea39c6e71001e60c8541dfd3cb'),
@@ -3188,10 +3188,18 @@ def _statement_html(version, *, units=None, levy=False, owner_periods=None, spit
     ('m4.13.0', False, '5fde099aa1191825b93ce21f77178b43d473b94d4d379ddece8a398f5056361e'),
     ('m4.13.0', True, '52419450419a06507185112902f60e2ca2a3a957c871640e3219487d6c0509d7'),
 ])
-def test_pdf_of_a_statement_without_unit_blocks_is_the_earlier_layout_to_the_byte(version, levy, digest):
-    html, actual = _statement_html(version, levy=levy)
-    assert actual == digest
-    assert 'Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)' in html and ': Eigentümer am' not in html
+def test_pdf_of_a_statement_without_unit_blocks_is_the_earlier_layout_but_never_says_beschlossen_without_a_link(
+        version, levy, digest):
+    import hashlib
+    import re
+
+    html, _ = _statement_html(version, levy=levy)
+    assert 'Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)' in html and ': Eigentümer am' not in html
+    assert not re.search(r'beschlossen\b', html)  # „beschlossenen Sonderumlagen“ is the levy's, not the Spitze's
+    earlier = (html.replace('Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)', 'Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)')
+               .replace('Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist; Rückstände',
+                        'Nur die Abrechnungsspitze ist beschlossen; Rückstände'))
+    assert hashlib.sha256(earlier.encode()).hexdigest() == digest
 
 
 @pytest.mark.no_db

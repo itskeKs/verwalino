@@ -53,8 +53,8 @@ function install(runs: WegRun[] = [draft()], ownersReply: (id: string) => Respon
     if (url === `/api/meetings?property_id=${property.id}`) return json(meetingRecords.meetings);
     if (url === `/api/meetings/register/${property.id}`) return json(meetingRecords.entries);
     for (const meeting of meetingRecords.meetings) {
-      if (url === `/api/meetings/${meeting.id}/agenda`) return json(meetingRecords.agenda);
-      if (url === `/api/meetings/${meeting.id}/resolutions`) return json(meetingRecords.resolutions);
+      if (url === `/api/meetings/${meeting.id}/agenda`) return json(meetingRecords.agenda.filter(item => item.meeting_id === meeting.id));
+      if (url === `/api/meetings/${meeting.id}/resolutions`) return json(meetingRecords.resolutions.filter(item => item.meeting_id === meeting.id));
     }
     for (const run of runs) {
       if (url === `/api/weg-settlements/${run.id}`) return json(run);
@@ -94,20 +94,22 @@ it.each(['draft', 'finalized'] as const)('contains every %s owner statement in i
   if (status === 'finalized') expect(screen.getByText(hash)).toBeVisible();
 });
 
-it("shows the frozen Hausgeld balance separately from the resolved Spitze", async () => {
+it("shows the frozen Hausgeld balance separately from the Spitze, which is provisional without a linked resolution", async () => {
   const run = { ...draft(), status: "finalized" as const,
     lines: [frozenLine("seller", seller, "6400.00")],
     owner_results: [{ owner_profile_id: seller, owner_cost_total: "6400.00", plan_soll: "7200.00",
       paid: "6600.00", abrechnungsspitze: "-800.00", account_balance: "600.00", payment_amount: "-200.00",
       ownership_periods: [{ unit_number: "1", valid_from: "2026-01-01", valid_to: "2026-06-30" }] }] };
   install([run]); show();
-  expect(await screen.findByText("Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)")).toBeVisible();
+  // Every engine: no „beschlossen“ without a link (#900).
+  expect(await screen.findByText("Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)")).toBeVisible();
   for (const text of ["Hausgeld-Soll laut Wirtschaftsplan", "Hausgeld gezahlt", "Rückstand / Guthaben aus Hausgeld", "Zahlbetrag",
     "-800,00 €", "7.200,00 €", "6.600,00 €", "600,00 €", "-200,00 €", "Guthaben zugunsten des Eigentümers"]) {
     expect(screen.getByText(text)).toBeVisible();
   }
   expect(screen.getByText(/Einheit 1: 01.01.2026 bis 30.06.2026/)).toBeVisible();
-  expect(screen.getByText(/Nur die Abrechnungsspitze ist beschlossen/)).toBeVisible();
+  expect(screen.getByText(/Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist; Rückstände/)).toBeVisible();
+  expect(screen.queryByText(/beschlossen/)).toBeNull();
 });
 
 const unitSpitze = (over: Partial<NonNullable<WegOwnerBalance["units"]>[number]> = {}) => ({
@@ -456,7 +458,7 @@ it('shows the special levy as its own Soll and gezahlt rows and keeps the Zahlbe
   const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
   const rows = Array.from(section.querySelectorAll('dl > div')).map(row => row.textContent);
   expect(rows).toEqual([
-    'Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)0,00 €', 'Hausgeld-Soll laut Wirtschaftsplan4.200,00 €',
+    'Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)0,00 €', 'Hausgeld-Soll laut Wirtschaftsplan4.200,00 €',
     'Hausgeld gezahlt4.200,00 €', 'Rückstand / Guthaben aus Hausgeld0,00 €',
     'Sonderumlage-Soll3.000,00 €', 'Sonderumlage gezahlt1.000,00 €',
     'Rückstand / Guthaben aus Sonderumlage2.000,00 €', 'Zahlbetrag2.000,00 €']);
@@ -519,6 +521,24 @@ it("links an accepted resolution of the property once and then shows the Spitze 
   expect(owner).toHaveTextContent("und ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG).");
   expect(owner).not.toHaveTextContent("vorläufig");
   expect(within(section).queryByRole("button", { name: "Beschluss zuordnen" })).toBeNull();
+});
+
+it("offers only a resolution that is entered in the Beschluss-Sammlung or belongs to a held meeting (#900)", async () => {
+  // A planned meeting can still move, so the day of its resolution is not settled until it is entered or the meeting is held.
+  const planned: Meeting = { ...meeting, id: "meeting-planned", meeting_date: "2027-06-01", status: "PLANNED" };
+  const inPlanned = (id: string, result: string, wording: string): Resolution => ({ ...resolution(id, result, wording), meeting_id: planned.id });
+  meetingRecords = { ...noMeetings(), meetings: [meeting, planned],
+    entries: [{ id: "entry", organization_id: "org", property_id: property.id, sequence_number: 1, resolution_date: "2027-06-01",
+      entry_date: "2027-05-20", location: "Gemeinschaftsraum", wording: "Eingetragen.", resolution_id: "planned-entered", result: "ANGENOMMEN",
+      challenge_annotation: null, special_levies: [] }],
+    resolutions: [resolution("held-accepted", "ANGENOMMEN", "Gehalten."), inPlanned("planned-open", "ANGENOMMEN", "Noch offen."),
+      inPlanned("planned-entered", "ANGENOMMEN", "Eingetragen.")] };
+  install([unitStatement()]); show();
+  const section = await screen.findByRole("region", { name: "Beschluss der Eigentümerversammlung" });
+  const choice = within(section).getByLabelText("Beschluss einmalig zuordnen");
+  await waitFor(() => expect(within(choice).getAllByRole("option").length).toBeGreaterThan(1));
+  expect(within(choice).getAllByRole("option").slice(1).map(option => option.textContent)).toEqual([
+    "20.04.2027 · ohne TOP · Gehalten.", "01.06.2027 · ohne TOP · Eingetragen."]);
 });
 
 it("names the Beschluss-Sammlung date of a resolution in the choice and shows a refused link in German (#900)", async () => {

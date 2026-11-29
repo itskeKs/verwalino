@@ -2,10 +2,12 @@
 
 The statement is finalized first and the resolution of the owners' meeting is linked afterwards (owner decision on
 #788, 2026-11-23); the day of the resolution is the date of its Beschluss-Sammlung entry, else of its meeting (owner
-decision on #900, 2026-11-28). Only with the link do page and PDF say „beschlossen am <Tag>“; the frozen statement
-(payload, digest, lines) never changes, and a statement without a link renders as before to the byte.
+decision on #900, 2026-11-28). Only with the link do page and PDF say „beschlossen am <Tag>“, for every engine; only a
+resolution that is entered in the Beschluss-Sammlung or belongs to a held meeting can be linked. The frozen statement
+(payload, digest, lines) never changes; a statement from `m4.14.0` on without a link renders as before to the byte.
 """
 import importlib
+import re
 import uuid
 from datetime import date
 
@@ -18,6 +20,7 @@ from tests.test_reserve_ledger import pdf_text
 
 REVISION = 'migrations.versions.0212_weg_statement_resolution'
 LINKED = 'Der Beschlussbezug ist bereits festgeschrieben.'
+NOT_HELD = 'Der Beschluss ist weder in die Beschluss-Sammlung eingetragen noch gehört er zu einer abgehaltenen Versammlung.'
 _UNIT = {'unit_id': 'u1', 'unit_number': '1', 'key_date': '2025-12-31', 'cost_total': '13500.00',
          'plan_reserve_soll': '2400.00', 'plan_advance': '12000.00', 'levy_soll': '3000.00', 'abrechnungsspitze': '900.00',
          'recipients': [{'owner_profile_id': str(uuid.UUID(int=1)), 'amount': '450.00'},
@@ -38,7 +41,17 @@ _SELLER = [{'unit_id': 'u1', 'owner_profile_id': str(uuid.UUID(int=1)), 'from': 
 def test_a_statement_without_a_resolution_renders_as_before_to_the_byte(units, owner_periods, spitze, digest):
     html, actual = _statement_html('m4.14.0', units=units, levy=True, spitze=spitze, owner_periods=owner_periods)
     assert actual == digest
-    assert 'beschlossen am' not in html and 'Abrechnungsspitze (beschlossen' not in html
+    assert not re.search(r'beschlossen\b', html)  # „beschlossenen Sonderumlagen“ is the levy's word, not the Spitze's
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('version', [None, 'm4.4.0', 'm4.10.0', 'm4.13.0'])
+def test_a_statement_of_an_earlier_engine_without_a_resolution_is_provisional_too(version):
+    # Every engine: no „beschlossen“ without a link (#900). The frozen payload is not touched, only what is rendered.
+    html, _ = _statement_html(version)
+    assert "<td>Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)</td><td class='num'>-800,00 EUR" in html
+    assert 'Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist; Rückstände' in html
+    assert not re.search(r'beschlossen\b', html)
 
 
 @pytest.mark.no_db
@@ -65,12 +78,13 @@ def test_a_linked_statement_of_an_earlier_engine_names_the_day_in_its_label(vers
 # ---------------------------------------------------------------------------
 # The link through the API
 # ---------------------------------------------------------------------------
-async def _meeting(api, property_id, day='2026-04-20'):
+async def _meeting(api, property_id, day='2026-04-20', held=True):
     response = await api.post('/api/meetings', json={'property_id': property_id, 'meeting_date': day,
         'meeting_type': 'ORDENTLICH', 'location': 'Gemeinschaftsraum'})
     assert response.status_code == 201, response.text
     meeting = response.json()['id']
-    assert (await api.post(f'/api/meetings/{meeting}/hold')).status_code == 200
+    if held:
+        assert (await api.post(f'/api/meetings/{meeting}/hold')).status_code == 200
     return meeting
 
 
@@ -193,6 +207,38 @@ async def test_a_draft_statement_refuses_the_link(client_a_admin, seed_data):
 
 
 @pytest.mark.asyncio
+async def test_a_resolution_of_a_meeting_not_yet_held_cannot_be_linked_so_its_day_cannot_move(client_a_admin, seed_data):
+    # A planned meeting's date can still change: linking its resolution would freeze a day that may never happen.
+    api = client_a_admin
+    w = await _statement(api, seed_data)
+    planned = await _meeting(api, w['property'], '2027-04-20', held=False)
+    accepted = await _resolution(api, planned)
+    response = await _link(api, w['run'], accepted)
+    assert (response.status_code, response.json()) == (422, {'detail': NOT_HELD})
+    assert (await api.get(f"/api/weg-settlements/{w['run']}")).json()['resolution_id'] is None
+    # The meeting is moved, still not held: refused again. Held on the new day, the resolution is linked with that day.
+    assert (await api.put(f'/api/meetings/{planned}', json={'meeting_date': '2027-05-27'})).status_code == 200
+    assert (await _link(api, w['run'], accepted)).status_code == 422
+    assert (await api.post(f'/api/meetings/{planned}/hold')).status_code == 200
+    linked = await _link(api, w['run'], accepted)
+    assert (linked.status_code, linked.json()['resolution_date']) == (200, '2027-05-27')
+
+
+@pytest.mark.asyncio
+async def test_a_resolution_entered_in_the_beschluss_sammlung_is_linked_before_its_meeting_is_held(client_a_admin, seed_data):
+    # The entry freezes the day (ADR 0011), so the link may take it although the meeting is still planned.
+    api = client_a_admin
+    w = await _statement(api, seed_data)
+    planned = await _meeting(api, w['property'], '2027-04-20', held=False)
+    accepted = await _resolution(api, planned)
+    entered = await api.post(f'/api/meetings/resolutions/{accepted}/register')
+    assert entered.status_code == 201, entered.text
+    linked = await _link(api, w['run'], accepted)
+    assert (linked.status_code, linked.json()['resolution_date']) == (200, entered.json()['resolution_date'])
+    assert linked.json()['resolution_date'] == '2027-04-20'
+
+
+@pytest.mark.asyncio
 async def test_the_day_of_the_resolution_is_its_beschluss_sammlung_date(client_a_admin, seed_data, migrator_session):
     # An entry may carry its own date (an imported Beschluss-Sammlung, an Umlaufbeschluss): it governs (owner decision).
     api = client_a_admin
@@ -213,6 +259,7 @@ async def test_the_link_is_frozen_and_only_a_valid_row_can_be_written(client_a_a
     api = client_a_admin
     w = await _statement(api, seed_data)
     rejected = await _resolution(api, w['meeting'], result='ABGELEHNT', wording='Abgelehnt.')
+    planned = await _resolution(api, await _meeting(api, w['property'], '2027-04-20', held=False))
     assert (await _link(api, w['run'], w['accepted'])).status_code == 200
     db = migrator_session
     await db.execute(text("SELECT set_config('app.current_org_id', :org, true)"), {'org': str(seed_data['org_a_id'])})
@@ -221,10 +268,12 @@ async def test_the_link_is_frozen_and_only_a_valid_row_can_be_written(client_a_a
         with pytest.raises(DBAPIError, match='linked once to an adopted resolution'):
             async with db.begin_nested():
                 await db.execute(text(statement), {'run': w['run']})
-    # The guard refuses a rejected resolution and a row of another organization alike, before any key is checked.
+    # The guard refuses a rejected resolution, one of a meeting not held (and not entered into the Beschluss-Sammlung)
+    # and a row of another organization alike, before any key is checked.
     insert = text('INSERT INTO settlement_run_resolution(settlement_run_id, organization_id, resolution_id) '
                   'VALUES (:run, :org, :resolution)')
-    for org, resolution in ((seed_data['org_a_id'], rejected), (seed_data['org_b_id'], w['accepted'])):
+    for org, resolution in ((seed_data['org_a_id'], rejected), (seed_data['org_a_id'], planned),
+                            (seed_data['org_b_id'], w['accepted'])):
         with pytest.raises(DBAPIError, match='linked once to an adopted resolution'):
             async with db.begin_nested():
                 await db.execute(insert, {'run': w['run'], 'org': org, 'resolution': resolution})

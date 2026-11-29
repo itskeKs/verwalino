@@ -252,7 +252,10 @@ afterwards, there is no separate draft PDF for the invitation (owner decision on
 festschreiben“). `PUT /api/weg-settlements/{run_id}/resolution` with `resolution_id` links a finalized
 Jahresabrechnung once to an accepted (`ANGENOMMEN`) resolution of a meeting of the same property: a draft is refused
 with 422 („Ein Beschluss wird erst der finalisierten Jahresabrechnung zugeordnet.“), a rejected resolution with 422
-(„Die Abrechnungsspitze braucht einen angenommenen Beschluss.“), a resolution of another property or one the user may
+(„Die Abrechnungsspitze braucht einen angenommenen Beschluss.“), an accepted resolution that is neither entered in
+the Beschluss-Sammlung nor of a meeting that was held with 422 („Der Beschluss ist weder in die Beschluss-Sammlung
+eingetragen noch gehört er zu einer abgehaltenen Versammlung.“: the date of a planned meeting can still change, so its
+day is not settled), a resolution of another property or one the user may
 not read with 404 („Beschluss in diesem Objekt nicht gefunden.“), a foreign or unknown statement with 404, a second
 different resolution with 409 („Der Beschlussbezug ist bereits festgeschrieben.“); the identical request again answers
 the same. Linking needs the `approve` capability of the statement's accounting scope, like finalizing, and writes the
@@ -260,8 +263,10 @@ audit event `settlement.weg.resolution_linked`. The day of the resolution („Ta
 resolution's entry in the Beschluss-Sammlung, also for an Umlaufbeschluss, and the date of its meeting when it has no
 entry (owner decision on #900, 2026-11-28); it is frozen in the link when the link is written. The statement read
 (`GET`, list, the `PUT` answer) carries `resolution_id` and `resolution_date`. Only with a link do page and PDF say
-„beschlossen am <Tag>“ (below); the link changes no amount, line, payload or digest, and a statement without a link
-renders exactly as before, also one computed before this change.
+„beschlossen am <Tag>“ (below), for every engine version; the link changes no amount, line, payload or digest. What
+page and PDF call the Spitze is decided when they are rendered, not stored in the statement: a finalized statement
+without a link, also one computed before #900, says „vorläufig“ and never „beschlossen“; its stored payload, digest and
+lines stay as finalization left them, only the rendered words change.
 
 From engine `m4.14.0` the owner's cost lines, subtotals and `owner_cost_total` are the owner's shares of the
 cost of the units the owner owns on the key date (a sole owner bears the whole unit, co-owners their shares of
@@ -416,23 +421,27 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   owner who receives one), „Hausgeld-Soll laut Wirtschaftsplan“ (the owner's own), „Hausgeld gezahlt“, „Rückstand /
   Guthaben aus Hausgeld“, the levy rows and „Zahlbetrag“. A former owner has no Spitze row, and a sentence names each
   unit whose owner on the key date is someone else. The Spitze is called provisional (the copy is a proposal; the
-  decisions name none) while no resolution is linked to the statement; „beschlossen, § 28 Abs. 2 WEG“ stays on the
-  statements of engines before `m4.14.0`, whose layout, text and PDF bytes do not change without a link.
+  decisions name none) while no resolution is linked to the statement, for every engine version (below).
 - **With a linked resolution (#900)** the three Spitze rows read „(beschlossen am 20.04.2027)“ instead of
   „(vorläufig)“, the explanation says the Spitze „ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG)“ instead of
   „vorläufig, solange kein Beschluss verknüpft ist“, and on a statement of an earlier engine the label reads
   „Abrechnungsspitze (beschlossen am 20.04.2027, § 28 Abs. 2 WEG)“ and the sentence „Nur die Abrechnungsspitze ist am
-  20.04.2027 beschlossen“. The page shows a card „Beschluss der Eigentümerversammlung“ on a finalized statement: without
+  20.04.2027 beschlossen“ instead of „Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)“ and „Die Abrechnungsspitze ist
+  vorläufig, solange kein Beschluss verknüpft ist“ (a statement of an earlier engine without a link: the words
+  „beschlossen, § 28 Abs. 2 WEG“ it printed unconditionally before #900 are gone, the layout is the same). The page
+  shows a card „Beschluss der Eigentümerversammlung“ on a finalized statement: without
   a link „Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.“ and the one-time choice „Beschluss
   einmalig zuordnen“ among the property's accepted resolutions (date · TOP · wording, as on the special levy page) with
-  the button „Beschluss zuordnen“; with a link „Die Abrechnungsspitze ist am 20.04.2027 beschlossen.“
-- The page and PDF of those earlier engines label the four financial figures “Abrechnungsspitze (beschlossen,
-  § 28 Abs. 2 WEG)”, “Hausgeld-Soll laut Wirtschaftsplan”, “Hausgeld gezahlt”,
-  “Rückstand / Guthaben aus Hausgeld”, followed by “Zahlbetrag”. With levy figures in the payload
+  the button „Beschluss zuordnen“ (only accepted resolutions that are entered in the Beschluss-Sammlung or belong to a
+  held meeting are offered); with a link „Die Abrechnungsspitze ist am 20.04.2027 beschlossen.“
+- The page and PDF of those earlier engines label the four financial figures “Abrechnungsspitze (vorläufig,
+  § 28 Abs. 2 WEG)” (with a link “Abrechnungsspitze (beschlossen am 20.04.2027, § 28 Abs. 2 WEG)”),
+  “Hausgeld-Soll laut Wirtschaftsplan”, “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld”, followed by “Zahlbetrag”. With levy figures in the payload
   the Sonderumlage block “Sonderumlage-Soll”, “Sonderumlage gezahlt” and “Rückstand / Guthaben aus
   Sonderumlage” sits between the Hausgeld rows and the “Zahlbetrag”. They explain the plan
   and booked-payment sources, show the unit and ownership dates within the period,
-  and state that only the Spitze is resolved and arrears arise from the plan.
+  and state that only the Spitze is resolved (with a link; without one that it is provisional) and arrears arise from
+  the plan.
 - Example (#204): costs 6,400.00, plan 7,200.00, paid 6,600.00 → resolved Spitze
   −800.00, arrears +600.00, resulting payment −200.00 (credit to the owner).
 - Example (#401): planned costs 7,000.00 plus reserve 6,000.00, with 600/400 MEA,
