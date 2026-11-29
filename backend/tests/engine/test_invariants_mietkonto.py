@@ -46,6 +46,7 @@ from app.engine.types import (
     ReserveInput,
     SettlementInput,
     UnitInput,
+    UnitPlanInput,
     WegCostPositionInput,
     WegSettlementInput,
 )
@@ -305,6 +306,9 @@ class TestI6D_SpitzeInvariantToPayments:
             property=PropertyInput(id=prop, name="WEG", management_type="WEG"),
             units=units, owner_periods=owners, cost_positions=positions,
             plan_advances=plan_advances,
+            # One owner per unit: the Soll of each unit is its owner's (#899).
+            plan_units=tuple(UnitPlanInput(unit_id=u, plan_advance_total=a.plan_advance_total)
+                             for u, a in zip((u1, u2), plan_advances)),
             reserve=ReserveInput(opening_balance=Decimal("0.00"), withdrawals_total=Decimal("0.00")),
             paid_advances=paid_advances,
             economic_plan_id=_U(61),

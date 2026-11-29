@@ -62,6 +62,12 @@ def ai_import_enabled(world, invoice_workspace):
     _settings(world)
 
 
+@given('the organization has not set up the AI import')
+def ai_import_not_set_up(world, invoice_workspace):
+    """The organization of a fresh installation: no key, no models, the import off."""
+    assert world.act('GET', f'/api/organizations/{_organization(world)}/ai-settings').json()['import_enabled'] is False
+
+
 @given('the organization has enabled the AI import with a monthly limit of one cent')
 def ai_import_with_limit(world, invoice_workspace):
     _settings(world, monthly_limit_usd='0.01')
@@ -123,6 +129,21 @@ def upload_and_cannot_reach(world):
     for _ in range(2):
         assert world.act('POST', f"/api/invoice-documents/{world.data['invoice']}/retry").status_code == 200, world.describe_response()
         _process(world, reader=reader)
+
+
+@when(parsers.re(r'the administrator starts the processing once more and the worker processes it (?P<times>twice|three times)'))
+def start_again_and_process(world, times):
+    # The same providers as the start before: what failed there fails again, what was refused there is refused again.
+    for _ in range({'twice': 2, 'three times': 3}[times]):
+        assert world.act('POST', f"/api/invoice-documents/{world.data['invoice']}/retry").status_code == 200, world.describe_response()
+        _process(world, reader=world.data['reader'], extractor=world.data['extractor'])
+
+
+@when('the organization sets up the AI import with its own key and both models and the administrator starts the processing once more')
+def set_up_and_start_again(world):
+    _settings(world)
+    assert world.act('POST', f"/api/invoice-documents/{world.data['invoice']}/retry").status_code == 200, world.describe_response()
+    _process(world)
 
 
 @when('the administrator uploads a scanned building-insurance invoice whose IBAN the extraction model misread and the worker processes it')
@@ -191,6 +212,11 @@ def provider_unreachable(world):
     _proposes_nothing(world, 'failed', 'provider_unreachable')
 
 
+@then('the invoice says that the AI import is not set up and proposes nothing')
+def import_not_set_up(world):
+    _proposes_nothing(world, 'unavailable', 'ai_import_disabled')
+
+
 @then('the invoice says that the monthly budget is exhausted and proposes nothing')
 def budget_exhausted(world):
     _proposes_nothing(world, 'unavailable', 'organization_ai_budget_exceeded')
@@ -234,6 +260,19 @@ def reading_paid(world):
     stages = {s['stage']: s for s in usage['stages']}
     assert Decimal(stages['READING']['estimated_cost_usd']) == Decimal('0.00165')
     assert Decimal(usage['total']['estimated_cost_usd']) == Decimal('0.00165') + Decimal('0.000225')
+
+
+@then('the administrator cannot start the processing a fourth time')
+def fourth_start_refused(world):
+    sent = (len(world.data['reader'].reads), len(world.data['extractor'].calls))
+    assert world.act('POST', f"/api/invoice-documents/{world.data['invoice']}/retry").status_code == 409, world.describe_response()
+    assert not world.run(process_once(get_worker_session_factory(), _organization(world), providers=lambda effective: pytest.fail('a provider was built')))
+    assert (len(world.data['reader'].reads), len(world.data['extractor'].calls)) == sent
+
+
+@then('the invoice shows the usage of the three attempts that sent a request')
+def usage_of_three_attempts(world):
+    assert {stage['stage']: stage['calls'] for stage in _usage(world)['stages']} == {'READING': 3, 'EXTRACTION': 3}
 
 
 @then('the invoice shows no usage')
