@@ -270,3 +270,34 @@ The owner's liability towards the seller or buyer under their contract is out of
 the rule; payload shape, version-gated wording and finalized statements, plans and asset reports (payload,
 digest, PDF bytes) are unchanged, and the change needs no migration. The Abrechnungsspitze per unit and the
 costs of the statement are not part of this amendment.
+
+## Amendment 2026-11-29 (#899)
+
+The owner decided on #788 („Fälligkeit entscheidet", 2026-11-22) that the Abrechnungsspitze concerns the owner at
+the time of the resolution on the statement, and that the split by days (Anna −49,32 €, Bernd +49,32 € on a plan of
+12.000,00 € with costs of 12.000,00 €) goes; and on 2026-11-23, point 2 („Letzter Tag des Jahres"), that as long as no
+resolution is linked to the statement the Abrechnungsspitze falls to the owners on the last day of the statement year
+and is marked as provisional. **The Abrechnungsspitze is one amount per unit:** the unit's costs plus its planned
+reserve Soll minus its Hausgeld Soll (the planned amount of the unit, all owners together) minus its levy Soll. The
+costs are distributed over the units only; nothing of the cost is split by ownership days. The amount is given to the
+owners of the unit on the key date, which is the last day of the settlement period, co-owners by their shares on that
+day (cent-exact, largest remainder). Two changes in a year give it to the last owner; the owners before receive none of it.
+It supersedes the per-owner formula of this ADR (`owner_cost_total + plan_reserve_soll − plan_advance − levy_soll`),
+which stays the formula of statements finalized by engine `m4.13.0` and earlier.
+
+Every owner of the period keeps a block of their own from their own charges: the Hausgeld Soll of their time (the due
+date decides, #898), what they paid, arrears or credit, and their levy block. `Zahlbetrag = Spitzen received + own
+arrears or credit from Hausgeld + own levy balance`, so a seller's late payments count in the seller's block only and
+nothing moves between owners. An owner of several units receives one Spitze per unit, shown apart. Example (plan 12.000,00 €,
+Anna until 30.06., Bernd from 01.07., each paid 6.000,00 €): costs 13.500,00 € give Bernd +1.500,00 € (before: +694,52 € and
++805,48 €), costs 10.800,00 € give him −1.200,00 € (before: −644,38 € and −555,62 €), costs of 12.000,00 € give 0,00 €. The
+sum over the units equals the sum over the owners of the earlier formula on the same inputs.
+
+The day of the resolution as key date and the link between statement and resolution are separate issues (#900, #901);
+until they land the key date is the last day of the statement year, and page and PDF name it („Eigentümer am 31.12.2026")
+and call the Spitze provisional. Engine `m4.14.0` carries the rule: the snapshot freezes the Soll per unit
+(`inputs.plan_units`) and each unit's figures and recipients (`result.units`); the owner's `abrechnungsspitze` is the sum
+of their shares; the per-owner planned reserve input of #449 is still frozen, but the Spitze no longer depends on who owned
+the unit when the plan began. Finalized statements keep payload, digest and PDF bytes, including their split Spitzen,
+and the page shows them as before; a correction run computes per unit and leaves the superseded run unchanged. The change
+needs no migration. The liability of co-owners for each other's share (#785, question 3) is not decided here.
