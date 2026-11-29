@@ -1281,6 +1281,91 @@ class TestUploadFirstAtomic:
         chain = (await client_a_admin.get("/api/invoice-documents", params={"cost_entry_id": entry["id"]})).json()
         assert [(row["id"], row["version"], row["status"]) for row in chain] == [(doc["id"], 1, "active")]
 
+    # ---- the receipt follows the chain of corrections to its open end (issue #947) ----
+
+    async def confirmed_cost_with_receipt(self, client, seed):
+        doc = await self.upload(client)
+        entry = (await client.post("/api/cost-entries", json=await self.payload(client, seed, doc["id"]))).json()
+        assert (await client.post(f"/api/cost-entries/{entry['id']}/confirm")).status_code == 200
+        return doc, entry
+
+    async def correct(self, client, cost_id, amount, *, confirm):
+        """A correction of a confirmed cost item; a MANUAL correction is confirmed without a receipt."""
+        created = await client.post(f"/api/cost-entries/{cost_id}/correction", json={"gross_amount": amount})
+        assert created.status_code == 201, created.text
+        if confirm:
+            assert (await client.post(f"/api/cost-entries/{created.json()['id']}/confirm")).status_code == 200
+        return created.json()
+
+    async def new_version(self, client, doc_id, target=None):
+        return await client.post(f"/api/invoice-documents/{doc_id}/version", data={"cost_entry_id": target} if target else {},
+            files={"file": ("v2.pdf", b"version 2", "application/pdf")})
+
+    async def receipts_of(self, client, cost_id):
+        rows = (await client.get("/api/invoice-documents", params={"cost_entry_id": cost_id})).json()
+        return [(row["version"], row["status"]) for row in rows]
+
+    @pytest.mark.asyncio
+    async def test_new_version_goes_past_a_confirmed_correction_to_the_open_one(self, client_a_admin, m2_seed, tmp_store):
+        doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
+        first = await self.correct(client_a_admin, original["id"], "110.00", confirm=True)
+        second = await self.correct(client_a_admin, first["id"], "120.00", confirm=False)
+        answer = await self.new_version(client_a_admin, doc["id"], second["id"])
+        assert answer.status_code == 201, answer.text
+        new = answer.json()
+        assert (new["cost_entry_id"], new["version"], new["status"], new["supersedes_id"]) == (second["id"], 2, "active", doc["id"])
+        # The receipt lives with the open correction; the confirmed items keep what they were, no receipt version changed in place.
+        assert await self.receipts_of(client_a_admin, second["id"]) == [(2, "active")]
+        assert await self.receipts_of(client_a_admin, original["id"]) == [(1, "superseded")]
+        assert await self.receipts_of(client_a_admin, first["id"]) == []
+        for kept, successor in ((original, first), (first, second)):
+            now = (await client_a_admin.get(f"/api/cost-entries/{kept['id']}")).json()
+            assert (now["status"], now["gross_amount"], now["superseded_by_id"]) == ("confirmed", kept["gross_amount"], successor["id"])
+        old = (await client_a_admin.get(f"/api/invoice-documents/{doc['id']}")).json()
+        assert (old["content_sha256"], old["cost_entry_id"]) == (doc["content_sha256"], original["id"])
+        # The open correction carries the receipt, so confirming it releases the new version.
+        assert (await client_a_admin.post(f"/api/cost-entries/{second['id']}/confirm")).status_code == 200
+        assert (await client_a_admin.get(f"/api/invoice-documents/{new['id']}")).json()["released_at"]
+
+    @pytest.mark.asyncio
+    async def test_new_version_is_refused_while_the_last_correction_is_confirmed(self, client_a_admin, m2_seed, tmp_store):
+        doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
+        first = await self.correct(client_a_admin, original["id"], "110.00", confirm=True)
+        for target in (None, original["id"], first["id"]):
+            refused = await self.new_version(client_a_admin, doc["id"], target)
+            assert refused.status_code == 409, refused.text
+            detail = refused.json()["detail"]
+            # The text is true for this state: a correction exists, it is confirmed, so the next correction is the way out.
+            assert detail["code"] == "cost_correction_required"
+            assert "letzte Korrektur" in detail["message"] and "bestätigt" in detail["message"]
+        assert await self.receipts_of(client_a_admin, original["id"]) == [(1, "active")]
+        assert await self.receipts_of(client_a_admin, first["id"]) == []
+
+    @pytest.mark.asyncio
+    async def test_new_version_is_refused_in_german_for_a_cost_that_is_not_the_open_end(self, client_a_admin, m2_seed, tmp_store):
+        doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
+        first = await self.correct(client_a_admin, original["id"], "110.00", confirm=True)
+        second = await self.correct(client_a_admin, first["id"], "120.00", confirm=False)
+        unrelated = (await client_a_admin.post("/api/cost-entries", json=await self.payload(client_a_admin, m2_seed))).json()
+        for target in (None, original["id"], first["id"], unrelated["id"]):
+            refused = await self.new_version(client_a_admin, doc["id"], target)
+            assert refused.status_code == 409, refused.text
+            detail = refused.json()["detail"]
+            assert detail["code"] == "receipt_destination_mismatch"
+            assert "Korrekturkette" in detail["message"] and "Document" not in detail["message"]
+        assert await self.receipts_of(client_a_admin, original["id"]) == [(1, "active")]
+        assert await self.receipts_of(client_a_admin, second["id"]) == []
+
+    @pytest.mark.asyncio
+    async def test_new_version_for_a_cost_with_a_receipt_is_refused_in_german(self, client_a_admin, m2_seed, tmp_store):
+        occupied = (await client_a_admin.post("/api/cost-entries", json=await self.payload(client_a_admin, m2_seed))).json()
+        await self.upload(client_a_admin, cost_id=occupied["id"])
+        loose = await self.upload(client_a_admin, content=b"unattached")
+        refused = await self.new_version(client_a_admin, loose["id"], occupied["id"])
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "cost_has_active_source"
+        assert "Document" not in refused.json()["detail"]["message"]
+
     @pytest.mark.asyncio
     async def test_link_racing_replacement_keeps_cost_source(self, client_a_admin, m2_seed, tmp_store, monkeypatch):
         import asyncio
