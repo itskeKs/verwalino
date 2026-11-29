@@ -361,8 +361,11 @@ notice for the same June is level 2 with the level-2 fee of the organization (2,
 principal of 600,00 EUR in both. A draft, a discarded draft, a demand for other months and a demand for
 another lease of the same tenant raise nothing, as inside one scope, and a notice of the selected scope is
 counted once. A member with a grant for one scope still sees no notice of the other: its notices are hidden by
-row security, so the count comes from the database function `lease_item_demand_count` (0203), which answers
-only where the statement itself is admitted and returns one number, never a notice id, scope, date or text.
+row security, so the count comes from the database function `lease_item_demand_count` (0203, 0212), which answers
+for the caller's own organization and returns one number, never a notice id, scope, date or text. It reads issued
+notices, not money, so it does not depend on whether the inputs of the lease's property are classified: while a bank
+account, a payment or another input of the property has no accounting scope, a new draft is refused, but the issue of
+an existing draft still counts the earlier demands and so still finds a level that moved (#755, 0212).
 The second scope's notice, list, PDF and rent account therefore show nothing of the first scope's notice, only
 a level that counts it. Owner notices (below, #670, #675) and notices without a scope count as before.
 

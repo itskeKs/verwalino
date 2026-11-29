@@ -292,7 +292,9 @@ The count is the one that made the level (see the [feature status](../feature-st
 same lease in every accounting scope for a tenant notice, of the same owner and property for an owner notice. Two
 drafts made for the same items are both level 1; once the first is issued, the second would be level 2 and is
 refused, and the draft made again carries level 2 with its fee. A notice issued for other items, for another lease
-or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The amounts of a
+or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The count does
+not depend on whether the property's inputs are classified: a bank account without an accounting scope refuses a new
+draft, but a draft that exists is issued or refused by its level like any other. The amounts of a
 draft are not read again at issue; an owner draft of an accounting scope is also checked for its special levies
 (409 `dunning_levy_moved`).
 
