@@ -28,6 +28,7 @@ from calendar import monthrange
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from typing import NamedTuple
 
 from fastapi import HTTPException
 from app.core.rbac import ScopeCapability
@@ -183,6 +184,13 @@ def dated_plan_soll(
             for owner_id, line_amount, _ in rows:
                 per_owner[owner_id] = per_owner.get(owner_id, Decimal('0.00')) + line_amount
     return {owner: amount for owner, amount in per_owner.items() if amount != Decimal('0.00')}
+
+
+class HausgeldMonths(NamedTuple):
+    """The (owner, year, month) keys of a plan period that Hausgeld payments already cover (#566)."""
+
+    booked: set[tuple[uuid.UUID, int, int]]
+    draft: set[tuple[uuid.UUID, int, int]]
 
 
 class PaymentService:
@@ -848,33 +856,40 @@ class PaymentService:
                     sum((c.amount for c in charges), Decimal('0.00')))
         return totals
 
-    async def booked_hausgeld_months(
-        self, plan: EconomicPlan, owner_profile_ids,
-    ) -> set[tuple[uuid.UUID, int, int]]:
-        """(owner, year, month) of the plan period that a booked Hausgeld payment already covers.
+    async def hausgeld_months(self, plan: EconomicPlan, owner_profile_ids) -> HausgeldMonths:
+        """(owner, year, month) of the plan period that Hausgeld payments already cover, booked or as a draft.
 
         The payments are the ones the owner statement counts as Ist: the owner's payments of the
         plan's property (`list_for_owner`), kept by `_scope_payments_to_period` over the plan
-        period, and only booked, not reversed, non-Storno rows (the engine's own Ist filter). The
-        month assignment is this action's own rule, the statement never files a payment without a
-        month under a month: a Hausgeld payment received (IN) covers the month it names; one
-        without year and month, or without one of them, covers the month of its value date. A
-        payment that names the plan year but no month and whose value date lies outside that year
-        therefore covers no month of the plan although the statement counts it (issue #566).
+        period. A Hausgeld payment received (IN) is `booked` when it is booked, not reversed and no
+        Storno row (the engine's own Ist filter), and `draft` when it is a draft that nobody
+        discarded (`cancelled_at` empty): a draft counts for no Ist, but booking the month a second
+        time would book it twice once the draft is booked. A refund (OUT), another payment type, a
+        reversed booking and a discarded draft mark nothing. The month assignment is this action's
+        own rule, the statement never files a payment without a month under a month, and it is the
+        same for both sets: a payment covers the month it names; one without year and month, or
+        without one of them, covers the month of its value date. A payment that names the plan year
+        but no month and whose value date lies outside that year therefore covers no month of the
+        plan although the statement counts it (issue #566).
         """
-        covered: set[tuple[uuid.UUID, int, int]] = set()
+        months = HausgeldMonths(booked=set(), draft=set())
         for owner_profile_id in owner_profile_ids:
             payments = await self._repo.list_for_owner(owner_profile_id, property_id=plan.property_id)
             for p in self._scope_payments_to_period(payments, plan.period_start, plan.period_end):
+                if p.payment_type != "HAUSGELD_VORSCHUSS" or p.direction != "IN":
+                    continue
                 ist = to_payment_input(p)
-                if (p.payment_type != "HAUSGELD_VORSCHUSS" or p.direction != "IN"
-                        or not ist.is_booked or ist.is_reversed or ist.is_reversal):
+                if ist.is_booked and not ist.is_reversed and not ist.is_reversal:
+                    marked = months.booked
+                elif p.status == "draft" and p.cancelled_at is None:
+                    marked = months.draft
+                else:
                     continue
                 if p.period_year is not None and p.period_month is not None:
-                    covered.add((owner_profile_id, p.period_year, p.period_month))
+                    marked.add((owner_profile_id, p.period_year, p.period_month))
                 else:
-                    covered.add((owner_profile_id, p.value_date.year, p.value_date.month))
-        return covered
+                    marked.add((owner_profile_id, p.value_date.year, p.value_date.month))
+        return months
 
     async def account_statement_for_owner(
         self,

@@ -1102,7 +1102,7 @@ export interface EconomicPlan {
   } | null;
 }
 
-/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment. */
+/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment, `draft` rows a draft that is not booked or discarded yet. */
 export interface HausgeldBookingRow {
   owner_profile_id: string;
   period_year: number;
@@ -1110,11 +1110,12 @@ export interface HausgeldBookingRow {
   amount: string;
   value_date: string;
   booked: boolean;
+  draft: boolean;
 }
 
 export interface HausgeldBookingRequest {
   bank_account_id: string;
-  rows: Omit<HausgeldBookingRow, "booked">[];
+  rows: Omit<HausgeldBookingRow, "booked" | "draft">[];
 }
 
 export interface EconomicPlanCreate {
