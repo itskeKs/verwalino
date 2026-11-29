@@ -203,7 +203,7 @@ async def test_owner_dunning_cannot_use_a_foreign_plan(
         assert response.status_code == 404, response.text
 
 
-async def test_real_annual_weg_settlement_is_181_and_184_days(client_a_admin, ownership_world):
+async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_the_key_date(client_a_admin, ownership_world):
     w, api = ownership_world, client_a_admin
     seed_financial_inputs(w)
     seller = await create_owner(api, w)
@@ -225,12 +225,14 @@ async def test_real_annual_weg_settlement_is_181_and_184_days(client_a_admin, ow
     data = response.json()
     totals = {line["addressee_owner_profile_id"]: Decimal(line["amount"])
               for line in data["lines"] if line["line_type"] == "OWNER_COST_TOTAL"}
-    assert totals == {w["seller"]: Decimal("181.00"), w["buyer"]: Decimal("184.00")}
+    # The buyer owns the unit on 31.12.: the 365.00 of the year are the unit's and his, not split 181 / 184 by days (#899);
+    # the seller keeps her Hausgeld block of the plan, with no cost.
+    assert totals == {w["seller"]: Decimal("0.00"), w["buyer"]: Decimal("365.00")}
     cost_lines = {line["addressee_owner_profile_id"]: line for line in data["lines"]
                   if line["cost_category_code"] == "WEG_VERWALTERKOSTEN"}
-    for owner, days in (("seller", 181), ("buyer", 184)):
-        assert cost_lines[w[owner]]["time_share_days"] == days
-        assert cost_lines[w[owner]]["time_share_total_days"] == 365
+    assert set(cost_lines) == {w["buyer"]}
+    assert cost_lines[w["buyer"]]["time_share_days"] == 365
+    assert cost_lines[w["buyer"]]["time_share_total_days"] == 365
     response = await api.post(f"/api/weg-settlements/{run}/finalize", json=values)
     assert response.status_code == 200, response.text
     frozen = response.json()
@@ -504,7 +506,9 @@ async def test_input_owners_include_buyer_missing_from_frozen_plan(client_a_admi
     assert finalized.status_code == 200, finalized.text
     totals = {line["addressee_owner_profile_id"]: Decimal(line["amount"])
               for line in finalized.json()["lines"] if line["line_type"] == "OWNER_COST_TOTAL"}
-    assert totals == {w["seller"]: Decimal("181.00"), w["buyer"]: Decimal("184.00")}
+    # The buyer, missing from the frozen plan, owns the unit on 31.12.: the year's cost is his; the seller keeps her
+    # Hausgeld block of the plan and no cost (#899; was 181.00 / 184.00 by days).
+    assert totals == {w["seller"]: Decimal("0.00"), w["buyer"]: Decimal("365.00")}
     before = finalized.json()
     assert (await api.get(f"/api/weg-settlements/{run}/input-owners")).json() == response.json()
     assert (await api.get(f"/api/weg-settlements/{run}")).json() == before
@@ -888,7 +892,9 @@ async def test_a_corrected_start_date_closes_the_ownership_gap_of_the_settlement
     assert (await correct(api, buyer, valid_from="2026-07-01")).status_code == 201
     statement = await run_settlement(api, w, run)
     assert statement.status_code == 200, statement.text
-    assert owner_costs(statement.json(), w) == {"seller": Decimal("181.00"), "buyer": Decimal("184.00")}
+    # The buyer owns the unit on 31.12.: the whole cost of 365.00 is his, the seller's days no longer split it (#899;
+    # was 181.00 / 184.00 by the days of each).
+    assert owner_costs(statement.json(), w) == {"seller": Decimal("0.00"), "buyer": Decimal("365.00")}
 
 
 async def draft_plan_advances(api, w, year):

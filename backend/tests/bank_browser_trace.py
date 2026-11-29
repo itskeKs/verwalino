@@ -118,7 +118,7 @@ class BankPageTrace:
                 return {
                     bank_filter_present: !!select,
                     loading: hasText('Lade Umsätze…'),
-                    empty: hasText('Keine Umsätze vorhanden.'),
+                    empty: Array.from(scope?.querySelectorAll('p') ?? []).some(el => visible(el) && el.textContent.startsWith('Keine Umsätze')),
                     list_error: Array.from(scope?.querySelectorAll('[role="alert"]') ?? [])
                         .some(el => visible(el) && el.parentElement.querySelector('button')?.textContent === 'Erneut laden'),
                     table_present: !!scope?.querySelector('table'),

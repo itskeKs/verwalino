@@ -1,4 +1,4 @@
-"""Signing out ends the presented session on the server (issue #741, revision 0213).
+"""Signing out ends the presented session on the server (issue #741, revision 0215).
 
 The session cookie is a signed token. Before this change the sign-out only cleared the browser's cookie, so a copy of
 the token stayed valid until its maximum age. The sign-out now records the token's id in `session_revocation` (kept
@@ -544,7 +544,7 @@ async def test_the_revocation_check_rides_on_the_statement_that_already_reads_th
 # ---------------------------------------------------------------------------
 # The revision: registries, upgrade, downgrade
 # ---------------------------------------------------------------------------
-REVISION = "migrations.versions.0213_session_revocation"
+REVISION = "migrations.versions.0215_session_revocation"
 _GUARD = "SELECT prosrc FROM pg_proc WHERE oid='public.organization_lifecycle_guard()'::regprocedure"
 _ADMISSION = "SELECT prosrc FROM pg_proc WHERE oid='public.organization_import_admission(uuid,jsonb)'::regprocedure"
 
@@ -614,9 +614,9 @@ async def test_import_admission_ignores_revocation_rows(people, sign_in):
         await engine.dispose()
 
 
-def test_revision_0213_upgrade_and_downgrade_round_trip(run_migrations):
+def test_revision_0215_upgrade_and_downgrade_round_trip(run_migrations):
     migration = importlib.import_module(REVISION)
-    assert migration.down_revision == "0212"
+    assert migration.down_revision == "0214"
     exists = text("SELECT to_regclass('public.session_revocation') IS NOT NULL")
     with migration_transaction() as connection:
         assert connection.scalar(exists) is True
@@ -635,7 +635,7 @@ def test_revision_0213_upgrade_and_downgrade_round_trip(run_migrations):
         assert connection.scalar(text(_ADMISSION)) == admission
 
 
-def test_revision_0213_downgrade_refuses_to_resurrect_a_signed_out_session(run_migrations, seed_data):
+def test_revision_0215_downgrade_refuses_to_resurrect_a_signed_out_session(run_migrations, seed_data):
     """Dropping the table while a revocation is live would make the signed-out token valid again; expired rows are no loss."""
     migration = importlib.import_module(REVISION)
     with migration_transaction() as connection:

@@ -4,6 +4,7 @@ import type { AnlageVSummary, Property, PropertyYearReport, PropertyYearReportQu
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { DatevExport } from "../components/DatevExport";
 import { APPORTIONABILITY_LABELS, fromDbApportionability } from "../lib/costVocabulary";
+import { offersAnlageV } from "../lib/anlageV";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -201,6 +202,7 @@ export function ReportsPage() {
   }
 
   const report = result?.report;
+  const anlageVOffered = properties.some(property => property.id === result?.query.property_id && offersAnlageV(property.management_type));
   return <div>
     <h1>Berichte</h1>
     <h2>Objekt-Jahresübersicht</h2>
@@ -247,7 +249,7 @@ export function ReportsPage() {
       <p>{report.footnote}</p>
       <button type="button" disabled={downloading} onClick={() => void downloadCsv()}>{downloading ? "CSV wird geladen…" : "CSV herunterladen"}</button>
       {downloadError && <p role="alert" className="error-text">{downloadError}</p>}
-      {result && <AnlageVPanel query={result.query} />}
+      {result && anlageVOffered && <AnlageVPanel query={result.query} />}
     </section>}
     <section className="mt-8">
       <button type="button" aria-expanded={datevOpen} onClick={() => setDatevOpen(open => !open)}>{datevOpen ? "DATEV-Export schließen" : "DATEV-Export öffnen"}</button>

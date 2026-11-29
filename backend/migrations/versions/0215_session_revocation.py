@@ -32,15 +32,15 @@ The 0147 guard and import-admission bodies are replaced, not edited, as 0184, 01
 refuses while a revocation is live: dropping the table would make a signed-out token valid again. Expired rows are no
 loss and are discarded with the table.
 
-Revision ID: 0213
-Revises: 0212
+Revision ID: 0215
+Revises: 0214
 Create Date: 2026-11-29
 """
 from alembic import op
 from sqlalchemy import text
 
-revision = "0213"
-down_revision = "0212"
+revision = "0215"
+down_revision = "0214"
 branch_labels = None
 depends_on = None
 
@@ -121,7 +121,7 @@ def downgrade():
     LOCK TABLE public.session_revocation IN ACCESS EXCLUSIVE MODE;
     DO $$ BEGIN
       IF EXISTS(SELECT 1 FROM public.session_revocation WHERE expires_at > now()) THEN
-        RAISE EXCEPTION '0213 downgrade would resurrect signed-out sessions';
+        RAISE EXCEPTION '0215 downgrade would resurrect signed-out sessions';
       END IF;
     END $$;
     """)

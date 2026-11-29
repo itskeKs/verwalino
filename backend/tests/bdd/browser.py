@@ -242,10 +242,10 @@ class BrowserWorld:
             raise
         await field.select_option(value)
 
-    async def scope(self, scope=None, scope_id=None):
+    async def scope(self, scope=None, scope_id=None, label="Abrechnungskreis"):
         target = scope or self.page
-        await target.get_by_label("Abrechnungskreis suchen", exact=True).fill(self.world.data["scope"]["label"])
-        await self.select("Abrechnungskreis", scope_id or self.world.data["scope"]["id"], target)
+        await target.get_by_label(f"{label} suchen", exact=True).fill(self.world.data["scope"]["label"])
+        await self.select(label, scope_id or self.world.data["scope"]["id"], target)
 
     async def row(self, label, value):
         row = self.page.get_by_role("row").filter(has=self.page.get_by_role("cell", name=label, exact=True))
