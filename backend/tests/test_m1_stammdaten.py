@@ -218,7 +218,7 @@ async def test_parent_foreign_keys_roundtrip_and_reject_existing_invalid_referen
         foreign = await _seed_m1_scenario(setup, str(seed_data["org_b_id"]))
         await setup.commit()
     bank = await client_a_admin.post("/api/bank-accounts", json={
-        "property_id": own["prop_id"], "account_type": "LAUFEND", "label": "Migration test",
+        "property_id": own["prop_id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Migration test",
     })
     assert bank.status_code == 201, bank.text
     period = {"property_id": own["prop_id"], "period_start": "2026-01-01", "period_end": "2026-12-31"}
