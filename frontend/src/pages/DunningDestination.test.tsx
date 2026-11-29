@@ -99,3 +99,17 @@ it("shows the actionable guidance when no eligible account exists", async () => 
   expect(screen.queryByLabelText("Zielkonto für die Zahlung")).toBeNull();
   expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
 });
+
+it("shows the sentence of a draft that is refused because its level moved, not the generic status text", async () => {
+  const code = "dunning_level_changed";
+  const message =
+    "Seit dem Anlegen dieses Entwurfs hat sich geändert, wie oft dieselben Positionen schon angemahnt wurden: " +
+    "Der Entwurf ist als Mahnstufe 1 angelegt, wäre jetzt aber Mahnstufe 2. " +
+    "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.";
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, message, code, undefined, { code, message }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
+});

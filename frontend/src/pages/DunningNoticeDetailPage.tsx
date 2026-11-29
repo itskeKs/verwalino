@@ -40,6 +40,16 @@ const STATUS_CSS: Record<string, string> = {
   issued: "badge--confirmed",
 };
 
+/**
+ * 409 refusals of the issue whose German sentence already says what to do next (set up an account, make the draft
+ * again); the page shows that sentence instead of the generic one about the notice's status.
+ */
+const SHOWN_REFUSALS = [
+  "dunning_bank_account_missing",
+  "dunning_bank_account_ineligible",
+  "dunning_level_changed",
+];
+
 const LEVEL_LABELS: Record<number, string> = {
   1: "Zahlungserinnerung",
   2: "Mahnung",
@@ -162,11 +172,7 @@ export function DunningNoticeDetailPage() {
           setBankChoices(accounts.length > 0 ? accounts : null);
           setSelectedBankId(accounts[0]?.id ?? "");
           setActionError(err.message);
-        } else if (
-          err.status === 409 &&
-          (err.code === "dunning_bank_account_missing" ||
-            err.code === "dunning_bank_account_ineligible")
-        ) {
+        } else if (err.status === 409 && err.code && SHOWN_REFUSALS.includes(err.code)) {
           setActionError(err.message);
         } else if (err.status === 409) {
           setActionError(

@@ -28,9 +28,11 @@ from app.engine.dunning import (
     PREMIUM_RULE_UNIT_USAGE,
     STANDARD_PREMIUM,
     MissingBaseInterestRate,
+    OverdueItem,
     assemble_dunning,
     find_overdue_items,
     item_key,
+    next_dunning_level,
 )
 from app.engine.mietkonto import (
     account_statement,
@@ -59,6 +61,9 @@ from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.property_repo import PropertyRepository
 from app.services.render_names import freeze_block, read_frozen_values
+
+# The way out of a draft that no longer holds (its levies or its level moved): the user makes the notice again.
+ASK_FOR_A_NEW_DRAFT = "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."
 
 
 class DunningService:
@@ -372,6 +377,8 @@ class DunningService:
 
         Sets status='issued', issued_at/by + audit. The trigger (0019)
         freezes it from commit. Only issued notices can be rendered as PDF.
+        A draft whose level moved since it was made is refused first
+        (`_require_level_unchanged`, #755).
 
         Payment destination (Owner decision on #331): the single eligible
         active current account (LAUFEND) with IBAN for the notice's property
@@ -392,6 +399,7 @@ class DunningService:
                 status_code=409,
                 detail=f"Cannot issue from status '{notice.status}'",
             )
+        await self._require_level_unchanged(notice, scope_context)
         if notice.owner_profile_id is not None and scope_context is not None:
             await self._require_levies_count_for_owner(notice, scope_context)
 
@@ -438,6 +446,47 @@ class DunningService:
         )
         return notice
 
+    async def _require_level_unchanged(self, notice: DunningNotice, scope_context) -> None:
+        """Refuse a draft whose level is no longer the one its items would get now (#755).
+
+        The level of a draft counts the demands issued until the draft was made, so two drafts made for the same
+        items are both level n+1, and the letter issued second would say a level its items no longer have. The demands
+        of the notice's own items are counted again, by the function that counted them for the draft: the same lease in
+        every accounting scope for a tenant notice (#818), the same owner and property for an owner notice. A moved
+        level refuses the issue and the user makes the draft again; the level is never changed on the draft, because an
+        issued notice is a document and a draft is what the user saw.
+        """
+        items = [self._frozen_item(row) for row in notice.included_items or ()]
+        if not items:
+            return
+        demanded = await self._repo.highest_item_demand_count(
+            item_keys=[item_key(item) for item in items], **self._demand_scope(notice, scope_context))
+        level = next_dunning_level(demanded)
+        if level != notice.level:
+            raise HTTPException(409, {"code": "dunning_level_changed", "message":
+                f"Seit dem Anlegen dieses Entwurfs hat sich geändert, wie oft dieselben Positionen schon angemahnt wurden: "
+                f"Der Entwurf ist als Mahnstufe {notice.level} angelegt, wäre jetzt aber Mahnstufe {level}. "
+                f"{ASK_FOR_A_NEW_DRAFT}"})
+
+    @staticmethod
+    def _frozen_item(row: dict) -> OverdueItem:
+        """A frozen item row of a notice as the engine's item, for its identity (`item_key`)."""
+        return OverdueItem(
+            period_year=row["period_year"], period_month=row["period_month"], payment_type=row["payment_type"],
+            soll=Decimal(row["soll"]), ist=Decimal(row["ist"]), open_amount=Decimal(row["open_amount"]),
+            due_date=date.fromisoformat(row["due_date"]) if row.get("due_date") else None)
+
+    @staticmethod
+    def _demand_scope(notice: DunningNotice, scope_context) -> dict:
+        """Whose demands `highest_item_demand_count` reads for the notice, as when it was made."""
+        first = notice.included_items[0]
+        if notice.tenant_profile_id is not None:
+            lease = scope_context.lease_agreement_id if scope_context is not None else first.get(LEASE_SOURCE_KEY)
+            return {"tenant_profile_id": notice.tenant_profile_id, "lease_id": uuid.UUID(str(lease)) if lease else None,
+                    "scope_id": scope_context.scope_id if scope_context is not None else None}
+        linked = first.get(PROPERTY_SOURCE_KEY)
+        return {"owner_profile_id": notice.owner_profile_id, "property_id": uuid.UUID(linked) if linked else None}
+
     async def _require_levies_count_for_owner(self, notice: DunningNotice, scope_context) -> None:
         """Refuse a draft whose special levy items no longer match what counts for its owner (#681).
 
@@ -461,7 +510,7 @@ class DunningService:
                 raise HTTPException(409, {"code": "dunning_levy_moved", "message":
                     f"Die Mahnung fordert für die Sonderumlage mit Fälligkeit am {due:%d.%m.%Y} {euro(soll)} €, "
                     f"diesem Eigentümer sind nach einem Eigentümerwechsel oder einer Anteilskorrektur aber nur noch "
-                    f"{euro(counting[due])} € zugeordnet. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."})
+                    f"{euro(counting[due])} € zugeordnet. {ASK_FOR_A_NEW_DRAFT}"})
 
     # ------------------------------------------------------------------
     # Payment destination selection (Owner decision on #331)
