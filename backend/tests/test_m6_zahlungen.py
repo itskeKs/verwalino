@@ -2605,7 +2605,7 @@ async def _hausgeld_world(client, *, karl_until="2026-06-30", lena_from="2026-07
     await create("/api/ownership", {"unit_id": units["2"]["id"], "owner_profile_id": owners["karl"],
         "valid_from": "2020-01-01", "valid_to": karl_until})
     await create("/api/ownership", {"unit_id": units["2"]["id"], "owner_profile_id": owners["lena"], "valid_from": lena_from})
-    account = await create("/api/bank-accounts", {"property_id": prop["id"], "account_type": "LAUFEND", "label": "Hausgeldkonto"})
+    account = await create("/api/bank-accounts", {"property_id": prop["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Hausgeldkonto"})
     world = {"property": prop["id"], "units": units, "owners": owners, "account": account["id"], "plan": None}
     if plan is not None:
         created = await create("/api/economic-plans", {"property_id": prop["id"], "plan_year": 2026,
@@ -2974,7 +2974,7 @@ class TestHausgeldBooking:
         assert (await client_a_admin.get(base)).status_code == 200  # the plan exists for its own organization
         foreign_property = (await client_b_admin.post("/api/properties", json={"name": "Beta WEG", "management_type": "WEG"})).json()
         foreign_account = (await client_b_admin.post("/api/bank-accounts", json={
-            "property_id": foreign_property["id"], "account_type": "LAUFEND", "label": "Beta"})).json()
+            "property_id": foreign_property["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Beta"})).json()
         foreign_person = (await client_b_admin.post("/api/persons", json={"last_name": "Beta"})).json()
         foreign_owner = (await client_b_admin.post("/api/owner-profiles", json={"person_id": foreign_person["id"]})).json()
         # Another organization's plan, as a known id or an unknown one, looks the same.

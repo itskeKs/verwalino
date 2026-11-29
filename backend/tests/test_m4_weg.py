@@ -1053,7 +1053,7 @@ class TestM4VermoegensberichtE2E:
             })
             assert property_response.status_code == 201, property_response.text
             bank = await api.post("/api/bank-accounts", json={
-                "property_id": property_response.json()["id"], "account_type": "LAUFEND", "label": label,
+                "property_id": property_response.json()["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": label,
             })
             assert bank.status_code == 201, bank.text
             banks.append(bank.json())
@@ -1548,7 +1548,7 @@ async def _single_unit_weg(client, seed_data, *, period_start='2025-01-01', peri
             'valid_from': '2020-01-01', **share})
         assert response.status_code == 201, response.text
     bank = await client.post('/api/bank-accounts', json={'property_id': property_id,
-        'account_type': 'LAUFEND', 'label': 'Girokonto'})
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Girokonto'})
     assert bank.status_code == 201, bank.text
     category = next(row for row in (await client.get('/api/cost-categories')).json()
                     if row['code'] == 'GARTENPFLEGE')
@@ -2071,7 +2071,7 @@ async def test_a_year_without_a_plan_freezes_an_explicit_empty_soll(client_a_adm
         'valid_from': '2020-01-01'})
     assert response.status_code == 201, response.text
     bank = await api.post('/api/bank-accounts', json={'property_id': property_id,
-        'account_type': 'LAUFEND', 'label': 'Girokonto'})
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Girokonto'})
     assert bank.status_code == 201, bank.text
     w = {'property': property_id, 'unit': unit_id, 'anna': anna, 'bank': bank.json()['id']}
     await _book_payment(api, w, anna, '500.00', 'RUECKLAGENANTEIL', '2025-06-01')

@@ -57,7 +57,7 @@ def two_scoped_payments(world, seed_data):
         wait_scope_usable(world, scope["id"])
         bank = create(world, "/api/bank-accounts", {
             "property_id": home["id"], "accounting_scope_id": scope["id"],
-            "account_type": "LAUFEND", "label": unique(world, f"Statement account {index}"),
+            "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": unique(world, f"Statement account {index}"),
         })
         payment = create(world, "/api/payments", {
             "bank_account_id": bank["id"], "direction": "IN", "amount": amount,
@@ -219,7 +219,7 @@ def scoped_deadlines(world, seed_data):
         wait_scope_usable(world, scope["id"])
         create(world, "/api/bank-accounts", {
             "property_id": home["id"], "accounting_scope_id": scope["id"],
-            "account_type": "LAUFEND", "label": unique(world, f"Deadline bank {kind}"),
+            "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": unique(world, f"Deadline bank {kind}"),
         })
         cost = create(world, "/api/cost-entries", {
             "property_id": home["id"], "accounting_scope_id": scope["id"], "cost_category_id": category["id"],

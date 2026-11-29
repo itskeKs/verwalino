@@ -32,6 +32,7 @@ import type {
 import { AuthCtx } from "../auth/useAuth";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
 import { normalizePlanAmount } from "../api/previousPlan";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
@@ -378,7 +379,14 @@ export function EconomicPlanDetailPage() {
                       {l.distribution_base_share != null && l.distribution_base_total != null ? `${l.distribution_base_share} / ${l.distribution_base_total}` : "-"}
                     </td>
                     <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.planned_amount))}</td>
-                    <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right", fontWeight: 600 }}>{l.monthly_amount ? formatMoney(centsFromDecimal(l.monthly_amount)) : "-"}</td>
+                    <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right", fontWeight: 600 }}>
+                      {hausgeldInstallmentRuns(l.planned_amount, plan.period_start, plan.period_end).map((run) => (
+                        <div key={`${run.cents}-${run.months}`}>
+                          {formatMoney(run.cents)}
+                          {run.months && <span className="text-sm font-normal text-muted-foreground"> ({run.months})</span>}
+                        </div>
+                      ))}
+                    </td>
                   </tr>
                 ))}
               </tbody>

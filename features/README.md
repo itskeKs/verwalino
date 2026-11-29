@@ -335,6 +335,9 @@ database fixtures and the in-process deletion CLI), `organization_export_import.
 (the Mailpit test mailbox). `user_invitation.feature` is in the same class: its emailed link
 needs the local app's public host, which the installer's configuration never sets (DEPLOY.md),
 and its mail needs the test mailbox; the hosted leg and PR CI run it.
+`sign_in_address_probing.feature` is skipped on external targets as well: it needs a
+second organization, and the wait it provokes would keep the external administrator
+from creating users for ten minutes; the hosted leg and PR CI run it.
 The four `journeys/profile_hints.feature` and the four `unit_ownership_entry.feature` browser examples
 seed a fresh organization through the local database fixture and are skipped on external targets; they run
 against the local browser stack and in PR CI's browser job. The second one walks from a person marked as
@@ -346,8 +349,8 @@ The `scope_team_rights`, `mandate_sources`, `property_data_domains` and
 `declaration_import_start` browser features sign in as the seed clerk (the last one also
 claims from the in-process worker queue), which an external installation does not have;
 they are skipped on external targets and run in PR CI's browser job.
-The `scope_creation_forms`, `scoped_statements` and `legacy_payment_review` browser features create
-immutable scopes and booked payments; on an external installation they pile up in the one shared
+The `scope_creation_forms`, `scoped_statements`, `legacy_payment_review` and `receipt_version_correction` browser features create
+immutable scopes, booked payments and confirmed costs; on an external installation they pile up in the one shared
 organization and break org-wide lists (the scope selector page, the payments order of
 `weg_settlement.feature`), so they are skipped there too and run in PR CI's browser job.
 Each skipped scenario records its reason in the report. Local runs continue to
@@ -423,6 +426,12 @@ BDD steps can drive browser actions without interfering with the API World's
 per-scenario async fixtures. It logs in through the real UI once per session, keeps
 authentication in memory and opens a fresh authenticated context for each scenario.
 Only the selected application origin is allowed; pages are not mocked.
+
+A step waits for the state it acts on or measures, never for a fixed time. After a resize, `resize_window`
+(`backend/tests/bdd/steps/browser_common.py`) waits until the app frame has switched between the sidebar and the
+drawer, so a layout measurement sees the width it names. Before a click on a page whose nested panels fetch one
+after another, create `PageRequests` before opening the page and `await requests.settled()`: Playwright's
+`networkidle` is reached once per navigation and returns at once afterwards.
 
 One-time setup (repeat the browser install when the locked Playwright version changes):
 
