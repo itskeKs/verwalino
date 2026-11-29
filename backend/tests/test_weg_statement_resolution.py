@@ -18,7 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from tests.test_m4_weg import _finalize_single_run, _single_unit_weg, _statement_html
 from tests.test_reserve_ledger import pdf_text
 
-REVISION = 'migrations.versions.0212_weg_statement_resolution'
+REVISION = 'migrations.versions.0214_weg_statement_resolution'
 LINKED = 'Der Beschlussbezug ist bereits festgeschrieben.'
 NOT_HELD = 'Der Beschluss ist weder in die Beschluss-Sammlung eingetragen noch gehört er zu einer abgehaltenen Versammlung.'
 _UNIT = {'unit_id': 'u1', 'unit_number': '1', 'key_date': '2025-12-31', 'cost_total': '13500.00',

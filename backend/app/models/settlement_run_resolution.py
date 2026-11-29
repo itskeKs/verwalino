@@ -1,6 +1,6 @@
 """The accepted resolution of the owners' meeting that resolved a finalized WEG annual statement (issue #900).
 
-One row per statement, written once after the statement is finalized and never changed or removed (migration 0212):
+One row per statement, written once after the statement is finalized and never changed or removed (migration 0214):
 a finalized ``settlement_run`` is frozen, so the link is a table of its own. ``resolution_date`` is the day of the
 resolution, frozen when the row is written: the date of its entry in the Beschluss-Sammlung, else the date of its
 meeting (owner decision on #900). The database guard sets it and refuses any other row.

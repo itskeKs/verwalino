@@ -96,6 +96,6 @@ class Resolution(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         CheckConstraint("votes_yes >= 0", name="ck_resolution_votes_yes"),
         CheckConstraint("votes_no >= 0", name="ck_resolution_votes_no"),
         CheckConstraint("votes_abstain >= 0", name="ck_resolution_votes_abstain"),
-        # Target of the composite foreign key of a statement's resolution link (#900, migration 0212).
+        # Target of the composite foreign key of a statement's resolution link (#900, migration 0214).
         UniqueConstraint("organization_id", "id", name="uq_resolution_organization_id"),
     )

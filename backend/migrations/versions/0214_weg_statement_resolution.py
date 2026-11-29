@@ -22,13 +22,13 @@ The guard refuses DELETE, so the retention catalog of 0147 classifies the new ta
 evidence of a finalized statement, which is retained); no existing table gains a DELETE trigger. The table has no text
 column. ``downgrade()`` refuses while a link exists.
 
-Revision ID: 0212
-Revises: 0211
+Revision ID: 0214
+Revises: 0213
 """
 from alembic import op
 
-revision = '0212'
-down_revision = '0211'
+revision = '0214'
+down_revision = '0213'
 branch_labels = None
 depends_on = None
 

@@ -1,7 +1,7 @@
 """Link a finalized WEG annual statement once to the accepted resolution that resolved its Abrechnungsspitze (#900).
 
 The statement is finalized first and the resolution is linked afterwards (owner decision on #788, 2026-11-23); the
-link is a row of ``settlement_run_resolution`` (migration 0212), never a change of the frozen statement. Only with a
+link is a row of ``settlement_run_resolution`` (migration 0214), never a change of the frozen statement. Only with a
 link do the page and the PDF say „beschlossen am <Tag des Beschlusses>“. Only a resolution whose day is settled can be
 linked: one that is entered in the Beschluss-Sammlung or belongs to a meeting that was held.
 """

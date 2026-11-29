@@ -308,7 +308,7 @@ The statement links the accepted resolution of the owners' meeting that resolved
 „beschlossen" only with that link, whatever its engine version. The owner decided on #788 (2026-11-23, point 3,
 „Erst festschreiben") that the statement is finalized first and the resolution is linked afterwards; there is no
 separate draft PDF for the invitation. A finalized statement is frozen (ADR 0003), so the link is a row of its own
-(`settlement_run_resolution`, migration 0212): one per statement, written once, never changed or removed, for a
+(`settlement_run_resolution`, migration 0214): one per statement, written once, never changed or removed, for a
 finalized Jahresabrechnung and an accepted resolution of a meeting of the same property only, and only for a
 resolution that is entered in the Beschluss-Sammlung or belongs to a meeting that was held: the date of a planned
 meeting can still change, and the day of the resolution is frozen with the link. The day of the resolution is the date

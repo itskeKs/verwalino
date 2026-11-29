@@ -459,7 +459,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
 
                 assert version() == (TARGET,)
                 if connection.scalar(text('SELECT EXISTS(SELECT 1 FROM public.settlement_run_resolution)')):
-                    # Earlier scenarios of the session may have linked a statement's resolution (#900), which 0212
+                    # Earlier scenarios of the session may have linked a statement's resolution (#900), which 0214
                     # refuses to discard (tests/test_weg_statement_resolution.py); the final rollback restores it.
                     connection.execute(text('ALTER TABLE public.settlement_run_resolution DISABLE TRIGGER USER'))
                     connection.execute(text('DELETE FROM public.settlement_run_resolution'))
