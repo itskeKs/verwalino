@@ -60,6 +60,11 @@ def annual_hausgeld_installments(world):
             (2026, month, '83.34' if month <= 4 else '83.33') for month in range(1, 13)]
 
 
+@then('the PDF shows 83.34 euros for January to April and 83.33 euros for May to December')
+def annual_plan_pdf_installments(world):
+    assert '83,34 EUR (Jan–Apr) 83,33 EUR (Mai–Dez)' in ' '.join(world.data['short_plan']['pdf'].split())
+
+
 def finalize_short_plan(world, start, end):
     world.actor = world.administrator_of('Verwaltung Alpha')
     data = world.run(period_property(world.actor, month=1))

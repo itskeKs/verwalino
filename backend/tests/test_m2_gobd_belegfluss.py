@@ -1264,6 +1264,22 @@ class TestUploadFirstAtomic:
         assert old["released_at"]
         assert old["status"] == "superseded"
 
+    @pytest.mark.asyncio
+    async def test_new_version_for_a_confirmed_cost_is_refused_in_german_and_changes_nothing(self, client_a_admin, m2_seed, tmp_store):
+        doc = await self.upload(client_a_admin)
+        entry = (await client_a_admin.post("/api/cost-entries", json=await self.payload(client_a_admin, m2_seed, doc["id"]))).json()
+        assert (await client_a_admin.post(f"/api/cost-entries/{entry['id']}/confirm")).status_code == 200
+        refused = await client_a_admin.post(f"/api/invoice-documents/{doc['id']}/version",
+            files={"file": ("v2.pdf", b"version 2", "application/pdf")})
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        # A caller classifies by the code; a person reads the German text, which names the way out: the correction.
+        assert detail["code"] == "cost_correction_required"
+        assert "Korrektur" in detail["message"] and "Kostenposition" in detail["message"]
+        assert "Create a cost" not in detail["message"]
+        # The confirmed original keeps its receipt: no second version, nothing superseded.
+        chain = (await client_a_admin.get("/api/invoice-documents", params={"cost_entry_id": entry["id"]})).json()
+        assert [(row["id"], row["version"], row["status"]) for row in chain] == [(doc["id"], 1, "active")]
 
     @pytest.mark.asyncio
     async def test_link_racing_replacement_keeps_cost_source(self, client_a_admin, m2_seed, tmp_store, monkeypatch):

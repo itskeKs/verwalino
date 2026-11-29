@@ -669,7 +669,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
     expect(screen.getByRole("link", { name: "Nachtrag oder Teilungserklärung einlesen" })).toHaveAttribute(
       "href", "/objekte/property-1/teilungserklaerung/import",
     );
-    expect(screen.getByText("1 Dokumente · 0 Regeln")).toBeVisible();
+    expect(screen.getByText("1 Quelldokument · 0 Regeln")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
     expect(screen.getByLabelText("Gebäudeteil")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Gebäudeteil"), { target: { value: "" } });
@@ -930,7 +930,7 @@ describe("status page of a started Teilungserklärung import", () => {
   it("asks the frame to read the Meldungen again when the status of the import changes, and not before", async () => {
     loadImport(queuedImport());
     let update: (item: DeclarationImport) => void = () => undefined;
-    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation((_id, options) => {
+    const poll = vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation((_id, options) => {
       update = options.onUpdate;
       return () => undefined;
     });
@@ -943,6 +943,9 @@ describe("status page of a started Teilungserklärung import", () => {
       </MeldungenCtx.Provider>,
     );
     await screen.findByRole("list", { name: "Verarbeitungsschritte" });
+    // The page starts listening for status changes in an effect that can run after the steps are on screen;
+    // an update handed over before that goes nowhere.
+    await waitFor(() => expect(poll).toHaveBeenCalled());
     expect(reload).not.toHaveBeenCalled();
 
     act(() => update(queuedImport()));

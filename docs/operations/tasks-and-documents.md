@@ -101,6 +101,10 @@ must be checked separately. „Versand-PDF öffnen“ (open dispatch PDF) reads 
 hash verification and current source/original contact export permissions, without
 recalculating finalized documents.
 
+An invitation whose recipients are incomplete (an owner without a postal address, no owner at
+the meeting date) keeps its history readable and shows what is missing as a note instead of a
+load error; see [Invitation to the owners' meeting](weg.md#invitation-to-the-owners-meeting).
+
 `uv run pytest tests/test_mail_service.py` verifies fake SMTP and domain/permission paths.
 
 ## Letter templates and circulars

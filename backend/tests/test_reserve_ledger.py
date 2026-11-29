@@ -1300,7 +1300,7 @@ async def test_buyer_hausgeld_uses_unit_ratio_and_allows_attestation_compute_and
         await end_owner(api, seller)
         await create_owner(api, w, 'buyer', valid_from='2026-07-01')
         response = await api.post('/api/bank-accounts', json={
-            'property_id': w['property'], 'account_type': 'LAUFEND', 'label': 'Synthetic change-month cash'})
+            'property_id': w['property'], 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Synthetic change-month cash'})
         assert response.status_code == 201, response.text
         cash_world = {'bank_giro': response.json()['id'], 'owner_a': w['buyer']}
         buyer_payment = await payment(api, cash_world, '100.00', kind='HAUSGELD_VORSCHUSS', when='2026-08-05')
@@ -1748,7 +1748,7 @@ async def test_reserve_payout_refuses_rental_accounts_and_personal_counterpartie
     assert (await api.post('/api/payments', json={**body, 'direction': 'IN'})).status_code == 422
     prop = await api.post('/api/properties', json={'name': 'Rental payout rejection', 'management_type': 'MIET'})
     assert prop.status_code == 201, prop.text
-    bank = await api.post('/api/bank-accounts', json={'property_id': prop.json()['id'], 'account_type': 'LAUFEND', 'label': 'Rental account'})
+    bank = await api.post('/api/bank-accounts', json={'property_id': prop.json()['id'], 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Rental account'})
     assert bank.status_code == 201, bank.text
     assert (await api.post('/api/payments', json={**body, 'bank_account_id': bank.json()['id']})).status_code == 422
 
