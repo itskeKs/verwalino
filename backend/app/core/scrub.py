@@ -30,19 +30,25 @@ SC31 SD18 SE24 SI19 SK24 SM27 SO23 ST25 SV28 TL23 TN24 TR26 UA29 VA22 VG24 XK20 
 _IBAN_START = re.compile(r"[A-Z]{2}\d{2}", re.I)
 _IBAN_TAILS = {length: re.compile(rf"(?:[ .-]?[A-Z0-9]){{{length - 4}}}(?![^\W_])", re.I) for length in set(_IBAN_LENGTHS.values())}
 _IBAN_SEPARATORS = re.compile(r"[ .-]")
-# The IBAN, address and phone masks are written into the text as noncharacters (reserved for internal use), one per
-# masked character, which no pattern reads as part of a word, a number or a date. The text keeps its length, so the
-# rules behind a mask see the text as they saw it behind main's tags, and the checked IBANs, found on the text before
-# any of these masks, are applied by position at the end; `_render_masks` turns each run of one mask into its tag.
-_FILL = {"iban": "\ufdd0", "phone": "\ufdd1", "address": "\ufdd2"}
+# The IBAN, address, phone and key-value masks are written into the text as noncharacters (reserved for internal
+# use), one per masked character, which no pattern reads as part of a word, a number or a date. The text keeps its
+# length, so the rules behind a mask see the text as they saw it behind main's tags, and the checked IBANs, found on
+# the text before any of these masks, are applied by position at the end; `_render_masks` turns each run of one mask
+# into its tag.
+_FILL = {"iban": "\ufdd0", "phone": "\ufdd1", "address": "\ufdd2", "name": "\ufdd3"}
 _TAGS = {fill: f"[redacted:{kind}]" for kind, fill in _FILL.items()}
-_FILLED = re.compile("([\ufdd0-\ufdd2])\\1*")
+_FILLED = re.compile("([\ufdd0-\ufdd3])\\1*")
 _UUID = re.compile(r"(?<![a-f0-9])[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![a-f0-9])", re.I)
 _PHONE_NUMBER = r"(?:\+\d|\(\d|\d)[\d ()/-]{5,62}\d"
 # A phone number is no part of a word, path or decimal ("1.2345678"); a letter or
 # a sentence-final "." around it is fine, a word character after "." is not.
 _PHONE_BEFORE = r"(?<![\w+/-])(?<!\d\.)"
 _PHONE_AFTER = r"(?![\w-]|\.\w)"
+# The repetition of `_PHONE_NUMBER` is bounded, so one step reads at most 65 characters and a hostile run is not
+# rescanned from every start. A masked number that ends before more phone characters goes on in steps of that size
+# from its end, with the same end as the number (a protected UUID behind it is an end too): a run of phone
+# characters is masked to its end whatever its length.
+_PHONE_MORE = {right: re.compile(rf"[\d ()/-]{{0,62}}\d(?:{'(?=[ ()/-]*$)|' if right else ''}{_PHONE_AFTER})") for right in (False, True)}
 # A protected UUID is a token boundary. Keep the existing anchors elsewhere;
 # capture phone-grammar separators at those edges so they survive redaction.
 # The leading separator branch is lazy to retain a semantic '(' phone prefix.
@@ -63,7 +69,12 @@ _NAME = re.compile(rf"\b{_TITLE_WORD}(?:[ \t]{{1,3}}{_TITLE_WORD}){{1,3}}\b")
 _COMMA_NAME = re.compile(rf"\b{_NAME_WORD},[ \t]{{1,3}}{_NAME_WORD}\b", re.I)
 _PARTICLE_NAME = re.compile(rf"\b(?:{_TITLE_WORD}[ \t]{{1,3}})?(?:(?:van|von|de|da|zu)[ \t]{{1,3}}){{1,3}}{_TITLE_WORD}\b")
 _OWNER_NAME = re.compile(r"(?i)\b(owner[ \t]{1,8})[^\W\d_][\w'-]{0,63}([ \t]{1,8}not found)\b")
-_KEY_VALUE = re.compile(r"\b(Key[ \t]{1,8}\([^()\r\n]{1,128}\)[ \t]{0,8}=[ \t]{0,8})\([^()\r\n]{0,512}\)")
+# Main masks the value of "Key (<key>)=(<value>)" when the key has at most 128 and the value at most 512 characters,
+# counted behind its tags. The caps are judged by `_judged_length` on the text that still has the masks as fillers, so
+# the masks that this module adds cannot push a detail over them; the pattern reads up to six times the caps, the
+# most that a mask shortens a text (an address of 101 characters is a tag of 18).
+_KEY_LIMIT, _VALUE_LIMIT = 128, 512
+_KEY_VALUE = re.compile(rf"\b(Key[ \t]{{1,8}}\()([^()\r\n]{{1,{6 * _KEY_LIMIT}}})(\)[ \t]{{0,8}}=[ \t]{{0,8}}\()([^()\r\n]{{0,{6 * _VALUE_LIMIT}}})\)")
 _ERROR_CONTEXT = re.compile(r"(?i)\b(?:exception|traceback)\b")
 _INFO_LINE = re.compile(r"(?i)^[ \t]{0,8}INFO\b")
 _HTTP_REASON = re.compile(r"\b(?:" + "|".join(re.escape(status.phrase) for status in sorted(HTTPStatus, key=lambda status: -len(status.phrase))) + r")\b", re.I)
@@ -144,27 +155,60 @@ def _checked_iban_spans(value: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _mask_phone_text(text: str, left: bool, right: bool) -> str:
-    return _PHONE_AT_UUID[left, right].sub(_mask_phone, text)
-
-
-def _render_masks(value: str, ibans: list[tuple[int, int]]) -> str:
-    # The checked IBANs win over what was masked inside them; each run of one mask becomes one tag.
-    if ibans:
-        chars = list(value)
-        for start, end in ibans:
-            chars[start:end] = _FILL["iban"] * (end - start)
-        value = "".join(chars)
-    return _FILLED.sub(lambda match: _TAGS[match[1]], value)
-
-
-def _mask_phone(match: re.Match) -> str:
-    number = match["number"]
+def _is_phone_number(number: str) -> bool:
     if _ISO_DATE.fullmatch(number):
+        return False
+    return number.startswith(("+", "0", "(")) or any(separator in number for separator in " ()/-")
+
+
+def _mask_phone_text(text: str, left: bool, right: bool) -> str:
+    pattern = _PHONE_AT_UUID[left, right]
+    parts = []
+    position = 0
+    while match := pattern.search(text, position):
+        if not _is_phone_number(match["number"]):
+            parts.append(text[position:match.end()])
+            position = match.end()
+            continue
+        start = match.start("number")
+        end = match.end("number")
+        while more := _PHONE_MORE[right].match(text, end):
+            end = more.end()
+        parts.extend((text[position:start], _FILL["phone"] * (end - start)))
+        position = end
+    parts.append(text[position:])
+    return "".join(parts)
+
+
+def _judged_length(text: str) -> int:
+    # The length that main judged: a run of one mask is a tag there. A run longer than its tag counts as the tag, a
+    # shorter one as itself, so a text is never judged longer than main judged it.
+    return len(text) - sum(max(0, len(run[0]) - len(_TAGS[run[1]])) for run in _FILLED.finditer(text))
+
+
+def _within_caps(key: str, value: str) -> bool:
+    return _judged_length(key) <= _KEY_LIMIT and _judged_length(value) <= _VALUE_LIMIT
+
+
+def _mask_key_value(match: re.Match) -> str:
+    if not _within_caps(match[2], match[4]):
         return match[0]
-    if number.startswith(("+", "0", "(")) or any(separator in number for separator in " ()/-"):
-        return match["prefix"] + _FILL["phone"] * len(number) + match["suffix"]
-    return match[0]
+    return match[1] + match[2] + match[3] + _FILL["name"] + ")"
+
+
+def _render_masks(plain: str, value: str, ibans: list[tuple[int, int]]) -> str:
+    # `plain` is the text before the IBAN, address and phone masks, `value` the same text with them. The checked IBANs
+    # win over what was masked inside them. A "Key (...)=(...)" detail is found on `plain`, so that a phone number
+    # which runs on across its closing parenthesis cannot hide it, and again on `value`, where a parenthesis inside
+    # a mask is gone as it is behind main's tags; its caps are judged on `value`. Each run of one mask becomes one tag.
+    chars = list(value)
+    for start, end in ibans:
+        chars[start:end] = _FILL["iban"] * (end - start)
+    for match in _KEY_VALUE.finditer(plain):
+        if match[4] and _within_caps("".join(chars[match.start(2):match.end(2)]), "".join(chars[match.start(4):match.end(4)])):
+            chars[match.start(4):match.end(4)] = _FILL["name"] * len(match[4])
+    value = _KEY_VALUE.sub(_mask_key_value, "".join(chars))
+    return _FILLED.sub(lambda match: _TAGS[match[1]], value)
 
 
 def _mask_names(value: str, *, error_context: bool) -> str:
@@ -196,11 +240,11 @@ def scrub_text(value: str, *, error_context: bool = False) -> str:
     value = _JWT.sub("[redacted:token]", value)
     value = _EMAIL.sub("[redacted:email]", value)
     ibans = _checked_iban_spans(value)
+    plain = value
     value = _mask_outside_uuids(value, _mask_iban_text)
     value = _ADDRESS.sub(lambda match: _FILL["address"] * len(match[0]), value)
     value = _mask_outside_uuids(value, _mask_phone_text)
-    value = _render_masks(value, ibans)
-    value = _KEY_VALUE.sub(r"\1([redacted:name])", value)
+    value = _render_masks(plain, value, ibans)
     value = _OWNER_NAME.sub(r"\1[redacted:name]\2", value)
     value = _mask_names(value, error_context=error_context)
     return value + ("[truncated]" if truncated else "")

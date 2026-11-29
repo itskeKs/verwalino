@@ -630,6 +630,11 @@ and a valid ISO 13616 checksum, and every such candidate is tried on its own sta
 front of an IBAN cannot end a mask inside it. The IBAN, address and phone masks are decided on one text
 that keeps its length until they become tags, and a checked IBAN is applied on top of them at the end, so it
 never changes what the phone rule sees: a phone number or date behind an IBAN is masked as before.
+A phone number is read in steps of at most 65 characters; a masked number that ends before more phone
+characters goes on in further steps, so a run is masked to its end whatever its length. The
+`Key (...)=(...)` rule takes the same text and judges its caps (128 for the key, 512 for the value) as
+main did on the text with the tags in it: a run of one mask counts as its tag, at most as its own length,
+so the masks of this scrubber cannot push a detail over a cap.
 The filter does not look up bank details. UUID-shaped values
 in credentials or URL queries still follow the normal secret/query redaction.
 Text filtering remains bounded to the first 8192 characters per string.

@@ -2059,7 +2059,8 @@ It masks email addresses, compact/space/hyphen-grouped IBANs (either case; also 
 dots between the groups or glued to a preceding word, which are masked only when the country code
 is in the SWIFT IBAN registry, the length is that country's and the ISO 13616 checksum holds),
 phone shapes (international prefix, leading zero or separators, also right before a
-sentence-final period or after a period that follows a letter, such as `Tel.`; a
+sentence-final period or after a period that follows a letter, such as `Tel.`; a run of
+phone characters is masked to its end however long it is; a
 decimal or version number such as `1.2345678` is no phone shape), recognizable German
 street addresses (`straße`, `strasse`, `str.` plus house number), surname-first
 names, names with particles and accented capitals, and structured owner/key

@@ -369,9 +369,10 @@ REGISTRY_IBANS = """
 REGISTRY_LENGTHS = {iban[:2]: len(iban) for iban in REGISTRY_IBANS}
 
 
-# The reference of the old behaviour: the stages of `scrub_text` that this change touched, frozen as main had them
-# before dotted and glued IBANs and punctuated phone numbers were masked. The other stages are the module's own,
-# unchanged ones. Whatever the reference replaces, the new `scrub_text` has to replace too: masks are only added.
+# The reference of the old behaviour: the stages of `scrub_text` that this change touched (IBAN, phone, key-value),
+# frozen as main had them before dotted and glued IBANs and punctuated phone numbers were masked. The other stages
+# are the module's own, unchanged ones. Whatever the reference replaces, the new `scrub_text` has to replace too:
+# masks are only added.
 MAIN_IBAN = re.compile(r"(?<![^\W\d_])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?![^\W_])", re.I)
 MAIN_PHONE_NUMBER = r"(?:\+\d|\(\d|\d)[\d ()/-]{5,62}\d"
 MAIN_PHONE_AT_UUID = {
@@ -384,6 +385,7 @@ MAIN_PHONE_AT_UUID = {
     for right in (False, True)
 }
 MAIN_PHONE = MAIN_PHONE_AT_UUID[False, False]
+MAIN_KEY_VALUE = re.compile(r"\b(Key[ \t]{1,8}\([^()\r\n]{1,128}\)[ \t]{0,8}=[ \t]{0,8})\([^()\r\n]{0,512}\)")
 
 
 def main_mask_phone(match):
@@ -423,7 +425,7 @@ def main_scrub_text(value, *, error_context=False):
     value = main_mask_outside_uuids(value, MAIN_IBAN, "[redacted:iban]")
     value = scrub_module._ADDRESS.sub("[redacted:address]", value)
     value = main_mask_outside_uuids(value, MAIN_PHONE, main_mask_phone)
-    value = scrub_module._KEY_VALUE.sub(r"\1([redacted:name])", value)
+    value = MAIN_KEY_VALUE.sub(r"\1([redacted:name])", value)
     value = scrub_module._OWNER_NAME.sub(r"\1[redacted:name]\2", value)
     value = scrub_module._mask_names(value, error_context=error_context)
     return value + ("[truncated]" if truncated else "")
@@ -548,20 +550,22 @@ def sure_positions(source, output):
     return set(range(length)) - kept, set(range(length)) - replaced
 
 
-def generated_text(generator):
-    # Valid IBANs of every layout (compact, one separator, a separator per group, partial) next to the numbers
-    # that main masked as a phone shape together with an IBAN tail: phone numbers and dates behind "-", "/", " ".
-    def iban():
-        value = generator.choice(REGISTRY_IBANS)
-        if generator.random() < 0.15:
-            value = value[:generator.randint(4, len(value))]
-        layout = generator.randrange(4)
-        if layout == 1:
-            value = in_groups(value, generator.choice([" ", ".", "-"]))
-        elif layout == 2:
-            value = "".join(value[start:start + 4] + generator.choice(["", " ", ".", "-"]) for start in range(0, len(value), 4)).rstrip(" .-")
-        return value.lower() if generator.random() < 0.15 else value
+def generated_iban(generator):
+    # A valid registry IBAN in every layout: compact, one separator, a separator per group (mixed) or partial.
+    value = generator.choice(REGISTRY_IBANS)
+    if generator.random() < 0.15:
+        value = value[:generator.randint(4, len(value))]
+    layout = generator.randrange(4)
+    if layout == 1:
+        value = in_groups(value, generator.choice([" ", ".", "-"]))
+    elif layout == 2:
+        value = "".join(value[start:start + 4] + generator.choice(["", " ", ".", "-"]) for start in range(0, len(value), 4)).rstrip(" .-")
+    return value.lower() if generator.random() < 0.15 else value
 
+
+def generated_text(generator):
+    # Valid IBANs of every layout next to the numbers that main masked as a phone shape together with an IBAN
+    # tail: phone numbers and dates behind "-", "/", " ".
     def number():
         if generator.random() < 0.15:
             return "".join(generator.choice(string.digits) for _ in range(generator.randint(1, 12)))
@@ -569,21 +573,21 @@ def generated_text(generator):
 
     def piece():
         kind = generator.randrange(5)
-        return [iban, number, lambda: generator.choice(WORDS), lambda: generator.choice(GLUES), lambda: generator.choice(WORDS) + generator.choice(GLUES)][kind]()
+        return [lambda: generated_iban(generator), number, lambda: generator.choice(WORDS), lambda: generator.choice(GLUES), lambda: generator.choice(WORDS) + generator.choice(GLUES)][kind]()
 
     if generator.random() < 0.6:
         lead = generator.choice(["", "", "Konto", "x", "IBAN ", "Einheit WE51 ", "(", "https://bank.example/konto"])
         tail = generator.choice(["", "", ".", ")", " ok", "-", "/"])
-        return lead + iban() + generator.choice(GLUES) + number() + generator.choice(GLUES + [""]) + (number() if generator.random() < 0.3 else "") + tail
+        return lead + generated_iban(generator) + generator.choice(GLUES) + number() + generator.choice(GLUES + [""]) + (number() if generator.random() < 0.3 else "") + tail
     return "".join(piece() for _ in range(generator.randint(2, 9)))
 
 
-def old_behaviour_findings(scrubber, seed, count):
+def old_behaviour_findings(scrubber, seed, count, make_text=generated_text):
     """Count the generated texts on which main replaced a character that `scrubber` leaves readable."""
     generator = random.Random(seed)
     found = {"violations": [], "masked by main": 0, "masked beyond main": 0}
     for _ in range(count):
-        text = generated_text(generator)
+        text = make_text(generator)
         old, new = main_scrub_text(text), scrubber(text)
         found["masked by main"] += old != text
         if old == new:
@@ -683,6 +687,130 @@ def test_dotted_or_glued_candidates_with_a_wrong_checksum_stay_readable(text):
     assert scrub_text(text) == text
 
 
+def generated_phone_number(generator):
+    # A number in a shape that is masked on its own: it starts with "+", "0" or "(" or has a separator in it.
+    def separator():
+        return generator.choice([" ", " ", "/", "-", ""])
+
+    def digits(low, high, first="0123456789"):
+        return generator.choice(first) + "".join(generator.choice(string.digits) for _ in range(generator.randint(low - 1, high - 1)))
+
+    area, subscriber = digits(2, 4, "123456789"), digits(5, 9)
+    if generator.random() < 0.15:
+        subscriber = subscriber[:3] + " " + subscriber[3:]
+    shape = generator.randrange(4)
+    if shape == 0:
+        return f"0{area}{separator()}{subscriber}"
+    if shape == 1:
+        return f"(0{area}){separator()}{subscriber}"
+    if shape == 2:
+        return f"{generator.choice(['+49', '0049', '+43'])}{separator()}{area}{separator()}{subscriber}"
+    return f"{generator.choice(['+49', '0049'])}{separator()}(0){area}{separator()}{subscriber}"
+
+
+LIST_PREFIXES = ["Tel.", "Nr.", "Rückruf an.", ""]
+LIST_SEPARATORS = [" ", " ", "/", " / ", " - ", ", ", "; ", " und ", "  "]
+
+
+def generated_phone_list(generator):
+    # Two to seven numbers behind "Tel.", "Nr.", "Rückruf an." or at the start of a line, glued or after a space.
+    numbers = [generated_phone_number(generator) for _ in range(generator.randint(2, 7))]
+    separators = [generator.choice(LIST_SEPARATORS)] * len(numbers) if generator.random() < 0.6 else [generator.choice(LIST_SEPARATORS) for _ in numbers]
+    # A "+" or "(" glued behind "/" starts no number, on main neither (a path, a fraction); it gets a space.
+    separators = [" / " if separator == "/" and following[0] in "+(" else separator for separator, following in zip(separators, numbers[1:])]
+    prefix = generator.choice(LIST_PREFIXES)
+    text = prefix + (generator.choice(["", " "]) if prefix.endswith(".") and generator.random() < 0.3 else "")
+    return text + "".join(number + separator for number, separator in zip(numbers, separators + [""]))
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Tel.0151 23456789 0151 23456789 0151 23456789 0151 23456789 0151 23456789", "Tel.[redacted:phone]"),  # main: "Tel.0151 [redacted:phone]"
+    ("Rückruf an.0151 23456789 0151 23456789 0151 23456789 0151 23456789 0151 23456789 0151 23456789", "Rückruf an.[redacted:phone]"),
+    ("0151 23456789 0151 23456789 0151 23456789 0151 23456789 0151 23456789", "[redacted:phone]"),  # main: "[redacted:phone] 23456789"
+    ("Nr." + " ".join(["030/1234567"] * 40), "Nr.[redacted:phone]"),
+    ("Tel. " + " ".join(["(030) 1234567"] * 12) + " erreichbar", "Tel. [redacted:phone] erreichbar"),
+    ("Tel.0151 23456789 0151 23456789 0151 23456789 0151 23456789 0151 23456789.", "Tel.[redacted:phone]."),
+    # a protected UUID behind the run ends it like a space does
+    ("0151 23456789 " * 5 + "-12345678-1234-4234-8234-123456789012", "[redacted:phone] -12345678-1234-4234-8234-123456789012"),  # main: "[redacted:phone] 23456789 -..."
+    ("0151 23456789 " * 6 + "0151 23456789-12345678-1234-4234-8234-123456789012", "[redacted:phone]-12345678-1234-4234-8234-123456789012"),
+    ("Tel.0151 23456789 " + "0151 23456789 " * 4 + "/ab123456-7890-4abc-8def-123456789abc", "Tel.[redacted:phone] /ab123456-7890-4abc-8def-123456789abc"),
+])
+def test_a_run_of_phone_characters_is_masked_to_its_end_whatever_its_length(text, expected):
+    # The cap of one regex step is 64 characters; where a run is cut, the next piece starts right behind it.
+    assert len(text) > 64
+    assert scrub_text(text) == expected
+
+
+def test_no_digit_of_a_listed_phone_number_stays_readable():
+    # 2 to 7 numbers in varied shapes behind "Tel.", "Nr.", "Rückruf an." or at a line start.
+    generator = random.Random(418)
+    texts = [generated_phone_list(generator) for _ in range(4000)]
+    assert sum(len(text) > 64 for text in texts) > 1000  # runs that the cap of one step cuts
+    assert [text for text in texts if re.search(r"\d", scrub_text(text))] == []
+
+
+def test_lists_of_phone_numbers_are_never_masked_less_than_on_main():
+    # also with a UUID right behind the list, which ends a run like a space
+    def list_and_uuid(generator):
+        return generated_phone_list(generator) + generator.choice(["", "", "-", "/", " ", " - "]) + generator.choice(["", "12345678-1234-4234-8234-123456789012", "ab123456-7890-4abc-8def-123456789abc"])
+
+    found = old_behaviour_findings(scrub_text, 924, 4000, list_and_uuid)
+    assert found["violations"] == []
+    assert found["masked by main"] > 3000
+
+
+KEY_VALUE_PIECES = ["Max Mustermann", "Tel.030 1234567", "030 1234567", "+49 30 1234567", "0151/23456789", "Hauptstraße 12", "abc", "x", "Müller, Jürgen", "ok"]
+
+
+def generated_key_value_text(generator):
+    # "Key (<key>)=(<value>)" with a key near 128 and a value near 512 characters, built from names, phone numbers,
+    # IBANs of every layout and the code points that the masks use inside the text; the masks change the length.
+    def inner(low, high):
+        target, pieces, size = generator.randint(low, high), [], 0
+        while size < target:
+            kind = generator.random()
+            piece = generated_iban(generator) if kind < 0.15 else "\ufdd1" if kind < 0.2 else generator.choice(KEY_VALUE_PIECES)
+            pieces.append(piece)
+            size += len(piece) + 1
+        return " ".join(pieces)[:target]
+
+    # Behind the detail sometimes a run of phone characters with parentheses: a phone mask can take the closing one.
+    run = "".join(generator.choice("0123456789 ()/-") for _ in range(generator.randint(20, 90)))
+    tail = generator.choice(["", " exists", ".", ".", " " + run, ") " + run, "/" + run])
+    return generator.choice(["x ", "duplicate ", "a: "]) + f"Key ({inner(100, 150)})=({inner(470, 560)})" + tail
+
+
+@pytest.mark.parametrize(("text", "on_main", "expected"), [
+    # 508 characters that hold a phone number only the new rule masks: main sees them shorter than the cap.
+    ("x Key (id)=(" + ("Max Mustermann Tel.030 1234567 " + "b" * 600)[:508] + ")", "x Key (id)=([redacted:name])", "x Key (id)=([redacted:name])"),
+    # a code point of the masks inside the key counts one character, as on main (113 + 1 <= 128, tag 16 would pass 128)
+    ("x Key (" + "c" * 113 + "\ufdd1)=(Max Mustermann)", "x Key (" + "c" * 113 + "\ufdd1)=([redacted:name])", "x Key (" + "c" * 113 + "[redacted:phone])=([redacted:name])"),
+    # masks that shorten the value: two IBANs of 27 characters give two tags of 15, main sees 506 of 530 characters
+    ("x Key (id)=(" + ("Max Mustermann DE89 3704 0044 0532 0130 00 and DE89 3704 0044 0532 0130 00 " + "b" * 600)[:530] + ")", "x Key (id)=([redacted:name])", "x Key (id)=([redacted:name])"),
+    # a phone run of 64 characters is one tag of 16: main sees 507 of 555 characters
+    ("x Key (id)=(" + "Max Mustermann " + "0151 23456789 " * 4 + "0151 " + "b" * 480 + ")", "x Key (id)=([redacted:name])", "x Key (id)=([redacted:name])"),
+    # a phone run that goes on across the closing parenthesis (the run ends further on than main's): the detail stays found
+    ("x Key (id)=(Max Mustermann +49 30 1234567) (0049(0)196 8183323 - /6)2)(8/2 159 2((75 /06/674)6(1146))4(963 at", "x Key (id)=([redacted:name])[redacted:phone] at", "x Key (id)=([redacted:name][redacted:phone] at"),
+])
+def test_the_key_value_rule_masks_the_details_that_main_masks(text, on_main, expected):
+    assert main_scrub_text(text) == on_main
+    assert scrub_text(text) == expected
+
+
+@pytest.mark.parametrize(("key", "value", "masked"), [(127, 20, True), (128, 20, True), (129, 20, False), (20, 511, True), (20, 512, True), (20, 513, False)])
+def test_the_key_value_caps_are_those_of_main(key, value, masked):
+    # No mask in the detail: the text is judged as written, 128 characters for the key and 512 for the value.
+    text = "x Key (" + "k" * key + ")=(" + "v" * (value - 14) + "Max Mustermann)"
+    assert main_scrub_text(text) == ("x Key (" + "k" * key + ")=([redacted:name])" if masked else text)
+    assert scrub_text(text) == main_scrub_text(text)
+
+
+def test_key_value_details_near_both_caps_keep_every_name_that_main_masks():
+    found = old_behaviour_findings(scrub_text, 924, 3000, generated_key_value_text)
+    assert found["violations"] == []
+    assert found["masked by main"] > 2500
+
+
 def test_noncharacters_in_the_text_are_masked_never_passed_on():
     # The masks are written as noncharacters while the rules run; a message that carries them itself loses nothing but them.
     filtered = scrub_text("a\ufdd0b\ufdd1c\ufdd2d \ufdd0\ufdd0 \ufdd0\ufdd1")
@@ -706,6 +834,7 @@ def test_error_logs_and_tracker_events_mask_punctuated_phones_and_dotted_or_glue
     "DE89.", "DE89 ", "NO93.", "GB82-", "NL91 ", "MD47 ab ", "DE89 3704 0044 0532 0130 0", "IBAN DE89.3704.0044.0532.0130.00 ",
     "KontoDE89 3704 0044 0532 0130 00-0151 23456789 ", "DE89.3704 0044 0532 0130 00/030 1234567 ", "xDE89 3704 0044 0532 0130 00 2026-11-29 ",
     "DE89 3704 0044 0532 0130 00-", "DE89 3704 0044 0532 0130 00 0151 ",
+    "Tel.0151 23456789 ", "x Key (", "x Key (c)=(", "x Key (c)=(Tel.030 1234567 ", "x Key (\ufdd1)=(\ufdd1",
 ])
 def test_phone_and_iban_rules_scan_long_repetitions_within_two_seconds(unit):
     text = unit * (20000 // len(unit))
@@ -714,6 +843,18 @@ def test_phone_and_iban_rules_scan_long_repetitions_within_two_seconds(unit):
     elapsed = time.perf_counter() - started
     assert elapsed < 2, f"scrubbing {unit!r} repeated took {elapsed:.3f} s"
     assert filtered.endswith("[truncated]")
+
+
+@pytest.mark.parametrize("unit", ["0151 23456789 ", "0 ", "030/1234567/", "(0) ", "+49 30 1234567 ", "0 1 2 3 4 5 6 7 8 9 ", "1-", "0151 23456789-"])
+def test_a_run_of_phone_characters_of_8_kib_is_masked_to_its_end_within_two_seconds(unit):
+    text = "Tel." + unit * (20000 // len(unit))
+    started = time.perf_counter()
+    filtered = scrub_text(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < 2, f"scrubbing {unit!r} repeated took {elapsed:.3f} s"
+    assert filtered.endswith("[truncated]")
+    if unit != "1-":  # in "1-1-1-" no digit is followed by anything but a hyphen: no end to cut at, on main neither
+        assert not re.search(r"\d", filtered)
 
 
 @pytest.mark.parametrize("status", list(HTTPStatus))
