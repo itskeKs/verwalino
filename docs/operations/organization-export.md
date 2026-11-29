@@ -223,9 +223,21 @@ Imported source identities are recorded in the immutable import audit receipt
 and re-exported as `source_id`; imported historical receipts do not override the
 new local receipt. The latest local completion receipt takes precedence. Request identifiers are regenerated consistently. The target organization keeps its ID; its descriptive row is restored from the
 archive. Its existing administrator account is kept. Users match normalized
-email addresses within the destination only. Other users are inactive with an
-unusable password; an administrator must reset their password and activate them
-before login. A sign-in address belongs to exactly one organization: an
+email addresses within the destination only. An archive that names the sign-in
+address of another account of the destination, active or not (a colleague of the
+importing administrator, whose own address is the one exception), is refused with
+**422**, code `IMPORT_USER_ADDRESS_HELD`, entity `user`, the archived IDs of those users
+and their count. The German sentence names the first address in alphabetical order and
+how many more there are, and says that the import would lock that account and that
+nothing was changed. Nothing is written: the colleague keeps their password, their
+status and their name and can still sign in (an import used to set such an account
+inactive with the unusable password). Mapping an archived actor onto a living
+colleague is not offered. Only accounts of the destination are compared, so an
+address another organization holds never refuses an import, no account of another
+organization is changed, and the answer does not tell whether another organization
+holds an address (see below). The other users, whose address no account of the destination holds,
+are inactive with an unusable password; an administrator must reset their password
+and activate them before login. A sign-in address belongs to exactly one organization: an
 archived user whose address a live account holds (usually the still-existing
 source organization) gets the deterministic non-sign-in address
 `<id>-<destination organization id>@imported.archive.invalid`, and the address
@@ -349,20 +361,19 @@ revocation) ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-fo
 A grant is restored as the archive has it: its grantee, rights, reason, expiry and
 revocation unchanged, and the time it was made (`created_at`). The grantee is the
 account the import maps the archived user to: the importing administrator's own account
-when they carried the archived address; an account the organization already holds under
-that address, which the import sets inactive with the unusable password `!` before it
-inserts any row (the importing administrator's is the one exception), so it is a
-placeholder too and keeps its own name and address; otherwise a new inactive placeholder
+when they carried the archived address, otherwise a new inactive placeholder
 of the archived member (a clerk, a second administrator), who keeps the archived name and
-address and has no credentials. Normally the trigger takes a new grant only for an active
+address and has no credentials. An account of the organization that holds the archived
+address and is not the importing administrator's is neither: the import refuses the
+archive (`IMPORT_USER_ADDRESS_HELD`). Normally the trigger takes a new grant only for an active
 member, only unrevoked, and stamps `created_at` with the clock. For the one grant an import
 is restoring, the same setting (`app.organization_import_person_data_grant`, which now
 names the grant, its grantor and its grantee for every grant) opens three conditions:
 the grantee may be the placeholder the setting names (a colleague deactivated in the
 user list who keeps their password is no placeholder and a direct insert of such a grant
 is still refused, and so is one to an account of another organization; an import never
-meets the first case, because it deactivates a colleague it relinks and sets the unusable
-password), a revoked grant keeps `revoked_at` and `revoked_by`,
+meets the first case, because it refuses an archive that names the address of such an
+account), a revoked grant keeps `revoked_at` and `revoked_by`,
 and the grant keeps its archived `created_at`, which is what lets a grant whose expiry
 has passed restore (a grant must expire after it was created, and the restore used to
 stamp it again). A new grant, written by an administrator, stays as strict as before,
