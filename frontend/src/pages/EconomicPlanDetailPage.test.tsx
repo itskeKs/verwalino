@@ -174,6 +174,20 @@ it("counts the installment months from the plan's first month", async () => {
   expect(row.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (Nov–Jun)");
 });
 it.each([
+  ["a plan shorter than twelve months", "2026-07-01", "2026-09-30", "Vorschuss im Zeitraum"],
+  ["a plan of twelve calendar months touched but not a year", "2026-03-15", "2027-02-28", "Vorschuss im Zeitraum"],
+  ["a calendar year", "2026-01-01", "2026-12-31", "Jahresvorschuss"],
+  ["a year starting mid-year", "2026-07-01", "2027-06-30", "Jahresvorschuss"],
+  ["a year starting mid-month", "2026-07-15", "2027-07-14", "Jahresvorschuss"],
+])("labels the owner advance of %s (%s to %s) %s", async (_case, start, end, label) => {
+  const line = { id: "advance", owner_profile_id: "owner", unit_id: "unit-01", planned_amount: "3000.00", monthly_amount: "1000.00" };
+  mocks({ ...draft, status: "finalized", plan_year: Number(start.slice(0, 4)), period_start: start, period_end: end, lines: [line] });
+  show();
+  const row = (await screen.findByText("3.000,00 €", { exact: true })).closest("table")!;
+  const headers = within(row).getAllByRole("columnheader").map(header => header.textContent);
+  expect(headers).toEqual(["Eigentümer / Einheit", "Anteilsbasis", label, "monatlich"]);
+});
+it.each([
   ["absent lookup data", []],
   ["empty current number", [{ id: "unit-01", number: "", location: "" }]],
   ["lookup failure", new Error("Synthetic lookup failure")],

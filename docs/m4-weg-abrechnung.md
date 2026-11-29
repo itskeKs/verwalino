@@ -876,7 +876,25 @@ from the plan's first calendar month, where a run of equal installments is one e
 Nothing stored changes: the lines, `monthly_amount`, the frozen snapshot and its SHA-256 stay as they
 are. The PDF is rendered on demand from the stored lines (it is not stored as a file), so a finalized
 plan downloaded again shows the installments; a PDF that was handed out earlier is not touched. The
-sentence under the table ("… gleiche Monatsraten …") is unchanged.
+sentence under the table ("… gleiche Monatsraten …") is unchanged except for the advance it names
+(next paragraph).
+
+**Headings of a plan shorter than a year (#751).** „Jahr“ names the amounts of a twelve-month plan
+only. Page (advance column) and PDF (plan-amount and advance columns, and the sentence under the
+table) read `is_twelve_month_period(period_start, period_end)` in `engine/periods.py` (page:
+`lib/planPeriod.ts`, tested against the same periods): a period whose last day is the day before the
+next anniversary of its first day, the longest period a plan may have, is a year, and a twelve-month
+plan keeps its original wording character for character (GoBD).
+
+| Plan period | Plan amount heading | Advance heading |
+|---|---|---|
+| 01.01.–31.12.2026, 01.07.2026–30.06.2027, 15.07.2026–14.07.2027 | `Planbetrag (Jahr)` | `Jahresvorschuss` |
+| 01.07.–30.09.2026 (3.000,00 €) | `Planbetrag (Zeitraum)` | `Vorschuss im Zeitraum` |
+| 15.03.2026–28.02.2027 (twelve calendar months touched, twelve installments, not a year) | `Planbetrag (Zeitraum)` | `Vorschuss im Zeitraum` |
+
+The draft editor's `Geplant (Jahr)`, `Jahresbetrag` and `Rücklagenzuführung (Jahr)` are not part of
+this rule. A finalized short plan downloaded again shows the new headings; its stored lines and
+frozen snapshot are unchanged.
 
 The short-plan count and the owners' time share are separate factors, never multiplied twice: a
 transfer month still splits that month's installment by inclusive owner days (M6 §2.2). Karl until
@@ -1000,7 +1018,7 @@ files are never rewritten for this wording change.
 Formal WEG requirements (SDD §11): property + settlement period; owner + unit(s); **total costs per cost category** (property-wide); **applied key** per item; owner's **MEA share** per cost category; **separate subtotals** allocable/non-allocable/reserve; **expected advance payments** (plan); **settlement balance** (additional payment/credit, resolution-relevant, highlighted); **reserve development**; snapshot checksum/engine version (as in M3). Note that the subject of the resolution is the settlement balance (WEMoG).
 
 ### 8.2 Economic Plan
-Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10).
+Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10). The plan-amount and advance headings follow the plan period (§5.3a).
 
 ### 8.3 Asset Report
 Status of the maintenance reserve (with development); bank account balances (key date); receivables/liabilities (manual, with origin note, §6.4); key date = `period_end`. **Clearly marked note** on which values are manual administrator statements (no automatic derivation from bookings) — transparency instead of feigned correctness.
