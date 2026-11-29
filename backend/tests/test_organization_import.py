@@ -1077,7 +1077,7 @@ REVERSAL_COLUMNS = ('direction', 'amount', 'value_date', 'status', 'booked_at', 
 async def reversed_payment_world(api, world, payment_clock, *, rebooked_reversal=False):
     """One reversed payment (with its re-booking reversed again when asked) and one open payment."""
     bank = await api.post('/api/bank-accounts', json={
-        'property_id': str(world['property']), 'account_type': 'LAUFEND', 'label': 'Archive reversal bank'})
+        'property_id': str(world['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Archive reversal bank'})
     assert bank.status_code == 201, bank.text
     body = {'bank_account_id': bank.json()['id'], 'direction': 'IN', 'amount': '700.00', 'value_date': '2026-03-15',
             'payment_type': 'KALTMIETE', 'tenant_profile_id': str(world['tenant']),
@@ -1160,7 +1160,7 @@ async def test_import_restores_a_reversed_payment_of_a_bank_movement_beside_its_
 ):
     async with api_client(rent_world) as api:
         bank = await api.post('/api/bank-accounts', json={'property_id': str(rent_world['property']),
-            'account_type': 'LAUFEND', 'label': 'Matched reversal bank'})
+            'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Matched reversal bank'})
         assert bank.status_code == 201, bank.text
         payment_clock('2026-03-04T09:00:00')
         movement, (rent, advance) = await bank_matched_split(api, rent_db, rent_world, bank.json()['id'])
@@ -1327,7 +1327,7 @@ async def test_import_keeps_the_owner_account_of_a_reversed_special_payment(
         await rent_db.execute(text("INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)"),
                               {'owner': owner, 'org': rent_world['org'], 'person': person})
         await rent_db.commit()
-        bank = await api.post('/api/bank-accounts', json={'property_id': prop, 'account_type': 'LAUFEND', 'label': 'WEG bank'})
+        bank = await api.post('/api/bank-accounts', json={'property_id': prop, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG bank'})
         assert bank.status_code == 201, bank.text
         body = {'bank_account_id': bank.json()['id'], 'direction': 'IN', 'amount': '400.00', 'value_date': '2026-03-10',
                 'payment_type': 'SONDERZAHLUNG', 'owner_profile_id': str(owner), 'period_year': 2026, 'period_month': 3}
@@ -1420,7 +1420,7 @@ async def rented_form_property(api, world, payment_clock, key):
     lease = await api.post('/api/leases', json={'unit_id': unit.json()['id'], 'tenant_profile_id': str(world['tenant']),
         'valid_from': '2026-01-01', 'base_rent': '700.00', 'advance_payment': '0.00'})
     assert lease.status_code == 201, lease.text
-    bank = await api.post('/api/bank-accounts', json={'property_id': property_id, 'account_type': 'LAUFEND', 'label': 'Probehaus Konto'})
+    bank = await api.post('/api/bank-accounts', json={'property_id': property_id, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Probehaus Konto'})
     assert bank.status_code == 201, bank.text
     payment_clock('2026-06-01T09:00:00')
     payment = await api.post('/api/payments', json={
@@ -1713,7 +1713,7 @@ async def rent_booked_on_a_scoped_account(api, world, *, kind=''):
     """
     scope = await classify_scope(api, world, world[kind + 'property'], 'MIET')
     bank = await api.post('/api/bank-accounts', json={
-        'property_id': str(world[kind + 'property']), 'account_type': 'LAUFEND', 'label': f'Scoped rent {kind or "main"}'})
+        'property_id': str(world[kind + 'property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': f'Scoped rent {kind or "main"}'})
     assert bank.status_code == 201, bank.text
     bank = bank.json()['id']
     classified = await api.post(f'/api/accounting-scopes/{scope}/bindings', json={
@@ -1859,7 +1859,7 @@ async def test_import_restores_a_reversed_payment_on_a_scope_classified_bank_acc
     async with api_client(rent_world) as api:
         scope = await classify_scope(api, rent_world, rent_world['property'], 'MIET')
         bank = await api.post('/api/bank-accounts', json={'property_id': str(rent_world['property']),
-            'account_type': 'LAUFEND', 'label': 'Scoped reversal bank'})
+            'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Scoped reversal bank'})
         assert bank.status_code == 201, bank.text
         classified = await api.post(f'/api/accounting-scopes/{scope}/bindings', json={
             'resource_type': 'bank_account', 'resource_id': bank.json()['id'], 'reason': 'Konto der Mieten'})
@@ -1901,7 +1901,7 @@ async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_
     owner = ids['owners'][0]
     async with levy_client(ids, 'actor') as api:
         bank = await api.post('/api/bank-accounts', json={
-            'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'WEG levy account'})
+            'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG levy account'})
         assert bank.status_code == 201, bank.text
         classified = await api.post(f"/api/accounting-scopes/{ids['scope']}/bindings", json={
             'resource_type': 'bank_account', 'resource_id': bank.json()['id'], 'reason': 'Konto der Eigentümergemeinschaft'})

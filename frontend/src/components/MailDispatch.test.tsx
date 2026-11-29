@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { MailDispatch } from "./MailDispatch";
 import type { MailKind } from "../api/mail";
@@ -161,4 +162,61 @@ it.each(["dunning", "settlement", "invitation"] as const)("links each %s attempt
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener");
   }
+});
+
+const missingAddress = { code: "owner_address_missing", owners: [{ person_id: "p9", name: "Anna Berg" }] };
+const inRouter = (role = "OWNER_ADMIN") => <MemoryRouter>{view(role, "meeting1", "invitation")}</MemoryRouter>;
+
+it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("names the owner without a postal address in a note, not an error, for %s", async role => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [attempt], blocker: missingAddress })));
+  render(inRouter(role));
+  const note = await screen.findByRole("note");
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg");
+  expect(within(note).getByRole("link", { name: "Anna Berg" })).toHaveAttribute("href", "/personen/p9");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/konnte nicht geladen werden|HTTP 422/)).toBeNull();
+  expect(screen.queryByText(/möglicherweise veraltet/)).toBeNull();
+  // No send controls while the precondition is open, but the attempts stay listed.
+  expect(screen.queryByLabelText("E-Mail-Empfänger")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Versand bestätigen/ })).toBeNull();
+  expect(screen.getByText("SMTP angenommen (kein Zustellnachweis)")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Versand-PDF öffnen" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Versandhistorie neu laden" })).toBeEnabled();
+});
+
+it("names every owner without a postal address and links each person", async () => {
+  const owners = [{ person_id: "p9", name: "Anna Berg" }, { person_id: "p8", name: "Karl Weiß" }, { person_id: "p7", name: "" }];
+  vi.stubGlobal("fetch", vi.fn(async () => json({ recipients, attempts: [], blocker: { code: "owner_address_missing", owners } })));
+  render(inRouter());
+  const note = await screen.findByRole("note");
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg, Karl Weiß, Person ohne Namen");
+  expect(within(note).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["/personen/p9", "/personen/p8", "/personen/p7"]);
+});
+
+it("says that no owner is entered at the meeting date and links the units of the property", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ recipients: [], attempts: [], blocker: { code: "no_owner_at_meeting_date", property_id: "prop1" } })));
+  render(inRouter());
+  const note = await screen.findByRole("note");
+  expect(note).toHaveTextContent("Zum Versammlungstermin ist noch kein Eigentümer eingetragen.");
+  expect(within(note).getByRole("link", { name: "Einheiten" })).toHaveAttribute("href", "/objekte/prop1");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByLabelText("E-Mail-Empfänger")).toBeNull();
+  expect(screen.getByText("Noch keine Versandversuche.")).toBeVisible();
+});
+
+it("offers the recipients again once the history has no open precondition", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(json({ recipients, attempts: [], blocker: missingAddress }))
+    .mockResolvedValue(json({ recipients, attempts: [], blocker: null })));
+  render(inRouter());
+  await screen.findByRole("note");
+  fireEvent.click(screen.getByRole("button", { name: "Versandhistorie neu laden" }));
+  await screen.findByLabelText("E-Mail-Empfänger");
+  expect(screen.queryByRole("note")).toBeNull();
+});
+
+it("keeps the error line for a real load failure of an invitation history", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ detail: "Interner Fehler" }, 500)));
+  render(inRouter());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Versandhistorie konnte nicht geladen werden: HTTP 500: Interner Fehler");
+  expect(screen.queryByRole("note")).toBeNull();
 });

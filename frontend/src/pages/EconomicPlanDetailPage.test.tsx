@@ -151,6 +151,28 @@ it.each(["draft", "finalized"])("associates each unit with its own stored advanc
     expect(row.getByText(monthly, { exact: true })).toBeInTheDocument();
   }
 });
+it.each(["draft", "finalized"])("shows an uneven annual advance as its installment split and an even one as one amount in the %s view", async status => {
+  // 1.000,00 is 4 x 83,34 + 8 x 83,33; 1.200,00 is twelve times 100,00.
+  const lines = [
+    { id: "uneven", owner_profile_id: "owner", unit_id: "unit-01", planned_amount: "1000.00", monthly_amount: "83.34" },
+    { id: "even", owner_profile_id: "owner", unit_id: "unit-02", planned_amount: "1200.00", monthly_amount: "100.00" },
+  ];
+  mocks({ ...draft, status, plan_year: 2026, period_start: "2026-01-01", period_end: "2026-12-31", lines });
+  show();
+  const uneven = within((await screen.findByText("1.000,00 €", { exact: true })).closest("tr")!);
+  expect(uneven.getByText("83,34 €", { exact: true })).toHaveTextContent("83,34 € (Jan–Apr)");
+  expect(uneven.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (Mai–Dez)");
+  const even = within(screen.getByText("1.200,00 €", { exact: true }).closest("tr")!);
+  expect(even.getByText("100,00 €", { exact: true })).toHaveTextContent(/^100,00 €$/);
+});
+it("counts the installment months from the plan's first month", async () => {
+  const line = { id: "uneven", owner_profile_id: "owner", unit_id: "unit-01", planned_amount: "1000.00", monthly_amount: "83.34" };
+  mocks({ ...draft, status: "finalized", plan_year: 2026, period_start: "2026-07-01", period_end: "2027-06-30", lines: [line] });
+  show();
+  const row = within((await screen.findByText("1.000,00 €", { exact: true })).closest("tr")!);
+  expect(row.getByText("83,34 €", { exact: true })).toHaveTextContent("83,34 € (Jul–Okt)");
+  expect(row.getByText("83,33 €", { exact: true })).toHaveTextContent("83,33 € (Nov–Jun)");
+});
 it.each([
   ["absent lookup data", []],
   ["empty current number", [{ id: "unit-01", number: "", location: "" }]],

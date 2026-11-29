@@ -418,3 +418,14 @@ def test_external_target_skips_the_mail_features_that_need_the_local_app(monkeyp
     assert [mark.name for mark in item.markers] == (['skip'] if skipped else [])
     if skipped:
         assert 'Mailpit' in item.markers[0].kwargs['reason']
+
+
+def test_external_target_skips_the_address_probing_scenario(monkeypatch):
+    from types import SimpleNamespace
+    from tests.bdd.conftest import pytest_collection_modifyitems
+
+    monkeypatch.setenv('VERWALINO_TARGET_URL', 'http://synthetic.invalid')
+    item = scenario_item('sign_in_address_probing.feature')
+    pytest_collection_modifyitems(SimpleNamespace(getoption=lambda *args, **kwargs: True), [item])
+    assert [mark.name for mark in item.markers] == ['skip']
+    assert 'two organizations' in item.markers[0].kwargs['reason']

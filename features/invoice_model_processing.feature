@@ -56,6 +56,25 @@ Feature: Invoices read by the organization's AI models
     And the original can still be downloaded
     And the invoice shows no usage
 
+  Scenario: Starts that sent nothing do not use up the three attempts of an invoice
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the organization has not set up the AI import
+    When the administrator uploads a scanned building-insurance invoice and the worker processes it
+    And the administrator starts the processing once more and the worker processes it three times
+    Then the invoice says that the AI import is not set up and proposes nothing
+    And nothing was sent to a provider
+    And the invoice shows no usage
+    When the organization sets up the AI import with its own key and both models and the administrator starts the processing once more
+    Then the invoice proposes 312,00 EUR dated 15 January 2026 from "Mustermann Versicherungen AG"
+
+  Scenario: Three attempts that sent a request stop the restart
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And the organization has enabled the AI import with its own key and both models
+    When the administrator uploads a scanned building-insurance invoice whose extraction fails at the provider and the worker processes it
+    And the administrator starts the processing once more and the worker processes it twice
+    Then the administrator cannot start the processing a fourth time
+    And the invoice shows the usage of the three attempts that sent a request
+
   Scenario: Another organization cannot see what an invoice used
     Given an administrator of "Verwaltung Alpha" is signed in
     And the organization has enabled the AI import with its own key and both models
