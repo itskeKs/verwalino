@@ -1543,8 +1543,11 @@ def link_resolution_on_the_page(browser_world, weg_balance):
                    'anna': b.page.get_by_role('heading', name='Anna Berg', exact=True).locator('..')}
         for name in parts:
             if await located[name].count():
-                await located[name].scroll_into_view_if_needed()
+                # A viewport as tall as the part keeps the sticky header off the capture (as for #899).
+                height = await located[name].evaluate('el => Math.ceil(el.getBoundingClientRect().height) + 400')
+                await b.page.set_viewport_size({'width': width, 'height': max(1000, height)})
                 await located[name].screenshot(path=str(directory / f'{state}-{name}-{width}.png'), animations='disabled')
+        await b.page.set_viewport_size({'width': width, 'height': 1000})
 
     async def check():
         await b.visit(f"/weg-abrechnungen/{w['run']}")

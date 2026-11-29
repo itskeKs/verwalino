@@ -101,7 +101,6 @@ async def _frozen(db, run):
         total_cost, balance FROM settlement_run WHERE id=:run'''), {'run': run})).one()
     lines = (await db.execute(text('SELECT to_jsonb(l) FROM settlement_line l WHERE settlement_run_id=:run ORDER BY id'),
                               {'run': run})).scalars().all()
-    await db.rollback()
     return tuple(statement), lines
 
 
@@ -229,7 +228,8 @@ async def test_the_link_is_frozen_and_only_a_valid_row_can_be_written(client_a_a
         with pytest.raises(DBAPIError, match='linked once to an adopted resolution'):
             async with db.begin_nested():
                 await db.execute(insert, {'run': w['run'], 'org': org, 'resolution': resolution})
-    assert (await db.execute(text('SELECT resolution_id, resolution_date FROM settlement_run_resolution'))).all() == [
+    assert (await db.execute(text('SELECT resolution_id, resolution_date FROM settlement_run_resolution '
+                                  'WHERE settlement_run_id=:run'), {'run': w['run']})).all() == [
         (uuid.UUID(w['accepted']), date(2026, 4, 20))]
 
 
