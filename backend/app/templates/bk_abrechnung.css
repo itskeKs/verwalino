@@ -72,4 +72,5 @@ tr.balance td {
     border-top: 0.5pt solid #ccc;
     padding-top: 0.3cm;
 }
+.hint .objection-notice { margin: 0.4cm 0 0 0; break-inside: avoid; }
 .integrity { font-size: 7.5pt; color: #888; margin-top: 0.4cm; word-break: break-all; }

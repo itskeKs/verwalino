@@ -8,9 +8,11 @@ interface ScopeChoice {
 }
 
 /** Explicit financial context; the server filters by the required live capability. */
-export function AccountingScopeSelector({ propertyId, value, onChange, kind, capability = "prepare", onValidityChange }: {
+export function AccountingScopeSelector({ propertyId, value, onChange, kind, capability = "prepare", onValidityChange, label = "Abrechnungskreis" }: {
   propertyId?: string; value?: string | null; onChange: (id: string | null) => void;
   onValidityChange?: (valid: boolean) => void;
+  /** Names the field where a page shows two selectors, so that a message can point at one of them. */
+  label?: string;
   kind?: "WEG" | "MIET"; capability?: "prepare" | "read" | "export";
 }) {
   const [selected, setSelected] = useState<ScopeChoice | null>(null);
@@ -39,7 +41,7 @@ export function AccountingScopeSelector({ propertyId, value, onChange, kind, cap
   if (kind) query.set("scope_type", kind);
   return <div className="min-w-0"><SearchChoice<ScopeChoice>
     endpoint={`/api/accounting-scopes/page?${query}`}
-    label="Abrechnungskreis"
+    label={label}
     value={value ? (matches && selected ? selected : {
       id: value, label: error ? "Übernommener Kreis nicht verfügbar – bitte neu wählen" : "Abrechnungskreis wird geprüft…",
       scope_type: "", valid_from: "", valid_to: null,
