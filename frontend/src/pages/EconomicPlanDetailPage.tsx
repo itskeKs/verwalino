@@ -33,6 +33,7 @@ import { AuthCtx } from "../auth/useAuth";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
+import { planAdvanceLabel } from "../lib/planPeriod";
 import { normalizePlanAmount } from "../api/previousPlan";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
@@ -376,7 +377,7 @@ export function EconomicPlanDetailPage() {
           <h2>Hausgeld-Vorschüsse je Eigentümer</h2>
           <div className="overflow-x-auto">
             <table className="data-table">
-              <thead><tr><th>Eigentümer / Einheit</th><th>Anteilsbasis</th><th style={{ textAlign: "right" }}>Jahresvorschuss</th><th style={{ textAlign: "right" }}>monatlich</th></tr></thead>
+              <thead><tr><th>Eigentümer / Einheit</th><th>Anteilsbasis</th><th style={{ textAlign: "right" }}>{planAdvanceLabel(plan.period_start, plan.period_end)}</th><th style={{ textAlign: "right" }}>monatlich</th></tr></thead>
               <tbody>
                 {ownerLines.map((l: EconomicPlanLine) => (
                   <tr key={l.id}>
