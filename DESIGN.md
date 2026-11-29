@@ -1205,6 +1205,10 @@ do not assert tax completeness. A real CSV link uses the same displayed selectio
 and reports export errors inline. Loading and retry belong to the panel, leaving
 the overview visible; changing property, year or scope removes the old panel and
 suppresses late responses/downloads. The existing year-overview CSV stays separate.
+The section belongs to MIET and MISCH properties: Anlage V is the form of an owner who lets a unit,
+not of the community, so the overview of a WEG property shows its tables and CSV and no Anlage V
+section. The page decides that from the property's management type (`offersAnlageV` in
+`lib/anlageV.ts`), as the API does (`offers_anlage_v`).
 The income table labels deposits "Kaution (durchlaufend)", reserve payouts
 "Rücklagenentnahme (durchlaufend)" and tenant backpayments "Nachzahlung (Mieter)".
 The server's income total excludes trust deposits and reserve payouts while

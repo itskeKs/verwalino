@@ -808,6 +808,17 @@ panel shows the server amounts as `1.234,56 €`, including zero lines, exclusio
 and unknown categories. A changed selection removes the old panel and download;
 loading, retry and export failures are shown inline without discarding the overview.
 
+Anlage V is the tax form of an owner who lets a unit, not of the community (owner
+decision on #472, implemented in #579): `offers_anlage_v` in `engine/anlage_v.py` is the
+one place that says which management types get it, every type but WEG. Both endpoints
+(`/property-year/anlage-v` and `.csv`) depend on the year report and then refuse a WEG
+property with 422 and the German reason „Die Anlage V ist das Steuerformular eines
+Eigentümers, der seine Einheit vermietet, nicht der Gemeinschaft. Für ein WEG-Objekt wird
+sie nicht angeboten.“; unknown or foreign properties, scopes and missing rights answer as
+before (the refusal comes last). `/berichte` shows no panel for a WEG property and does
+not request the summary; the year overview, its tables and its CSV are unchanged. An
+Anlage V per owner share is deferred to the owner portal.
+
 The separate `GET /api/reports/property-year/anlage-v.csv` keeps the existing year
 CSV contract unchanged. It requires the same additional scope and source export
 permissions, rechecked after rendering. Its seven German columns are `Objekt`,
@@ -857,8 +868,9 @@ calendar year and complete authorized scope do not enter the mapping. Every amou
 eligible for the section total is counted once: **mapped + unassigned = report total**.
 The visible unassigned list also retains deposits and non-WEG owner receipts with
 their original amounts; those non-income rows are excluded from the income
-reconciliation's unassigned total. WEG owner receipts remain counted but unassigned
-for Anlage V. Excluded expense categories still count in expense reconciliation. Refunds/credits keep
+reconciliation's unassigned total. WEG owner receipts count as income of the year
+overview only; no Anlage V is offered for a WEG property. Excluded expense categories
+still count in expense reconciliation. Refunds/credits keep
 their signs. No redistribution or sub-cent rounding is needed; the source is already
 cent-exact. An inconsistent input total is refused. Tables are validated at import
 (duplicate categories cannot silently overwrite each other); organization-specific
