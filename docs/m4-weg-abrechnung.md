@@ -218,7 +218,7 @@ settlement balance (per UNIT, #899)
    − special levy Soll of the unit            (resolved levies due in the period, #405)
 ```
 
-**Since engine `m4.14.0` (#899) the settlement balance is one amount per unit**, and it is given to the owners of the unit on one **key date**, not split between seller and buyer by their days of ownership (owner decisions on #788 of 2026-11-22 and 2026-11-23): the key date is the last day of the settlement period (`period_end`), co-owners receive it by their shares on that day, and it is **provisional** (the statement links no resolution yet; the day of the resolution as key date is #901). Example (plan 12.000,00 EUR, Anna owner until 30.06.2026 and Bernd from 01.07., each paid 6 × 1.000,00 EUR): costs 13.500,00 EUR give Bernd +1.500,00 EUR (Nachschuss) and Anna none (before: +694,52 EUR for Anna and +805,48 EUR for Bernd); costs 10.800,00 EUR give Bernd −1.200,00 EUR (Guthaben; before: −644,38 EUR and −555,62 EUR); costs of 12.000,00 EUR give 0,00 EUR. The sum over all units is the sum of the owners' balances of the earlier engine on the same inputs. Statements of engine `m4.13.0` and earlier keep the settlement balance per owner by days of ownership (§2.2, §4.3).
+**Since engine `m4.14.0` (#899) the settlement balance is one amount per unit**, and it is given to the owners of the unit on one **key date**, not split between seller and buyer by their days of ownership (owner decisions on #788 of 2026-11-22 and 2026-11-23): the key date is the last day of the settlement period (`period_end`), co-owners receive it by their shares on that day, and it is **provisional** until the accepted resolution of the owners' meeting is linked to the finalized statement (#900, §2.2); the day of the resolution as key date is #901. Example (plan 12.000,00 EUR, Anna owner until 30.06.2026 and Bernd from 01.07., each paid 6 × 1.000,00 EUR): costs 13.500,00 EUR give Bernd +1.500,00 EUR (Nachschuss) and Anna none (before: +694,52 EUR for Anna and +805,48 EUR for Bernd); costs 10.800,00 EUR give Bernd −1.200,00 EUR (Guthaben; before: −644,38 EUR and −555,62 EUR); costs of 12.000,00 EUR give 0,00 EUR. The sum over all units is the sum of the owners' balances of the earlier engine on the same inputs. Statements of engine `m4.13.0` and earlier keep the settlement balance per owner by days of ownership (§2.2, §4.3).
 
 - **Settlement balance > 0 → additional payment (Nachschuss)** (the owner owes more than the plan provided for).
 - **Settlement balance < 0 → adjustment credit / reduction** (the plan Soll budgeted more for the owner than the actual costs came to).
@@ -243,8 +243,25 @@ The settlement discloses, per owner, in a **structured** way (in `settlement_lin
 | **Settlement balance (additional payment/credit)** | `settlement_line(line_type='ABRECHNUNGSSPITZE')` (new) + payload `abrechnungsspitze` | = proportional actual costs + planned reserve Soll − expected advance payments − special levy Soll (§2.1, ADR-0007 amendments #401, #405). **The amount relevant for the resolution.** From engine `m4.14.0` it is computed per **unit** and the owner's `abrechnungsspitze` is the sum of the shares of the units the owner receives as owner on the key date (§2.4); 0,00 for an owner who receives none. |
 | **Settlement balance per unit and its recipients (#899)** | payload `result.units` (+ `inputs.plan_units`); no statement line | per unit: `cost_total`, `plan_reserve_soll`, `plan_advance` (the unit's Hausgeld Soll, all owners together), `levy_soll`, `abrechnungsspitze`, the `key_date` and the `recipients` with their cent-exact amounts; only for engine `m4.14.0` and later. |
 | **Owner's reserve contribution** | `settlement_line(line_type='RESERVE_CONTRIBUTION')` (new) | disclosed separately, **not a cost item** (§3). |
+| **Resolution of the settlement balance (#900)** | table `settlement_run_resolution` (migration 0212): `resolution_id`, `resolution_date`; not in the payload | the accepted resolution of the owners' meeting that resolved the statement, linked once after finalization; the statement, its payload, digest and lines do not change. |
 | **Reserve development** (property-wide) | dedicated `RESERVE_*` lines (§3.3) | Opening/contribution/withdrawal/closing. |
 | **(For information) advance payments actually made / payment status** | `settlement_line(line_type='ADVANCE_PAYMENT')` optional + payload | **separate** from the balance (§2.1); derived from booked Hausgeld (§2.4); older snapshots retain their captured values. |
+
+**The resolution of the owners' meeting (#900).** The statement is finalized first and the resolution is linked
+afterwards, there is no separate draft PDF for the invitation (owner decision on #788, 2026-11-23, „Erst
+festschreiben“). `PUT /api/weg-settlements/{run_id}/resolution` with `resolution_id` links a finalized
+Jahresabrechnung once to an accepted (`ANGENOMMEN`) resolution of a meeting of the same property: a draft is refused
+with 422 („Ein Beschluss wird erst der finalisierten Jahresabrechnung zugeordnet.“), a rejected resolution with 422
+(„Die Abrechnungsspitze braucht einen angenommenen Beschluss.“), a resolution of another property or one the user may
+not read with 404 („Beschluss in diesem Objekt nicht gefunden.“), a foreign or unknown statement with 404, a second
+different resolution with 409 („Der Beschlussbezug ist bereits festgeschrieben.“); the identical request again answers
+the same. Linking needs the `approve` capability of the statement's accounting scope, like finalizing, and writes the
+audit event `settlement.weg.resolution_linked`. The day of the resolution („Tag des Beschlusses“) is the date of the
+resolution's entry in the Beschluss-Sammlung, also for an Umlaufbeschluss, and the date of its meeting when it has no
+entry (owner decision on #900, 2026-11-28); it is frozen in the link when the link is written. The statement read
+(`GET`, list, the `PUT` answer) carries `resolution_id` and `resolution_date`. Only with a link do page and PDF say
+„beschlossen am <Tag>“ (below); the link changes no amount, line, payload or digest, and a statement without a link
+renders exactly as before, also one computed before this change.
 
 From engine `m4.14.0` the owner's cost lines, subtotals and `owner_cost_total` are the owner's shares of the
 cost of the units the owner owns on the key date (a sole owner bears the whole unit, co-owners their shares of
@@ -399,8 +416,16 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   owner who receives one), „Hausgeld-Soll laut Wirtschaftsplan“ (the owner's own), „Hausgeld gezahlt“, „Rückstand /
   Guthaben aus Hausgeld“, the levy rows and „Zahlbetrag“. A former owner has no Spitze row, and a sentence names each
   unit whose owner on the key date is someone else. The Spitze is called provisional (the copy is a proposal; the
-  decisions name none) because no resolution is linked to the statement; „beschlossen, § 28 Abs. 2 WEG“ stays on the
-  statements of engines before `m4.14.0`, whose layout, text and PDF bytes do not change.
+  decisions name none) while no resolution is linked to the statement; „beschlossen, § 28 Abs. 2 WEG“ stays on the
+  statements of engines before `m4.14.0`, whose layout, text and PDF bytes do not change without a link.
+- **With a linked resolution (#900)** the three Spitze rows read „(beschlossen am 20.04.2027)“ instead of
+  „(vorläufig)“, the explanation says the Spitze „ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG)“ instead of
+  „vorläufig, solange kein Beschluss verknüpft ist“, and on a statement of an earlier engine the label reads
+  „Abrechnungsspitze (beschlossen am 20.04.2027, § 28 Abs. 2 WEG)“ and the sentence „Nur die Abrechnungsspitze ist am
+  20.04.2027 beschlossen“. The page shows a card „Beschluss der Eigentümerversammlung“ on a finalized statement: without
+  a link „Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.“ and the one-time choice „Beschluss
+  einmalig zuordnen“ among the property's accepted resolutions (date · TOP · wording, as on the special levy page) with
+  the button „Beschluss zuordnen“; with a link „Die Abrechnungsspitze ist am 20.04.2027 beschlossen.“
 - The page and PDF of those earlier engines label the four financial figures “Abrechnungsspitze (beschlossen,
   § 28 Abs. 2 WEG)”, “Hausgeld-Soll laut Wirtschaftsplan”, “Hausgeld gezahlt”,
   “Rückstand / Guthaben aus Hausgeld”, followed by “Zahlbetrag”. With levy figures in the payload

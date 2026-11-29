@@ -957,6 +957,11 @@ export function wegRunPdfUrl(id: string): string {
   return `/api/weg-settlements/${id}/pdf`;
 }
 
+/** Links the finalized statement once to the accepted resolution that resolved its Abrechnungsspitze (#900). */
+export function linkWegRunResolution(id: string, resolutionId: string): Promise<WegRun> {
+  return api.put<WegRun>(`/api/weg-settlements/${encodeURIComponent(id)}/resolution`, { resolution_id: resolutionId });
+}
+
 // --- M4: Vermoegensbericht (asset report) ---
 
 export function createAssetReport(body: AssetReportCreate): Promise<WegRun> {
