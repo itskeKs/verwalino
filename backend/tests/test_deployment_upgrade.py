@@ -174,7 +174,7 @@ async def test_heating_split_downgrade_refuses_populated_heating_data(rent_world
     w = rent_world
     async with api_client(w) as api:
         response = await api.post('/api/bank-accounts', json={'property_id': str(w['property']),
-            'account_type': 'LAUFEND', 'label': 'Heating downgrade fixture'})
+            'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Heating downgrade fixture'})
         assert response.status_code == 201, response.text
         bank = uuid.UUID(response.json()['id'])
     statements = {
