@@ -309,7 +309,7 @@ async def test_the_function_answers_nothing_for_an_id_or_an_organization_that_is
 
 
 async def test_the_function_counts_while_an_input_of_the_property_is_unclassified(migrator_session, scope_seed):
-    """0212: whether the inputs of the property are classified decides whether a statement can be computed, not how often
+    """0213: whether the inputs of the property are classified decides whether a statement can be computed, not how often
     an item was demanded in issued notices (0203 answered 0 for any bank account, payment, cost entry, settlement run or
     plan that no scope had classified)."""
     ids = await statement_fixture(migrator_session, scope_seed, 'lease')
@@ -324,7 +324,7 @@ async def test_the_function_counts_while_an_input_of_the_property_is_unclassifie
 
 
 async def test_the_function_reads_issued_notices_of_the_callers_organization_and_nothing_else(migrator_session, scope_seed):
-    """0212: the callers admit the caller to the lease and its scope before they ask, so the function adds no second
+    """0213: the callers admit the caller to the lease and its scope before they ask, so the function adds no second
     admission: a lease the selected scope does not cover, a member without a grant for it and an unscoped session get the
     number too. It is still one number of the caller's own organization (the test above and below)."""
     ids = await statement_fixture(migrator_session, scope_seed, 'lease')
@@ -360,7 +360,7 @@ async def test_it_has_definer_rights_a_fixed_search_path_and_executes_for_the_ru
 
 
 FIRST_REVISION = 'migrations.versions.0203_dunning_level_across_scopes'
-SUCCESSOR_REVISION = 'migrations.versions.0212_dunning_demand_count_without_input_check'
+SUCCESSOR_REVISION = 'migrations.versions.0213_dunning_demand_count_without_input_check'
 FUNCTIONS = text("""SELECT p.oid::regprocedure::text,pg_get_functiondef(p.oid),p.proacl::text,p.proconfig,p.proowner
     FROM pg_proc p WHERE p.pronamespace='public'::regnamespace ORDER BY 1""")
 
@@ -391,7 +391,7 @@ def test_0203_adds_and_drops_only_the_function():
         engine.dispose()
 
 
-def test_0212_replaces_the_function_and_its_downgrade_restores_the_function_of_0203_exactly():
+def test_0213_replaces_the_function_and_its_downgrade_restores_the_function_of_0203_exactly():
     first = importlib.import_module(FIRST_REVISION)
     successor = importlib.import_module(SUCCESSOR_REVISION)
     engine = create_engine(MIGRATOR_SYNC_URL)
@@ -402,7 +402,7 @@ def test_0212_replaces_the_function_and_its_downgrade_restores_the_function_of_0
                 head = _functions(db)
                 successor.downgrade()
                 restored = _functions(db)
-                # Only the function changes; the body of 0203 asks the context check, the body of 0212 does not.
+                # Only the function changes; the body of 0203 asks the context check, the body of 0213 does not.
                 assert {key: value for key, value in restored.items() if key != SIGNATURE} == {
                     key: value for key, value in head.items() if key != SIGNATURE}
                 assert 'payment_computation_context_valid' in restored[SIGNATURE][0]
