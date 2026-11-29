@@ -16,7 +16,10 @@ the link is a row of its own, written once and never changed or removed (GoBD):
   still change, and the day is frozen with the link), and refuses every UPDATE and DELETE. Every refusal is the same
   error, so the definer lookup answers nothing about other organizations' rows;
 * row-level security: a link is visible with its statement; writing one needs an administrator or clerk with the
-  ``approve`` capability of the statement's accounting scope (as finalizing does) who may read the resolution.
+  ``approve`` capability of the statement's accounting scope (as finalizing does) who may read the resolution. The
+  resolution check goes through ``settlement_run_resolution_readable()``, whose body calls 0066's
+  ``property_meeting_access()``, so the policy does not depend on that function (as 0127's ``special_levy_sources()``)
+  and the downgrade of 0066 can still drop it.
 
 The guard refuses DELETE, so the retention catalog of 0147 classifies the new table as ``retain`` (its rows are
 evidence of a finalized statement, which is retained); no existing table gains a DELETE trigger. The table has no text
@@ -74,6 +77,14 @@ def upgrade():
     END $$;
     REVOKE ALL ON FUNCTION guard_settlement_run_resolution() FROM PUBLIC;
 
+    CREATE FUNCTION settlement_run_resolution_readable(org uuid, resolution uuid) RETURNS boolean
+      LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+    BEGIN
+      RETURN public.property_meeting_access(org,'resolution',resolution,'read');
+    END $$;
+    REVOKE ALL ON FUNCTION settlement_run_resolution_readable(uuid,uuid) FROM PUBLIC;
+    GRANT EXECUTE ON FUNCTION settlement_run_resolution_readable(uuid,uuid) TO app_rw;
+
     ALTER TABLE settlement_run_resolution ENABLE ROW LEVEL SECURITY;
     ALTER TABLE settlement_run_resolution FORCE ROW LEVEL SECURITY;
     GRANT SELECT,INSERT ON settlement_run_resolution TO app_rw;
@@ -91,7 +102,7 @@ def upgrade():
       AND EXISTS(SELECT 1 FROM settlement_run s
         WHERE s.organization_id=settlement_run_resolution.organization_id AND s.id=settlement_run_id)
       AND financial_scope_access(organization_id,'settlement_run',settlement_run_id,'approve')
-      AND property_meeting_access(organization_id,'resolution',resolution_id,'read'));
+      AND settlement_run_resolution_readable(organization_id,resolution_id));
     """)
 
 
@@ -100,6 +111,6 @@ def downgrade():
       THEN RAISE EXCEPTION 'Cannot discard the resolution links of finalized statements'; END IF; END $$""")
     op.execute("""
     DROP TABLE settlement_run_resolution;
-    DROP FUNCTION guard_settlement_run_resolution();
+    DROP FUNCTION guard_settlement_run_resolution(),settlement_run_resolution_readable(uuid,uuid);
     ALTER TABLE resolution DROP CONSTRAINT uq_resolution_organization_id;
     """)
