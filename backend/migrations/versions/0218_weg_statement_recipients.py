@@ -36,16 +36,16 @@ transaction, in the new organization-scoped table `settlement_run_recipient`, on
 `downgrade()` refuses while a recipient exists and drops the table, its two functions, the trigger on the link and the
 unique constraint of the link. No existing row changes.
 
-Revision ID: 0216
-Revises: 0215
+Revision ID: 0218
+Revises: 0217
 """
 from importlib import import_module
 
 from alembic import op
 from sqlalchemy import text
 
-revision = '0216'
-down_revision = '0215'
+revision = '0218'
+down_revision = '0217'
 branch_labels = None
 depends_on = None
 
@@ -70,18 +70,18 @@ def retention(reverse=False):
     if reverse:
         assert plan.count(PLAN_EDGE) == 1
         op.execute(plan.replace(PLAN_EDGE, '', 1))
-        previous._copy_function('person_retention_categories_before0216()', 'person_retention_categories_before0216',
+        previous._copy_function('person_retention_categories_before0218()', 'person_retention_categories_before0218',
                                 'person_retention_categories')
-        op.execute('DROP FUNCTION person_retention_categories_before0216()')
+        op.execute('DROP FUNCTION person_retention_categories_before0218()')
         return
     previous._copy_function('person_retention_categories()', 'person_retention_categories',
-                            'person_retention_categories_before0216')
-    op.execute('REVOKE ALL ON FUNCTION person_retention_categories_before0216() FROM PUBLIC,app_rw,app_worker,app_review')
+                            'person_retention_categories_before0218')
+    op.execute('REVOKE ALL ON FUNCTION person_retention_categories_before0218() FROM PUBLIC,app_rw,app_worker,app_review')
     op.execute(r'''
     CREATE OR REPLACE FUNCTION public.person_retention_categories() RETURNS TABLE(
       entity_type text,kind text,retain_when text,recipient_join text,until_sql text,coherent_sql text,access_sql text)
       LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $catalog$
-      SELECT * FROM public.person_retention_categories_before0216()
+      SELECT * FROM public.person_retention_categories_before0218()
       UNION ALL SELECT 'settlement_run','FINALIZED_OWNERSHIP',
         $q$t.status='finalized' AND t.run_type='WEG_JAHRESABRECHNUNG'$q$,
         $q$JOIN public.settlement_run_recipient r ON r.settlement_run_id=t.id

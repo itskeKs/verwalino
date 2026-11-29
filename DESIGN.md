@@ -901,6 +901,21 @@ native mobile PDF gestures and printer output remain untested.
 | Before | [View](docs/assets/design/dunning-destination/before-1280.png) | [View](docs/assets/design/dunning-destination/before-360.png) |
 | After | [View](docs/assets/design/dunning-destination/after-1280.png) | [View](docs/assets/design/dunning-destination/after-360.png) |
 
+A draft whose level moved since it was made (another notice for the same items was issued meanwhile) is
+refused at issue and stays a draft with both buttons usable. The detail page shows the API's sentence in its
+red `Fehler:` banner and scrolls the banner into view, because the buttons end a long page and the banner
+stands above the first card: „Seit dem Anlegen dieses Entwurfs hat sich geändert, wie oft dieselben
+Positionen schon angemahnt wurden: Der Entwurf ist als Mahnstufe 1 angelegt, wäre jetzt aber Mahnstufe 2.
+Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ It wraps within the page width at 360 px.
+
+Synthetic January rent of 700,00 EUR with two drafts for it, the first issued, from the shared test
+database; before the change the second draft was issued as a second `Zahlungserinnerung`:
+
+| Draft whose level moved | 1280 px | 360 px |
+|---|---|---|
+| Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
+| After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
+
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
 the standard responsive form grid, with fees stacked at 360 px. Organization
@@ -1011,6 +1026,22 @@ amount when all are equal and otherwise as one line per run of equal installment
 months in muted small text (`83,34 € (Jan–Apr)`, `83,33 € (Mai–Dez)`, formats in "Number, money,
 date and size formats"). The amounts stay unbroken and the column scrolls with its table at
 360 px. The plan PDF prints the same lines with `EUR` in its `Monatlich (Hausgeld)` column.
+
+The advance column of an owner-advance row is headed `Jahresvorschuss` for a twelve-month plan and
+`Vorschuss im Zeitraum` for a shorter one; the plan PDF heads its plan-amount column `Planbetrag (Jahr)`
+or `Planbetrag (Zeitraum)` and its advance column alike (#751). A year is a period whose last day is
+the day before the next anniversary of its first day (`lib/planPeriod.ts`), so 01.07.–30.06. and
+15.07.–14.07. are years and 15.03.–28.02. is not. The draft editor's `Geplant (Jahr)`,
+`Jahresbetrag` and `Rücklagenzuführung (Jahr)` keep their wording.
+
+Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
+3.000,00 € and zero reserve, finalized; the 360 px views are scrolled to the amounts. Before views
+show main revision `cd8d1737`, after views this change.
+
+| Plan period | 1280 px | 360 px |
+| --- | --- | --- |
+| 01.07.–30.09.2026 | [before](docs/assets/design/economic-plan-period-labels/period-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/period-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-360.png) |
+| 01.01.–31.12.2026 | [before](docs/assets/design/economic-plan-period-labels/year-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/year-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-360.png) |
 
 Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
 1.000,00 € and zero reserve, 1.000,00 € being 4 × 83,34 € + 8 × 83,33 €; the 360 px views are
@@ -1439,6 +1470,29 @@ required. The 360 px after image scrolls the cost table to the annual amount.
 |---|---|---|
 | Before: missing editor row | [Desktop](docs/assets/design/economic-plan-reserve/reopen-before-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-before-360.png) |
 | After: editable 7,200 EUR cost | [Desktop](docs/assets/design/economic-plan-reserve/reopen-after-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-after-360.png) |
+
+### Economic plan refused calculation
+
+When “Berechnen” or “Finalisieren” of a draft is refused by the calculation (for example co-owner
+shares that add up to neither 1 nor 100), the draft shows no result of an earlier calculation: the
+refusal discards the draft's stored lines and addressees, so `Hausgeld-Vorschüsse je Eigentümer`,
+`Geplante Kosten (berechnet)` and the document addressees disappear, and they stay away after
+loading the page again. The cost rows and the reserve of the last calculation stay editable. After a
+refusal the page loads the plan again and replaces what it shows; any other failed request leaves
+the shown plan as the server holds it. The “Fehler:” card is scrolled into view
+(`scrollIntoView({ block: "nearest" })` on the page's scroll area) when its text appears, because the
+buttons that raise it sit below it. A finalized plan is never touched by a refusal.
+
+Synthetic test-database WEG with two units of 500 MEA, Bernd and Carla owning unit 1 with shares of 50
+and 50, 12.000,00 € of planned costs and zero reserve (250,00 € per month each). Carla's share is then
+corrected to 30 and the plan is calculated again. Before views show main revision `cd8d1737`, after
+views this change.
+
+| Refused calculation | 1280 px | 360 px |
+|---|---|---|
+| Right after “Berechnen” | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-360.png) |
+| Same page scrolled to its end | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-360.png) |
+| After loading the page again | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-360.png) |
 
 ### Rent and owner account due-date split
 

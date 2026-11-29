@@ -931,6 +931,74 @@ async def test_a_corrected_share_applies_to_the_next_plan_and_not_to_a_finalized
     assert await draft_plan_advances(api, w, 2027) == {w["seller"]: Decimal("2400.00"), w["buyer"]: Decimal("2400.00")}
 
 
+PLAN_VALUES = {"planned_costs": [{"category_code": "WEG_VERWALTERKOSTEN", "label": "Annual cost",
+                                  "planned_amount": "4800.00", "cost_group": "NICHT_UMLAGEFAEHIG"}],
+               "reserve_contribution_total": "0.00"}
+
+
+async def draft_plan(api, w):
+    response = await api.post("/api/economic-plans", json={
+        "property_id": w["property"], "plan_year": 2026,
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def plan_action(api, plan, action):
+    await attest_fixture(api, "economic_plan", plan, PLAN_VALUES)
+    return await api.post(f"/api/economic-plans/{plan}/{action}", json=PLAN_VALUES)
+
+
+def owner_advances(page):
+    return {line["owner_profile_id"]: Decimal(line["planned_amount"])
+            for line in page["lines"] if line["line_type"] == "OWNER_ADVANCE"}
+
+
+@pytest.mark.parametrize("action", ["compute", "finalize"])
+@pytest.mark.parametrize("change,is_refusal", [
+    ({"mea_share": "30"}, lambda detail: detail["code"] == "weg_co_owner_shares_mismatch"),  # 50 + 30 is neither 1 nor 100
+    ({"mea_share": None}, lambda detail: detail.startswith("Plan-Berechnung nicht moeglich")),  # another reason
+], ids=["shares-do-not-add-up", "share-missing"])
+async def test_a_refused_calculation_leaves_no_result_of_the_earlier_one(
+    client_a_admin, ownership_world, action, change, is_refusal,
+):
+    w, api = ownership_world, client_a_admin
+    await create_owner(api, w, mea_share="50")
+    buyer = await create_owner(api, w, "buyer", mea_share="50")
+    plan = await draft_plan(api, w)
+    computed = await plan_action(api, plan, "compute")
+    assert computed.status_code == 200, computed.text
+    assert owner_advances(computed.json()) == {w["seller"]: Decimal("2400.00"), w["buyer"]: Decimal("2400.00")}
+    assert computed.json()["addressees"]
+    buyer = (await correct(api, buyer, **change)).json()
+    refused = await plan_action(api, plan, action)
+    assert refused.status_code == 422, refused.text
+    assert is_refusal(refused.json()["detail"]), refused.text
+    for _reload in range(2):
+        page = (await api.get(f"/api/economic-plans/{plan}")).json()
+        assert (page["status"], page["lines"], page["addressees"]) == ("draft", [], [])
+        # The clerk's inputs stay editable; only the result of the earlier calculation is gone.
+        assert Decimal(page["draft_inputs"]["planned_costs"][0]["planned_amount"]) == Decimal("4800.00")
+    assert (await correct(api, buyer, mea_share="50")).status_code == 201
+    again = await plan_action(api, plan, "compute")
+    assert again.status_code == 200, again.text
+    assert owner_advances(again.json()) == {w["seller"]: Decimal("2400.00"), w["buyer"]: Decimal("2400.00")}
+
+
+async def test_a_finalized_plan_keeps_its_lines_whatever_happens_to_the_shares(client_a_admin, ownership_world):
+    w, api = ownership_world, client_a_admin
+    await create_owner(api, w, mea_share="50")
+    buyer = await create_owner(api, w, "buyer", mea_share="50")
+    plan = await finalize_plan(api, w, planned_amount="4800.00")
+    frozen = (await api.get(f"/api/economic-plans/{plan}")).json()
+    assert owner_advances(frozen) == {w["seller"]: Decimal("2400.00"), w["buyer"]: Decimal("2400.00")}
+    assert (await correct(api, buyer, mea_share="30")).status_code == 201
+    for action in ("compute", "finalize"):
+        refused = await api.post(f"/api/economic-plans/{plan}/{action}", json=PLAN_VALUES)
+        assert refused.status_code == 409, refused.text
+    assert (await api.get(f"/api/economic-plans/{plan}")).json() == frozen
+
+
 async def test_hausgeld_soll_follows_the_corrected_start_date(client_a_admin, ownership_world):
     w, api = ownership_world, client_a_admin
     await create_owner(api, w, valid_to="2026-06-30")
@@ -952,7 +1020,7 @@ async def test_hausgeld_soll_follows_the_corrected_start_date(client_a_admin, ow
 # others follow only the relation, the evidence or the retention of a row, which must also resolve a
 # corrected row that a levy allocation or a snapshot points to. A new function that reads the table
 # has to be put in one of the two sets, which is the review of that choice.
-# guard_settlement_run_recipient (migration 0216) takes the owners of a unit on the day of a resolution from uncorrected rows.
+# guard_settlement_run_recipient (migration 0218) takes the owners of a unit on the day of a resolution from uncorrected rows.
 # guard_special_levy and validate_special_levy_total (migration 0191) accept a corrected row only for the rows of
 # a levy's creation or import, which point at the row the levy was calculated from, and refuse it for a moved
 # allocation. report_scope_source_access (migration 0193) names the properties an owner holds units of now; a levy

@@ -264,17 +264,21 @@ def test_legacy_finalized_document_html_keeps_its_original_content(kind, expecte
     assert sha256(render(doc, [], names).encode()).hexdigest() == expected
 
 
-@pytest.mark.parametrize('rates,hint', [
-    (12, '12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12\n    Raten ergibt exakt'),
-    (3, '3 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 3\n    Raten ergibt exakt'),
-    (1, '1 Monatsrate umgelegt (die Rate ergibt exakt\n    den Jahresvorschuss).'),
+@pytest.mark.no_db
+@pytest.mark.parametrize('rates,start,end,hint', [
+    (12, date(2025, 1, 1), date(2025, 12, 31),
+     '12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Jahresvorschuss).'),
+    (12, date(2025, 7, 1), date(2025, 9, 30),
+     '12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
+    (3, date(2025, 7, 1), date(2025, 9, 30),
+     '3 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 3\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
+    (1, date(2025, 7, 1), date(2025, 7, 31), '1 Monatsrate umgelegt (die Rate ergibt exakt\n    den Vorschuss im Zeitraum).'),
 ])
-def test_the_plan_pdf_names_the_number_of_monthly_rates_frozen_with_the_plan(rates, hint):
-    from datetime import date
+def test_the_plan_pdf_names_the_number_of_monthly_rates_frozen_with_the_plan(rates, start, end, hint):
     from types import SimpleNamespace
     from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html, WirtschaftsplanDisplayNames
 
-    doc = SimpleNamespace(period_start=date(2025, 7, 1), period_end=date(2025, 9, 30), plan_year=2025,
+    doc = SimpleNamespace(period_start=start, period_end=end, plan_year=start.year,
         snapshot_payload={'display_names': {'schema_version': 1, 'values': {}},
             'result': {'owners': [{'monthly_rates': ['1.00'] * rates}]}},
         snapshot_sha256='digest', engine_version='m4.1.0')
@@ -433,6 +437,47 @@ def test_dunning_html_without_destination_keeps_legacy_wording():
     assert 'Objekt' not in html
 
 
+def _dunning_pdf_text(names):
+    from app.services.dunning_pdf import build_dunning_html
+
+    with pdfplumber.open(BytesIO(render_pdf(build_dunning_html(_plain_notice(), names)))) as pdf:
+        return " ".join(" ".join((page.extract_text() or "").split()) for page in pdf.pages)
+
+
+@pytest.mark.no_db
+def test_owner_dunning_pdf_names_the_community_and_its_representative():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    text = _dunning_pdf_text(DunningDisplayNames(person_name='Erika Meier', weg_property='Gartenstraße 5, 10115 Berlin',
+                                                 organization_name='Hausverwaltung Nord GmbH'))
+    assert 'Gemeinschaft der Wohnungseigentümer Gartenstraße 5, 10115 Berlin' in text
+    assert 'vertreten durch Hausverwaltung Nord GmbH' in text
+    assert text.index('Gemeinschaft der Wohnungseigentümer') < text.index('vertreten durch') < text.index('Sehr geehrte')
+
+
+@pytest.mark.no_db
+def test_owner_dunning_pdf_keeps_long_and_special_character_names_whole():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    representative = 'Müller & Söhne Hausverwaltung <Nord> ' + 'Immobilienmanagement ' * 12 + 'GmbH & Co. KG'
+    property_designation = 'Wohnanlage Am Kaiserlichen Schlossgarten, ' * 3 + 'Gartenstraße 5, 10115 Berlin'
+    text = _dunning_pdf_text(DunningDisplayNames(person_name='Erika Meier', weg_property=property_designation,
+                                                 organization_name=representative))
+    assert f'Gemeinschaft der Wohnungseigentümer {property_designation}' in text
+    assert f'vertreten durch {representative}' in text
+
+
+@pytest.mark.no_db
+def test_dunning_pdf_without_the_frozen_creditor_names_neither_community_nor_representative():
+    """A tenant notice, and any notice issued before the creditor was frozen, keeps its wording."""
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    text = _dunning_pdf_text(DunningDisplayNames(person_name='Anna Beispiel', property_name='Musterstraße 1',
+        unit_label='unit1', bank_iban='DE75512108001245126199', bank_bic='HELADEFF', bank_name='Musterbank'))
+    assert 'Gemeinschaft der Wohnungseigentümer' not in text and 'vertreten durch' not in text
+    assert 'Gläubiger' not in text
+
+
 @pytest.mark.parametrize('payment_type', ['KALTMIETE', 'NK_VORAUSZAHLUNG'])
 def test_dunning_pdf_names_only_the_stored_interest_start_in_mixed_snapshot_rows(payment_type):
     from types import SimpleNamespace
@@ -457,3 +502,53 @@ def test_register_extract_labels_meeting_date_before_the_preserved_entry_date():
     assert '01.11.2026' in text
     assert text.index('15.06.2026') < text.index('01.11.2026')
     assert 'Gemeinschaftsraum' in text
+
+
+def _plan_pdf_text(start, end):
+    """The text of the rendered PDF of a one-owner plan, whitespace collapsed (#751)."""
+    from app.models.economic_plan import EconomicPlan
+    from app.models.economic_plan_line import EconomicPlanLine
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html, WirtschaftsplanDisplayNames
+
+    plan = EconomicPlan(plan_year=start.year, period_start=start, period_end=end,
+                        snapshot_sha256="c" * 64, engine_version="m4.1.0")
+    lines = [
+        EconomicPlanLine(line_type="PLANNED_COST", label="Hausmeister", sort_order=0, planned_amount=Decimal("3000.00")),
+        EconomicPlanLine(line_type="OWNER_ADVANCE", owner_profile_id=UUID(int=1), sort_order=1,
+                         planned_amount=Decimal("3000.00"), monthly_amount=Decimal("1000.00")),
+    ]
+    html = build_wirtschaftsplan_html(plan, lines, WirtschaftsplanDisplayNames())
+    with pdfplumber.open(BytesIO(render_pdf(html))) as pdf:
+        return " ".join(" ".join(page.extract_text() or "" for page in pdf.pages).split())
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("start,end", [
+    (date(2025, 7, 1), date(2025, 9, 30)),
+    (date(2025, 7, 1), date(2025, 7, 31)),
+    (date(2025, 1, 1), date(2025, 11, 30)),
+    (date(2025, 11, 1), date(2026, 1, 31)),
+    # Twelve calendar months touched and twelve rates, but not a year: 11,5 months.
+    (date(2026, 3, 15), date(2027, 2, 28)),
+    # The day before the anniversary is the last day of a year, not the one before it.
+    (date(2026, 1, 1), date(2026, 12, 30)),
+])
+def test_the_plan_pdf_of_a_plan_shorter_than_twelve_months_does_not_call_its_amounts_a_year(start, end):
+    text = _plan_pdf_text(start, end)
+    assert "Planbetrag (Zeitraum)" in text
+    assert "Vorschuss im Zeitraum" in text
+    assert "Jahr" not in text
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("start,end", [
+    (date(2026, 1, 1), date(2026, 12, 31)),
+    (date(2026, 7, 1), date(2027, 6, 30)),
+    (date(2026, 7, 15), date(2027, 7, 14)),
+    (date(2024, 2, 29), date(2025, 2, 28)),
+])
+def test_the_plan_pdf_of_a_twelve_month_plan_still_calls_its_amounts_a_year(start, end):
+    text = _plan_pdf_text(start, end)
+    assert "Planbetrag (Jahr)" in text
+    assert "Jahresvorschuss" in text
+    assert "Zeitraum" not in text.replace("Planzeitraum", "")

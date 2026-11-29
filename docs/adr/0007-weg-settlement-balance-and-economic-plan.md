@@ -333,7 +333,7 @@ the owners of the last day of the statement year (owner decisions on #788, 2026-
 concerns the owner at the time of the resolution; while no resolution is linked it falls to the owners of the key date
 and is provisional; and on #901, 2026-11-28: the day is the date of the resolution's Beschluss-Sammlung entry, else of
 its meeting). The statement stays frozen (ADR 0003): the owners of the day are frozen beside the link, in the same
-transaction, in the new table `settlement_run_recipient` (migration 0216), per statement, unit and owner with the
+transaction, in the new table `settlement_run_recipient` (migration 0218), per statement, unit and owner with the
 owner's name on that day and the owner's cent-exact share of the unit's Spitze, computed with the rule of the key date
 (a sole owner the whole of it, co-owners by their shares of that day as ratios, cents by largest remainder, ADR-0005,
 shares adding up to neither 1 nor 100 refused). Example: Anna owns unit 1 until 30.06.2026, Bernd from 01.07.2026 and
@@ -341,7 +341,7 @@ sells to Clara from 01.03.2027; the meeting of 20.04.2027 resolves the statement
 the unit: Clara receives it, Bernd and Anna do not and keep their own Hausgeld blocks. A unit without an owner on that
 day refuses the link; a buyer who owned the unit on no day of the period becomes a recipient with the Spitze only. Only
 a statement with a Spitze per unit (engine `m4.14.0` or later) freezes recipients; earlier statements and links written
-before migration 0216 keep their layout and digest. Engine and payload do not change, so the engine version stays
+before migration 0218 keep their layout and digest. Engine and payload do not change, so the engine version stays
 `m4.14.0`: a draft shows the Spitze of its key date as before, because only a finalized statement can be linked. The
 recipients are frozen, so an ownership correction after the link moves none of them, and closed with the link: the
 database refuses a recipient that another transaction than the link's writes (the deferred check compares the writing

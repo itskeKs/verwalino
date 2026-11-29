@@ -1373,6 +1373,43 @@ def plan_advances_of_the_co_owners(world, co_owned):
 def plan_engine_version(co_owned):
     assert co_owned['planned']['engine_version'] == 'm4.2.0'
 
+
+@then('the Wirtschaftsplan shows no amounts, also when it is opened again')
+def plan_shows_no_amounts(world, co_owned):
+    for _opened in range(2):
+        page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+        assert (page['status'], page['lines'], page['addressees']) == ('draft', [], [])
+
+
+@then('the Wirtschaftsplan still offers its costs for editing')
+def plan_still_offers_its_costs(world, co_owned):
+    page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+    assert [Decimal(row['planned_amount']) for row in page['draft_inputs']['planned_costs']] == [Decimal('1000')]
+
+
+@when('I finalize the Wirtschaftsplan of the co-owned units')
+def finalize_plan_of_co_owned(world, co_owned):
+    response = plan_request(world, co_owned, 'finalize')
+    assert response.status_code == 200, response.text
+    co_owned['frozen'] = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+
+
+@when('I try to compute and to finalize the finalized Wirtschaftsplan')
+def try_compute_and_finalize_finalized(world, co_owned):
+    co_owned['responses'] = [world.act('POST', f"/api/economic-plans/{co_owned['plan']}/{action}", json=co_owned['values'])
+                             for action in ('compute', 'finalize')]
+
+
+@then('both are refused because the Wirtschaftsplan is finalized')
+def both_refused_as_finalized(co_owned):
+    assert [response.status_code for response in co_owned['responses']] == [409, 409]
+
+
+@then('the finalized Wirtschaftsplan is unchanged')
+def finalized_plan_is_unchanged(world, co_owned):
+    page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+    assert page['status'] == 'finalized' and page == co_owned['frozen']
+
 # ---------------------------------------------------------------------------
 # #405: a special levy is an additional Soll of the owner
 # ---------------------------------------------------------------------------

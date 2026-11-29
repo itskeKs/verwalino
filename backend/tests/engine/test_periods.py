@@ -13,6 +13,7 @@ from app.engine.periods import (
     KIND_VACANCY,
     build_unit_cover,
     day_count,
+    is_twelve_month_period,
     overlap_days,
     time_factor,
 )
@@ -341,3 +342,35 @@ def test_a_plan_period_ending_before_it_starts_has_no_instalment_count():
 
     with pytest.raises(ValueError):
         plan_instalment_count(date(2025, 7, 1), date(2025, 6, 30))
+
+
+class TestIsTwelveMonthPeriod:
+    """Whether a plan period is a year: its last day is the day before the next anniversary (#751)."""
+
+    @pytest.mark.parametrize("start,end", [
+        (date(2026, 1, 1), date(2026, 12, 31)),
+        (date(2026, 7, 1), date(2027, 6, 30)),
+        (date(2026, 7, 15), date(2027, 7, 14)),
+        (date(2025, 2, 1), date(2026, 1, 31)),
+        # A start on 29 February has no anniversary: the year ends on the last day of February.
+        (date(2024, 2, 29), date(2025, 2, 28)),
+        (date(2023, 2, 28), date(2024, 2, 27)),
+    ])
+    def test_a_year(self, start, end):
+        assert is_twelve_month_period(start, end)
+
+    @pytest.mark.parametrize("start,end", [
+        (date(2025, 7, 1), date(2025, 9, 30)),
+        (date(2026, 1, 1), date(2026, 12, 30)),
+        (date(2026, 1, 1), date(2026, 1, 1)),
+        # Twelve calendar months touched, but only eleven and a half months long.
+        (date(2026, 3, 15), date(2027, 2, 28)),
+        (date(2024, 2, 29), date(2025, 2, 27)),
+        # Longer than a year is no plan period (validate_settlement_period refuses it).
+        (date(2026, 1, 1), date(2027, 1, 1)),
+    ])
+    def test_not_a_year(self, start, end):
+        assert not is_twelve_month_period(start, end)
+
+    def test_the_last_day_of_the_calendar(self):
+        assert not is_twelve_month_period(date(9999, 1, 1), date(9999, 12, 31))

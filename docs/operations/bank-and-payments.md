@@ -262,6 +262,13 @@ and creates no draft. The owner, property, plan, accounting scope, period and
 reference date remain selected. Adjust **Stichtag** and submit again
 when the charge is overdue.
 
+A notice for an owner of a WEG or mixed property names its creditor: the PDF shows **Gläubigerin** „Gemeinschaft der
+Wohnungseigentümer“ with the name and address of the property, and „vertreten durch“ your organization.
+Both are saved when the notice is issued, so renaming the property or the organization later does not change
+an issued notice; notices issued before this change, notices to tenants and notices for an owner payment booked
+on a rental or single-owner (SEV) property show no such line. See the
+[creditor of an owner notice](../m6-zahlungen-mietkonto.md#escalation-levels-m7).
+
 Under **Mahnungen → Mahneinstellungen**, an administrator can set the fees for all three
 levels and switch on **Verzugszinsen automatisch berechnen**. Other members see the same
 settings read-only. The starting values are 0.00 / 2.50 / 2.50 EUR with interest off.
@@ -285,6 +292,23 @@ and add the new row in a migration taking the next free revision, citing the sou
 reminders with interest are refused with 409 for the uncovered half-year, and the
 **Mahneinstellungen** card shows administrators a notice from 60 days before the stored
 table ends.
+
+## Issuing a dunning draft
+
+A draft is the notice the manager saw, so issuing counts again how often its items were demanded and refuses a
+draft whose level moved meanwhile: 409 `dunning_level_changed` with a German sentence that names both levels and asks
+to delete the draft and create the notice again. The draft stays a draft and nothing is recomputed: an issued notice
+keeps the level, fee and amounts it was issued with.
+
+The count is the one that made the level (see the [feature status](../feature-status.md)): the issued notices of the
+same lease in every accounting scope for a tenant notice, of the same owner and property for an owner notice. Two
+drafts made for the same items are both level 1; once the first is issued, the second would be level 2 and is
+refused, and the draft made again carries level 2 with its fee. A notice issued for other items, for another lease
+or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The count does
+not depend on whether the property's inputs are classified: a bank account without an accounting scope refuses a new
+draft, but a draft that exists is issued or refused by its level like any other. The amounts of a
+draft are not read again at issue; an owner draft of an accounting scope is also checked for its special levies
+(409 `dunning_levy_moved`).
 
 ## Dunning run with selected drafts
 

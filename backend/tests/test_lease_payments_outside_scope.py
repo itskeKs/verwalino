@@ -137,3 +137,131 @@ def test_0194_adds_and_drops_only_the_function():
                 savepoint.rollback()
     finally:
         engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# One read for many leases (#805): the dashboard asks for the payments of other scopes of all its leases at once.
+# ---------------------------------------------------------------------------
+async def batch(ids, leases, *, scope, listed=(), user='clerk', org=None):
+    """`PaymentRepository.list_outside_scope_for_leases` as the runtime role; (answer by lease, SELECTs that read the function)."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.repositories.payment_repo import PaymentRepository
+    statements = []
+
+    def record(connection, cursor, statement, *rest):
+        statements.append(statement)
+
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with AsyncSession(engine) as session, session.begin():
+            await session.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:user,true),"
+                                       "set_config('app.current_scope_id',:scope,true)"),
+                                  {'org': str(org or ids['org']), 'user': str(ids[user]), 'scope': str(scope) if scope else ''})
+            event.listen(Engine, 'before_cursor_execute', record)
+            try:
+                answer = await PaymentRepository(session, org or ids['org']).list_outside_scope_for_leases(leases, listed)
+            finally:
+                event.remove(Engine, 'before_cursor_execute', record)
+        return answer, sum('lease_payments_outside_scope' in statement for statement in statements)
+    finally:
+        await engine.dispose()
+
+
+async def test_the_batch_read_answers_for_every_lease_the_caller_may_open_in_one_query(migrator_session, scope_seed, seed_data):
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    await add_payments(ids, {'amount': '555.00', 'lease': ids['excluded_lease']})
+    foreign = await foreign_lease(ids, seed_data['org_b_id'])
+    listed = [await fetch('SELECT id FROM payment WHERE bank_account_id=:bank', ids)]
+    leases = [ids['lease'], ids['excluded_lease'], foreign['lease'], uuid.uuid4()]
+    # The second scope covers the whole property: both of its leases answer, a lease of another organization and an
+    # unknown id never do.
+    answer, reads = await batch(ids, leases, scope=ids['second_scope'], listed=listed)
+    assert reads == 1
+    assert {lease: [(row.amount, row.payment_type, row.period_month, row.status) for row in rows] for lease, rows in answer.items()} == {
+        ids['lease']: [(Decimal('900.00'), 'KALTMIETE', 6, 'booked')], ids['excluded_lease']: [(Decimal('555.00'), 'KALTMIETE', 6, 'booked')]}
+    for rows in answer.values():
+        # Amounts only: the row is not persisted and carries no id, account, bank line or booking user.
+        assert all(row.id is None and row.bank_account_id is None and row.property_id is None and row.bank_transaction_id is None
+                   and row.booked_by is None for row in rows)
+    # The first scope excludes the other lease's unit; a lease of the answer is the lease of its rows.
+    answer, reads = await batch(ids, leases, scope=ids['scope'], listed=listed)
+    assert (reads, list(answer)) == (1, [ids['lease']])
+    assert all(row.lease_agreement_id == ids['lease'] for row in answer[ids['lease']])
+    # Without any lease there is nothing to ask.
+    assert await batch(ids, [], scope=ids['scope']) == ({}, 0)
+
+
+@pytest.mark.parametrize('name,arguments', [
+    ('a member without a grant for the scope', {'scope': 'scope', 'user': 'actor'}),
+    ('no scope while the property is classified', {'scope': None}),
+])
+async def test_the_batch_read_answers_nothing_to_a_caller_the_scope_does_not_admit(migrator_session, scope_seed, name, arguments):
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    scope = ids[arguments['scope']] if arguments['scope'] else None
+    answer, _ = await batch(ids, [ids['lease'], ids['excluded_lease']], scope=scope, user=arguments.get('user', 'clerk'))
+    assert answer == {}, name
+
+
+async def test_the_batch_read_names_no_organization_but_the_callers(migrator_session, scope_seed, seed_data):
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    ids['user_b'] = seed_data['user_b_admin_id']
+    # A member of another organization asking for this organization's leases reads nothing of it.
+    answer, _ = await batch(ids, [ids['lease']], scope=ids['scope'], user='user_b', org=seed_data['org_b_id'])
+    assert answer == {}
+
+
+# ---------------------------------------------------------------------------
+# The guard of the class (#805): a lease amount computed from the payments a scope shows only is a defect.
+# ---------------------------------------------------------------------------
+PAYMENT_READERS = {'list_for_lease', 'derived_for_nk_for_lease', '_booked_active'}
+OTHER_SCOPES = {'list_outside_scope_for_lease', 'list_outside_scope_for_leases'}
+# Where a read of the payments a scope shows is right: (module, function) -> why.
+SCOPE_VISIBLE_ON_PURPOSE = {
+    ('payment_service.py', 'deposits'): 'a deposit (KAUTION) is held per lease and never belongs to its debt',
+    ('dunning_batch_service.py', 'preview'): 'the source evidence a batch hashes, not an amount; the amounts come from the statement',
+}
+
+
+def scope_visible_lease_readers(source: str, module: str) -> list[str]:
+    """Functions of `source` that read a lease's payments without also asking for those of other scopes."""
+    import ast
+    tree = ast.parse(source)
+    found = []
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        # A function counts the calls of its whole body, nested functions included.
+        calls = [node for statement in function.body for node in ast.walk(statement)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
+        names = {call.func.attr for call in calls if 'rent_change' not in ast.unparse(call.func.value).lower()
+                 and 'history' not in ast.unparse(call.func.value).lower() and 'LeaseRentChange' not in ast.unparse(call.func.value)}
+        if names & PAYMENT_READERS and not names & OTHER_SCOPES and (module, function.name) not in SCOPE_VISIBLE_ON_PURPOSE:
+            found.append(function.name)
+    return found
+
+
+async def test_the_guard_flags_a_function_that_reads_only_the_payments_a_scope_shows():
+    reading = "async def total(self, lease):\n    rows = await self._repo.derived_for_nk_for_lease(lease)\n    return sum(r.amount for r in rows)\n"
+    counting = ("async def total(self, lease):\n    rows = await self._repo.derived_for_nk_for_lease(lease)\n"
+                "    rows += await self._repo.list_outside_scope_for_lease(lease, [r.id for r in rows])\n    return sum(r.amount for r in rows)\n")
+    history = "async def changes(self, lease):\n    return await LeaseRentChangeRepository(self.session, self.org).list_for_lease(lease)\n"
+    assert scope_visible_lease_readers(reading, 'x.py') == ['total']
+    assert scope_visible_lease_readers(counting, 'x.py') == []
+    assert scope_visible_lease_readers(history, 'x.py') == []
+    assert scope_visible_lease_readers(reading.replace('total', 'deposits'), 'payment_service.py') == []
+
+
+async def test_every_lease_amount_of_the_services_counts_the_payments_of_every_scope():
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1] / 'app'
+    offenders = {}
+    for path in sorted((root / 'services').glob('*.py')) + sorted((root / 'api').glob('*.py')):
+        found = scope_visible_lease_readers(path.read_text(), path.name)
+        if found:
+            offenders[path.name] = found
+    # A new reader of a lease's payments goes through `list_outside_scope_for_lease(s)` like the statement, the
+    # Nebenkosten credit and the dashboard, or is named in SCOPE_VISIBLE_ON_PURPOSE with its reason.
+    assert offenders == {}

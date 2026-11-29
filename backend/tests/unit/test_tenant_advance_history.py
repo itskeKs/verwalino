@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.engine.mietkonto import PaymentInput, PT_HK_VORAUSZAHLUNG, PT_NK_VORAUSZAHLUNG
-from app.repositories.settlement_repo import SettlementRunRepository
+from app.repositories.settlement_repo import FrozenAdvanceBucket, FrozenAdvanceWindow, SettlementRunRepository
 from app.services.payment_service import PaymentService
 
 LEASE_ID = UUID(int=1)
@@ -21,27 +21,27 @@ YEAR_END = date(2025, 12, 31)
 @pytest.fixture(params=[PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG])
 def advance_history(request, monkeypatch):
     kind = request.param
-    prefix = 'heating_' if kind == PT_HK_VORAUSZAHLUNG else ''
     service = PaymentService(None, UUID(int=2), UUID(int=3))
     lease = SimpleNamespace(id=LEASE_ID, valid_from=YEAR_START, valid_to=None)
     inputs = []
-    runs = []
+    windows = []
     monkeypatch.setattr(service, '_nk_advance_inputs', AsyncMock(return_value=(lease, inputs)))
-    monkeypatch.setattr(SettlementRunRepository, 'finalized_bk_for_advance_years', AsyncMock(return_value=runs))
+    monkeypatch.setattr(SettlementRunRepository, 'frozen_advance_windows', AsyncMock(return_value=windows))
 
     def payment(direction, amount, month):
         inputs.append(PaymentInput(UUID(int=10 + len(inputs)), kind, direction, Decimal(amount), 2025, month,
                                    lease_agreement_id=LEASE_ID))
 
     def finalize(start, end, total, buckets):
-        data = {prefix + 'advance_payments_source': 'DERIVED',
-                'lease_periods': [{'lease_agreement_id': str(LEASE_ID), 'from': '2025-01-01', 'to': None}]}
-        if buckets is not None:
-            data[prefix + 'advance_payment_credits'] = [
-                {'year': 2025, 'month': month, 'amount': amount} for month, amount in buckets]
-        payload = {'period': {'start': start, 'end': end}, 'inputs': data,
-                   'result': {prefix + 'advance_payments_total': total}}
-        runs.append(SimpleNamespace(snapshot_payload=payload))
+        # What `lease_frozen_advance_credits` (0216) answers for a statement: the credit per month, or for a
+        # snapshot without a breakdown the lease end and the total it froze.
+        start, end = date.fromisoformat(start), date.fromisoformat(end)
+        if buckets is None:
+            windows.append(FrozenAdvanceWindow(start, end, None, None, Decimal(total)))
+        else:
+            windows.append(FrozenAdvanceWindow(start, end, tuple(
+                FrozenAdvanceBucket(2025, month, Decimal(amount), Decimal('0.00'), Decimal('0.00'))
+                for month, amount in buckets), None, None))
 
     async def derive(start):
         return await service.derive_nk_advance_total_for_period(LEASE_ID, start, YEAR_END, payment_type=kind)
