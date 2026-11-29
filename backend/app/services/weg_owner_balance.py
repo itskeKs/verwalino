@@ -19,6 +19,17 @@ def owner_balance_results(payload: dict | None) -> list[dict]:
         # The special levy block exists only for an owner whose run froze levy figures (#405).
         if 'levy_soll' in owner:
             result.update({key: owner[key] for key in ('levy_soll', 'levy_paid', 'levy_balance')})
+        # The Abrechnungsspitze per unit (#899, engine m4.14.0): the units whose Spitze this owner receives as an
+        # owner on the key date, with the unit's figures and the owner's share. An empty list is a statement
+        # of that engine whose owner receives none; an older payload has no key and keeps its layout.
+        if 'units' in payload.get('result', {}):
+            result['units'] = [
+                {**{key: unit[key] for key in (
+                    'unit_number', 'key_date', 'cost_total', 'plan_reserve_soll', 'plan_advance', 'levy_soll',
+                    'abrechnungsspitze')}, 'amount': recipient['amount']}
+                for unit in payload['result']['units'] for recipient in unit['recipients']
+                if recipient['owner_profile_id'] == owner['owner_profile_id']
+            ]
         result['ownership_periods'] = [
             {'unit_number': units[p['unit_id']],
              'valid_from': max(p['from'], period['start']),
