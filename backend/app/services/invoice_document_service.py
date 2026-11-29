@@ -78,9 +78,17 @@ class InvoiceDocumentService:
 
         A correction is a new cost item that the confirmed one points at (``superseded_by_id``); a correction can be
         confirmed and corrected again, so the chain is followed to its end, locking every item in chain order.
+        No database rule forbids a pointer that leads back into the chain: such a chain is refused, not walked for ever.
         """
+        seen = {cost.id}
         while cost.superseded_by_id is not None:
+            if cost.superseded_by_id in seen:
+                raise HTTPException(409, {"code": "cost_correction_chain_broken", "message":
+                    "Die Korrekturkette dieser Kostenposition ist fehlerhaft: eine Position verweist auf sich selbst oder "
+                    "auf eine frühere Position der Kette. Eine neue Version des Belegs kann deshalb nicht angehängt "
+                    "werden; es wurde nichts geändert. Bitte den Betreiber der Installation informieren."})
             cost = await self._lock_cost(cost.superseded_by_id)
+            seen.add(cost.id)
         return cost
 
     async def upload(
@@ -194,6 +202,9 @@ class InvoiceDocumentService:
         original_cost = await self._lock_cost(active.cost_entry_id) if active.cost_entry_id else None
         destination_id = cost_entry_id or active.cost_entry_id
         destination = original_cost
+        if destination_id and (original_cost is None or destination_id != original_cost.id):
+            # The requested item is read first, under the organization filter: a foreign or unknown id is a 404 whatever the chain is.
+            destination = await self._lock_cost(destination_id)
         if original_cost is not None:
             # The one rule: the new version goes to the end of the chain of corrections that starts at the receipt's cost item.
             destination = await self._correction_end(original_cost)
@@ -202,8 +213,6 @@ class InvoiceDocumentService:
                     "Die neue Version des Belegs kann nur an die letzte, noch nicht bestätigte Kostenposition seiner "
                     "Korrekturkette angehängt werden. Bitte den Beleg neu laden und es erneut versuchen."})
             destination_id = destination.id
-        elif destination_id:
-            destination = await self._lock_cost(destination_id)
         await self._repo.get_by_id_for_update(chain_root_id)
         old_active = await self._repo.get_active_by_chain(chain_root_id, lock=True)
         if old_active is None or (old_active.id, old_active.cost_entry_id) != expected_revision:

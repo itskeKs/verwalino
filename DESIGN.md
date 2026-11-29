@@ -2583,7 +2583,8 @@ A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under
 viewport, and the chosen file stays. Every 409 of the API for the version upload carries a code and a German text:
 `cost_correction_required` for a chain that ends in a confirmed item (the text names the item and the correction to create),
 `receipt_destination_mismatch` for a target that is not the last item of the chain (for example from a page that was opened before a
-correction was confirmed), `receipt_revision_changed` and `cost_has_active_source`. The file field is labelled „Datei der neuen Version“.
+correction was confirmed), `cost_correction_chain_broken` for a chain whose pointers lead back into itself (corrupted data; the text asks
+for the operator), `receipt_revision_changed` and `cost_has_active_source`. The file field is labelled „Datei der neuen Version“.
 
 Screenshots come from the real-browser scenario `features/receipt_version_correction.feature` on the test database with synthetic data
 (`VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same run with `VERWALINO_CAPTURE_STATE=before` against the previous

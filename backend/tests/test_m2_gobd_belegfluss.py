@@ -1357,6 +1357,29 @@ class TestUploadFirstAtomic:
         assert await self.receipts_of(client_a_admin, second["id"]) == []
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("corrections", [0, 1, 2], ids=["no correction", "one open correction", "a confirmed and an open correction"])
+    async def test_new_version_for_a_foreign_or_unknown_cost_is_a_404_whatever_the_chain_is(
+        self, client_a_admin, client_b_admin, m2_seed, tmp_store, corrections,
+    ):
+        """Organization isolation: another organization's cost item and an id that exists nowhere answer alike, as 404."""
+        doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
+        chain = [original]
+        for index in range(corrections):
+            chain.append(await self.correct(client_a_admin, chain[-1]["id"], f"{110 + index * 10}.00", confirm=index + 1 < corrections))
+        foreign_property = await client_b_admin.post("/api/properties", json={"name": "Fremdhaus", "management_type": "WEG"})
+        assert foreign_property.status_code == 201, foreign_property.text
+        foreign = await client_b_admin.post("/api/cost-entries", json=await self.payload(client_b_admin, {"property_a_id": foreign_property.json()["id"]}))
+        assert foreign.status_code == 201, foreign.text
+        answers = [await self.new_version(client_a_admin, doc["id"], target) for target in (foreign.json()["id"], str(uuid.uuid4()))]
+        assert [answer.status_code for answer in answers] == [404, 404], [answer.text for answer in answers]
+        assert answers[0].json() == answers[1].json()
+        # Nothing moved: the receipt still hangs on the original, and no item of the chain or the foreign one took a version.
+        assert await self.receipts_of(client_a_admin, original["id"]) == [(1, "active")]
+        for item in chain[1:]:
+            assert await self.receipts_of(client_a_admin, item["id"]) == []
+        assert await self.receipts_of(client_b_admin, foreign.json()["id"]) == []
+
+    @pytest.mark.asyncio
     async def test_new_version_for_a_cost_with_a_receipt_is_refused_in_german(self, client_a_admin, m2_seed, tmp_store):
         occupied = (await client_a_admin.post("/api/cost-entries", json=await self.payload(client_a_admin, m2_seed))).json()
         await self.upload(client_a_admin, cost_id=occupied["id"])
