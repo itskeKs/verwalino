@@ -3,11 +3,18 @@
 Session data is a signed JSON blob stored in an HTTP-only, Secure,
 SameSite=lax cookie.  The server is the single source of truth for
 `organization_id` and `user_id` -- never derived from client input.
+Every token carries a random id (`jti`); signing out records the digest of
+that id in `session_revocation` (architecture.md section 4.3).
 """
 
 from __future__ import annotations
 
+import hashlib
+import re
+import secrets
 import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from argon2 import PasswordHasher
@@ -64,6 +71,11 @@ def normalize_email(value: object) -> str:
 # ---------------------------------------------------------------------------
 _serializer = URLSafeTimedSerializer(settings.session_secret)
 _SALT = "hv-session"
+# 16 random bytes, URL-safe base64 without padding: the id of one session, never reused.
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{22}")
+# A revocation outlives the token's own expiry by this margin, so that a clock that differs a little between the
+# application and the database never lets a row go while its token still verifies.
+REVOCATION_CLOCK_MARGIN = timedelta(minutes=5)
 
 
 def create_session_token(
@@ -75,6 +87,7 @@ def create_session_token(
     payload: dict[str, Any] = {
         "uid": str(user_id),
         "oid": str(organization_id),
+        "jti": secrets.token_urlsafe(16),
     }
     if type(session_version) is not int or session_version < 0:
         raise ValueError("Invalid session generation")
@@ -83,19 +96,22 @@ def create_session_token(
     return _serializer.dumps(payload, salt=_SALT)
 
 
-def decode_session_token(token: str) -> dict[str, Any] | None:
-    """Decode and verify a session token.  Returns None on failure."""
+def _load_session_token(token: str) -> tuple[dict[str, Any], datetime] | None:
+    """Verify signature, age and shape; return the claims and the moment the token was signed."""
     try:
-        data = _serializer.loads(
+        data, issued_at = _serializer.loads(
             token,
             salt=_SALT,
             max_age=settings.session_max_age_seconds,
+            return_timestamp=True,
         )
-        # Validate expected keys
-        if not isinstance(data, dict) or set(data) not in ({"uid", "oid"}, {"uid", "oid", "sv"}):
+        # Validate expected keys. Tokens issued before the token id existed carry none and stay valid until they expire.
+        if not isinstance(data, dict) or not {"uid", "oid"} <= set(data) <= {"uid", "oid", "sv", "jti"}:
             return None
         generation = data.get("sv", 0)
         if type(generation) is not int or generation < 0:
+            return None
+        if "jti" in data and not (isinstance(data["jti"], str) and _SESSION_ID.fullmatch(data["jti"])):
             return None
         user_id = data["uid"]
         organization_id = data["oid"]
@@ -103,6 +119,41 @@ def decode_session_token(token: str) -> dict[str, Any] | None:
             return None
         uuid.UUID(user_id)
         uuid.UUID(organization_id)
-        return data
+        return data, issued_at
     except (BadSignature, SignatureExpired, KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def decode_session_token(token: str) -> dict[str, Any] | None:
+    """Decode and verify a session token.  Returns None on failure."""
+    loaded = _load_session_token(token)
+    return loaded[0] if loaded else None
+
+
+@dataclass(frozen=True)
+class SessionToken:
+    """A verified token: who it names, which session it is and how long a revocation of it has to be kept."""
+
+    user_id: uuid.UUID
+    organization_id: uuid.UUID
+    session_version: int
+    digest: bytes
+    revoke_until: datetime
+
+
+def read_session_token(token: str) -> SessionToken | None:
+    """Verify a token and name its session; None for anything that does not verify."""
+    loaded = _load_session_token(token)
+    if loaded is None:
+        return None
+    data, issued_at = loaded
+    # A token without an id (issued before ids existed) is identified by its whole signed value, which is unique per
+    # issue and unforgeable; only the digest is ever stored.
+    identity = f"jti:{data['jti']}" if "jti" in data else f"token:{token}"
+    return SessionToken(
+        user_id=uuid.UUID(data["uid"]),
+        organization_id=uuid.UUID(data["oid"]),
+        session_version=data.get("sv", 0),
+        digest=hashlib.sha256(identity.encode()).digest(),
+        revoke_until=issued_at + timedelta(seconds=settings.session_max_age_seconds) + REVOCATION_CLOCK_MARGIN,
+    )
