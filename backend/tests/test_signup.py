@@ -279,11 +279,11 @@ def test_signup_migration_roundtrip_is_exact_and_refuses_retained_state(run_migr
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.connect() as connection, connection.begin() as transaction:
-            # 0212 patches this revision's provision_organization to name its
+            # 0213 patches this revision's provision_organization to name its
             # delete for the assent trigger; its own downgrade lifts that layer
             # first, so the comparison stays on the body 0144 wrote.
             with Operations.context(MigrationContext.configure(connection)):
-                ScriptDirectory('migrations').get_revision('0212').module.downgrade()
+                ScriptDirectory('migrations').get_revision('0213').module.downgrade()
             # Reuse the whole-schema/data/ACL snapshot used by release-chain
             # rehearsals: exact means more than reproducing the column names.
             # 0185 adds two assent columns and the assent trigger to this
@@ -359,7 +359,7 @@ def test_assent_marker_downgrade_restores_both_previous_bodies_and_upgrade_is_ex
     from sqlalchemy import create_engine
     from tests.conftest import MIGRATOR_SYNC_URL
     from tests.test_session_review_access import _chain_snapshot
-    migration = ScriptDirectory('migrations').get_revision('0212').module  # assent names the provisioning delete
+    migration = ScriptDirectory('migrations').get_revision('0213').module  # assent names the provisioning delete
     previous = {'provision_organization(text,text)': _function_body_created_by('0144', 'provision_organization'),
                 'record_signup_assent()': _function_body_created_by('0185', 'record_signup_assent')}
     engine = create_engine(MIGRATOR_SYNC_URL)

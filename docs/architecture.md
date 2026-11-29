@@ -942,7 +942,7 @@ stores them (0144's `request_signup` stays byte-identical as a rehearsed accepte
 source). Revision 0185's trigger `record_signup_assent` fires on the provisioning
 DELETE of `signup_request` and writes two `legal_document_assent` rows — document
 kind TERMS/AV, version, database time and the administrator — in the same
-transaction. Since revision 0212 (issue #744) provisioning names its delete:
+transaction. Since revision 0213 (issue #744) provisioning names its delete:
 `provision_organization` sets the transaction-local setting
 `app.signup_provisioning` to `<request id>:<organization id>` right before the
 DELETE and clears it right after, and the trigger records assent only when the

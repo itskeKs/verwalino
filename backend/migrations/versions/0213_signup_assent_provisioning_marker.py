@@ -19,8 +19,8 @@ Both bodies are patched in place (``CREATE OR REPLACE`` from ``pg_get_functionde
 ``search_path``, ``row_security`` and ACL stay as they are, and no trigger is created or dropped: the retention catalog
 of 0147 sees the same tables. Nothing is stored in a table; ``downgrade()`` restores both previous bodies exactly.
 
-Revision ID: 0212
-Revises: 0211
+Revision ID: 0213
+Revises: 0212
 Create Date: 2026-11-29
 """
 from typing import Sequence, Union
@@ -28,8 +28,8 @@ from typing import Sequence, Union
 from alembic import op
 from sqlalchemy import text
 
-revision: str = "0212"
-down_revision: Union[str, None] = "0211"
+revision: str = "0213"
+down_revision: Union[str, None] = "0212"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
@@ -37,7 +37,7 @@ depends_on: Union[str, Sequence[str], None] = None
 PATCHES = (
     ("public.provision_organization(text,text)",
      """DELETE FROM public.signup_request WHERE id=pending.id;""",
-     """-- Names this delete for record_signup_assent() (0212).
+     """-- Names this delete for record_signup_assent() (0213).
       PERFORM set_config('app.signup_provisioning',pending.id::text||':'||org::text,true);
       DELETE FROM public.signup_request WHERE id=pending.id;
       PERFORM set_config('app.signup_provisioning','',true);"""),
@@ -52,7 +52,7 @@ PATCHES = (
       provisioning text := COALESCE(current_setting('app.signup_provisioning',true),'');
     BEGIN
       -- Only the delete that provision_organization() names records assent:
-      -- '<request id>:<organization id>'; every other delete passes (0212).
+      -- '<request id>:<organization id>'; every other delete passes (0213).
       IF split_part(provisioning,':',1)<>OLD.id::text THEN RETURN OLD; END IF;
       SELECT * INTO admin_user FROM public."user" u
         WHERE u.organization_id=split_part(provisioning,':',2)::uuid
