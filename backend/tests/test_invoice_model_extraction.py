@@ -6,6 +6,7 @@ provider call is made.
 import asyncio
 import io
 import json
+import random
 import uuid
 from decimal import Decimal
 
@@ -15,7 +16,7 @@ from PIL import Image
 from sqlalchemy import select, text
 
 from app.core.config import settings
-from app.core.db import get_worker_session_factory, get_worker_tenant_session
+from app.core.db import get_worker_session_factory, get_worker_tenant_session, set_tenant_context
 from app.core.invoice_pdf import inspect_invoice
 from app.core.storage import LocalFsDocumentStore, set_store
 from app.declarations.fake_provider import (
@@ -26,8 +27,9 @@ from app.declarations.fake_provider import (
 from app.declarations.invoice_pipeline import INVOICE_MAX_COST_USD, INVOICE_MAX_PAGES, INVOICE_MAX_TEXT_CHARS, InvoiceProviders
 from app.declarations.provider import ProviderFailure, ProviderUsage
 from app.declarations.schemas import ReadingBlock
-from app.models.invoice_model_call import InvoiceModelCall
+from app.models.invoice_model_call import REQUEST_NOT_SENT, InvoiceModelCall
 from app.repositories.organization_ai_settings_repo import OrganizationAiSettingsRepository
+from app.services.invoice_processing_service import InvoiceProcessingService
 from app.workers.declaration_import import DeclarationImportWorker
 from app.workers.invoice_extraction import process_once
 from tests.ai_settings_support import configure_ai
@@ -780,6 +782,209 @@ async def test_a_retry_after_a_failure_is_metered_again_and_the_retries_are_capp
     assert await process_once(get_worker_session_factory(), org, providers=failing) is False
     assert len(await ledger(org)) == spent
     assert [a["status"] for a in (await state(api, second))[1]] == ["failed"] * 3
+
+
+# ---- the three attempts of an original count the attempts that sent a request -----------------------------
+
+UNREACHABLE = ProviderFailure("PROVIDER_CONNECTION_ERROR", True, "refused", not_sent=True)
+TIMED_OUT = ProviderFailure("PROVIDER_TIMEOUT", False, "timed out", usage=ProviderUsage(300, 0, Decimal("0.000225"), 1))
+
+
+def failing_at_the_first_page(failure):
+    return Harness(reader=FakeDocumentReadingProvider(failures={("invoice", 1): failure}))
+
+
+async def start_again(api, doc):
+    return (await api.post(f"/api/invoice-documents/{doc['id']}/retry")).status_code
+
+
+async def attempts_that_sent(org):
+    return {row.attempt_id for row in await ledger(org) if row.error_code != REQUEST_NOT_SENT}
+
+
+@pytest.mark.asyncio
+async def test_starts_that_sent_nothing_do_not_use_up_the_three_attempts(worker_tenant):
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    # The AI is not set up: every start ends without a request, and nothing is ever reserved.
+    harness = Harness()
+    doc = await upload(api, scan_pdf())
+    await process(org, harness)
+    for _ in range(5):
+        assert await start_again(api, doc) == 200
+        await process(org, harness)
+    document, attempts = await state(api, doc)
+    assert [(a["attempt_no"], a["status"], a["error_code"]) for a in attempts] == [(n, "unavailable", "ai_import_disabled") for n in range(6, 0, -1)]
+    assert harness.reader.reads == [] and harness.extractor.calls == [] and await ledger(org) == []
+    # After the setup the next start is processed.
+    ai(org)
+    working = Harness(reader=FakeDocumentReadingProvider(usage=READING_USAGE), extractor=FakeInvoiceExtractionProvider(usage=EXTRACTION_USAGE))
+    assert await start_again(api, doc) == 200
+    await process(org, working)
+    document, attempts = await state(api, doc)
+    assert (attempts[0]["attempt_no"], attempts[0]["status"]) == (7, "succeeded") and document["processing_status"] == "succeeded"
+
+
+@pytest.mark.asyncio
+async def test_a_provider_that_could_not_be_reached_does_not_use_up_the_three_attempts(worker_tenant):
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    ai(org)
+    unreachable = failing_at_the_first_page(UNREACHABLE)
+    doc = await upload(api, scan_pdf())
+    await process(org, unreachable)
+    for _ in range(4):
+        assert await start_again(api, doc) == 200
+        await process(org, unreachable)
+    document, attempts = await state(api, doc)
+    assert [(a["status"], a["error_code"]) for a in attempts] == [("failed", "provider_unreachable")] * 5
+    rows = await ledger(org)
+    assert len(rows) == 5 and {row.error_code for row in rows} == {REQUEST_NOT_SENT} and await attempts_that_sent(org) == set()
+    # Once the provider answers, the next start reads the invoice.
+    assert await start_again(api, doc) == 200
+    await process(org, Harness(reader=FakeDocumentReadingProvider(usage=READING_USAGE), extractor=FakeInvoiceExtractionProvider(usage=EXTRACTION_USAGE)))
+    assert (await state(api, doc))[0]["processing_status"] == "succeeded"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pattern", ["S", "NS", "SN", "NNS", "SNNS", "NNNNS"])
+async def test_the_third_attempt_that_sent_a_request_ends_the_restarts_whatever_else_was_tried(worker_tenant, pattern):
+    """S: an attempt that sent a request and failed; N: one that sent nothing. The pattern repeats attempt after attempt."""
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    ai(org)
+    doc = await upload(api, scan_pdf())
+    sent, started = 0, 0
+    while True:
+        kind = pattern[started % len(pattern)]
+        if started and await start_again(api, doc) == 409:
+            break
+        assert started < 20, "the restarts never ended"
+        await process(org, failing_at_the_first_page(TIMED_OUT if kind == "S" else UNREACHABLE))
+        started += 1
+        sent += kind == "S"
+    # Refused exactly when the third request-sending attempt has ended, never earlier and never later.
+    assert sent == 3 and len(await attempts_that_sent(org)) == 3
+    assert [a["status"] for a in (await state(api, doc))[1]] == ["failed"] * started
+    # Asking again costs nothing: no attempt is queued and nothing is reserved.
+    spent = len(await ledger(org))
+    assert await start_again(api, doc) == 409
+    assert await process_once(get_worker_session_factory(), org, providers=failing_at_the_first_page(TIMED_OUT)) is False
+    assert len(await ledger(org)) == spent and len((await state(api, doc))[1]) == started
+
+
+async def claim(org):
+    async with get_worker_session_factory()() as session, session.begin():
+        await set_tenant_context(session, org)
+        return await InvoiceProcessingService(session, org).claim()
+
+
+@pytest.mark.asyncio
+async def test_attempts_that_sent_nothing_leave_the_automatic_claims_their_own_three(worker_tenant):
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    harness = Harness()
+    doc = await upload(api, scan_pdf())
+    await process(org, harness)
+    assert await start_again(api, doc) == 200
+    await process(org, harness)
+    # Two refused starts used none of the three. A worker that is lost before its request is replaced by the next
+    # claim, which takes over its attempt: three such attempts at most.
+    assert await start_again(api, doc) == 200
+    for _ in range(3):
+        assert await claim(org) is not None
+        expire_lease(org)()
+    assert await claim(org) is None
+    document, attempts = await state(api, doc)
+    assert [(a["attempt_no"], a["status"], a["error_code"]) for a in attempts] == [
+        (5, "timeout", "worker_lease_expired"), (4, "timeout", "worker_lease_expired"), (3, "timeout", "worker_lease_expired"),
+        (2, "unavailable", "ai_import_disabled"), (1, "unavailable", "ai_import_disabled")]
+    assert (document["processing_status"], document["processing_error_code"]) == ("failed", "retry_budget_exhausted")
+    # The three lost workers used the three attempts: a start by hand is refused as well.
+    assert await start_again(api, doc) == 409
+
+
+# The ways an original goes on, as the steps of a walk: a person starts it again, a worker ends an attempt after a request
+# or without one, a worker is lost after its request or before any, and the next claim takes a lost run over.
+WALK = ("start", "ends after a request", "ends without a request", "lost after a request", "lost before a request")
+NO_REQUEST_WALK = ("start", "ends without a request", "lost before a request")
+
+
+async def take_a_step(step, api, org, doc):
+    factory = get_worker_session_factory()
+    if step == "start":
+        return await start_again(api, doc)
+    if step == "ends after a request":
+        return await process_once(factory, org, providers=failing_at_the_first_page(TIMED_OUT))
+    if step == "ends without a request":
+        return await process_once(factory, org, providers=failing_at_the_first_page(UNREACHABLE))
+    if step == "lost after a request":
+        return await process_once(factory, org, providers=Harness(reader=DuringRead(expire_lease(org), usage=READING_USAGE)))
+    claimed = await claim(org)  # lost before a request: the claim is taken and the worker never reaches a provider
+    expire_lease(org)()
+    return claimed is not None
+
+
+async def the_original_so_far(api, org, doc):
+    """The attempts of the original, the ones that sent a request and the ones that were abandoned (a worker was lost)."""
+    attempts = (await state(api, doc))[1]
+    sent = {str(attempt) for attempt in await attempts_that_sent(org)}
+    abandoned = {attempt["id"] for attempt in attempts if attempt["error_code"] == "worker_lease_expired"}
+    return attempts, sent, abandoned
+
+
+async def walk(api, org, rng, steps):
+    """Walk over one original until its three attempts are used and four steps beyond; after every step the bound holds."""
+    doc = await upload(api, scan_pdf(2))
+    done, by_hand, beyond = [], 1, 0  # the upload queued the first attempt by hand
+    while beyond < 4:
+        assert len(done) < 80, f"the three attempts were never used up: {done}"
+        attempts, sent, abandoned = await the_original_so_far(api, org, doc)
+        step = rng.choice(steps)
+        used = len(sent | abandoned)
+        active = bool(attempts) and attempts[0]["status"] in {"queued", "running"}
+        outcome = await take_a_step(step, api, org, doc)
+        if step == "start":
+            # A start is refused exactly when no attempt is waiting and three attempts have sent a request or were abandoned.
+            assert outcome == (200 if active or used < 3 else 409), (done, used)
+            by_hand += outcome == 200 and not active
+        done.append(step)
+        attempts, sent, abandoned = await the_original_so_far(api, org, doc)
+        assert len(sent) <= 3 and len(sent | abandoned) <= 3, (done, len(sent), len(abandoned))
+        # Each attempt of the walk makes at most one request, so the requests that left the host are no more than three either.
+        assert len([row for row in await ledger(org) if row.error_code != REQUEST_NOT_SENT]) <= 3, done
+        # Only a start by hand queues an attempt, and a takeover follows an abandoned one: the automatic claims are bounded.
+        assert len(attempts) - by_hand <= len(abandoned) <= 3, (done, len(attempts), by_hand)
+        beyond += len(sent | abandoned) == 3
+    # Once the three are used nothing can be started or claimed, and asking costs nothing.
+    attempts, sent, abandoned = await the_original_so_far(api, org, doc)
+    if len(sent | abandoned) == 3 and attempts[0]["status"] not in {"queued", "running"}:
+        spent, rows = len(await ledger(org)), len(attempts)
+        assert await start_again(api, doc) == 409
+        assert await process_once(get_worker_session_factory(), org, providers=failing_at_the_first_page(TIMED_OUT)) is False
+        assert await claim(org) is None
+        assert (len(await ledger(org)), len((await state(api, doc))[1])) == (spent, rows)
+    return len(sent | abandoned)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", range(6))
+async def test_no_sequence_of_failures_restarts_and_lost_workers_sends_a_fourth_attempt(worker_tenant, seed):
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    ai(org)
+    assert await walk(api, org, random.Random(seed), WALK) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", range(4))
+async def test_the_automatic_claims_are_bounded_when_no_request_is_ever_sent(worker_tenant, seed):
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    ai(org)
+    # Nothing was ever sent: only the workers that were lost used up attempts, three, and no more claims follow.
+    assert await walk(api, org, random.Random(seed), NO_REQUEST_WALK) == 3
+    assert {row.error_code for row in await ledger(org)} <= {REQUEST_NOT_SENT}
 
 
 # ---- the opt-in is read again before every request ---------------------------------------------------------

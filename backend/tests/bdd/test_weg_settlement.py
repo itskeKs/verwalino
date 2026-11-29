@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
+from tests.bdd.steps.browser_common import resize_window
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
@@ -360,7 +361,7 @@ def value_date_browser(browser_world, weg_balance):
     async def check():
         await b.visit(f"/weg-abrechnungen/{weg_balance['run']}")
         for width in (1280, 360):
-            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            await resize_window(b.page, width, 1000)
             region = b.page.get_by_role('region', name=region_name, exact=True)
             await expect(region).to_be_visible()
             await region.scroll_into_view_if_needed()
@@ -369,7 +370,7 @@ def value_date_browser(browser_world, weg_balance):
                 directory.mkdir(parents=True, exist_ok=True)
                 await b.page.screenshot(path=str(directory / f'{phase}-{width}.png'))
         for width in (1280, 360):
-            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            await resize_window(b.page, width, 1000)
             region = b.page.get_by_role('region', name=region_name, exact=True)
             for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '2.400,00'), ('Hausgeld gezahlt', '0,00'),
                                  ('Rückstand / Guthaben aus Hausgeld', '2.400,00'), ('Zahlbetrag', '0,00')):
