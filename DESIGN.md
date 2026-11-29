@@ -2580,6 +2580,18 @@ document. Synthetic import on the test database; nothing scrolls horizontally at
 | After: an inventory entry of a document outside the import fails it, with its German text | [view](docs/assets/design/declaration-inventory/failure-after-1280.png) | [view](docs/assets/design/declaration-inventory/failure-after-360.png) |
 | After: the same relation reaches the review as a hint | [view](docs/assets/design/declaration-inventory/review-hint-after-1280.png) | [view](docs/assets/design/declaration-inventory/review-hint-after-360.png) |
 
+The decisions of the review screen („Teilungserklärung prüfen“) are saved one at a time. While a decision and the reload that follows it
+run, the four buttons of every proposal („Akzeptieren“, „Korrektur speichern“, „Klärung anfordern“, „Ablehnen“) are disabled and the
+text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
+Entwurf wurde parallel geändert. Aktuelle Daten wurden neu geladen; Ihre Korrektur bleibt erhalten.“ appears only when the server
+refuses a decision because the draft changed elsewhere, for example in a second browser tab.
+Synthetic draft with three proposals, the reload after the first decision held back for 2.5 seconds; nothing scrolls horizontally at 360 px:
+
+| State | Desktop (1280 px) | Mobile (360 px) |
+| --- | --- | --- |
+| Before: a second proposal accepted while the first decision reloads is refused with the sentence | [view](docs/assets/design/review-decisions/before-1280.png) | [view](docs/assets/design/review-decisions/before-360.png) |
+| After: the buttons of the second proposal are disabled until the page shows the new Entwurfsstand | [view](docs/assets/design/review-decisions/after-1280.png) | [view](docs/assets/design/review-decisions/after-360.png) |
+
 
 Provider selection uses the same settings card and native select. API-Basis-URL appears
 for compatible APIs; German copy explains local/self-hosted use and provider data
