@@ -1373,6 +1373,9 @@ class TestUploadFirstAtomic:
         new_id = uuid.uuid4()
         savepoint = await session.begin_nested()
         try:
+            # As the service does: the previous version stops being the active one of its chain before the successor exists.
+            await session.execute(text("UPDATE invoice_document SET status = 'superseded', superseded_at = now() WHERE id = :previous AND status = 'active'"),
+                {"previous": previous_id})
             await session.execute(text("""INSERT INTO invoice_document(id, organization_id, cost_entry_id, storage_uri, storage_backend,
                     mime_type, content_byte_size, content_sha256, version, supersedes_id, chain_root_id, status)
                 SELECT :new, organization_id, :target, storage_uri, storage_backend, mime_type, content_byte_size, content_sha256,
