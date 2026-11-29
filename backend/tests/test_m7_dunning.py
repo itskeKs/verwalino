@@ -3443,6 +3443,41 @@ async def test_an_issued_tenant_notice_names_neither_a_community_nor_a_represent
     assert "auf das folgende Konto" in letter and M7_IBAN in letter
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("management_type,has_community", [
+    ("WEG", True), ("MISCH", True), ("SEV", False), ("MIET", False)])
+async def test_an_owner_notice_names_a_community_only_for_a_property_managed_as_one(
+        ownership_world, management_type, has_community):
+    """Owner payments can be booked on any property, so an owner notice can belong to a rental or a single-owner
+    (SEV) property: only a WEG or a mixed property has a community of owners to name as creditor."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+            cur.execute("UPDATE property SET management_type=%s, name='Haus Birke', street='Gartenstraße 5', "
+                        "zip_code='10115', city='Berlin' WHERE id=%s", (management_type, w["property"]))
+        _insert_owner_refund(w, w["property"], IBAN_A)
+        created = await api.post("/api/dunning/owner", json={"owner_profile_id": w["seller"], **MARCH_NOTICE})
+        assert created.status_code == 201, created.text
+        notice = created.json()
+        assert _stored_property(notice) == w["property"]
+        assert (await api.post(f"/api/dunning/{notice['id']}/issue")).status_code == 200
+        pdf = await api.get(f"/api/dunning/{notice['id']}/pdf")
+    assert pdf.status_code == 200, pdf.text
+    letter = " ".join(_pdf_text(pdf.content).split())
+    assert "seller T26 synthetic" in letter and "100,00" in letter
+    if has_community:
+        assert "Gemeinschaft der Wohnungseigentümer Haus Birke, Gartenstraße 5, 10115 Berlin" in letter
+        assert "vertreten durch T26 synthetic" in letter
+    else:
+        assert "Gemeinschaft der Wohnungseigentümer" not in letter
+        assert "vertreten durch" not in letter and "Gläubiger" not in letter
+
+
 @pytest.mark.no_db
 @pytest.mark.asyncio
 @pytest.mark.parametrize("frozen", [
@@ -3474,6 +3509,9 @@ async def test_an_owner_notice_issued_before_the_creditor_was_frozen_renders_wit
     # A property named after its street is not said twice.
     ("Gartenstraße 5", "Gartenstraße 5", "10115", "Berlin", "Gartenstraße 5, 10115 Berlin"),
     ("Gartenstraße 5", "Gartenstraße 5", "", "", "Gartenstraße 5"),
+    # A name that only begins like the street keeps its place: it names the property, not the street.
+    ("Garten", "Gartenstraße 5", "10115", "Berlin", "Garten, Gartenstraße 5, 10115 Berlin"),
+    ("Gartenstraße", "Gartenstraße 5", "", "", "Gartenstraße, Gartenstraße 5"),
     ("Birkenhof", "", "10115", "Berlin", "Birkenhof, 10115 Berlin"),
     ("Birkenhof", "", "", "", "Birkenhof"),
 ])

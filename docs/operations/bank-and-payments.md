@@ -241,10 +241,11 @@ and creates no draft. The owner, property, plan, accounting scope, period and
 reference date remain selected. Adjust **Stichtag** and submit again
 when the charge is overdue.
 
-A notice for an owner names its creditor: the PDF shows **Gläubigerin** „Gemeinschaft der
+A notice for an owner of a WEG or mixed property names its creditor: the PDF shows **Gläubigerin** „Gemeinschaft der
 Wohnungseigentümer“ with the name and address of the property, and „vertreten durch“ your organization.
 Both are saved when the notice is issued, so renaming the property or the organization later does not change
-an issued notice; notices issued before this change, and notices to tenants, show no such line. See the
+an issued notice; notices issued before this change, notices to tenants and notices for an owner payment booked
+on a rental or single-owner (SEV) property show no such line. See the
 [creditor of an owner notice](../m6-zahlungen-mietkonto.md#escalation-levels-m7).
 
 Under **Mahnungen → Mahneinstellungen**, an administrator can set the fees for all three

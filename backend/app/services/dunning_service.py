@@ -446,24 +446,27 @@ class DunningService:
     def _weg_designation(prop) -> str:
         """Name and address of the property that designates its community of owners (#799).
 
-        A name the address already starts with (a property named after its street) is not said twice.
+        A name that is the street line (a property named after its street) is not said twice; a name
+        that only begins like it ("Garten" at "Gartenstraße 5") stays.
         """
         address = ", ".join(part for part in (prop.street, f"{prop.zip_code} {prop.city}".strip()) if part)
         if not address:
             return prop.name
-        return address if address.startswith(prop.name) else f"{prop.name}, {address}"
+        return address if prop.name == prop.street else f"{prop.name}, {address}"
 
     async def _freeze_owner_creditor(self, notice: DunningNotice, values: dict) -> None:
         """Add the creditor of an owner notice to the values frozen at issue (#799).
 
         The community of owners is the property the notice belongs to (the one its first frozen item
-        stores); the organization writes for it. A draft created before the notice stored its property
-        has no community to name and issues without a creditor, like the notices issued before.
+        stores); the organization writes for it. Only a property managed as a community of owners has
+        one: WEG and MISCH. A rental (MIET) or single-owner (SEV) property has none, and a draft created
+        before the notice stored its property cannot name one; both issue without a creditor, like the
+        notices issued before.
         """
         property_id = (notice.included_items or [{}])[0].get(PROPERTY_SOURCE_KEY)
         prop = await self._properties.get_by_id(uuid.UUID(property_id)) if property_id else None
         organization = await OrganizationRepository(self._session).get_by_id(self._org_id)
-        if prop is None or organization is None:
+        if prop is None or organization is None or prop.management_type not in {"WEG", "MISCH"}:
             return
         values["weg_property"] = self._weg_designation(prop)
         values["organization_name"] = organization.name

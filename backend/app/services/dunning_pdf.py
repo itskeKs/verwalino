@@ -43,11 +43,12 @@ class DunningDisplayNames:
     (#331). Older notices without these values keep their established
     rendering (no identity rows, generic payment wording).
 
-    An issued owner notice also carries its creditor (#799): the property of
-    the community of owners that is owed the Hausgeld (`weg_property`: name
-    and address) and the organization that writes for it (`organization_name`).
-    Tenant notices and owner notices issued before carry neither and render
-    without a creditor row.
+    An issued owner notice of a WEG or mixed property also carries its
+    creditor (#799): the property of the community of owners that is owed the
+    Hausgeld (`weg_property`: name and address) and the organization that
+    writes for it (`organization_name`). Tenant notices, owner notices of a
+    rental or single-owner property and owner notices issued before carry
+    neither and render without a creditor row.
     """
     person_name: str = "---"
     person_address: str = ""
