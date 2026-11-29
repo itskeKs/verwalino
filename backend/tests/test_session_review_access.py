@@ -458,12 +458,14 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     return projected
 
                 assert version() == (TARGET,)
-                if connection.scalar(text('SELECT EXISTS(SELECT 1 FROM public.settlement_run_resolution)')):
-                    # Earlier scenarios of the session may have linked a statement's resolution (#900), which 0214
-                    # refuses to discard (tests/test_weg_statement_resolution.py); the final rollback restores it.
-                    connection.execute(text('ALTER TABLE public.settlement_run_resolution DISABLE TRIGGER USER'))
-                    connection.execute(text('DELETE FROM public.settlement_run_resolution'))
-                    connection.execute(text('ALTER TABLE public.settlement_run_resolution ENABLE TRIGGER USER'))
+                for table in ('settlement_run_recipient', 'settlement_run_resolution'):
+                    if connection.scalar(text(f'SELECT EXISTS(SELECT 1 FROM public.{table})')):
+                        # Earlier scenarios of the session may have linked a statement's resolution (#900) and frozen
+                        # its recipients (#901), which 0214 and 0215 refuse to discard (tests/test_weg_statement_resolution.py,
+                        # tests/test_weg_statement_recipients.py); the final rollback restores them. Recipients go first.
+                        connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
+                        connection.execute(text(f'DELETE FROM public.{table}'))
+                        connection.execute(text(f'ALTER TABLE public.{table} ENABLE TRIGGER USER'))
                 retained = _chain_snapshot(connection)
                 assert any(row['unit_id'] == str(w['unit']) for row in retained['data']['unit_household'])
                 connection.execute(text('LOCK TABLE public.lease_agreement, public.lease_rent_change, '

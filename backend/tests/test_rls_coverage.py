@@ -74,7 +74,7 @@ TENANT_TABLES = frozenset({
     # M4 WEG-Abrechnung (Wirtschaftsplan eigene Entitaet)
     "economic_plan", "economic_plan_line", "special_levy", "special_levy_allocation",
     "special_levy_allocation_supersession",
-    "settlement_run_resolution",
+    "settlement_run_resolution", "settlement_run_recipient",
     # M6 Zahlungen, Mietkonto & offene Posten
     "payment", "bank_transaction", "sepa_creditor", "sepa_mandate",
     # M7 Mahnwesen
