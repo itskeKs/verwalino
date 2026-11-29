@@ -63,6 +63,32 @@ can show a payment for December that the statement counts in January. The page a
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
 
+## Hausgeld after a sale: the owner on the due date owes the installment
+
+An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is
+split by days (#898, owner decisions on #788). The owner account, owner dunning, the Fristen monitor, „Hausgeld
+buchen“ and the annual settlement's Hausgeld-Soll read the same dated charges, so they agree. With Hausgeld of
+400,00 € due on the 1st, Karl owner until 15.07.2026 and Lena from 16.07.2026, Karl owes January to July (July is
+due on 01.07.2026) and Lena August to December (August is due on Monday 03.08.2026, the 1st is a Saturday): Karl's
+Soll is 2.800,00 €, Lena's 2.000,00 €. A change on the due date itself gives that month to the buyer, a change
+on the day after it leaves it with the seller.
+
+The due date lies inside the plan's period. A plan that begins after the due day of its first month has its first
+installment due on the plan's first day, moved to the next working day when that is a Saturday, a Sunday or a
+public holiday of the property's state (plan 15.07.–10.09.2026: July is due on 15.07.); a plan that ends before the
+due day of its last month has that installment due on its last day (due day 25, plan ending 10.09.: due on
+10.09.). The owner on that day owes it. The buyer of a unit sold before a plan began owes every installment of it,
+the seller nothing.
+
+A payment stays with the owner who paid: Lena paying 400,00 € for July is a credit on her account, Karl's July
+stays open, and nothing moves between them. A draft owner dunning notice of an accounting scope (its economic plan is
+recorded with it) written before a sale or an ownership correction is refused at issue (409 `dunning_hausgeld_moved`) when the Soll of one of its Hausgeld months
+differs from what the owner is now charged for that month; delete the draft and create the notice again. Issued
+notices stay as they are. The Wirtschaftsplan PDF prints no due dates and does not change; statements finalized
+under engine `m4.12.0` or earlier keep their figures, digest and PDF
+([M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
+[§5.3a](../m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602)).
+
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction
