@@ -1539,6 +1539,7 @@ def link_resolution_on_the_page(browser_world, weg_balance):
 
     async def capture(state, width, parts=('beschluss', 'anna')):
         directory.mkdir(parents=True, exist_ok=True)
+        await b.page.wait_for_load_state('networkidle')  # the reserve ledger above the cards loads on its own
         located = {'beschluss': b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung'),
                    'anna': b.page.get_by_role('heading', name='Anna Berg', exact=True).locator('..')}
         for name in parts:
