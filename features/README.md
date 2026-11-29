@@ -345,8 +345,8 @@ The `scope_team_rights`, `mandate_sources`, `property_data_domains` and
 `declaration_import_start` browser features sign in as the seed clerk (the last one also
 claims from the in-process worker queue), which an external installation does not have;
 they are skipped on external targets and run in PR CI's browser job.
-The `scope_creation_forms`, `scoped_statements` and `legacy_payment_review` browser features create
-immutable scopes and booked payments; on an external installation they pile up in the one shared
+The `scope_creation_forms`, `scoped_statements`, `legacy_payment_review` and `receipt_version_correction` browser features create
+immutable scopes, booked payments and confirmed costs; on an external installation they pile up in the one shared
 organization and break org-wide lists (the scope selector page, the payments order of
 `weg_settlement.feature`), so they are skipped there too and run in PR CI's browser job.
 Each skipped scenario records its reason in the report. Local runs continue to
