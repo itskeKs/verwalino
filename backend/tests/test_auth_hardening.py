@@ -720,6 +720,168 @@ async def test_user_create_rejects_another_organizations_email_with_the_generic_
         assert login.status_code == 200
 
 
+# Issue #562: an administrator whose creations keep being refused as taken is
+# probing for sign-in addresses; the bound is 20 refusals within 10 minutes.
+SIGNIN_ADDRESS_TAKEN = {"detail": "Diese E-Mail-Adresse kann nicht verwendet werden."}
+USER_CREATION_WAIT = {"detail": "Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}
+REFUSALS_BEFORE_WAIT = 20
+WAIT_SECONDS = 10 * 60
+
+
+def _free_address():
+    return f"colleague-{uuid.uuid4().hex[:12]}@example.test"
+
+
+async def _create_user(client, email, role="CLERK"):
+    return await client.post(
+        "/api/users", json={"email": email, "password": "this-password-is-valid", "role": role}
+    )
+
+
+async def _own_address(client):
+    users = (await client.get("/api/users")).json()
+    return next(user["email"] for user in users if user["role"] == "OWNER_ADMIN")
+
+
+@pytest.mark.asyncio
+async def test_user_creation_waits_after_twenty_refusals_and_resumes_after_ten_minutes(
+    client_b_admin, seed_data, throttle_clock
+):
+    own = await _own_address(client_b_admin)
+    refusals = [
+        await _create_user(client_b_admin, own if index % 2 else " ADMIN@alpha.de ")
+        for index in range(REFUSALS_BEFORE_WAIT)
+    ]
+    # Below the bound every refusal is the unchanged generic receipt, and an
+    # address of another organization looks exactly like an own duplicate.
+    assert [response.status_code for response in refusals] == [409] * REFUSALS_BEFORE_WAIT
+    assert {response.content for response in refusals} == {refusals[0].content}
+    assert refusals[0].json() == SIGNIN_ADDRESS_TAKEN
+    assert all("retry-after" not in response.headers for response in refusals)
+
+    # The wait does not depend on the address: taken here, taken elsewhere or free.
+    free = _free_address()
+    waits = [await _create_user(client_b_admin, address) for address in (free, "admin@alpha.de", own)]
+    assert [response.status_code for response in waits] == [429] * 3
+    assert {response.content for response in waits} == {waits[0].content}
+    assert waits[0].json() == USER_CREATION_WAIT
+    assert {response.headers["retry-after"] for response in waits} == {str(WAIT_SECONDS)}
+    assert free not in [user["email"] for user in (await client_b_admin.get("/api/users")).json()]
+
+    throttle_clock.advance(10)
+    assert (await _create_user(client_b_admin, free)).status_code == 201
+    # A fresh window: the count starts again from zero.
+    assert (await _create_user(client_b_admin, own)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_successful_creations_neither_count_nor_clear_the_refusals(client_b_admin, seed_data, throttle_clock):
+    refused = [await _create_user(client_b_admin, "admin@alpha.de") for _ in range(REFUSALS_BEFORE_WAIT - 1)]
+    assert {response.status_code for response in refused} == {409}
+    # More successes than the bound would trip the wait if they counted, and
+    # clear the nineteen refusals if success reset the count.
+    created = [await _create_user(client_b_admin, _free_address()) for _ in range(REFUSALS_BEFORE_WAIT + 2)]
+    assert {response.status_code for response in created} == {201}
+    assert (await _create_user(client_b_admin, "admin@alpha.de")).status_code == 409
+    assert (await _create_user(client_b_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_a_mistyped_colleague_address_is_never_throttled(client_a_admin, seed_data, throttle_clock):
+    own = await _own_address(client_a_admin)
+    for _ in range(3):
+        assert [(await _create_user(client_a_admin, own)).status_code for _ in range(2)] == [409, 409]
+        assert (await _create_user(client_a_admin, _free_address())).status_code == 201
+        throttle_clock.advance(12 * 60)
+
+
+@pytest.mark.asyncio
+async def test_the_wait_belongs_to_the_acting_administrator_alone(client_a_admin, client_b_admin, seed_data, throttle_clock):
+    from app.main import app
+    from tests.conftest import _make_session_cookie
+
+    colleague = await _create_user(client_b_admin, _free_address(), role="OWNER_ADMIN")
+    assert colleague.status_code == 201, colleague.text
+    token = _make_session_cookie(uuid.UUID(colleague.json()["id"]), seed_data["org_b_id"])
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+        cookies={settings.session_cookie_name: token},
+    ) as second_admin:
+        for _ in range(REFUSALS_BEFORE_WAIT):
+            assert (await _create_user(client_b_admin, "admin@alpha.de")).status_code == 409
+        assert (await _create_user(client_b_admin, _free_address())).status_code == 429
+
+        # Neither the other organization nor a second administrator of the same
+        # organization is slowed down, and their refusals count for themselves.
+        assert (await _create_user(client_a_admin, _free_address())).status_code == 201
+        assert (await _create_user(client_a_admin, "admin@beta.de")).status_code == 409
+        assert (await _create_user(second_admin, _free_address())).status_code == 201
+        assert (await _create_user(second_admin, "admin@alpha.de")).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_the_wait_without_a_lockout_ends_with_the_failure_window(client_b_admin, seed_data, throttle_clock):
+    from datetime import timedelta
+    from app.core.rate_limit import key_hash
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    # An over-full window without a lock, as an interrupted request leaves it.
+    digest = key_hash("user_create_refusal", "email", f"{seed_data['user_b_admin_id']}@user-create.invalid")
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO auth_throttle(key_kind,key_hash,window_start,failures,updated_at) VALUES ('email',%s,%s,%s,%s)",
+            (digest, throttle_clock.now - timedelta(minutes=4), REFUSALS_BEFORE_WAIT, throttle_clock.now),
+        )
+    wait = await _create_user(client_b_admin, _free_address())
+    assert wait.status_code == 429
+    assert wait.headers["retry-after"] == str(6 * 60)
+    throttle_clock.advance(6)
+    assert (await _create_user(client_b_admin, _free_address())).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_refused_creations_exceeding_the_pool_neither_deadlocks_nor_stalls_others(
+    client_a_admin, client_b_admin, seed_data, throttle_clock
+):
+    import asyncio
+    import time
+    from app.core.db import get_engine
+
+    # More concurrent creations than the pool has connections: a request that
+    # holds its connection and the organization's exclusive lock must never wait
+    # for a second connection, or the others wait for that lock until it times out.
+    pool = get_engine().pool
+    burst = 2 * (pool.size() + pool._max_overflow) + 10
+
+    async def timed(call):
+        started = time.monotonic()
+        response = await call
+        return response, time.monotonic() - started
+
+    async def other_organization():
+        await asyncio.sleep(0.3)
+        return await timed(client_a_admin.get("/api/users"))
+
+    started = time.monotonic()
+    *answers, (other, other_seconds) = await asyncio.gather(
+        *[timed(_create_user(client_b_admin, "admin@alpha.de")) for _ in range(burst)],
+        other_organization(),
+    )
+    seconds = time.monotonic() - started
+
+    responses = [response for response, _ in answers]
+    assert sorted(response.status_code for response in responses) == (
+        [409] * REFUSALS_BEFORE_WAIT + [429] * (burst - REFUSALS_BEFORE_WAIT)
+    ), {(response.status_code, response.text[:80]) for response in responses}
+    refused = [response for response in responses if response.status_code == 409]
+    assert len({response.content for response in refused}) == 1
+    assert refused[0].json() == SIGNIN_ADDRESS_TAKEN
+    # The test database cancels a lock wait after five seconds.
+    assert seconds < 4, seconds
+    assert other.status_code == 200
+    assert other_seconds < 4, other_seconds
+
+
 @pytest.mark.asyncio
 async def test_production_cookie_attributes_are_set_and_cleared(client_unauth, monkeypatch, seed_data):
     monkeypatch.setattr(settings, "session_cookie_name", "__Host-hv_session")
