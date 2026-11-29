@@ -969,6 +969,14 @@ At 360 px each table scrolls within its card while the page stays within the
 viewport. Desktop retains every column and value. Finalized plans also wrap the
 complete snapshot SHA-256 inside its card; the stored snapshot is unchanged.
 
+The `monatlich` cell of an owner-advance row shows the Hausgeld installments the owner
+account charges, not the stored first installment alone: the annual advance split into one
+installment per plan month (largest remainder, the spare cents to the first months), as one
+amount when all are equal and otherwise as one line per run of equal installments with its
+months in muted small text (`83,34 € (Jan–Apr)`, `83,33 € (Mai–Dez)`, formats in "Number, money,
+date and size formats"). The amounts stay unbroken and the column scrolls with its table at
+360 px. The plan PDF prints the same lines with `EUR` in its `Monatlich (Hausgeld)` column.
+
 Each owner-advance row shows `Einheit {number} – {location}` below the owner's
 name (location omitted when empty). The existing unit reference is resolved against
 the property's current units in calculated and finalized views; these are current
@@ -1297,6 +1305,7 @@ Inputs show and accept what the user types: they are not display call sites.
 | Date and time | `TT.MM.JJJJ, HH:MM Uhr`, e.g. `31.10.2026, 14:05 Uhr`, Europe/Berlin calendar, no seconds | Shared `formatDateTime(iso)` in `lib/format.ts`; `formatDate(iso)` maps timestamps to the Europe/Berlin calendar date |
 | Elapsed time | `42 s`, `2 Min. 5 s`, `1 Std. 2 Min.`: whole seconds under a minute, minutes with seconds under an hour, then hours with minutes; never negative | Shared `formatElapsed(seconds)` in `lib/format.ts`; used by the running step of the declaration import status page |
 | Long date | weekday and month in words ("Freitag, 30. Oktober 2026") | `dateLabel` in `DashboardPage.tsx` |
+| Monthly Hausgeld installments | One amount when all installments are equal (`100,00 €`), otherwise one line per run of equal installments with its calendar months, counted from the plan's first month: `83,34 € (Jan–Apr)` above `83,33 € (Mai–Dez)`; month names `Jan Feb Mär Apr Mai Jun Jul Aug Sep Okt Nov Dez`; a single month is named alone (`333,34 € (Jul)`) | Shared `hausgeldInstallmentRuns(annual, periodStart, periodEnd)` in `lib/hausgeldInstallments.ts`; used by the owner-advance table of the economic plan |
 | Plain numbers | `Intl.NumberFormat("de-DE")` / `toLocaleString("de-DE")` (`1.234.567`) | `PropertyDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
