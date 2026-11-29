@@ -179,7 +179,7 @@ A line is **one planned item** — either a cost category plan, or the reserve c
 | `distribution_key` | `String(20) NULL` | for `PLANNED_COST`/`OWNER_ADVANCE`: applied key (usually `MEA`). CHECK against the key vocabulary. |
 | `distribution_base_total`/`_share` | `NUMERIC(12,6) NULL` | Denominator/numerator (e.g., total MEA / MEA of the unit) — calculation path. |
 | `planned_amount` | `NUMERIC(14,2) NOT NULL` | planned annual amount of the line (cost category plan, reserve contribution, owner annual share). |
-| `monthly_amount` | `NUMERIC(14,2) NULL` | for `OWNER_ADVANCE`: monthly Hausgeld amount (§5.3, basis decision E4-3). |
+| `monthly_amount` | `NUMERIC(14,2) NULL` | for `OWNER_ADVANCE`: the first Hausgeld installment (§5.3, basis decision E4-3), not the monthly amount of every month; page and PDF show all installments derived from `planned_amount` (§5.3a). |
 | `cost_group` | `String(20) NULL` | `UMLAGEFAEHIG`\|`GEMISCHT_PRUEFEN`\|`NICHT_UMLAGEFAEHIG` (denormalized from `cost_category`, for the plan separation). |
 | `sort_order` | `SMALLINT NOT NULL DEFAULT 0` | fixed PDF order. |
 | `note` | `String(500) NULL` | Note. |
@@ -859,6 +859,25 @@ owner account for August alone shows August's 1.000,00 €, and a window running
 adds no installment. A caller that cannot name the plan end gets the twelve installments of a full
 year; it is never read as a short plan.
 
+**Plan page and PDF show the installments (#461).** The stored `monthly_amount` is only the first
+installment, so the "monatlich" column of the owner-advance table and the PDF column "Monatlich
+(Hausgeld)" do not print it alone. They derive the installments from the line's `planned_amount` and
+the plan period, the same split the ledger charges (page: `lib/hausgeldInstallments.ts`, PDF:
+`services/wirtschaftsplan_pdf.py`; both tested against the amounts above), and name the months counted
+from the plan's first calendar month, where a run of equal installments is one entry:
+
+| Plan period | Planned amount | Page and PDF "monthly" |
+|---|---|---|
+| 01.01.–31.12.2026 | 1.000,00 € | 83,34 € (Jan–Apr) and 83,33 € (Mai–Dez), together 1.000,00 € |
+| 01.01.–31.12.2026 | 1.200,00 € | 100,00 € (one amount, no months) |
+| 01.07.2026–30.06.2027 | 1.000,00 € | 83,34 € (Jul–Okt) and 83,33 € (Nov–Jun) |
+| 01.07.–30.09.2025 | 1.000,00 € | 333,34 € (Jul) and 333,33 € (Aug–Sep) |
+
+Nothing stored changes: the lines, `monthly_amount`, the frozen snapshot and its SHA-256 stay as they
+are. The PDF is rendered on demand from the stored lines (it is not stored as a file), so a finalized
+plan downloaded again shows the installments; a PDF that was handed out earlier is not touched. The
+sentence under the table ("… gleiche Monatsraten …") is unchanged.
+
 The short-plan count and the owners' time share are separate factors, never multiplied twice: a
 transfer month still splits that month's installment by inclusive owner days (M6 §2.2). Karl until
 15.08., Lena from 16.08. on a plan of 3.000,00 € for July–September: Karl 1.000,00 € + 483,87 €
@@ -981,7 +1000,7 @@ files are never rewritten for this wording change.
 Formal WEG requirements (SDD §11): property + settlement period; owner + unit(s); **total costs per cost category** (property-wide); **applied key** per item; owner's **MEA share** per cost category; **separate subtotals** allocable/non-allocable/reserve; **expected advance payments** (plan); **settlement balance** (additional payment/credit, resolution-relevant, highlighted); **reserve development**; snapshot checksum/engine version (as in M3). Note that the subject of the resolution is the settlement balance (WEMoG).
 
 ### 8.2 Economic Plan
-Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + **monthly Hausgeld amount**; reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10).
+Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10).
 
 ### 8.3 Asset Report
 Status of the maintenance reserve (with development); bank account balances (key date); receivables/liabilities (manual, with origin note, §6.4); key date = `period_end`. **Clearly marked note** on which values are manual administrator statements (no automatic derivation from bookings) — transparency instead of feigned correctness.
