@@ -272,6 +272,49 @@ def payment_reversal_pairs(rows):
     return pairs
 
 
+def notices_without_context(entities):
+    """Archived IDs of the dunning notices that belong to a scope but have no `dunning_scope_context` row.
+
+    A scoped notice and its context are one fact; without the row the database reads the notice as an unscoped legacy
+    one. Its native check (`dunning_legacy_subject_clear`, 0039) sees only the bindings already inserted, and the import
+    inserts a notice before the bindings of its property, so a notice that lost its context would be restored and then be
+    unreadable (a bound property) or read as unscoped (a property of a special levy). A notice belongs to a scope when a
+    property its tenant or owner concerns is classified, as `property_has_classified_finance` (0034, 0127) says: named by
+    an accounting scope binding or a special levy. The tenant concerns the properties of its leases, payments and
+    settlement runs, the owner those of its ownership entries, payments, plan lines and levy shares. A consistent export
+    carries every context, because the export leaves out a notice that is not readable.
+    """
+    contexts = {row.get('dunning_notice_id') for row in entities.get('dunning_scope_context', [])}
+    notices = [row for row in entities.get('dunning_notice', []) if row.get('id') not in contexts]
+    classified = {row.get('property_id') for name in ('accounting_scope_binding', 'special_levy')
+                  for row in entities.get(name, [])} - {None}
+    if not notices or not classified:
+        return []
+    property_of = {name: {row.get('id'): row.get('property_id') for row in entities.get(name, [])}
+                   for name in ('unit', 'economic_plan', 'special_levy')}
+    tenants, owners = {}, {}
+
+    def concerns(profiles, profile, property_id):
+        if profile is not None and property_id is not None:
+            profiles.setdefault(profile, set()).add(property_id)
+
+    for row in entities.get('lease_agreement', []):
+        concerns(tenants, row.get('tenant_profile_id'), property_of['unit'].get(row.get('unit_id')))
+    for row in entities.get('settlement_run', []):
+        concerns(tenants, row.get('tenant_profile_id'), row.get('property_id'))
+    for row in entities.get('ownership_history', []):
+        concerns(owners, row.get('owner_profile_id'), property_of['unit'].get(row.get('unit_id')))
+    for row in entities.get('economic_plan_line', []):
+        concerns(owners, row.get('owner_profile_id'), property_of['economic_plan'].get(row.get('economic_plan_id')))
+    for row in entities.get('special_levy_allocation', []):
+        concerns(owners, row.get('owner_profile_id'), property_of['special_levy'].get(row.get('special_levy_id')))
+    for row in entities.get('payment', []):
+        concerns(tenants, row.get('tenant_profile_id'), row.get('property_id'))
+        concerns(owners, row.get('owner_profile_id'), row.get('property_id'))
+    return sorted(row['id'] for row in notices if classified & (
+        tenants.get(row.get('tenant_profile_id'), set()) | owners.get(row.get('owner_profile_id'), set())))
+
+
 def remap(value, identities):
     """Resolve UUID references, including typed UUIDs embedded in JSON snapshots."""
     if isinstance(value, dict):
@@ -381,6 +424,9 @@ async def import_organization(db, auth, source):
             details = [{'entity': name, 'source_ids': sorted(ids), 'count': len(ids)} for name, ids in sorted(missing.items())]
             logger.warning('organization import missing_dependencies=%s', json.dumps(details))
             refuse('Fehlende Abhängigkeiten: Der Export enthält nicht alle benötigten Datensätze.', missing_dependencies=details)
+        if stripped := notices_without_context(entities):
+            refuse('Der Kontext einer Mahnung fehlt im Archiv: Sie gehört zu einem Abrechnungskreis, ihr Kontext ist aber nicht enthalten.',
+                   code='IMPORT_DUNNING_CONTEXT_MISSING', entity='dunning_notice', source_ids=stripped, count=len(stripped))
         identity_rows = {n: [r['id'] for r in rows if r.get('id')] for n, rows in entities.items() if n not in id_map}
         state = await admission(db, auth.organization_id, identity_rows)
         existing_users = (await db.execute(text('SELECT id,email FROM "user" WHERE organization_id=:org'),

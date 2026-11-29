@@ -440,6 +440,19 @@ carry an allocation for the notice's owner and lie in the period and scope) stil
 runs on the restored rows, so an archive whose context the allocations do not back
 is refused. A notice the importing administrator holds no live grant for is refused.
 
+A scoped notice is restored only with its context. The database reads a notice without a context
+row as an unscoped legacy notice, and the importer inserts a notice before the bindings of its
+property, so it cannot tell a notice that lost its context from a legacy one. The import therefore
+checks the archive before it writes anything: a dunning notice without a `dunning_scope_context` row
+is refused with **422**, code `IMPORT_DUNNING_CONTEXT_MISSING`, entity `dunning_notice` and the
+archived IDs of the notices, when a property its tenant or owner concerns is classified, that is,
+named by an `accounting_scope_binding` or a `special_levy` of the archive. The tenant concerns the
+properties of its leases, payments and settlement runs; the owner those of its ownership entries,
+payments, plan lines and levy shares (the sources `dunning_legacy_subject_clear` and
+`property_has_classified_finance` look at). A consistent export always carries the context, because
+the export leaves out a notice that is not readable, so only a manipulated archive is refused. An
+unscoped notice no scope concerns, draft or issued, is restored as it is.
+
 **Who is the preparer of a restored notice.** The archived preparer stays the
 preparer. `dunning_scope_context.created_by` is the account the import maps the
 archived preparer to: the importing administrator's own account when the archived
