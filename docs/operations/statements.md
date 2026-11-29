@@ -118,9 +118,17 @@ the same property, year and optional accounting scope. This is a
 (check line numbers for each form year). The mapping ignores the Umlagefähigkeit
 split and maps tenant `NACHZAHLUNG` to "Umlagen". Deposits and reserve payouts remain
 visible under "Nicht zugeordnet" with their original amounts but contribute zero to the
-reconciliation totals. The same applies to owner receipts outside WEG; WEG receipts
-count as unassigned income. Thus mapped plus counted unassigned amounts equals the
-overview income. The overview CSV marks non-income rows as "Durchlaufend".
+reconciliation totals. The same applies to owner receipts, which count as income only
+for WEG, where no Anlage V is offered. Thus mapped plus counted unassigned amounts
+equals the overview income. The overview CSV marks non-income rows as "Durchlaufend".
+
+Anlage V is the tax form of an owner who lets a unit, not of the community, so the
+panel is shown for MIET and MISCH properties only. The overview of a WEG property keeps
+its income and expense tables and its CSV and shows no Anlage V panel; both Anlage V
+endpoints answer 422 „Die Anlage V ist das Steuerformular eines Eigentümers, der seine
+Einheit vermietet, nicht der Gemeinschaft. Für ein WEG-Objekt wird sie nicht angeboten.“
+once the report itself is admitted, so a property the caller may not read stays a 404.
+An Anlage V per owner share is deferred to the owner portal.
 
 The report requires full read/source permissions and, where applicable, an
 explicit homeowners' association (WEG)/MIET accounting scope covering the entire property and year. Missing
