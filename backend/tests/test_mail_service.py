@@ -385,6 +385,116 @@ async def test_mail_invitation_single_selected_current_owner_page(client_a_admin
     assert (await client_a_admin.get(f"/api/meetings/{data['meeting']['id']}")).json() == data["meeting"]
 
 
+async def blank_postal_address(client, person_id):
+    answer = await client.put(f"/api/persons/{person_id}", json={"street": ""})
+    assert answer.status_code == 200, answer.text
+
+
+@pytest.mark.asyncio
+async def test_mail_invitation_history_names_owners_without_postal_address(client_a_admin, invitation_data, smtp):
+    data = invitation_data
+    berta = data["people"][1]
+    await blank_postal_address(client_a_admin, berta["id"])
+    url = f"/api/mail/invitation/{data['meeting']['id']}"
+    info = await client_a_admin.get(url)
+    assert info.status_code == 200, info.text
+    body = info.json()
+    assert body["blocker"] == {"code": "owner_address_missing",
+                               "owners": [{"person_id": berta["id"], "name": "Berta Miteigentümer"}]}
+    assert {p["person_id"] for p in body["recipients"]} == {p["id"] for p in data["people"][:2]}
+    assert body["attempts"] == []
+    # What the invitation PDF and the send refuse does not change.
+    sent = await client_a_admin.post(url, json={"person_id": data["people"][0]["id"], "request_id": str(uuid.uuid4())})
+    assert sent.status_code == 422 and "Postanschrift" in sent.json()["detail"]
+    pdf = await client_a_admin.get(f"/api/meetings/{data['meeting']['id']}/invitation.pdf")
+    assert pdf.status_code == 422 and "Postanschrift" in pdf.json()["detail"]
+    assert len(smtp.messages) == 0
+
+
+@pytest.mark.asyncio
+async def test_mail_invitation_history_lists_every_incomplete_owner_by_name(client_a_admin, invitation_data):
+    data = invitation_data
+    # Blank in reverse order: the answer is ordered by name, not by creation or id.
+    for person in reversed(data["people"][:2]):
+        await blank_postal_address(client_a_admin, person["id"])
+    body = (await client_a_admin.get(f"/api/mail/invitation/{data['meeting']['id']}")).json()
+    assert body["blocker"] == {"code": "owner_address_missing", "owners": [
+        {"person_id": data["people"][0]["id"], "name": "Anna Eigentümer"},
+        {"person_id": data["people"][1]["id"], "name": "Berta Miteigentümer"}]}
+
+
+@pytest.mark.asyncio
+async def test_mail_invitation_history_keeps_attempts_while_an_address_is_missing(client_a_admin, invitation_data, smtp):
+    data = invitation_data
+    anna, berta = data["people"][0], data["people"][1]
+    assert (await client_a_admin.put(f"/api/persons/{anna['id']}", json={"email": "anna@example.invalid"})).status_code == 200
+    url = f"/api/mail/invitation/{data['meeting']['id']}"
+    sent = await client_a_admin.post(url, json={"person_id": anna["id"], "request_id": str(uuid.uuid4())})
+    assert sent.status_code == 200 and sent.json()["status"] == "accepted", sent.text
+    await blank_postal_address(client_a_admin, berta["id"])
+    body = (await client_a_admin.get(url)).json()
+    assert body["blocker"]["owners"] == [{"person_id": berta["id"], "name": "Berta Miteigentümer"}]
+    assert [(a["id"], a["person_id"], a["status"]) for a in body["attempts"]] == [
+        (sent.json()["id"], anna["id"], "accepted")]
+    # The stored PDF of that attempt needs no complete letter either.
+    stored = await client_a_admin.get(f"{url}/{sent.json()['id']}/pdf")
+    assert stored.status_code == 200 and stored.content.startswith(b"%PDF"), stored.text
+
+
+@pytest.mark.asyncio
+async def test_mail_invitation_history_says_when_no_owner_is_entered_at_the_meeting_date(client_a_admin, invitation_data):
+    data = invitation_data
+    # Every ownership of the fixture starts in 2020 or later.
+    created = await client_a_admin.post("/api/meetings", json={
+        "property_id": data["property"]["id"], "meeting_date": "2019-06-01",
+        "meeting_type": "ORDENTLICH", "location": "Berlin"})
+    assert created.status_code == 201, created.text
+    info = await client_a_admin.get(f"/api/mail/invitation/{created.json()['id']}")
+    assert info.status_code == 200, info.text
+    assert info.json() == {"recipients": [], "attempts": [],
+                           "blocker": {"code": "no_owner_at_meeting_date", "property_id": data["property"]["id"]}}
+    sent = await client_a_admin.post(f"/api/mail/invitation/{created.json()['id']}", json={
+        "person_id": data["people"][0]["id"], "request_id": str(uuid.uuid4())})
+    assert sent.status_code == 422 and "Keine Eigentümer" in sent.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_mail_invitation_history_with_complete_addresses_has_no_blocker(client_a_admin, invitation_data):
+    data = invitation_data
+    body = (await client_a_admin.get(f"/api/mail/invitation/{data['meeting']['id']}")).json()
+    assert body["blocker"] is None
+    assert {p["person_id"] for p in body["recipients"]} == {p["id"] for p in data["people"][:2]}
+
+
+@pytest.mark.asyncio
+async def test_mail_info_of_other_kinds_has_no_blocker(client_a_admin, m7_seed):
+    notice = await issued_notice(client_a_admin, m7_seed)
+    body = (await client_a_admin.get(f"/api/mail/dunning/{notice['id']}")).json()
+    assert body["blocker"] is None
+
+
+@pytest.mark.asyncio
+async def test_mail_invitation_history_does_not_name_an_owner_outside_the_contact_export(client_a_admin, invitation_data, m8_seed):
+    from tests.test_property_source_access import grant as property_grant
+    from tests.test_person_source_access import audience
+    from tests.test_property_source_enforcement import synthetic_enforcement
+    from tests.test_financial_source_disclosure import clear_disclosure_grants
+    data = invitation_data
+    hidden = data["people"][1]
+    await blank_postal_address(client_a_admin, hidden["id"])
+    try:
+        await property_grant(client_a_admin, m8_seed, uuid.UUID(data["property"]["id"]), caps=["read", "export"])
+        for person in data["people"]:
+            caps = ["read"] if person["id"] == hidden["id"] else ["read", "export"]
+            await audience(client_a_admin, person["id"], m8_seed["user_a_admin_id"], caps)
+        async with synthetic_enforcement(m8_seed):
+            answer = await client_a_admin.get(f"/api/mail/invitation/{data['meeting']['id']}")
+            assert answer.status_code == 404, answer.text
+            assert "Berta" not in answer.text and hidden["id"] not in answer.text
+    finally:
+        await clear_disclosure_grants()
+
+
 def test_mail_positive_data_reply_survives_quit_error(smtp, monkeypatch):
     import smtplib
     from app.services.mail_service import send_pdf

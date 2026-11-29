@@ -157,7 +157,7 @@ async def test_reversal_of_an_old_payment_is_retained_to_its_own_deadline_throug
     db, w = reserve_erasure_db, rent_world
     async with api_client(w) as api:
         bank = await api.post('/api/bank-accounts', json={
-            'property_id': str(w['property']), 'account_type': 'LAUFEND', 'label': 'Reversal retention bank'})
+            'property_id': str(w['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Reversal retention bank'})
         assert bank.status_code == 201, bank.text
         rent = {'bank_account_id': bank.json()['id'], 'direction': 'IN', 'amount': '700.00', 'value_date': '2016-03-15',
                 'payment_type': 'KALTMIETE', 'tenant_profile_id': str(w['tenant']),
@@ -317,10 +317,10 @@ async def test_erasure_keeps_payment_retention_conditional_with_or_without_scope
     async with api_client(w) as api:
         prop = await api.post('/api/properties', json={'name': 'Disposable reserve property', 'management_type': 'WEG'})
         assert prop.status_code == 201, prop.text
-        bank = await api.post('/api/bank-accounts', json={'property_id': prop.json()['id'], 'account_type': 'LAUFEND', 'label': 'Reserve erasure bank'})
+        bank = await api.post('/api/bank-accounts', json={'property_id': prop.json()['id'], 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Reserve erasure bank'})
         assert bank.status_code == 201, bank.text
         rent_bank = await api.post('/api/bank-accounts', json={
-            'property_id': str(w['property']), 'account_type': 'LAUFEND', 'label': 'Draft rent bank'})
+            'property_id': str(w['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Draft rent bank'})
         assert rent_bank.status_code == 201, rent_bank.text
         cost = await rent_db.scalar(text("""INSERT INTO cost_entry(organization_id,property_id,cost_category_id,
             cost_category_plan_version,invoice_date,service_period_from,service_period_to,gross_amount,

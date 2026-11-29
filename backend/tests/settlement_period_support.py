@@ -43,7 +43,7 @@ async def period_property(client, month=4):
         "base_rent": "700.00", "advance_payment": "100.00",
     })
     account = await create(client, "/api/bank-accounts", {
-        "property_id": prop["id"], "account_type": "LAUFEND", "label": "Periodenkonto",
+        "property_id": prop["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Periodenkonto",
     })
     return {"property": prop, "unit": unit, "lease": lease, "tenant": tenant, "owner": owner, "account": account}
 

@@ -356,7 +356,7 @@ let browser;
   await selectLabel(page, 'Objekt *', propertyName);
   await selectLabel(page, 'Kontotyp *', 'Laufendes Konto');
   await field(page, 'Bezeichnung *').fill(bankName);
-  await field(page, 'IBAN').fill(TEST_IBAN);
+  await field(page, 'IBAN *').fill(TEST_IBAN);
   await selectScope();
   const { json: bank, payload: bankPayload } = await uiWrite('POST', '/api/bank-accounts',
     () => button(page, 'Speichern').click());
