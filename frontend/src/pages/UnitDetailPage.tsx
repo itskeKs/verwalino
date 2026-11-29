@@ -4,7 +4,7 @@
  */
 
 import { Fragment, useEffect, useState, useCallback, useRef } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   getUnit,
   deleteUnit,
@@ -44,6 +44,7 @@ import type {
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { rentAmount } from "../lib/rentAmount";
+import { ownershipEntryOwner } from "../lib/ownershipEntry";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../components/ui/dialog";
@@ -137,6 +138,13 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   const ownerMutationLock = useRef(false);
   const [ownerStatus, setOwnerStatus] = useState<string | null>(null);
   const [ownerSuggestion, setOwnerSuggestion] = useState<{ valid_from: string; mea_share: string } | null>(null);
+  // The unit list and the person page open this form through the address (lib/ownershipEntry.ts).
+  const [query, setQuery] = useSearchParams();
+  const requestedOwner = useRef(ownershipEntryOwner(query));
+  const ownerFormCard = useRef<HTMLDivElement>(null);
+  const ownerSelect = useRef<HTMLSelectElement>(null);
+  const ownerFrom = useRef<HTMLInputElement>(null);
+  const showEntryForm = useRef<"owner" | "date" | null>(null);
 
   // Lease form
   const [showLeaseForm, setShowLeaseForm] = useState(false);
@@ -205,6 +213,28 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
 
   const invalidateRequests = useCallback(() => { requestVersion.current++; }, []);
   useEffect(() => { reload(); return invalidateRequests; }, [reload, invalidateRequests]);
+
+  // Once the unit and its owners are loaded, the address that asks for it opens the new-ownership form;
+  // the request is consumed so that a reload or "Abbrechen" does not bring the form back.
+  useEffect(() => {
+    const requested = requestedOwner.current;
+    if (requested === undefined || loading || !unit) return;
+    requestedOwner.current = undefined;
+    setQuery({}, { replace: true });
+    if (!canWriteOwnership) return;
+    const known = ownerProfiles.some(profile => profile.id === requested);
+    setOwnerFormError(null);
+    setOwnerForm({ owner_profile_id: known ? requested : "", valid_from: "", valid_to: "", mea_share: "" });
+    showEntryForm.current = known ? "date" : "owner";
+    setShowOwnerForm(true);
+  }, [loading, unit, ownerProfiles, canWriteOwnership, setQuery]);
+  useEffect(() => {
+    if (!showOwnerForm || !showEntryForm.current) return;
+    const target = showEntryForm.current === "date" ? ownerFrom.current : ownerSelect.current;
+    showEntryForm.current = null;
+    ownerFormCard.current?.scrollIntoView?.({ block: "start" });
+    target?.focus({ preventScroll: true });
+  }, [showOwnerForm]);
 
   async function handleOwnerSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -367,7 +397,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       {ownerStatus && <p role="status" className="sticky top-0 z-10 bg-background py-2">{ownerStatus}</p>}
 
       {canWriteOwnership && showOwnerForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card" style={{ marginBottom: "1rem" }} ref={ownerFormCard}>
           <h2>Neues Eigentum anlegen</h2>
           {ownerProfiles.length === 0 && (
             <p className="empty-hint">
@@ -379,6 +409,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             <label>
               Eigentuemer *
               <select
+                ref={ownerSelect}
                 aria-label="Eigentuemer *"
                 required
                 value={ownerForm.owner_profile_id}
@@ -393,6 +424,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             <label>
               Gueltig ab *
               <input
+                ref={ownerFrom}
                 type="date"
                 required
                 value={ownerForm.valid_from}
