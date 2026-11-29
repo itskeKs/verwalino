@@ -5,7 +5,7 @@ import { HausgeldBooking } from "../components/HausgeldBooking";
  * Wirtschaftsplan detail (M4): planned-cost editor, compute (per-owner monthly
  * Hausgeld), finalize, PDF, correction.
  */
-import { useEffect, useState, useCallback, useContext } from "react";
+import { useEffect, useState, useCallback, useContext, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   getEconomicPlan,
@@ -92,6 +92,7 @@ export function EconomicPlanDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const actionErrorCard = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
 
   const reserveAmount = normalizePlanAmount(reserve);
@@ -133,6 +134,11 @@ export function EconomicPlanDetailPage() {
   }, [planId]);
 
   useEffect(() => reload(), [reload]);
+
+  // The message sits above "Übersicht", out of view of the buttons that raise it.
+  useEffect(() => {
+    if (actionError) actionErrorCard.current?.scrollIntoView?.({ block: "nearest" });
+  }, [actionError]);
 
   function propName(id: string): string {
     return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
@@ -197,6 +203,9 @@ export function EconomicPlanDetailPage() {
       setPlan(await fn());
       if (submittedKey !== undefined) setComputedKey(submittedKey);
     } catch (err) {
+      // A refused calculation discards the draft's stored result on the server: show what it holds now.
+      const stored = planId ? await getEconomicPlan(planId).catch(() => null) : null;
+      if (stored) setPlan(stored);
       setActionError(err instanceof ApiError ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -259,7 +268,7 @@ export function EconomicPlanDetailPage() {
       <p>Fälligkeit: jeweils zum {plan.monthly_due_day ?? 1}. des Monats</p>
 
       {actionError && (
-        <div className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
+        <div ref={actionErrorCard} className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
           <strong>Fehler:</strong> {actionError}
         </div>
       )}
