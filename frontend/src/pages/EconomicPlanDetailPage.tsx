@@ -33,6 +33,7 @@ import { AuthCtx } from "../auth/useAuth";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
+import { HAUSGELD_DUE_DATE_RULE, hausgeldDueDayLabel } from "../lib/hausgeldDueDate";
 import { normalizePlanAmount } from "../api/previousPlan";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
@@ -256,7 +257,8 @@ export function EconomicPlanDetailPage() {
           {STATUS_LABELS[plan.status] ?? plan.status}
         </span>
       </h1>
-      <p>Fälligkeit: jeweils zum {plan.monthly_due_day ?? 1}. des Monats</p>
+      <p>{hausgeldDueDayLabel(plan.monthly_due_day)}</p>
+      <p className="muted">{HAUSGELD_DUE_DATE_RULE}</p>
 
       {actionError && (
         <div className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
