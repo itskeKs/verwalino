@@ -165,7 +165,10 @@ tenant, reversed payments and their reversals, drafts and payments assigned to a
 month outside the requested period never count. The arrears on the dashboard
 and the advances credited by a Nebenkosten statement follow the same rule: a
 payment or advance booked into another scope's account counts, and only its
-amount, never the payment, reaches the caller. Owner accounts and WEG
+amount, never the payment, reaches the caller. A Nebenkosten statement is also
+reconciled with the credits that the finalized statements of the lease froze in
+every scope, so no advance is credited twice: of those statements only the
+period and the credit per month reach the caller, never the statement. Owner accounts and WEG
 statements are unchanged. Nothing prevents two rental scopes on one property;
 a payment on a wrong account is booked as it happened.
 

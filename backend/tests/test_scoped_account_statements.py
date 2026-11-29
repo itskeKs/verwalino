@@ -363,16 +363,22 @@ async def test_a_booked_payment_of_the_lease_without_any_scope_counts_like_one_o
 # of #803). The lease of `statement_fixture(.., 'lease')` pays 100.00 advance a month; a statement credits what was
 # paid for the months of its period.
 # ---------------------------------------------------------------------------
-async def advance_fixture(session, seed, *, elsewhere=(6,)):
-    """Twelve advances of 100.00 for 2025, those of the months in `elsewhere` paid into the second scope's account.
-
-    The clerk may prepare statements in both scopes. The first scope's account holds what `elsewhere` does not name.
-    """
+async def prepared_scopes(session, seed):
+    """The lease and its two scopes, which the clerk may prepare statements in; no advance is booked yet."""
     ids = await statement_fixture(session, seed, 'lease')
     await mutate(text('UPDATE scope_grant SET revoked_at=now(),revoked_by=:actor WHERE organization_id=:org AND user_id=:clerk AND scope_id IN (:scope,:second_scope) AND revoked_at IS NULL'), ids)
     for key in ('scope', 'second_scope'):
         await mutate(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:sphere,:clerk,ARRAY['read','prepare'],:actor,'Prepare statements')"),
                      {**ids, 'sphere': ids[key]})
+    return ids
+
+
+async def advance_fixture(session, seed, *, elsewhere=(6,)):
+    """Twelve advances of 100.00 for 2025, those of the months in `elsewhere` paid into the second scope's account.
+
+    The clerk may prepare statements in both scopes. The first scope's account holds what `elsewhere` does not name.
+    """
+    ids = await prepared_scopes(session, seed)
     await add_payments(ids, *({'amount': '100.00', 'type': 'NK_VORAUSZAHLUNG', 'month': month, 'value_date': date(2025, month, 1),
                                **({} if month in elsewhere else {'bank': ids['bank'], 'scope': ids['scope']})}
                               for month in range(1, 13)))

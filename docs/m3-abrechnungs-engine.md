@@ -209,16 +209,31 @@ finalized from a 1,200-euro annual payment leaves 900 euros after entering a Sep
 leaves 54.84 euros after entering an end on 20 March. Frozen credits are read from
 the snapshot, never recomputed. This includes later calendar windows finalized
 first, preventing duplicate adjustments during reordering or corrections.
-Identical finalized periods count once and
-superseded runs do not count twice. The advances of the lease that the selected
+Superseded runs do not count. The advances of the lease that the selected
 accounting scope cannot read (paid into another scope's account) are credited
 like the others (#805): they come from `lease_payments_outside_scope` (0194) as
 amounts with type, assigned month and direction only, and are credited by the
-month they are assigned to, so two statements of one lease with different,
-non-overlapping periods credit each advance once, whichever scope's account
-received it. A database guard (0182) refuses overlapping, non-identical periods
-across scopes; two statements of identical bounds in two scopes both credit the
-lease's advances. `PATCH /api/leases/{id}` returns German,
+month they are assigned to. The frozen credits come from every active finalized
+statement of the lease, whichever accounting scope it belongs to:
+`lease_frozen_advance_credits` (0212) returns, per statement and advance type,
+its period and the credit it froze per assigned year and month, never the
+statement itself, so a statement is reconciled with what the statements of the
+other scopes froze. A refund booked after another scope finalized its months,
+and a lease end entered after it, change the credit of the statement that
+follows, never the frozen one: with twelve 100-euro advances and a statement for
+July–December that froze 600 euros, a refund of 40 euros of July leaves 560 euros
+for January–June; a 1,200-euro annual advance of which July–December froze
+600 euros, the lease then ending on 30 September, leaves 600 euros for
+January–June. Two statements of identical bounds in two scopes (0182 allows
+them) credit each advance once: the second credits the share of those days less
+what the first froze, nothing when the first froze all of it, so the credits of
+all statements of the lease add up to what was paid. A statement derived before
+the other froze the same days is stale when it is confirmed (the freshness check
+below). A finalized statement of the same days that froze no breakdown (a
+snapshot from before they were recorded) gives 409 `advance_credit_history_missing`,
+as for any window a refund affects. A database guard (0182) refuses overlapping,
+non-identical periods across scopes.
+`PATCH /api/leases/{id}` returns German,
 structured HTTP 409 (`lease_end_conflicts_finalized_statement`) if the proposed
 last occupied day falls before an active finalized DERIVED statement's last day
 and changes one of its advance-credit buckets. MANUAL statements do not block date edits;

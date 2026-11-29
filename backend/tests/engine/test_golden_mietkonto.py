@@ -1585,3 +1585,51 @@ def test_payments_of_other_accounting_scopes_count_like_any_payment_and_are_summ
                  replace(elsewhere[0], is_booked=False)]
     assert account_statement(charges, [own, *uncounted]).other_scope_ist is None
     assert account_statement(charges, [own]).other_scope_ist is None
+
+
+def _twelve_advances(ptype=PT_NK_VORAUSZAHLUNG, lease=None):
+    return [_pay(month, ptype, "100.00", month=month, lease=lease or _U(805)) for month in range(1, 13)]
+
+
+def test_statements_of_the_same_days_in_two_scopes_credit_each_advance_once():
+    """#805: twelve advances of 100.00 were paid for 2025. Two statements for the whole year exist, one per scope."""
+    lease = _U(805)
+    filt = AdvanceFilter(frozenset({PT_NK_VORAUSZAHLUNG}), 2025, lease)
+    payments = _twelve_advances()
+    first = mietkonto.derive_advance_credits_for_period(payments, filt, YEAR_START, YEAR_END)
+    assert sum(c.amount for c in first) == Decimal("1200.00")
+    # The second statement of the same days credits what the first froze no second time: 1.200,00 - 1.200,00.
+    second = mietkonto.derive_advance_credits_for_period(payments, filt, YEAR_START, YEAR_END, finalized_credits=first)
+    assert [c.amount for c in second] == [Decimal("0.00")] * 12
+    # The first froze eleven months; December was paid afterwards. The second credits the one it did not freeze.
+    eleven = tuple(c for c in first if c.month != 12)
+    second = mietkonto.derive_advance_credits_for_period(payments, filt, YEAR_START, YEAR_END, finalized_credits=eleven)
+    assert {c.month: c.amount for c in second if c.amount} == {12: Decimal("100.00")}
+    assert sum(c.amount for c in eleven) + sum(c.amount for c in second) == Decimal("1200.00")
+
+
+def test_a_later_statement_subtracts_the_credits_of_every_statement_of_an_earlier_window():
+    """#805: two scopes froze January to June (600.00 and 0.00); July to December must not credit that window again."""
+    lease = _U(805)
+    filt = AdvanceFilter(frozenset({PT_NK_VORAUSZAHLUNG}), 2025, lease)
+    payments = _twelve_advances()
+    june_end = date(2025, 6, 30)
+    first = mietkonto.derive_advance_credits_for_period(payments, filt, YEAR_START, june_end)
+    second = mietkonto.derive_advance_credits_for_period(payments, filt, YEAR_START, june_end, finalized_credits=first)
+    assert (sum(c.amount for c in first), sum(c.amount for c in second)) == (Decimal("600.00"), Decimal("0.00"))
+    rest = mietkonto.derive_advance_credits_for_period(
+        payments, filt, date(2025, 7, 1), YEAR_END, finalized_credits=first + second)
+    # 600.00 for July to December: the 600.00 and the 0.00 frozen for January to June add up to the window's own share.
+    assert sum(c.amount for c in rest) == Decimal("600.00")
+
+
+def test_a_refund_after_another_statement_froze_its_months_is_taken_from_the_statement_that_follows():
+    """#805: July to December froze 600.00, then 40.00 of July's advance was paid back; January to June credits 560.00."""
+    lease = _U(805)
+    filt = AdvanceFilter(frozenset({PT_NK_VORAUSZAHLUNG}), 2025, lease)
+    payments = [*_twelve_advances(), _pay(20, PT_NK_VORAUSZAHLUNG, "40.00", month=7, lease=lease, direction="OUT")]
+    summer = tuple(mietkonto.AdvanceCredit(2025, month, date(2025, 7, 1), YEAR_END, Decimal("100.00")) for month in range(7, 13))
+    spring = mietkonto.derive_advance_credits_for_period(
+        payments, filt, YEAR_START, date(2025, 6, 30), finalized_credits=summer)
+    # January to June: 6 x 100.00, and July is 60.00 now where 100.00 was credited: -40.00.
+    assert sum(c.amount for c in spring) == Decimal("560.00")
