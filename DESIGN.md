@@ -305,7 +305,9 @@ Login and signup disable their fields while submitting and retain useful input
 after failure. Errors use `role="alert"` and receive focus so feedback above a
 long phone form scrolls into view. The generic signup receipt uses `role="status"`
 and receives focus when it replaces the form. Secondary links have 44 px targets;
-long descriptions and feedback wrap inside the card.
+long descriptions and feedback wrap inside the card. Below 390 px the heading is 1.5 rem
+(1.65 rem up to 767 px), so “Wiederherstellungscodes” is not broken inside the word on a
+360 px phone.
 
 Public pages keep the signed-out Klar default. The saved personal design loads
 after authentication. The public layout adds no appearance control or browser
@@ -477,6 +479,9 @@ Reaktivierung bei der nächsten Anmeldung neu ein.”
 
 Synthetic captures on the test database (1280 px and 360 px) live in
 [docs/assets/design/issue-208-second-factor/](docs/assets/design/issue-208-second-factor/).
+Before and after captures of the next-step texts (sign-up receipt, recovery codes, sign-in
+second step, ended session, reset dialog for a deactivated user, 1280 px and 360 px):
+[docs/assets/design/auth-screen-texts/](docs/assets/design/auth-screen-texts/).
 
 ### Sidebar groups
 
