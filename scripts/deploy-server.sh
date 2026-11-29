@@ -10,7 +10,9 @@
 # so the login shell hands the client's text to this script as arguments, unquoted. The
 # strict grammar below is therefore the whole input validation. Only the three shapes
 # above are accepted; other shapes exit 2 before any work. The staging target
-# exports only its runtime files and never checks out or starts the production stack.
+# exports only its runtime files and never checks out or starts the production stack; after
+# its app reports healthy it asks /api/health/ready inside the container up to READY_ATTEMPTS
+# times and fails the deploy, before the worker start and the pin, when no check answers.
 # Site deploys pull and resolve a registry digest, recreate ONLY site, and poll HTTP 200
 # from Caddy over the internal site network. No checkout, backup, migration or config write.
 # The previous site's SHA is printed for an explicit "site <previous-sha>" rollback.
@@ -51,7 +53,11 @@ TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 SHA_RE='^[a-f0-9]{40}$'
 SITE_REPO=ghcr.io/itskeks/verwalino-site
 SITE_DIGEST_RE='^ghcr\.io/itskeks/verwalino-site@sha256:[a-f0-9]{64}$'
-READY_ATTEMPTS=24   # 24 checks, 2 s timeout plus 3 s pause each: at most 117 s
+# Readiness polling of every deploy path: READY_ATTEMPTS checks with READY_PAUSE seconds between them.
+# The release and site checks time out after 2 s each (at most 117 s in all); the staging probe after 3 s,
+# like its container healthcheck (at most 141 s). The first answer right after "healthy" can be slow.
+READY_ATTEMPTS=24
+READY_PAUSE=3
 export VERWALINO_SERVER_ROOT=$ROOT VERWALINO_CONFIG=$CONFIG
 
 target=release
@@ -271,7 +277,7 @@ main() {
         step='recreate staging app'
         staging_compose up -d --no-deps --force-recreate --wait --wait-timeout 120 staging-app
         step='staging health check'
-        staging_compose exec -T staging-app python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=3)"
+        wait_staging_ready
         if [[ "$staging_worker" = true ]]; then
             step='start staging declaration worker'
             staging_compose up -d --no-deps --wait --wait-timeout 120 declaration-worker
@@ -388,9 +394,38 @@ main() {
                 echo "app ready after $attempt check(s): $url"
                 return 0
             fi
-            if [[ "$attempt" -lt "$READY_ATTEMPTS" ]]; then sleep 3; fi
+            if [[ "$attempt" -lt "$READY_ATTEMPTS" ]]; then sleep "$READY_PAUSE"; fi
         done
         return 1
+    }
+
+    # Asks /api/health/ready inside the staging app, as its container healthcheck does, until it answers.
+    # The probe takes its timeout as its argument, prints the class of a failure (from the exception type)
+    # and exits 1.
+    wait_staging_ready() {
+        local probe_timeout=3 attempt rc bound answer='' last='' probe
+        probe='import sys, urllib.error, urllib.request
+try:
+    urllib.request.urlopen("http://127.0.0.1:8000/api/health/ready", timeout=float(sys.argv[1]))
+except urllib.error.HTTPError as error:
+    print("HTTP %d" % error.code)
+    sys.exit(1)
+except Exception as error:
+    reason = getattr(error, "reason", error)
+    print("timeout" if isinstance(reason, TimeoutError) else "connection refused" if isinstance(reason, ConnectionRefusedError) else type(reason).__name__)
+    sys.exit(1)'
+        bound=$((READY_ATTEMPTS * probe_timeout + (READY_ATTEMPTS - 1) * READY_PAUSE))
+        for ((attempt = 1; attempt <= READY_ATTEMPTS; attempt++)); do
+            rc=0
+            answer=$(staging_compose exec -T staging-app python -c "$probe" "$probe_timeout") || rc=$?
+            if [[ "$rc" = 0 ]]; then
+                echo "staging app ready after $attempt check(s)"
+                return 0
+            fi
+            last=${answer:-"no answer from the probe (exit $rc)"}
+            if [[ "$attempt" -lt "$READY_ATTEMPTS" ]]; then sleep "$READY_PAUSE"; fi
+        done
+        die "staging app was not ready after $READY_ATTEMPTS checks ($bound s at most); last error: $last."
     }
 
     # Explicit files/project; never inherit a caller's Compose routing. Secret values
@@ -428,7 +463,7 @@ main() {
                     return 0
                 fi
             fi
-            if [[ "$attempt" -lt "$READY_ATTEMPTS" ]]; then sleep 3; fi
+            if [[ "$attempt" -lt "$READY_ATTEMPTS" ]]; then sleep "$READY_PAUSE"; fi
         done
         return 1
     }
