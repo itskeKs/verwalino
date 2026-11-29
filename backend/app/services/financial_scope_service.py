@@ -67,6 +67,20 @@ class FinancialScopeService:
             message = f'Das Bankkonto „{labels[0]}“ und {others} haben noch keinen Abrechnungskreis. Ordnen Sie ihnen {action}'
         return HTTPException(409, {'code': 'SCOPE_ACCOUNT_UNCLASSIFIED', 'message': message})
 
+    async def unclassified_refusal_for(self, subject):
+        """The refusal that names the unclassified inputs keeping the scope of `subject` from being calculated, or None.
+
+        Asked after the database refused a computation without saying why. It is the test `enter` makes for a
+        calculation, so the user reads the same sentence whichever step meets the blocker first.
+        """
+        scope_id = await self.session.scalar(select(AccountingScopeBinding.scope_id).where(
+            AccountingScopeBinding.organization_id == self.org_id,
+            getattr(AccountingScopeBinding, subject.__tablename__ + '_id') == subject.id))
+        if scope_id is None or await self.session.scalar(text('SELECT scope_financial_inputs_classified(:org,:scope)'),
+                {'org': self.org_id, 'scope': scope_id}):
+            return None
+        return await self.unclassified_refusal(subject.property_id)
+
     async def lock_inputs(self):
         # Stable order: scope ACL, financial sources, then financial row locks.
         await self.session.execute(text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:key,0))"),

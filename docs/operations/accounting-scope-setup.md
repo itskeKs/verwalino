@@ -220,6 +220,11 @@ the structured detail `{code, message}`: `SCOPE_ACCOUNT_UNCLASSIFIED` names the 
 unclassified account (and how many more there are) and the way out in German,
 `SCOPE_INPUTS_UNCLASSIFIED` is the plain German statement when payments, costs,
 settlements or plans of the property are unclassified and no account is.
+Every calculation of the scope gives this refusal, among them „Berechnen“ and „Finalisieren“
+of a statement or plan draft: when the database refuses a computation without saying why, the
+service asks the scope whether unclassified inputs are the reason and raises the same 409.
+The draft stays a draft. The statement page shows the refusal in an alert directly above its
+buttons, so it is on screen where the click was made.
 
 The way out uses the existing `POST /api/accounting-scopes/{id}/bindings` route. On
 **Bankkonten** (`/bankkonten`) the list shows each account's Abrechnungskreis

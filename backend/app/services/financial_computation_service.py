@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy import text
 from app.core.db import get_review_tenant_session
+from app.services.financial_scope_service import FinancialScopeService
 
 
 async def _record_computation(session, org_id, user_id, subject, operation, basis):
@@ -36,11 +37,17 @@ async def record_computation(session, org_id, user_id, subject, operation, basis
 
 async def begin_computation(session, org_id, subject, operation):
     try:
-        return await session.scalar(text('SELECT begin_financial_computation(:org,:kind,:target,:operation)'),
-            {'org':org_id,'kind':subject.__tablename__,'target':subject.id,'operation':operation})
+        # A savepoint keeps the transaction usable for the question below when the database refuses.
+        async with session.begin_nested():
+            return await session.scalar(text('SELECT begin_financial_computation(:org,:kind,:target,:operation)'),
+                {'org':org_id,'kind':subject.__tablename__,'target':subject.id,'operation':operation})
     except DBAPIError as error:
         code=getattr(error.orig,'sqlstate',None)
         if code in {'42501','23514'}:
+            # The database refuses without a reason. Unclassified inputs are the one it can be asked for afterwards.
+            refusal=await FinancialScopeService(session, org_id, None).unclassified_refusal_for(subject)
+            if refusal is not None:
+                raise refusal from None
             raise HTTPException(404 if code == '42501' else 422,
                 'Complete stable computation inputs unavailable; review inputs and retry') from None
         raise
