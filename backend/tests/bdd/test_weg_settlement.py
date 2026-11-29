@@ -708,13 +708,15 @@ def sold_unit_browser(browser_world, dated_soll):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             bernd = b.page.get_by_role('region', name='Hausgeld-Abgleich · Bernd Neu', exact=True)
             await expect(bernd).to_be_visible()
-            await bernd.scroll_into_view_if_needed()
             if phase:
                 directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-unit-spitze'
                 directory.mkdir(parents=True, exist_ok=True)
-                await b.page.screenshot(path=str(directory / f'{phase}-bernd-{width}.png'))
-                await b.page.get_by_role('region', name='Hausgeld-Abgleich · Anna Alt', exact=True).scroll_into_view_if_needed()
-                await b.page.screenshot(path=str(directory / f'{phase}-anna-{width}.png'))
+                for owner, name in (('bernd', 'Bernd Neu'), ('anna', 'Anna Alt')):
+                    card = b.page.get_by_role('heading', name=name, exact=True).locator('..')
+                    height = await card.evaluate('el => Math.ceil(el.getBoundingClientRect().height) + 200')
+                    await b.page.set_viewport_size({'width': width, 'height': max(1000, height)})
+                    await card.screenshot(path=str(directory / f'{phase}-{owner}-{width}.png'))
+                await b.page.set_viewport_size({'width': width, 'height': 1000})
         for width in (1280, 360):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1', exact=True)
@@ -1022,7 +1024,10 @@ def planned_reserve_has_no_spitze(world, weg_balance):
         assert line['amount'] == reserve
     response = world.act('GET', f"/api/weg-settlements/{w['run']}/pdf")
     assert response.status_code == 200
-    assert 'zuzueglich Ruecklagenzufuehrung laut Wirtschaftsplan (Soll)' in pdf_text(response.content)
+    # The planned reserve is part of the unit's Spitze (#899): it is named in the unit block of each owner.
+    content = pdf_text(response.content)
+    assert content.count('zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)') == 2
+    assert content.count('Abrechnungsspitze der Einheit (vorläufig)') == 2
 
 
 def draft_plan_of_co_owned_units(world, seed_data, bernd_share, carla_share):

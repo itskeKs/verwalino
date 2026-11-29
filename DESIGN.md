@@ -2077,6 +2077,33 @@ identifiers and keep the existing detail tables within the phone viewport.
 | Before | [view](docs/assets/design/weg-owner-balance/before-1280.png) | [view](docs/assets/design/weg-owner-balance/before-360.png) |
 | After | [view](docs/assets/design/weg-owner-balance/after-1280.png) | [view](docs/assets/design/weg-owner-balance/after-360.png) |
 
+### WEG annual statement: the Spitze of a unit (#899)
+
+From engine `m4.14.0` the Abrechnungsspitze is one amount per unit and belongs to the owners of the unit on the
+key date, the last day of the statement year. An owner block therefore starts, for each unit whose Spitze the
+owner receives, with a unit block above the Hausgeld block: a `weg-owner-balance` section labelled
+“Abrechnungsspitze Einheit N” with the heading “Einheit N: Eigentümer am TT.MM.JJJJ” and the same wrapping
+definition list: “Kosten der Einheit (Ist)”, “zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)” and
+“abzüglich Sonderumlage-Soll der Einheit” (both only when not zero), “abzüglich Hausgeld-Soll der Einheit laut
+Wirtschaftsplan”, the Spitze as “Abrechnungsspitze der Einheit (vorläufig)” and, for a co-owner whose share
+differs from it, the bold “Ihr Anteil an der Abrechnungsspitze (vorläufig)”. “vorläufig” stays until a
+resolution is linked to the statement. The Hausgeld block below it keeps the owner's own figures (“Hausgeld-Soll
+laut Wirtschaftsplan”, “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld”, the levy rows, the bold
+“Zahlbetrag”) and shows “Abrechnungsspitze erhalten (vorläufig)”, the sum of the shares, only for an owner who
+receives one; the line “Kostenanteil (Ist)” is dropped, the unit block and the cost table show the costs. A former
+owner has no Spitze row, no unit block and no cost table, and one sentence per unit says that on the key date
+another owner owns it and receives its Spitze.
+Amounts, direction text and the 360 px rules are those of the block above; the unit block needs no horizontal
+scrolling either. Statements of earlier engines keep the old rows (“Abrechnungsspitze (beschlossen, § 28 Abs. 2
+WEG)”); the PDF has the same blocks and rows.
+
+| WEG unit Spitze (#899) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Bernd (owner on the key date), the Spitze split by days | [view](docs/assets/design/weg-unit-spitze/before-bernd-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-bernd-360.png) |
+| After: Bernd, the unit's Spitze and his Hausgeld block | [view](docs/assets/design/weg-unit-spitze/after-bernd-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-bernd-360.png) |
+| Before: Anna (seller) | [view](docs/assets/design/weg-unit-spitze/before-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-anna-360.png) |
+| After: Anna, no Spitze | [view](docs/assets/design/weg-unit-spitze/after-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-anna-360.png) |
+
 ### WEG annual statement: payments by value date (#904)
 
 The source note under the balance block names the basis of the paid amounts. A statement of engine

@@ -300,7 +300,7 @@ export function WegSettlementDetailPage() {
               <div key={o.owner_profile_id}>
               {o.units?.map(u => <UnitSpitzeBlock key={u.unit_number} unit={u} />)}
               <section className="weg-owner-balance" aria-label={`Hausgeld-Abgleich · ${ownerName(oid)}`}>
-                {(o.units == null || o.units.length > 0) && <p>Kostenanteil (Ist): {eur(o.owner_cost_total)}</p>}
+                {o.units == null && <p>Kostenanteil (Ist): {eur(o.owner_cost_total)}</p>}
                 <dl>
                   {balanceRows(o).map(([label, value]) => <div key={label}>
                     <dt>{label}</dt><dd>{eur(value)}</dd>

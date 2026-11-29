@@ -1779,8 +1779,8 @@ async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_dat
     # Computed results of the WEG engine changed (a cent moved back, #602; the edge months, #662;
     # co-owner shares as ratios within their unit, #404; special levies as owner Soll, #405; the planned
     # reserve input frozen beside plan_advances, #449; paid amounts by value date, #904; the owner on
-    # the due date owes the whole installment, #898).
-    assert result['engine_version'] == 'm4.13.0'
+    # the due date owes the whole installment, #898; the Spitze per unit, #899).
+    assert result['engine_version'] == 'm4.14.0'
 
 
 @pytest.mark.asyncio
@@ -1808,7 +1808,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert reloaded['engine_version'] == 'm4.13.0'
+    assert reloaded['engine_version'] == 'm4.14.0'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
     for owner_id, months in ((bernd, []), (carla, [(9, '1000.00')])):
@@ -1868,7 +1868,7 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
             assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
-    assert result['engine_version'] == 'm4.13.0'
+    assert result['engine_version'] == 'm4.14.0'
 
 
 @pytest.mark.asyncio
@@ -1909,8 +1909,9 @@ async def test_reserve_covers_only_the_unpaid_dated_soll(client_a_admin, seed_da
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
     owners = {o['owner_profile_id']: o for o in response.json()['owner_results']}
-    assert (owners[w['anna']]['plan_soll'], owners[w['anna']]['payment_amount']) == ('6000.00', '-49.32')
-    assert (owners[bernd]['plan_soll'], owners[bernd]['payment_amount']) == ('6000.00', '49.32')
+    # Costs equal the plan: the unit's Spitze is 0.00 and nobody owes a difference (#899; was -49.32 / 49.32 by days).
+    assert (owners[w['anna']]['plan_soll'], owners[w['anna']]['payment_amount']) == ('6000.00', '0.00')
+    assert (owners[bernd]['plan_soll'], owners[bernd]['payment_amount']) == ('6000.00', '0.00')
     # Bernd's covered 500.00 leaves the reserve: a SPLIT_RESERVE correction of -500.00.
     ledger = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
     corrections = [row for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE']
@@ -1944,7 +1945,7 @@ async def test_covered_reserve_stays_in_the_reserve_ledger(client_a_admin, seed_
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
     owners = {o['owner_profile_id']: o for o in response.json()['owner_results']}
-    assert (owners[w['anna']]['plan_soll'], owners[w['anna']]['payment_amount']) == ('6000.00', '-49.32')
+    assert (owners[w['anna']]['plan_soll'], owners[w['anna']]['payment_amount']) == ('6000.00', '0.00')
     # Anna's Soll is covered by her Hausgeld: her 500.00 reserve is not counted and stays.
     ledger = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
     assert [row for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE'] == []
@@ -1961,7 +1962,7 @@ async def test_late_cash_uses_the_frozen_m4_4_0_soll(client_a_admin, seed_data, 
     bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
     # Simulate the m4.4.0 basis: the Soll is the frozen plan line, never divided.
     monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', AsyncMock(
-        return_value={(w['unit'], w['anna']): (Decimal('12000.00'), Decimal('12000.00'))}))
+        return_value={(uuid.UUID(w['unit']), uuid.UUID(w['anna'])): (Decimal('12000.00'), Decimal('12000.00'))}))
     monkeypatch.setattr(service, 'ENGINE_VERSION', 'm4.4.0')
     await _book_payment(api, w, w['anna'], '6000.00', 'HAUSGELD_VORSCHUSS', '2025-06-01')
     await _book_payment(api, w, bernd, '5500.00', 'HAUSGELD_VORSCHUSS', '2025-07-01')
@@ -2773,8 +2774,10 @@ async def test_separate_reserve_covers_negative_hausgeld_up_to_the_dated_soll(cl
     assert result.status_code == 200, result.text
     owner = next(o for o in result.json()['owner_results'] if o['owner_profile_id'] == oid)
     # Decision 1(b) with the dated Soll: paid = -100.00 + min(500.00, 3900.00 + 100.00) = 400.00,
-    # account_balance = 3900.00 - 400.00, payment = (2117.26 - 3900.00) + 3500.00.
-    assert (owner['plan_soll'], owner['account_balance'], owner['payment_amount']) == ('3900.00', '3500.00', '1717.26')
+    # account_balance = 3900.00 - 400.00. Clara owns unit 1 on 31.12., so its Spitze is hers: costs 4200.00 + planned
+    # reserve 3600.00 - Hausgeld Soll 7800.00 = 0.00 (#899; her day-weighted share was 2117.26 - 3900.00).
+    assert (owner['plan_soll'], owner['account_balance'], owner['payment_amount']) == ('3900.00', '3500.00', '3500.00')
+    assert (owner['abrechnungsspitze'], [u['abrechnungsspitze'] for u in owner['units']]) == ('0.00', ['0.00'])
     assert next(o['paid_total'] for o in derived.json() if o['owner_profile_id'] == oid) == '400.00'
     # Clara's covered 500.00 leaves the reserve as well: covered 500.00 plus her
     # negative Hausgeld share -46.15 gives the -453.85 SPLIT_RESERVE correction.
