@@ -1654,6 +1654,10 @@ production checkout and starts the staging database. When the exported Compose f
 worker, it stops the staging app and worker together before migration; otherwise it stops only the app
 through Compose and stops any running newer worker by its staging project and service labels before
 migration. It then migrates, recreates the app, waits for health and probes readiness inside the container.
+The probe is repeated up to 24 times (3 s timeout, 3 s pause, 141 s at most), because the first answer right
+after "healthy" can be slow. When no check answers, the deploy fails at "staging health check" with a message
+naming the bound and the last error (`timeout`, `connection refused` or `HTTP <status>`), before the worker
+start and before `.env.staging` changes.
 If defined, it starts the declaration worker and waits for health before recording the digest and SHA
 in `.env.staging`; an absent worker is not restarted. An unhealthy defined worker fails the deploy without changing that file and releases
 the deploy lock; no config lock is acquired. The log prints the previous successful
