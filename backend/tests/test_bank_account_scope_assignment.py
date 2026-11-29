@@ -26,7 +26,8 @@ async def weg_with_open_account(admin, seed_data, *, account_label='Laufendes Ko
         'reason': 'Explicit setup grant'}, headers={'Idempotency-Key': str(uuid.uuid4())})
     assert grant.status_code == 201, grant.text
     account = await admin.post('/api/bank-accounts', json={
-        'property_id': prop, 'account_type': account_type, 'label': account_label})
+        'property_id': prop, 'account_type': account_type, 'label': account_label,
+        **({'iban': 'DE89370400440532013000'} if account_type == 'LAUFEND' else {})})
     assert account.status_code == 201, account.text
     return prop, scope, account.json()
 
@@ -88,7 +89,7 @@ async def test_refusal_counts_further_unclassified_accounts(client_a_admin, seed
     prop, scope, first = await weg_with_open_account(client_a_admin, seed_data, account_label='A Girokonto')
     for label in ('B Rücklage', 'C Festgeld'):
         assert (await client_a_admin.post('/api/bank-accounts', json={
-            'property_id': prop, 'account_type': 'LAUFEND', 'label': label})).status_code == 201
+            'property_id': prop, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': label})).status_code == 201
     message = (await calculation_attempt(client_a_admin, prop, scope)).json()['detail']['message']
     assert '„A Girokonto“' in message and '2 weitere' in message
     assert 'B Rücklage' not in message
@@ -129,7 +130,7 @@ async def test_foreign_account_or_scope_answers_not_found(client_a_admin, client
     foreign_prop = (await client_b_admin.post('/api/properties', json={
         'name': 'Foreign', 'street': 'Test 2', 'zip_code': '12345', 'city': 'Test', 'management_type': 'WEG'})).json()['id']
     foreign_account = (await client_b_admin.post('/api/bank-accounts', json={
-        'property_id': foreign_prop, 'account_type': 'LAUFEND', 'label': 'Foreign account'})).json()
+        'property_id': foreign_prop, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Foreign account'})).json()
     # Organization B reaches neither the scope nor the account of organization A.
     assert (await assign(client_b_admin, scope, account)).status_code == 404
     # Organization A cannot classify the account of organization B into its own scope.

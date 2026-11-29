@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import uuid
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr, field_validator, model_validator
 from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from app.core.tenant import AuthContext, get_current_user, get_db, require_admin_dep
 from app.core.live_principal import require_live_principal
 from app.core.auth_db import validate_session_principal
-from app.core.deployment_policy import get_deployment_policy
+from app.core.deployment_policy import RateLimitRules, get_deployment_policy
+from app.core.rate_limit import ThrottleAttempt, ThrottleRequest, check_and_record, throttled
 from app.core.security import hash_password, normalize_email, validate_new_password
 from app.core.rbac import Role
 from app.repositories.user_repo import UserRepository
@@ -31,6 +35,16 @@ router = APIRouter(prefix="/api/users", tags=["users"])
 # the own organization and for an address held by another organization, so
 # the response never reveals where an address is used (issue #134).
 SIGNIN_ADDRESS_TAKEN = "Diese E-Mail-Adresse kann nicht verwendet werden."
+
+# Every refusal above is a probe of the sign-in addresses of the whole instance
+# (issue #562): after 20 refused creations within ten minutes the acting
+# administrator waits ten minutes. Documented constants, the same in both
+# deployment modes; the IP and cleanup fields are unused by this scope.
+USER_CREATE_REFUSAL_RULES = RateLimitRules(
+    ip_failures=20, email_failures=20, window_minutes=10, lockout_minutes=10, lockout_multiplier=1,
+    max_lockout_minutes=10, lockout_decay_minutes=10, cleanup_every=100, cleanup_batch_size=100,
+)
+USER_CREATE_WAIT = "Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."
 
 
 class UserOut(BaseModel):
@@ -174,23 +188,46 @@ async def get_user(
     return user_out(user, roles.get(user.id))
 
 
-@router.post("", response_model=UserOut, status_code=201)
-async def create_user(
-    body: UserCreate,
-    auth: AuthContext = Depends(require_admin_dep),
-    db: AsyncSession = Depends(user_admin_db),
-):
-    """Create a user -- OWNER_ADMIN only."""
-    # Validate role
-    if body.role not in {r.value for r in Role}:
-        raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
+def refusal(status_code: int, detail: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    """Answer a refusal instead of raising it, so that the request transaction commits.
 
+    A raised HTTPException rolls the transaction back and takes the count of the
+    refusal with it. The answer is the one the HTTP error handler builds.
+    """
+    return JSONResponse(status_code=status_code, content={"detail": detail}, headers=headers)
+
+
+async def admit_user_creation(
+    db: AsyncSession, auth: AuthContext, throttle: ThrottleRequest
+) -> tuple[ThrottleAttempt, JSONResponse | None]:
+    """Reserve one creation for the acting administrator; the wait when none is left.
+
+    Runs on the request's own connection, under the organization's exclusive lock,
+    which also serializes the administrator's creations: a second pooled
+    connection while that one is held can deadlock the pool (issue #562).
+    The key is the administrator's user id, never the address: the wait is the
+    same for a taken, a foreign and a free address.
+    """
+    attempt = await check_and_record(
+        db, throttle.scope, {"email": f"{auth.user_id}@user-create.invalid"},
+        USER_CREATE_REFUSAL_RULES, request_id=throttle.request_id,
+    )
+    if attempt.allowed:
+        return attempt, None
+    row = attempt.rows[0]
+    locked = row["locked_until"] is not None and row["locked_until"] > attempt.now
+    ends = row["locked_until"] if locked else row["window_start"] + timedelta(minutes=attempt.rules.window_minutes)
+    wait = max(1, math.ceil((ends - attempt.now).total_seconds()))
+    return attempt, refusal(429, USER_CREATE_WAIT, {"Retry-After": str(wait)})
+
+
+async def add_user(db: AsyncSession, auth: AuthContext, body: UserCreate) -> User | None:
+    """Insert the user; None when the sign-in address is taken in any organization."""
     user_repo = UserRepository(db, auth.organization_id)
 
     # Check uniqueness
-    existing = await user_repo.get_by_email(body.email)
-    if existing is not None:
-        raise HTTPException(status_code=409, detail=SIGNIN_ADDRESS_TAKEN)
+    if await user_repo.get_by_email(body.email) is not None:
+        return None
 
     user = User(
         email=body.email,
@@ -200,14 +237,37 @@ async def create_user(
     )
     try:
         async with db.begin_nested():
-            user = await user_repo.create(user)
+            return await user_repo.create(user)
     except IntegrityError as exc:
         constraint = getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
         if getattr(exc.orig, "sqlstate", None) == "23505" and constraint in {
             "uq_user_org_email", "uq_user_signin_email"
         }:
-            raise HTTPException(status_code=409, detail=SIGNIN_ADDRESS_TAKEN) from exc
+            return None
         raise
+
+
+@router.post("", response_model=UserOut, status_code=201)
+async def create_user(
+    body: UserCreate,
+    auth: AuthContext = Depends(require_admin_dep),
+    db: AsyncSession = Depends(user_admin_db),
+    throttle: ThrottleRequest = Depends(throttled("user_create_refusal")),
+):
+    """Create a user -- OWNER_ADMIN only."""
+    # Validate role
+    if body.role not in {r.value for r in Role}:
+        raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
+
+    attempt, wait = await admit_user_creation(db, auth, throttle)
+    if wait is not None:
+        return wait
+    user = await add_user(db, auth, body)
+    if user is None:
+        await attempt.record_failure()
+        return refusal(409, SIGNIN_ADDRESS_TAKEN)
+    # A success refunds its own reservation and keeps the earlier refusals.
+    await attempt.refund_reservation()
 
     # Create membership
     membership_repo = MembershipRepository(db, auth.organization_id)

@@ -22,3 +22,13 @@ Feature: Economic plan tables stay inside their cards
       | state      |
       | calculated |
       | finalized  |
+
+  Scenario Outline: An uneven annual advance names the months of its installments
+    Given one WEG owner holds a single unit with planned costs of 1000 euros
+    When I calculate and display their <state> economic plan
+    Then the monthly Hausgeld reads 83,34 € for January to April and 83,33 € for May to December on desktop and phone
+
+    Examples:
+      | state      |
+      | calculated |
+      | finalized  |

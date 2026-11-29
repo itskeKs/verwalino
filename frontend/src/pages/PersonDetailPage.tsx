@@ -23,6 +23,7 @@ import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MasterDataEditor } from "../components/MasterDataEditor";
 import { DsgvoPanel } from "../components/DsgvoPanel";
+import { OwnerUnitsCard } from "../components/OwnerUnitsCard";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 
@@ -251,6 +252,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
           </form>
         )}
       </div>
+
+      {hasOwner && <OwnerUnitsCard ownerProfileIds={ownerProfiles.map(profile => profile.id)} canAssign={isWrite && person.can_prepare} />}
 
       <AttachmentsPanel personId={person.id} canWrite={(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && person.can_prepare} />
 

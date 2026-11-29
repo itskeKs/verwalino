@@ -1148,6 +1148,31 @@ finalizes a failure's lockout or refunds a successful reservation: the email key
 and its history are cleared, and the IP reservation is decremented while previous
 IP failures remain. Refusals from a locked IP also count against the email key.
 The handler commits outcomes before raising an HTTP refusal.
+
+**User creation refusals (issue #562):** `POST /api/users` answers an address that
+is already a sign-in address, of the own or of any other organization, with the
+same generic `409 {"detail":"Diese E-Mail-Adresse kann nicht verwendet werden."}`.
+Because `uq_user_signin_email` is global, repeating that request is an oracle for
+which addresses exist on the instance, so refused creations are counted per acting
+administrator in `auth_throttle` (scope `user_create_refusal`, one `email` key
+derived from the administrator's user id, never from the address and never shared
+by two users or two organizations). The 21st creation within ten minutes after
+20 refusals is answered `429 {"detail":"Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}`
+with `Retry-After` (seconds until the lock ends, 600 at most), whatever the address
+is, and creates nothing; after ten minutes the count starts again. The numbers are
+the constant `USER_CREATE_REFUSAL_RULES` in `api/users.py`, not configuration, and
+identical in both deployment modes. The handler counts on the request's own
+connection, under the organization's exclusive lock that already serializes the
+administrator's creations, and never asks the pool for a second connection while it
+holds one (with as many concurrent creations as the pool has connections, that
+would leave every request waiting for the lock holder's second connection). It
+reserves one count before the lookup and either records the refusal (409 paths: the
+own-organization lookup and the unique index) or refunds the reservation; a success
+refunds without clearing earlier refusals, so successful creations neither count nor
+reset the count. A refusal is answered, not raised, so that the request transaction
+commits and keeps the count; the answer has the body and headers the error handler
+builds. The 429 never depends on the address and the 409 body is unchanged below the
+bound. No migration: the table and its grants are the ones of 0142.
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,
 with IP-only submit/resend accounting and failure-only confirmation accounting
@@ -1347,7 +1372,11 @@ remains permanently recognizable; never an automatic retry or claim of delivery.
 The exact PDF attachment is stored content-addressed in the existing document storage;
 audit reference, hash, contact ID and message ID are preserved. The protected
 history PDF endpoint additionally checks the **original** contact export approval,
-even if the invitation recipient list later changes. No schema change,
+even if the invitation recipient list later changes. The history
+answers `{recipients, attempts, blocker}`; for an invitation whose recipients are incomplete
+`blocker` is a structured reason (`owner_address_missing` with the owners to name,
+`no_owner_at_meeting_date` with the property), classified by `code`, never by message text,
+while the send and the PDF keep refusing with 422. No schema change,
 no update of issued letters or final snapshots; TLS remains verified,
 SMTP credentials exclusively from the environment and `plain` only for loopback without login.
 
@@ -1552,6 +1581,15 @@ An automated test that **prevents accidentally unprotected tables** (level-3 gat
 
 - Maintain a central list `TENANT_TABLES` (tenant-scoped) and `GLOBAL_TABLES` (deliberate exceptions per Section 2.5).
 - The test queries `pg_class.relrowsecurity`/`relforcerowsecurity` and `pg_policies` and asserts: **every** table in `TENANT_TABLES` has RLS enabled **and** `FORCE` **and** at least one policy with `USING`+`WITH CHECK`. Every table in the DB schema is either in `TENANT_TABLES` or in `GLOBAL_TABLES` — an unknown table makes the test **fail** (forces deliberate classification).
+
+### 7.3a Definer function ACL test (`backend/tests/test_definer_function_acl.py`)
+
+A `SECURITY DEFINER` function in `public` runs with its owner's rights and row security off. `CREATE FUNCTION` grants EXECUTE to PUBLIC, so every definer function revokes it explicitly, and a `DROP` and `CREATE` resets an ACL while `CREATE OR REPLACE` keeps it. The test reads `pg_proc` at the head schema and fails when
+
+- any definer function in `public` is executable by PUBLIC, or
+- any definer **trigger** function in `public` is executable by `app_rw`, `app_worker` or `app_review`.
+
+A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege on such a function buys only a probe: the runtime role has the TEMP privilege, can attach the function to a temporary table with the columns it reads and feed it another organization's ids, and the function (cross-organization lookups, row security off) answers pass or refuse for each guess. For that reason the trigger rule has no allow-list. The other definer functions that `app_rw` executes are the runtime's database API, granted by name by the revision that introduced each; which of them the application calls is not checked there. The same file probes the three functions that were open before revision 0211 (`guard_reserve_ledger`, `guard_reserve_payment_evidence`, `sepa_identity_guard`) as `app_rw` under organization B and requires SQLSTATE `42501` for a real row of organization A and a guess alike.
 
 ### 7.4 The concrete isolation test (`test_tenant_isolation.py`) — core of the M0 exit
 
