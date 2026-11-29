@@ -398,11 +398,13 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   item; `monthly_amount` is only the first installment). A month with a zero amount is not offered. An owner with several units gets
   the summed amount. The value date is prefilled with the plan's due day of that month (clamped to the
   last day, without the § 193 BGB shift of the statement's due date) and stays editable, like the amount.
-- **Owner change within the year:** rows follow the ownership periods exactly as the owner account
-  does. A change on the 1st gives the whole month to the buyer; a change inside a month gives both
-  owners a row for that month, split by owner days (Karl until 15 July, Lena from 16 July: 193.55 and
-  206.45 of 400.00); the first and the last month of a plan that starts or ends inside it split by
-  the days inside the plan period (§5.3a). A unit without an owner in a plan month is a data error
+- **Owner change within the year:** rows follow the owner account exactly: the owner on an
+  installment's due date owes it in full and gets its row, the other owner gets none (#898). Karl until
+  15 July, Lena from 16 July, 400.00 a month, due on the 1st: Karl is offered January to July
+  (July is due on 01.07.), Lena August to December (August is due on Monday 03.08.), no month is split.
+  A change on the due date itself gives the month to the buyer, one day later to the seller. A plan that
+  starts or ends inside a month moves the due date of its first and last installment into the plan
+  period (§5.3a). A unit without an owner in a plan month is a data error
   the statement already refuses (`hausgeld_ownership_invalid`); the offer refuses it the same way and books nothing.
 - **Booked months** are marked `booked` and not offered again. The set is read by
   `PaymentService.booked_hausgeld_months` from the payments the owner statement counts as Ist: the
@@ -448,6 +450,12 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   „mit Wertstellung im Abrechnungszeitraum" (levy); a payload of an older engine keeps
   „Periodenzuordnung" and its old wording, chosen by the frozen `engine_version`. Drafts follow at their
   next computation, finalized runs are never recalculated. No migration.
+- Engine `m4.13.0` moves the per-owner plan Soll to the due-date rule (#898): an installment is owed in
+  full by the owner on its due date, nothing is split by days (§2.4a, §5.3a, M6 §2.2). No key or shape of the
+  payload changes, only `inputs.plan_advances` and the owner results that follow it (`plan_soll`,
+  `abrechnungsspitze`, `account_balance`, `payment_amount`). The version-gated sentences of page and PDF
+  read "at least" a version and are unchanged; a statement of `m4.12.0` or earlier keeps its day-split
+  figures, digest and PDF bytes, and a draft takes the new rule at its next computation. No migration.
 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
@@ -740,8 +748,9 @@ retained report recipient; frozen names and documents remain unchanged.
 
 The live Hausgeld account follows dated ownership using only the unit's frozen
 plan advances. Continuing co-owners keep their original rounded monthly amounts;
-only departing owners' advances pass to dated successors. A transfer month is
-split by inclusive ownership days, with the existing cent distribution; an
+only departing owners' advances pass to dated successors. Each installment is
+charged to the owner on its due date in full (#898), the departing owner's frozen
+advance passing to the successor from the transfer; an
 ambiguous transfer refuses calculation rather than shifting unrelated shares.
 For unit 2, Karl Weiß through 30 June 2026 and Lena Roth from 1 July, a monthly
 400.00 EUR produces 2,400.00 EUR for each. The 2026 plan names Karl and the
@@ -878,31 +887,36 @@ are. The PDF is rendered on demand from the stored lines (it is not stored as a 
 plan downloaded again shows the installments; a PDF that was handed out earlier is not touched. The
 sentence under the table ("… gleiche Monatsraten …") is unchanged.
 
-The short-plan count and the owners' time share are separate factors, never multiplied twice: a
-transfer month still splits that month's installment by inclusive owner days (M6 §2.2). Karl until
-15.08., Lena from 16.08. on a plan of 3.000,00 € for July–September: Karl 1.000,00 € + 483,87 €
-(15/31 of 1.000,00 €) = 1.483,87 €, Lena 516,13 € + 1.000,00 € = 1.516,13 €. Continuing co-owners
+The short-plan count and the owners' share are separate factors, never multiplied twice: the
+installment keeps its amount and goes whole to the owner on its due date (M6 §2.2, #898). Karl until
+15.08., Lena from 16.08. on a plan of 3.000,00 € for July–September, due on the 1st: July (due
+01.07.) and August (due on Friday 01.08.2025) are Karl's, 2.000,00 €, September (due on Monday
+01.09.) is Lena's, 1.000,00 € (before #898: 1.483,87 € and 1.516,13 € by owner days). Continuing co-owners
 keep the cents of their plan line: with lines of 1.500,01 € and 1.499,99 € on one unit and the first
 co-owner selling on 16.08., the second owes exactly 1.499,99 €, because the dated charges the
 settlement divides the line by now sum to the line itself.
 
-**First and last month of a mid-month plan (#662).** The installment of a month the plan starts or
-ends in keeps its amount, but only the days of that month inside the plan period are shared by the
-owners: the walk of that month runs from the later of the 1st and the plan start to the earlier of
-the last day and the plan end. Plan 15.07.–10.09.2026, 3.000,00 € (3 × 1.000,00 €), unit sold with
-effect from 10.07.: the seller owned no plan day and owes nothing, the buyer owes 3.000,00 € in the
-owner account, in dunning, in „Hausgeld buchen“ and as the settlement's plan Soll; before, the
-seller was charged 290,32 € of July. Sold with effect from 20.07.: July's 17 plan days (15.–31.07.)
-are shared, the seller's 5 days give 1.000,00 € × 5/17 = 294,1176 → 294,12 € and the buyer 705,88 €
-(floor to the cent, the spare cent to the larger remainder, the rule every dated share uses); the
-buyer owes 2.705,88 € in all. At the plan end the same: sold with effect from 05.09. the seller
-shares September's 10 plan days by 4, 400,00 € (buyer 600,00 €); sold with effect from 20.09., after
-the plan end, the seller owed every plan day and the buyer nothing. A plan that starts on the 1st
-and ends on the last day of a month has nothing outside the plan to leave out: its split is
-unchanged, as is a transfer in any middle month. The planned reserve schedule and the planned
-reserve Soll (#401) are not affected: both follow the plan's frozen owner cells, not a dated walk.
-The due date of the first installment is not part of this rule (a plan starting 15.07. still shows
-01.07. as the due day of July).
+**First and last month of a mid-month plan (#662, #898).** The installment of a month the plan starts or
+ends in keeps its amount and goes whole to the owner on its due date, and that due date lies inside
+the plan period (owner decision of 2026-11-28 on #898; M6 §2.2): the due date of the first installment
+moves to the plan's first day when the regular one lies before it, and on to the next working day when
+that day is a Saturday, a Sunday or a public holiday of the property's state (§ 193 BGB); the due date
+of the last installment moves to the plan's last day when the regular one lies after it (not
+shifted). Plan 15.07.–10.09.2026, 3.000,00 € (3 × 1.000,00 €), due on the 1st: July is due on
+Wednesday 15.07., August on Monday 03.08., September on 01.09. Unit sold with effect from 10.07. or
+15.07.: the seller owned no due date and owes nothing, the buyer owes 3.000,00 € in the owner
+account, in dunning, in „Hausgeld buchen“ and as the settlement's plan Soll (before #662 the seller
+was charged 290,32 € of July). Sold with effect from 20.07.: the seller owns July's due date and owes
+July, 1.000,00 € (before #898 the 17 plan days of July were shared, 294,12 € and 705,88 €), the
+buyer owes August and September, 2.000,00 €. Sold with effect from 05.09., after September's due
+date 01.09.: the seller owes all three, 3.000,00 € (before: 2.400,00 € / 600,00 €). With due day 25
+September's regular due date 25.09. lies after the plan end, so it is due on 10.09.: the owner on
+10.09. owes it, a unit sold with effect from 20.09. leaves it to the seller, one sold with effect
+from 10.09. gives it to the buyer. A plan that begins on Saturday 15.08.2026 has its first
+installment due on Monday 17.08. A plan inside one month has one installment, due on the plan's first
+day (or its last day when the due day lies after it) and owed whole by the owner on that day. The
+planned reserve schedule and the planned reserve Soll (#401) are not affected: both follow the plan's
+frozen owner cells, not a dated walk.
 
 A finalized plan keeps its frozen lines, its stored `monthly_amount` and its snapshot, and
 finalized settlements are not corrected (GoBD). The owner account and the Hausgeld offer are
@@ -912,7 +926,8 @@ shows its full planned amount there; no organization held such a plan (owner dec
 `m4.7.0` or later over a short plan can differ by one cent per owner from `m4.6.0`, where the
 proportional division moved a cent away from a continuing co-owner, and a draft recomputed under
 `m4.8.0` over a plan that starts or ends mid-month moves the plan Soll of an owner who sold before
-the plan start or buys after the plan end (#662); the version-gated PDF sentences read "at least"
+the plan start or buys after the plan end (#662); a draft recomputed under `m4.13.0` gives each
+installment whole to the owner on its due date (#898, §5.3a); the version-gated PDF sentences read "at least"
 a version and are unchanged.
 
 ### 5.4 Economic Plan Snapshot
