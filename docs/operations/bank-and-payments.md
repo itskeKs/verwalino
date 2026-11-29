@@ -241,6 +241,12 @@ and creates no draft. The owner, property, plan, accounting scope, period and
 reference date remain selected. Adjust **Stichtag** and submit again
 when the charge is overdue.
 
+A notice for an owner names its creditor: the PDF shows **Gläubigerin** „Gemeinschaft der
+Wohnungseigentümer“ with the name and address of the property, and „vertreten durch“ your organization.
+Both are saved when the notice is issued, so renaming the property or the organization later does not change
+an issued notice; notices issued before this change, and notices to tenants, show no such line. See the
+[creditor of an owner notice](../m6-zahlungen-mietkonto.md#escalation-levels-m7).
+
 Under **Mahnungen → Mahneinstellungen**, an administrator can set the fees for all three
 levels and switch on **Verzugszinsen automatisch berechnen**. Other members see the same
 settings read-only. The starting values are 0.00 / 2.50 / 2.50 EUR with interest off.

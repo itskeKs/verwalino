@@ -56,6 +56,7 @@ from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.payment_repo import PaymentRepository
 from app.repositories.person_repo import PersonRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
+from app.repositories.organization_repo import OrganizationRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.property_repo import PropertyRepository
 from app.services.render_names import freeze_block, read_frozen_values
@@ -398,6 +399,9 @@ class DunningService:
         values = await self._display_values(notice)
         # Owner notices are outside the destination rule (#578): they issue as
         # before, with the generic payment wording and no frozen destination.
+        # They freeze their creditor instead (#799).
+        if notice.owner_profile_id is not None:
+            await self._freeze_owner_creditor(notice, values)
         if notice.tenant_profile_id is not None:
             account = await self._select_payment_account(notice, bank_account_id)
             prop, unit = await self._notice_property_unit(notice)
@@ -437,6 +441,32 @@ class DunningService:
             )
         )
         return notice
+
+    @staticmethod
+    def _weg_designation(prop) -> str:
+        """Name and address of the property that designates its community of owners (#799).
+
+        A name the address already starts with (a property named after its street) is not said twice.
+        """
+        address = ", ".join(part for part in (prop.street, f"{prop.zip_code} {prop.city}".strip()) if part)
+        if not address:
+            return prop.name
+        return address if address.startswith(prop.name) else f"{prop.name}, {address}"
+
+    async def _freeze_owner_creditor(self, notice: DunningNotice, values: dict) -> None:
+        """Add the creditor of an owner notice to the values frozen at issue (#799).
+
+        The community of owners is the property the notice belongs to (the one its first frozen item
+        stores); the organization writes for it. A draft created before the notice stored its property
+        has no community to name and issues without a creditor, like the notices issued before.
+        """
+        property_id = (notice.included_items or [{}])[0].get(PROPERTY_SOURCE_KEY)
+        prop = await self._properties.get_by_id(uuid.UUID(property_id)) if property_id else None
+        organization = await OrganizationRepository(self._session).get_by_id(self._org_id)
+        if prop is None or organization is None:
+            return
+        values["weg_property"] = self._weg_designation(prop)
+        values["organization_name"] = organization.name
 
     async def _require_levies_count_for_owner(self, notice: DunningNotice, scope_context) -> None:
         """Refuse a draft whose special levy items no longer match what counts for its owner (#681).
@@ -669,8 +699,9 @@ class DunningService:
         Die eingefrorene und die live aufgelöste Form haben dieselbe Struktur
         (person_name, person_address, organization_name); Einfrieren heißt,
         dieses dict beim Ausstellen zu persistieren. Der Ausstell-Pfad ergänzt
-        Objekt-/Einheit-Identität und das gewählte Zielkonto (#331); diese
-        Werte gibt es nur eingefroren, damit Altbestand unverändert rendert.
+        Objekt-/Einheit-Identität und das gewählte Zielkonto (#331) bzw. bei
+        Eigentümer-Mahnungen den Gläubiger (#799); diese Werte gibt es nur
+        eingefroren, damit Altbestand unverändert rendert.
         """
         return {
             "person_name": await self.resolve_person_name(notice),
@@ -694,7 +725,7 @@ class DunningService:
         )
         values = frozen if frozen is not None else await self._display_values(notice)
         allowed = {
-            "person_name", "person_address", "organization_name",
+            "person_name", "person_address", "organization_name", "weg_property",
             "property_name", "unit_label", "bank_iban", "bank_bic", "bank_name",
         }
         return DunningDisplayNames(**{k: v for k, v in values.items() if k in allowed})

@@ -42,10 +42,17 @@ class DunningDisplayNames:
     property/unit identity and the payment destination chosen at issue time
     (#331). Older notices without these values keep their established
     rendering (no identity rows, generic payment wording).
+
+    An issued owner notice also carries its creditor (#799): the property of
+    the community of owners that is owed the Hausgeld (`weg_property`: name
+    and address) and the organization that writes for it (`organization_name`).
+    Tenant notices and owner notices issued before carry neither and render
+    without a creditor row.
     """
     person_name: str = "---"
     person_address: str = ""
     organization_name: str = ""
+    weg_property: str = ""
     property_name: str = ""
     unit_label: str = ""
     bank_iban: str | None = None
@@ -228,6 +235,16 @@ def build_dunning_html(
             f"<tr><td class='label'>Einheit</td><td>{_esc(dn.unit_label)}</td></tr>"
         )
 
+    # Creditor of an owner notice, frozen at issue time (#799): the community of
+    # owners that is owed the Hausgeld and the organization that writes for it.
+    # Tenant notices and notices issued before carry neither (no row).
+    creditor_row = ""
+    if dn.weg_property:
+        creditor = f"Gemeinschaft der Wohnungseigentümer {_esc(dn.weg_property)}"
+        if dn.organization_name:
+            creditor += f"<br/>vertreten durch {_esc(dn.organization_name)}"
+        creditor_row = f"<tr><td class='label'>Gläubigerin</td><td>{creditor}</td></tr>"
+
     # Payment destination, frozen at issue time (#331). Without it the
     # established generic wording stays (previously issued notices).
     if dn.bank_iban and dn.bank_iban.strip():
@@ -267,7 +284,7 @@ def build_dunning_html(
   <div class="subtitle">Ausstellungsdatum: {notice.issue_date.strftime('%d.%m.%Y')}</div>
 
   <table class="meta">
-    <tr><td class="label">An</td><td>{addressee}</td></tr>{identity_rows}
+    <tr><td class="label">An</td><td>{addressee}</td></tr>{identity_rows}{creditor_row}
     <tr><td class="label">Datum</td><td>{notice.issue_date.strftime('%d.%m.%Y')}</td></tr>
     <tr><td class="label">Zahlungsfrist</td><td>{notice.due_date.strftime('%d.%m.%Y')}</td></tr>
     <tr><td class="label">Mahnstufe</td><td>{notice.level} ({_esc(level_label)})</td></tr>

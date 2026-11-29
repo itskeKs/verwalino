@@ -369,6 +369,47 @@ def test_dunning_html_without_destination_keeps_legacy_wording():
     assert 'Objekt' not in html
 
 
+def _dunning_pdf_text(names):
+    from app.services.dunning_pdf import build_dunning_html
+
+    with pdfplumber.open(BytesIO(render_pdf(build_dunning_html(_plain_notice(), names)))) as pdf:
+        return " ".join(" ".join((page.extract_text() or "").split()) for page in pdf.pages)
+
+
+@pytest.mark.no_db
+def test_owner_dunning_pdf_names_the_community_and_its_representative():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    text = _dunning_pdf_text(DunningDisplayNames(person_name='Erika Meier', weg_property='Gartenstraße 5, 10115 Berlin',
+                                                 organization_name='Hausverwaltung Nord GmbH'))
+    assert 'Gemeinschaft der Wohnungseigentümer Gartenstraße 5, 10115 Berlin' in text
+    assert 'vertreten durch Hausverwaltung Nord GmbH' in text
+    assert text.index('Gemeinschaft der Wohnungseigentümer') < text.index('vertreten durch') < text.index('Sehr geehrte')
+
+
+@pytest.mark.no_db
+def test_owner_dunning_pdf_keeps_long_and_special_character_names_whole():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    representative = 'Müller & Söhne Hausverwaltung <Nord> ' + 'Immobilienmanagement ' * 12 + 'GmbH & Co. KG'
+    property_designation = 'Wohnanlage Am Kaiserlichen Schlossgarten, ' * 3 + 'Gartenstraße 5, 10115 Berlin'
+    text = _dunning_pdf_text(DunningDisplayNames(person_name='Erika Meier', weg_property=property_designation,
+                                                 organization_name=representative))
+    assert f'Gemeinschaft der Wohnungseigentümer {property_designation}' in text
+    assert f'vertreten durch {representative}' in text
+
+
+@pytest.mark.no_db
+def test_dunning_pdf_without_the_frozen_creditor_names_neither_community_nor_representative():
+    """A tenant notice, and any notice issued before the creditor was frozen, keeps its wording."""
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    text = _dunning_pdf_text(DunningDisplayNames(person_name='Anna Beispiel', property_name='Musterstraße 1',
+        unit_label='unit1', bank_iban='DE75512108001245126199', bank_bic='HELADEFF', bank_name='Musterbank'))
+    assert 'Gemeinschaft der Wohnungseigentümer' not in text and 'vertreten durch' not in text
+    assert 'Gläubiger' not in text
+
+
 @pytest.mark.parametrize('payment_type', ['KALTMIETE', 'NK_VORAUSZAHLUNG'])
 def test_dunning_pdf_names_only_the_stored_interest_start_in_mixed_snapshot_rows(payment_type):
     from types import SimpleNamespace

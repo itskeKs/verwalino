@@ -397,6 +397,18 @@ owner notice carries a property. An owner
 notice issued before this rule carries none and counts for every property, as it always did.
 Issued notices are not changed. Rent and the other tenant notices are not affected.
 
+**Creditor of an owner notice (#799):** the letter names who demands the Hausgeld in a row
+**Gläubigerin**: „Gemeinschaft der Wohnungseigentümer“ followed by the name and the address of the
+notice's property (`Birkenhof, Gartenstraße 5, 10115 Berlin`; a property named after its street, `Gartenstraße 5`
+at `Gartenstraße 5, 10115 Berlin`, shows the address once) and, below it, „vertreten durch“ and the name of the
+organization that issued the notice. Issuing freezes both next to the addressee's name in
+`frozen_display_names` (`weg_property`, `organization_name`; ADR-0012), so a later rename of the property or the
+organization does not change an issued PDF. The property is the one the notice stores in its first frozen item
+(`_dunning_property_id`, above). A tenant notice has no such row. A notice issued before, and a draft created before the
+notice stored its property, has no creditor values: it renders without the row, as it always did, and the mail
+copies already sent keep their stored PDF. The payment destination of an owner notice is a separate decision
+(#578); the letter still says „auf unser Konto“.
+
 Notices issued before the lease link was stored carry neither `_dunning_lease_id` in
 their frozen items nor a scope context. When a new unscoped tenant notice is created, such
 an old notice counts for the tenant, whichever lease it was for, as long as its frozen
