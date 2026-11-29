@@ -30,6 +30,21 @@ from app.services.bank_import_service import BankImportService
 
 router = APIRouter(prefix="/api/bank-accounts", tags=["bank_accounts"])
 
+IBAN_REQUIRED = "Ein laufendes Konto braucht eine IBAN."
+IBAN_BLANK = "Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das Konto keine IBAN hat."
+
+
+def clean_iban(value: str | None, *, required: bool = False) -> str | None:
+    """The one IBAN rule of this API: stored trimmed, never blank, mandatory where ``required``."""
+    cleaned = value.strip() if value is not None else None
+    if cleaned:
+        return cleaned
+    if required:
+        raise HTTPException(422, {"code": "bank_account_iban_required", "field": "iban", "message": IBAN_REQUIRED})
+    if value is None:
+        return None
+    raise HTTPException(422, {"code": "bank_account_iban_blank", "field": "iban", "message": IBAN_BLANK})
+
 
 # ---------------------------------------------------------------------------
 # Schemas
@@ -176,13 +191,14 @@ async def create_bank_account(
             detail=f"account_type must be one of {sorted(valid_types)}",
         )
 
+    iban = clean_iban(body.iban, required=body.account_type == "LAUFEND")
     repo = BankAccountRepository(db, auth.organization_id)
     account = BankAccount(
         organization_id=auth.organization_id,
         property_id=uuid.UUID(body.property_id),
         account_type=body.account_type,
         label=body.label,
-        iban=body.iban,
+        iban=iban,
         bic=body.bic,
         bank_name=body.bank_name,
     )
@@ -198,6 +214,9 @@ async def update_bank_account(
     auth: AuthContext = Depends(require_write_dep),
     db: AsyncSession = Depends(get_live_writer_db),
 ):
+    updates = body.model_dump(exclude_unset=True)
+    if updates.get("iban") is not None:
+        updates["iban"] = clean_iban(updates["iban"])
     context = FinancialScopeService(db, auth.organization_id, auth.user_id)
     await context.lock_inputs()
     repo = BankAccountRepository(db, auth.organization_id)
@@ -208,7 +227,6 @@ async def update_bank_account(
     if not await db.scalar(text("SELECT property_source_permitted(:org,'property',:property,'prepare')"),
             {"org": auth.organization_id, "property": account.property_id}):
         raise HTTPException(404, "Bank source preparation access unavailable")
-    updates = body.model_dump(exclude_unset=True)
     for key, value in updates.items():
         setattr(account, key, value)
     try:

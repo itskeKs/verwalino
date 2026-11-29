@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { UnitDetailPage } from "./UnitDetailPage";
 import * as endpoints from "../api/endpoints";
 import { AuthCtx } from "../auth/useAuth";
@@ -38,10 +38,11 @@ const indexInput = { old_index: "110", new_index: "115", declaration_received_on
 let history: typeof march[];
 let failure: number | "network" | null;
 let fetchMock: ReturnType<typeof vi.fn>;
-function show(role = "OWNER_ADMIN") {
+function Where() { const here = useLocation(); return <p data-testid="where">{here.pathname}{here.search}</p>; }
+function show(role = "OWNER_ADMIN", entry = "/objekte/property/einheiten/unit") {
   return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
-    <MemoryRouter initialEntries={["/objekte/property/einheiten/unit"]}>
-      <Routes><Route path="/objekte/:propertyId/einheiten/:unitId" element={<UnitDetailPage />} /></Routes>
+    <MemoryRouter initialEntries={[entry]}>
+      <Routes><Route path="/objekte/:propertyId/einheiten/:unitId" element={<><UnitDetailPage /><Where /></>} /></Routes>
     </MemoryRouter>
   </AuthCtx.Provider>);
 }
@@ -1131,4 +1132,64 @@ it("#668 blocks a second submit while the correction is pending", async () => {
   expect(screen.getByRole("dialog", { name: "Eintrag korrigieren" })).toBeVisible();
   finish(new Response(JSON.stringify({ ...originalOwner, id: "ownership-new" }), { status: 201 }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+// #610: the unit list and the person page open this form through the address of the unit.
+const annaProfiles = () => {
+  vi.mocked(endpoints.listPersons).mockResolvedValue([{ id: "anna", first_name: "Anna", last_name: "Beispiel" }, { id: "bernd", first_name: "Bernd", last_name: "Test" }] as never);
+  vi.mocked(endpoints.listOwnerProfiles).mockResolvedValue([{ id: "owner-anna", person_id: "anna" }, { id: "owner-bernd", person_id: "bernd" }] as never);
+};
+
+it("opens the new ownership form with the owner of the address selected and leaves the date to the user", async () => {
+  annaProfiles();
+  show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=owner-bernd");
+  expect(await screen.findByRole("heading", { name: "Neues Eigentum anlegen" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("owner-bernd");
+  expect(screen.getByLabelText("Gueltig ab *")).toHaveValue("");
+  expect(screen.getByLabelText("MEA-Anteil")).toHaveValue("");
+  await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/objekte\/property\/einheiten\/unit$/));
+});
+
+it("saves the assignment made through the address with the existing form and shows it in the history", async () => {
+  annaProfiles();
+  vi.mocked(endpoints.createOwnership).mockResolvedValue({} as never);
+  show("OWNER_ADMIN", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=owner-anna");
+  await screen.findByRole("heading", { name: "Neues Eigentum anlegen" });
+  fireEvent.change(screen.getByLabelText("Gueltig ab *"), { target: { value: "2020-01-01" } });
+  vi.mocked(endpoints.listOwnership).mockResolvedValue([{ id: "o", unit_id: "unit", owner_profile_id: "owner-anna", valid_from: "2020-01-01", valid_to: null, mea_share: null }]);
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(endpoints.createOwnership).toHaveBeenCalledWith({ unit_id: "unit", owner_profile_id: "owner-anna", valid_from: "2020-01-01" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Eigentum gespeichert.");
+  expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("cell", { name: "Anna Beispiel" })).toBeVisible();
+});
+
+it("opens the form without an owner when the address names none, or one that is no owner of this organization", async () => {
+  annaProfiles();
+  const first = show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
+  expect(await screen.findByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("");
+  first.unmount();
+  show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=unknown");
+  expect(await screen.findByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("");
+});
+
+it("explains the missing owner profile in the form that the address opens", async () => {
+  show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
+  expect(await screen.findByText(/Noch keine Person als Eigentümer gekennzeichnet/)).toBeVisible();
+});
+
+it("opens nothing for another request, for a reader, or after the form was closed", async () => {
+  annaProfiles();
+  const other = show("CLERK", "/objekte/property/einheiten/unit?eigentuemer=owner-anna");
+  await screen.findByRole("region", { name: "Zähler" });
+  expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument();
+  other.unmount();
+  const reader = show("READ_ONLY", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=owner-anna");
+  await screen.findByRole("region", { name: "Zähler" });
+  expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument();
+  reader.unmount();
+  show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
+  fireEvent.click(await screen.findByRole("button", { name: "Abbrechen" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "+ Eigentum" })).toBeEnabled();
 });

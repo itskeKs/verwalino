@@ -16,7 +16,7 @@ def account_without_scope(world, period_data_cleanup):
     # scenario are released at its end for the features that run after it.
     label = f"Girokonto {hashlib.sha256(world.data['scenario'].encode()).hexdigest()[:8]}"
     world.data['account'] = create(world, '/api/bank-accounts', {
-        'property_id': world.data['property']['id'], 'account_type': 'LAUFEND', 'label': label})
+        'property_id': world.data['property']['id'], 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': label})
 
 
 @when('the manager tries to create the roof repair levy due on 1 July 2026')

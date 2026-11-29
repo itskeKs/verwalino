@@ -225,6 +225,7 @@ def pytest_collection_modifyitems(config, items):
                     "profile_hints.feature": "needs a fresh organization seeded through the local database fixture",
                     "second_factor.feature": "the audit-log assertion reads the database directly",
                     "cost_table_browser.feature": "needs an isolated organization seeded through the local database fixture",
+                    "unit_ownership_entry.feature": "needs an isolated organization seeded through the local database fixture",
                 }.get(Path(template.feature.filename).name)
                 if reason:
                     item.add_marker(pytest.mark.skip(reason=reason))
@@ -283,6 +284,7 @@ from tests.bdd.steps.browser_scope_forms import *  # noqa: E402,F401,F403
 from tests.bdd.steps.invoice_processing import *  # noqa: E402,F401,F403
 from tests.bdd.steps.inbox_model_processing import *  # noqa: E402,F401,F403
 from tests.bdd.steps.browser_invoice import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_receipt import *  # noqa: E402,F401,F403
 from tests.bdd.steps.browser_inbox import *  # noqa: E402,F401,F403
 from tests.bdd.steps.browser_statements import *  # noqa: E402,F401,F403
 from tests.bdd.steps.browser_reconciliation import *  # noqa: E402,F401,F403

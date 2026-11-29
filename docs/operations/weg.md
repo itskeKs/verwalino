@@ -2,6 +2,32 @@
 
 Special levies and PDF invitations to owners' meetings.
 
+## Assigning a unit to its owner
+
+The Wirtschaftsplan and the annual settlement need an owner of every unit with a MEA on the first day of
+the plan; without one „Berechnen“ stops. The assignment is a row of the unit's ownership history
+(„Eigentuemer-Historie“, „+ Eigentum“ on the unit page, with „Gültig ab“ and „MEA-Anteil“). Three entries
+lead to that one form; none of them writes anything itself:
+
+- **Person page.** A person marked with „Als Eigentuemer kennzeichnen“ gets the card „Eigentümer von
+  Einheiten“. It lists the units the person owns (ownership rows of the person's owner profiles, corrected
+  ones left out) with „Von“, „Bis“ and „MEA-Anteil“, or says „Für Sie ist keine Einheit sichtbar, die dieser
+  Person als Eigentümer zugeordnet ist.“ (only rows the viewer may read are listed, so this is not a statement
+  that the person owns no unit). Whoever may write the person's history (administrator or clerk, with preparation
+  rights for the person) chooses a unit under „Einheit“ (units of WEG, MISCH and SEV objects, grouped by
+  object) and „Eigentum zuordnen“; the unit page opens with the form „Neues Eigentum anlegen“, the person
+  already selected and the cursor in „Gültig ab“.
+- **Unit list.** Every row of a WEG, MISCH or SEV object offers „Eigentümer zuweisen“ beside „Bearbeiten“ (its accessible name
+  names the unit, „Eigentümer zuweisen, Einheit 1“); the unit page opens with the same form, the owner still to be chosen.
+- **Address.** `/objekte/<object id>/einheiten/<unit id>?eigentum=neu` opens the form on a unit page that the
+  user may write, `&eigentuemer=<owner profile id>` selects the owner (`ownershipEntryPath` in
+  `frontend/src/lib/ownershipEntry.ts`). The address is
+  consumed on opening, so a reload or „Abbrechen“ does not bring the form back; an unknown owner leaves the
+  selection empty, and a reader sees the page without the form.
+
+The [browser scenario](../../features/unit_ownership_entry.feature) walks both entries at 1280 px and
+360 px, saves the assignment from 01.01.2020 and calculates the Wirtschaftsplan of 2026.
+
 ## Missing economic plans and annual settlements
 
 A missing economic-plan detail shows “Wirtschaftsplan nicht gefunden.”; a missing
@@ -200,6 +226,20 @@ with separate profiles receive separate pages. Property and contact export permi
 are checked before and after rendering; a blocked contact does not produce a
 seemingly complete partial output. Missing addresses, empty recipient lists,
 or page overflow are rejected with 422, not invented or truncated.
+
+The meeting page shows the e-mail dispatch panel for every meeting. While the
+invitation cannot be produced, the history `GET /api/mail/invitation/{id}` still answers
+with the recorded attempts and a `blocker` instead of the 422: `owner_address_missing`
+lists the owners (`person_id`, `name`) whose name or postal address is incomplete, and
+`no_owner_at_meeting_date` carries the `property_id`; it is `null` when nothing is open.
+The panel shows the blocker as a note, not as a load error: „Für die Einladung fehlt die
+Postanschrift von: Anna Berg“ with a link to each person, or „Zum Versammlungstermin ist
+noch kein Eigentümer eingetragen.“ with a link to the units of the property. It offers
+no recipient choice and no send button until the blocker is gone; earlier attempts and
+their stored PDFs stay listed. Only owners whose contact the viewer may export are named:
+when any owner at the meeting date is outside that, the history is refused with 404 as
+before and names nobody. The PDF and the send keep the 422 refusals above; the note on the
+page tells a user who clicked „Einladung als PDF“ what is missing.
 
 With fewer than 21 calendar days from the export/read date, the shared
 backend notice appears in UI and PDF (§ 24 Abs. 4 WEG). It confirms neither dispatch nor

@@ -56,7 +56,7 @@ async def test_correction_replaces_all_members_and_source_once(migrator_session,
 async def split_debit(api, ids, amount='60,00'):
     response = await api.post('/api/bank-accounts', json={
         'property_id': str(ids['property']), 'accounting_scope_id': str(ids['scope']),
-        'account_type': 'LAUFEND', 'label': 'Reviewed split cost',
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Reviewed split cost',
     })
     assert response.status_code == 201, response.text
     bank = response.json()['id']

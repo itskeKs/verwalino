@@ -411,6 +411,13 @@ Conflicts remain `NEEDS_CLARIFICATION`; the system gives no legal advice. MEA
 (co-ownership shares, Miteigentumsanteile) are to be treated as numerator/denominator;
 a scale is never silently supplemented or converted.
 
+Every saved decision raises the draft revision, and the server refuses a decision that carries an older one with
+409 `STALE_DRAFT_REVISION`. The review page therefore sends one decision at a time: it disables the decision buttons of
+all proposals until the reload after the previous decision has delivered the new revision, so reviewing proposals one
+after the other never collides with itself. The revision is the draft's, not the proposal's, because the review receipts
+and the approval are bound to the whole reviewed state; the refusal remains for a change made elsewhere (a second browser
+tab) and the page then reloads the draft.
+
 ## Worker Network Boundary
 
 In production, `backend` remains an internal Docker network: database,
