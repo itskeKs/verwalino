@@ -1,7 +1,7 @@
 """The owners on the day of the resolution who receive the Abrechnungsspitze of a unit (issue #901).
 
 Written once with the resolution link of a finalized WEG annual statement (``settlement_run_resolution``, #900), in the
-same transaction, and never changed or removed (migration 0215): one row per statement, unit and owner, with the owner's
+same transaction, and never changed or removed (migration 0216): one row per statement, unit and owner, with the owner's
 name as it reads on the day of the resolution and the owner's cent-exact share of the unit's Abrechnungsspitze
 (``amount``, the unit's amounts add up to its frozen Spitze). A statement of an engine before m4.14.0 has none.
 """

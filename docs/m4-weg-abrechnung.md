@@ -244,7 +244,7 @@ The settlement discloses, per owner, in a **structured** way (in `settlement_lin
 | **Settlement balance per unit and its recipients (#899)** | payload `result.units` (+ `inputs.plan_units`); no statement line | per unit: `cost_total`, `plan_reserve_soll`, `plan_advance` (the unit's Hausgeld Soll, all owners together), `levy_soll`, `abrechnungsspitze`, the `key_date` and the `recipients` with their cent-exact amounts; only for engine `m4.14.0` and later. |
 | **Owner's reserve contribution** | `settlement_line(line_type='RESERVE_CONTRIBUTION')` (new) | disclosed separately, **not a cost item** (§3). |
 | **Resolution of the settlement balance (#900)** | table `settlement_run_resolution` (migration 0214): `resolution_id`, `resolution_date`; not in the payload | the accepted resolution of the owners' meeting that resolved the statement, linked once after finalization; the statement, its payload, digest and lines do not change. |
-| **Recipients of the settlement balance on the day of the resolution (#901)** | table `settlement_run_recipient` (migration 0215): per statement, unit and owner the `owner_name` and the cent-exact `amount`; not in the payload | the owners of each unit on the day of the resolution, frozen with the link in the same transaction; only for a statement with a Spitze per unit (engine `m4.14.0` and later). |
+| **Recipients of the settlement balance on the day of the resolution (#901)** | table `settlement_run_recipient` (migration 0216): per statement, unit and owner the `owner_name` and the cent-exact `amount`; not in the payload | the owners of each unit on the day of the resolution, frozen with the link in the same transaction; only for a statement with a Spitze per unit (engine `m4.14.0` and later). |
 | **Reserve development** (property-wide) | dedicated `RESERVE_*` lines (§3.3) | Opening/contribution/withdrawal/closing. |
 | **(For information) advance payments actually made / payment status** | `settlement_line(line_type='ADVANCE_PAYMENT')` optional + payload | **separate** from the balance (§2.1); derived from booked Hausgeld (§2.4); older snapshots retain their captured values. |
 
@@ -276,7 +276,7 @@ same transaction as the link the service reads the live ownership history (uncor
 bounds, also days outside the statement period) and freezes, per unit of the statement (`result.units`), the owners of
 that day: the owner, the owner's name and the owner's cent-exact share of the unit's frozen Spitze (a sole owner the whole
 of it; co-owners by their shares of that day as ratios, cents by largest remainder in owner-id order, ADR-0005, the
-rule of #899's key date) in the table `settlement_run_recipient` (migration 0215). A unit without an owner who has a
+rule of #899's key date) in the table `settlement_run_recipient` (migration 0216). A unit without an owner who has a
 name on that day refuses the link (422, „Für Einheit 1 fehlt ein Eigentümer mit Namen am 20.04.2027. …“, nothing is
 frozen, the statement is unchanged), as does one whose co-owner shares add up to neither 1 nor 100. Example: Anna until
 30.06.2026, Bernd from 01.07.2026, Clara from 01.03.2027, meeting on 20.04.2027, Spitze 1.500,00 EUR: Clara receives
@@ -290,7 +290,7 @@ shows no Spitze; the Zahlbetrag read for page and PDF is the frozen Zahlbetrag m
 received on the day. The unit blocks name the day („Einheit 1: Eigentümer am 20.04.2027“) and the Spitze reads
 „beschlossen am 20.04.2027“; the explanation says the Spitze goes to the owners of the unit „am Tag des Beschlusses“.
 Nothing stored in the statement changes: payload, digest, engine version, lines and totals are as finalization left
-them, and the PDF of a statement without frozen recipients (a link written before migration 0215 or a statement of an
+them, and the PDF of a statement without frozen recipients (a link written before migration 0216 or a statement of an
 engine before `m4.14.0`, which has no Spitze per unit) is that statement's page to the byte. The recipients are frozen,
 so an ownership correction after the link moves none of them; a correction run is a statement of its own, links its own
 resolution and freezes its own recipients. The cost lines of the frozen statement stay with the owners of its key date.
@@ -868,7 +868,7 @@ The recipients of a statement's Abrechnungsspitze (#901) are dated addressees to
 instead of a fixed key date. They are not part of the snapshot (a statement is finalized before its resolution): the
 link freezes them in `settlement_run_recipient` with unit, owner, name and share, page and PDF name them
 „Eigentümer am 20.04.2027“ and use the frozen name, and a statement without them keeps its rendering. Migration
-0215 binds them to person and organization retention like the report recipients above: a second
+0216 binds them to person and organization retention like the report recipients above: a second
 `FINALIZED_OWNERSHIP` row of the shared person catalog whose recipient join is the new table, with the statement's
 source deadline, and a recipient edge in the organization retention plan that carries each recipient's owner profile
 with the statement's deadline. The recipient table is classified `retain` (its guard refuses DELETE); an ended

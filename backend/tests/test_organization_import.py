@@ -2000,3 +2000,24 @@ async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_
         assert statement.status_code == 200, statement.text
         assert in_target_ids(before, mapping) == statement.json()
     await rent_db.rollback()
+
+
+async def test_signed_out_sessions_are_not_exported_and_the_archive_still_imports(rent_world, import_target, rent_db, export_store):
+    """Everyone who ever signed out has a `session_revocation` row (issue #741). The table is credential
+    infrastructure, like the second-factor secrets: the archive does not carry it, so export and restore keep
+    working for every organization that has users who signed out."""
+    for actor in ('admin', 'clerk'):
+        async with api_client(rent_world, actor) as api:
+            assert (await api.post('/api/auth/logout')).status_code == 204
+    revoked = 'SELECT count(*) FROM session_revocation WHERE organization_id=:org'
+    assert (await rent_db.execute(text(revoked), {'org': rent_world['org']})).scalar() == 2
+    files = unpack(await exported(rent_world))
+    assert 'entities/session_revocation.jsonl' not in files
+    assert 'session_revocation' not in json.loads(files['manifest.json'])['row_counts']
+    assert b'session_revocation' not in b''.join(files.values())
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+    assert answer.status_code == 200, answer.text
+    await rent_db.rollback()
+    assert (await rent_db.execute(text(revoked), {'org': import_target['org']})).scalar() == 0

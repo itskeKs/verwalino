@@ -129,7 +129,7 @@ ein Eigentümer mit Namen am 20.04.2027. Bitte tragen Sie den Eigentümer in der
 ordnen Sie den Beschluss danach zu.“) and nothing changes; co-owner shares that add up to neither 1 nor 100 are refused
 with the unit's number. A correction of the ownership history after the link moves nothing; a correction run of the
 statement links its own resolution. Statements finalized by an engine before `m4.14.0`, and links made before migration
-0215, keep the owners of their key date and their layout. The recipients (name and share) are retained with the statement
+0216, keep the owners of their key date and their layout. The recipients (name and share) are retained with the statement
 like the addressees of a dated document: the person of a recipient cannot be erased while the statement is retained
 ([M4 §2.2](../m4-weg-abrechnung.md#22-what-the-annual-settlement-discloses-per-owner)).
 

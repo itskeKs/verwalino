@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import rate_limit
-from app.core.auth_db import lookup_login_principal, validate_session_principal
+from app.core.auth_db import lookup_login_principal, revoke_session, validate_session_principal
 from app.core.deployment_policy import get_deployment_policy
 from app.core.live_principal import get_live_member_db, require_live_principal
 from app.core.config import settings
@@ -24,6 +24,7 @@ from app.core.security import (
     create_session_token,
     hash_password,
     normalize_email,
+    read_session_token,
     validate_new_password,
     verify_password,
 )
@@ -372,7 +373,18 @@ async def current_session(request: Request, auth: AuthContext = Depends(get_curr
 
 
 @router.post("/logout", status_code=204)
-async def logout(response: Response):
+async def logout(request: Request, response: Response):
+    """End the presented session on the server, then clear the cookie (issue #741).
+
+    Idempotent and public like before: a missing, malformed, foreign-signed or expired cookie names no session and is
+    answered 204 as well, and so is a second sign-out of the same session. A failure to record the revocation is
+    not hidden: the answer is an error and the cookie stays, so the user is never told a session ended that did not.
+    """
+    session_token = read_session_token(request.cookies.get(settings.session_cookie_name) or "")
+    if session_token is not None:
+        async with get_session_factory()() as session:
+            async with session.begin():
+                await revoke_session(session, session_token)
     response.delete_cookie(
         key=settings.session_cookie_name,
         httponly=True,

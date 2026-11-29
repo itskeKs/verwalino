@@ -7,7 +7,7 @@ linked: one that is entered in the Beschluss-Sammlung or belongs to a meeting th
 
 From engine m4.14.0 the statement gives each unit's Abrechnungsspitze to the owners of the unit on the day of the
 resolution (#901): they are frozen beside the link, in the same transaction, as rows of ``settlement_run_recipient``
-(migration 0215): the owner, the owner's name on that day and the owner's cent-exact share of the Spitze.
+(migration 0216): the owner, the owner's name on that day and the owner's cent-exact share of the Spitze.
 """
 from __future__ import annotations
 
