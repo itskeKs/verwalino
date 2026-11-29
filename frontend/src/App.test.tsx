@@ -1,6 +1,6 @@
 import { api } from "./api/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import { AppRoutes } from "./App";
@@ -24,7 +24,7 @@ const inventory = { generated_at: "2026-10-31T12:00:00Z", mode: "PREPARATION", c
   settlements_without_scope: 2, economic_plans_without_scope: 1, dunning_without_context: 3, mandate_originals_without_scope: 2,
 } };
 
-function renderRoutes(path: string, role?: string, setupStatus: { required: boolean } | Error = { required: false }) {
+async function renderRoutes(path: string, role?: string, setupStatus: { required: boolean } | Error = { required: false }) {
   if (role) {
     vi.spyOn(endpoints, "getCurrentSession").mockResolvedValue({
       user_id: "user-1",
@@ -47,7 +47,14 @@ function renderRoutes(path: string, role?: string, setupStatus: { required: bool
     return Promise.resolve({ items: [], next_cursor: null });
   });
   vi.spyOn(endpoints, "getPropertyKnowledge").mockResolvedValue({ property_id: "property-1", documents: [], document_relations: [], rules_by_topic: {}, open_rule_topics: [] });
-  return render(<MemoryRouter initialEntries={[path]}><AuthProvider><AppRoutes /><CurrentPath /></AuthProvider></MemoryRouter>);
+  // Every mock above resolves on its own, so the bootstrap (session, organization, setup status,
+  // redirect, page load) is finished when React has no work left. Waiting for that instead of
+  // racing the findBy default of one second keeps a slow or shared CPU from failing the test.
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<MemoryRouter initialEntries={[path]}><AuthProvider><AppRoutes /><CurrentPath /></AuthProvider></MemoryRouter>);
+  });
+  return view;
 }
 
 afterEach(() => {
@@ -60,14 +67,14 @@ afterEach(() => {
 });
 
 it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("opens personal settings for %s", async role => {
-  renderRoutes("/einstellungen", role);
+  await renderRoutes("/einstellungen", role);
   expect(await screen.findByRole("heading", { name: "Einstellungen" })).toBeVisible();
   expect(screen.getByRole("radio", { name: /Klar/ })).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: /Warm/ })).toBeInTheDocument();
 });
 
 it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("opens the Meldungen for %s", async role => {
-  renderRoutes("/meldungen", role);
+  await renderRoutes("/meldungen", role);
   expect(await screen.findByRole("heading", { name: "Meldungen" })).toBeVisible();
   expect(await screen.findByText("Keine Meldungen vorhanden.")).toBeVisible();
   expect(screen.getByRole("link", { name: "Meldungen, 0 offen" })).toHaveAttribute("href", "/meldungen");
@@ -76,7 +83,7 @@ it.each(["OWNER_ADMIN", "CLERK", "READ_ONLY"])("opens the Meldungen for %s", asy
 describe("setup status availability", () => {
   it.each([undefined, "OWNER_ADMIN"])("keeps normal routes available after a failed setup check for %s", async role => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    renderRoutes("/objekte", role, new TypeError("network"));
+    await renderRoutes("/objekte", role, new TypeError("network"));
     expect(await screen.findByRole("heading", { name: role ? "Objekte" : "Anmelden" })).toBeVisible();
     expect(screen.queryByText(/Einrichtungsstatus konnte nicht geladen werden/)).toBeNull();
     expect(log).toHaveBeenCalled();
@@ -84,28 +91,28 @@ describe("setup status availability", () => {
 
   it("opens setup when a later app load can check a fresh installation", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const firstLoad = renderRoutes("/", undefined, new TypeError("network"));
+    const firstLoad = await renderRoutes("/", undefined, new TypeError("network"));
     expect(await screen.findByRole("heading", { name: "Anmelden" })).toBeVisible();
     firstLoad.unmount();
-    renderRoutes("/", undefined, { required: true });
+    await renderRoutes("/", undefined, { required: true });
     expect(await screen.findByRole("heading", { name: "Verwalino einrichten" })).toBeVisible();
   });
 });
 
 describe("declaration route authorization", () => {
   it("redirects READ_ONLY from draft imports", async () => {
-    renderRoutes("/teilungserklaerung/import/import-1/review", "READ_ONLY");
+    await renderRoutes("/teilungserklaerung/import/import-1/review", "READ_ONLY");
     expect(await screen.findByRole("heading", { name: "Objekte" })).toBeVisible();
     expect(screen.queryByText("Teilungserklärung importieren")).toBeNull();
   });
 
   it("keeps unauthenticated visitors on the login page", async () => {
-    renderRoutes("/teilungserklaerung/import/import-1/review");
+    await renderRoutes("/teilungserklaerung/import/import-1/review");
     expect(await screen.findByRole("heading", { name: "Anmelden" })).toBeVisible();
   });
 
   it("keeps property knowledge reachable for read-only users", async () => {
-    renderRoutes("/objekte/property-1/wissen", "READ_ONLY");
+    await renderRoutes("/objekte/property-1/wissen", "READ_ONLY");
     expect(await screen.findByRole("heading", { name: "Dokumente & Wissen" })).toBeVisible();
   });
 });
@@ -116,7 +123,7 @@ describe("deposit navigation", () => {
     vi.spyOn(endpoints, "listLeases").mockResolvedValue([]);
     vi.spyOn(endpoints, "listDeposits").mockResolvedValue([]);
     vi.spyOn(endpoints, "listFristen").mockResolvedValue([]);
-    renderRoutes("/kautionen", role);
+    await renderRoutes("/kautionen", role);
     expect(await screen.findByRole("heading", { name: "Kautionen" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Kautionen" })).toHaveAttribute("href", "/kautionen");
   });
@@ -124,7 +131,7 @@ describe("deposit navigation", () => {
 
 describe("governance navigation", () => {
   it("hides advanced governance links from clerks", async () => {
-    renderRoutes("/objekte", "CLERK");
+    await renderRoutes("/objekte", "CLERK");
     expect(await screen.findByRole("heading", { name: "Objekte" })).toBeVisible();
     expect(screen.queryByText("Erweitert")).toBeNull();
     for (const name of ["Quellenfreigaben", "Altquellen", "Berechtigungen", "Freigaben vorbereiten", "Mahnquarantäne", "Mandatsquarantäne", "Seitenauszüge"]) {
@@ -133,7 +140,7 @@ describe("governance navigation", () => {
   });
 
   it("keeps advanced governance links reachable for admins", async () => {
-    renderRoutes("/objekte", "OWNER_ADMIN");
+    await renderRoutes("/objekte", "OWNER_ADMIN");
     await screen.findByRole("heading", { name: "Objekte" });
     fireEvent.click(screen.getByText("Weitere Bereiche", { selector: "summary" }));
     fireEvent.click(screen.getByText("Erweitert", { selector: "summary" }));
@@ -146,7 +153,7 @@ describe("governance navigation", () => {
 describe("report navigation", () => {
   it.each(["READ_ONLY", "CLERK"])("opens reports and the Berichte sidebar link for %s", async role => {
     vi.spyOn(endpoints, "listProperties").mockResolvedValue([]);
-    renderRoutes("/berichte", role);
+    await renderRoutes("/berichte", role);
     expect(await screen.findByRole("heading", { name: "Berichte" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Berichte" })).toHaveAttribute("href", "/berichte");
     expect(screen.getByLabelText("Objekt *")).toBeVisible();
@@ -160,7 +167,7 @@ describe("special levy navigation", () => {
     vi.spyOn(endpoints, "listOwnerProfiles").mockResolvedValue([]);
     vi.spyOn(endpoints, "listPersons").mockResolvedValue([]);
     vi.spyOn(endpoints, "listFristen").mockResolvedValue([]);
-    renderRoutes("/sonderumlagen", role);
+    await renderRoutes("/sonderumlagen", role);
     expect(await screen.findByRole("heading", { name: "Sonderumlagen" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Sonderumlagen" })).toHaveAttribute("href", "/sonderumlagen");
   });
@@ -174,7 +181,7 @@ describe("task navigation", () => {
     vi.spyOn(endpoints, "listUnits").mockResolvedValue([]);
     vi.spyOn(endpoints, "listLeases").mockResolvedValue([]);
     vi.spyOn(endpoints, "listTaskAssignees").mockResolvedValue([]);
-    renderRoutes("/aufgaben", role);
+    await renderRoutes("/aufgaben", role);
     expect(await screen.findByRole("heading", { name: "Aufgaben" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Aufgaben" })).toHaveAttribute("href", "/aufgaben");
   });
@@ -184,7 +191,7 @@ describe("letter navigation", () => {
   it.each(["READ_ONLY", "CLERK", "OWNER_ADMIN"])("opens Briefe for %s", async role => {
     vi.spyOn(endpoints, "listProperties").mockResolvedValue([]);
     vi.spyOn(letters, "listLetterTemplates").mockResolvedValue([]);
-    renderRoutes("/briefe", role);
+    await renderRoutes("/briefe", role);
     expect(await screen.findByRole("heading", { name: "Briefe" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Briefe" })).toHaveAttribute("href", "/briefe");
   });
@@ -198,7 +205,7 @@ describe("permissions area", () => {
     ["PAUSED", "Aktionen pausiert", "Prüfen Sie vor der Wiederaufnahme einen neuen Prüfstand"],
   ])("explains %s with the next step and inventory counts", async (mode, label, next) => {
     permissionsMode = mode;
-    renderRoutes("/berechtigungen", "OWNER_ADMIN");
+    await renderRoutes("/berechtigungen", "OWNER_ADMIN");
     expect(await screen.findByText(label)).toBeVisible();
     expect(screen.getByText(new RegExp(next))).toBeVisible();
     expect(screen.getByText(/Mitarbeitende/)).toBeVisible();
@@ -215,21 +222,23 @@ describe("permissions area", () => {
 
   it("keeps unavailable status distinct from inventory and retries without stale advice", async () => {
     permissionsStatusFails = true;
-    renderRoutes("/berechtigungen", "OWNER_ADMIN");
+    await renderRoutes("/berechtigungen", "OWNER_ADMIN");
     expect(await screen.findByRole("alert")).toHaveTextContent("Quellschutz ist nicht verfügbar");
     expect(await screen.findByText("100")).toBeVisible();
     expect(screen.queryByText("Nächster Schritt")).toBeNull();
     permissionsStatusFails = false;
     permissionsInventoryFails = true;
     permissionsMode = "PAUSED";
-    fireEvent.click(screen.getByRole("button", { name: "Status und Bestand neu laden" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Status und Bestand neu laden" }));
+    });
     expect(await screen.findByText("Aktionen pausiert")).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent("Bestandszahlen sind nicht verfügbar");
     expect(screen.queryByText("100")).toBeNull();
   });
 
   it("shows all three review lists with loaded counts in one section", async () => {
-    renderRoutes("/berechtigungen/pruefungen", "OWNER_ADMIN");
+    await renderRoutes("/berechtigungen/pruefungen", "OWNER_ADMIN");
     for (const label of ["Quellenfreigaben: 0 geladen", "Mahnungen: 0 geladen", "Mandatsunterlagen: 0 geladen"]) {
       expect(await screen.findByText(label)).toBeVisible();
     }
@@ -243,13 +252,13 @@ describe("permissions area", () => {
     ["/mandatsquarantaene", "/berechtigungen/pruefungen/mandate", "Mandatsquarantäne prüfen"],
     ["/berechtigungen/scope-1", "/berechtigungen/teamrechte/scope-1", "Teamrechte"],
   ])("redirects %s into the area preserving detail references", async (old, target, heading) => {
-    renderRoutes(old, "OWNER_ADMIN");
+    await renderRoutes(old, "OWNER_ADMIN");
     expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
     expect(screen.getByLabelText("Aktuelle Route")).toHaveTextContent(target);
   });
 
   it("does not fetch administrative status or inventory for a clerk", async () => {
-    renderRoutes("/berechtigungen", "CLERK");
+    await renderRoutes("/berechtigungen", "CLERK");
     expect(await screen.findByText("Zugriff nur für Inhaber/Admin.")).toBeVisible();
     expect(api.get).not.toHaveBeenCalledWith("/api/access-preparation");
     expect(api.get).not.toHaveBeenCalledWith("/api/access-preparation/source-security");
