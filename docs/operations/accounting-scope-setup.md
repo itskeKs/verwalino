@@ -220,6 +220,14 @@ the structured detail `{code, message}`: `SCOPE_ACCOUNT_UNCLASSIFIED` names the 
 unclassified account (and how many more there are) and the way out in German,
 `SCOPE_INPUTS_UNCLASSIFIED` is the plain German statement when payments, costs,
 settlements or plans of the property are unclassified and no account is.
+„Berechnen“ and „Finalisieren“ of a statement or plan draft give this refusal to a user who may
+do the action. The database refuses a computation with one code for every missing authority, so the
+service asks again with the database's own conditions and answers 409 only when the unclassified
+inputs are the one thing that refuses: the user's role, the right on the scope for the action
+(`prepare` to calculate, `approve` to finalize), access to the property's sources and disclosure,
+and an organization that is not paused all hold. Anyone else keeps the plain 404 and is not told an
+account name. The draft stays a draft. The statement page shows the refusal in an alert directly
+above its buttons, so it is on screen where the click was made.
 
 The way out uses the existing `POST /api/accounting-scopes/{id}/bindings` route. On
 **Bankkonten** (`/bankkonten`) the list shows each account's Abrechnungskreis

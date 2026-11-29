@@ -2400,6 +2400,14 @@ even if it names another account than the earlier one. Failures with different c
 The account label in the dialog description wraps at any character (a 255-character name does not widen
 the dialog at 360 px) and a dialog taller than the screen scrolls inside it.
 
+On the statement draft (`/abrechnungen/:id`) the buttons “Berechnen”, “Vorschau” and “Finalisieren” sit in a
+`role="group"` named “Abrechnung bearbeiten”, and every refusal of an action appears in a `role="alert"` card
+inside that group, directly above the buttons: it is the sentence the server sent (for an unclassified account
+the one above), so a click on “Finalisieren” never fails off screen. When the meter basis cannot be loaded the
+three buttons are disabled and a second alert in the group says “Berechnen, Vorschau und Finalisieren sind
+gesperrt, solange die Zählerbasis nicht geladen ist.” followed by the server's reason and “Zählerbasis erneut
+laden”, whether or not “Strukturierte Eingaben” is open. Both alerts are one card wide at 360 px.
+
 | Account scope | Desktop | 360 px |
 | --- | --- | --- |
 | List before | [Desktop](docs/assets/design/account-scope-list-before-1280.png) | [Phone](docs/assets/design/account-scope-list-before-360.png) |
@@ -2409,6 +2417,10 @@ the dialog at 360 px) and a dialog taller than the screen scrolls inside it.
 | Dialog, 255-character label | | [Phone](docs/assets/design/account-scope-dialog-long-label-360.png) |
 | Levy refusal before | [Desktop](docs/assets/design/account-scope-refusal-before-1280.png) | [Phone](docs/assets/design/account-scope-refusal-before-360.png) |
 | Levy refusal after | [Desktop](docs/assets/design/account-scope-refusal-after-1280.png) | [Phone](docs/assets/design/account-scope-refusal-after-360.png) |
+| Statement finalize refusal before | [Desktop](docs/assets/design/settlement-finalize-refusal-before-1280.png) | [Phone](docs/assets/design/settlement-finalize-refusal-before-360.png) |
+| Statement finalize refusal after | [Desktop](docs/assets/design/settlement-finalize-refusal-after-1280.png) | [Phone](docs/assets/design/settlement-finalize-refusal-after-360.png) |
+| Statement meter basis refusal before | [Desktop](docs/assets/design/settlement-meter-basis-before-1280.png) | [Phone](docs/assets/design/settlement-meter-basis-before-360.png) |
+| Statement meter basis refusal after | [Desktop](docs/assets/design/settlement-meter-basis-after-1280.png) | [Phone](docs/assets/design/settlement-meter-basis-after-360.png) |
 
 
 ### Bank transactions: the empty list under a Status filter (#771)
