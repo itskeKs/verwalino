@@ -354,9 +354,12 @@ sind nur zur Ansicht.”
 
 On acceptance the form is replaced by the server's generic `role="status"` receipt:
 “Wenn die Adresse frei ist, haben wir eine E-Mail geschickt”. Passwords are cleared.
-A muted note explains checking spam and the ten-minute resend interval. The outlined
-button “Erneut senden” requests another link; it shows the same conditional receipt
-without claiming delivery. Failure keeps the receipt and offers retry.
+A muted note explains checking spam and names what the ten-minute interval applies to:
+“Erneut senden” requests a new link at the earliest ten minutes after the last mail, and
+a repeated registration of the same address sends no further mail in that time either
+(one cooldown for both). The outlined button “Erneut senden” requests another link; it
+shows the same conditional receipt without claiming delivery. Failure keeps the receipt
+and offers retry.
 
 Confirmation uses the same card and heading “E-Mail bestätigen”. It asks for the
 chosen “Passwort” with `current-password` autocomplete and a large full-width
@@ -412,6 +415,26 @@ full-width primary “Weiter”; the session is loaded, and the application open
 after “Weiter”, so the count is read first. A code from the authenticator app opens
 the application at once.
 
+Both second-step screens (code and recovery code) end with a muted note for an
+account that lost its authenticator app and its recovery codes: “Weder
+Authenticator-App noch Wiederherstellungscodes mehr? Bitten Sie eine Person mit
+Admin-Rechten in Ihrer Organisation, den zweiten Faktor zurückzusetzen. Gibt es
+niemanden, wenden Sie sich an den Betreiber dieser verwalino-Installation.” The
+step is reached only after the password was accepted for an account that has a
+factor, so the note tells nobody anything the sign-in did not already show; the
+password form, its generic “Invalid credentials” alert and the lockout answer carry
+no such text.
+
+When a browser tab that held a session is refused on its next load (reload, new
+probe after “Fertig” or “Weiter”) with a 401, the password form opens with a
+`role="status"` notice above it (kit message box, no focus change, so the e-mail field
+keeps the focus): “Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang
+zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut
+an.” The tab remembers only that it held a session, as a flag in tab-local
+`sessionStorage` (no role, no identity); the user's own “Abmelden” removes it, so a
+visitor who never signed in, or who signed out, sees the plain form. Any other probe
+failure shows no notice.
+
 Settings gains a “Zweiter Faktor” card below the other cards, with the gap and
 text size of its neighbours (`mt-6`, `p-5 sm:p-6`, `text-sm`): the status
 (“eingerichtet”, with the admin-reset path named) or the enrolment flow. Enrolment
@@ -430,7 +453,14 @@ to the second-factor routes, so the wizard renders without shell data. `GET
 /api/auth/session` reports the restriction, so a browser reload lands back on
 the wizard; after “Fertig” the wizard reloads the session and opens the
 application. The card footer carries “Abmelden”, the only other way out of the
-wizard.
+wizard; it signs out to the sign-in at `/` (the address leaves `/zweiter-faktor`,
+which exists only for a restricted session). The heading and description follow the
+flow: “Zweiten Faktor einrichten” with the prescribed-factor description while the
+factor is set up; “Wiederherstellungscodes” with a description of what a code is for
+while the ten codes are shown, without “Abmelden” (signing out there would lose the
+codes, which appear once); “Zweiter Faktor eingerichtet” from “Fertig” until the
+application opens. In the settings card, “Fertig” shows the status line “Der zweite
+Faktor ist eingerichtet.” until the status reloads, never the set-up intro again.
 
 The user administration adds “Zweiten Faktor zurücksetzen” per row, opening a
 kit confirm dialog that names the person and states that the factor and the recovery
@@ -439,7 +469,11 @@ end immediately and the action is recorded in the audit log. “Abbrechen” (ou
 and “Zweiten Faktor zurücksetzen” (primary) sit in the dialog footer; a failure shows
 `role="alert"` inside the open dialog. After success the page shows a `role="status"`
 line above the list (“Der zweite Faktor von … wurde zurückgesetzt. Die Person richtet
-ihn bei der nächsten Anmeldung neu ein.”). A deactivated user's factor can be reset too.
+ihn bei der nächsten Anmeldung neu ein.”). A deactivated user's factor can be reset too:
+its dialog adds “Das Konto von … ist deaktiviert: Die Person kann sich erst nach einer
+Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.” and the
+status line says “Das Konto ist deaktiviert; die Person richtet ihn nach einer
+Reaktivierung bei der nächsten Anmeldung neu ein.”
 
 Synthetic captures on the test database (1280 px and 360 px) live in
 [docs/assets/design/issue-208-second-factor/](docs/assets/design/issue-208-second-factor/).

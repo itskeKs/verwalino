@@ -3,13 +3,36 @@
  *
  * On login, the backend sets an HTTP-only cookie; the frontend stores the
  * server response in React state. On page reload, it probes the dedicated
- * session endpoint, so it never recovers roles from browser storage.
+ * session endpoint, so it never recovers roles from browser storage. The tab
+ * only notes that it held a session (no role, no identity), so that a refused
+ * probe can say the session ended instead of showing a plain sign-in (issue #779).
  */
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
 import { AuthCtx, type AuthState } from "./useAuth";
+
+const HELD_SESSION_KEY = "verwalino.session-held";
+
+function noteSession(held: boolean) {
+  try {
+    if (held) sessionStorage.setItem(HELD_SESSION_KEY, "1");
+    else sessionStorage.removeItem(HELD_SESSION_KEY);
+  } catch {
+    // Storage blocked: the sign-in then shows no "session ended" notice.
+  }
+}
+
+/** A 401 for a tab that held a session means the session ended; any other failure does not. */
+function refusedSession(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 401) return false;
+  try {
+    return sessionStorage.getItem(HELD_SESSION_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({
@@ -24,12 +47,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const session = await endpoints.getCurrentSession();
         if (!cancelled) {
+          noteSession(true);
           setState({ loading: false, session });
         }
       } catch (err) {
         // 401 means not authenticated -- that is expected.
         if (!cancelled) {
-          setState({ loading: false, session: null });
+          setState({ loading: false, session: null, sessionEnded: refusedSession(err) });
         }
         // Rethrow unexpected errors so they surface.
         if (err instanceof ApiError && err.status !== 401) {
@@ -44,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginFn = useCallback(async (email: string, password: string) => {
     const resp = await endpoints.login({ email, password });
+    if (!resp.second_factor_required) noteSession(true);
     setState({ loading: false, session: resp.second_factor_required ? null : resp });
     return resp;
   }, []);
@@ -53,21 +78,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // A recovery-code sign-in first tells how many codes remain; the login page
     // loads the session with reloadSession() once the user continues, like
     // "Fertig" after the enrolment. A code from the app opens the application at once.
-    if (resp.recovery_codes_remaining == null) setState({ loading: false, session: resp });
+    if (resp.recovery_codes_remaining == null) {
+      noteSession(true);
+      setState({ loading: false, session: resp });
+    }
     return resp;
   }, []);
 
   const logoutFn = useCallback(async () => {
     await endpoints.logout();
+    noteSession(false);
     setState({ loading: false, session: null });
   }, []);
 
   const reloadSessionFn = useCallback(async () => {
     try {
       const session = await endpoints.getCurrentSession();
+      noteSession(true);
       setState({ loading: false, session });
-    } catch {
-      setState({ loading: false, session: null });
+    } catch (err) {
+      setState({ loading: false, session: null, sessionEnded: refusedSession(err) });
     }
   }, []);
 

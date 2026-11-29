@@ -91,6 +91,10 @@ function PublicAuthRoutes() {
   const deployment = useDeploymentMode();
   const location = useLocation();
 
+  // The enrolment wizard exists only for a restricted session; without one (after
+  // "Abmelden" or an ended session) the address returns to the sign-in at "/".
+  if (location.pathname === "/zweiter-faktor") return <Navigate to="/" replace />;
+
   if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade...</main>;
 
   if (location.pathname === "/signup" || location.pathname === "/signup/confirm") {

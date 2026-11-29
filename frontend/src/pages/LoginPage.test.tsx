@@ -220,3 +220,95 @@ describe("LoginPage second step (issue #208, user check step 4)", () => {
     expect(screen.getByLabelText("Passwort")).toHaveValue("");
   });
 });
+
+describe("LoginPage hint for an account that lost its second factor", () => {
+  const principal = { user_id: "u1", organization_id: "o1", role: "CLERK" };
+  const hint = "Weder Authenticator-App noch Wiederherstellungscodes mehr? Bitten Sie eine Person mit Admin-Rechten in Ihrer Organisation, den zweiten Faktor zurückzusetzen. Gibt es niemanden, wenden Sie sich an den Betreiber dieser verwalino-Installation.";
+
+  async function signInToSecondStep(user: ReturnType<typeof userEvent.setup>) {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ ...principal, second_factor_required: true, pending_token: "pending-token" })));
+    render(<AuthProvider><LoginPage /></AuthProvider>);
+    await user.type(await screen.findByLabelText("E-Mail"), "sabine@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
+    expect(screen.queryByText(/Admin-Rechten/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    await screen.findByLabelText("6-stelliger Code");
+  }
+
+  it("names whom to ask on the code step, which only an account with a factor reaches", async () => {
+    const user = userEvent.setup();
+    await signInToSecondStep(user);
+    expect(screen.getByText(/Admin-Rechten/)).toHaveTextContent(hint);
+  });
+
+  it("names whom to ask on the recovery step too", async () => {
+    const user = userEvent.setup();
+    await signInToSecondStep(user);
+    await user.click(screen.getByRole("button", { name: "Authenticator-App nicht zur Hand?" }));
+    expect(screen.getByLabelText("Wiederherstellungscode")).toBeInTheDocument();
+    expect(screen.getByText(/Admin-Rechten/)).toHaveTextContent(hint);
+  });
+
+  it("keeps the refused password generic: the hint appears on neither the form nor its alert", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse({ detail: "Invalid credentials" }, 401)));
+    const user = userEvent.setup();
+    render(<AuthProvider><LoginPage /></AuthProvider>);
+    await user.type(await screen.findByLabelText("E-Mail"), "unknown@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "not-the-right-password");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Invalid credentials$/);
+    expect(screen.queryByText(/Admin-Rechten|Betreiber/)).not.toBeInTheDocument();
+  });
+});
+
+describe("LoginPage after the session ended", () => {
+  const principal = { user_id: "u1", organization_id: "o1", role: "CLERK" };
+  const ended = "Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut an.";
+
+  function Gate() {
+    const { session } = useAuth();
+    return session ? <p>Anwendung geöffnet</p> : <LoginPage />;
+  }
+
+  async function holdASession() {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(principal)));
+    const first = render(<AuthProvider><Gate /></AuthProvider>);
+    await screen.findByText("Anwendung geöffnet");
+    first.unmount();
+  }
+
+  it("says so when a browser tab that held a session is refused on the next load", async () => {
+    await holdASession();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    render(<AuthProvider><Gate /></AuthProvider>);
+    expect(await screen.findByRole("status")).toHaveTextContent(ended);
+    expect(screen.getByRole("heading", { name: "Anmelden" })).toBeInTheDocument();
+    // The notice does not take the focus from the first field.
+    expect(screen.getByLabelText("E-Mail")).toHaveFocus();
+  });
+
+  it("shows the plain sign-in to a visitor who never held a session", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    render(<AuthProvider><Gate /></AuthProvider>);
+    await screen.findByRole("heading", { name: "Anmelden" });
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("drops the notice once the user signs in again", async () => {
+    await holdASession();
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401))
+      .mockResolvedValueOnce(jsonResponse(principal)));
+    const user = userEvent.setup();
+    render(<AuthProvider><Gate /></AuthProvider>);
+    await screen.findByRole("status");
+    await user.type(screen.getByLabelText("E-Mail"), "sabine@example.test");
+    await user.type(screen.getByLabelText("Passwort"), "correct horse battery staple");
+    await user.click(screen.getByRole("button", { name: "Anmelden" }));
+    expect(await screen.findByText("Anwendung geöffnet")).toBeInTheDocument();
+  });
+});
