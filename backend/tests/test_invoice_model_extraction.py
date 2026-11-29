@@ -6,6 +6,7 @@ provider call is made.
 import asyncio
 import io
 import json
+import random
 import uuid
 from decimal import Decimal
 
@@ -901,6 +902,88 @@ async def test_attempts_that_sent_nothing_leave_the_automatic_claims_their_own_t
     assert (document["processing_status"], document["processing_error_code"]) == ("failed", "retry_budget_exhausted")
     # The three lost workers used the three attempts: a start by hand is refused as well.
     assert await start_again(api, doc) == 409
+
+
+# The ways an original goes on, as the steps of a walk: a person starts it again, a worker ends an attempt after a request
+# or without one, a worker is lost after its request or before any, and the next claim takes a lost run over.
+WALK = ("start", "ends after a request", "ends without a request", "lost after a request", "lost before a request")
+NO_REQUEST_WALK = ("start", "ends without a request", "lost before a request")
+
+
+async def take_a_step(step, api, org, doc):
+    factory = get_worker_session_factory()
+    if step == "start":
+        return await start_again(api, doc)
+    if step == "ends after a request":
+        return await process_once(factory, org, providers=failing_at_the_first_page(TIMED_OUT))
+    if step == "ends without a request":
+        return await process_once(factory, org, providers=failing_at_the_first_page(UNREACHABLE))
+    if step == "lost after a request":
+        return await process_once(factory, org, providers=Harness(reader=DuringRead(expire_lease(org), usage=READING_USAGE)))
+    claimed = await claim(org)  # lost before a request: the claim is taken and the worker never reaches a provider
+    expire_lease(org)()
+    return claimed is not None
+
+
+async def the_original_so_far(api, org, doc):
+    """The attempts of the original, the ones that sent a request and the ones that were abandoned (a worker was lost)."""
+    attempts = (await state(api, doc))[1]
+    sent = {str(attempt) for attempt in await attempts_that_sent(org)}
+    abandoned = {attempt["id"] for attempt in attempts if attempt["error_code"] == "worker_lease_expired"}
+    return attempts, sent, abandoned
+
+
+async def walk(api, org, rng, steps, length):
+    """Walk over one original; after every step the three attempts of paid work hold, whatever the walk did before."""
+    doc = await upload(api, scan_pdf(2))
+    done, by_hand = [], 1  # the upload queued the first attempt by hand
+    for _ in range(length):
+        attempts, sent, abandoned = await the_original_so_far(api, org, doc)
+        step = rng.choice(steps)
+        used = len(sent | abandoned)
+        active = bool(attempts) and attempts[0]["status"] in {"queued", "running"}
+        outcome = await take_a_step(step, api, org, doc)
+        if step == "start":
+            # A start is refused exactly when no attempt is waiting and three attempts have sent a request or were abandoned.
+            assert outcome == (200 if active or used < 3 else 409), (done, used)
+            by_hand += outcome == 200 and not active
+        done.append(step)
+        attempts, sent, abandoned = await the_original_so_far(api, org, doc)
+        assert len(sent) <= 3 and len(sent | abandoned) <= 3, (done, len(sent), len(abandoned))
+        # Each attempt of the walk makes at most one request, so the requests that left the host are no more than three either.
+        assert len([row for row in await ledger(org) if row.error_code != REQUEST_NOT_SENT]) <= 3, done
+        # Only a start by hand queues an attempt, and a takeover follows an abandoned one: the automatic claims are bounded.
+        assert len(attempts) - by_hand <= len(abandoned) <= 3, (done, len(attempts), by_hand)
+    # Once the three are used nothing can be started or claimed, and asking costs nothing.
+    attempts, sent, abandoned = await the_original_so_far(api, org, doc)
+    if len(sent | abandoned) == 3 and attempts[0]["status"] not in {"queued", "running"}:
+        spent, rows = len(await ledger(org)), len(attempts)
+        assert await start_again(api, doc) == 409
+        assert await process_once(get_worker_session_factory(), org, providers=failing_at_the_first_page(TIMED_OUT)) is False
+        assert await claim(org) is None
+        assert (len(await ledger(org)), len((await state(api, doc))[1])) == (spent, rows)
+    return len(sent | abandoned)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", range(6))
+async def test_no_sequence_of_failures_restarts_and_lost_workers_sends_a_fourth_attempt(worker_tenant, seed):
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    ai(org)
+    # The walk is long enough to use up the three: the end of the restarts is part of what it walked.
+    assert await walk(api, org, random.Random(seed), WALK, 22) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seed", range(4))
+async def test_the_automatic_claims_are_bounded_when_no_request_is_ever_sent(worker_tenant, seed):
+    api, ids = worker_tenant
+    org = ids["org_a_id"]
+    ai(org)
+    # Nothing was ever sent: only the workers that were lost used up attempts, three, and no more claims follow.
+    assert await walk(api, org, random.Random(seed), NO_REQUEST_WALK, 18) == 3
+    assert {row.error_code for row in await ledger(org)} <= {REQUEST_NOT_SENT}
 
 
 # ---- the opt-in is read again before every request ---------------------------------------------------------
