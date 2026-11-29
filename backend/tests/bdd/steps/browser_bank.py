@@ -58,7 +58,7 @@ async def preview_statement(browser_world):
 @browser_step
 async def preview_summary(browser_world):
     page = browser_world.page
-    for text in ("3 Umsätze: 3 neu, 0 Dubletten.", "Zeitraum: 02.01.2026 bis 04.02.2026", "Gesamtbetrag: 1.475,00 € · Davon neu: 1.475,00 €", "Keine Umsätze vorhanden."):
+    for text in ("3 Umsätze: 3 neu, 0 Dubletten.", "Zeitraum: 02.01.2026 bis 04.02.2026", "Gesamtbetrag: 1.475,00 € · Davon neu: 1.475,00 €", "Keine Umsätze mit Status Neu."):
         await expect(page.get_by_text(text, exact=True)).to_be_visible()
 
 
@@ -96,7 +96,7 @@ async def persisted_transactions(browser_world):
 @browser_step
 async def empty_assigned_filter(browser_world):
     await field(browser_world.page, "Status").select_option("ZUGEORDNET")
-    await expect(browser_world.page.get_by_text("Keine Umsätze vorhanden.", exact=True)).to_be_visible()
+    await expect(browser_world.page.get_by_text("Keine Umsätze mit Status Zugeordnet.", exact=True)).to_be_visible()
 
 
 @given("a rental bank account with a full rent receipt, a partial receipt and an unrelated receipt")
@@ -284,7 +284,7 @@ async def assigned_filters(browser_world):
 @browser_step
 async def empty_new_filter(browser_world):
     await field(browser_world.page, "Status").select_option("NEU")
-    await expect(browser_world.page.get_by_text("Keine Umsätze vorhanden.", exact=True)).to_be_visible()
+    await expect(browser_world.page.get_by_text("Keine Umsätze mit Status Neu.", exact=True)).to_be_visible()
     await expect(transactions(browser_world).locator("tbody tr")).to_have_count(0)
 
 
@@ -301,7 +301,7 @@ async def preview_sparkasse(browser_world):
 @browser_step
 async def sparkasse_preview(browser_world):
     await expect(browser_world.page.get_by_text("31 Umsätze: 31 neu, 0 Dubletten.", exact=True)).to_be_visible()
-    await expect(browser_world.page.get_by_text("Keine Umsätze vorhanden.", exact=True)).to_be_visible()
+    await expect(browser_world.page.get_by_text("Keine Umsätze mit Status Neu.", exact=True)).to_be_visible()
 
 
 @when("the manager confirms the Sparkasse statement")

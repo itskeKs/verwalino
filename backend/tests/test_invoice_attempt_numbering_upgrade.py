@@ -50,7 +50,7 @@ def _refused(db, seed_data, document, number, match):
 
 def test_0212_follows_0211_and_leaves_0211_an_accepted_release_source():
     assert ScriptDirectory("migrations").get_revision("0212").down_revision == "0211"
-    assert "0211" in deployment.SUPPORTED and deployment.TARGET == "0212"
+    assert "0211" in deployment.SUPPORTED and deployment.TARGET == "0213"
 
 
 def test_an_original_holds_more_than_three_attempts_numbered_from_one_and_never_twice(seed_data):
