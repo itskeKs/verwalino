@@ -119,7 +119,7 @@ async def from_person_page(browser_world, number, width):
     await button(page, 'Als Eigentuemer kennzeichnen').click()
     await expect(page.get_by_role('status').filter(has_text='Eigentümerprofil gespeichert.')).to_be_visible()
     card = page.get_by_role('region', name='Eigentümer von Einheiten', exact=True)
-    hint = card.get_by_text('Diese Person ist noch keiner Einheit als Eigentümer zugeordnet.')
+    hint = card.get_by_text('Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.')
     if await card.count():
         await expect(hint).to_be_visible()  # loaded: the picture shows the card, not its loading line
     await capture(page, 'person', width, card, anchor=page.get_by_role('heading', name='Rollen / Profile', exact=True))
@@ -136,7 +136,7 @@ async def from_unit_list(browser_world, number, name, width):
     await sign_in(b, width)
     await b.visit(f"/objekte/{b.world.data['entry_property']['id']}")
     await expect(page.get_by_role('heading', name=name, exact=True)).to_be_visible()
-    entry = page.get_by_role('row').filter(has=page.get_by_role('link', name=number, exact=True)).get_by_role('link', name='Eigentümer zuweisen', exact=True)
+    entry = page.get_by_role('link', name=f'Eigentümer zuweisen, Einheit {number}', exact=True)
     await capture(page, 'units', width, entry, anchor=page.get_by_role('heading', name='Einheiten', exact=True))
     await entry.click()
     await expect(page.get_by_role('heading', name=f'Einheit {number}', exact=True)).to_be_visible()

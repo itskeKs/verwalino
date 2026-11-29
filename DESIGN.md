@@ -625,14 +625,17 @@ small unit number by accident. Neither writes anything; both open the unit page 
 
 - **Person page.** A person with an owner profile gets a `.card` “Eigentümer von Einheiten” below “Rollen
   / Profile”. It holds a `data-table` of the units the person owns (“Einheit 1 · Sonnenhof” as `.link`,
-  “Von”, “Bis” or “offen”, “MEA-Anteil”; corrected rows left out) or the `.empty-hint` “Diese Person ist
-  noch keiner Einheit als Eigentümer zugeordnet.”. Writers with preparation rights for the person also get
-  the select “Einheit *” (units of WEG, MISCH and SEV objects, one group per object, placeholder
+  “Von”, “Bis” or “offen”, “MEA-Anteil”; corrected rows left out) or the `.empty-hint` “Für Sie ist keine
+  Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.” (the list holds only the rows the viewer
+  may read, so the hint does not say that the person owns no unit). Writers with preparation rights for the
+  person also get the select “Einheit *” (units of WEG, MISCH and SEV objects, one group per object, placeholder
   “-- wählen --”), a muted line that the unit asks for the start date and the MEA-Anteil, and the primary
   button “Eigentum zuordnen”. A failed load reads “Die Einheiten und das Eigentum konnten nicht geladen
   werden.” (`role="alert"`) instead of the card's content.
 - **Unit list.** In a WEG, MISCH or SEV object every row of “Einheiten” has the `btn btn--small` link
-  “Eigentümer zuweisen” beside “Bearbeiten” (writers only; the cell wraps at 360 px).
+  “Eigentümer zuweisen” beside “Bearbeiten” (writers only; the cell wraps at 360 px). The link's
+  accessible name carries the unit (`aria-label` “Eigentümer zuweisen, Einheit 1”), so the rows differ for a
+  screen reader.
 
 The unit page opens the form with the person of the person page selected and the cursor in “Gültig ab *”,
 or, from the unit list, with the owner still to be chosen and the cursor in “Eigentuemer *”; the form's

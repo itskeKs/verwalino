@@ -136,10 +136,21 @@ function showWithUnitPage() {
   </Routes></MemoryRouter>);
 }
 
+// Ownership rows of a property data area the viewer may not read are filtered out by the API: an empty list is
+// not proof that the person owns no unit, so the hint says only what the viewer sees.
+const NOTHING_VISIBLE = "Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.";
+it("does not claim that the person owns no unit when no ownership row is visible", async () => {
+  asOwner(); show();
+  const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
+  const hint = await within(card).findByText(/Einheit/, { selector: ".empty-hint" });
+  expect(hint).toHaveTextContent(NOTHING_VISIBLE);
+  expect(hint.textContent).not.toMatch(/noch keiner Einheit/);
+});
+
 it("leads an owner without a unit to the ownership form of the chosen unit", async () => {
   asOwner(); showWithUnitPage();
   const card = await screen.findByRole("region", { name: "Eigentümer von Einheiten" });
-  expect(await within(card).findByText("Diese Person ist noch keiner Einheit als Eigentümer zugeordnet.")).toBeVisible();
+  expect(await within(card).findByText(NOTHING_VISIBLE)).toBeVisible();
   const unit = within(card).getByRole("combobox", { name: "Einheit *" });
   expect(within(unit).getAllByRole("option").map(option => option.textContent)).toEqual(["-- wählen --", "Einheit 1", "Einheit 2"]);
   const groups = within(unit).getAllByRole("group");
@@ -168,7 +179,7 @@ it("lists the units the person owns and leaves out corrected rows and other owne
     "Einheit 7 · Mietshaus01.07.202131.12.2023-",
   ]);
   expect(within(card).getByRole("link", { name: "Einheit 1 · Sonnenhof" })).toHaveAttribute("href", "/objekte/property/einheiten/unit-1");
-  expect(within(card).queryByText(/noch keiner Einheit/)).not.toBeInTheDocument();
+  expect(within(card).queryByText(NOTHING_VISIBLE)).not.toBeInTheDocument();
 });
 
 it.each([

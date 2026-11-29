@@ -290,9 +290,12 @@ it.each<[ManagementType, string, boolean]>([
 ])("offers 'Eigentümer zuweisen' per unit of a %s object to %s: %s", async (managementType, role, offered) => {
   renderMeaProperty(managementType, ["500.000000", "500.000000"], "CONFIRMED", role);
   await screen.findByRole("heading", { name: "Musterhaus" });
-  const links = screen.queryAllByRole("link", { name: "Eigentümer zuweisen" });
+  const links = screen.queryAllByRole("link", { name: /^Eigentümer zuweisen/ });
   if (!offered) return expect(links).toHaveLength(0);
+  // The unit is part of the name, so the rows of a long list are told apart by a screen reader.
+  expect(links.map(link => link.getAttribute("aria-label"))).toEqual(["Eigentümer zuweisen, Einheit 1", "Eigentümer zuweisen, Einheit 2"]);
   expect(links.map(link => link.getAttribute("href"))).toEqual([
     "/objekte/property/einheiten/unit-0?eigentum=neu", "/objekte/property/einheiten/unit-1?eigentum=neu",
   ]);
+  expect(screen.getByRole("link", { name: "Eigentümer zuweisen, Einheit 2" })).toHaveTextContent("Eigentümer zuweisen");
 });

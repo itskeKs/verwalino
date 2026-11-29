@@ -59,7 +59,7 @@ export function OwnerUnitsCard({ ownerProfileIds, canAssign }: { ownerProfileIds
       {failed && <p className="error-text" role="alert">Die Einheiten und das Eigentum konnten nicht geladen werden.</p>}
       {!failed && !loaded && <p>Lade...</p>}
       {loaded && (owned.length === 0 ? (
-        <p className="empty-hint">Diese Person ist noch keiner Einheit als Eigentümer zugeordnet.</p>
+        <p className="empty-hint">Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="data-table">

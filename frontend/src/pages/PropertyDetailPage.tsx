@@ -429,7 +429,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   <td>{formatLegalMea(u.mea, property)}</td>
                   <td>{isWrite && <div className="flex flex-wrap gap-2">
                     <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
-                    {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)}>Eigentümer zuweisen</Link>}
+                    {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
                   </div>}</td>
                 </tr>
               ))}
