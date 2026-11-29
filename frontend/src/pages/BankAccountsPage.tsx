@@ -67,6 +67,7 @@ function BankAccounts() {
   const [success, setSuccess] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<BankAccountCreate>(makeEmptyForm());
+  const [ibanError, setIbanError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const requestVersion = useRef(0);
@@ -113,6 +114,7 @@ function BankAccounts() {
   function openCreate() {
     if (busyRef.current) return;
     setError(null);
+    setIbanError(null);
     setForm(makeEmptyForm());
     setShowForm(true);
   }
@@ -132,6 +134,7 @@ function BankAccounts() {
     setSuccess(null);
     setSaving(true);
     setError(null);
+    setIbanError(null);
     try {
       await createBankAccount(form);
       if (version !== requestVersion.current) return;
@@ -140,7 +143,9 @@ function BankAccounts() {
       reload();
     } catch (err) {
       if (version !== requestVersion.current) return;
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && (err.payload as { field?: string } | undefined)?.field === "iban") {
+        setIbanError(err.message);
+      } else if (err instanceof ApiError) {
         setError(err.message);
       } else {
         setError(String(err));
@@ -218,17 +223,23 @@ function BankAccounts() {
                 placeholder="z.B. Girokonto Mietobjekt"
               />
             </label>
-            <label>
-              IBAN
-              <input
-                type="text"
-                value={form.iban ?? ""}
-                onChange={(e) =>
-                  setForm({ ...form, iban: e.target.value || null })
-                }
-                placeholder="DE89370400440532013000"
-              />
-            </label>
+            <div>
+              <label>
+                {form.account_type === "LAUFEND" ? "IBAN *" : "IBAN"}
+                <input
+                  type="text"
+                  aria-invalid={ibanError !== null}
+                  aria-describedby={ibanError ? "bank-account-iban-error" : undefined}
+                  value={form.iban ?? ""}
+                  onChange={(e) => {
+                    setIbanError(null);
+                    setForm({ ...form, iban: e.target.value || null });
+                  }}
+                  placeholder="DE89370400440532013000"
+                />
+              </label>
+              {ibanError && <p id="bank-account-iban-error" role="alert" className="error-text mt-1">{ibanError}</p>}
+            </div>
             <label>
               BIC
               <input

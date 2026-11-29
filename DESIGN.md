@@ -2201,6 +2201,27 @@ at 360 px. Register access alone grants no financial disclosure.
 | Register after | [Desktop](docs/assets/design/levy-register-after-1280.png) | [Phone](docs/assets/design/levy-register-after-360.png) |
 
 
+### Bank account form: the IBAN of a Laufendes Konto (#618)
+
+In „Neues Bankkonto anlegen“ the caption of the IBAN field reads „IBAN *“ while the Kontotyp is
+„Laufendes Konto“ (the default) and „IBAN“ for „Rücklage“ and „Kaution“. The field carries no native
+`required`: an empty field is sent as `null`, and the API's refusal (422 with `detail.field: "iban"`,
+„Ein laufendes Konto braucht eine IBAN.“) is shown in the form itself, so the text is the same in every
+browser language. The message is a `role="alert"` paragraph (`error-text`) directly under the field, wired
+to it with `aria-describedby` and `aria-invalid="true"`; it disappears when the IBAN is edited. All other
+entries stay in the open form and no page-level alert appears. A refusal of an IBAN made of spaces only
+(„Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das Konto keine IBAN hat.“) is shown the
+same way, and in the „Bankkonto bearbeiten“ dialog as its alert. The captures use synthetic data on the
+test database: a rental property, the type „Laufendes Konto“, Bezeichnung „Girokonto Mietobjekt“, Bank
+„Commerzbank“ and the IBAN left empty. Before: the account is saved and the list shows „-“ in the IBAN
+column; after: the form stays open and the refusal sits under „IBAN *“. No new component or colour; the
+message wraps inside the field's grid cell at 360 px.
+
+| Bank account IBAN | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
+| After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
+
 ### Bank accounts without an Abrechnungskreis (#671)
 
 The Bankkonten table has a column “Abrechnungskreis”: the scope's label, or the badge
