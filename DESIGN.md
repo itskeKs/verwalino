@@ -2299,6 +2299,30 @@ at 360 px. Register access alone grants no financial disclosure.
 | Register before | [Desktop](docs/assets/design/levy-register-before-1280.png) | [Phone](docs/assets/design/levy-register-before-360.png) |
 | Register after | [Desktop](docs/assets/design/levy-register-after-1280.png) | [Phone](docs/assets/design/levy-register-after-360.png) |
 
+### Special-levy save feedback (#763)
+
+The Sonderumlagen page has two Abrechnungskreis selects. The one in the filter card above the list
+keeps the label “Abrechnungskreis” (read scope); the one in the creation form is labelled
+“Abrechnungskreis der Sonderumlage” (prepare scope). `AccountingScopeSelector` takes an optional
+`label` for this, every other page keeps “Abrechnungskreis”. “Bitte WEG-Objekt und Abrechnungskreis
+wählen.” below the form is the hint of the filter.
+
+“Sonderumlage anlegen” is enabled while the form has no Abrechnungskreis. Pressing it then shows
+“Bitte den Abrechnungskreis der Sonderumlage wählen.” as a `role="alert"` paragraph (`error-text`)
+directly under that select, sends no request and keeps the inputs. The alert goes away when an
+Abrechnungskreis is chosen or the property changes.
+
+A save that the server confirms shows “Sonderumlage gespeichert.” (`role="status"`, below the
+button), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
+refused save shows no confirmation and keeps all inputs. The confirmation disappears when a form field
+changes, when the next save or “Beschluss zuordnen” starts and when the property changes.
+
+| Save feedback | Desktop | 360 px |
+| --- | --- | --- |
+| Saved, before | [Desktop](docs/assets/design/levy-saved-before-1280.png) | [Phone](docs/assets/design/levy-saved-before-360.png) |
+| Saved, after | [Desktop](docs/assets/design/levy-saved-after-1280.png) | [Phone](docs/assets/design/levy-saved-after-360.png) |
+| Missing Abrechnungskreis | [Desktop](docs/assets/design/levy-missing-scope-after-1280.png) | [Phone](docs/assets/design/levy-missing-scope-after-360.png) |
+
 
 ### Bank account form: the IBAN of a Laufendes Konto (#618)
 
