@@ -367,8 +367,66 @@ REGISTRY_IBANS = """
     XK599958510861349741 YE87EAFB2439ZTBP17J17QAGD2QGPJ
 """.split()
 REGISTRY_LENGTHS = {iban[:2]: len(iban) for iban in REGISTRY_IBANS}
-# The pattern of main before dotted and glued IBANs were added: what the new masks may only add to.
+
+
+# The reference of the old behaviour: the stages of `scrub_text` that this change touched, frozen as main had them
+# before dotted and glued IBANs and punctuated phone numbers were masked. The other stages are the module's own,
+# unchanged ones. Whatever the reference replaces, the new `scrub_text` has to replace too: masks are only added.
 MAIN_IBAN = re.compile(r"(?<![^\W\d_])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?![^\W_])", re.I)
+MAIN_PHONE_NUMBER = r"(?:\+\d|\(\d|\d)[\d ()/-]{5,62}\d"
+MAIN_PHONE_AT_UUID = {
+    (left, right): re.compile(
+        rf"(?P<prefix>{'^[ ()/-]*?|' if left else ''}(?<![\w.+/-]))"
+        rf"(?P<number>{MAIN_PHONE_NUMBER})"
+        rf"(?P<suffix>{'[ ()/-]*$|' if right else ''}(?![\w.-]))"
+    )
+    for left in (False, True)
+    for right in (False, True)
+}
+MAIN_PHONE = MAIN_PHONE_AT_UUID[False, False]
+
+
+def main_mask_phone(match):
+    number = match["number"]
+    if scrub_module._ISO_DATE.fullmatch(number):
+        return match[0]
+    if number.startswith(("+", "0", "(")) or any(separator in number for separator in " ()/-"):
+        return match["prefix"] + "[redacted:phone]" + match["suffix"]
+    return match[0]
+
+
+def main_mask_outside_uuids(value, pattern, replacement):
+    parts = []
+    start = 0
+    for identity in (*scrub_module._UUID.finditer(value), None):
+        end = identity.start() if identity is not None else len(value)
+        matcher = MAIN_PHONE_AT_UUID[start > 0, identity is not None] if pattern is MAIN_PHONE else pattern
+        parts.append(matcher.sub(replacement, value[start:end]))
+        if identity is not None:
+            parts.append(identity[0])
+            start = identity.end()
+    return "".join(parts)
+
+
+def main_scrub_text(value, *, error_context=False):
+    truncated = len(value) > scrub_module.MAX_SCRUB_CHARS
+    value = value[:scrub_module.MAX_SCRUB_CHARS]
+    error_context = error_context or (bool(scrub_module._ERROR_CONTEXT.search(value)) and not scrub_module._INFO_LINE.match(value))
+    value = scrub_module._PG_DETAIL.sub("", value)
+    value = scrub_module._HEADER.sub(lambda m: f"{m[1]}: [redacted:header]", value)
+    value = scrub_module._QUERY.sub(r"\1=[redacted:query]", value)
+    value = scrub_module._URI_AUTH.sub(r"\1[redacted:password]@", value)
+    value = scrub_module._mask_assignments(value)
+    value = scrub_module._BEARER.sub("[redacted:token]", value)
+    value = scrub_module._JWT.sub("[redacted:token]", value)
+    value = scrub_module._EMAIL.sub("[redacted:email]", value)
+    value = main_mask_outside_uuids(value, MAIN_IBAN, "[redacted:iban]")
+    value = scrub_module._ADDRESS.sub("[redacted:address]", value)
+    value = main_mask_outside_uuids(value, MAIN_PHONE, main_mask_phone)
+    value = scrub_module._KEY_VALUE.sub(r"\1([redacted:name])", value)
+    value = scrub_module._OWNER_NAME.sub(r"\1[redacted:name]\2", value)
+    value = scrub_module._mask_names(value, error_context=error_context)
+    return value + ("[truncated]" if truncated else "")
 
 
 def iban_digits(value):
@@ -451,41 +509,123 @@ def test_a_token_before_a_dotted_iban_stays_readable_and_the_iban_is_masked_whol
     assert scrub_text(text) == expected
 
 
-def test_the_iban_masks_only_add_to_what_the_pattern_of_main_masked():
-    # Differential guard on generated text: every character that MAIN_IBAN alone masks is inside a masked span.
-    generator = random.Random(418)
-    codes = sorted(REGISTRY_LENGTHS) + ["WE", "DB", "AB", "MD", "ZZ"]
+MASK_TAG = re.compile(r"\[redacted:[a-z]+\]")
+PHONE_NUMBERS = ["+49 30 1234567", "0151 23456789", "030/1234567", "(030) 1234567", "0301234567", "030-12345678",
+                 "+49-151-23456789", "0049 30 1234567", "123 456 7890", "0151 2345678"]
+DATES = ["2026-11-29", "28.11.2026", "2026/11/29", "2026-01-01"]
+WORDS = ["Konto", "IBAN", "x", "Einheit", "WE51", "MD47", "BIC", "DE12", "tel", "ab", "Rückruf an", "Datei", "Hauptstraße 12",
+         "Musterstr. 5-7", "12345678-1234-4234-8234-123456789012", "ab123456-7890-4abc-8def-123456789abc"]
+GLUES = ["-", "/", " ", " - ", ".", "", ";", " (", ") ", "\n", "  ", "/ ", " /"]
+
+
+def sure_positions(source, output):
+    """(the positions of `source` that every reading of `output` has replaced by a tag, the positions that every
+    reading keeps), over all ways `output` can be `source` with tags in place of some of its characters; None when
+    `output` is no such text."""
+    literals = MASK_TAG.split(output)
+    length = len(source)
+    forward, low = [], 0
+    for index, literal in enumerate(literals):
+        places = [start for start in range(low, length - len(literal) + 1) if source.startswith(literal, start)]
+        if index == 0:
+            places = [start for start in places if start == 0]
+        if index == len(literals) - 1:
+            places = [start for start in places if start + len(literal) == length]
+        if not places:
+            return None
+        forward.append(places)
+        low = places[0] + len(literal) + 1
+    reachable = forward[-1:]
+    for index in range(len(literals) - 2, -1, -1):  # keep the starts that a later literal can still follow
+        latest = reachable[0][-1]
+        reachable.insert(0, [start for start in forward[index] if start + len(literals[index]) + 1 <= latest])
+        assert reachable[0], (source, output)
+    kept, replaced = set(), set()
+    for index, literal in enumerate(literals):
+        kept.update(position for start in reachable[index] for position in range(start, start + len(literal)))
+        if index < len(literals) - 1:
+            replaced.update(range(reachable[index][0] + len(literal), reachable[index + 1][-1]))
+    return set(range(length)) - kept, set(range(length)) - replaced
+
+
+def generated_text(generator):
+    # Valid IBANs of every layout (compact, one separator, a separator per group, partial) next to the numbers
+    # that main masked as a phone shape together with an IBAN tail: phone numbers and dates behind "-", "/", " ".
+    def iban():
+        value = generator.choice(REGISTRY_IBANS)
+        if generator.random() < 0.15:
+            value = value[:generator.randint(4, len(value))]
+        layout = generator.randrange(4)
+        if layout == 1:
+            value = in_groups(value, generator.choice([" ", ".", "-"]))
+        elif layout == 2:
+            value = "".join(value[start:start + 4] + generator.choice(["", " ", ".", "-"]) for start in range(0, len(value), 4)).rstrip(" .-")
+        return value.lower() if generator.random() < 0.15 else value
+
+    def number():
+        if generator.random() < 0.15:
+            return "".join(generator.choice(string.digits) for _ in range(generator.randint(1, 12)))
+        return generator.choice(PHONE_NUMBERS + DATES)
 
     def piece():
-        kind = generator.randrange(9)
-        if kind == 0:
-            return generator.choice(codes) + f"{generator.randrange(100):02d}"
-        if kind == 1:
-            return "".join(generator.choice(string.digits) for _ in range(generator.randint(1, 8)))
-        if kind == 2:
-            return "".join(generator.choice(string.ascii_letters) for _ in range(generator.randint(1, 8)))
-        if kind == 3:
-            return generator.choice([" ", "-", ".", "  ", " - ", ".\n", "/", "_"])
-        if kind == 4:
-            return in_groups(generator.choice(REGISTRY_IBANS), generator.choice(["", " ", ".", "-"]))
-        if kind == 5:
-            return generator.choice(REGISTRY_IBANS)[:generator.randint(4, 20)]
-        if kind == 6:
-            return generator.choice(["IBAN", "BIC", "Konto", "Einheit"]) + generator.choice([" ", ": ", ""])
-        return "".join(generator.choice(string.ascii_uppercase + string.digits) for _ in range(generator.randint(2, 12)))
+        kind = generator.randrange(5)
+        return [iban, number, lambda: generator.choice(WORDS), lambda: generator.choice(GLUES), lambda: generator.choice(WORDS) + generator.choice(GLUES)][kind]()
 
-    trimmed = []
-    old_spans = 0
-    for _ in range(4000):
-        text = "".join(piece() for _ in range(generator.randint(2, 14)))
-        spans = scrub_module._iban_spans(text)
-        assert all(first[1] <= second[0] for first, second in zip(spans, spans[1:]))
-        for old in MAIN_IBAN.finditer(text):
-            old_spans += 1
-            if not any(start <= old.start() and old.end() <= end for start, end in spans):
-                trimmed.append((text, old.span(), spans))
-    assert old_spans > 1000
-    assert trimmed == []
+    if generator.random() < 0.6:
+        lead = generator.choice(["", "", "Konto", "x", "IBAN ", "Einheit WE51 ", "(", "https://bank.example/konto"])
+        tail = generator.choice(["", "", ".", ")", " ok", "-", "/"])
+        return lead + iban() + generator.choice(GLUES) + number() + generator.choice(GLUES + [""]) + (number() if generator.random() < 0.3 else "") + tail
+    return "".join(piece() for _ in range(generator.randint(2, 9)))
+
+
+def old_behaviour_findings(scrubber, seed, count):
+    """Count the generated texts on which main replaced a character that `scrubber` leaves readable."""
+    generator = random.Random(seed)
+    found = {"violations": [], "masked by main": 0, "masked beyond main": 0}
+    for _ in range(count):
+        text = generated_text(generator)
+        old, new = main_scrub_text(text), scrubber(text)
+        found["masked by main"] += old != text
+        if old == new:
+            continue
+        before, after = sure_positions(text, old), sure_positions(text, new)
+        assert before and after, (text, old, new)  # nothing but tags may differ from the text
+        (replaced_before, kept_before), (replaced_after, kept_after) = before, after
+        found["masked beyond main"] += bool(replaced_after & kept_before)
+        if replaced_before & kept_after:
+            found["violations"].append((text, old, new))
+    return found
+
+
+@pytest.mark.parametrize(("text", "on_main", "expected"), [
+    ("KontoDE89 3704 0044 0532 0130 00-0151 23456789", "KontoDE89 [redacted:phone]", "Konto[redacted:iban][redacted:phone]"),
+    ("KontoDE89 3704 0044 0532 0130 00/030 1234567", "KontoDE89 [redacted:phone]", "Konto[redacted:iban][redacted:phone]"),
+    ("DE89.3704 0044 0532 0130 00-0151 23456789", "DE89.3704 [redacted:phone]", "[redacted:iban][redacted:phone]"),
+    ("xDE89 3704 0044 0532 0130 00 2026-11-29", "xDE89 [redacted:phone]", "x[redacted:iban][redacted:phone]"),
+])
+def test_a_phone_number_or_date_behind_a_checked_iban_stays_masked_as_on_main(text, on_main, expected):
+    # Main masked the space-grouped tail of such an IBAN and the number behind it as one phone shape.
+    assert main_scrub_text(text) == on_main
+    assert scrub_text(text) == expected
+
+
+def test_the_check_of_the_old_behaviour_reads_the_replaced_positions():
+    assert sure_positions("a 12 b", "a [redacted:phone] b") == ({2, 3}, {0, 1, 4, 5})
+    assert sure_positions("Konto", "Konto") == (set(), set(range(5)))
+    assert sure_positions("Konto", "Konto 1") is None  # an output that is no source with tags
+    assert sure_positions("ab12 cd34", "[redacted:iban] [redacted:iban]") == ({0, 1, 2, 3, 5, 6, 7, 8}, {4})
+    assert sure_positions("x1x1x1x", "x[redacted:iban]x[redacted:iban]x") == ({1, 3, 5}, {0, 6})  # two ways to read it
+    # A scrubber that masks nothing is caught on the texts that main masked.
+    assert old_behaviour_findings(lambda text: text, 1, 300)["violations"]
+
+
+def test_every_character_that_main_replaces_is_replaced_on_the_whole_of_scrub_text():
+    # The property of the whole function, for texts with IBANs in every layout, phone numbers and dates behind
+    # "-", "/" and spaces, UUIDs and addresses: the new head masks a superset of what main's `scrub_text` masked.
+    found = old_behaviour_findings(scrub_text, 924, 6000)
+    assert found["violations"] == []
+    assert found["masked by main"] > 3000
+    assert found["masked beyond main"] > 300
 
 
 @pytest.mark.parametrize("iban", REGISTRY_IBANS)
@@ -543,6 +683,12 @@ def test_dotted_or_glued_candidates_with_a_wrong_checksum_stay_readable(text):
     assert scrub_text(text) == text
 
 
+def test_noncharacters_in_the_text_are_masked_never_passed_on():
+    # The masks are written as noncharacters while the rules run; a message that carries them itself loses nothing but them.
+    filtered = scrub_text("a\ufdd0b\ufdd1c\ufdd2d \ufdd0\ufdd0 \ufdd0\ufdd1")
+    assert filtered == "a[redacted:iban]b[redacted:phone]c[redacted:address]d [redacted:iban] [redacted:iban][redacted:phone]"
+
+
 def test_error_logs_and_tracker_events_mask_punctuated_phones_and_dotted_or_glued_ibans():
     message = "Rückruf an 0151 23456789. IBAN DE89.3704.0044.0532.0130.00 KontoDE89370400440532013000 tel 0049 30 1234567."
     error = RuntimeError(message)
@@ -558,6 +704,8 @@ def test_error_logs_and_tracker_events_mask_punctuated_phones_and_dotted_or_glue
 @pytest.mark.parametrize("unit", [
     "0151 ", "030/", "(0", "+49 ", "1.", "a1.", "0.", "ab12.", "ab12 ", "ab12", "DE89.3704.", "de89 3704.0044 ", "KontoDE89", "9 ", "-0", " (0",
     "DE89.", "DE89 ", "NO93.", "GB82-", "NL91 ", "MD47 ab ", "DE89 3704 0044 0532 0130 0", "IBAN DE89.3704.0044.0532.0130.00 ",
+    "KontoDE89 3704 0044 0532 0130 00-0151 23456789 ", "DE89.3704 0044 0532 0130 00/030 1234567 ", "xDE89 3704 0044 0532 0130 00 2026-11-29 ",
+    "DE89 3704 0044 0532 0130 00-", "DE89 3704 0044 0532 0130 00 0151 ",
 ])
 def test_phone_and_iban_rules_scan_long_repetitions_within_two_seconds(unit):
     text = unit * (20000 // len(unit))

@@ -627,7 +627,10 @@ candidates with spaces, hyphens or nothing between the groups are conservatively
 with an invalid country, length or checksum. A candidate with dots between the groups, or glued to a
 preceding word, is redacted only for a country of the SWIFT IBAN registry, with that country's length
 and a valid ISO 13616 checksum, and every such candidate is tried on its own start, so a token in
-front of an IBAN cannot end a mask inside it. The filter does not look up bank details. UUID-shaped values
+front of an IBAN cannot end a mask inside it. The IBAN, address and phone masks are decided on one text
+that keeps its length until they become tags, and a checked IBAN is applied on top of them at the end, so it
+never changes what the phone rule sees: a phone number or date behind an IBAN is masked as before.
+The filter does not look up bank details. UUID-shaped values
 in credentials or URL queries still follow the normal secret/query redaction.
 Text filtering remains bounded to the first 8192 characters per string.
 No person directory is loaded: names are matched heuristically,

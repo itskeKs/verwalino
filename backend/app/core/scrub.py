@@ -30,6 +30,13 @@ SC31 SD18 SE24 SI19 SK24 SM27 SO23 ST25 SV28 TL23 TN24 TR26 UA29 VA22 VG24 XK20 
 _IBAN_START = re.compile(r"[A-Z]{2}\d{2}", re.I)
 _IBAN_TAILS = {length: re.compile(rf"(?:[ .-]?[A-Z0-9]){{{length - 4}}}(?![^\W_])", re.I) for length in set(_IBAN_LENGTHS.values())}
 _IBAN_SEPARATORS = re.compile(r"[ .-]")
+# The IBAN, address and phone masks are written into the text as noncharacters (reserved for internal use), one per
+# masked character, which no pattern reads as part of a word, a number or a date. The text keeps its length, so the
+# rules behind a mask see the text as they saw it behind main's tags, and the checked IBANs, found on the text before
+# any of these masks, are applied by position at the end; `_render_masks` turns each run of one mask into its tag.
+_FILL = {"iban": "\ufdd0", "phone": "\ufdd1", "address": "\ufdd2"}
+_TAGS = {fill: f"[redacted:{kind}]" for kind, fill in _FILL.items()}
+_FILLED = re.compile("([\ufdd0-\ufdd2])\\1*")
 _UUID = re.compile(r"(?<![a-f0-9])[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![a-f0-9])", re.I)
 _PHONE_NUMBER = r"(?:\+\d|\(\d|\d)[\d ()/-]{5,62}\d"
 # A phone number is no part of a word, path or decimal ("1.2345678"); a letter or
@@ -93,40 +100,14 @@ def _mask_assignments(value: str) -> str:
     return "".join(parts)
 
 
-def _iban_spans(text: str) -> list[tuple[int, int]]:
-    # The spans _IBAN masks, plus every checked IBAN; overlapping spans are one. Every start is tried on its own,
-    # so a token in front of an IBAN ("WE51", "MD47", the "DB11" in a BIC) cannot end a mask inside the IBAN
-    # behind it, and nothing the old pattern masked is left readable.
-    spans = [match.span() for match in _IBAN.finditer(text)]
-    for start in _IBAN_START.finditer(text):
-        length = _IBAN_LENGTHS.get(start[0][:2].upper())
-        tail = _IBAN_TAILS[length].match(text, start.end()) if length else None
-        if tail is not None:
-            iban = _IBAN_SEPARATORS.sub("", text[start.start():tail.end()]).upper()
-            if mod97(iban[4:] + iban[:4]) == 1:
-                spans.append((start.start(), tail.end()))
-    spans.sort()
-    merged = []
-    for begin, end in spans:
-        if merged and begin < merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
-        else:
-            merged.append((begin, end))
-    return merged
-
-
-def _mask_iban_text(text: str) -> str:
-    parts = []
-    position = 0
-    for start, end in _iban_spans(text):
-        parts.extend((text[position:start], "[redacted:iban]"))
-        position = end
-    parts.append(text[position:])
-    return "".join(parts)
-
-
-def _mask_phone_text(text: str, left: bool, right: bool) -> str:
-    return _PHONE_AT_UUID[left, right].sub(_mask_phone, text)
+def _outside_uuids(value: str):
+    # The spans between canonical UUIDs, with whether a UUID bounds each on the left or right.
+    start = 0
+    for identity in (*_UUID.finditer(value), None):
+        end = identity.start() if identity is not None else len(value)
+        yield start, end, start > 0, identity is not None
+        if identity is not None:
+            start = identity.end()
 
 
 def _mask_outside_uuids(value: str, mask) -> str:
@@ -134,14 +115,47 @@ def _mask_outside_uuids(value: str, mask) -> str:
     # a UUID bounds the text on the left or right. Other candidates retain their
     # existing conservative filtering; only dotted or glued IBANs need a registry length and a checksum.
     parts = []
-    start = 0
-    for identity in (*_UUID.finditer(value), None):
-        end = identity.start() if identity is not None else len(value)
-        parts.append(mask(value[start:end], start > 0, identity is not None))
-        if identity is not None:
-            parts.append(identity[0])
-            start = identity.end()
+    position = 0
+    for start, end, left, right in _outside_uuids(value):
+        parts.extend((value[position:start], mask(value[start:end], left, right)))
+        position = end
+    parts.append(value[position:])
     return "".join(parts)
+
+
+def _mask_iban_text(text: str, *_) -> str:
+    return _IBAN.sub(lambda match: _FILL["iban"] * len(match[0]), text)
+
+
+def _checked_iban_spans(value: str) -> list[tuple[int, int]]:
+    # The IBANs that _IBAN refuses (dots between the groups, letters before the country code) and that pass the
+    # registry's length and the checksum. Every start is tried on its own, so a token in front of an IBAN ("WE51",
+    # "MD47", the "DB11" in a BIC) cannot end a mask inside the IBAN behind it; the spans may overlap what _IBAN masks.
+    spans = []
+    for begin, end, *_ in _outside_uuids(value):
+        text = value[begin:end]
+        for start in _IBAN_START.finditer(text):
+            length = _IBAN_LENGTHS.get(start[0][:2].upper())
+            tail = _IBAN_TAILS[length].match(text, start.end()) if length else None
+            if tail is not None:
+                iban = _IBAN_SEPARATORS.sub("", text[start.start():tail.end()]).upper()
+                if mod97(iban[4:] + iban[:4]) == 1:
+                    spans.append((begin + start.start(), begin + tail.end()))
+    return spans
+
+
+def _mask_phone_text(text: str, left: bool, right: bool) -> str:
+    return _PHONE_AT_UUID[left, right].sub(_mask_phone, text)
+
+
+def _render_masks(value: str, ibans: list[tuple[int, int]]) -> str:
+    # The checked IBANs win over what was masked inside them; each run of one mask becomes one tag.
+    if ibans:
+        chars = list(value)
+        for start, end in ibans:
+            chars[start:end] = _FILL["iban"] * (end - start)
+        value = "".join(chars)
+    return _FILLED.sub(lambda match: _TAGS[match[1]], value)
 
 
 def _mask_phone(match: re.Match) -> str:
@@ -149,7 +163,7 @@ def _mask_phone(match: re.Match) -> str:
     if _ISO_DATE.fullmatch(number):
         return match[0]
     if number.startswith(("+", "0", "(")) or any(separator in number for separator in " ()/-"):
-        return match["prefix"] + "[redacted:phone]" + match["suffix"]
+        return match["prefix"] + _FILL["phone"] * len(number) + match["suffix"]
     return match[0]
 
 
@@ -181,9 +195,11 @@ def scrub_text(value: str, *, error_context: bool = False) -> str:
     value = _BEARER.sub("[redacted:token]", value)
     value = _JWT.sub("[redacted:token]", value)
     value = _EMAIL.sub("[redacted:email]", value)
-    value = _mask_outside_uuids(value, lambda text, *_: _mask_iban_text(text))
-    value = _ADDRESS.sub("[redacted:address]", value)
+    ibans = _checked_iban_spans(value)
+    value = _mask_outside_uuids(value, _mask_iban_text)
+    value = _ADDRESS.sub(lambda match: _FILL["address"] * len(match[0]), value)
     value = _mask_outside_uuids(value, _mask_phone_text)
+    value = _render_masks(value, ibans)
     value = _KEY_VALUE.sub(r"\1([redacted:name])", value)
     value = _OWNER_NAME.sub(r"\1[redacted:name]\2", value)
     value = _mask_names(value, error_context=error_context)
