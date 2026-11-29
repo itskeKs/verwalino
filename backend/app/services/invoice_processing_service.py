@@ -6,9 +6,11 @@ from fastapi import HTTPException
 from sqlalchemy import select, text
 from app.models.accounting_scope import AccountingScopeBinding
 from app.core.config import settings
-from app.models.invoice_processing_attempt import InvoiceProcessingAttempt as Attempt
+from app.models.invoice_processing_attempt import LEASE_EXPIRED, InvoiceProcessingAttempt as Attempt
 from app.repositories.invoice_document_repo import InvoiceDocumentRepository
 from app.repositories.invoice_processing_repo import InvoiceProcessingRepository
+
+ATTEMPT_LIMIT = 3  # attempts of one original that sent a request or were abandoned (``attempts_used``)
 
 
 class InvoiceProcessingService:
@@ -24,7 +26,7 @@ class InvoiceProcessingService:
             return history[0]
         if document.released_at or document.status != "active":
             raise HTTPException(409, "Released or superseded originals cannot be reprocessed")
-        if len(history) >= 3:
+        if await self.attempts.attempts_used(document.id) >= ATTEMPT_LIMIT:
             raise HTTPException(409, "Extraction retry budget exhausted; review the original manually")
         if not settings.invoice_extraction_enabled:
             document.processing_status = "unavailable"
@@ -80,10 +82,10 @@ class InvoiceProcessingService:
             return None
         if current.status == "running":
             current.status = "timeout"
-            current.error_code = "worker_lease_expired"
+            current.error_code = LEASE_EXPIRED
             current.completed_at = now
             await self.session.flush()
-            if current.attempt_no >= 3:
+            if await self.attempts.attempts_used(document_id) >= ATTEMPT_LIMIT:
                 document.processing_status = "failed"
                 document.processing_error_code = "retry_budget_exhausted"
                 await self.session.flush()
