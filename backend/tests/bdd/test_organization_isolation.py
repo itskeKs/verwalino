@@ -98,6 +98,39 @@ def foreign_hausgeld_missing(world, foreign_hausgeld):
     assert [p for p in payments if p['period_month'] is not None] == []
 
 
+@given("Verwaltung Alpha has finalized an annual WEG statement and its owners' meeting accepted it",
+       target_fixture="resolved_statement")
+def resolved_statement(world, seed_data):
+    from tests.bdd.test_weg_settlement import create_balance_world, held_meeting, meeting_resolution
+    from tests.financial_coverage_helpers import attest_fixture
+
+    records = create_balance_world(world, seed_data)
+    values = {'paid_advances': [{'owner_profile_id': owner, 'paid_total': '0.00'} for owner in records['owners']]}
+    world.run(attest_fixture(world.actor, 'settlement', records['run'], values))
+    answer = world.act('POST', f"/api/weg-settlements/{records['run']}/finalize", json=values)
+    assert answer.status_code == 200, world.describe_response()
+    meeting = held_meeting(world, records['property'], '2027-04-20')
+    records['accepted'] = meeting_resolution(world, meeting, 'ANGENOMMEN', 'Die Jahresabrechnung 2026 wird beschlossen.')
+    return records
+
+
+@when("Verwaltung Beta tries to link that resolution to the statement", target_fixture="foreign_resolution_links")
+def foreign_resolution_links(world, resolved_statement):
+    beta = world.administrator_of("Verwaltung Beta")
+    body = {'resolution_id': resolved_statement['accepted']}
+    return [world.send(beta, 'PUT', f"/api/weg-settlements/{run}/resolution", json=body)
+            for run in (resolved_statement['run'], '00000000-0000-0000-0000-000000000000')]
+
+
+@then("the statement looks missing to Verwaltung Beta and still has no resolution")
+def foreign_resolution_link_refused(world, resolved_statement, foreign_resolution_links):
+    foreign, missing = foreign_resolution_links
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json() == missing.json() == {'detail': 'WEG-Abrechnung nicht gefunden.'}
+    statement = world.look(world.administrator_of('Verwaltung Alpha'), f"/api/weg-settlements/{resolved_statement['run']}")
+    assert statement.status_code == 200 and statement.json()['resolution_id'] is None
+
+
 @when("Verwaltung Alpha saves its own dunning settings")
 def alpha_dunning_settings(world, reset_dunning_settings):
     world.data["alpha_dunning_settings"] = {

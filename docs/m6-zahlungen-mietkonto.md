@@ -397,6 +397,21 @@ owner notice carries a property. An owner
 notice issued before this rule carries none and counts for every property, as it always did.
 Issued notices are not changed. Rent and the other tenant notices are not affected.
 
+**Creditor of an owner notice (#799):** the letter of an owner notice whose property is managed as a community
+of owners (`management_type` WEG or MISCH) names who demands the Hausgeld in a row
+**Gläubigerin**: „Gemeinschaft der Wohnungseigentümer“ followed by the name and the address of the
+notice's property (`Birkenhof, Gartenstraße 5, 10115 Berlin`; a property named after its street, `Gartenstraße 5`
+at `Gartenstraße 5, 10115 Berlin`, shows the address once) and, below it, „vertreten durch“ and the name of the
+organization that issued the notice. Issuing freezes both next to the addressee's name in
+`frozen_display_names` (`weg_property`, `organization_name`; ADR-0012), so a later rename of the property or the
+organization does not change an issued PDF. The property is the one the notice stores in its first frozen item
+(`_dunning_property_id`, above). An owner notice of a rental (MIET) or single-owner (SEV) property has no
+community of owners to name and issues without the row, as does a tenant notice (owner payments can be booked on any
+property, so such a notice exists). A notice issued before, and a draft created before the
+notice stored its property, has no creditor values: it renders without the row, as it always did, and the mail
+copies already sent keep their stored PDF. The payment destination of an owner notice is a separate decision
+(#578); the letter still says „auf unser Konto“.
+
 Notices issued before the lease link was stored carry neither `_dunning_lease_id` in
 their frozen items nor a scope context. When a new unscoped tenant notice is created, such
 an old notice counts for the tenant, whichever lease it was for, as long as its frozen
@@ -808,6 +823,17 @@ panel shows the server amounts as `1.234,56 €`, including zero lines, exclusio
 and unknown categories. A changed selection removes the old panel and download;
 loading, retry and export failures are shown inline without discarding the overview.
 
+Anlage V is the tax form of an owner who lets a unit, not of the community (owner
+decision on #472, implemented in #579): `offers_anlage_v` in `engine/anlage_v.py` is the
+one place that says which management types get it, every type but WEG. Both endpoints
+(`/property-year/anlage-v` and `.csv`) depend on the year report and then refuse a WEG
+property with 422 and the German reason „Die Anlage V ist das Steuerformular eines
+Eigentümers, der seine Einheit vermietet, nicht der Gemeinschaft. Für ein WEG-Objekt wird
+sie nicht angeboten.“; unknown or foreign properties, scopes and missing rights answer as
+before (the refusal comes last). `/berichte` shows no panel for a WEG property and does
+not request the summary; the year overview, its tables and its CSV are unchanged. An
+Anlage V per owner share is deferred to the owner portal.
+
 The separate `GET /api/reports/property-year/anlage-v.csv` keeps the existing year
 CSV contract unchanged. It requires the same additional scope and source export
 permissions, rechecked after rendering. Its seven German columns are `Objekt`,
@@ -857,8 +883,9 @@ calendar year and complete authorized scope do not enter the mapping. Every amou
 eligible for the section total is counted once: **mapped + unassigned = report total**.
 The visible unassigned list also retains deposits and non-WEG owner receipts with
 their original amounts; those non-income rows are excluded from the income
-reconciliation's unassigned total. WEG owner receipts remain counted but unassigned
-for Anlage V. Excluded expense categories still count in expense reconciliation. Refunds/credits keep
+reconciliation's unassigned total. WEG owner receipts count as income of the year
+overview only; no Anlage V is offered for a WEG property. Excluded expense categories
+still count in expense reconciliation. Refunds/credits keep
 their signs. No redistribution or sub-cent rounding is needed; the source is already
 cent-exact. An inconsistent input total is refused. Tables are validated at import
 (duplicate categories cannot silently overwrite each other); organization-specific

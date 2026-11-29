@@ -40,6 +40,7 @@ from app.services.render_names import (
 from app.services.vermoegensbericht_pdf import render_vermoegensbericht_pdf
 from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
 from app.services.weg_owner_balance import owner_balance_results
+from app.services.weg_statement_resolution import WegStatementResolutionService, resolution_links
 from app.services.weg_settlement_service import (
     AssetItemEntry,
     AssetReportInputs,
@@ -197,9 +198,17 @@ class WegRunOut(BaseModel):
     engine_version: str
     finalized_at: str | None
     superseded_by_id: str | None
+    # The accepted resolution that resolved the Abrechnungsspitze and its day, once linked (#900).
+    resolution_id: str | None = None
+    resolution_date: date | None = None
     lines: list[WegLineOut] = []
     owner_results: list[OwnerBalanceOut] = []
     delete_restriction: dict[str, str] | None = None
+
+
+class StatementResolutionReference(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    resolution_id: uuid.UUID
 
 
 def _dec(value: str | None, field: str) -> Decimal | None:
@@ -274,7 +283,7 @@ def _line_out(ln: SettlementLine) -> WegLineOut:
     )
 
 
-def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None) -> WegRunOut:
+def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
         owner_results=owner_balance_results(run.snapshot_payload),
@@ -292,6 +301,8 @@ def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restrict
         engine_version=run.engine_version,
         finalized_at=str(run.finalized_at) if run.finalized_at else None,
         superseded_by_id=str(run.superseded_by_id) if run.superseded_by_id else None,
+        resolution_id=str(resolution.resolution_id) if resolution else None,
+        resolution_date=resolution.resolution_date if resolution else None,
         lines=[_line_out(ln) for ln in lines],
         delete_restriction=delete_restriction,
     )
@@ -420,11 +431,9 @@ async def list_weg_runs(
     runs = await (
         runs_repo.list_by_property(property_id) if property_id else runs_repo.list_active()
     )
-    return [
-        _run_out(r, [])
-        for r in runs
-        if r.run_type == run_type and r.superseded_by_id is None
-    ]
+    runs = [r for r in runs if r.run_type == run_type and r.superseded_by_id is None]
+    links = await resolution_links(db, auth.organization_id, [r.id for r in runs])
+    return [_run_out(r, [], resolution=links.get(r.id)) for r in runs]
 
 
 @router.get("/{run_id}", response_model=WegRunOut)
@@ -440,7 +449,8 @@ async def get_weg_run(
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run_id)
-    return _run_out(run, list(lines), delete_restriction=restriction)
+    link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
+    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link)
 
 
 @router.delete('/{run_id}', status_code=204)
@@ -545,6 +555,21 @@ async def finalize_weg_run(
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)
     return await _checked_run_out(db, auth, run, list(lines))
+
+
+@router.put("/{run_id}/resolution", response_model=WegRunOut)
+async def link_weg_resolution(
+    run_id: uuid.UUID,
+    body: StatementResolutionReference,
+    auth: AuthContext = Depends(require_write_dep),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Link the finalized statement once to the accepted resolution that resolved its Abrechnungsspitze (#900)."""
+    run, link = await WegStatementResolutionService(db, auth.organization_id, auth.user_id).link(
+        run_id, body.resolution_id)
+    lines = await SettlementLineRepository(db, auth.organization_id).list_for_run(run.id)
+    restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
+    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link)
 
 
 # ---------------------------------------------------------------------------
@@ -653,7 +678,9 @@ async def get_weg_pdf(
     # Anzeige-Namen: eingefroren aus dem Snapshot (finalisiert), sonst live.
     dn = await weg_render_names(db, auth.organization_id, run)
 
-    pdf_bytes = render_weg_jahresabrechnung_pdf(run, list(lines), dn)
+    link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
+    pdf_bytes = render_weg_jahresabrechnung_pdf(run, list(lines), dn,
+                                                resolution_date=link.resolution_date if link else None)
     return StreamingResponse(
         iter([pdf_bytes]),
         media_type="application/pdf",

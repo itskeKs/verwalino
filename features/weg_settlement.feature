@@ -33,6 +33,28 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And the owner's ledger is unchanged by finalization
     And finalization has not changed the booked Hausgeld payments
 
+  # The statement is finalized first and the resolution of the owners' meeting is linked afterwards (#900): only then
+  # is its Abrechnungsspitze „beschlossen“, on the day of the resolution.
+  Scenario: The Abrechnungsspitze is beschlossen only once the accepted resolution of the owners' meeting is linked
+    Given Anna Berg's WEG plan is 7200 euros and her cost share is 6400 euros
+    And Anna has booked 6600 euros of Hausgeld and the second owner has paid in full
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 and rejected another motion
+    When I finalize their WEG annual settlement
+    Then the statement and its PDF do not say that the Abrechnungsspitze is beschlossen
+    When I try to link the rejected resolution and an accepted resolution of another property
+    Then both links are refused with a German message and the statement has no resolution
+    When I link the accepted resolution of the meeting on 20 April 2027 to the statement
+    Then the statement and its PDF say that the Abrechnungsspitze is beschlossen am 20.04.2027
+    And the link has not changed the finalized figures, digest and lines of the statement
+
+  @browser
+  Scenario: The statement page links the accepted resolution at desktop width and on a 360 pixel phone
+    Given Anna Berg's WEG plan is 7200 euros and her cost share is 6400 euros
+    And Anna has booked 6600 euros of Hausgeld and the second owner has paid in full
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 and rejected another motion
+    When I finalize their WEG annual settlement
+    Then on the statement page I link the accepted resolution and Anna's Spitze reads beschlossen am 20.04.2027 without horizontal scrolling
+
   # The statement counts receipts in the year they were received (value date, #904); the owner's ledger
   # keeps the month a payment is assigned to.
   Scenario: A payment received in January is not credited in the statement of the year it was assigned to

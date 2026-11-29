@@ -30,8 +30,13 @@ async def test_each_role_can_persist_only_its_own_theme_and_login_contract_is_pi
             assert login.json()['second_factor_enrolment_required'] is False
             assert login.json()['pending_token'] is None
             assert (await client.get('/api/auth/preferences')).json() == {'design_theme': 'warm'}
-        async with _api_test_client(cookies={settings.session_cookie_name: cookie}) as reloaded:
+            signed_in_again = login.cookies[settings.session_cookie_name]
+        # The theme is the user's, not the session's: a reload with the new session still has it ...
+        async with _api_test_client(cookies={settings.session_cookie_name: signed_in_again}) as reloaded:
             assert (await reloaded.get('/api/auth/preferences')).json() == {'design_theme': 'warm'}
+        # ... while the session that signed out is over, also for a copy of its cookie (issue #741).
+        async with _api_test_client(cookies={settings.session_cookie_name: cookie}) as signed_out:
+            assert (await signed_out.get('/api/auth/preferences')).status_code == 401
 
 
 @pytest.mark.anyio
