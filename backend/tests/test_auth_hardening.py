@@ -840,6 +840,49 @@ async def test_the_wait_without_a_lockout_ends_with_the_failure_window(client_b_
 
 
 @pytest.mark.asyncio
+async def test_a_burst_of_refused_creations_exceeding_the_pool_neither_deadlocks_nor_stalls_others(
+    client_a_admin, client_b_admin, seed_data, throttle_clock
+):
+    import asyncio
+    import time
+    from app.core.db import get_engine
+
+    # More concurrent creations than the pool has connections: a request that
+    # holds its connection and the organization's exclusive lock must never wait
+    # for a second connection, or the others wait for that lock until it times out.
+    pool = get_engine().pool
+    burst = 2 * (pool.size() + pool._max_overflow) + 10
+
+    async def timed(call):
+        started = time.monotonic()
+        response = await call
+        return response, time.monotonic() - started
+
+    async def other_organization():
+        await asyncio.sleep(0.3)
+        return await timed(client_a_admin.get("/api/users"))
+
+    started = time.monotonic()
+    *answers, (other, other_seconds) = await asyncio.gather(
+        *[timed(_create_user(client_b_admin, "admin@alpha.de")) for _ in range(burst)],
+        other_organization(),
+    )
+    seconds = time.monotonic() - started
+
+    responses = [response for response, _ in answers]
+    assert sorted(response.status_code for response in responses) == (
+        [409] * REFUSALS_BEFORE_WAIT + [429] * (burst - REFUSALS_BEFORE_WAIT)
+    ), {(response.status_code, response.text[:80]) for response in responses}
+    refused = [response for response in responses if response.status_code == 409]
+    assert len({response.content for response in refused}) == 1
+    assert refused[0].json() == SIGNIN_ADDRESS_TAKEN
+    # The test database cancels a lock wait after five seconds.
+    assert seconds < 4, seconds
+    assert other.status_code == 200
+    assert other_seconds < 4, other_seconds
+
+
+@pytest.mark.asyncio
 async def test_production_cookie_attributes_are_set_and_cleared(client_unauth, monkeypatch, seed_data):
     monkeypatch.setattr(settings, "session_cookie_name", "__Host-hv_session")
     monkeypatch.setattr(settings, "session_cookie_secure", True)

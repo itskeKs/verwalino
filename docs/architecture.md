@@ -1161,13 +1161,18 @@ by two users or two organizations). The 21st creation within ten minutes after
 with `Retry-After` (seconds until the lock ends, 600 at most), whatever the address
 is, and creates nothing; after ten minutes the count starts again. The numbers are
 the constant `USER_CREATE_REFUSAL_RULES` in `api/users.py`, not configuration, and
-identical in both deployment modes. The handler reserves one count in its own
-transaction before the lookup, and a second transaction either records the refusal
-(409 paths: the own-organization lookup and the unique index) or refunds the
-reservation; a success refunds without clearing earlier refusals, so successful
-creations neither count nor reset the count. The 429 never depends on the address
-and the 409 body is unchanged below the bound. No migration: the table and its
-grants are the ones of 0142.
+identical in both deployment modes. The handler counts on the request's own
+connection, under the organization's exclusive lock that already serializes the
+administrator's creations, and never asks the pool for a second connection while it
+holds one (with as many concurrent creations as the pool has connections, that
+would leave every request waiting for the lock holder's second connection). It
+reserves one count before the lookup and either records the refusal (409 paths: the
+own-organization lookup and the unique index) or refunds the reservation; a success
+refunds without clearing earlier refusals, so successful creations neither count nor
+reset the count. A refusal is answered, not raised, so that the request transaction
+commits and keeps the count; the answer has the body and headers the error handler
+builds. The 429 never depends on the address and the 409 body is unchanged below the
+bound. No migration: the table and its grants are the ones of 0142.
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,
 with IP-only submit/resend accounting and failure-only confirmation accounting

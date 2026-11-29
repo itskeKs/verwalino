@@ -7,6 +7,7 @@ import uuid
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, StrictStr, field_validator, model_validator
 from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +16,6 @@ from sqlalchemy.exc import IntegrityError
 from app.core.tenant import AuthContext, get_current_user, get_db, require_admin_dep
 from app.core.live_principal import require_live_principal
 from app.core.auth_db import validate_session_principal
-from app.core.db import get_session_factory
 from app.core.deployment_policy import RateLimitRules, get_deployment_policy
 from app.core.rate_limit import ThrottleAttempt, ThrottleRequest, check_and_record, throttled
 from app.core.security import hash_password, normalize_email, validate_new_password
@@ -188,35 +188,37 @@ async def get_user(
     return user_out(user, roles.get(user.id))
 
 
-async def admit_user_creation(
-    session: AsyncSession, auth: AuthContext, throttle: ThrottleRequest
-) -> ThrottleAttempt:
-    """Reserve one creation for the acting administrator, committed before any refusal.
+def refusal(status_code: int, detail: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    """Answer a refusal instead of raising it, so that the request transaction commits.
 
+    A raised HTTPException rolls the transaction back and takes the count of the
+    refusal with it. The answer is the one the HTTP error handler builds.
+    """
+    return JSONResponse(status_code=status_code, content={"detail": detail}, headers=headers)
+
+
+async def admit_user_creation(
+    db: AsyncSession, auth: AuthContext, throttle: ThrottleRequest
+) -> tuple[ThrottleAttempt, JSONResponse | None]:
+    """Reserve one creation for the acting administrator; the wait when none is left.
+
+    Runs on the request's own connection, under the organization's exclusive lock,
+    which also serializes the administrator's creations: a second pooled
+    connection while that one is held can deadlock the pool (issue #562).
     The key is the administrator's user id, never the address: the wait is the
     same for a taken, a foreign and a free address.
     """
-    async with session.begin():
-        attempt = await check_and_record(
-            session, throttle.scope, {"email": f"{auth.user_id}@user-create.invalid"},
-            USER_CREATE_REFUSAL_RULES, request_id=throttle.request_id,
-        )
-    if not attempt.allowed:
-        row = attempt.rows[0]
-        locked = row["locked_until"] is not None and row["locked_until"] > attempt.now
-        ends = row["locked_until"] if locked else row["window_start"] + timedelta(minutes=attempt.rules.window_minutes)
-        wait = max(1, math.ceil((ends - attempt.now).total_seconds()))
-        raise HTTPException(status_code=429, detail=USER_CREATE_WAIT, headers={"Retry-After": str(wait)})
-    return attempt
-
-
-async def settle_user_creation(session: AsyncSession, attempt: ThrottleAttempt, refused: bool) -> None:
-    """Count a refusal; refund the reservation otherwise, keeping earlier refusals."""
-    async with session.begin():
-        if refused:
-            await attempt.record_failure()
-        else:
-            await attempt.refund_reservation()
+    attempt = await check_and_record(
+        db, throttle.scope, {"email": f"{auth.user_id}@user-create.invalid"},
+        USER_CREATE_REFUSAL_RULES, request_id=throttle.request_id,
+    )
+    if attempt.allowed:
+        return attempt, None
+    row = attempt.rows[0]
+    locked = row["locked_until"] is not None and row["locked_until"] > attempt.now
+    ends = row["locked_until"] if locked else row["window_start"] + timedelta(minutes=attempt.rules.window_minutes)
+    wait = max(1, math.ceil((ends - attempt.now).total_seconds()))
+    return attempt, refusal(429, USER_CREATE_WAIT, {"Retry-After": str(wait)})
 
 
 async def add_user(db: AsyncSession, auth: AuthContext, body: UserCreate) -> User | None:
@@ -257,18 +259,15 @@ async def create_user(
     if body.role not in {r.value for r in Role}:
         raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
 
-    refused = False
-    # The count lives in its own transactions: the request transaction rolls
-    # back with the 409 and would take the refusal with it.
-    async with get_session_factory()() as throttle_db:
-        attempt = await admit_user_creation(throttle_db, auth, throttle)
-        try:
-            user = await add_user(db, auth, body)
-            refused = user is None
-        finally:
-            await settle_user_creation(throttle_db, attempt, refused)
-    if refused:
-        raise HTTPException(status_code=409, detail=SIGNIN_ADDRESS_TAKEN)
+    attempt, wait = await admit_user_creation(db, auth, throttle)
+    if wait is not None:
+        return wait
+    user = await add_user(db, auth, body)
+    if user is None:
+        await attempt.record_failure()
+        return refusal(409, SIGNIN_ADDRESS_TAKEN)
+    # A success refunds its own reservation and keeps the earlier refusals.
+    await attempt.refund_reservation()
 
     # Create membership
     membership_repo = MembershipRepository(db, auth.organization_id)
