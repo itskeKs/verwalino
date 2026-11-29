@@ -2319,8 +2319,8 @@ the browser's own dialog and cannot be captured; its text is asserted in `Meetin
 browser scenarios of `features/meeting_deletion.feature`, which also take the captures below with synthetic data on the
 test database (Gartenstraße 5, a planned meeting on 20.11.2027 with the TOP „Genehmigung der Jahresabrechnung“, or with
 the Beschluss „Die Jahresabrechnung wird genehmigt.“ already entered into the Beschluss-Sammlung). Before: the
-deletion answered „Internal Server Error (Request-ID: …)“ in the red box; after: the meeting list without the meeting,
-or the German reason in the red box.
+deletion answered „Internal Server Error (Request-ID: …)“ in the red box; after: the meeting list without the deleted
+meeting (the meeting of the other scenario, which stays, is still listed), or the German reason in the red box.
 
 | Meeting deletion | 1280 px | 360 px |
 | --- | --- | --- |
