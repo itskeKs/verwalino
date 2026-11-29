@@ -57,7 +57,14 @@ async def test_lock_timeout_is_a_retryable_conflict_without_tracker_event(kind, 
             from app.services.financial_computation_service import begin_computation
             async def blocked(*args):
                 raise error
-            return await begin_computation(SimpleNamespace(scalar=blocked), None,
+
+            class Savepoint:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *exception):
+                    return False
+            return await begin_computation(SimpleNamespace(scalar=blocked, begin_nested=Savepoint), None,
                 SimpleNamespace(__tablename__='settlement_run', id=None), 'finalize')
         raise error
 

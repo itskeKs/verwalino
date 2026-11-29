@@ -33,6 +33,28 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And the owner's ledger is unchanged by finalization
     And finalization has not changed the booked Hausgeld payments
 
+  # The statement is finalized first and the resolution of the owners' meeting is linked afterwards (#900): only then
+  # is its Abrechnungsspitze „beschlossen“, on the day of the resolution.
+  Scenario: The Abrechnungsspitze is beschlossen only once the accepted resolution of the owners' meeting is linked
+    Given Anna Berg's WEG plan is 7200 euros and her cost share is 6400 euros
+    And Anna has booked 6600 euros of Hausgeld and the second owner has paid in full
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 and rejected another motion
+    When I finalize their WEG annual settlement
+    Then the statement and its PDF do not say that the Abrechnungsspitze is beschlossen
+    When I try to link the rejected resolution and an accepted resolution of another property
+    Then both links are refused with a German message and the statement has no resolution
+    When I link the accepted resolution of the meeting on 20 April 2027 to the statement
+    Then the statement and its PDF say that the Abrechnungsspitze is beschlossen am 20.04.2027
+    And the link has not changed the finalized figures, digest and lines of the statement
+
+  @browser
+  Scenario: The statement page links the accepted resolution at desktop width and on a 360 pixel phone
+    Given Anna Berg's WEG plan is 7200 euros and her cost share is 6400 euros
+    And Anna has booked 6600 euros of Hausgeld and the second owner has paid in full
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 and rejected another motion
+    When I finalize their WEG annual settlement
+    Then on the statement page I link the accepted resolution and Anna's Spitze reads beschlossen am 20.04.2027 without horizontal scrolling
+
   # The statement counts receipts in the year they were received (value date, #904); the owner's ledger
   # keeps the month a payment is assigned to.
   Scenario: A payment received in January is not credited in the statement of the year it was assigned to
@@ -185,6 +207,29 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And I try to finalize the Wirtschaftsplan of the co-owned units
     Then the Wirtschaftsplan is refused in German, names unit 2 and the sum 80 and points to correcting its shares
     And the Wirtschaftsplan is still a draft
+    And the Wirtschaftsplan shows no amounts, also when it is opened again
+
+  Scenario: A refused calculation leaves no Hausgeld of the earlier calculation and calculates again once the shares are corrected
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with a draft Wirtschaftsplan of 1000 euros
+    When I compute the Wirtschaftsplan of the co-owned units
+    Then Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
+    When I correct Carla's share of unit 2 to 30
+    And I try to compute the Wirtschaftsplan of the co-owned units
+    Then the Wirtschaftsplan is refused in German, names unit 2 and the sum 80 and points to correcting its shares
+    And the Wirtschaftsplan shows no amounts, also when it is opened again
+    And the Wirtschaftsplan still offers its costs for editing
+    When I correct Carla's share of unit 2 to 50
+    And I compute the Wirtschaftsplan of the co-owned units
+    Then Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
+
+  Scenario: A finalized Wirtschaftsplan keeps its Hausgeld whatever happens to the shares afterwards
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with a draft Wirtschaftsplan of 1000 euros
+    When I finalize the Wirtschaftsplan of the co-owned units
+    And I correct Carla's share of unit 2 to 30
+    And I try to compute and to finalize the finalized Wirtschaftsplan
+    Then both are refused because the Wirtschaftsplan is finalized
+    And Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
+    And the finalized Wirtschaftsplan is unchanged
 
   # A special levy is an additional Soll of the owner (#405, ADR-0007 amendment of 2026-11-15).
   # The plan costs 7000 euros (Anna 4200, Berta 2800); the roof repair adds 5000 euros of costs

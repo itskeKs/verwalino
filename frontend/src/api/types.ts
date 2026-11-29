@@ -1546,6 +1546,9 @@ export interface WegRun {
   engine_version: string;
   finalized_at: string | null;
   superseded_by_id: string | null;
+  /** The accepted resolution that resolved the Abrechnungsspitze and its day (ISO date), once linked (#900). */
+  resolution_id?: string | null;
+  resolution_date?: string | null;
   lines: WegLine[];
   owner_results?: WegOwnerBalance[];
   delete_restriction: { code: string; message: string } | null;

@@ -845,6 +845,47 @@ Role enforcement takes place in the authorization layer (policy check per endpoi
 - **Tenant binding:** The user's `organization_id` lives in the server-side session and is the *only* source for the tenant context (Section 2.3, Level 2). No org switch via request parameter.
 - **MFA:** not mandatory for M0; note as a hardening option for M9 (back office with personal + financially relevant data).
 
+**Sign-out (revision 0215, issue #741):** the session cookie is a signed token
+(`uid`, `oid`, the user's `session_version` when it is not 0, and a random token
+id `jti` of 128 bits). `POST /api/auth/logout` ends exactly the presented session
+on the server and then clears the cookie. It verifies the cookie and records the
+SHA-256 digest of the token id, never the token, in the tenant table
+`session_revocation` (`organization_id`, `user_id`, `token_digest`, `expires_at`;
+primary key `(organization_id, token_digest)`, composite key to the user, RLS,
+lifecycle guard). The revocation is in the database (design rule 3), so it survives
+a restart and holds for every application process. A cookie that names no session
+(missing, malformed, signed with another secret, expired) and a second sign-out of
+the same session answer 204 as well; if the revocation cannot be written the answer
+is an error and the cookie stays, so the user is never told that a session ended
+that did not. `get_current_user` reads "revoked?" in the statement that already
+reads the deletion state and the confirmed factor, a lookup by the table's primary
+key: one index probe per authenticated request, no extra round trip, nothing held in
+memory. A revoked token is answered 401 exactly like an unknown one, on every route.
+The user's `session_version` is deliberately not used: advancing it would end every
+session of the user (a second browser stays signed in after one signs out) and would
+reset what password change, deactivation and the cooling-off rules read it for.
+A revocation only matters until its token would expire anyway, so `expires_at` is
+the token's own expiry plus a fixed five-minute clock margin, and the sign-out of an
+organization deletes that organization's expired rows in the same transaction (the
+delete policy lets the runtime role remove expired rows only, so no request path can
+sign a revoked token back in; a dormant organization keeps at most the sign-outs of
+its last session window until its erasure; no worker or timer is added). Tokens
+issued before the revision carry no token id: nobody is signed out by the upgrade,
+they stay valid until they expire (at most `session_max_age_seconds`, 7200 s by
+default) and are identified by the digest of their signed part (payload and
+timestamp). The signature is decoded leniently, so one token has several cookie
+texts that verify (extra `=` padding, the other values of the signature's last
+character); the signed part is the same for all of them, so a sign-out revokes
+them as well and a second sign-out with another text adds no row. While the
+organization is in the cooling-off period of its deletion the lifecycle guard lets
+the writes of this table pass (signing out stays possible and is recorded); after
+the erasure nothing is written, because the sessions of an erased organization are
+unusable, and the retention catalog erases the rows with the organization. The
+table is credential infrastructure like the second-factor tables: it is on the
+exclusion list of `inventory()` in `organization_export_service.py`, so the
+organization export never carries it, and the import admission ignores its rows
+(everyone who ever signed out has one).
+
 **Second factor (revision 0188, issue #208):** staff accounts can enrol a TOTP
 authenticator (RFC 6238, 30-second step, 6 digits, tolerance one step each way,
 per-step replay protection). The secret is stored Fernet-encrypted like the AI
@@ -980,8 +1021,15 @@ stores them (0144's `request_signup` stays byte-identical as a rehearsed accepte
 source). Revision 0185's trigger `record_signup_assent` fires on the provisioning
 DELETE of `signup_request` and writes two `legal_document_assent` rows — document
 kind TERMS/AV, version, database time and the administrator — in the same
-transaction; it recognizes the provisioning delete by an administrator with the
-request's normalized address created in the same transaction. The table is
+transaction. Since revision 0213 (issue #744) provisioning names its delete:
+`provision_organization` sets the transaction-local setting
+`app.signup_provisioning` to `<request id>:<organization id>` right before the
+DELETE and clears it right after, and the trigger records assent only when the
+setting names the request being deleted, for the user with the request's
+normalized address in the named organization (it refuses the provisioning if
+that user is missing). Every other delete — the expiry cleanup, rehearsals —
+records nothing, even when a user with the same address was created meanwhile;
+the runtime roles can set the setting but cannot learn a request id. The table is
 tenant-scoped (RLS read-only for the runtime, composite user key, lifecycle
 guard), classified as retained contract-conclusion evidence by the retention
 catalog and excluded from import admission. `GET /api/organizations/legal-assents` (OWNER_ADMIN only) returns the latest
@@ -1656,6 +1704,8 @@ Tests 1–6 cover selected resources; the sweep covers every API route. It enume
 - no answer contains an id of another organization's record that the request did not send;
 - after a write no row of another organization changed (row count and newest row version per table of `TENANT_TABLES`).
 
+Organization B and what the sweep creates as B stay in the test database, except its second-factor state: the enrolment probe stores an unconfirmed factor for B's administrator, and the downgrade of revision 0188 refuses to discard any row of `user_second_factor` or `user_recovery_code`, which would make a later downgrade test of the same session fail. The sweep's fixture deletes B's rows in these two tables when the sweep ends; `test_sweep_leaves_no_second_factor_state_behind` fails if one is left.
+
 Limits: a probe does not combine an own parent with a foreign child id, and foreign data that leaks without an id (a name, a sum in a report) is not detected. Run it with `make test-backend PYTEST_ARGS="-q tests/test_route_isolation_sweep.py"`.
 
 ### 7.5 App shell & infrastructure (in parallel, roadmap M0)
@@ -1729,8 +1779,12 @@ live/source/contact rights and the existing financial lock. The existing pure
 tenant ledger (Mietkonto) computes expected amount (Soll) and net balance separately per lease with rent history and
 exclusive database end dates. Actual (Ist) follows exclusively the assigned rent month
 of active booked KALTMIETE/NK (IN minus OUT); unassigned amounts are reported
-separately. Credit balances from other leases are not offset. The scope must cover the entire
-relevant history; incoherent sources yield 409 instead of partial figures.
+separately. Credit balances from other leases are not offset. The cumulative arrears of a lease count
+every booked rent payment of it, whichever accounting scope's account received it, like the open items (#805,
+#803): the payments of other scopes come from the database function `lease_payments_outside_scope` (0194) as
+amounts only, for all leases in one query (`PaymentRepository.list_outside_scope_for_leases`), never one query
+per lease. The month's receipts and the unassigned amount stay what the selected scope itself received. The
+scope must cover the entire relevant history; incoherent sources yield 409 instead of partial figures.
 Vacancy uses current units and the occupancy at month end. No new
 persistence, migration, rebooking or reconstruction of historical unit versions.
 

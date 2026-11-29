@@ -1034,18 +1034,6 @@ class PaymentService:
                 return True
         return False
 
-    async def derive_nk_advance_total(
-        self, lease_agreement_id: uuid.UUID, period_year: int
-    ) -> Decimal:
-        """DERIVED NK-Vorauszahlung sum for the BK abrechnung (§6.2)."""
-        rows = await self._repo.derived_for_nk(lease_agreement_id, period_year)
-        filt = AdvanceFilter(
-            types=frozenset({"NK_VORAUSZAHLUNG"}),
-            year=period_year,
-            lease_agreement_id=lease_agreement_id,
-        )
-        return derive_advance_total([to_payment_input(p) for p in rows], filt)
-
     async def derive_nk_advance_total_for_period(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,
         *, payment_type: str = "NK_VORAUSZAHLUNG",
@@ -1064,33 +1052,19 @@ class PaymentService:
         lease, inputs = await self._nk_advance_inputs(
             lease_agreement_id, payment_type=payment_type, classify=True)
         lease_end = db_exclusive_to_engine_inclusive(lease.valid_to)
-        finalized = await SettlementRunRepository(self._session, self._org_id).finalized_bk_for_advance_years(
-            lease_agreement_id, period_start, period_end)
-        prefix = "heating_" if payment_type == "HK_VORAUSZAHLUNG" else ""
-        frozen, known_windows, legacy_windows, seen = [], [], [], set()
-        for run in finalized:
-            payload = run.snapshot_payload or {}
-            period = payload.get("period", {})
-            bounds = (period.get("start"), period.get("end"))
-            if bounds in seen:
+        # What every finalized statement of the lease credited, whichever accounting scope it belongs to (#805): the
+        # advances of a lease are shared by the statements of all its scopes, so the credit of this one is right
+        # only against what those froze. One reader for the runs the scope shows and the ones it does not.
+        windows = await SettlementRunRepository(self._session, self._org_id).frozen_advance_windows(
+            lease_agreement_id, payment_type, period_start, period_end)
+        frozen, known_windows, legacy_windows = [], [], []
+        for window in windows:
+            if window.credits is None:
+                legacy_windows.append((window.start, window.end, window.lease_end, window.total))
                 continue
-            seen.add(bounds)
-            data = payload.get("inputs", {})
-            if data.get(prefix + "advance_payments_source") != "DERIVED":
-                continue
-            start, end = map(date.fromisoformat, bounds)
-            buckets = data.get(prefix + "advance_payment_credits")
-            if buckets is None:
-                old_lease = next((row for row in data.get("lease_periods", [])
-                    if row["lease_agreement_id"] == str(lease_agreement_id)), {})
-                old_end = date.fromisoformat(old_lease["to"]) if old_lease.get("to") else None
-                old_total = Decimal(payload.get("result", {}).get(prefix + "advance_payments_total", "0.00"))
-                legacy_windows.append((start, end, old_end, old_total))
-                continue
-            known_windows.append((start, end, {(row["year"], row["month"]) for row in buckets}))
-            frozen.extend(AdvanceCredit(row["year"], row["month"], start, end, Decimal(row["amount"]),
-                Decimal(row.get("combined_amount", "0.00")), Decimal(row.get("unallocated_amount", "0.00")))
-                          for row in buckets)
+            known_windows.append((window.start, window.end, {(row.year, row.month) for row in window.credits}))
+            frozen.extend(AdvanceCredit(row.year, row.month, window.start, window.end, row.amount,
+                row.combined_amount, row.unallocated_amount) for row in window.credits)
 
         signed_buckets = {(year, month) for year, month in tenant_refund_buckets(inputs, frozen)
                           if period_start.year <= year <= period_end.year}
@@ -1100,7 +1074,9 @@ class PaymentService:
                 and (year, month or 1) <= (end.year, end.month)
                 for year, month in signed_buckets
             )
-            if affected_by_refund or (
+            # A statement of these very days that froze no breakdown credited them in a way this one cannot be
+            # reconciled with.
+            if affected_by_refund or (old_total and (start, end) == (period_start, period_end)) or (
                 old_end != lease_end and old_total
                 and self._nk_credit_buckets_change(lease, inputs, start, end, old_end, lease_end, payment_type)
             ):
@@ -1126,6 +1102,11 @@ class PaymentService:
         if lease is None:
             raise HTTPException(404, "Lease agreement not found")
         rows = await self._repo.derived_for_nk_for_lease(lease_agreement_id, payment_type=payment_type)
+        # The advances of a lease credit its statement whichever accounting scope's account received them (#805, as
+        # the debt of #803): the ones the selected scope cannot read come as amounts only, selected like the ones it
+        # reads (the type and an assigned year), and are credited by the month they are assigned to.
+        elsewhere = await self._repo.list_outside_scope_for_lease(lease.id, [p.id for p in rows])
+        rows = [*rows, *(p for p in elsewhere if p.payment_type == payment_type and p.period_year is not None)]
         if not classify or not rows or payment_type != "NK_VORAUSZAHLUNG":
             return lease, [to_payment_input(p) for p in rows]
         history = await LeaseRentChangeRepository(self._session, self._org_id).list_for_lease(lease.id)
