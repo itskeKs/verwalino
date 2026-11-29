@@ -144,11 +144,30 @@ neither sees the usage of an invoice nor can read its ledger rows.
 ## Retry costs again
 
 An attempt that ends in a failure can be started again with **Verarbeitung erneut starten** (at
-most three attempts per original). Page transcripts are not stored, so a new attempt reads every
+most three attempts per original that sent a request or were abandoned, see below). Page transcripts are not stored, so a new attempt reads every
 scanned page again and pays for it again; the invoice's usage card adds up all attempts, including
 failed ones. The explanation of a failure that followed a request says so; an attempt that ended with
 `provider_unreachable` sent nothing, so starting it again costs nothing by itself. The original is never
 changed and no cost is posted.
+
+**What counts as an attempt.** The limit of three bounds paid work, so an attempt counts only when it sent a request:
+the ledger `invoice_model_call` holds a row of it that is not settled as `PROVIDER_REQUEST_NOT_SENT`, whether the request
+succeeded, failed, timed out or was lost with a killed worker. An attempt that ended without any request uses none of the
+three: the provider could not be reached, the AI import is not set up or switched off, the confirmation, the reading
+model or the key is missing, the monthly limit was reached before the first request, or the original was
+released or replaced. A run that was abandoned (its lease ran out and the next claim took it over) counts as
+well, so that the automatic claims stay bounded: three attempts that sent a request or were abandoned end the restarts,
+the automatic one with `retry_budget_exhausted` and the manual one with the refusal that the budget is exhausted. Both read
+the one count, `InvoiceProcessingRepository.attempts_used`, so no sequence of failures reaches a fourth attempt that sent
+a request. The invoice page shows no count of attempts used; the inbox counts the same way
+([inbox review chain](inbox-review-chain.md)).
+
+The number of an attempt in the history (`attempt_no`) numbers every start of the original and is not capped (revision 0212
+replaced the CHECK `attempt_no BETWEEN 1 AND 3` by `attempt_no >= 1`), so an original can hold more than three rows; only
+`attempts_used` bounds paid work. The automatic claims stay bounded without a request, too: a worker queues no attempt
+of its own, a queued attempt is claimed once, and the takeover of a worker that was lost marks its attempt abandoned, which
+uses one of the three, so the automatic claims of an original end with the third attempt that sent a request or was
+abandoned, whatever else was started. Starts by hand that send nothing cost nothing and stay a person's act.
 
 ## What the invoice screen shows
 
@@ -176,7 +195,7 @@ The worker uses the isolated app_worker login and tenant context. Claims commit 
 extraction. A private child process performs all parsing; results commit in a new
 transaction only if the attempt token and lease still match. A crash
 expires the lease; a later claim records timeout and makes the next attempt,
-up to three attempts per original. A late worker cannot publish. Human cost edits
+up to three attempts per original that sent a request or were abandoned ([what counts](#retry-costs-again)). A late worker cannot publish. Human cost edits
 are never changed, and release/supersession cancels publication of proposals.
 
 Local limits for the inspection: 25 MiB input; valid, unencrypted PDFs of at most 200 pages; 120 seconds
@@ -236,7 +255,8 @@ Rollback: set `HV_INVOICE_EXTRACTION_ENABLED=false` (portable stack: export it a
 services; production: the invoking environment) to stop new claims, keep
 originals, attempt history and the usage ledger readable and use manual review. Stop workers before
 an application rollback. Do not downgrade a populated database: the downgrade of 0197 refuses while a
-model call record or an `invoice-model-v1` proposal exists. Storage/queue
+model call record or an `invoice-model-v1` proposal exists, and the downgrade of 0212 refuses while an attempt is numbered
+beyond the third. Storage/queue
 reconciliation and resource/fairness metrics remain part of M-B/M-G acceptance.
 
 Since migration 0081, the invoice worker requires `HV_DATABASE_URL_WORKER` for the

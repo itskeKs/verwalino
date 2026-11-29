@@ -227,6 +227,20 @@ are checked before and after rendering; a blocked contact does not produce a
 seemingly complete partial output. Missing addresses, empty recipient lists,
 or page overflow are rejected with 422, not invented or truncated.
 
+The meeting page shows the e-mail dispatch panel for every meeting. While the
+invitation cannot be produced, the history `GET /api/mail/invitation/{id}` still answers
+with the recorded attempts and a `blocker` instead of the 422: `owner_address_missing`
+lists the owners (`person_id`, `name`) whose name or postal address is incomplete, and
+`no_owner_at_meeting_date` carries the `property_id`; it is `null` when nothing is open.
+The panel shows the blocker as a note, not as a load error: „Für die Einladung fehlt die
+Postanschrift von: Anna Berg“ with a link to each person, or „Zum Versammlungstermin ist
+noch kein Eigentümer eingetragen.“ with a link to the units of the property. It offers
+no recipient choice and no send button until the blocker is gone; earlier attempts and
+their stored PDFs stay listed. Only owners whose contact the viewer may export are named:
+when any owner at the meeting date is outside that, the history is refused with 404 as
+before and names nobody. The PDF and the send keep the 422 refusals above; the note on the
+page tells a user who clicked „Einladung als PDF“ what is missing.
+
 With fewer than 21 calendar days from the export/read date, the shared
 backend notice appears in UI and PDF (§ 24 Abs. 4 WEG). It confirms neither dispatch nor
 timely receipt. The export changes no meeting, agenda,

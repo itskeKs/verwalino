@@ -468,8 +468,8 @@ class MeetingService:
     # ------------------------------------------------------------------
     # Name resolution for PDF
     # ------------------------------------------------------------------
-    async def invitation_recipients(self, meeting: OwnersMeeting) -> list[tuple[str, str, str]]:
-        """One profile per recipient at meeting date, using existing [from, to) history.
+    async def _invitation_owners(self, meeting: OwnersMeeting) -> list[tuple[object, str]]:
+        """One (person, display name) per owner profile at meeting date, using existing [from, to) history.
 
         Check the complete source graph before enumeration. Resolve contacts
         individually so RLS-hidden profiles cannot produce a partial mailing.
@@ -482,7 +482,7 @@ class MeetingService:
         for unit in units:
             owner_ids.update(h.owner_profile_id for h in await histories.owners_at_date(
                 unit.id, meeting.meeting_date))
-        recipients = []
+        owners = []
         for owner_id in sorted(owner_ids):
             allowed = await self._session.scalar(text(
                 "SELECT profile_source_access(:org,'owner_profile',:owner,'export')"),
@@ -491,13 +491,36 @@ class MeetingService:
             person = await self._persons.get_by_id(profile.person_id) if profile else None
             if person is None:
                 raise HTTPException(status_code=404, detail="Meeting contact export access unavailable")
-            name = person.company_name or " ".join(filter(None, [person.first_name, person.last_name]))
-            if not all(value and value.strip() for value in (name, person.street, person.zip_code, person.city)):
-                raise HTTPException(status_code=422, detail="Einladung benötigt vollständigen Namen und Postanschrift aller Eigentümer")
-            recipients.append((name, person.street, f"{person.zip_code} {person.city}"))
-        if not recipients:
+            owners.append((person, person.company_name or " ".join(filter(None, [person.first_name, person.last_name]))))
+        return owners
+
+    @staticmethod
+    def _has_invitation_address(person, name: str) -> bool:
+        return all(value and value.strip() for value in (name, person.street, person.zip_code, person.city))
+
+    async def invitation_recipients(self, meeting: OwnersMeeting) -> list[tuple[str, str, str]]:
+        """The letters of an invitation; refuses (422) while an owner is incomplete or none is entered."""
+        owners = await self._invitation_owners(meeting)
+        if not all(self._has_invitation_address(person, name) for person, name in owners):
+            raise HTTPException(status_code=422, detail="Einladung benötigt vollständigen Namen und Postanschrift aller Eigentümer")
+        if not owners:
             raise HTTPException(status_code=422, detail="Keine Eigentümer am Versammlungstermin vorhanden")
-        return recipients
+        return [(name, person.street, f"{person.zip_code} {person.city}") for person, name in owners]
+
+    async def invitation_blocker(self, meeting: OwnersMeeting) -> dict | None:
+        """Why `invitation_recipients` refuses, as a code the caller classifies on; None when it does not.
+
+        Names only owners whose contact the caller may export (anything else is the same 404 as for the PDF).
+        """
+        owners = await self._invitation_owners(meeting)
+        if not owners:
+            return {"code": "no_owner_at_meeting_date", "property_id": str(meeting.property_id)}
+        incomplete = {str(person.id): name for person, name in owners if not self._has_invitation_address(person, name)}
+        if not incomplete:
+            return None
+        return {"code": "owner_address_missing", "owners": [
+            {"person_id": person_id, "name": name}
+            for person_id, name in sorted(incomplete.items(), key=lambda item: (item[1].casefold(), item[0]))]}
 
     async def resolve_property_display(self, property_id: uuid.UUID) -> tuple[str, str]:
         """Return (name, address) for a property."""
