@@ -7,6 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, UUIDPrimaryKeyMixin
 
 
+# The ``error_code`` of an attempt whose worker was lost: its lease ran out and the next claim took it over.
+LEASE_EXPIRED = "worker_lease_expired"
+
+
 class InvoiceProcessingAttempt(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "invoice_processing_attempt"
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
