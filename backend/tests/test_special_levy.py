@@ -1,6 +1,6 @@
 """T32: persisted, scoped one-off owner obligations on the real test DB."""
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import httpx
@@ -910,6 +910,86 @@ async def test_a_row_superseded_in_the_move_that_created_it_still_names_an_owner
         await levy_db.execute(text(insert), {**unit, "id": proper, "owner": ids["owners"][0], "history": ids["histories"][0], "amount": Decimal("3000.00")})
         await levy_db.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
     await levy_db.rollback()
+
+
+async def mistaken_ownership_row(db, ids, corrected_at=datetime(2025, 7, 1, 12, tzinfo=timezone.utc)):
+    """A mistaken ownership row of unit 1's owner, corrected on `corrected_at`; the fixture's row is its replacement."""
+    corrected = uuid.uuid4()
+    await db.execute(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from,corrected_at,corrected_by) "
+                          "VALUES (:corrected,:org,:unit,:owner,'2023-12-01',:corrected_at,:clerk)"),
+                     {**ids, "corrected": corrected, "unit": ids["units"][0], "owner": ids["owners"][0], "corrected_at": corrected_at})
+    return corrected
+
+
+@pytest.mark.parametrize("created_at, accepted", [
+    (datetime(2025, 6, 1, 12, tzinfo=timezone.utc), True),   # an archive restores a levy calculated from the row before it was corrected
+    (datetime(2025, 8, 1, 12, tzinfo=timezone.utc), False),  # a levy created after the correction cannot have been calculated from the row
+    (None, False),                                           # a levy created now (the transaction time)
+])
+async def test_a_counting_row_names_a_corrected_ownership_row_only_when_the_correction_came_after_the_levy(
+    levy_db, levy_fixture, created_at, accepted,
+):
+    ids = levy_fixture
+    corrected = await mistaken_ownership_row(levy_db, ids)
+    params = {**ids, "levy": uuid.uuid4(), "unit": ids["units"][0], "owner": ids["owners"][0], "history": corrected, "created_at": created_at}
+    insert_levy = ("INSERT INTO special_levy(id,organization_id,property_id,accounting_scope_id,amount,due_date,created_at) "
+                   "VALUES (:levy,:org,:property,:scope,1,'2025-06-15',COALESCE(CAST(:created_at AS timestamptz),now()))")
+    insert_row = ("INSERT INTO special_levy_allocation(organization_id,property_id,special_levy_id,unit_id,owner_profile_id,"
+                  "ownership_history_id,mea,amount) VALUES (:org,:property,:levy,:unit,:owner,:history,1,1)")
+
+    async def allocate():
+        async with levy_db.begin_nested():
+            await levy_db.execute(text(insert_levy), params)
+            await levy_db.execute(text(insert_row), params)
+            await levy_db.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+    if accepted:
+        await allocate()
+    else:
+        with pytest.raises(DBAPIError, match="does not match due-date ownership"):
+            await allocate()
+    await levy_db.rollback()
+
+
+async def test_a_moved_allocation_cannot_name_a_corrected_ownership_row(levy_db, levy_fixture):
+    ids = levy_fixture
+    async with client(ids) as api:
+        levy = await create(api, ids)
+    ids["levy"] = uuid.UUID(levy["id"])
+    unit = {**ids, "unit": ids["units"][0], "owner": ids["owners"][0]}
+    first = await levy_db.scalar(text("SELECT id FROM special_levy_allocation WHERE special_levy_id=:levy AND unit_id=:unit"), unit)
+    corrected = await mistaken_ownership_row(levy_db, ids)
+    with pytest.raises(DBAPIError, match="frozen at creation"):
+        async with levy_db.begin_nested():
+            await levy_db.execute(text("INSERT INTO special_levy_allocation_supersession(allocation_id,organization_id,superseded_by) VALUES (:allocation,:org,:clerk)"), {**ids, "allocation": first})
+            await levy_db.execute(text("INSERT INTO special_levy_allocation(organization_id,property_id,special_levy_id,unit_id,owner_profile_id,"
+                "ownership_history_id,mea,amount) VALUES (:org,:property,:levy,:unit,:owner,:history,1,3000.00)"), {**unit, "history": corrected})
+    await levy_db.rollback()
+
+
+async def test_the_corrected_ownership_migration_roundtrips(levy_db):
+    import importlib
+    from sqlalchemy import create_engine
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from tests.conftest import MIGRATOR_SYNC_URL
+    migration = importlib.import_module('migrations.versions.0213_levy_allocation_refuses_corrected_ownership')
+    total = "SELECT pg_get_functiondef('validate_special_levy_total()'::regprocedure)"
+    engine = create_engine(MIGRATOR_SYNC_URL)
+    try:
+        with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
+            current = db.scalar(text(total))
+            assert "h.corrected_at>=l.created_at" in current
+            savepoint = db.begin_nested()
+            try:
+                migration.downgrade()
+                assert "h.corrected_at>=l.created_at" not in db.scalar(text(total))
+                migration.upgrade()
+                assert db.scalar(text(total)) == current
+            finally:
+                savepoint.rollback()
+    finally:
+        engine.dispose()
 
 
 async def test_a_supersession_is_stamped_with_the_transaction_time_unless_the_levy_is_being_restored(levy_db, levy_fixture):
