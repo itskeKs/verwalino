@@ -1347,7 +1347,11 @@ remains permanently recognizable; never an automatic retry or claim of delivery.
 The exact PDF attachment is stored content-addressed in the existing document storage;
 audit reference, hash, contact ID and message ID are preserved. The protected
 history PDF endpoint additionally checks the **original** contact export approval,
-even if the invitation recipient list later changes. No schema change,
+even if the invitation recipient list later changes. The history
+answers `{recipients, attempts, blocker}`; for an invitation whose recipients are incomplete
+`blocker` is a structured reason (`owner_address_missing` with the owners to name,
+`no_owner_at_meeting_date` with the property), classified by `code`, never by message text,
+while the send and the PDF keep refusing with 422. No schema change,
 no update of issued letters or final snapshots; TLS remains verified,
 SMTP credentials exclusively from the environment and `plain` only for loopback without login.
 

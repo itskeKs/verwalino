@@ -1109,8 +1109,10 @@ imports and on a design token nothing reads.
   `DashboardKpis.tsx` are bordered boxes, not `StatCard`.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
-  for errors, `<details>` for history. Examples: `AttachmentsPanel.tsx`, `MeterPanel.tsx`, `DsgvoPanel.tsx`,
-  and the `components/intake/*Panel.tsx` family.
+  for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
+  owners lack a postal address) is a `role="note"` line naming what is missing with a link to where it is
+  entered, never the error line, and the controls it blocks are not rendered (`MailDispatch.tsx`).
+  Examples: `AttachmentsPanel.tsx`, `MeterPanel.tsx`, `DsgvoPanel.tsx`, and the `components/intake/*Panel.tsx` family.
   Additional panel files: `MailDispatch.tsx`, `FinancialCoverageReview.tsx`, `SourceSecurityPanel.tsx`,
   `FinancialCorrectionControls.tsx`; source links use `knowledge/KnowledgeSourceButton.tsx`.
 - **Dialogs.** Default is `ui/dialog.tsx`: `MasterDataEditor.tsx` (edit fields), `MasterDataDelete.tsx`
