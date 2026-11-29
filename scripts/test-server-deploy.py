@@ -7,6 +7,7 @@ Run in backend/ with uv run python ../scripts/test-server-deploy.py.
 import ast
 import datetime
 import hashlib
+import http.server
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -155,6 +157,14 @@ if args[0] == "compose":
         else:
             sys.stdin.read()
             out("t\n")
+    if "exec" in args and "staging-app" in args and "python" in args:
+        # The readiness probe prints the class of its failure, like the real one; FAKE_PROBE_ERRORS
+        # lists one answer per attempt (comma separated) and its last entry repeats.
+        attempt = counter("staging-health")
+        if env.get("FAKE_HEALTH") == "never" or attempt <= int(env.get("FAKE_HEALTH_FAILS", "0")):
+            answers = env.get("FAKE_PROBE_ERRORS", "timeout").split(",")
+            out(answers[min(attempt, len(answers)) - 1] + "\n")
+            sys.exit(1)
     if env.get("FAKE_FAIL_COMPOSE") and all(token in args for token in env["FAKE_FAIL_COMPOSE"].split(",")):
         sys.exit(17)
     sys.exit(0)
@@ -1324,6 +1334,92 @@ class StagingDeployTests(ServerCase):
         self.assertEqual(self.staging.read_bytes(), before)
         self.assertFalse(self.staging.with_name(self.staging.name + ".lock").exists())
         self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def probes(self):
+        return [call["args"] for call in self.calls("docker") if call["args"][0] == "compose" and "exec" in call["args"]]
+
+    def test_slow_first_readiness_answers_are_retried_before_the_deploy_goes_on(self):
+        result = self.deploy(FAKE_HEALTH_FAILS="2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.probes()), 3)
+        self.assertEqual([call["args"] for call in self.calls("sleep")], [["3"], ["3"]])
+        self.assertIn("staging app ready after 3 check(s)", result.stdout)
+        calls = [call["args"] for call in self.calls("docker") if call["args"][0] == "compose"]
+        worker = next(i for i, args in enumerate(calls) if args[-1] == "declaration-worker" and "up" in args)
+        self.assertEqual([i for i, args in enumerate(calls) if "exec" in args], [worker - 3, worker - 2, worker - 1])
+        self.assertIn(f"VERWALINO_IMAGE={NEW_DIGEST}", self.staging.read_text())
+        self.assertIn(f"HV_RELEASE_ID={self.SHA}", self.staging.read_text())
+
+    def test_the_last_check_of_the_bound_may_still_be_the_first_answer(self):
+        result = self.deploy(FAKE_HEALTH_FAILS="23")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.probes()), 24)
+        self.assertEqual(len(self.calls("sleep")), 23)
+        self.assertIn("staging app ready after 24 check(s)", result.stdout)
+        self.assertIn(f"HV_RELEASE_ID={self.SHA}", self.staging.read_text())
+
+    def test_staging_that_never_answers_fails_after_the_bound_naming_it_and_the_last_error(self):
+        before = self.staging.read_bytes()
+        result = self.deploy(FAKE_HEALTH="never", FAKE_PROBE_ERRORS="timeout,connection refused,HTTP 503")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(len(self.probes()), 24)
+        self.assertEqual(len(self.calls("sleep")), 23, "at most 141 s in total")
+        self.assertIn("deploy: staging app was not ready after 24 checks (141 s at most); last error: HTTP 503.",
+                      result.stdout)
+        self.assertIn('FAILED at step "staging health check"', result.stdout)
+        self.assertIn("rollback: staging old-staging-sha", result.stdout)
+        self.assertFalse(any(call["args"][-1] == "declaration-worker" and "up" in call["args"]
+                             for call in self.calls("docker")))
+        self.assertEqual(self.staging.read_bytes(), before)
+        self.assertFalse(self.staging.with_name(self.staging.name + ".lock").exists())
+        self.assertFalse((self.srv / "logs/.deploy.lock").exists())
+
+    def test_a_probe_that_cannot_run_still_names_its_exit_code(self):
+        result = self.deploy(FAKE_HEALTH="never", FAKE_PROBE_ERRORS="")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("last error: no answer from the probe (exit 1).", result.stdout)
+
+    def test_the_probe_reports_the_class_of_its_failure_from_the_exception_type(self):
+        self.assertEqual(self.deploy().returncode, 0)
+        [probe] = self.probes()
+        code, timeout = probe[probe.index("-c") + 1:probe.index("-c") + 3]
+        self.assertIn("127.0.0.1:8000", code)
+        self.assertEqual(timeout, "3")
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(handler):
+                handler.send_response(handler.server.status)
+                handler.end_headers()
+
+            def log_message(handler, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+        silent = socket.socket()
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(1)  # accepts the connection and never answers
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        closed_port = closed.getsockname()[1]
+        closed.close()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.addCleanup(silent.close)
+
+        def run(port, status=200):
+            server.status = status
+            run_code = code.replace("127.0.0.1:8000", f"127.0.0.1:{port}")
+            return subprocess.run([sys.executable, "-I", "-c", run_code, "0.3"], capture_output=True, text=True, timeout=15)
+
+        ready = run(server.server_address[1])
+        self.assertEqual((ready.returncode, ready.stdout), (0, ""))
+        for answer, port, status in (("HTTP 503", server.server_address[1], 503), ("HTTP 404", server.server_address[1], 404),
+                                     ("connection refused", closed_port, 200),
+                                     ("timeout", silent.getsockname()[1], 200)):
+            with self.subTest(answer=answer):
+                failed = run(port, status)
+                self.assertEqual((failed.returncode, failed.stdout.strip()), (1, answer), failed.stderr)
 
     def test_release_tag_is_resolved_to_its_main_sha_image(self):
         result = self.deploy("v1.2.3")

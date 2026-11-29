@@ -89,6 +89,10 @@ export function CostEntryDetailPage() {
     if (!entryId) return;
     setLoading(true);
     setError(null);
+    // The route keeps this component mounted across entries: a correction form
+    // opened for the previous entry must not stay open over the next one.
+    setCorrecting(false);
+    setCorrectionForm({});
     Promise.all([
       getCostEntry(entryId),
       listCostCategories(),
