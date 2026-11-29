@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
+from tests.bdd.steps.browser_common import resize_window
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
@@ -161,7 +162,7 @@ def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owne
     create(world, f"/api/accounting-scopes/{scope['id']}/grants", {'user_id': user,
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic settlement'}, keyed=True)
     basis = {'property_id': home['id'], 'accounting_scope_id': scope['id']}
-    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'label': 'WEG Giro'})
+    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
     category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == 'GARTENPFLEGE')
     cost = create(world, '/api/cost-entries', {**basis, 'cost_category_id': category['id'],
         'cost_category_plan_version': category['plan_version'], 'document_number': 'RE-GARTEN',
@@ -360,7 +361,7 @@ def value_date_browser(browser_world, weg_balance):
     async def check():
         await b.visit(f"/weg-abrechnungen/{weg_balance['run']}")
         for width in (1280, 360):
-            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            await resize_window(b.page, width, 1000)
             region = b.page.get_by_role('region', name=region_name, exact=True)
             await expect(region).to_be_visible()
             await region.scroll_into_view_if_needed()
@@ -369,7 +370,7 @@ def value_date_browser(browser_world, weg_balance):
                 directory.mkdir(parents=True, exist_ok=True)
                 await b.page.screenshot(path=str(directory / f'{phase}-{width}.png'))
         for width in (1280, 360):
-            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            await resize_window(b.page, width, 1000)
             region = b.page.get_by_role('region', name=region_name, exact=True)
             for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '2.400,00'), ('Hausgeld gezahlt', '0,00'),
                                  ('Rückstand / Guthaben aus Hausgeld', '2.400,00'), ('Zahlbetrag', '0,00')):
@@ -588,7 +589,7 @@ def dated_plan_soll_world(world, seed_data):
     create(world, f"/api/accounting-scopes/{scope['id']}/grants", {'user_id': user,
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic settlement'}, keyed=True)
     basis = {'property_id': home['id'], 'accounting_scope_id': scope['id']}
-    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'label': 'WEG Giro'})
+    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
     category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == 'GARTENPFLEGE')
     cost = create(world, '/api/cost-entries', {**basis, 'cost_category_id': category['id'],
         'cost_category_plan_version': category['plan_version'], 'document_number': 'RE-LINDWEG',

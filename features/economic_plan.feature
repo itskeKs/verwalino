@@ -8,6 +8,11 @@ Feature: Monthly Hausgeld follows the resolved calendar day
     Then the total expected Hausgeld is 1000 euros
     And the first four monthly installments are 83.34 euros and the remaining eight are 83.33 euros
 
+  Scenario: The plan PDF names the installments the ledger charges
+    Given a finalized plan with annual Hausgeld of 1000 euros for one owner
+    When the manager opens the plan page and its PDF
+    Then the PDF shows 83.34 euros for January to April and 83.33 euros for May to December
+
   Scenario: A three-month plan charges its whole planned amount
     Given a finalized plan from 1 July 2026 to 30 September 2026 with planned costs of 3000 euros for one owner
     When the manager opens the plan page and its PDF
@@ -24,6 +29,21 @@ Feature: Monthly Hausgeld follows the resolved calendar day
     When the manager reads the buyer's ledger from 15 July 2026 to 10 September 2026
     Then the total expected Hausgeld is 3000 euros
     And the three monthly installments are 1000 euros each
+    And the installment of July is due on 2026-07-15
+
+  Scenario: The owner on the due date owes the whole installment and the buyer starts with the next one
+    Given a finalized plan with annual Hausgeld of 4800 euros for one owner
+    And the unit is sold with effect from 16 July 2026
+    When the manager reads the seller's ledger for 2026
+    Then the seller owes January to July at 400 euros each, 2800 euros in total
+    And the installment of July is due on 2026-07-01
+    When the manager reads the buyer's ledger for 2026
+    Then the buyer owes August to December at 400 euros each, 2000 euros in total
+    And the installment of August is due on 2026-08-03
+    When the manager creates an owner notice for the buyer as of 2027-01-15
+    Then the notice lists August to December and demands 2000 euros
+    When the manager reads the Hausgeld booking offer of the plan
+    Then the booking offer holds the seller for January to July and the buyer for August to December at 400 euros each
 
   Scenario Outline: The owner ledger distinguishes future Hausgeld from overdue debt
     Given a finalized plan with monthly Hausgeld of 600 euros and due day <day>

@@ -26,7 +26,7 @@ def legacy_payments(world, seed_data):
         "street": "Test 1", "zip_code": "12345", "city": "Test",
     })
     bank = create(world, "/api/bank-accounts", {
-        "property_id": home["id"], "account_type": "LAUFEND", "label": "Legacy QA bank",
+        "property_id": home["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Legacy QA bank",
     })
     person = create(world, "/api/persons", {"last_name": unique(world, "Legacy payment QA")})
     tenant = create(world, "/api/tenant-profiles", {"person_id": person["id"]})

@@ -2605,7 +2605,7 @@ async def _hausgeld_world(client, *, karl_until="2026-06-30", lena_from="2026-07
     await create("/api/ownership", {"unit_id": units["2"]["id"], "owner_profile_id": owners["karl"],
         "valid_from": "2020-01-01", "valid_to": karl_until})
     await create("/api/ownership", {"unit_id": units["2"]["id"], "owner_profile_id": owners["lena"], "valid_from": lena_from})
-    account = await create("/api/bank-accounts", {"property_id": prop["id"], "account_type": "LAUFEND", "label": "Hausgeldkonto"})
+    account = await create("/api/bank-accounts", {"property_id": prop["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Hausgeldkonto"})
     world = {"property": prop["id"], "units": units, "owners": owners, "account": account["id"], "plan": None}
     if plan is not None:
         created = await create("/api/economic-plans", {"property_id": prop["id"], "plan_year": 2026,
@@ -2866,21 +2866,39 @@ class TestHausgeldBooking:
         assert (statement.json()["soll_total"], statement.json()["balance"]) == ("2400.00", "0.00")
 
     @pytest.mark.asyncio
-    async def test_a_transfer_inside_a_month_splits_that_month_by_owner_days_between_both_owners(self, client_a_admin):
-        # Karl owns until 15.07. (15 of 31 days), Lena from 16.07. (16 days): 400,00 EUR split 193,55 / 206,45.
+    async def test_a_transfer_inside_a_month_leaves_that_month_to_the_owner_on_its_due_date(self, client_a_admin):
+        # Karl owns until 15.07., Lena from 16.07.: July (due 01.07.) is Karl's, 400,00 EUR, in full, and the
+        # first month offered to Lena is August (due on Monday 03.08.), not 206,45 EUR of July (#898).
         world = await _hausgeld_world(client_a_admin, karl_until="2026-07-15", lena_from="2026-07-16")
         rows = (await client_a_admin.get(PLAN_PATH.format(plan=world["plan"]))).json()
         grouped = _by_owner(rows, world)
-        assert grouped["karl"] == {**{month: "400.00" for month in range(1, 7)}, 7: "193.55"}
-        assert grouped["lena"] == {7: "206.45", **{month: "400.00" for month in range(8, 13)}}
-        assert Decimal(grouped["karl"][7]) + Decimal(grouped["lena"][7]) == Decimal("400.00")
-        both = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json={
-            "bank_account_id": world["account"], "rows": [
-                {"owner_profile_id": world["owners"]["karl"], "period_year": 2026, "period_month": 7,
-                 "amount": "193.55", "value_date": "2026-07-01"},
-                {"owner_profile_id": world["owners"]["lena"], "period_year": 2026, "period_month": 7,
-                 "amount": "206.45", "value_date": "2026-07-01"}]})
-        assert both.status_code == 201, both.text
+        assert grouped["karl"] == {month: "400.00" for month in range(1, 8)}
+        assert grouped["lena"] == {month: "400.00" for month in range(8, 13)}
+        base = PLAN_PATH.format(plan=world["plan"])
+        lena_july = await client_a_admin.post(base, json=_booking(world, "lena", [7], amount="400.00"))
+        assert lena_july.status_code == 422, lena_july.text
+        assert lena_july.json()["detail"]["code"] == "HAUSGELD_ROW_NOT_OFFERED"
+        karl_july = await client_a_admin.post(base, json=_booking(world, "karl", [7], amount="400.00"))
+        assert karl_july.status_code == 201, karl_july.text
+
+    @pytest.mark.asyncio
+    async def test_a_payment_stays_with_its_payer_when_the_installment_belongs_to_the_other_owner(self, client_a_admin):
+        # Lena pays 400,00 EUR for July although Karl owns the unit on its due date: it is a credit on
+        # Lena's account, Karl's July stays open, and nothing moves between the two owners.
+        world = await _hausgeld_world(client_a_admin, karl_until="2026-07-15", lena_from="2026-07-16")
+        await _single_hausgeld(client_a_admin, world, value_date="2026-07-05", amount="400.00", owner="lena",
+                               period_year=2026, period_month=7)
+
+        async def july(owner):
+            statement = await client_a_admin.get(f"/api/payments/mietkonto/owner/{world['owners'][owner]}", params={
+                "period_start": "2026-07-01", "period_end": "2026-07-31", "economic_plan_id": world["plan"],
+                "as_of": "2026-07-31"})
+            assert statement.status_code == 200, statement.text
+            return [(item["soll"], item["ist"], item["open_amount"], item["due_date"])
+                    for item in statement.json()["open_items"]]
+
+        assert await july("karl") == [("400.00", "0.00", "400.00", "2026-07-01")]
+        assert await july("lena") == [("0.00", "400.00", "-400.00", None)]
 
     @pytest.mark.asyncio
     async def test_a_unit_without_an_owner_in_a_plan_month_offers_and_books_nothing(self, client_a_admin):
@@ -2956,7 +2974,7 @@ class TestHausgeldBooking:
         assert (await client_a_admin.get(base)).status_code == 200  # the plan exists for its own organization
         foreign_property = (await client_b_admin.post("/api/properties", json={"name": "Beta WEG", "management_type": "WEG"})).json()
         foreign_account = (await client_b_admin.post("/api/bank-accounts", json={
-            "property_id": foreign_property["id"], "account_type": "LAUFEND", "label": "Beta"})).json()
+            "property_id": foreign_property["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Beta"})).json()
         foreign_person = (await client_b_admin.post("/api/persons", json={"last_name": "Beta"})).json()
         foreign_owner = (await client_b_admin.post("/api/owner-profiles", json={"person_id": foreign_person["id"]})).json()
         # Another organization's plan, as a known id or an unknown one, looks the same.

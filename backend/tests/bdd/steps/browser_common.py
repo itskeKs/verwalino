@@ -116,6 +116,54 @@ async def assert_fits_mobile(page):
         assert widths["content"] <= widths["visible"] + 1, widths
 
 
+async def resize_window(page, width, height):
+    """Resize the window and wait until the app frame has followed.
+
+    The frame swaps the desktop sidebar and the drawer in script, a task after the media queries of the stylesheet
+    apply. A measurement taken right after ``set_viewport_size`` can still see the sidebar beside a phone-wide page.
+    """
+    await page.set_viewport_size({"width": width, "height": height})
+    await page.wait_for_function(
+        "(phone) => { const aside = document.querySelector('aside'); return phone"
+        " ? !aside || aside.getBoundingClientRect().right <= 1 : !!aside && aside.getBoundingClientRect().width > 0; }",
+        arg=width < 768)
+
+
+class PageRequests:
+    """The requests of a page, to wait until it has stopped loading.
+
+    Create it before the page is opened. Playwright's ``wait_for_load_state("networkidle")`` is reached once per
+    navigation and returns at once afterwards, so it cannot wait for panels that fetch again after their parent answered.
+    """
+
+    def __init__(self, page):
+        self.open = set()
+        self.moved = asyncio.Event()
+        page.on("request", self._started)
+        page.on("requestfinished", self._ended)
+        page.on("requestfailed", self._ended)
+
+    def _started(self, request):
+        self.open.add(request)
+        self.moved.set()
+
+    def _ended(self, request):
+        self.open.discard(request)
+        self.moved.set()
+
+    async def settled(self, quiet=0.5):
+        """Return once no request has been open for ``quiet`` seconds: the next fetch of a panel follows its parent's answer within it."""
+        while True:
+            self.moved.clear()
+            if self.open:
+                await self.moved.wait()
+                continue
+            try:
+                await asyncio.wait_for(self.moved.wait(), quiet)
+            except asyncio.TimeoutError:
+                return
+
+
 def lose_first_committed_reply(page, state, path, detail):
     """Route handler: the first committed POST to ``path`` answers 503 after saving, then removes itself."""
     state["detail"] = detail

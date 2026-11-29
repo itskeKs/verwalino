@@ -395,6 +395,7 @@ class DunningService:
             )
         if notice.owner_profile_id is not None and scope_context is not None:
             await self._require_levies_count_for_owner(notice, scope_context)
+            await self._require_hausgeld_for_owner(notice, scope_context)
 
         values = await self._display_values(notice)
         # Owner notices are outside the destination rule (#578): they issue as
@@ -495,6 +496,36 @@ class DunningService:
                     f"Die Mahnung fordert für die Sonderumlage mit Fälligkeit am {due:%d.%m.%Y} {euro(soll)} €, "
                     f"diesem Eigentümer sind nach einem Eigentümerwechsel oder einer Anteilskorrektur aber nur noch "
                     f"{euro(counting[due])} € zugeordnet. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."})
+
+    async def _require_hausgeld_for_owner(self, notice: DunningNotice, scope_context) -> None:
+        """Refuse a draft whose Hausgeld items no longer equal what the plan charges its owner (#898).
+
+        An installment is owed in full by the owner on its due date, so a sale or an ownership correction
+        recorded after the draft can move a month to another owner: each Hausgeld item of the notice (its
+        month and Soll) is compared with the owner's charge of that month, and any difference refuses the
+        issue. Issuing would freeze a demand the owner no longer owes; months the notice does not contain
+        are not looked at, and issued notices are documents and stay.
+        """
+        demanded = {(item["period_year"], item["period_month"]): item for item in notice.included_items or []
+                    if item.get("payment_type") == "HAUSGELD_VORSCHUSS" and item.get("period_month")}
+        if not demanded or scope_context.economic_plan_id is None:
+            return
+        plan = await self._plans.get_by_id(scope_context.economic_plan_id)
+        if plan is None:
+            return
+        counting = {(charge.period_year, charge.period_month): charge.amount
+                    for charge in await PaymentService(self._session, self._org_id, self._user_id).owner_plan_charges(
+                        plan, notice.owner_profile_id, scope_context.period_start, scope_context.period_end)}
+        for (year, month), item in sorted(demanded.items()):
+            soll, now = Decimal(item["soll"]), counting.get((year, month), Decimal("0.00"))
+            if now != soll:
+                def euro(value):
+                    return f"{value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+                due = f" (fällig am {date.fromisoformat(item['due_date']):%d.%m.%Y})" if item.get("due_date") else ""
+                raise HTTPException(409, {"code": "dunning_hausgeld_moved", "message":
+                    f"Die Mahnung fordert für das Hausgeld {month:02d}/{year}{due} {euro(soll)} €, diesem Eigentümer sind "
+                    f"nach einem Eigentümerwechsel oder einer Korrektur der Eigentümer-Historie dafür aber nur noch "
+                    f"{euro(now)} € zugeordnet. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."})
 
     # ------------------------------------------------------------------
     # Payment destination selection (Owner decision on #331)

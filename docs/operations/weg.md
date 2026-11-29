@@ -2,6 +2,32 @@
 
 Special levies and PDF invitations to owners' meetings.
 
+## Assigning a unit to its owner
+
+The Wirtschaftsplan and the annual settlement need an owner of every unit with a MEA on the first day of
+the plan; without one „Berechnen“ stops. The assignment is a row of the unit's ownership history
+(„Eigentuemer-Historie“, „+ Eigentum“ on the unit page, with „Gültig ab“ and „MEA-Anteil“). Three entries
+lead to that one form; none of them writes anything itself:
+
+- **Person page.** A person marked with „Als Eigentuemer kennzeichnen“ gets the card „Eigentümer von
+  Einheiten“. It lists the units the person owns (ownership rows of the person's owner profiles, corrected
+  ones left out) with „Von“, „Bis“ and „MEA-Anteil“, or says „Für Sie ist keine Einheit sichtbar, die dieser
+  Person als Eigentümer zugeordnet ist.“ (only rows the viewer may read are listed, so this is not a statement
+  that the person owns no unit). Whoever may write the person's history (administrator or clerk, with preparation
+  rights for the person) chooses a unit under „Einheit“ (units of WEG, MISCH and SEV objects, grouped by
+  object) and „Eigentum zuordnen“; the unit page opens with the form „Neues Eigentum anlegen“, the person
+  already selected and the cursor in „Gültig ab“.
+- **Unit list.** Every row of a WEG, MISCH or SEV object offers „Eigentümer zuweisen“ beside „Bearbeiten“ (its accessible name
+  names the unit, „Eigentümer zuweisen, Einheit 1“); the unit page opens with the same form, the owner still to be chosen.
+- **Address.** `/objekte/<object id>/einheiten/<unit id>?eigentum=neu` opens the form on a unit page that the
+  user may write, `&eigentuemer=<owner profile id>` selects the owner (`ownershipEntryPath` in
+  `frontend/src/lib/ownershipEntry.ts`). The address is
+  consumed on opening, so a reload or „Abbrechen“ does not bring the form back; an unknown owner leaves the
+  selection empty, and a reader sees the page without the form.
+
+The [browser scenario](../../features/unit_ownership_entry.feature) walks both entries at 1280 px and
+360 px, saves the assignment from 01.01.2020 and calculates the Wirtschaftsplan of 2026.
+
 ## Missing economic plans and annual settlements
 
 A missing economic-plan detail shows “Wirtschaftsplan nicht gefunden.”; a missing
@@ -36,6 +62,32 @@ The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the 
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
+
+## Hausgeld after a sale: the owner on the due date owes the installment
+
+An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is
+split by days (#898, owner decisions on #788). The owner account, owner dunning, the Fristen monitor, „Hausgeld
+buchen“ and the annual settlement's Hausgeld-Soll read the same dated charges, so they agree. With Hausgeld of
+400,00 € due on the 1st, Karl owner until 15.07.2026 and Lena from 16.07.2026, Karl owes January to July (July is
+due on 01.07.2026) and Lena August to December (August is due on Monday 03.08.2026, the 1st is a Saturday): Karl's
+Soll is 2.800,00 €, Lena's 2.000,00 €. A change on the due date itself gives that month to the buyer, a change
+on the day after it leaves it with the seller.
+
+The due date lies inside the plan's period. A plan that begins after the due day of its first month has its first
+installment due on the plan's first day, moved to the next working day when that is a Saturday, a Sunday or a
+public holiday of the property's state (plan 15.07.–10.09.2026: July is due on 15.07.); a plan that ends before the
+due day of its last month has that installment due on its last day (due day 25, plan ending 10.09.: due on
+10.09.). The owner on that day owes it. The buyer of a unit sold before a plan began owes every installment of it,
+the seller nothing.
+
+A payment stays with the owner who paid: Lena paying 400,00 € for July is a credit on her account, Karl's July
+stays open, and nothing moves between them. A draft owner dunning notice of an accounting scope (its economic plan is
+recorded with it) written before a sale or an ownership correction is refused at issue (409 `dunning_hausgeld_moved`) when the Soll of one of its Hausgeld months
+differs from what the owner is now charged for that month; delete the draft and create the notice again. Issued
+notices stay as they are. The Wirtschaftsplan PDF prints no due dates and does not change; statements finalized
+under engine `m4.12.0` or earlier keep their figures, digest and PDF
+([M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
+[§5.3a](../m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602)).
 
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
@@ -200,6 +252,20 @@ with separate profiles receive separate pages. Property and contact export permi
 are checked before and after rendering; a blocked contact does not produce a
 seemingly complete partial output. Missing addresses, empty recipient lists,
 or page overflow are rejected with 422, not invented or truncated.
+
+The meeting page shows the e-mail dispatch panel for every meeting. While the
+invitation cannot be produced, the history `GET /api/mail/invitation/{id}` still answers
+with the recorded attempts and a `blocker` instead of the 422: `owner_address_missing`
+lists the owners (`person_id`, `name`) whose name or postal address is incomplete, and
+`no_owner_at_meeting_date` carries the `property_id`; it is `null` when nothing is open.
+The panel shows the blocker as a note, not as a load error: „Für die Einladung fehlt die
+Postanschrift von: Anna Berg“ with a link to each person, or „Zum Versammlungstermin ist
+noch kein Eigentümer eingetragen.“ with a link to the units of the property. It offers
+no recipient choice and no send button until the blocker is gone; earlier attempts and
+their stored PDFs stay listed. Only owners whose contact the viewer may export are named:
+when any owner at the meeting date is outside that, the history is refused with 404 as
+before and names nobody. The PDF and the send keep the 422 refusals above; the note on the
+page tells a user who clicked „Einladung als PDF“ what is missing.
 
 With fewer than 21 calendar days from the export/read date, the shared
 backend notice appears in UI and PDF (§ 24 Abs. 4 WEG). It confirms neither dispatch nor

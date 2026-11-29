@@ -5,6 +5,7 @@ import re
 from uuid import UUID
 from urllib.parse import parse_qsl
 
+from app.core.iban import mod97
 from app.core.request_id import is_valid_request_id
 
 # Bound work and disclosure per diagnostic string, before running any patterns.
@@ -17,21 +18,49 @@ REQUEST_HEADER_ALLOWLIST = ("content-type", "content-length", "accept", "user-ag
 # Underscores delimit filename parts; preceding digits may delimit an IBAN.
 _EMAIL = re.compile(r"(?<![^\W_]|[.!#$%&'*+/=?^`{|}~-])[\w.!#$%&'*+/=?^`{|}~-]{1,64}@(?:[^\W_]|-){1,63}(?:\.(?:[^\W_]|-){1,63}){1,127}(?![^\W_]|[.-])")
 _IBAN = re.compile(r"(?<![^\W\d_])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?![^\W_])", re.I)
+# IBANs that _IBAN refuses (dots between the groups, letters before the country code) are masked when the country
+# is in the IBAN registry (SWIFT, ISO 13616), the candidate has exactly that country's length and the checksum
+# holds. One length per country gives a candidate one end; no chain of words or dotted names can end a mask early.
+_IBAN_LENGTHS = {code[:2]: int(code[2:]) for code in """
+AD24 AE23 AL28 AT20 AZ28 BA20 BE16 BG22 BH22 BI27 BR29 BY28 CH21 CR22 CY28 CZ24 DE22 DJ27 DK18 DO28 EE20 EG29 ES24 FI18
+FK18 FO18 FR27 GB22 GE22 GI23 GL18 GR27 GT28 HN28 HR21 HU28 IE22 IL23 IQ23 IS26 IT27 JO30 KW30 KZ20 LB28 LC32 LI21 LT20
+LU20 LV21 LY25 MC27 MD24 ME22 MK19 MN20 MR27 MT31 MU30 NI28 NL18 NO15 OM23 PK24 PL28 PS29 PT25 QA29 RO24 RS22 RU33 SA24
+SC31 SD18 SE24 SI19 SK24 SM27 SO23 ST25 SV28 TL23 TN24 TR26 UA29 VA22 VG24 XK20 YE30
+""".split()}
+_IBAN_START = re.compile(r"[A-Z]{2}\d{2}", re.I)
+_IBAN_TAILS = {length: re.compile(rf"(?:[ .-]?[A-Z0-9]){{{length - 4}}}(?![^\W_])", re.I) for length in set(_IBAN_LENGTHS.values())}
+_IBAN_SEPARATORS = re.compile(r"[ .-]")
+# The IBAN, address, phone and key-value masks are written into the text as noncharacters (reserved for internal
+# use), one per masked character, which no pattern reads as part of a word, a number or a date. The text keeps its
+# length, so the rules behind a mask see the text as they saw it behind main's tags, and the checked IBANs, found on
+# the text before any of these masks, are applied by position at the end; `_render_masks` turns each run of one mask
+# into its tag.
+_FILL = {"iban": "\ufdd0", "phone": "\ufdd1", "address": "\ufdd2", "name": "\ufdd3"}
+_TAGS = {fill: f"[redacted:{kind}]" for kind, fill in _FILL.items()}
+_FILLED = re.compile("([\ufdd0-\ufdd3])\\1*")
 _UUID = re.compile(r"(?<![a-f0-9])[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?![a-f0-9])", re.I)
 _PHONE_NUMBER = r"(?:\+\d|\(\d|\d)[\d ()/-]{5,62}\d"
+# A phone number is no part of a word, path or decimal ("1.2345678"); a letter or
+# a sentence-final "." around it is fine, a word character after "." is not.
+_PHONE_BEFORE = r"(?<![\w+/-])(?<!\d\.)"
+_PHONE_AFTER = r"(?![\w-]|\.\w)"
+# The repetition of `_PHONE_NUMBER` is bounded, so one step reads at most 65 characters and a hostile run is not
+# rescanned from every start. A masked number that ends before more phone characters goes on in steps of that size
+# from its end, with the same end as the number (a protected UUID behind it is an end too): a run of phone
+# characters is masked to its end whatever its length.
+_PHONE_MORE = {right: re.compile(rf"[\d ()/-]{{0,62}}\d(?:{'(?=[ ()/-]*$)|' if right else ''}{_PHONE_AFTER})") for right in (False, True)}
 # A protected UUID is a token boundary. Keep the existing anchors elsewhere;
 # capture phone-grammar separators at those edges so they survive redaction.
 # The leading separator branch is lazy to retain a semantic '(' phone prefix.
 _PHONE_AT_UUID = {
     (left, right): re.compile(
-        rf"(?P<prefix>{'^[ ()/-]*?|' if left else ''}(?<![\w.+/-]))"
+        rf"(?P<prefix>{'^[ ()/-]*?|' if left else ''}{_PHONE_BEFORE})"
         rf"(?P<number>{_PHONE_NUMBER})"
-        rf"(?P<suffix>{'[ ()/-]*$|' if right else ''}(?![\w.-]))"
+        rf"(?P<suffix>{'[ ()/-]*$|' if right else ''}{_PHONE_AFTER})"
     )
     for left in (False, True)
     for right in (False, True)
 }
-_PHONE = _PHONE_AT_UUID[False, False]
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ADDRESS = re.compile(r"(?<![\w-])[\w-]{1,64}(?:straße|strasse|str\.)[ \t]{1,8}\d{1,6}[a-z]?(?:[ \t]{0,4}[-/][ \t]{0,4}\d{1,6}[a-z]?)?(?!\w)", re.I)
 _TITLE_WORD = r"[A-ZÀ-ÖØ-Þ][a-zßà-öø-ÿ]{1,63}(?:-[A-ZÀ-ÖØ-Þ][a-zßà-öø-ÿ]{1,31})?"
@@ -40,7 +69,12 @@ _NAME = re.compile(rf"\b{_TITLE_WORD}(?:[ \t]{{1,3}}{_TITLE_WORD}){{1,3}}\b")
 _COMMA_NAME = re.compile(rf"\b{_NAME_WORD},[ \t]{{1,3}}{_NAME_WORD}\b", re.I)
 _PARTICLE_NAME = re.compile(rf"\b(?:{_TITLE_WORD}[ \t]{{1,3}})?(?:(?:van|von|de|da|zu)[ \t]{{1,3}}){{1,3}}{_TITLE_WORD}\b")
 _OWNER_NAME = re.compile(r"(?i)\b(owner[ \t]{1,8})[^\W\d_][\w'-]{0,63}([ \t]{1,8}not found)\b")
-_KEY_VALUE = re.compile(r"\b(Key[ \t]{1,8}\([^()\r\n]{1,128}\)[ \t]{0,8}=[ \t]{0,8})\([^()\r\n]{0,512}\)")
+# Main masks the value of "Key (<key>)=(<value>)" when the key has at most 128 and the value at most 512 characters,
+# counted behind its tags. The caps are judged by `_judged_length` on the text that still has the masks as fillers, so
+# the masks that this module adds cannot push a detail over them; the pattern reads up to six times the caps, the
+# most that a mask shortens a text (an address of 101 characters is a tag of 18).
+_KEY_LIMIT, _VALUE_LIMIT = 128, 512
+_KEY_VALUE = re.compile(rf"\b(Key[ \t]{{1,8}}\()([^()\r\n]{{1,{6 * _KEY_LIMIT}}})(\)[ \t]{{0,8}}=[ \t]{{0,8}}\()([^()\r\n]{{0,{6 * _VALUE_LIMIT}}})\)")
 _ERROR_CONTEXT = re.compile(r"(?i)\b(?:exception|traceback)\b")
 _INFO_LINE = re.compile(r"(?i)^[ \t]{0,8}INFO\b")
 _HTTP_REASON = re.compile(r"\b(?:" + "|".join(re.escape(status.phrase) for status in sorted(HTTPStatus, key=lambda status: -len(status.phrase))) + r")\b", re.I)
@@ -77,28 +111,104 @@ def _mask_assignments(value: str) -> str:
     return "".join(parts)
 
 
-def _mask_outside_uuids(value: str, pattern: re.Pattern, replacement) -> str:
-    # Exclude canonical UUID spans from IBAN/phone matching. Other candidates
-    # retain their existing conservative filtering, without bank validation.
-    parts = []
+def _outside_uuids(value: str):
+    # The spans between canonical UUIDs, with whether a UUID bounds each on the left or right.
     start = 0
     for identity in (*_UUID.finditer(value), None):
         end = identity.start() if identity is not None else len(value)
-        matcher = _PHONE_AT_UUID[start > 0, identity is not None] if pattern is _PHONE else pattern
-        parts.append(matcher.sub(replacement, value[start:end]))
+        yield start, end, start > 0, identity is not None
         if identity is not None:
-            parts.append(identity[0])
             start = identity.end()
+
+
+def _mask_outside_uuids(value: str, mask) -> str:
+    # Exclude canonical UUID spans from IBAN/phone matching. `mask` learns whether
+    # a UUID bounds the text on the left or right. Other candidates retain their
+    # existing conservative filtering; only dotted or glued IBANs need a registry length and a checksum.
+    parts = []
+    position = 0
+    for start, end, left, right in _outside_uuids(value):
+        parts.extend((value[position:start], mask(value[start:end], left, right)))
+        position = end
+    parts.append(value[position:])
     return "".join(parts)
 
 
-def _mask_phone(match: re.Match) -> str:
-    number = match["number"]
+def _mask_iban_text(text: str, *_) -> str:
+    return _IBAN.sub(lambda match: _FILL["iban"] * len(match[0]), text)
+
+
+def _checked_iban_spans(value: str) -> list[tuple[int, int]]:
+    # The IBANs that _IBAN refuses (dots between the groups, letters before the country code) and that pass the
+    # registry's length and the checksum. Every start is tried on its own, so a token in front of an IBAN ("WE51",
+    # "MD47", the "DB11" in a BIC) cannot end a mask inside the IBAN behind it; the spans may overlap what _IBAN masks.
+    spans = []
+    for begin, end, *_ in _outside_uuids(value):
+        text = value[begin:end]
+        for start in _IBAN_START.finditer(text):
+            length = _IBAN_LENGTHS.get(start[0][:2].upper())
+            tail = _IBAN_TAILS[length].match(text, start.end()) if length else None
+            if tail is not None:
+                iban = _IBAN_SEPARATORS.sub("", text[start.start():tail.end()]).upper()
+                if mod97(iban[4:] + iban[:4]) == 1:
+                    spans.append((begin + start.start(), begin + tail.end()))
+    return spans
+
+
+def _is_phone_number(number: str) -> bool:
     if _ISO_DATE.fullmatch(number):
+        return False
+    return number.startswith(("+", "0", "(")) or any(separator in number for separator in " ()/-")
+
+
+def _mask_phone_text(text: str, left: bool, right: bool) -> str:
+    pattern = _PHONE_AT_UUID[left, right]
+    parts = []
+    position = 0
+    while match := pattern.search(text, position):
+        if not _is_phone_number(match["number"]):
+            parts.append(text[position:match.end()])
+            position = match.end()
+            continue
+        start = match.start("number")
+        end = match.end("number")
+        while more := _PHONE_MORE[right].match(text, end):
+            end = more.end()
+        parts.extend((text[position:start], _FILL["phone"] * (end - start)))
+        position = end
+    parts.append(text[position:])
+    return "".join(parts)
+
+
+def _judged_length(text: str) -> int:
+    # The length that main judged: a run of one mask is a tag there. A run longer than its tag counts as the tag, a
+    # shorter one as itself, so a text is never judged longer than main judged it.
+    return len(text) - sum(max(0, len(run[0]) - len(_TAGS[run[1]])) for run in _FILLED.finditer(text))
+
+
+def _within_caps(key: str, value: str) -> bool:
+    return _judged_length(key) <= _KEY_LIMIT and _judged_length(value) <= _VALUE_LIMIT
+
+
+def _mask_key_value(match: re.Match) -> str:
+    if not _within_caps(match[2], match[4]):
         return match[0]
-    if number.startswith(("+", "0", "(")) or any(separator in number for separator in " ()/-"):
-        return match["prefix"] + "[redacted:phone]" + match["suffix"]
-    return match[0]
+    return match[1] + match[2] + match[3] + _FILL["name"] + ")"
+
+
+def _render_masks(plain: str, value: str, ibans: list[tuple[int, int]]) -> str:
+    # `plain` is the text before the IBAN, address and phone masks, `value` the same text with them. The checked IBANs
+    # win over what was masked inside them. A "Key (...)=(...)" detail is found on `plain`, so that a phone number
+    # which runs on across its closing parenthesis cannot hide it, and again on `value`, where a parenthesis inside
+    # a mask is gone as it is behind main's tags; its caps are judged on `value`. Each run of one mask becomes one tag.
+    chars = list(value)
+    for start, end in ibans:
+        chars[start:end] = _FILL["iban"] * (end - start)
+    for match in _KEY_VALUE.finditer(plain):
+        if match[4] and _within_caps("".join(chars[match.start(2):match.end(2)]), "".join(chars[match.start(4):match.end(4)])):
+            chars[match.start(4):match.end(4)] = _FILL["name"] * len(match[4])
+    value = _KEY_VALUE.sub(_mask_key_value, "".join(chars))
+    return _FILLED.sub(lambda match: _TAGS[match[1]], value)
 
 
 def _mask_names(value: str, *, error_context: bool) -> str:
@@ -129,10 +239,12 @@ def scrub_text(value: str, *, error_context: bool = False) -> str:
     value = _BEARER.sub("[redacted:token]", value)
     value = _JWT.sub("[redacted:token]", value)
     value = _EMAIL.sub("[redacted:email]", value)
-    value = _mask_outside_uuids(value, _IBAN, "[redacted:iban]")
-    value = _ADDRESS.sub("[redacted:address]", value)
-    value = _mask_outside_uuids(value, _PHONE, _mask_phone)
-    value = _KEY_VALUE.sub(r"\1([redacted:name])", value)
+    ibans = _checked_iban_spans(value)
+    plain = value
+    value = _mask_outside_uuids(value, _mask_iban_text)
+    value = _ADDRESS.sub(lambda match: _FILL["address"] * len(match[0]), value)
+    value = _mask_outside_uuids(value, _mask_phone_text)
+    value = _render_masks(plain, value, ibans)
     value = _OWNER_NAME.sub(r"\1[redacted:name]\2", value)
     value = _mask_names(value, error_context=error_context)
     return value + ("[truncated]" if truncated else "")
