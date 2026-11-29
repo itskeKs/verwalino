@@ -157,8 +157,10 @@ ledger row is updated or deleted.
 
 Owner decision #223 permits restoration, including from zero, through a new
 reasoned counter-entry. The remaining amount may not exceed the original amount
-or raw `reserve_contribution_headroom` plus the current remainder. The existing
-headroom formula is unchanged. Service validation and migration `0154`'s guard
+or raw `reserve_contribution_headroom` plus the current remainder. The headroom formula
+is unchanged except for the split-payer limit of revision 0213 (the reserve share of a payer
+whose separate reserve payment covers her Soll is capped at what the ledger correction leaves,
+see `docs/m4-weg-abrechnung.md`). Service validation and migration `0154`'s guard
 apply this same cap under the organization financial-input lock; a concurrent
 Hausgeld booking/reversal cannot make the check and insert observe different
 backing. For example, 300.00 → 100.00 → 300.00 retains -200.00 and +200.00;
