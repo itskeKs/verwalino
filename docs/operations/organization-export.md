@@ -290,6 +290,12 @@ below). In practice:
 - It is refused while the source organization still holds the archived
   administrator's address (the archive is imported beside the living
   original): that administrator then is such a placeholder too.
+- It is refused when the archive holds two active statements of one lease and
+  type whose periods overlap without identical bounds and that belong to
+  different accounting scopes (entity `accounting_scope_binding`): the database
+  refuses the second of their bindings as it refuses any new binding (0213). Two
+  overlapping statements of one scope, or one scope and one unclassified
+  statement, are restored in any row order.
 
 On a refusal the administrator sees the German message "Die Daten können unter
 den aktuellen Integritäts- und Freigaberegeln nicht importiert werden." with the

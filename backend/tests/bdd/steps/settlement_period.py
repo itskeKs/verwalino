@@ -656,6 +656,40 @@ def refused_by_other_scope(world):
     assert count == world.data["before"]
 
 
+@given("the tenancy has unclassified drafts for January through June 2026 and April through December 2026")
+def unclassified_overlapping_drafts(world):
+    world.data["drafts"] = []
+    for start, end in (("2026-01-01", "2026-06-30"), ("2026-04-01", "2026-12-31")):
+        answer = world.act("POST", "/api/settlements", json={
+            "property_id": world.data["property"]["id"], "lease_agreement_id": world.data["leases"][0]["id"],
+            "period_start": start, "period_end": end})
+        assert answer.status_code == 201, world.describe_response()
+        world.data["drafts"].append(answer.json())
+
+
+def classify_draft(world, draft, scope):
+    return world.act("POST", f"/api/accounting-scopes/{world.data['scopes'][scope]['id']}/bindings", json={
+        "resource_type": "settlement_run", "resource_id": world.data["drafts"][draft]["id"], "reason": "Bestehende Abrechnung zuordnen"})
+
+
+@when("the manager classifies the January through June 2026 draft into the first scope")
+def classify_first_draft(world):
+    answer = classify_draft(world, 0, 0)
+    assert answer.status_code == 201, world.describe_response()
+
+
+@when("the manager tries to classify the April through December 2026 draft into the second scope")
+def classify_second_draft(world):
+    world.data["before"] = len(world.act("GET", "/api/settlements", params={"property_id": world.data["property"]["id"]}).json())
+    world.response = classify_draft(world, 1, 1)
+
+
+@then("the April through December 2026 draft can still be classified into the first scope")
+def second_draft_still_unclassified(world):
+    answer = classify_draft(world, 1, 0)
+    assert answer.status_code == 201, world.describe_response()
+
+
 @when("the manager creates the January through June 2026 statement in the second scope")
 def identical_other_scope(world):
     world.response = scoped_statement(world, world.data["scopes"][1], "2026-01-01", "2026-06-30")

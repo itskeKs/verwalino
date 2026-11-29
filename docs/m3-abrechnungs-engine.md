@@ -54,6 +54,24 @@ periods remain possible after a property's start month changes. An
 inclusive period from 29 February 2024 through 28 February 2025 is twelve months
 and is accepted.
 
+Migration 0213 closes the second way into another scope: classifying an existing
+statement. A trigger on `accounting_scope_binding` checks each new binding of a
+lease run against every other active run of that lease and type with row security
+off and without returning row data. It refuses the binding (`23P01`, constraint
+`settlement_run_active_period`) when a non-identical overlap exists with a run
+that is bound to a different accounting scope; `POST
+/api/accounting-scopes/{scope_id}/bindings` then answers 409
+`settlement_period_conflict` with the message of 0182, the run stays as it was and
+can still be classified into the scope that holds the overlapping run. A run
+without a binding does not count, so two unclassified runs can be classified one
+after the other and an archive restore does not depend on row order; identical
+bounds, superseded runs, runs without a lease and other leases or types are not
+compared. The trigger takes the advisory lock of 0182, so a concurrent
+classification and a concurrent creation of one lease serialize. A run created
+in a scope is bound before its row exists and stays with 0182. Existing rows are
+not read or rewritten: an overlap that already exists across scopes stays
+readable and usable; only a new binding is refused.
+
 Period-conflict responses use `detail` objects with
 `code: "settlement_period_conflict"` and the unchanged German `message`.
 Mixed-batch errors retain their German `errors[].error` text and carry the same

@@ -1942,3 +1942,67 @@ async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_
         assert statement.status_code == 200, statement.text
         assert in_target_ids(before, mapping) == statement.json()
     await rent_db.rollback()
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+async def test_same_scope_overlapping_drafts_restore_in_any_row_order(rent_world, import_target, rent_db, export_store, reverse):
+    """The restore inserts every statement before its binding and orders the rows as the archive has them (issue #546)."""
+    async with api_client(rent_world) as api:
+        scope = await classify_scope(api, rent_world, rent_world['property'], 'MIET')
+        runs = []
+        for start, end in (('2026-01-01', '2026-06-30'), ('2026-04-01', '2026-12-31'), ('2026-09-01', '2026-11-30')):
+            created = await api.post('/api/settlements', json={
+                'property_id': str(rent_world['property']), 'lease_agreement_id': str(rent_world['lease']),
+                'period_start': start, 'period_end': end})
+            assert created.status_code == 201, created.text
+            runs.append(created.json()['id'])
+        for run in runs:
+            bound = await api.post(f'/api/accounting-scopes/{scope}/bindings', json={
+                'resource_type': 'settlement_run', 'resource_id': run, 'reason': 'Classify archived drafts'})
+            assert bound.status_code == 201, bound.text
+    files = unpack(await exported(rent_world))
+    for name in ('entities/settlement_run.jsonl', 'entities/accounting_scope_binding.jsonl'):
+        rows = files[name].splitlines(keepends=True)
+        assert len(rows) >= len(runs)
+        files[name] = b''.join(reversed(rows) if reverse else rows)
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('overlapping.tar.gz', repack(files))})
+        assert restored.status_code == 200, restored.text
+        mapped = [restored.json()['id_map']['settlement_run'][run] for run in runs]
+    held = (await rent_db.execute(text('''SELECT r.id::text,b.scope_id::text FROM settlement_run r
+        JOIN accounting_scope_binding b ON b.organization_id=r.organization_id AND b.settlement_run_id=r.id
+        WHERE r.organization_id=:org'''), import_target)).all()
+    assert sorted(run for run, _ in held) == sorted(mapped) and len({scope for _, scope in held}) == 1
+    await rent_db.rollback()
+
+
+async def test_an_archive_that_already_holds_overlapping_statements_in_two_scopes_is_refused(rent_world, import_target, rent_db, export_store):
+    """Documented limit (issue #546): the second binding of such a pair is refused as every new binding is."""
+    async with api_client(rent_world) as api:
+        scopes = [await classify_scope(api, rent_world, rent_world['property'], 'MIET') for _ in range(2)]
+        runs = []
+        for start, end in (('2026-01-01', '2026-06-30'), ('2026-04-01', '2026-12-31')):
+            created = await api.post('/api/settlements', json={
+                'property_id': str(rent_world['property']), 'lease_agreement_id': str(rent_world['lease']),
+                'period_start': start, 'period_end': end})
+            assert created.status_code == 201, created.text
+            runs.append(created.json()['id'])
+        for run in runs:
+            bound = await api.post(f'/api/accounting-scopes/{scopes[0]}/bindings', json={
+                'resource_type': 'settlement_run', 'resource_id': run, 'reason': 'Classify archived drafts'})
+            assert bound.status_code == 201, bound.text
+    files = unpack(await exported(rent_world))
+    name = 'entities/accounting_scope_binding.jsonl'
+    rows = [json.loads(line) for line in files[name].splitlines()]
+    crossed = next(row for row in rows if row.get('settlement_run_id') == runs[1])
+    crossed['scope_id'] = scopes[1]
+    files[name] = b''.join(json.dumps(row).encode() + b'\n' for row in rows)
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('crossed.tar.gz', repack(files))})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()['detail']['code'] == 'IMPORT_INTEGRITY_REFUSAL'
+        assert refused.json()['detail']['entity'] == 'accounting_scope_binding'
+    assert await rent_db.scalar(text('SELECT count(*) FROM settlement_run WHERE organization_id=:org'), import_target) == 0
+    await rent_db.rollback()
