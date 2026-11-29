@@ -5,6 +5,8 @@ from http import HTTPStatus
 import json
 import logging
 import random
+import re
+import string
 import time
 from urllib.parse import quote
 from uuid import UUID
@@ -12,6 +14,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from app.core import scrub as scrub_module
 from app.core.logging import RequestFormatter
 from app.core.scrub import scrub, scrub_text
 
@@ -329,28 +332,207 @@ def test_dotted_and_glued_ibans_next_to_a_uuid_are_masked_and_the_uuid_survives(
     assert iban.lower() not in filtered.lower()
 
 
-def test_generated_ibans_of_every_length_are_masked_whole_in_every_layout():
-    # ISO 13616: the check digits make the digits of BBAN + country + check leave remainder 1 modulo 97.
-    def digits(value):
-        return "".join(str(int(character, 36)) for character in value)
+# One valid IBAN per country of the SWIFT IBAN registry (89 countries, total lengths 15 to 33), built from the
+# registry's BBAN structures with the ISO 13616 check digits. They are synthetic, not accounts of anybody.
+REGISTRY_IBANS = """
+    AD1455142483H2AOKMDJIRY7 AE060419751600421143326 AL1486573123O4F3BHUA686IDQZW
+    AT801559630993348391 AZ36NXMZPYZKO08FMW2LPHWY8JKM BA508676505445170034
+    BE17010763716149 BG22ZCYC634503YTM1FWJF BH83WOHMOAO66AM6834SUA
+    BI5535035828468503294880912 BR1187495897155953543896973D5 BY442YIV0831GS29DBPFL771O7HT
+    CH0882377YFTJJSA8LQHU CR66697920844413056114 CY4923879554RWA449O0761RJNBV
+    CZ3036723233652725381715 DE85430689891957086386 DJ9705926290920904066350329
+    DK4734476082416559 DO29CAI612547866434021983683 EE844005020103276577
+    EG890673020132361579937103897 ES4054251105979290247234 FI6413280591530773
+    FK05SB073112313246 FO4307653338051916 FR8098903176460II0AWRXDNH90
+    GB46XSOW05536623954440 GE61CY7511807741522135 GI82IPPGP9W4HHLTRAL0ZVA
+    GL5084768952675897 GR210334810IEVDOMN6ZTR5O8TH GT57X4JE1JT56JKBJG8RCL3A0T42
+    HN06ZPZZ56295470910768190775 HR1677693710244864762 HU56653261733076376051100073
+    IE74GJTJ83875606389168 IL386892956478759258744 IQ18OQEY710445036634952
+    IS140464107022717297021654 IT75O3773654804XE944DBKNJQW JO25WZSU21370LM46FOAUFG4O02OEW
+    KW18ZOXOBBZL66IQAG4ASIJF5WCLSN KZ78615HVVXPRO06IS3C LB701990DUNII99G2EMA4HKKWNYH
+    LC44UWHLNAFLFU68I9XLJYBXLATJRXUN LI392437810YD8URD7S0C LT086072812257922997
+    LU40962JZWJJ5QK7CGV2 LV97MJNYE53U3E3U9JNJ0 LY89607027643374590068137
+    MC29486941628848WFJNZYJ0F54 MD59HFU8L0R58P5RPCSJVDJU ME70236773473662052056
+    MK82894WX5KDB6QD866 MN798252639024089600 MR7159759218857553300300854
+    MT05OFOT71197QZCL7INEJ8I1KAG4ZW MU14AXSX8311471076700157018QUG NI26RDZO97125283837968717264
+    NL18KWKG4798674204 NO1897713777999 OM58424YLKEGLCWW32EUGR5
+    PK98APEF99T12L5RRSR3B2L4 PL51117239699188080921817602 PS37LQKGS72OLK4Q4J2JK513Q9ZKQ
+    PT41310627097342602326883 QA86IHGDBRCLHYL2C8HPKO3OVOUBD RO34TTBF2TIVRFCDUJQIEP4Y
+    RS78847285380489166537 RU69056801733406588ZOUGIXUT23IR9M SA4494XFFTWH5A2S4Z5BJYPT
+    SC05VCMM32403372843408208145MTD SD2993880047668847 SE3255586387768052701622
+    SI28978512042861450 SK1875234002244715958360 SM96X2324803363981SVXBDMBGO
+    SO581271891680772921805 ST40807683619327003256859 SV13GDHL89661679106704027255
+    TL223033631447975847449 TN6959765284719042288673 TR380676486HS4NS0JMWDXT505
+    UA82474617DUUIXMJDH9KEH356I80 VA66667982836427519056 VG02LBGQ0203833706088368
+    XK599958510861349741 YE87EAFB2439ZTBP17J17QAGD2QGPJ
+""".split()
+REGISTRY_LENGTHS = {iban[:2]: len(iban) for iban in REGISTRY_IBANS}
+# The pattern of main before dotted and glued IBANs were added: what the new masks may only add to.
+MAIN_IBAN = re.compile(r"(?<![^\W\d_])[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]){11,30}(?![^\W_])", re.I)
 
-    generator = random.Random(418)
-    befores = ["", "IBAN ", "Konto", "x", "iban:", "https://bank.example/", '{"iban":"', "a1", "("]
-    afters = ["", ".", ",", ")", " invalid", " test", ".Danke", "/details", '"}', " ungültig", "\n", ": ok"]
-    leaks = []
-    for _ in range(3000):
-        country = generator.choice(["DE", "GB", "FR", "NL", "AT", "CH", "TR", "AE"])
+
+def iban_digits(value):
+    return "".join(str(int(character, 36)) for character in value)
+
+
+def iban_with_check_digits(country, bban):
+    # ISO 13616: the digits of BBAN + country + check leave remainder 1 modulo 97.
+    iban = f"{country}{98 - int(iban_digits(bban + country + '00')) % 97:02d}{bban}"
+    assert int(iban_digits(iban[4:] + iban[:4])) % 97 == 1
+    return iban
+
+
+def in_groups(iban, separator):
+    return separator.join(iban[start:start + 4] for start in range(0, len(iban), 4))
+
+
+def readable_groups(iban, filtered):
+    return [iban[start:start + 4] for start in range(0, len(iban) - 3, 4) if iban[start:start + 4].lower() in filtered.lower()]
+
+
+def poisoned_token(generator, lead, iban, separator):
+    # A token "CC99" whose own check digits make the text behind it a valid IBAN of CC's registry length that ends
+    # inside the real IBAN, at a group boundary when the groups are separated; None when no country length fits.
+    gap = sum(character.isalnum() for character in lead)
+    fits = [code for code, length in REGISTRY_LENGTHS.items() if gap < length - 4 < gap + len(iban) and (length - 4 - gap) % (4 if separator else 1) == 0]
+    if not fits:
+        return None
+    code = generator.choice(sorted(fits))
+    behind = "".join(character for character in lead + iban if character.isalnum())[:REGISTRY_LENGTHS[code] - 4]
+    return code + iban_with_check_digits(code, behind)[2:4]
+
+
+def test_generated_ibans_of_every_registry_length_are_masked_whole_in_every_layout_behind_any_token():
+    # Nothing in front of a valid IBAN may end a mask inside it: a unit "WE51", a mandate "MD47", the "DB11" or
+    # "DE21" inside a BIC, and a token whose own check digits make a shorter IBAN that ends inside the real one.
+    generator = random.Random(924)
+    countries = sorted(REGISTRY_LENGTHS)
+    plain = ["", "IBAN ", "Konto", "x", "iban:", "https://bank.example/", '{"iban":"', "a1", "(", "Einheit WE51 IBAN ", "BIC DEUTDEDB110 IBAN ", "BIC NOLADE21KIE IBAN "]
+    afters = ["", ".", ",", ")", " invalid", " test", ".Danke", "/details", '"}', " ungültig", "\n", ": ok", " abgelehnt"]
+    leaks, poisoned = [], 0
+    for _ in range(6000):
+        country = generator.choice(countries)
         alphabet = "0123456789" if generator.random() < 0.7 else "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-        bban = "".join(generator.choice(alphabet) for _ in range(generator.randint(11, 30)))
-        iban = f"{country}{98 - int(digits(bban + country + '00')) % 97:02d}{bban}"
-        assert int(digits(iban[4:] + iban[:4])) % 97 == 1
+        iban = iban_with_check_digits(country, "".join(generator.choice(alphabet) for _ in range(REGISTRY_LENGTHS[country] - 4)))
         separator = generator.choice(["", " ", ".", "-"])
-        shown = separator.join(iban[start:start + 4] for start in range(0, len(iban), 4))
-        text = generator.choice(befores) + (shown.lower() if generator.random() < 0.3 else shown) + generator.choice(afters)
+        shown = in_groups(iban, separator)
+        lead = generator.choice(plain)
+        kind = generator.randrange(3)
+        if kind == 1:
+            lead = f"{generator.choice(string.ascii_uppercase)}{generator.choice(string.ascii_uppercase)}{generator.randrange(100):02d} " + lead
+        elif kind == 2:
+            token = poisoned_token(generator, lead if lead.endswith(" ") else lead + " ", shown, separator)
+            if token is not None:
+                lead = f"{token} " + (lead if lead.endswith(" ") else lead + " ")
+                poisoned += 1
+        text = lead + (shown.lower() if generator.random() < 0.3 else shown) + generator.choice(afters)
         filtered = scrub_text(text)
-        if "[redacted:iban]" not in filtered or any(iban[start:start + 4].lower() in filtered.lower() for start in range(0, len(iban) - 3, 4)):
+        if "[redacted:iban]" not in filtered or readable_groups(iban, filtered):
             leaks.append((text, filtered))
+    assert poisoned > 500
     assert leaks == []
+
+
+@pytest.mark.parametrize("text", [
+    "Einheit WE51 IBAN DE89-3704-0044-0532-0130-00 abgelehnt", "Einheit WE51 IBAN DE89 3704 0044 0532 0130 00 abgelehnt",
+    "Einheit WE51 IBAN DE89370400440532013000 abgelehnt", "Einheit MD47 IBAN DE89-3704-0044-0532-0130-00 abgelehnt",
+])
+def test_a_token_before_an_iban_of_the_old_layouts_leaves_the_mask_exactly_as_the_old_pattern_made_it(text):
+    assert scrub_text(text) == MAIN_IBAN.sub("[redacted:iban]", text) == "Einheit [redacted:iban] abgelehnt"
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("Einheit WE60 IBAN DE89.3704.0044.0532.0130.00 abgelehnt", "Einheit WE60 IBAN [redacted:iban] abgelehnt"),
+    ("Einheit MD47 IBAN DE89.3704.0044.0532.0130.00 abgelehnt", "Einheit MD47 IBAN [redacted:iban] abgelehnt"),
+    ("BIC DEUTDEDB110 IBAN GB82.WEST.1234.5698.7654.32.", "BIC DEUTDEDB110 IBAN [redacted:iban]."),
+    ("BIC NOLADE21KIE IBAN DE89.3704.0044.0532.0130.00", "BIC NOLADE21KIE IBAN [redacted:iban]"),
+])
+def test_a_token_before_a_dotted_iban_stays_readable_and_the_iban_is_masked_whole(text, expected):
+    assert scrub_text(text) == expected
+
+
+def test_the_iban_masks_only_add_to_what_the_pattern_of_main_masked():
+    # Differential guard on generated text: every character that MAIN_IBAN alone masks is inside a masked span.
+    generator = random.Random(418)
+    codes = sorted(REGISTRY_LENGTHS) + ["WE", "DB", "AB", "MD", "ZZ"]
+
+    def piece():
+        kind = generator.randrange(9)
+        if kind == 0:
+            return generator.choice(codes) + f"{generator.randrange(100):02d}"
+        if kind == 1:
+            return "".join(generator.choice(string.digits) for _ in range(generator.randint(1, 8)))
+        if kind == 2:
+            return "".join(generator.choice(string.ascii_letters) for _ in range(generator.randint(1, 8)))
+        if kind == 3:
+            return generator.choice([" ", "-", ".", "  ", " - ", ".\n", "/", "_"])
+        if kind == 4:
+            return in_groups(generator.choice(REGISTRY_IBANS), generator.choice(["", " ", ".", "-"]))
+        if kind == 5:
+            return generator.choice(REGISTRY_IBANS)[:generator.randint(4, 20)]
+        if kind == 6:
+            return generator.choice(["IBAN", "BIC", "Konto", "Einheit"]) + generator.choice([" ", ": ", ""])
+        return "".join(generator.choice(string.ascii_uppercase + string.digits) for _ in range(generator.randint(2, 12)))
+
+    trimmed = []
+    old_spans = 0
+    for _ in range(4000):
+        text = "".join(piece() for _ in range(generator.randint(2, 14)))
+        spans = scrub_module._iban_spans(text)
+        assert all(first[1] <= second[0] for first, second in zip(spans, spans[1:]))
+        for old in MAIN_IBAN.finditer(text):
+            old_spans += 1
+            if not any(start <= old.start() and old.end() <= end for start, end in spans):
+                trimmed.append((text, old.span(), spans))
+    assert old_spans > 1000
+    assert trimmed == []
+
+
+@pytest.mark.parametrize("iban", REGISTRY_IBANS)
+def test_an_iban_of_every_registry_country_is_masked_whole_dotted_and_glued(iban):
+    for text, expected in [
+        (f"IBAN {in_groups(iban, '.')} abgelehnt", "IBAN [redacted:iban] abgelehnt"),
+        (f"Konto{iban}.", "Konto[redacted:iban]."),
+        (f"Kto:{in_groups(iban.lower(), '.')},", "Kto:[redacted:iban],"),
+        (f"{in_groups(iban, ' ')};", "[redacted:iban];"),
+    ]:
+        assert scrub_text(text) == expected
+
+
+@pytest.mark.parametrize("country", sorted(REGISTRY_LENGTHS))
+def test_dotted_or_glued_candidates_of_another_length_than_the_registry_stay_readable(country):
+    # A valid checksum alone is no IBAN: the length of the country decides, which keeps host names, file names
+    # and module paths readable. Compact, spaced and hyphenated layouts keep the pattern of main, which has no such rule.
+    for length in (REGISTRY_LENGTHS[country] - 1, REGISTRY_LENGTHS[country] + 1, REGISTRY_LENGTHS[country] + 3):
+        iban = iban_with_check_digits(country, "".join(str((position * 7 + 3) % 10) for position in range(length - 4)))
+        for text in (in_groups(iban, "."), "Konto" + iban, "Konto" + in_groups(iban, ".") + "."):
+            assert scrub_text(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "host web31.int.verwalino.net", "web31.int.verwalino.net:8443/health", "backup-db11.eu-central.verwalino.net",
+    "host jjg56.staging.backup.backup.net", "Datei reportjs58-2023-draft-invoice.log", "Datei rechnungdr49-report-abrechnung.json",
+    "Rechnung EW41.5125.2932.4336.6691", "Rechnung KR25.0334.815.576.198",
+    "image registry.example.com/verwalino/example:fa74.0cf50c72.f74b6ac8", "image registry.example.com/verwalino/int:mj97.18246761.db4a4ba0",
+    "File app.api.zk99.kontoauszug_statement.run", "File app.core.qy41.kontoauszug_ledger.Job",
+])
+def test_host_file_invoice_image_and_module_names_with_two_letters_and_two_digits_stay_readable(text):
+    # The first version of the checked pass masked about one in a hundred of such names by chance.
+    assert scrub_text(text) == text
+
+
+@pytest.mark.parametrize("lookalike", ["\u017f", "\u212a", "\u0131", "\u0660", "\u0663"], ids=["long-s", "kelvin-sign", "dotless-i", "arabic-zero", "arabic-three"])
+def test_case_folding_and_digit_lookalikes_in_an_iban_candidate_never_raise(lookalike):
+    for text in (f"DE89.3704.0044.0532.013{lookalike}.00", f"Konto{lookalike}E89370400440532013000", f"{lookalike}E89.3704.0044.0532.0130.00", f"DE{lookalike}9.3704.0044.0532.0130.00"):
+        assert isinstance(scrub_text(text), str)
+
+
+def test_a_long_s_counts_as_an_s_in_every_layout_like_in_the_pattern_of_main():
+    # The patterns fold case without re.A, so "ſ" is an "s" for the old pattern and for the checked pass alike.
+    assert MAIN_IBAN.sub("[redacted:iban]", "GB82 WEſT 1234 5698 7654 32") == "[redacted:iban]"
+    assert scrub_text("GB82 WEſT 1234 5698 7654 32") == "[redacted:iban]"
+    assert scrub_text("IBAN GB82.WEſT.1234.5698.7654.32") == "IBAN [redacted:iban]"
+    assert scrub_text("KontoGB82WEſT12345698765432") == "Konto[redacted:iban]"
 
 
 @pytest.mark.parametrize("text", [
@@ -375,6 +557,7 @@ def test_error_logs_and_tracker_events_mask_punctuated_phones_and_dotted_or_glue
 
 @pytest.mark.parametrize("unit", [
     "0151 ", "030/", "(0", "+49 ", "1.", "a1.", "0.", "ab12.", "ab12 ", "ab12", "DE89.3704.", "de89 3704.0044 ", "KontoDE89", "9 ", "-0", " (0",
+    "DE89.", "DE89 ", "NO93.", "GB82-", "NL91 ", "MD47 ab ", "DE89 3704 0044 0532 0130 0", "IBAN DE89.3704.0044.0532.0130.00 ",
 ])
 def test_phone_and_iban_rules_scan_long_repetitions_within_two_seconds(unit):
     text = unit * (20000 // len(unit))

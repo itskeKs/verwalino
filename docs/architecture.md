@@ -622,9 +622,12 @@ bound parameters. Canonical hexadecimal UUID spans (`8-4-4-4-12`, case-insensiti
 are excluded from IBAN and phone matching so diagnostic identifiers, including
 all-numeric UUIDs, remain complete. Phone matching treats excluded UUID edges as
 token boundaries and retains surrounding phone-grammar separators, including
-whitespace, while masking adjacent phone numbers. Other
-IBAN-shaped candidates are conservatively redacted even with an invalid country,
-length or checksum; the filter does not validate bank details. UUID-shaped values
+whitespace, while masking adjacent phone numbers. IBAN-shaped
+candidates with spaces, hyphens or nothing between the groups are conservatively redacted even
+with an invalid country, length or checksum. A candidate with dots between the groups, or glued to a
+preceding word, is redacted only for a country of the SWIFT IBAN registry, with that country's length
+and a valid ISO 13616 checksum, and every such candidate is tried on its own start, so a token in
+front of an IBAN cannot end a mask inside it. The filter does not look up bank details. UUID-shaped values
 in credentials or URL queries still follow the normal secret/query redaction.
 Text filtering remains bounded to the first 8192 characters per string.
 No person directory is loaded: names are matched heuristically,
