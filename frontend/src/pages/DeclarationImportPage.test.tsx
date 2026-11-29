@@ -669,7 +669,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
     expect(screen.getByRole("link", { name: "Nachtrag oder Teilungserklärung einlesen" })).toHaveAttribute(
       "href", "/objekte/property-1/teilungserklaerung/import",
     );
-    expect(screen.getByText("1 Dokumente · 0 Regeln")).toBeVisible();
+    expect(screen.getByText("1 Quelldokument · 0 Regeln")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
     expect(screen.getByLabelText("Gebäudeteil")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Gebäudeteil"), { target: { value: "" } });
