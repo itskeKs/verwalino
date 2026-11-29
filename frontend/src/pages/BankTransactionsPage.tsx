@@ -429,7 +429,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
         if (cancelled) return;
         const scopedUnits = units.filter(unit => unit.property_id === account.property_id);
         const unitIds = new Set(scopedUnits.map(unit => unit.id));
-        const scopedOwnership = ownership.filter(item => unitIds.has(item.unit_id));
+        const scopedOwnership = ownership.filter(item => unitIds.has(item.unit_id) && !item.corrected_at);
         const ownerIds = new Set(scopedOwnership.map(item => item.owner_profile_id));
         setTargets({ units: scopedUnits, leases: leases.filter(lease => unitIds.has(lease.unit_id)), owners: owners.filter(owner => ownerIds.has(owner.id)), tenants, persons, ownership: scopedOwnership });
         setTargetError(null);

@@ -110,6 +110,11 @@ incomplete MEA/ownership bases and partial scopes are explicitly rejected.
 The distribution uses the owners on the due date, for co-ownership their
 positive shares within the unit, and the existing cent-exact remainder distribution.
 10,000 EUR on MEA 300/300/400 yields 3,000/3,000/4,000 EUR.
+A levy is allocated to the uncorrected ownership entries of the due date only. The database
+refuses a counting allocation on an entry that was already corrected when the levy was created
+(revision 0213, `Allocation does not match due-date ownership`), whoever inserts it; an allocation
+that still names the entry it was calculated from, corrected after the levy, stays valid, and an
+archive of that state is restored as it was.
 
 Amounts, due dates, scopes and shares remain immutable after creation. Historical
 unlinked levies remain usable in accounts and dunning and show “ohne Beschlussbezug”.

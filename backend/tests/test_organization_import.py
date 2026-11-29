@@ -787,6 +787,48 @@ async def test_import_restores_the_superseded_allocations_of_a_moved_levy_with_t
     await rent_db.rollback()
 
 
+async def test_import_restores_a_levy_allocation_that_names_an_ownership_row_corrected_after_the_levy(
+    levy_db, scope_seed, import_target, rent_db, export_store,
+):
+    ids = {'org': scope_seed['org_a_id'], 'actor': scope_seed['user_a_admin_id'],
+        'property': uuid.uuid4(), 'scope': uuid.uuid4(), 'unit': uuid.uuid4(), 'owner': uuid.uuid4(),
+        'person': uuid.uuid4(), 'history': uuid.uuid4()}
+    await levy_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Corrected WEG','WEG')"), ids)
+    await levy_db.execute(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by) VALUES (:scope,:org,:property,'WEG','Corrected WEG','2025-01-01',true,'REVIEWED',:actor)"), ids)
+    for statement in (
+        "INSERT INTO unit(id,organization_id,property_id,number,usage_type,mea) VALUES (:unit,:org,:property,'Archive unit','WOHNUNG',1000)",
+        "INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,'Berta','Archive')",
+        "INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)",
+        "INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (:history,:org,:unit,:owner,'2025-01-01')",
+    ):
+        await levy_db.execute(text(statement), ids)
+    ids.update(units=[ids['unit']], owners=[ids['owner']], histories=[ids['history']], legacy_meas=[1000])
+    await levy_db.commit()
+    levy = await legacy_levy(levy_db, ids)
+    await levy_db.execute(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:scope,:actor,ARRAY['read','prepare','export'],:actor,'Archive a corrected levy basis')"), ids)
+    await levy_db.commit()
+    async with levy_client(ids, 'actor') as api:
+        # The share is corrected after the levy: the owner of the due date stays the same, so the allocation does not
+        # move and keeps naming the row it was calculated from, which is now a corrected row.
+        corrected = await api.post(f"/api/ownership/{ids['history']}/correction", json={'valid_from': '2025-01-01', 'mea_share': '50'})
+        assert corrected.status_code == 201, corrected.text
+        answer = await api.post('/api/organizations/export')
+        assert answer.status_code == 200, answer.text
+    files = unpack(answer.content)
+    allocations = [json.loads(line) for line in files['entities/special_levy_allocation.jsonl'].splitlines()]
+    assert [row['ownership_history_id'] for row in allocations] == [str(ids['history'])]
+    await source_organization_deleted(rent_db, ids['org'], ids['actor'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('corrected.tar.gz', repack(files))})
+        assert answer.status_code == 200, answer.text
+        mapping = answer.json()['id_map']
+    restored = (await rent_db.execute(text("""SELECT a.amount, h.corrected_at IS NOT NULL FROM special_levy_allocation a
+        JOIN ownership_history h ON h.id=a.ownership_history_id WHERE a.special_levy_id=:levy"""),
+        {'levy': uuid.UUID(mapping['special_levy'][str(levy)])})).all()
+    assert [tuple(row) for row in restored] == [(Decimal('1200.00'), True)]
+    await rent_db.rollback()
+
+
 async def levy_notice_source(db, seed):
     """A WEG with three owners and one live grant: everything an issued levy notice needs, nothing revoked.
 
