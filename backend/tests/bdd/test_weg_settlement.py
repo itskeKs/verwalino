@@ -877,7 +877,6 @@ def recipients_on_the_page(browser_world, dated_soll):
             for width in (1280, 360):
                 await b.page.set_viewport_size({'width': width, 'height': 1000})
                 await capture(width)
-            return
         for width in (1280, 360):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             clara = b.page.get_by_role('region', name='Hausgeld-Abgleich · Clara Roth', exact=True)

@@ -20,6 +20,7 @@ from app.services.weg_jahresabrechnung_pdf import WegDisplayNames, build_weg_jah
 from app.services.weg_owner_balance import owner_balance_results
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_m4_weg import _finalize_single_run, _single_unit_weg
+from tests.test_m4_weg import m4_seed as m4_seed  # the two-unit WEG fixture
 from tests.test_reserve_ledger import pdf_text
 from tests.test_weg_statement_resolution import _frozen, _link, _meeting, _resolution
 
@@ -494,7 +495,7 @@ async def test_a_statement_of_an_engine_before_the_spitze_per_unit_freezes_no_re
 
 
 @pytest.mark.asyncio
-async def test_a_sibling_unit_keeps_its_own_owner(client_a_admin, m4_seed, migrator_session):
+async def test_a_sibling_unit_keeps_its_own_owner(client_a_admin, m4_seed):  # noqa: F811
     from tests.test_m4_weg import _create_and_finalize_plan
     api, w = client_a_admin, m4_seed
     plan = await _create_and_finalize_plan(api, w)
