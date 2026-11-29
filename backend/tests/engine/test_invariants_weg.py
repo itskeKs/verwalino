@@ -31,7 +31,7 @@ from app.engine.types import (
     WegCostPositionInput,
     WirtschaftsplanInput,
 )
-from app.engine.weg import compute_weg_jahresabrechnung
+from tests.engine.weg_support import compute_with_unit_plan as compute_weg_jahresabrechnung, with_unit_plan
 from app.engine.wirtschaftsplan import compute_wirtschaftsplan
 
 pytestmark = [pytest.mark.no_db, pytest.mark.slow]
@@ -107,7 +107,7 @@ class TestI4A_SumEqualsTotal:
 
 
 # ===========================================================================
-# I4-C: Abrechnungsspitze == cost + planned reserve - plan advance - levy Soll (per owner AND Σ, no drift).
+# I4-C: Abrechnungsspitze == cost + planned reserve - plan advance - levy Soll (per unit AND Σ, no drift).
 # ===========================================================================
 class TestI4C_SpitzeIstMinusSoll:
     @settings(max_examples=200)
@@ -149,29 +149,34 @@ class TestI4C_SpitzeIstMinusSoll:
             special_levies=tuple(OwnerLevyInput(_U(100 + i), _U(60), _U(10 + i), date(2025, 6, 1), amount)
                 for i, amount in enumerate(distribute_amount(levy, meas))),
         )
+        inp = with_unit_plan(inp)
         r = compute_weg_jahresabrechnung(inp)
-        # Planned reserve and levy are owner Soll, while costs stay separate.
+        # Planned reserve and levy are Soll, while costs stay separate. One owner per unit here: the owner
+        # receives the unit's Spitze, the unit's Soll is the owner's (#899).
         for o in r.owners:
             assert o.abrechnungsspitze == o.owner_cost_total + o.plan_reserve_soll - o.plan_advance - o.levy_soll
-        # No drift over owners, including the planned reserve and the levy.
+        for u in r.units:
+            assert u.abrechnungsspitze == u.cost_total + u.plan_reserve_soll - u.plan_advance - u.levy_soll
+            assert sum((x.amount for x in u.recipients), Decimal("0.00")) == u.abrechnungsspitze
+        # No drift over units and owners, including the planned reserve and the levy.
         sum_spitze = sum((o.abrechnungsspitze for o in r.owners), Decimal("0.00"))
         assert sum(o.levy_soll for o in r.owners) == levy
+        assert sum_spitze == sum((u.abrechnungsspitze for u in r.units), Decimal("0.00"))
         assert sum_spitze == (r.cost_total + sum((o.plan_reserve_soll for o in r.owners), Decimal("0.00"))
                               - r.plan_advances_total - levy)
         assert r.abrechnungsspitze_total == sum_spitze
-        # The frozen payload alone rebuilds every Spitze: result cost total plus the frozen Soll
-        # inputs (planned reserve, Hausgeld, levies), to the cent (#449).
+        # The frozen payload alone rebuilds every unit's Spitze: result cost total plus the frozen Soll
+        # inputs (planned reserve, Hausgeld, levies), to the cent (#449, #899).
         payload = build_weg_snapshot_payload(inp, r)
         inputs = payload["inputs"]
-        for frozen in payload["result"]["owners"]:
-            owner = frozen["owner_profile_id"]
-            rebuilt = (Decimal(frozen["owner_cost_total"])
-                       + sum((Decimal(x["plan_reserve_total"]) for x in inputs["plan_reserve"]
-                              if x["owner_profile_id"] == owner), Decimal("0.00"))
-                       - sum((Decimal(x["plan_advance_total"]) for x in inputs["plan_advances"]
-                              if x["owner_profile_id"] == owner), Decimal("0.00"))
+        for frozen in payload["result"]["units"]:
+            unit = frozen["unit_id"]
+            planned = next((x for x in inputs["plan_units"] if x["unit_id"] == unit), None) or {}
+            rebuilt = (Decimal(frozen["cost_total"])
+                       + Decimal(planned.get("plan_reserve_total", "0.00"))
+                       - Decimal(planned.get("plan_advance_total", "0.00"))
                        - sum((Decimal(x["amount"]) for x in inputs.get("special_levies", [])
-                              if x["owner_profile_id"] == owner), Decimal("0.00")))
+                              if x["unit_id"] == unit), Decimal("0.00")))
             assert rebuilt == Decimal(frozen["abrechnungsspitze"])
 
 
@@ -440,8 +445,9 @@ class TestI4H_Determinism:
 
 
 # ===========================================================================
-# I4-J: a unit's owners always bear exactly the unit's share (#404).
-#   Co-owner shares are ratios of any positive scale; a sole owner weighs 1.
+# I4-J: the owners of a unit on the key date always bear exactly the unit's share (#404, #899).
+#   Co-owner shares are ratios of any positive scale; a sole owner weighs 1. The costs of a unit
+#   belong to its owners on the key date, the last day of the settlement period.
 # ===========================================================================
 def _share_values():
     """Any positive share with the six decimals the column stores, from 0.000001 to 1000."""
@@ -468,30 +474,30 @@ def _owner_timelines(draw):
 
 class TestI4J_UnitOwnersBearTheUnitShare:
     @settings(max_examples=300)
-    @given(
-        timeline=_owner_timelines(),
-        sp_from=st.dates(min_value=date(2024, 1, 1), max_value=date(2026, 12, 31)),
-        sp_days=st.integers(min_value=1, max_value=700),
-    )
-    def test_owner_weights_sum_to_the_unit_share_for_any_positive_scale(self, timeline, sp_from, sp_days):
+    @given(timeline=_owner_timelines())
+    def test_the_owners_on_the_key_date_bear_exactly_the_unit_for_any_positive_scale(self, timeline):
         from fractions import Fraction
 
-        from app.engine.periods import day_count, overlap_days
-        from app.engine.weg import _owner_time_weight, _unit_owner_spans
+        from app.engine.weg import _key_date_recipients, _unit_owner_spans
 
         unit_id, owners = timeline
-        sp_to = sp_from + timedelta(days=sp_days - 1)
+        unit = UnitInput(id=unit_id, number="1", usage_type="WOHNUNG", mea=Decimal(1))
         cover = build_owner_cover(unit_id, YEAR_START, YEAR_END, owners)
-        spans = _unit_owner_spans(UnitInput(id=unit_id, number="1", usage_type="WOHNUNG", mea=Decimal(1)), cover)
+        spans = _unit_owner_spans(unit, cover)
         # The spans tile the settlement period without gap or overlap ...
         assert spans[0].start == YEAR_START and spans[-1].end == YEAR_END
         assert all(a.end + timedelta(days=1) == b.start for a, b in zip(spans, spans[1:]))
         # ... in every span the owners' fractions are exactly the whole unit ...
         assert all(sum(span.fractions.values(), Fraction(0)) == 1 for span in spans)
-        # ... so for any service period the owners together carry exactly the service-period
-        # days inside the settlement period: no day is lost, none is charged twice.
-        total = sum((_owner_time_weight(spans, i, sp_from, sp_to) for i in range(len(cover))), Fraction(0))
-        assert total == Fraction(overlap_days(sp_from, sp_to, YEAR_START, YEAR_END), day_count(sp_from, sp_to))
+        # ... so the owners of the key date, and only they, bear the unit: a sole owner all of it, co-owners
+        # their share over the sum of the shares active on that day, whatever the scale.
+        recipients = dict(_key_date_recipients(unit, cover, spans, YEAR_END))
+        active = [o for o in owners if o.valid_from <= YEAR_END and (o.valid_to is None or o.valid_to >= YEAR_END)]
+        assert set(recipients) == {o.owner_profile_id for o in active}
+        assert sum(recipients.values(), Fraction(0)) == 1
+        if len(active) > 1:
+            total = sum((Fraction(o.mea_share) for o in active), Fraction(0))
+            assert recipients == {o.owner_profile_id: Fraction(o.mea_share) / total for o in active}
 
     @settings(max_examples=150)
     @given(
@@ -501,13 +507,14 @@ class TestI4J_UnitOwnersBearTheUnitShare:
         meas=st.lists(mea_values(), min_size=2, max_size=3),
         cost=money_amounts(min_eur=1, max_eur=50000),
     )
-    def test_accepted_scales_charge_every_owner_its_exact_share_within_one_cent(
+    def test_accepted_scales_charge_every_owner_on_the_key_date_its_exact_share_within_one_cent(
         self, seat_weights, scale, changes, meas, cost
     ):
         """Unit 0 has one co-owner per seat; a seat may change hands during the year. The seat
-        shares add up to 1 (or 100) as stored (six decimals), so every day is accepted. Every
-        owner is charged within a cent of cost * unit key share * seat fraction * days / 365,
-        and everything is charged exactly once."""
+        shares add up to 1 (or 100) as stored (six decimals), so every day is accepted. The owner
+        of each seat on the key date is charged within a cent of cost * unit key share * seat
+        fraction (an earlier holder of the seat is charged nothing), and everything is charged
+        exactly once."""
         from fractions import Fraction
 
         shares = [(Decimal(w) / Decimal(sum(seat_weights)) * scale).quantize(Decimal("0.000001"))
@@ -526,9 +533,9 @@ class TestI4J_UnitOwnersBearTheUnitShare:
                 owner, next_id = _U(next_id), next_id + 1
                 owners.append(OwnerPeriodInput(unit_id=_U(10), owner_profile_id=owner, valid_from=start,
                                                valid_to=end, mea_share=share))
-                days = (min(end or YEAR_END, YEAR_END) - max(start, YEAR_START)).days + 1
-                exact[owner] = (Fraction(cost) * Fraction(meas[0]) / mea_total
-                                * Fraction(max(days, 0), 365) * Fraction(share) / share_total)
+                if end is None:  # the holder of the seat on 31.12.
+                    exact[owner] = (Fraction(cost) * Fraction(meas[0]) / mea_total
+                                    * Fraction(share) / share_total)
         for i in range(1, len(meas)):
             owner, next_id = _U(next_id), next_id + 1
             owners.append(OwnerPeriodInput(unit_id=_U(10 + i), owner_profile_id=owner,
@@ -548,5 +555,6 @@ class TestI4J_UnitOwnersBearTheUnitShare:
         ))
         assert sum((o.owner_cost_total for o in r.owners), Decimal("0.00")) == cost
         assert sum(exact.values(), Fraction(0)) == Fraction(cost)
+        assert {o.owner_profile_id for o in r.owners} == set(exact)
         for o in r.owners:
             assert abs(Fraction(o.owner_cost_total) - exact[o.owner_profile_id]) < Fraction(1, 100)

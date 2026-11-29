@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
-import type { EconomicPlan, OwnerProfile, Person, Property, WegLine, WegRun } from "../api/types";
+import type { EconomicPlan, OwnerProfile, Person, Property, WegLine, WegOwnerBalance, WegRun } from "../api/types";
 import { WegSettlementDetailPage } from "./WegSettlementDetailPage";
 
 const seller = "00000000-0000-0000-0000-000000000001";
@@ -100,6 +100,70 @@ it("shows the frozen Hausgeld balance separately from the resolved Spitze", asyn
   expect(screen.getByText(/Nur die Abrechnungsspitze ist beschlossen/)).toBeVisible();
 });
 
+const unitSpitze = (over: Partial<NonNullable<WegOwnerBalance["units"]>[number]> = {}) => ({
+  unit_number: "1", key_date: "2026-12-31", cost_total: "13500.00", plan_reserve_soll: "0.00", plan_advance: "12000.00",
+  levy_soll: "0.00", abrechnungsspitze: "1500.00", amount: "1500.00", ...over });
+
+it("shows the Spitze of a unit apart from the Hausgeld block, to the owner on the key date only (#899)", async () => {
+  const run = { ...draft(), status: "finalized" as const, engine_version: "m4.14.0",
+    // The seller bears no cost: the engine writes only her zero totals, no cost line.
+    lines: [{ ...frozenLine("seller", seller, "0.00"), line_type: "OWNER_COST_TOTAL", label: "Summe anteilige Kosten (Ist)", note: null },
+      frozenLine("buyer", buyer, "13500.00")],
+    owner_results: [
+      { owner_profile_id: seller, owner_cost_total: "0.00", plan_soll: "6000.00", paid: "6000.00", abrechnungsspitze: "0.00",
+        account_balance: "0.00", payment_amount: "0.00", units: [],
+        ownership_periods: [{ unit_number: "1", valid_from: "2026-01-01", valid_to: "2026-06-30" }] },
+      { owner_profile_id: buyer, owner_cost_total: "13500.00", plan_soll: "6000.00", paid: "6000.00", abrechnungsspitze: "1500.00",
+        account_balance: "0.00", payment_amount: "1500.00", units: [unitSpitze()],
+        ownership_periods: [{ unit_number: "1", valid_from: "2026-07-01", valid_to: "2026-12-31" }] }] };
+  install([run]); show();
+  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
+  expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
+  for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
+      ["abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan", "12.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "1.500,00 €"]]) {
+    expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
+  }
+  // A sole owner's share is the whole Spitze, so there is no second row for it; no reserve and no levy, no row.
+  expect(within(unit).queryByText(/Ihr Anteil/)).toBeNull();
+  expect(within(unit).queryByText(/Rücklagenzuführung/)).toBeNull();
+  expect(within(unit).queryByText(/Sonderumlage/)).toBeNull();
+  const buyerBlock = screen.getByLabelText("Hausgeld-Abgleich · Berta Neu");
+  for (const [label, value] of [["Abrechnungsspitze erhalten (vorläufig)", "1.500,00 €"], ["Hausgeld-Soll laut Wirtschaftsplan", "6.000,00 €"],
+      ["Hausgeld gezahlt", "6.000,00 €"], ["Zahlbetrag", "1.500,00 €"]]) {
+    expect(within(buyerBlock).getByText(label).parentElement).toHaveTextContent(value);
+  }
+  expect(buyerBlock).not.toHaveTextContent("beschlossen, § 28 Abs. 2 WEG");
+  expect(buyerBlock).toHaveTextContent("Zahlung an die Gemeinschaft");
+  // The seller has no Spitze: no unit block, no Spitze row, and the page says why.
+  const sellerBlock = screen.getByLabelText("Hausgeld-Abgleich · Anna Alt");
+  expect(within(sellerBlock).queryByText(/Abrechnungsspitze erhalten/)).toBeNull();
+  for (const [label, value] of [["Hausgeld-Soll laut Wirtschaftsplan", "6.000,00 €"], ["Hausgeld gezahlt", "6.000,00 €"], ["Zahlbetrag", "0,00 €"]]) {
+    expect(within(sellerBlock).getByText(label).parentElement).toHaveTextContent(value);
+  }
+  expect(sellerBlock).toHaveTextContent("Einheit 1: Am 31.12.2026 ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.");
+  expect(sellerBlock).toHaveTextContent("Einheit 1: 01.01.2026 bis 30.06.2026");
+  expect(sellerBlock).not.toHaveTextContent("Kostenanteil (Ist)");
+  // The seller bears no cost: no table of zeros in her card, the buyer's table stays.
+  expect(within(screen.getByRole("heading", { name: "Anna Alt" }).parentElement!).queryByRole("table")).toBeNull();
+  expect(within(screen.getByRole("heading", { name: "Berta Neu" }).parentElement!).getByRole("table")).toBeVisible();
+  expect(screen.getAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(1);
+});
+
+it("shows a co-owner's share, the planned reserve and the levy of the unit only when they are not zero (#899)", async () => {
+  install([{ ...draft(), status: "finalized" as const, engine_version: "m4.14.0", lines: [frozenLine("seller", seller, "750.01")],
+    owner_results: [{ owner_profile_id: seller, owner_cost_total: "750.01", plan_soll: "0.00", paid: "0.00", abrechnungsspitze: "750.01",
+      account_balance: "0.00", payment_amount: "750.01", ownership_periods: [],
+      units: [unitSpitze({ cost_total: "13500.00", plan_reserve_soll: "2400.00", levy_soll: "3000.00", plan_advance: "12000.00",
+        abrechnungsspitze: "900.00", amount: "450.00" })] }] }]);
+  show();
+  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
+  for (const [label, value] of [["zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)", "2.400,00 €"],
+      ["abzüglich Sonderumlage-Soll der Einheit", "3.000,00 €"], ["Abrechnungsspitze der Einheit (vorläufig)", "900,00 €"],
+      ["Ihr Anteil an der Abrechnungsspitze (vorläufig)", "450,00 €"]]) {
+    expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
+  }
+});
+
 it.each(['m4.3.2', 'm4.4.0'])('explains the capped reserve payment source for %s', async engine_version => {
   install([{ ...draft(), engine_version, lines: [frozenLine('seller', seller, '4200.00')],
     owner_results: [{ owner_profile_id: seller, owner_cost_total: '4200.00', plan_soll: '7800.00',
@@ -122,6 +186,7 @@ it.each([
   ['m4.11.0', '(Periodenzuordnung, einschließlich Erstattungen)', 'Objekts im Abrechnungszeitraum. Der Zahlbetrag'],
   ['m4.12.0', '(nach Wertstellung, einschließlich Erstattungen)', 'Objekts mit Wertstellung im Abrechnungszeitraum. Der Zahlbetrag'],
   ['m4.13.0', '(nach Wertstellung, einschließlich Erstattungen)', 'Objekts mit Wertstellung im Abrechnungszeitraum. Der Zahlbetrag'],
+  ['m4.14.0', '(nach Wertstellung, einschließlich Erstattungen)', 'Objekts mit Wertstellung im Abrechnungszeitraum. Der Zahlbetrag'],
 ])('names the basis of the paid amounts of a statement of engine %s', async (engine_version, hausgeld, levy) => {
   install([{ ...draft(), status: 'finalized' as const, ...(engine_version ? { engine_version } : {}),
     lines: [frozenLine('seller', seller, '7200.00')],
