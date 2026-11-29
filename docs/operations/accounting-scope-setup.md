@@ -162,7 +162,13 @@ the interest is computed from the payments). A booked payment of the lease that
 belongs to no scope at all is counted in the same summed amount. Hausgeld
 payments of a WEG scope, deposit payments, payments of another lease of the
 tenant, reversed payments and their reversals, drafts and payments assigned to a
-month outside the requested period never count. Owner accounts and WEG
+month outside the requested period never count. The arrears on the dashboard
+and the advances credited by a Nebenkosten statement follow the same rule: a
+payment or advance booked into another scope's account counts, and only its
+amount, never the payment, reaches the caller. A Nebenkosten statement is also
+reconciled with the credits that the finalized statements of the lease froze in
+every scope, so no advance is credited twice: of those statements only the
+period and the credit per month reach the caller, never the statement. Owner accounts and WEG
 statements are unchanged. Nothing prevents two rental scopes on one property;
 a payment on a wrong account is booked as it happened.
 
@@ -220,6 +226,14 @@ the structured detail `{code, message}`: `SCOPE_ACCOUNT_UNCLASSIFIED` names the 
 unclassified account (and how many more there are) and the way out in German,
 `SCOPE_INPUTS_UNCLASSIFIED` is the plain German statement when payments, costs,
 settlements or plans of the property are unclassified and no account is.
+„Berechnen“ and „Finalisieren“ of a statement or plan draft give this refusal to a user who may
+do the action. The database refuses a computation with one code for every missing authority, so the
+service asks again with the database's own conditions and answers 409 only when the unclassified
+inputs are the one thing that refuses: the user's role, the right on the scope for the action
+(`prepare` to calculate, `approve` to finalize), access to the property's sources and disclosure,
+and an organization that is not paused all hold. Anyone else keeps the plain 404 and is not told an
+account name. The draft stays a draft. The statement page shows the refusal in an alert directly
+above its buttons, so it is on screen where the click was made.
 
 The way out uses the existing `POST /api/accounting-scopes/{id}/bindings` route. On
 **Bankkonten** (`/bankkonten`) the list shows each account's Abrechnungskreis

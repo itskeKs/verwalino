@@ -279,6 +279,11 @@ def test_signup_migration_roundtrip_is_exact_and_refuses_retained_state(run_migr
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.connect() as connection, connection.begin() as transaction:
+            # 0213 patches this revision's provision_organization to name its
+            # delete for the assent trigger; its own downgrade lifts that layer
+            # first, so the comparison stays on the body 0144 wrote.
+            with Operations.context(MigrationContext.configure(connection)):
+                ScriptDirectory('migrations').get_revision('0213').module.downgrade()
             # Reuse the whole-schema/data/ACL snapshot used by release-chain
             # rehearsals: exact means more than reproducing the column names.
             # 0185 adds two assent columns and the assent trigger to this
@@ -315,6 +320,67 @@ def test_signup_migration_roundtrip_is_exact_and_refuses_retained_state(run_migr
                 with pytest.raises(DBAPIError, match='Cannot discard retained signup state'):
                     with connection.begin_nested():
                         migration.downgrade()
+            transaction.rollback()
+    finally:
+        engine.dispose()
+
+
+def _function_body_created_by(revision, function):
+    """The body that ``revision``'s upgrade gives ``public.<function>``, read from the SQL it executes."""
+    from unittest import mock
+    from alembic.script import ScriptDirectory
+    module = ScriptDirectory('migrations').get_revision(revision).module
+    executed = []
+
+    class Stop(Exception):
+        pass
+
+    class Capture:
+        def execute(self, sql):
+            executed.append(str(sql))
+
+        def get_bind(self):
+            raise Stop
+
+    with mock.patch.object(module, 'op', Capture()):
+        try:
+            module.upgrade()
+        except Stop:
+            pass
+    sql = next(sql for sql in executed if f'CREATE FUNCTION public.{function}(' in sql)
+    start = sql.index('$$', sql.index(f'CREATE FUNCTION public.{function}(')) + 2
+    return sql[start:sql.index('$$', start)]
+
+
+def test_assent_marker_downgrade_restores_both_previous_bodies_and_upgrade_is_exact(run_migrations):
+    from alembic.operations import Operations
+    from alembic.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+    from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.test_session_review_access import _chain_snapshot
+    migration = ScriptDirectory('migrations').get_revision('0213').module  # assent names the provisioning delete
+    previous = {'provision_organization(text,text)': _function_body_created_by('0144', 'provision_organization'),
+                'record_signup_assent()': _function_body_created_by('0185', 'record_signup_assent')}
+    engine = create_engine(MIGRATOR_SYNC_URL)
+    try:
+        with engine.connect() as connection, connection.begin() as transaction:
+            def bodies():
+                return {signature: connection.scalar(text("SELECT prosrc FROM pg_proc WHERE oid=CAST(:s AS regprocedure)"),
+                                                     {'s': 'public.' + signature}) for signature in previous}
+            head = _chain_snapshot(connection)
+            assert all('app.signup_provisioning' in body for body in bodies().values())
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.downgrade()
+                assert bodies() == previous
+                downgraded = _chain_snapshot(connection)
+                # Nothing but the two bodies differs: same owner, ACL, triggers and data.
+                assert {key: value for key, value in downgraded.items() if key != 'functions'} == {
+                    key: value for key, value in head.items() if key != 'functions'}
+                changed = {row[0] for row in set(downgraded['functions']) ^ set(head['functions'])}
+                assert changed == {'provision_organization', 'record_signup_assent'}
+                migration.upgrade()
+            assert _chain_snapshot(connection) == head
             transaction.rollback()
     finally:
         engine.dispose()
@@ -848,14 +914,61 @@ async def test_confirmation_records_both_assents_in_the_provisioning_transaction
         'SELECT a.document, a.version, a.assented_at, a.user_id, u.display_name'
         ' FROM legal_document_assent a JOIN "user" u ON u.id=a.user_id'
         ' WHERE a.organization_id=:org'), {'org': answer.json()['organization_id']})).mappings().all()
-    assert {row['document']: row['version'] for row in rows} == {
-        'TERMS': legal_documents.TERMS_VERSION, 'AV': legal_documents.AV_VERTRAG_VERSION}
+    # Exactly one row per document, each with the version the request carried, for the administrator.
+    assert sorted((row['document'], row['version']) for row in rows) == [
+        ('AV', legal_documents.AV_VERTRAG_VERSION), ('TERMS', legal_documents.TERMS_VERSION)]
+    assert {row['display_name'] for row in rows} == {BODY['admin_name']}
     assert all(row['assented_at'] is not None and row['user_id'] for row in rows)
     listing = await client.get('/api/organizations/legal-assents')
     assert listing.status_code == 200, listing.text
     entries = {entry['document']: entry for entry in listing.json()}
     assert set(entries) == {'TERMS', 'AV'}
     assert all(entries[name]['admin_name'] for name in entries)
+
+
+def test_expiry_cleanup_records_no_assent_for_a_same_address_user_committed_during_its_transaction():
+    import uuid
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+    email = f'assent-race-{uuid.uuid4().hex}@example.test'
+    org, user = str(uuid.uuid4()), str(uuid.uuid4())
+    cleanup, other = psycopg2.connect(MIGRATOR_SYNC_URL), psycopg2.connect(MIGRATOR_SYNC_URL)
+    try:
+        with other, other.cursor() as cursor:
+            # A request submitted with assent to both documents and never confirmed; its expiry
+            # lies far enough back for the hosted cleanup.
+            cursor.execute("""INSERT INTO signup_request(email_normalized,organization_name,admin_name,password_hash,
+                token_hash,created_at,expires_at,terms_version,av_version)
+                VALUES (%s,'Never confirmed','Former visitor','not-a-login',sha256(convert_to(%s,'UTF8')),
+                clock_timestamp()-interval '31 days',clock_timestamp()-interval '30 days','2026-11-13','2026-11-13')""",
+                (email, email))
+        with cleanup.cursor() as cursor:
+            cursor.execute('SELECT transaction_timestamp()')
+            cleanup_started = cursor.fetchone()[0]
+            # Another transaction, begun after the cleanup transaction, creates a user with the same
+            # address (an invited account of another organization) and commits.
+            with other, other.cursor() as inner:
+                inner.execute('INSERT INTO organization(id,name) VALUES (%s,%s)', (org, 'Organization of the invited user'))
+                inner.execute('INSERT INTO "user"(id,organization_id,email,password_hash,display_name) '
+                              "VALUES (%s,%s,%s,'not-a-login','Invited user')", (user, org, email))
+                inner.execute('SELECT created_at FROM "user" WHERE id=%s', (user,))
+                assert inner.fetchone()[0] >= cleanup_started
+            cursor.execute('SELECT public.cleanup_signup_requests()')
+            cursor.execute('SELECT count(*) FROM signup_request WHERE email_normalized=%s', (email,))
+            assert cursor.fetchone() == (0,)
+        cleanup.commit()
+        with other, other.cursor() as cursor:
+            cursor.execute('SELECT document,version FROM legal_document_assent WHERE user_id=%s', (user,))
+            assert cursor.fetchall() == []
+    finally:
+        cleanup.rollback()
+        with other, other.cursor() as cursor:
+            cursor.execute('DELETE FROM signup_request WHERE email_normalized=%s', (email,))
+            cursor.execute('DELETE FROM legal_document_assent WHERE user_id=%s', (user,))
+            cursor.execute('DELETE FROM "user" WHERE id=%s', (user,))
+            cursor.execute('DELETE FROM organization WHERE id=%s', (org,))
+        cleanup.close()
+        other.close()
 
 
 @pytest.mark.asyncio

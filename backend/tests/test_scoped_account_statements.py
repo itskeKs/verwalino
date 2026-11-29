@@ -356,3 +356,89 @@ async def test_a_booked_payment_of_the_lease_without_any_scope_counts_like_one_o
         statements_by_scope = await statements(api, ids)
     assert {key: (body['ist_total'], body['other_scope_ist'], body['balance']) for key, body in statements_by_scope.items()} == {
         'scope': ('1250.00', '1150.00', '5950.00'), 'second_scope': ('1250.00', '350.00', '5950.00')}
+
+
+# ---------------------------------------------------------------------------
+# The advances of a lease credit its Nebenkosten statement whichever scope's account received them (#805, the rule
+# of #803). The lease of `statement_fixture(.., 'lease')` pays 100.00 advance a month; a statement credits what was
+# paid for the months of its period.
+# ---------------------------------------------------------------------------
+async def prepared_scopes(session, seed):
+    """The lease and its two scopes, which the clerk may prepare statements in; no advance is booked yet."""
+    ids = await statement_fixture(session, seed, 'lease')
+    await mutate(text('UPDATE scope_grant SET revoked_at=now(),revoked_by=:actor WHERE organization_id=:org AND user_id=:clerk AND scope_id IN (:scope,:second_scope) AND revoked_at IS NULL'), ids)
+    for key in ('scope', 'second_scope'):
+        await mutate(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:sphere,:clerk,ARRAY['read','prepare'],:actor,'Prepare statements')"),
+                     {**ids, 'sphere': ids[key]})
+    return ids
+
+
+async def advance_fixture(session, seed, *, elsewhere=(6,)):
+    """Twelve advances of 100.00 for 2025, those of the months in `elsewhere` paid into the second scope's account.
+
+    The clerk may prepare statements in both scopes. The first scope's account holds what `elsewhere` does not name.
+    """
+    ids = await prepared_scopes(session, seed)
+    await add_payments(ids, *({'amount': '100.00', 'type': 'NK_VORAUSZAHLUNG', 'month': month, 'value_date': date(2025, month, 1),
+                               **({} if month in elsewhere else {'bank': ids['bank'], 'scope': ids['scope']})}
+                              for month in range(1, 13)))
+    return ids
+
+
+async def derived_advances(api, ids, key, start='2025-01-01', end='2025-12-31', year=2025):
+    """The NK advance credit a draft statement of the lease derives in the scope named by `key`."""
+    created = await api.post('/api/settlements', json={'property_id': str(ids['property']), 'lease_agreement_id': str(ids['lease']),
+                                                       'period_start': start, 'period_end': end, 'accounting_scope_id': str(ids[key])})
+    assert created.status_code == 201, created.text
+    derived = await api.patch(f"/api/settlements/{created.json()['id']}/advance-payments-derived", params={'period_year': year})
+    assert derived.status_code == 200, derived.text
+    return Decimal(derived.json()['advance_payments_total'])
+
+
+@pytest.mark.parametrize('selected', ['scope', 'second_scope'])
+async def test_a_nebenkosten_statement_credits_an_advance_booked_into_another_scope(migrator_session, scope_seed, selected):
+    ids = await advance_fixture(migrator_session, scope_seed)
+    async with client(ids) as api:
+        # 12 x 100.00 paid for 2025, one of them into the second scope's account: 1.200,00 credited, whichever scope
+        # prepares the statement.
+        assert await derived_advances(api, ids, selected) == Decimal('1200.00')
+
+
+async def test_what_a_nebenkosten_credit_does_not_count_stays_out_and_a_refund_reduces_it(migrator_session, scope_seed):
+    ids = await advance_fixture(migrator_session, scope_seed)
+    original, storno = uuid.uuid4(), uuid.uuid4()
+    other = {'type': 'NK_VORAUSZAHLUNG'}
+    await add_payments(
+        ids,
+        {**other, 'amount': '40.00', 'direction': 'OUT', 'month': 3},                                    # part of March's advance paid back
+        {**other, 'amount': '777.00', 'status': 'draft'},                                                # not booked
+        {**other, 'id': original, 'amount': '333.00', 'reversed_by': storno},                            # a reversed payment ...
+        {**other, 'id': storno, 'amount': '333.00', 'direction': 'OUT', 'reverses': original},           # ... and its reversal
+        {'amount': '3000.00', 'type': 'KAUTION'},                                                        # deposit
+        {'amount': '999.00', 'type': 'KALTMIETE'},                                                       # rent is no advance
+        {**other, 'amount': '555.00', 'lease': ids['excluded_lease']},                                   # another lease of the tenant
+        {**other, 'amount': '444.00', 'year': 2026, 'month': 1, 'value_date': date(2026, 1, 1)},         # another year
+    )
+    async with client(ids) as api:
+        # 12 x 100.00 paid for 2025, 40.00 of it paid back: 1.160,00.
+        assert await derived_advances(api, ids, 'scope') == Decimal('1160.00')
+
+
+async def test_an_advance_booked_into_the_scope_of_the_next_statement_is_credited_once(migrator_session, scope_seed):
+    # December 2025's advance was paid late into the second scope's account. The first scope settles 2025, the second
+    # one 2026 (the two periods do not overlap): the advance belongs to a month of 2025, so only the first credits it.
+    ids = await advance_fixture(migrator_session, scope_seed, elsewhere=(12,))
+    await add_payments(ids, *({'amount': '100.00', 'type': 'NK_VORAUSZAHLUNG', 'year': 2026, 'month': month, 'value_date': date(2026, month, 1)}
+                              for month in range(1, 13)))
+    async with client(ids) as api:
+        first = await derived_advances(api, ids, 'scope')
+        second = await derived_advances(api, ids, 'second_scope', '2026-01-01', '2026-12-31', 2026)
+        # 24 advances of 100.00 were booked in all, each credited by exactly one of the two statements.
+        assert (first, second) == (Decimal('1200.00'), Decimal('1200.00'))
+        # A statement of the second scope that overlaps the first scope's period without being identical is refused,
+        # so no month is credited by both (#95).
+        overlapping = await api.post('/api/settlements', json={
+            'property_id': str(ids['property']), 'lease_agreement_id': str(ids['lease']),
+            'period_start': '2025-07-01', 'period_end': '2026-06-30', 'accounting_scope_id': str(ids['second_scope'])})
+        assert overlapping.status_code == 409, overlapping.text
+        assert overlapping.json()['detail']['code'] == 'settlement_period_conflict'

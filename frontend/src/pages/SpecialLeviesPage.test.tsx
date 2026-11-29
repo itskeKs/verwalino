@@ -7,7 +7,7 @@ import { createSpecialLevy, listSpecialLevies } from "../api/endpoints";
 
 const auth = vi.hoisted(() => ({ role: "CLERK" }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: { role: auth.role } }) }));
-vi.mock("../components/AccountingScopeSelector", () => ({ AccountingScopeSelector: (p: { propertyId?: string; capability: string; onChange: (id: string | null) => void }) => <select aria-label={`Abrechnungskreis ${p.capability}`} onChange={e => p.onChange(e.target.value || null)}><option value="">Kreis wählen</option><option value={`scope-${p.propertyId}`}>WEG Gesamtobjekt</option><option value="scope-other">Weiterer WEG-Kreis</option></select> }));
+vi.mock("../components/AccountingScopeSelector", () => ({ AccountingScopeSelector: (p: { propertyId?: string; capability: string; label?: string; onChange: (id: string | null) => void }) => <select aria-label={p.label ?? `Abrechnungskreis ${p.capability}`} onChange={e => p.onChange(e.target.value || null)}><option value="">Kreis wählen</option><option value={`scope-${p.propertyId}`}>WEG Gesamtobjekt</option><option value="scope-other">Weiterer WEG-Kreis</option></select> }));
 const levy = { id: "levy", property_id: "p1", accounting_scope_id: "scope-p1", amount: "10000.00", due_date: "2026-06-15", resolution_id: null, allocations: [
   { owner_profile_id: "o1", unit_id: "u1", mea: "300", amount: "3000.00" },
   { owner_profile_id: "o2", unit_id: "u2", mea: "300", amount: "3000.00" },
@@ -38,7 +38,7 @@ async function choose() {
   fireEvent.change(screen.getByLabelText("Abrechnungskreis read"), { target: { value: "scope-p1" } });
   await screen.findByText("Keine Sonderumlagen vorhanden.");
   if (auth.role === "CLERK" || auth.role === "OWNER_ADMIN") await screen.findByRole("option", { name: "15.05.2026 · TOP 3 · Dachreparatur" });
-  if (auth.role === "CLERK" || auth.role === "OWNER_ADMIN") fireEvent.change(screen.getByLabelText("Abrechnungskreis prepare"), { target: { value: "scope-p1" } });
+  if (auth.role === "CLERK" || auth.role === "OWNER_ADMIN") fireEvent.change(screen.getByLabelText("Abrechnungskreis der Sonderumlage"), { target: { value: "scope-p1" } });
 }
 function fill(amount = "10000,00", date = "2026-06-15") {
   fireEvent.change(screen.getByLabelText("Beschluss *"), { target: { value: "resolution" } });
@@ -96,7 +96,9 @@ it("resets scopes and results on property changes, ignoring old requests", async
   fireEvent.click(screen.getByRole("button", { name: "Aktualisieren" }));
   fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "p2" } });
   await act(async () => { resolve([levy]); }); expect(screen.queryByText("Ada Besitzer 1")).toBeNull();
-  expect(screen.getByRole("button", { name: "Sonderumlage anlegen" })).toBeDisabled();
+  fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bitte den Abrechnungskreis der Sonderumlage wählen.");
+  expect(api.post).not.toHaveBeenCalled();
 });
 it("retries a failed list request", async () => {
   show(); await choose(); getRows = async () => { throw new Error("Netzwerkfehler"); };
@@ -181,7 +183,7 @@ it("preserves newly created shares when switching the listing to the preparation
   const created = { ...levy, accounting_scope_id: "scope-other" };
   vi.mocked(api.post).mockResolvedValue(created);
   show(); await choose();
-  const prepare = screen.getByLabelText("Abrechnungskreis prepare");
+  const prepare = screen.getByLabelText("Abrechnungskreis der Sonderumlage");
   fireEvent.change(prepare, { target: { value: "scope-other" } });
   fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
   await waitFor(() => expect(api.post).toHaveBeenCalled());
@@ -213,4 +215,46 @@ it("labels an unlinked levy and replaces the one-time form with the confirmed re
   expect(screen.queryByText("ohne Beschlussbezug")).toBeNull();
   expect(screen.queryByRole("button", { name: "Beschluss zuordnen" })).toBeNull();
   expect(screen.getAllByText("3.000,00 €")).toHaveLength(2);
+});
+
+it("confirms a saved levy, empties the amount and leaves no stale filter hint", async () => {
+  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "p1" } });
+  await screen.findByRole("option", { name: "15.05.2026 · TOP 3 · Dachreparatur" });
+  fireEvent.change(screen.getByLabelText("Abrechnungskreis der Sonderumlage"), { target: { value: "scope-p1" } });
+  expect(screen.getByText("Bitte WEG-Objekt und Abrechnungskreis wählen.")).toBeVisible();
+  fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  expect(await screen.findByText("Sonderumlage gespeichert.")).toHaveAttribute("role", "status");
+  expect(screen.getByText("Ada Besitzer 1")).toBeVisible();
+  expect(screen.getByLabelText("Betrag (EUR) *")).toHaveValue("");
+  expect(screen.queryByText("Bitte WEG-Objekt und Abrechnungskreis wählen.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("clears an earlier refusal when the save succeeds", async () => {
+  vi.mocked(api.post).mockRejectedValueOnce(new ApiError(409, "Speichern fehlgeschlagen"));
+  show(); await choose(); fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Speichern fehlgeschlagen");
+  expect(screen.queryByText("Sonderumlage gespeichert.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  expect(await screen.findByText("Sonderumlage gespeichert.")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it("withdraws the confirmation when the next entry begins", async () => {
+  show(); await choose(); fill(); fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  await screen.findByText("Sonderumlage gespeichert.");
+  fireEvent.change(screen.getByLabelText("Betrag (EUR) *"), { target: { value: "500" } });
+  expect(screen.queryByText("Sonderumlage gespeichert.")).toBeNull();
+});
+it("names the form's circle when a save is tried without one", async () => {
+  show(); await screen.findByRole("option", { name: "Sonnenhof" });
+  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "p1" } });
+  await screen.findByRole("option", { name: "15.05.2026 · TOP 3 · Dachreparatur" });
+  fill(); expect(screen.queryByText("Bitte den Abrechnungskreis der Sonderumlage wählen.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sonderumlage anlegen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bitte den Abrechnungskreis der Sonderumlage wählen.");
+  expect(api.post).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Betrag (EUR) *")).toHaveValue("10000,00");
+  fireEvent.change(screen.getByLabelText("Abrechnungskreis der Sonderumlage"), { target: { value: "scope-p1" } });
+  expect(screen.queryByText("Bitte den Abrechnungskreis der Sonderumlage wählen.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });

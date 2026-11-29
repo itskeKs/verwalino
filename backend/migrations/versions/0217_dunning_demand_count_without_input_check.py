@@ -25,16 +25,16 @@ grants: ``CREATE OR REPLACE`` keeps owner and ACL, and the revoke from PUBLIC an
 No row is read or rewritten by the migration and no data can be lost. ``downgrade()`` replaces the function with the body
 of 0203 again: the count of a state with an unclassified input is then 0 once more.
 
-Revision ID: 0213
-Revises: 0212
+Revision ID: 0217
+Revises: 0216
 Create Date: 2026-11-29
 """
 from typing import Sequence, Union
 
 from alembic import op
 
-revision: str = "0213"
-down_revision: Union[str, None] = "0212"
+revision: str = "0217"
+down_revision: Union[str, None] = "0216"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

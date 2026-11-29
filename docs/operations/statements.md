@@ -21,6 +21,35 @@ the application does not infer it. Direct per-unit amounts and internal
 HeizkostenV positions do not offer this combination. After the first affected
 statement is finalized, the shared rule cannot be changed or removed.
 
+## A tenant statement draft that cannot be calculated or finalized
+
+„Berechnen“, „Vorschau“ and „Finalisieren“ of a draft answer a refusal in a red alert
+directly above the three buttons, not at the top of the page. The usual cause is a bank
+account of the property without an Abrechnungskreis: the alert names the account and the way
+out, and the draft stays a draft ([Bank accounts without an Abrechnungskreis](accounting-scope-setup.md#bank-accounts-without-an-abrechnungskreis)).
+When the meter basis cannot be loaded (for example for the same reason), the three buttons are
+disabled and the same alert gives the reason with „Zählerbasis erneut laden“, whether or not
+„Strukturierte Eingaben“ is open. Once the cause is removed the next click goes through.
+
+## Objection notice in the tenant PDF
+
+The PDF of a finalized operating cost statement for a flat (unit usage “Wohnung”) ends with
+the Hinweis on the objection period of § 556 Abs. 3 BGB, in the wording the owner decided
+(#625):
+
+„Hinweis: Einwendungen gegen diese Abrechnung sind dem Vermieter spätestens bis zum Ablauf
+des zwölften Monats nach Zugang dieser Abrechnung mitzuteilen. Nach Ablauf dieser Frist können
+Einwendungen nicht mehr geltend gemacht werden, es sei denn, die verspätete Geltendmachung ist
+nicht zu vertreten (§ 556 Abs. 3 Satz 5 und 6 BGB).“
+
+§ 556 BGB covers residential leases, so the statements of commercial units, parking spaces and
+other units carry no such Hinweis. The usage is read from the unit frozen in the statement's
+snapshot, never from the live unit; a snapshot that does not name its addressee unit prints no
+Hinweis. The PDF is rendered from the snapshot on every download, so a statement finalized
+before this wording shows it from the next download on, with unchanged amounts and snapshot
+checksum; a PDF that was already sent by e-mail stays as sent, because the dispatch history
+opens the retained file.
+
 ## HeizkostenV calculation engine
 
 `app.engine.heizkosten.calculate_heating_costs(pools, context=...)` distributes
@@ -118,9 +147,17 @@ the same property, year and optional accounting scope. This is a
 (check line numbers for each form year). The mapping ignores the Umlagefähigkeit
 split and maps tenant `NACHZAHLUNG` to "Umlagen". Deposits and reserve payouts remain
 visible under "Nicht zugeordnet" with their original amounts but contribute zero to the
-reconciliation totals. The same applies to owner receipts outside WEG; WEG receipts
-count as unassigned income. Thus mapped plus counted unassigned amounts equals the
-overview income. The overview CSV marks non-income rows as "Durchlaufend".
+reconciliation totals. The same applies to owner receipts, which count as income only
+for WEG, where no Anlage V is offered. Thus mapped plus counted unassigned amounts
+equals the overview income. The overview CSV marks non-income rows as "Durchlaufend".
+
+Anlage V is the tax form of an owner who lets a unit, not of the community, so the
+panel is shown for MIET and MISCH properties only. The overview of a WEG property keeps
+its income and expense tables and its CSV and shows no Anlage V panel; both Anlage V
+endpoints answer 422 „Die Anlage V ist das Steuerformular eines Eigentümers, der seine
+Einheit vermietet, nicht der Gemeinschaft. Für ein WEG-Objekt wird sie nicht angeboten.“
+once the report itself is admitted, so a property the caller may not read stays a 404.
+An Anlage V per owner share is deferred to the owner portal.
 
 The report requires full read/source permissions and, where applicable, an
 explicit homeowners' association (WEG)/MIET accounting scope covering the entire property and year. Missing

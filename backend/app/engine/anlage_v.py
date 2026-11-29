@@ -118,6 +118,11 @@ DEFAULT_CATEGORY_MAPPING = build_category_mapping([
 ])
 
 
+def offers_anlage_v(management_type: str) -> bool:
+    """Anlage V is the tax form of an owner who lets a unit; the year overview of a WEG property is the community's cash picture."""
+    return management_type != 'WEG'
+
+
 def counts_as_income(code: str, management_type: str) -> bool:
     """Keep income eligibility and tax-line assignment in the same mapping table."""
     mapping = DEFAULT_CATEGORY_MAPPING.get(code)

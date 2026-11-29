@@ -392,15 +392,14 @@ async def test_a_restored_grant_to_a_placeholder_gives_no_access_until_an_admini
     assert await answers(rent_db, target, import_target['admin'], list(restored.values())) == nobody
 
 
-async def test_a_grant_to_a_colleague_the_target_already_holds_is_restored_to_that_deactivated_account(
+async def test_a_grant_to_a_colleague_the_target_already_holds_is_refused_with_the_whole_import(
     rent_world, import_target, rent_db, export_store,
 ):
     """The target organization already holds an active colleague with a password under the clerk's archived address. The
-    import does not restore that user: it maps the archived clerk to the account and, before any row is inserted, sets every
-    account it reuses except the importing administrator's inactive with the unusable password (the case of
-    `test_relinked_nonadmin_account_is_inactive_and_requires_a_reset`). So the colleague is a placeholder like any archived
-    member and the grant is restored to that account: a grant to a deactivated colleague who keeps a password is a refusal
-    of a direct insert (the trigger tests below), which an import never meets."""
+    import used to map the archived clerk onto that account, set it inactive with the unusable password and restore the grant
+    to it (issue #819). Now it refuses the archive before any row is written, so a grant never reaches an account that keeps a
+    password (a grant to such a deactivated colleague is a refusal of a direct insert, the trigger tests below), and the
+    colleague stays active with their own password."""
     colleague, email = uuid.uuid4(), f'colleague-{uuid.uuid4().hex}@rent-change.invalid'
     await rent_db.execute(text('INSERT INTO "user"(id,organization_id,email,password_hash,display_name,is_active) '
                                "VALUES (:id,:org,:email,'$argon2id$real','Existing colleague',true)"),
@@ -408,8 +407,7 @@ async def test_a_grant_to_a_colleague_the_target_already_holds_is_restored_to_th
     await rent_db.execute(text("INSERT INTO membership(organization_id,user_id,role) VALUES (:org,:id,'CLERK')"),
                           {**import_target, 'id': colleague})
     await rent_db.commit()
-    person, domain, grant = await contact_setup(rent_world, maker='admin', grantee='clerk')
-    source_domains, source_grants = await listed(rent_world, person)
+    await contact_setup(rent_world, maker='admin', grantee='clerk')
     async with api_client(rent_world) as api:
         archive = await api.post('/api/organizations/export')
         assert archive.status_code == 200, archive.text
@@ -417,18 +415,14 @@ async def test_a_grant_to_a_colleague_the_target_already_holds_is_restored_to_th
     await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
     async with api_client(import_target) as api:
         answer = await api.post('/api/organizations/import', files={'file': ('grant-to-the-colleague.tar.gz', repack(files))})
-        assert answer.status_code == 200, answer.text
-    ids = answer.json()['id_map']
-    assert ids['user'][str(rent_world['clerk'])] == str(colleague)
-    # The account keeps its own name and address and is deactivated without a usable password.
-    assert await account(rent_db, import_target, colleague) == (email, 'Existing colleague', False, '!')
-    restored_domains, restored_grants = await listed(import_target, ids['person'][person])
-    assert without_stamp(restored_domains) == without_stamp(in_target_ids(source_domains, ids))
-    assert [(row['id'], row['user_id'], row['user_display_name'], row['capabilities'], row['reason_code'], row['revoked_at'])
-            for row in restored_grants] == [
-        (ids['person_data_grant'][grant['id']], str(colleague), 'Existing colleague', ['export', 'read'], 'TEAM_ACCESS', None)]
-    domain_id = ids['person_data_domain'][domain['id']]
-    assert await answers(rent_db, import_target['org'], colleague, [domain_id]) == {domain_id: []}
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()['detail']
+    assert (detail['code'], detail['source_ids']) == ('IMPORT_USER_ADDRESS_HELD', [str(rent_world['clerk'])])
+    assert email in detail['message']
+    assert await account(rent_db, import_target, colleague) == (email, 'Existing colleague', True, '$argon2id$real')
+    for table in ('person_data_domain', 'person_data_grant', 'person'):
+        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0, table
+    await rent_db.rollback()
 
 
 async def restored_clerk(world, target, db):
