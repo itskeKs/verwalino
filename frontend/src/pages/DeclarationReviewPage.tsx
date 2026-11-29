@@ -13,6 +13,7 @@ import {
 import type { DeclarationImport, ApprovalPreview, DeclarationApprovalRequest, DeclarationCandidate, DeclarationDocument } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { ApprovalSummary } from "../components/declarations/ApprovalSummary";
+import type { DecisionLock } from "../components/declarations/CandidateDecision";
 import { issuePrefix } from "../components/declarations/issuePrefix";
 import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
@@ -68,6 +69,8 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const approvalInFlight = useRef(false);
   const bulkRequest = useRef<{ fingerprint: string; key: string } | null>(null);
   const bulkInFlight = useRef(false);
+  const decisionInFlight = useRef(false);
+  const [decisionPending, setDecisionPending] = useState(false);
   const submittedApproval = useRef<DeclarationApprovalRequest | null>(null);
   const [audienceEnabled, setAudienceEnabled] = useState(false);
   const [audienceLabel, setAudienceLabel] = useState("Gebäudedaten");
@@ -139,6 +142,20 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const handleSaved = useCallback(async () => {
     await reload();
   }, [reload]);
+
+  // Every decision changes the draft revision, so the next one may be sent only once the page has reloaded the revision this one produced.
+  const decisionLock = useMemo<DecisionLock>(() => ({
+    pending: decisionPending,
+    acquire: () => {
+      if (decisionInFlight.current) return null;
+      decisionInFlight.current = true;
+      setDecisionPending(true);
+      return () => {
+        decisionInFlight.current = false;
+        setDecisionPending(false);
+      };
+    },
+  }), [decisionPending]);
 
   const handleBulkAccept = useCallback(async (ids: string[]) => {
     if (!importId || !preview || ids.length === 0 || bulkPending || bulkInFlight.current) return;
@@ -244,6 +261,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
               importId={importId}
               candidates={grouped[key]}
               draftRevision={preview.draft_revision}
+              decisionLock={decisionLock}
               documentTitles={documentTitles}
               onSaved={handleSaved}
               onStale={reload}
