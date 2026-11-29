@@ -203,3 +203,72 @@ it("lets a 255-character account label wrap inside the assignment dialog", async
   expect(dialog.className).toContain("overflow-y-auto");
   expect(within(dialog).getByRole("button", { name: "Zuordnung speichern" })).toBeInTheDocument();
 });
+
+const REFUSAL = "Ein laufendes Konto braucht eine IBAN.";
+
+async function openNewAccountForm() {
+  fireEvent.click(screen.getByRole("button", { name: "+ Neues Bankkonto" }));
+  await screen.findAllByRole("option", { name: /Testhaus/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Objekt *" }), { target: { value: "property" } });
+}
+
+function stubCreate(answer: Response | null, bodies: unknown[] = []) {
+  vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
+    const url = new URL(input, "http://test");
+    if (options?.method === "POST") { bodies.push(JSON.parse(String(options.body))); return answer ?? json({ id: "neu" }); }
+    if (url.pathname === "/api/bank-accounts") return json([]);
+    if (url.pathname === "/api/properties/page") return json({ items: [{ id: "property", name: "Testhaus", management_type: "MIET" }], next_cursor: null });
+    return json({ items: [], next_cursor: null });
+  }));
+}
+
+it("marks the IBAN as required for a Laufendes Konto only", async () => {
+  stubCreate(null);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await openNewAccountForm();
+  expect(screen.getByLabelText("IBAN *", { exact: true })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Kontotyp *"), { target: { value: "RUECKLAGE" } });
+  expect(screen.getByLabelText("IBAN", { exact: true })).toBeVisible();
+  expect(screen.queryByLabelText("IBAN *", { exact: true })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Kontotyp *"), { target: { value: "KAUTION" } });
+  expect(screen.getByLabelText("IBAN", { exact: true })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Kontotyp *"), { target: { value: "LAUFEND" } });
+  expect(screen.getByLabelText("IBAN *", { exact: true })).toBeVisible();
+});
+
+it("shows the refusal of an empty IBAN at the IBAN field and keeps the other entries", async () => {
+  const bodies: unknown[] = [];
+  const refusal = new Response(JSON.stringify({ detail: { code: "bank_account_iban_required", field: "iban", message: REFUSAL } }), { status: 422, headers: { "Content-Type": "application/json" } });
+  stubCreate(refusal, bodies);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await openNewAccountForm();
+  fireEvent.change(screen.getByLabelText("Bezeichnung *"), { target: { value: "Girokonto Mietobjekt" } });
+  fireEvent.change(screen.getByLabelText("Bank"), { target: { value: "Commerzbank" } });
+  fireEvent.submit(screen.getByRole("button", { name: "Speichern" }).closest("form")!);
+  const message = await screen.findByText(REFUSAL);
+  const iban = screen.getByLabelText("IBAN *", { exact: true });
+  expect(iban).toHaveAttribute("aria-invalid", "true");
+  expect(iban).toHaveAccessibleDescription(REFUSAL);
+  expect(message).toHaveAttribute("role", "alert");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(bodies).toEqual([expect.objectContaining({ account_type: "LAUFEND", label: "Girokonto Mietobjekt", iban: null, bank_name: "Commerzbank" })]);
+  expect(screen.getByLabelText("Bezeichnung *")).toHaveValue("Girokonto Mietobjekt");
+  expect(screen.getByLabelText("Bank")).toHaveValue("Commerzbank");
+  expect(screen.getByRole("heading", { name: "Neues Bankkonto anlegen" })).toBeVisible();
+  fireEvent.change(iban, { target: { value: "DE89370400440532013000" } });
+  expect(screen.queryByText(REFUSAL)).toBeNull();
+  expect(iban).not.toHaveAttribute("aria-invalid", "true");
+});
+
+it("saves a Laufendes Konto with the IBAN and closes the form", async () => {
+  const bodies: unknown[] = [];
+  stubCreate(null, bodies);
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await openNewAccountForm();
+  fireEvent.change(screen.getByLabelText("Bezeichnung *"), { target: { value: "Girokonto Mietobjekt" } });
+  fireEvent.change(screen.getByLabelText("IBAN *", { exact: true }), { target: { value: "DE89370400440532013000" } });
+  fireEvent.submit(screen.getByRole("button", { name: "Speichern" }).closest("form")!);
+  expect(await screen.findByRole("status")).toHaveTextContent("Bankkonto gespeichert.");
+  expect(bodies).toEqual([expect.objectContaining({ iban: "DE89370400440532013000" })]);
+  expect(screen.queryByRole("heading", { name: "Neues Bankkonto anlegen" })).toBeNull();
+});

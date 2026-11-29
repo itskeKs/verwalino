@@ -618,6 +618,41 @@ test database at 1280 × 900 and 360 × 900:
 | New tenancy | [before](docs/assets/design/profile-hints/before-tenancy-1280.png) · [after](docs/assets/design/profile-hints/after-tenancy-1280.png) | [before](docs/assets/design/profile-hints/before-tenancy-360.png) · [after](docs/assets/design/profile-hints/after-tenancy-360.png) |
 | New ownership | [before](docs/assets/design/profile-hints/before-ownership-1280.png) · [after](docs/assets/design/profile-hints/after-ownership-1280.png) | [before](docs/assets/design/profile-hints/before-ownership-360.png) · [after](docs/assets/design/profile-hints/after-ownership-360.png) |
 
+### Assigning a unit to its owner
+
+The unit page's “Neues Eigentum anlegen” form has two more entries, so that nobody has to find the
+small unit number by accident. Neither writes anything; both open the unit page with that form.
+
+- **Person page.** A person with an owner profile gets a `.card` “Eigentümer von Einheiten” below “Rollen
+  / Profile”. It holds a `data-table` of the units the person owns (“Einheit 1 · Sonnenhof” as `.link`,
+  “Von”, “Bis” or “offen”, “MEA-Anteil”; corrected rows left out) or the `.empty-hint` “Für Sie ist keine
+  Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.” (the list holds only the rows the viewer
+  may read, so the hint does not say that the person owns no unit). Writers with preparation rights for the
+  person also get the select “Einheit *” (units of WEG, MISCH and SEV objects, one group per object, placeholder
+  “-- wählen --”), a muted line that the unit asks for the start date and the MEA-Anteil, and the primary
+  button “Eigentum zuordnen”. A failed load reads “Die Einheiten und das Eigentum konnten nicht geladen
+  werden.” (`role="alert"`) instead of the card's content.
+- **Unit list.** In a WEG, MISCH or SEV object every row of “Einheiten” has the `btn btn--small` link
+  “Eigentümer zuweisen” beside “Bearbeiten” (writers only; the cell wraps at 360 px). The link's
+  accessible name carries the unit (`aria-label` “Eigentümer zuweisen, Einheit 1”), so the rows differ for a
+  screen reader.
+
+The unit page opens the form with the person of the person page selected and the cursor in “Gültig ab *”,
+or, from the unit list, with the owner still to be chosen and the cursor in “Eigentuemer *”; the form's
+card is scrolled to the top. The address that asks for this (`?eigentum=neu`, with `&eigentuemer=<id>`) is
+removed once the form is open, so a reload does not bring it back.
+
+Synthetic Anna Beispiel, owner of nothing yet, and the unit “1” of the WEG object “Sonnenhof”, on the
+shared test database at 1280 × 900 and 360 × 900:
+
+| Screen | Desktop before / after | 360 px before / after |
+| --- | --- | --- |
+| Person page | [before](docs/assets/design/unit-ownership-entry/before-person-1280.png) · [after](docs/assets/design/unit-ownership-entry/after-person-1280.png) | [before](docs/assets/design/unit-ownership-entry/before-person-360.png) · [after](docs/assets/design/unit-ownership-entry/after-person-360.png) |
+| Unit list | [before](docs/assets/design/unit-ownership-entry/before-units-1280.png) · [after](docs/assets/design/unit-ownership-entry/after-units-1280.png) | [before](docs/assets/design/unit-ownership-entry/before-units-360.png) · [after](docs/assets/design/unit-ownership-entry/after-units-360.png) |
+| Form opened from the person page | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-360.png) |
+| Form opened from the unit list | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-360.png) |
+| Person page with the saved assignment | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-360.png) |
+
 ### Tenant advance modes
 
 Lease and rent-change forms offer “Vorauszahlungsart”. “Gemeinsam inkl.
@@ -1226,6 +1261,23 @@ Spelling change on the pages outside the property, unit, person and cost screens
 | Resolution register, no property | [before](docs/assets/design/ascii-copy/before-resolutions-1280.png) · [after](docs/assets/design/ascii-copy/after-resolutions-1280.png) | [before](docs/assets/design/ascii-copy/before-resolutions-360.png) · [after](docs/assets/design/ascii-copy/after-resolutions-360.png) |
 | New bank account, reserve type | [before](docs/assets/design/ascii-copy/before-bankaccounts-1280.png) · [after](docs/assets/design/ascii-copy/after-bankaccounts-1280.png) | [before](docs/assets/design/ascii-copy/before-bankaccounts-360.png) · [after](docs/assets/design/ascii-copy/after-bankaccounts-360.png) |
 | Rent account, owner view | [before](docs/assets/design/ascii-copy/before-mietkonto-1280.png) · [after](docs/assets/design/ascii-copy/after-mietkonto-1280.png) | [before](docs/assets/design/ascii-copy/before-mietkonto-360.png) · [after](docs/assets/design/ascii-copy/after-mietkonto-360.png) |
+
+### Property page: knowledge documents and uploaded files
+
+One word names one list on the property page. The block „Dokumente & Wissen“ counts what the answers of
+the building knowledge rest on, the knowledge documents and the rules a declaration import fills when it
+is applied („Übernommen“): „1 Quelldokument · 0 Regeln“. The word follows the number („1 Quelldokument“,
+„2 Quelldokumente“, „1 Regel“, „2 Regeln“). A muted sentence under the count says where they are found:
+“Die Quelldokumente finden Sie unter „Dokumente & Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt
+die zu diesem Objekt hochgeladenen Dateien.” The list „Dokumente“ is the attachments panel
+(`AttachmentsPanel.tsx`); the original files of an import stay with the import and are not attachments of the
+property, so the count and the list differ by design.
+
+Property page after a declaration import (synthetic data, test database):
+
+| Screen | 1280 px | 360 px |
+|---|---|---|
+| Block „Dokumente & Wissen“, one document, no uploaded file | [before](docs/assets/design/knowledge-documents/before-1280.png) · [after](docs/assets/design/knowledge-documents/after-1280.png) | [before](docs/assets/design/knowledge-documents/before-360.png) · [after](docs/assets/design/knowledge-documents/after-360.png) |
 
 ### Lease and manual cost amount validation
 
@@ -2201,6 +2253,27 @@ at 360 px. Register access alone grants no financial disclosure.
 | Register after | [Desktop](docs/assets/design/levy-register-after-1280.png) | [Phone](docs/assets/design/levy-register-after-360.png) |
 
 
+### Bank account form: the IBAN of a Laufendes Konto (#618)
+
+In „Neues Bankkonto anlegen“ the caption of the IBAN field reads „IBAN *“ while the Kontotyp is
+„Laufendes Konto“ (the default) and „IBAN“ for „Rücklage“ and „Kaution“. The field carries no native
+`required`: an empty field is sent as `null`, and the API's refusal (422 with `detail.field: "iban"`,
+„Ein laufendes Konto braucht eine IBAN.“) is shown in the form itself, so the text is the same in every
+browser language. The message is a `role="alert"` paragraph (`error-text`) directly under the field, wired
+to it with `aria-describedby` and `aria-invalid="true"`; it disappears when the IBAN is edited. All other
+entries stay in the open form and no page-level alert appears. A refusal of an IBAN made of spaces only
+(„Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das Konto keine IBAN hat.“) is shown the
+same way, and in the „Bankkonto bearbeiten“ dialog as its alert. The captures use synthetic data on the
+test database: a rental property, the type „Laufendes Konto“, Bezeichnung „Girokonto Mietobjekt“, Bank
+„Commerzbank“ and the IBAN left empty. Before: the account is saved and the list shows „-“ in the IBAN
+column; after: the form stays open and the refusal sits under „IBAN *“. No new component or colour; the
+message wraps inside the field's grid cell at 360 px.
+
+| Bank account IBAN | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
+| After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
+
 ### Bank accounts without an Abrechnungskreis (#671)
 
 The Bankkonten table has a column “Abrechnungskreis”: the scope's label, or the badge
@@ -2608,6 +2681,18 @@ document. Synthetic import on the test database; nothing scrolls horizontally at
 | Before: the relation to a document that matches none of the upload failed the import (no text for the code) | [view](docs/assets/design/declaration-inventory/failure-before-1280.png) | [view](docs/assets/design/declaration-inventory/failure-before-360.png) |
 | After: an inventory entry of a document outside the import fails it, with its German text | [view](docs/assets/design/declaration-inventory/failure-after-1280.png) | [view](docs/assets/design/declaration-inventory/failure-after-360.png) |
 | After: the same relation reaches the review as a hint | [view](docs/assets/design/declaration-inventory/review-hint-after-1280.png) | [view](docs/assets/design/declaration-inventory/review-hint-after-360.png) |
+
+The decisions of the review screen („Teilungserklärung prüfen“) are saved one at a time. While a decision and the reload that follows it
+run, the four buttons of every proposal („Akzeptieren“, „Korrektur speichern“, „Klärung anfordern“, „Ablehnen“) are disabled and the
+text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
+Entwurf wurde parallel geändert. Aktuelle Daten wurden neu geladen; Ihre Korrektur bleibt erhalten.“ appears only when the server
+refuses a decision because the draft changed elsewhere, for example in a second browser tab.
+Synthetic draft with three proposals, the reload after the first decision held back for 2.5 seconds; nothing scrolls horizontally at 360 px:
+
+| State | Desktop (1280 px) | Mobile (360 px) |
+| --- | --- | --- |
+| Before: a second proposal accepted while the first decision reloads is refused with the sentence | [view](docs/assets/design/review-decisions/before-1280.png) | [view](docs/assets/design/review-decisions/before-360.png) |
+| After: the buttons of the second proposal are disabled until the page shows the new Entwurfsstand | [view](docs/assets/design/review-decisions/after-1280.png) | [view](docs/assets/design/review-decisions/after-360.png) |
 
 
 Provider selection uses the same settings card and native select. API-Basis-URL appears
