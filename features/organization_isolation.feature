@@ -187,6 +187,11 @@ Feature: Organization isolation
     And Verwaltung Beta tries to create, read and link that special levy
     Then the special levy authority is not found and its frozen obligation is unchanged
 
+  Scenario: Another organization cannot link a resolution to an annual WEG statement
+    Given Verwaltung Alpha has finalized an annual WEG statement and its owners' meeting accepted it
+    When Verwaltung Beta tries to link that resolution to the statement
+    Then the statement looks missing to Verwaltung Beta and still has no resolution
+
   Scenario: A bank debit cannot cover another organization's cost
     Given each organization has a confirmed cost and an outgoing bank debit
     When Verwaltung Alpha tries to assign its debit to Verwaltung Beta's cost
