@@ -2381,6 +2381,33 @@ the dialog at 360 px) and a dialog taller than the screen scrolls inside it.
 | Levy refusal after | [Desktop](docs/assets/design/account-scope-refusal-after-1280.png) | [Phone](docs/assets/design/account-scope-refusal-after-360.png) |
 
 
+### Bank transactions: the empty list under a Status filter (#771)
+
+The Umsätze list of a bank account starts on the Status filter „Neu“. When that filter leaves no
+movement, the list no longer reads „Keine Umsätze vorhanden.“ (which is only true under „Alle“) but
+names the filter: a `div.empty-hint` holds the line „Keine Umsätze mit Status Neu.“ (likewise
+„Zugeordnet“, „Ignoriert“) and below it a wrapping row of `link-button`s that set the filter without
+touching the select by hand: „Zugeordnete Umsätze anzeigen“ (only while the filter is „Neu“, so a booked
+movement is one click away) and „Alle Umsätze anzeigen“; at 360 px they stand one under the other. A
+click resets the list to its first page and moves the focus to the Status select. Under „Alle“ the list
+says „Keine Umsätze vorhanden.“ and offers nothing. A movement card shows „Nicht aufgeteilt: {Betrag}“ only while a suggestion leaves an amount open
+(several open components, a partial payment); a suggestion that covers the whole movement shows no
+„Nicht aufgeteilt: 0,00 €“. The „Umsatz aufteilen“ dialog's description ends with „Splitbeträge immer
+positiv, z. B. 700,00.“; the sentence about the server-side booking permission is gone. The captures use
+synthetic data on the test database: a rental account with a full rent receipt (January), a partial
+receipt (February, which keeps „Nicht aufgeteilt: 600,00 €“) and an unrelated receipt, shown before
+anything is booked and after all three are booked.
+
+| Bank transactions | Desktop | 360 px |
+| --- | --- | --- |
+| Fully covered suggestion (Januar) before | [Desktop](docs/assets/design/bank-status-filter/before-cards-1280.png) | [Phone](docs/assets/design/bank-status-filter/before-cards-360.png) |
+| Fully covered suggestion (Januar) after | [Desktop](docs/assets/design/bank-status-filter/after-cards-1280.png) | [Phone](docs/assets/design/bank-status-filter/after-cards-360.png) |
+| Split dialog before | [Desktop](docs/assets/design/bank-status-filter/before-dialog-1280.png) | [Phone](docs/assets/design/bank-status-filter/before-dialog-360.png) |
+| Split dialog after | [Desktop](docs/assets/design/bank-status-filter/after-dialog-1280.png) | [Phone](docs/assets/design/bank-status-filter/after-dialog-360.png) |
+| Empty list before | [Desktop](docs/assets/design/bank-status-filter/before-empty-1280.png) | [Phone](docs/assets/design/bank-status-filter/before-empty-360.png) |
+| Empty list after | [Desktop](docs/assets/design/bank-status-filter/after-empty-1280.png) | [Phone](docs/assets/design/bank-status-filter/after-empty-360.png) |
+| After „Zugeordnete Umsätze anzeigen“ | | [Phone](docs/assets/design/bank-status-filter/after-offer-zugeordnet-360.png) |
+
 ### Commercial preallocation in tenant drafts (#202)
 
 The draft detail offers a “Vorwegabzug Gewerbe” card only when the property has
