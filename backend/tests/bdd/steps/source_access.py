@@ -42,7 +42,7 @@ def reviewed_property(world, source_staff_client):
     }, keyed=True)
     grant(world, f"/api/accounting-scopes/{scope['id']}", user_id, ["read", "prepare", "export"])
     account = create(world, "/api/bank-accounts", {
-        "property_id": home["id"], "accounting_scope_id": scope["id"], "account_type": "LAUFEND", "label": "Mietkonto Sonnenhof",
+        "property_id": home["id"], "accounting_scope_id": scope["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Mietkonto Sonnenhof",
     })
     draft = create(world, "/api/declaration-imports", {"mode": "EXISTING_PROPERTY", "target_property_id": home["id"]})
     pdf = make_text_pdf("Synthetic original for the reviewed source access journey")

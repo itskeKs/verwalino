@@ -143,7 +143,7 @@ def scoped_bank_account(world, seed_data):
     wait_scope_usable(world, scope["id"])
     bank = create(world, "/api/bank-accounts", {
         "property_id": home["id"], "accounting_scope_id": scope["id"],
-        "account_type": "LAUFEND", "label": unique(world, "Control QA bank"),
+        "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": unique(world, "Control QA bank"),
     })
     snapshot = world.look(world.actor, f"/api/bank-accounts/{bank['id']}")
     assert snapshot.status_code == 200, world.describe_response()
@@ -192,7 +192,7 @@ def scoped_write_refused(browser_world):
     world = browser_world.world
     answer = world.act("POST", "/api/bank-accounts", json={
         "property_id": world.data["property"]["id"], "accounting_scope_id": world.data["scope"]["id"],
-        "account_type": "LAUFEND", "label": unique(world, "Refused account"),
+        "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": unique(world, "Refused account"),
     })
     assert answer.status_code == 404, world.describe_response()
 
