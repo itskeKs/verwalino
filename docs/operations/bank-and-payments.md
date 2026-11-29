@@ -204,8 +204,8 @@ have a booked payment of that owner are shown as „gebucht“ and are not offer
 the action cannot book a month twice; a payment entered without a month counts for the month of its
 value date, a reversed (Storno) month is offered again. If a month was booked meanwhile, the refusal
 reloads the form with the real state. After an owner
-change within the year the buyer's rows start with the month of the transfer; a transfer inside a
-month gives both owners that month, split by days. Single payments and the bank statement
+change within the year the owner on a month's due date gets its row in full: the buyer's rows start with the first month whose due date (the plan's due day, moved past a weekend or a holiday) lies on or after the transfer, and a transfer inside a
+month leaves that month to the owner on its due date, nothing is split by days. Single payments and the bank statement
 assignment stay as they are. Details: [M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
 scenarios in [hausgeld_booking.feature](../../features/hausgeld_booking.feature).
 

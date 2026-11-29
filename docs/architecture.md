@@ -622,9 +622,20 @@ bound parameters. Canonical hexadecimal UUID spans (`8-4-4-4-12`, case-insensiti
 are excluded from IBAN and phone matching so diagnostic identifiers, including
 all-numeric UUIDs, remain complete. Phone matching treats excluded UUID edges as
 token boundaries and retains surrounding phone-grammar separators, including
-whitespace, while masking adjacent phone numbers. Other
-IBAN-shaped candidates are conservatively redacted even with an invalid country,
-length or checksum; the filter does not validate bank details. UUID-shaped values
+whitespace, while masking adjacent phone numbers. IBAN-shaped
+candidates with spaces, hyphens or nothing between the groups are conservatively redacted even
+with an invalid country, length or checksum. A candidate with dots between the groups, or glued to a
+preceding word, is redacted only for a country of the SWIFT IBAN registry, with that country's length
+and a valid ISO 13616 checksum, and every such candidate is tried on its own start, so a token in
+front of an IBAN cannot end a mask inside it. The IBAN, address and phone masks are decided on one text
+that keeps its length until they become tags, and a checked IBAN is applied on top of them at the end, so it
+never changes what the phone rule sees: a phone number or date behind an IBAN is masked as before.
+A phone number is read in steps of at most 65 characters; a masked number that ends before more phone
+characters goes on in further steps, so a run is masked to its end whatever its length. The
+`Key (...)=(...)` rule takes the same text and judges its caps (128 for the key, 512 for the value) as
+main did on the text with the tags in it: a run of one mask counts as its tag, at most as its own length,
+so the masks of this scrubber cannot push a detail over a cap.
+The filter does not look up bank details. UUID-shaped values
 in credentials or URL queries still follow the normal secret/query redaction.
 Text filtering remains bounded to the first 8192 characters per string.
 No person directory is loaded: names are matched heuristically,
@@ -942,8 +953,15 @@ stores them (0144's `request_signup` stays byte-identical as a rehearsed accepte
 source). Revision 0185's trigger `record_signup_assent` fires on the provisioning
 DELETE of `signup_request` and writes two `legal_document_assent` rows — document
 kind TERMS/AV, version, database time and the administrator — in the same
-transaction; it recognizes the provisioning delete by an administrator with the
-request's normalized address created in the same transaction. The table is
+transaction. Since revision 0213 (issue #744) provisioning names its delete:
+`provision_organization` sets the transaction-local setting
+`app.signup_provisioning` to `<request id>:<organization id>` right before the
+DELETE and clears it right after, and the trigger records assent only when the
+setting names the request being deleted, for the user with the request's
+normalized address in the named organization (it refuses the provisioning if
+that user is missing). Every other delete — the expiry cleanup, rehearsals —
+records nothing, even when a user with the same address was created meanwhile;
+the runtime roles can set the setting but cannot learn a request id. The table is
 tenant-scoped (RLS read-only for the runtime, composite user key, lifecycle
 guard), classified as retained contract-conclusion evidence by the retention
 catalog and excluded from import admission. `GET /api/organizations/legal-assents` (OWNER_ADMIN only) returns the latest

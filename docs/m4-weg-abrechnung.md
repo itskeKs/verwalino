@@ -211,12 +211,14 @@ This is the most correctness-critical part of M4, analogous to the day-accurate 
 Before the 2020 WEG reform, the **entire annual settlement** was resolved. **Since the WEMoG (§ 28 para. 2 WEG, in force since 01.12.2020)**, **only the adjustment of the advance payments — the "settlement balance" (Abrechnungsspitze) — is the subject of the resolution:**
 
 ```
-settlement balance (per owner)
-   = proportional ACTUAL costs of the owner   (per distribution key/MEA, day-accurate)
-   + planned reserve Soll of the owner       (asset building, separate Soll position, #401)
-   − resolved EXPECTED advances of the owner  (per economic plan of the same year)
-   − special levy Soll of the owner           (resolved levies due in the period, #405)
+settlement balance (per UNIT, #899)
+   = proportional ACTUAL costs of the unit    (per distribution key/MEA)
+   + planned reserve Soll of the unit        (asset building, separate Soll position, #401)
+   − resolved EXPECTED advances of the unit   (per economic plan of the same year, all its owners together)
+   − special levy Soll of the unit            (resolved levies due in the period, #405)
 ```
+
+**Since engine `m4.14.0` (#899) the settlement balance is one amount per unit**, and it is given to the owners of the unit on one **key date**, not split between seller and buyer by their days of ownership (owner decisions on #788 of 2026-11-22 and 2026-11-23): the key date is the last day of the settlement period (`period_end`), co-owners receive it by their shares on that day, and it is **provisional** (the statement links no resolution yet; the day of the resolution as key date is #901). Example (plan 12.000,00 EUR, Anna owner until 30.06.2026 and Bernd from 01.07., each paid 6 × 1.000,00 EUR): costs 13.500,00 EUR give Bernd +1.500,00 EUR (Nachschuss) and Anna none (before: +694,52 EUR for Anna and +805,48 EUR for Bernd); costs 10.800,00 EUR give Bernd −1.200,00 EUR (Guthaben; before: −644,38 EUR and −555,62 EUR); costs of 12.000,00 EUR give 0,00 EUR. The sum over all units is the sum of the owners' balances of the earlier engine on the same inputs. Statements of engine `m4.13.0` and earlier keep the settlement balance per owner by days of ownership (§2.2, §4.3).
 
 - **Settlement balance > 0 → additional payment (Nachschuss)** (the owner owes more than the plan provided for).
 - **Settlement balance < 0 → adjustment credit / reduction** (the plan Soll budgeted more for the owner than the actual costs came to).
@@ -238,10 +240,16 @@ The settlement discloses, per owner, in a **structured** way (in `settlement_lin
 | **Rücklagenzuführung laut Wirtschaftsplan (Soll)** | `settlement_line(line_type='RESERVE_SOLL')` + payload `plan_reserve_soll` | planned reserve share from the linked plan; asset building, separate from costs; shown when nonzero (#401). |
 | **Owner's expected advance payments** (per plan) | `settlement_line(line_type='PLAN_ADVANCE')` (new) | from `economic_plan` (§1.5), copied into the snapshot. |
 | **Sonderumlage (Soll / gezahlt / Rückstand)** | payload `levy_soll`, `levy_paid`, `levy_balance` per owner and `inputs.special_levies`; no statement line | additional Soll of the owner (§2.4); present only when the run froze levy figures (#405). |
-| **Settlement balance (additional payment/credit)** | `settlement_line(line_type='ABRECHNUNGSSPITZE')` (new) + payload `abrechnungsspitze` | = proportional actual costs + planned reserve Soll − expected advance payments − special levy Soll (§2.1, ADR-0007 amendments #401, #405). **The amount relevant for the resolution.** |
+| **Settlement balance (additional payment/credit)** | `settlement_line(line_type='ABRECHNUNGSSPITZE')` (new) + payload `abrechnungsspitze` | = proportional actual costs + planned reserve Soll − expected advance payments − special levy Soll (§2.1, ADR-0007 amendments #401, #405). **The amount relevant for the resolution.** From engine `m4.14.0` it is computed per **unit** and the owner's `abrechnungsspitze` is the sum of the shares of the units the owner receives as owner on the key date (§2.4); 0,00 for an owner who receives none. |
+| **Settlement balance per unit and its recipients (#899)** | payload `result.units` (+ `inputs.plan_units`); no statement line | per unit: `cost_total`, `plan_reserve_soll`, `plan_advance` (the unit's Hausgeld Soll, all owners together), `levy_soll`, `abrechnungsspitze`, the `key_date` and the `recipients` with their cent-exact amounts; only for engine `m4.14.0` and later. |
 | **Owner's reserve contribution** | `settlement_line(line_type='RESERVE_CONTRIBUTION')` (new) | disclosed separately, **not a cost item** (§3). |
 | **Reserve development** (property-wide) | dedicated `RESERVE_*` lines (§3.3) | Opening/contribution/withdrawal/closing. |
 | **(For information) advance payments actually made / payment status** | `settlement_line(line_type='ADVANCE_PAYMENT')` optional + payload | **separate** from the balance (§2.1); derived from booked Hausgeld (§2.4); older snapshots retain their captured values. |
+
+From engine `m4.14.0` the owner's cost lines, subtotals and `owner_cost_total` are the owner's shares of the
+cost of the units the owner owns on the key date (a sole owner bears the whole unit, co-owners their shares of
+that day, cent-exact per position); a former owner of a unit has none. The unit's own figures are in
+`result.units`.
 
 The frozen economic plan contains per-owner/unit `OWNER_ADVANCE` and property-wide
 `PLANNED_COST` lines but no per-owner planned cost share, so #401 owner decision 2
@@ -269,7 +277,20 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   ledger remains unchanged, even when it predates this plan or uses an older plan.
   It does not determine the settlement's reserve Soll. Σ equals the linked plan's
   `reserve_contribution_total`; there is no second distribution. It stays outside
-  `owner_cost_total`: `abrechnungsspitze = owner_cost_total + plan_reserve_soll − plan_advance − levy_soll`.
+  `owner_cost_total`: until `m4.13.0` `abrechnungsspitze = owner_cost_total + plan_reserve_soll − plan_advance − levy_soll`
+  per owner. **Since `m4.14.0` (#899) the Spitze is per unit:** the unit's planned reserve is the sum of
+  the unit's PLANNED rows (`planned_reserve_per_unit`), whoever owns it (`inputs.plan_units[].plan_reserve_total`),
+  and its Hausgeld Soll is the unit's planned amount, the sum of what all its owners owe
+  (`planned_soll_per_unit`, `inputs.plan_units[].plan_advance_total`; the engine refuses an input in which the
+  units' Soll and the owners' Soll do not add up). `abrechnungsspitze(unit) = cost_total(unit) + plan_reserve_soll(unit)
+  − plan_advance(unit) − levy_soll(unit)`, one cent-exact amount given to the owners of the unit on the key date
+  (`result.units[].recipients`): a sole owner receives all of it, co-owners their shares of that day by the
+  largest-remainder rule in the cover's order (start, owner id), e.g. 1.500,01 € for two equal co-owners is
+  750,01 € / 750,00 €. An owner of several units receives one Spitze per unit (shown apart, added in the
+  Zahlbetrag); a former owner receives none. The owner's `plan_reserve_soll` is the share of the planned reserve
+  of the units received. The frozen `inputs.plan_reserve` (per owner, whole-year reserve to the owner at the plan's start,
+  #449) is still frozen as evidence but no longer read by the engine, so the Spitze does not depend on who owned
+  the unit when the plan began.
 - **Special levy Soll (#405):** a special levy is an additional Soll of the owner (a resolved advance,
   § 28 Abs. 1 WEG; to be confirmed by a WEG specialist like ADR-0007 itself). An owner's `levy_soll`
   is the sum of that owner's counting shares (`special_levy_allocation.amount`) of the levies of the
@@ -306,7 +327,10 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   distributed as before: there is no link from a cost entry to a levy, so a levy above or below the
   repair it financed leaves a credit (Guthaben) or an additional payment (Nachschuss) in the Spitze.
   The planned reserve Soll (#401) is unchanged. A run without levies computes exactly the figures it
-  did before and its payload carries no levy key.
+  did before and its payload carries no levy key. Since `m4.14.0` (#899) the unit's Spitze subtracts the levy Soll of
+  the whole unit (all owners allocated for it) while each owner's levy block (Soll, gezahlt, balance) stays the
+  owner's own: the seller keeps the levy that fell due in the seller's time and pays it, the Spitze of the unit
+  goes to the owner on the key date.
 - **Special levy payments:** `levy_paid` is the owner's net booked `SONDERZAHLUNG` received in the
   period (`PaymentService.derive_special_levy_total_for_period`: every payment of the owner and
   property whose value date lies in the period, whatever month it is assigned to; booked, not
@@ -361,9 +385,23 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   Soll, above), and a levy payment shows as „Sonderumlage gezahlt“ against a levy Soll of 0,00.
 - **Displayed account balance:** `account_balance = plan_soll − paid` (positive arrears,
   negative credit). `payment_amount = abrechnungsspitze + account_balance + levy_balance`, so what
-  an owner still owes of a levy joins the payment and an unused levy credit leaves it. These are
+  an owner still owes of a levy joins the payment and an unused levy credit leaves it. Since `m4.14.0` the
+  `abrechnungsspitze` of the formula is what the owner receives of the Spitzen of the units (the owner's own
+  Hausgeld Soll, payments, arrears and levy block are the owner's own, by the owner's time, whatever unit Spitze the
+  owner receives). A seller's late payments therefore count in the seller's block only. These are
   informational amounts, not a new fee, claim, resolution or dunning action.
-- The page and PDF label the four financial figures “Abrechnungsspitze (beschlossen,
+- **Since `m4.14.0` (#899) page and PDF show the unit block apart from the owner's Hausgeld block.** For each
+  unit the owner receives the Spitze of: „Einheit 1: Eigentümer am 31.12.2026“ and the rows „Kosten der Einheit
+  (Ist)“, „zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)“ (only when not zero), „abzüglich Hausgeld-Soll
+  der Einheit laut Wirtschaftsplan“, „abzüglich Sonderumlage-Soll der Einheit“ (only when not zero), „Abrechnungsspitze
+  der Einheit (vorläufig)“ and, for a co-owner whose share differs from it, „Ihr Anteil an der Abrechnungsspitze
+  (vorläufig)“. The owner's block then shows „Abrechnungsspitze erhalten (vorläufig)“ (the sum of the shares, only for an
+  owner who receives one), „Hausgeld-Soll laut Wirtschaftsplan“ (the owner's own), „Hausgeld gezahlt“, „Rückstand /
+  Guthaben aus Hausgeld“, the levy rows and „Zahlbetrag“. A former owner has no Spitze row, and a sentence names each
+  unit whose owner on the key date is someone else. The Spitze is called provisional (the copy is a proposal; the
+  decisions name none) because no resolution is linked to the statement; „beschlossen, § 28 Abs. 2 WEG“ stays on the
+  statements of engines before `m4.14.0`, whose layout, text and PDF bytes do not change.
+- The page and PDF of those earlier engines label the four financial figures “Abrechnungsspitze (beschlossen,
   § 28 Abs. 2 WEG)”, “Hausgeld-Soll laut Wirtschaftsplan”, “Hausgeld gezahlt”,
   “Rückstand / Guthaben aus Hausgeld”, followed by “Zahlbetrag”. With levy figures in the payload
   the Sonderumlage block “Sonderumlage-Soll”, “Sonderumlage gezahlt” and “Rückstand / Guthaben aus
@@ -398,11 +436,13 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   item; `monthly_amount` is only the first installment). A month with a zero amount is not offered. An owner with several units gets
   the summed amount. The value date is prefilled with the plan's due day of that month (clamped to the
   last day, without the § 193 BGB shift of the statement's due date) and stays editable, like the amount.
-- **Owner change within the year:** rows follow the ownership periods exactly as the owner account
-  does. A change on the 1st gives the whole month to the buyer; a change inside a month gives both
-  owners a row for that month, split by owner days (Karl until 15 July, Lena from 16 July: 193.55 and
-  206.45 of 400.00); the first and the last month of a plan that starts or ends inside it split by
-  the days inside the plan period (§5.3a). A unit without an owner in a plan month is a data error
+- **Owner change within the year:** rows follow the owner account exactly: the owner on an
+  installment's due date owes it in full and gets its row, the other owner gets none (#898). Karl until
+  15 July, Lena from 16 July, 400.00 a month, due on the 1st: Karl is offered January to July
+  (July is due on 01.07.), Lena August to December (August is due on Monday 03.08.), no month is split.
+  A change on the due date itself gives the month to the buyer, one day later to the seller. A plan that
+  starts or ends inside a month moves the due date of its first and last installment into the plan
+  period (§5.3a). A unit without an owner in a plan month is a data error
   the statement already refuses (`hausgeld_ownership_invalid`); the offer refuses it the same way and books nothing.
 - **Booked months** are marked `booked` and not offered again. The set is read by
   `PaymentService.booked_hausgeld_months` from the payments the owner statement counts as Ist: the
@@ -448,6 +488,12 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   „mit Wertstellung im Abrechnungszeitraum" (levy); a payload of an older engine keeps
   „Periodenzuordnung" and its old wording, chosen by the frozen `engine_version`. Drafts follow at their
   next computation, finalized runs are never recalculated. No migration.
+- Engine `m4.13.0` moves the per-owner plan Soll to the due-date rule (#898): an installment is owed in
+  full by the owner on its due date, nothing is split by days (§2.4a, §5.3a, M6 §2.2). No key or shape of the
+  payload changes, only `inputs.plan_advances` and the owner results that follow it (`plan_soll`,
+  `abrechnungsspitze`, `account_balance`, `payment_amount`). The version-gated sentences of page and PDF
+  read "at least" a version and are unchanged; a statement of `m4.12.0` or earlier keeps its day-split
+  figures, digest and PDF bytes, and a draft takes the new rule at its next computation. No migration.
 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
@@ -510,7 +556,7 @@ The WEG can set a **different** key than MEA for individual cost categories **by
 
 ### 4.3 Day-Accurate Owner Change + Co-Ownership
 
-- **Owner change within the year** (sale): day-accurate via `ownership_history` (ADR-0004). The seller bears their days, the buyer theirs. This is the **mirrored** tenant-change logic from M3 §3 — the same `time_factor`/cover math, only over `OwnerPeriodInput` instead of `LeasePeriodInput`. **[DECISION E4-4, §4.6]** whether, on an owner change during the year, **one** run per owner period or **one** run with both addressee lines arises (analogous to M3-E3-3).
+- **Owner change within the year** (sale): until engine `m4.13.0` day-accurate via `ownership_history` (ADR-0004): the seller bore their days, the buyer theirs (the **mirrored** tenant-change logic from M3 §3, the same `time_factor`/cover math over `OwnerPeriodInput`). **Since `m4.14.0` (#899) nothing is split by days:** the costs are distributed over the **units** only, and the unit's costs and its Abrechnungsspitze belong to the owners of the unit on the **key date**, the last day of the settlement period (§2.1). The seller keeps their own Hausgeld block (§2.4), the Hausgeld Soll of their time, payments and levy, but no cost and no Spitze of the unit; with two changes in a year only the last owner receives the Spitze. The Hausgeld Soll of the owners follows the due date (#898, §5.3a). **[DECISION E4-4, §4.6]** whether, on an owner change during the year, **one** run per owner period or **one** run with both addressee lines arises (analogous to M3-E3-3).
 - **Co-ownership (several `owner_profile`s per unit simultaneously):** `ownership_history` allows several simultaneous owners per unit with `mea_share` (model comment confirms: "Multiple co-owners per unit at the same time ARE allowed"). The MEA share of the **unit** is first used as the weight in the property-wide distribution; the unit's share is then **further distributed by `mea_share`** among the fractional owners (second, exact stage, then largest remainder). This is the **one** additional stage compared to M3 (which could ignore fractional ownership for the tenant operating costs, M3 §2.2).
 
 > **[§18/domain F4-7] `mea_share` sum.** The model does **not** strictly enforce that `Σ mea_share` per unit/point in time is 1 or 100 (soft validation, co-owners are entered one by one). The settlement therefore reads the shares as **ratios** and **refuses** a unit whose active shares add up to neither 1 nor 100 (owner decision of 2026-11-14, #404, §4.3.3).
@@ -620,21 +666,26 @@ year computed under m4.6.0 adds its day share on top; finalized years are not co
 The unit's ownership timeline is **split at every ownership boundary**. On each span a **sole
 owner** bears the whole unit share, whatever `mea_share` says (or whether it is set at all);
 **co-owners** bear `mea_share / Σ mea_share` of the owners active on the same days, so a share is
-a ratio of any scale: 50 / 50 is 0.5 / 0.5. A cell's weight is the unit's key share times, over
+a ratio of any scale: 50 / 50 is 0.5 / 0.5. Until engine `m4.13.0` a cell's weight was the unit's key share times, over
 the spans inside the owner's slice, the days of the span inside the service period over the service
 period's days times the owner's fraction in that span (exact rational numbers, one
-largest-remainder pass per position, §4.3.2). Over all slices of a unit the owner time weights
-add up to exactly the unit's share: no day is lost and none is charged twice.
+largest-remainder pass per position, §4.3.2); over all slices of a unit the owner time weights
+added up to exactly the unit's share: no day was lost and none was charged twice. **Since `m4.14.0` (#899)
+a cell is a unit** (weight: the unit's key share, one largest-remainder pass per position over the units) **and the
+owners' fractions of the span that holds the key date** (the last day of the settlement period) divide the unit's amount
+among its owners on that day, cent-exact per position (`_key_date_recipients`); the other spans still must add up
+to 1 or 100 (refusal below), but weigh nothing.
 
 | Case (cost 1.000,00 € by MEA, 2025) | Owners | Before m4.9.0 | Since m4.9.0 |
 |---|---|---|---|
 | Two units of 500 MEA; Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 | Anna / Bernd / Carla | 9,90 / 495,05 / 495,05 | 500,00 / 250,00 / 250,00 |
-| One unit; Anna 0,5 all year, Bernd 0,5 from 01.07. | Anna / Bernd | 664,85 / 335,15 | 747,95 / 252,05 |
+| One unit; Anna 0,5 all year, Bernd 0,5 from 01.07. | Anna / Bernd | 664,85 / 335,15 | 747,95 / 252,05 (`m4.9.0` to `m4.13.0`); 500,00 / 500,00 since `m4.14.0` |
 
-The second row: 01.01.–30.06. (181 days) Anna is the sole owner and bears the whole unit, 01.07.–31.12.
+The second row until `m4.13.0`: 01.01.–30.06. (181 days) Anna is the sole owner and bears the whole unit, 01.07.–31.12.
 (184 days) she and Bernd bear half each, so Anna weighs 181/365 + 184/365 · ½ = 273/365 and Bernd
 92/365; 1.000,00 € · 273/365 = 747,9452 and · 92/365 = 252,0548 round to 747,95 and 252,05 (the
-remaining cent goes to the larger remainder, Anna).
+remaining cent goes to the larger remainder, Anna). Since `m4.14.0` both own the unit on 31.12. with half
+each: 500,00 € / 500,00 €, whatever their days were; with shares of 0,7 / 0,3 on that day 700,00 € / 300,00 €.
 
 **Refusal.** A calculation (compute and finalize) of a settlement whose units have a span of the
 settlement period in which two or more owners are active and their `mea_share` add up to
@@ -712,7 +763,7 @@ recomputed by this fix. See [ADR-0013](adr/0013-reserve-financed-owner-costs.md)
 
 ### 4.6 [DECISION E4-4] One Run per Owner vs. One Run with All Owners
 
-**Recommendation: one `WEG_JAHRESABRECHNUNG` run per WEG (property-wide), with per-owner lines** (`addressee_owner_profile_id`). Rationale: The WEG annual settlement is, domain-wise, **one** overall document for the community (total costs, total distribution, reserve development), from which the **individual settlement** per owner is generated as a view/PDF. This deliberately differs from M3 (there: one run **per tenant**, because each tenant receives a separate document to be delivered to them and there is no "overall operating cost document"). On an **owner change during the year**, the unit gets two owner line groups (seller/buyer, day-accurate) in the same run. The per-owner PDF filters on `addressee_owner_profile_id`. **Confirm.**
+**Recommendation: one `WEG_JAHRESABRECHNUNG` run per WEG (property-wide), with per-owner lines** (`addressee_owner_profile_id`). Rationale: The WEG annual settlement is, domain-wise, **one** overall document for the community (total costs, total distribution, reserve development), from which the **individual settlement** per owner is generated as a view/PDF. This deliberately differs from M3 (there: one run **per tenant**, because each tenant receives a separate document to be delivered to them and there is no "overall operating cost document"). On an **owner change during the year**, the unit gets two owner line groups (seller/buyer) in the same run: until `m4.13.0` each with the costs and the Spitze of their days, since `m4.14.0` (#899) the seller with their own Hausgeld block only and the buyer, the owner on the key date, with the unit's costs and its Spitze (the unit block, §2.4). The per-owner PDF filters on `addressee_owner_profile_id`. **Confirm.**
 
 > Schema consequence: `settlement_run` for `WEG_JAHRESABRECHNUNG` has `unit_id`/`lease_agreement_id`/`tenant_profile_id` = NULL (property-wide); the owner assignment lives in `settlement_line.addressee_owner_profile_id`.
 
@@ -740,8 +791,9 @@ retained report recipient; frozen names and documents remain unchanged.
 
 The live Hausgeld account follows dated ownership using only the unit's frozen
 plan advances. Continuing co-owners keep their original rounded monthly amounts;
-only departing owners' advances pass to dated successors. A transfer month is
-split by inclusive ownership days, with the existing cent distribution; an
+only departing owners' advances pass to dated successors. Each installment is
+charged to the owner on its due date in full (#898), the departing owner's frozen
+advance passing to the successor from the transfer; an
 ambiguous transfer refuses calculation rather than shifting unrelated shares.
 For unit 2, Karl Weiß through 30 June 2026 and Lena Roth from 1 July, a monthly
 400.00 EUR produces 2,400.00 EUR for each. The 2026 plan names Karl and the
@@ -878,31 +930,36 @@ are. The PDF is rendered on demand from the stored lines (it is not stored as a 
 plan downloaded again shows the installments; a PDF that was handed out earlier is not touched. The
 sentence under the table ("… gleiche Monatsraten …") is unchanged.
 
-The short-plan count and the owners' time share are separate factors, never multiplied twice: a
-transfer month still splits that month's installment by inclusive owner days (M6 §2.2). Karl until
-15.08., Lena from 16.08. on a plan of 3.000,00 € for July–September: Karl 1.000,00 € + 483,87 €
-(15/31 of 1.000,00 €) = 1.483,87 €, Lena 516,13 € + 1.000,00 € = 1.516,13 €. Continuing co-owners
+The short-plan count and the owners' share are separate factors, never multiplied twice: the
+installment keeps its amount and goes whole to the owner on its due date (M6 §2.2, #898). Karl until
+15.08., Lena from 16.08. on a plan of 3.000,00 € for July–September, due on the 1st: July (due
+01.07.) and August (due on Friday 01.08.2025) are Karl's, 2.000,00 €, September (due on Monday
+01.09.) is Lena's, 1.000,00 € (before #898: 1.483,87 € and 1.516,13 € by owner days). Continuing co-owners
 keep the cents of their plan line: with lines of 1.500,01 € and 1.499,99 € on one unit and the first
 co-owner selling on 16.08., the second owes exactly 1.499,99 €, because the dated charges the
 settlement divides the line by now sum to the line itself.
 
-**First and last month of a mid-month plan (#662).** The installment of a month the plan starts or
-ends in keeps its amount, but only the days of that month inside the plan period are shared by the
-owners: the walk of that month runs from the later of the 1st and the plan start to the earlier of
-the last day and the plan end. Plan 15.07.–10.09.2026, 3.000,00 € (3 × 1.000,00 €), unit sold with
-effect from 10.07.: the seller owned no plan day and owes nothing, the buyer owes 3.000,00 € in the
-owner account, in dunning, in „Hausgeld buchen“ and as the settlement's plan Soll; before, the
-seller was charged 290,32 € of July. Sold with effect from 20.07.: July's 17 plan days (15.–31.07.)
-are shared, the seller's 5 days give 1.000,00 € × 5/17 = 294,1176 → 294,12 € and the buyer 705,88 €
-(floor to the cent, the spare cent to the larger remainder, the rule every dated share uses); the
-buyer owes 2.705,88 € in all. At the plan end the same: sold with effect from 05.09. the seller
-shares September's 10 plan days by 4, 400,00 € (buyer 600,00 €); sold with effect from 20.09., after
-the plan end, the seller owed every plan day and the buyer nothing. A plan that starts on the 1st
-and ends on the last day of a month has nothing outside the plan to leave out: its split is
-unchanged, as is a transfer in any middle month. The planned reserve schedule and the planned
-reserve Soll (#401) are not affected: both follow the plan's frozen owner cells, not a dated walk.
-The due date of the first installment is not part of this rule (a plan starting 15.07. still shows
-01.07. as the due day of July).
+**First and last month of a mid-month plan (#662, #898).** The installment of a month the plan starts or
+ends in keeps its amount and goes whole to the owner on its due date, and that due date lies inside
+the plan period (owner decision of 2026-11-28 on #898; M6 §2.2): the due date of the first installment
+moves to the plan's first day when the regular one lies before it, and on to the next working day when
+that day is a Saturday, a Sunday or a public holiday of the property's state (§ 193 BGB); the due date
+of the last installment moves to the plan's last day when the regular one lies after it (not
+shifted). Plan 15.07.–10.09.2026, 3.000,00 € (3 × 1.000,00 €), due on the 1st: July is due on
+Wednesday 15.07., August on Monday 03.08., September on 01.09. Unit sold with effect from 10.07. or
+15.07.: the seller owned no due date and owes nothing, the buyer owes 3.000,00 € in the owner
+account, in dunning, in „Hausgeld buchen“ and as the settlement's plan Soll (before #662 the seller
+was charged 290,32 € of July). Sold with effect from 20.07.: the seller owns July's due date and owes
+July, 1.000,00 € (before #898 the 17 plan days of July were shared, 294,12 € and 705,88 €), the
+buyer owes August and September, 2.000,00 €. Sold with effect from 05.09., after September's due
+date 01.09.: the seller owes all three, 3.000,00 € (before: 2.400,00 € / 600,00 €). With due day 25
+September's regular due date 25.09. lies after the plan end, so it is due on 10.09.: the owner on
+10.09. owes it, a unit sold with effect from 20.09. leaves it to the seller, one sold with effect
+from 10.09. gives it to the buyer. A plan that begins on Saturday 15.08.2026 has its first
+installment due on Monday 17.08. A plan inside one month has one installment, due on the plan's first
+day (or its last day when the due day lies after it) and owed whole by the owner on that day. The
+planned reserve schedule and the planned reserve Soll (#401) are not affected: both follow the plan's
+frozen owner cells, not a dated walk.
 
 A finalized plan keeps its frozen lines, its stored `monthly_amount` and its snapshot, and
 finalized settlements are not corrected (GoBD). The owner account and the Hausgeld offer are
@@ -912,7 +969,8 @@ shows its full planned amount there; no organization held such a plan (owner dec
 `m4.7.0` or later over a short plan can differ by one cent per owner from `m4.6.0`, where the
 proportional division moved a cent away from a continuing co-owner, and a draft recomputed under
 `m4.8.0` over a plan that starts or ends mid-month moves the plan Soll of an owner who sold before
-the plan start or buys after the plan end (#662); the version-gated PDF sentences read "at least"
+the plan start or buys after the plan end (#662); a draft recomputed under `m4.13.0` gives each
+installment whole to the owner on its due date (#898, §5.3a); the version-gated PDF sentences read "at least"
 a version and are unchanged.
 
 ### 5.4 Economic Plan Snapshot

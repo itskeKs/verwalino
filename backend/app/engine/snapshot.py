@@ -392,6 +392,16 @@ def build_weg_snapshot_payload(
                 }
                 for a in plan_reserve
             ],
+            # The Soll the Abrechnungsspitze subtracts, per UNIT (#899): the Hausgeld Soll of all owners of
+            # the unit and its planned reserve. Always present from engine m4.14.0, absent in older payloads.
+            "plan_units": [
+                {
+                    "unit_id": str(u.unit_id),
+                    "plan_advance_total": _m(u.plan_advance_total),
+                    "plan_reserve_total": _m(u.plan_reserve_total),
+                }
+                for u in sorted(inp.plan_units, key=lambda u: str(u.unit_id))
+            ],
             "paid_advances": [
                 {
                     "owner_profile_id": str(a.owner_profile_id),
@@ -505,6 +515,25 @@ def build_weg_snapshot_payload(
                 "overrides_total": _m(result.reserve.overrides_total),
                 "late_cash_total": _m(result.reserve.late_cash_total),
             },
+            # The Abrechnungsspitze per unit and its recipients on the key date (#899), present from engine
+            # m4.14.0; an older payload has none and keeps its per-owner Spitzen.
+            "units": [
+                {
+                    "unit_id": str(u.unit_id),
+                    "unit_number": u.unit_number,
+                    "key_date": u.key_date.isoformat(),
+                    "cost_total": _m(u.cost_total),
+                    "plan_reserve_soll": _m(u.plan_reserve_soll),
+                    "plan_advance": _m(u.plan_advance),
+                    "levy_soll": _m(u.levy_soll),
+                    "abrechnungsspitze": _m(u.abrechnungsspitze),
+                    "recipients": [
+                        {"owner_profile_id": str(r.owner_profile_id), "amount": _m(r.amount)}
+                        for r in u.recipients
+                    ],
+                }
+                for u in sorted(result.units, key=lambda u: (u.unit_number, str(u.unit_id)))
+            ],
             "cost_total": _m(result.cost_total),
             "reserve_contributions_total": _m(result.reserve_contributions_total),
             "plan_advances_total": _m(result.plan_advances_total),
