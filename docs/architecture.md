@@ -661,7 +661,13 @@ and, deliberately, what our own trigger and definer functions raise to refuse an
 code without a constraint name (the migrations raise 23514 and 23505 that way) and 22023. Such an error that leaves a
 route means the route lacks its own translation, and it should reach the error tracker as a 500, not be answered with
 a vague 422. The middleware sits inside the organization lifecycle middleware and answers only before the response has
-started; its log line carries the codes and the status, never the error text. A rule the user can recognise gets a row
+started; its log line is a warning that carries the codes and the status, never the error text. A refusal answered
+this way is not sent to the error tracker: a 4xx is not reported and the tracker turns log records into no events
+(`LoggingIntegration(event_level=None)`, `app/core/error_tracking.py`). A database error of class 23 that names a
+constraint (or is 23502) and one of class 22 except 22023 is therefore answered 4xx and seen only in the log, also
+when it is a defect of our own SQL (a foreign-key error from a wrong deletion order, a division by zero 22012, a bad
+cast of stored JSON 22P02). Errors without a constraint name and every other class still answer 500 and reach the
+tracker. A rule the user can recognise gets a row
 in `CONSTRAINT_REFUSALS` (ownership overlap, a second Storno of one payment); a route that wants a field or a message of
 its own raises its own `HTTPException` before the database is reached (the meeting, payment value date and postal code
 checks), and the mapping is the net below them. `tests/test_database_refusal.py` enumerates every class 22 and 23 code of

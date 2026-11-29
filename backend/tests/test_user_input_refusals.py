@@ -448,6 +448,40 @@ async def test_a_second_booked_storno_of_one_original_is_classified_as_already_r
     assert "Stornobuchung" in refusal.message
 
 
+async def test_reversing_a_payment_that_already_has_its_storno_answers_the_german_409_through_the_route(
+        client_a_admin, refusal_seed):
+    """`POST /api/payments/{id}/reverse` on a payment whose Storno exists is the database's 409, in German.
+
+    The service refuses an ordinary second call itself (`reversed_by_id` is set, an English 409), so the database's
+    unique index is reached only for a Storno that the original does not point at: a Storno written around the
+    service, or a concurrent reversal. That state is built here: a booked original and a mirror Storno row, the
+    original's `reversed_by_id` left empty. The route must then answer the mapping's `payment_already_reversed`
+    and leave the two rows as they were."""
+    created = await client_a_admin.post("/api/payments", json=payment_body(refusal_seed))
+    assert created.status_code == 201, created.text
+    original = created.json()["id"]
+    booked = await client_a_admin.post(f"/api/payments/{original}/book")
+    assert booked.status_code == 200, booked.text
+    storno = str(uuid.uuid4())
+    sql("INSERT INTO payment (id, organization_id, bank_account_id, property_id, management_mandate_id, direction, "
+        "amount, value_date, payment_type, tenant_profile_id, owner_profile_id, lease_agreement_id, period_year, "
+        "period_month, settlement_run_id, reserve_cost_entry_id, reserve_register_entry_id, status, booked_at, "
+        "booked_by, reverses_id) SELECT %s, organization_id, bank_account_id, property_id, management_mandate_id, "
+        "'OUT', amount, value_date, payment_type, tenant_profile_id, owner_profile_id, lease_agreement_id, "
+        "period_year, period_month, settlement_run_id, reserve_cost_entry_id, reserve_register_entry_id, 'booked', "
+        "booked_at, booked_by, id FROM payment WHERE id = %s", storno, original)
+
+    response = await client_a_admin.post(f"/api/payments/{original}/reverse")
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "payment_already_reversed"
+    assert detail["message"] == "Zu dieser Zahlung gibt es bereits eine Stornobuchung."
+    assert original not in response.text and "uq_payment_booked_storno" not in response.text
+    assert sql("SELECT count(*) FROM payment WHERE reverses_id = %s", original) == [(1,)]
+    assert sql("SELECT reversed_by_id FROM payment WHERE id = %s", original) == [(None,)]
+
+
 async def test_the_database_message_is_never_what_the_caller_reads(client_a_admin, refusal_seed):
     """Whatever the database says about the offending values stays in the log: the body names only the rule."""
     response = await bank_account_label_256(client_a_admin, refusal_seed)

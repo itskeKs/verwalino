@@ -11,6 +11,14 @@ no constraint (our own trigger functions raise 23514 or 23505 to refuse an actio
 inside, so a route that lets one escape lacks its own translation and should surface in the
 error tracker), and 22023, the code those functions use for invalid parameters.
 
+What the error tracker sees follows from that. A refusal answered here is a 4xx, which is not
+reported, and its warning in the log (SQLSTATE and constraint name only) is not an event: the
+tracker runs with `LoggingIntegration(event_level=None)` (`error_tracking.py`). So a defect of
+our own SQL that raises one of these codes, a foreign-key error from a wrong deletion order, a
+division by zero (22012) or a bad cast of stored JSON (22P02), is answered 4xx and reaches the
+tracker no more; only the warning shows it. Errors without a constraint name and every other
+class still answer 500 and reach it.
+
 The refusal carries no field, row value or table name: the database error text names the
 offending key values, and a 409 must not tell a caller more than a 404 would.
 """
