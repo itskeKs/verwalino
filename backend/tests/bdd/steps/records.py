@@ -74,12 +74,10 @@ def create_unit(world: World, organization: str, number: str, *, property_id: st
 
 
 def create_bank_account(
-    world: World, organization: str, label: str, *, property_id: str, iban: str | None = None
+    world: World, organization: str, label: str, *, property_id: str, iban: str = "DE89370400440532013000"
 ) -> Record:
     client = world.administrator_of(organization)
-    payload = {"property_id": property_id, "account_type": "LAUFEND", "label": label}
-    if iban is not None:
-        payload["iban"] = iban
+    payload = {"property_id": property_id, "account_type": "LAUFEND", "label": label, "iban": iban}
     record = _create(world, client, BANK_ACCOUNT, payload, organization)
     world.records[(organization, BANK_ACCOUNT.singular)] = record
     return record

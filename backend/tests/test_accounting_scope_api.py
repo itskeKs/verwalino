@@ -86,7 +86,7 @@ async def test_scope_validation_is_atomic(client_a_admin, client_b_admin):
 async def test_binding_needs_explicit_financial_grant_and_cannot_reparent(client_a_admin, seed_data):
     prop = await create_property(client_a_admin)
     scope = (await client_a_admin.post('/api/accounting-scopes', json=scope_body(prop), headers={'Idempotency-Key': str(uuid.uuid4())})).json()
-    account = (await client_a_admin.post('/api/bank-accounts', json={'property_id': prop, 'account_type': 'LAUFEND', 'label': 'Scope account'})).json()
+    account = (await client_a_admin.post('/api/bank-accounts', json={'property_id': prop, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Scope account'})).json()
     path = '/api/accounting-scopes/' + scope['id']
     body = {'resource_type': 'bank_account', 'resource_id': account['id'], 'reason': 'Reviewed original account'}
     assert (await client_a_admin.post(path + '/bindings', json=body)).status_code == 404

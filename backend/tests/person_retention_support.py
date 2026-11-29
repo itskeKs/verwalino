@@ -10,7 +10,7 @@ async def repayment_recipient(api, property_id, *, role='tenant', value_date='20
     person = await create('/api/persons', {'first_name': 'Rita', 'last_name': 'Rückzahlung'})
     profile = await create(f'/api/{role}-profiles', {'person_id': person['id']})
     bank = await create('/api/bank-accounts', {'property_id': str(property_id),
-        'account_type': 'LAUFEND', 'label': 'Synthetic repayment account'})
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Synthetic repayment account'})
     payment = await create('/api/payments', {'bank_account_id': bank['id'], 'direction': 'OUT',
         'amount': '125.00', 'value_date': value_date, f'{role}_profile_id': profile['id'],
         'payment_type': 'KALTMIETE' if role == 'tenant' else 'SONDERZAHLUNG',

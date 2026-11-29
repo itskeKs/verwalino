@@ -1023,7 +1023,7 @@ async def test_combined_prepayment_keeps_its_meaning_after_a_later_split(rent_wo
     tenant = str(world["tenant"])
     async with api_client(world) as api:
         bank = await api.post("/api/bank-accounts", json={
-            "property_id": str(world["property"]), "account_type": "LAUFEND", "label": "Prepayment"})
+            "property_id": str(world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Prepayment"})
         assert bank.status_code == 201, bank.text
         changed = await api.patch(f"/api/leases/{lease}", json={
             "base_rent": "750.00", "advance_payment": "240.00", "advance_mode": "COMBINED"})
@@ -1059,7 +1059,7 @@ async def test_combined_prepayment_keeps_its_meaning_after_a_later_split(rent_wo
 
 async def advance_test_account(api, world, **extra):
     response = await api.post("/api/bank-accounts", json={
-        "property_id": str(world["property"]), "account_type": "LAUFEND", "label": "Synthetic advances", **extra})
+        "property_id": str(world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Synthetic advances", **extra})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
