@@ -26,7 +26,7 @@ def representative_lists(world):
         person = create(world, '/api/persons', {'first_name': 'Zusätzlicher Kontakt', 'last_name': f'Sonnenhof {index + 1:02d}'})
         domain = create(world, '/api/person-data-domains', {'person_id': person['id'], 'reason_code': 'INITIAL_SETUP'}, keyed=True)
         create(world, f"/api/person-data-domains/{domain['id']}/grants", {'user_id': d['user_id'], 'capabilities': ['read', 'prepare', 'export'], 'reason_code': 'TEAM_ACCESS'}, keyed=True)
-        create(world, '/api/bank-accounts', {'property_id': d['property']['id'], 'accounting_scope_id': d['scope']['id'], 'account_type': 'LAUFEND', 'label': f'Nebenkonto Gartenflügel {index + 1}'})
+        create(world, '/api/bank-accounts', {'property_id': d['property']['id'], 'accounting_scope_id': d['scope']['id'], 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': f'Nebenkonto Gartenflügel {index + 1}'})
     for year in range(2020, 2025):
         create(world, '/api/leases', {'unit_id': d['units'][0]['id'], 'tenant_profile_id': d['tenants'][0]['id'], 'valid_from': f'{year}-01-01', 'valid_to': f'{year}-12-31', 'base_rent': '1234.56', 'advance_payment': '150.00'})
 

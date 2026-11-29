@@ -155,7 +155,7 @@ PROBES: dict[str, Probe] = {
     "GET /api/bank-accounts/{account_id}": Probe(row("bank_account", account_id="id")),
     "GET /api/bank-accounts/{account_id}/transactions": Probe(row("bank_account", account_id="id")),
     "PATCH /api/bank-accounts/{account_id}": Probe(row("bank_account", account_id="id")),
-    "POST /api/bank-accounts": Probe(PROPERTY, body={"property_id": "{property_id}", "account_type": "LAUFEND", "label": "Isolation"}),
+    "POST /api/bank-accounts": Probe(PROPERTY, body={"property_id": "{property_id}", "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Isolation"}),
     "POST /api/bank-accounts/{account_id}/imports": Probe(row("bank_account", account_id="id")),
     # app/api/bank_transactions.py
     "GET /api/bank-transactions": Probe(row("bank_account", bank_account_id="id")),
