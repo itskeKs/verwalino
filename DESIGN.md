@@ -1020,6 +1020,15 @@ the day before the next anniversary of its first day (`lib/planPeriod.ts`), so 0
 `Jahresbetrag` and `Rücklagenzuführung (Jahr)` keep their wording.
 
 Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
+3.000,00 € and zero reserve, finalized; the 360 px views are scrolled to the amounts. Before views
+show main revision `cd8d1737`, after views this change.
+
+| Plan period | 1280 px | 360 px |
+| --- | --- | --- |
+| 01.07.–30.09.2026 | [before](docs/assets/design/economic-plan-period-labels/period-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/period-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-360.png) |
+| 01.01.–31.12.2026 | [before](docs/assets/design/economic-plan-period-labels/year-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/year-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-360.png) |
+
+Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
 1.000,00 € and zero reserve, 1.000,00 € being 4 × 83,34 € + 8 × 83,33 €; the 360 px views are
 scrolled to the amounts. Before views show main revision `4057fd78`, after views this change.
 
