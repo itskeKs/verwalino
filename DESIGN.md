@@ -1227,6 +1227,23 @@ Spelling change on the pages outside the property, unit, person and cost screens
 | New bank account, reserve type | [before](docs/assets/design/ascii-copy/before-bankaccounts-1280.png) · [after](docs/assets/design/ascii-copy/after-bankaccounts-1280.png) | [before](docs/assets/design/ascii-copy/before-bankaccounts-360.png) · [after](docs/assets/design/ascii-copy/after-bankaccounts-360.png) |
 | Rent account, owner view | [before](docs/assets/design/ascii-copy/before-mietkonto-1280.png) · [after](docs/assets/design/ascii-copy/after-mietkonto-1280.png) | [before](docs/assets/design/ascii-copy/before-mietkonto-360.png) · [after](docs/assets/design/ascii-copy/after-mietkonto-360.png) |
 
+### Property page: knowledge documents and uploaded files
+
+One word names one list on the property page. The block „Dokumente & Wissen“ counts what the answers of
+the building knowledge rest on, the knowledge documents and the rules a declaration import fills when it
+is applied („Übernommen“): „1 Quelldokument · 0 Regeln“. The word follows the number („1 Quelldokument“,
+„2 Quelldokumente“, „1 Regel“, „2 Regeln“). A muted sentence under the count says where they are found:
+“Die Quelldokumente finden Sie unter „Dokumente & Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt
+die zu diesem Objekt hochgeladenen Dateien.” The list „Dokumente“ is the attachments panel
+(`AttachmentsPanel.tsx`); the original files of an import stay with the import and are not attachments of the
+property, so the count and the list differ by design.
+
+Property page after a declaration import (synthetic data, test database):
+
+| Screen | 1280 px | 360 px |
+|---|---|---|
+| Block „Dokumente & Wissen“, one document, no uploaded file | [before](docs/assets/design/knowledge-documents/before-1280.png) · [after](docs/assets/design/knowledge-documents/after-1280.png) | [before](docs/assets/design/knowledge-documents/before-360.png) · [after](docs/assets/design/knowledge-documents/after-360.png) |
+
 ### Lease and manual cost amount validation
 
 Lease create/edit and manual cost entry reuse the rent-change amount parser

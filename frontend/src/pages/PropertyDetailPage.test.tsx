@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { PropertyDetailPage } from "./PropertyDetailPage";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
-import type { ManagementType, MeaScaleStatus, Unit } from "../api/types";
+import type { ManagementType, MeaScaleStatus, PropertyKnowledgeOverview, Unit } from "../api/types";
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -281,4 +281,50 @@ it.each(["CLERK", "OWNER_ADMIN", "READ_ONLY", "UNKNOWN"])("T42 offers context ta
   if (role === "CLERK" || role === "OWNER_ADMIN") {
     expect(link).toHaveAttribute("href", "/aufgaben?property_id=loaded%2Fp%261&create=1");
   } else expect(link).toBeNull();
+});
+
+// The block „Dokumente & Wissen“ counts the knowledge documents of the property (what the answers rest on);
+// the list „Dokumente“ below it holds the files uploaded to the property. A declaration import adds the
+// first and not the second, so one word must not name both.
+function knowledgeOverview(documents: number, rules: number): PropertyKnowledgeOverview {
+  return {
+    property_id: "property",
+    documents: Array.from({ length: documents }, (_, index) => ({
+      id: `document-${index}`, doc_type: "DECLARATION", title: `Teilungserklärung ${index + 1}`,
+      document_date: null, deed_reference: null, page_count: 12, archived_at: null,
+    })),
+    document_relations: [],
+    rules_by_topic: rules ? { HEATING: Array.from({ length: rules }, (_, index) => ({ id: `rule-${index}` })) } as never : {},
+    open_rule_topics: [],
+  };
+}
+
+async function renderKnowledgeBlock(documents: number, rules: number) {
+  vi.mocked(endpoints.getPropertyKnowledge).mockResolvedValue(knowledgeOverview(documents, rules));
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
+    <MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>
+  </AuthCtx.Provider>);
+  return screen.findByRole("region", { name: "Dokumente & Wissen" });
+}
+
+it.each([
+  [1, 0, "1 Quelldokument · 0 Regeln"],
+  [2, 1, "2 Quelldokumente · 1 Regel"],
+  [0, 0, "0 Quelldokumente · 0 Regeln"],
+  [1, 3, "1 Quelldokument · 3 Regeln"],
+])("counts %i knowledge documents and %i rules in the singular or plural: %s", async (documents, rules, expected) => {
+  const block = await renderKnowledgeBlock(documents, rules);
+  expect(within(block).getByText(expected)).toBeVisible();
+});
+
+it("names the counted documents differently from the list below and says where to find them", async () => {
+  const block = await renderKnowledgeBlock(1, 0);
+  expect(within(block).queryByText(/\d+ Dokumente?\b/)).not.toBeInTheDocument();
+  expect(within(block).getByText(
+    "Die Quelldokumente finden Sie unter „Dokumente & Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt die zu diesem Objekt hochgeladenen Dateien.",
+  )).toBeVisible();
+  expect(within(block).getByRole("link", { name: "Dokumente & Wissen öffnen" })).toHaveAttribute("href", "/objekte/property/wissen");
+  const list = screen.getByRole("region", { name: "Dokumente" });
+  expect(block).not.toContainElement(list);
+  expect(block.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
