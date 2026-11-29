@@ -346,7 +346,7 @@ let browser;
   await selectLabel(page, 'Objekt *', propertyName);
   await selectLabel(page, 'Kontotyp *', 'Laufendes Konto');
   await field(page, 'Bezeichnung *').fill(bankName);
-  await field(page, 'IBAN').fill('DE02120300000000202051');
+  await field(page, 'IBAN *').fill('DE02120300000000202051');
   await chooseScope(); // Prepare picker, NOT the dashboard READ selection.
   const { data: bank, payload: bankPayload } = await uiWrite('POST', '/api/bank-accounts', () => button(page, 'Speichern').click());
   financeBound = true;

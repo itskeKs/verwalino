@@ -125,7 +125,7 @@ async def test_export_keeps_original_bytes_exact_decimals_and_existing_csv(rent_
 async def test_export_carries_a_reversals_own_retention_anchor_as_stored(rent_world, export_store, payment_clock):
     async with api_client(rent_world) as api:
         bank = await api.post("/api/bank-accounts", json={
-            "property_id": str(rent_world["property"]), "account_type": "LAUFEND", "label": "Archive reversal bank"})
+            "property_id": str(rent_world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Archive reversal bank"})
         assert bank.status_code == 201, bank.text
         original, storno = await book_then_reverse(api, {
             "bank_account_id": bank.json()["id"], "direction": "IN", "amount": "700.00", "value_date": "2016-03-15",

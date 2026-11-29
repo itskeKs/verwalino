@@ -193,7 +193,9 @@ class InvoiceDocumentService:
         if old_active is None or (old_active.id, old_active.cost_entry_id) != expected_revision:
             raise HTTPException(409, "Document revision changed; reload before replacing")
         if destination and destination.status == "confirmed":
-            raise HTTPException(409, "Create a cost correction before replacing its source")
+            raise HTTPException(409, {"code": "cost_correction_required", "message":
+                "Die Kostenposition ist bestätigt und unveränderbar. Eine neue Version des Belegs kann nur an eine "
+                "Korrektur der Kostenposition angehängt werden. Bitte zuerst eine Korrektur der Kostenposition erstellen."})
         if destination_id:
             attached = await self._repo.get_active_for_cost_entry(destination_id)
             if attached and attached.id != old_active.id:

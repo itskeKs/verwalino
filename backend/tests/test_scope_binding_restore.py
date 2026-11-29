@@ -65,7 +65,7 @@ async def rent_on_a_scoped_account(world, *, booked_by, classified_by):
         for actor in {booked_by, classified_by} - {'admin'}:
             await grant(admin, scope, world[actor], ['read', 'prepare', 'confirm'])
         bank = await admin.post('/api/bank-accounts', json={
-            'property_id': str(world['property']), 'account_type': 'LAUFEND', 'label': 'Scoped rent account'})
+            'property_id': str(world['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Scoped rent account'})
         assert bank.status_code == 201, bank.text
         bank = bank.json()['id']
         statement = ('Buchungstag;Wertstellung;Betrag;Name;Verwendungszweck\n'

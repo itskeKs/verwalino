@@ -35,7 +35,7 @@ async def test_strict_first_financial_insert_requires_scope(migrator_session, sc
         with pytest.raises(DBAPIError):
             await read_value("INSERT INTO bank_account(organization_id,property_id,account_type,label) VALUES (:org,:other_property,'LAUFEND','No scope') RETURNING id", ids, actor_key='clerk')
         async with client(ids) as api:
-            response = await api.post('/api/bank-accounts', json={'property_id': str(ids['other_property']), 'account_type': 'LAUFEND', 'label': 'No scope'})
+            response = await api.post('/api/bank-accounts', json={'property_id': str(ids['other_property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'No scope'})
             assert response.status_code == 409, response.text
             assert response.json() == {'detail': 'Select an exact accounting scope for this property'}
 
@@ -47,7 +47,7 @@ async def test_financial_creation_preserves_scope_and_pause_order(migrator_sessi
     async with synthetic_enforcement(scope_seed), client(ids) as api:
         await change_mode(scope_seed, mode)
         assert await read_value('SELECT count(*) FROM property WHERE id=:property', ids, actor_key='clerk') == 0
-        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'Scope-only creation'}
+        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Scope-only creation'}
         if scoped:
             body['accounting_scope_id'] = str(ids['scope'])
         response = await api.post('/api/bank-accounts', json=body)
@@ -79,7 +79,7 @@ async def test_strict_foreign_and_unknown_financial_parents_are_identical(migrat
     before = await migrator_session.scalar(text(count), ids)
     await migrator_session.commit()
     async with synthetic_enforcement(scope_seed), client(ids) as api:
-        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'Invalid parent'}
+        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Invalid parent'}
         if route == 'economic-plans':
             body = {'property_id': str(ids['property']), 'plan_year': 2025,
                     'period_start': '2025-01-01', 'period_end': '2025-12-31'}
@@ -297,7 +297,7 @@ async def test_strict_financial_children_audit_download_and_job_are_closed(migra
 async def test_scoped_first_creation_and_pause_preserve_reads(migrator_session, scope_seed):
     ids = await fixture(migrator_session, scope_seed)
     async with synthetic_enforcement(scope_seed), client(ids) as api:
-        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'Reviewed', 'accounting_scope_id': str(ids['scope'])}
+        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Reviewed', 'accounting_scope_id': str(ids['scope'])}
         result = await api.post('/api/bank-accounts', json=body)
         assert result.status_code == 201, result.text
         ids['new_bank'] = uuid.UUID(result.json()['id'])

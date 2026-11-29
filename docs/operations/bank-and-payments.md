@@ -1,6 +1,6 @@
 # Bank and payments
 
-Bank-file import and assignment, CSV lists, dunning, and monthly rent figures.
+Bank accounts, bank-file import and assignment, CSV lists, dunning, and monthly rent figures.
 
 ## Missing payments
 
@@ -11,6 +11,22 @@ detail load handlers display API messages without the “ApiError:” class pref
 while keeping their existing German sign-in notices and non-API fallbacks.
 The [missing-record journey twin](../../features/journeys/missing_weg_objects.feature)
 checks the detail error at desktop and phone widths.
+
+## Bank accounts and their IBAN
+
+A bank account of the type „Laufendes Konto“ (`LAUFEND`) is where rent is paid in and what a
+dunning notice names as the payment destination, so it needs an IBAN. `POST /api/bank-accounts`
+refuses a `LAUFEND` account without an IBAN (absent, `null`, empty or whitespace only) with
+422 and a `detail` of `{code, field: "iban", message}`; the form „+ Neues Bankkonto“ shows
+the message under the IBAN field, marks the caption „IBAN *“ for this type only and keeps the other
+entries. „Rücklage“ (`RUECKLAGE`) and „Kaution“ (`KAUTION`) accounts stay valid without an IBAN.
+
+For every type an IBAN that is sent is stored without leading and trailing whitespace, and one that
+is empty or only whitespace is refused on create and on update (`PATCH /api/bank-accounts/{id}`) with
+the same 422 shape. No checksum is checked here. Accounts saved before this rule, with no IBAN or with
+a whitespace-only one, stay readable and editable; the update path is otherwise unchanged, including
+the refusal of a changed IBAN once a payment or a bank transaction uses the account.
+Features: [bank_account_iban.feature](../../features/bank_account_iban.feature).
 
 ## Bank transactions and file import
 

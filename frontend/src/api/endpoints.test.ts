@@ -273,6 +273,7 @@ const uploadCases: UploadCase[] = [
   { name: "uploadDeclarationDocument", run: () => endpoints.uploadDeclarationDocument("i1", (() => { const fd = new FormData(); fd.append("file", file()); return fd; })()), path: "/api/declaration-imports/i1/documents", fields: {} },
   { name: "uploadInvoiceDocument with cost entry link", run: () => endpoints.uploadInvoiceDocument(file(), "c1"), path: "/api/invoice-documents/upload", fields: { cost_entry_id: "c1" } },
   { name: "createInvoiceDocumentVersion without cost entry link", run: () => endpoints.createInvoiceDocumentVersion("d1", file()), path: "/api/invoice-documents/d1/version", fields: {} },
+  { name: "createInvoiceDocumentVersion to the correction of a cost entry", run: () => endpoints.createInvoiceDocumentVersion("d1", file(), "c2"), path: "/api/invoice-documents/d1/version", fields: { cost_entry_id: "c2" } },
   { name: "importBankTransactions as final run", run: () => endpoints.importBankTransactions("b1", file(), false), path: "/api/bank-accounts/b1/imports?dry_run=false", fields: {} },
   { name: "uploadAttachment keeps optional links", run: () => endpoints.uploadAttachment(file(), { property_id: "p1", title: "Kaufvertrag" } as never), path: "/api/attachments", fields: { property_id: "p1", title: "Kaufvertrag" } },
 ];
