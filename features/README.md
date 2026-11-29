@@ -338,9 +338,10 @@ and its mail needs the test mailbox; the hosted leg and PR CI run it.
 `sign_in_address_probing.feature` is skipped on external targets as well: it needs a
 second organization, and the wait it provokes would keep the external administrator
 from creating users for ten minutes; the hosted leg and PR CI run it.
-The four `journeys/profile_hints.feature` browser examples seed a fresh organization
-through the local database fixture and are skipped on external targets; they run
-against the local browser stack and in PR CI's browser job.
+The four `journeys/profile_hints.feature` and the four `unit_ownership_entry.feature` browser examples
+seed a fresh organization through the local database fixture and are skipped on external targets; they run
+against the local browser stack and in PR CI's browser job. The second one walks from a person marked as
+owner, and from the unit list, to the unit's ownership form at 1280 and 360 px.
 The populated cost-table browser regression also requires a locally seeded,
 isolated organization and is skipped on external targets; local PR browser CI
 checks it at 360 and 1280 px without depending on earlier scenarios' records.

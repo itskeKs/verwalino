@@ -226,6 +226,7 @@ def pytest_collection_modifyitems(config, items):
                     "profile_hints.feature": "needs a fresh organization seeded through the local database fixture",
                     "second_factor.feature": "the audit-log assertion reads the database directly",
                     "cost_table_browser.feature": "needs an isolated organization seeded through the local database fixture",
+                    "unit_ownership_entry.feature": "needs an isolated organization seeded through the local database fixture",
                 }.get(Path(template.feature.filename).name)
                 if reason:
                     item.add_marker(pytest.mark.skip(reason=reason))

@@ -1578,6 +1578,15 @@ An automated test that **prevents accidentally unprotected tables** (level-3 gat
 - Maintain a central list `TENANT_TABLES` (tenant-scoped) and `GLOBAL_TABLES` (deliberate exceptions per Section 2.5).
 - The test queries `pg_class.relrowsecurity`/`relforcerowsecurity` and `pg_policies` and asserts: **every** table in `TENANT_TABLES` has RLS enabled **and** `FORCE` **and** at least one policy with `USING`+`WITH CHECK`. Every table in the DB schema is either in `TENANT_TABLES` or in `GLOBAL_TABLES` — an unknown table makes the test **fail** (forces deliberate classification).
 
+### 7.3a Definer function ACL test (`backend/tests/test_definer_function_acl.py`)
+
+A `SECURITY DEFINER` function in `public` runs with its owner's rights and row security off. `CREATE FUNCTION` grants EXECUTE to PUBLIC, so every definer function revokes it explicitly, and a `DROP` and `CREATE` resets an ACL while `CREATE OR REPLACE` keeps it. The test reads `pg_proc` at the head schema and fails when
+
+- any definer function in `public` is executable by PUBLIC, or
+- any definer **trigger** function in `public` is executable by `app_rw`, `app_worker` or `app_review`.
+
+A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege on such a function buys only a probe: the runtime role has the TEMP privilege, can attach the function to a temporary table with the columns it reads and feed it another organization's ids, and the function (cross-organization lookups, row security off) answers pass or refuse for each guess. For that reason the trigger rule has no allow-list. The other definer functions that `app_rw` executes are the runtime's database API, granted by name by the revision that introduced each; which of them the application calls is not checked there. The same file probes the three functions that were open before revision 0211 (`guard_reserve_ledger`, `guard_reserve_payment_evidence`, `sepa_identity_guard`) as `app_rw` under organization B and requires SQLSTATE `42501` for a real row of organization A and a guess alike.
+
 ### 7.4 The concrete isolation test (`test_tenant_isolation.py`) — core of the M0 exit
 
 Every client-supplied parent ID, including a parent changed by PATCH or PUT, is resolved through the session's organization-scoped repository or session before writing or checking overlaps/conflicts. Foreign and unknown parents return an identical 404 response, so neither existence nor an overlap is disclosed. Composite foreign keys `(organization_id, parent_id) → parent(organization_id, id)` enforce parent ownership as defence in depth, because PostgreSQL foreign-key checks bypass RLS. The parent-constraint migration rejects existing invalid references before replacing the affected constraints; it never repairs data silently.
