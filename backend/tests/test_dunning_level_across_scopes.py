@@ -294,26 +294,48 @@ async def test_the_repository_reads_every_scope_of_a_lease_in_one_call_whatever_
         assert await repository.highest_item_demand_count(item_keys=[], **arguments) == 0
 
 
-async def test_the_function_answers_nothing_where_the_statement_itself_is_not_admitted(migrator_session, scope_seed, seed_data):
+async def test_the_function_answers_nothing_for_an_id_or_an_organization_that_is_not_the_callers(migrator_session, scope_seed, seed_data):
     ids = await statement_fixture(migrator_session, scope_seed, 'lease')
     await demand(ids, 'scope', june())
-    await demand(ids, 'second_scope', june(), lease='excluded_lease')
     foreign = await foreign_lease(ids, seed_data['org_b_id'])
     key = _key('KALTMIETE', 6, year=2025)
     assert await counted(ids, key, scope=ids['scope']) == 1
-    # The whole-property scope covers the other lease; the unit-bound one does not.
-    assert await counted(ids, key, scope=ids['second_scope'], lease=ids['excluded_lease']) == 1
     for name, arguments in {
-        'a lease outside the selected scope': {'scope': ids['scope'], 'lease': ids['excluded_lease']},
         'an unknown id': {'scope': ids['scope'], 'lease': uuid.uuid4()},
         'a lease of another organization': {'scope': ids['scope'], 'lease': foreign['lease']},
         'another organization named by the caller': {'scope': ids['scope'], 'org': seed_data['org_b_id']},
-        'a member without a grant for the scope': {'scope': ids['scope'], 'user': 'actor'},
-        'no scope while the property is classified': {},
     }.items():
         assert await counted(ids, key, **arguments) == 0, name
+
+
+async def test_the_function_counts_while_an_input_of_the_property_is_unclassified(migrator_session, scope_seed):
+    """0212: whether the inputs of the property are classified decides whether a statement can be computed, not how often
+    an item was demanded in issued notices (0203 answered 0 for any bank account, payment, cost entry, settlement run or
+    plan that no scope had classified)."""
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    await demand(ids, 'scope', june())
+    await demand(ids, 'second_scope', june())
+    key = _key('KALTMIETE', 6, year=2025)
+    assert [await counted(ids, key, scope=scope) for scope in (ids['scope'], ids['second_scope'])] == [2, 2]
+    ids['stray'] = uuid.uuid4()
+    await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label) VALUES (:stray,:org,:property,'LAUFEND','Unbound')"), ids)
+    assert [await counted(ids, key, scope=scope) for scope in (ids['scope'], ids['second_scope'])] == [2, 2]
+    assert await counted(ids, _key('KALTMIETE', 7, year=2025), scope=ids['scope']) == 0
+
+
+async def test_the_function_reads_issued_notices_of_the_callers_organization_and_nothing_else(migrator_session, scope_seed):
+    """0212: the callers admit the caller to the lease and its scope before they ask, so the function adds no second
+    admission: a lease the selected scope does not cover, a member without a grant for it and an unscoped session get the
+    number too. It is still one number of the caller's own organization (the test above and below)."""
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    await demand(ids, 'scope', june())
+    await demand(ids, 'second_scope', june(), lease='excluded_lease')
+    key = _key('KALTMIETE', 6, year=2025)
+    assert await counted(ids, key, scope=ids['scope'], lease=ids['excluded_lease']) == 1
+    assert await counted(ids, key, scope=ids['scope'], user='actor') == 1
+    assert await counted(ids, key) == 1
     await mutate(text('UPDATE scope_grant SET revoked_at=now(),revoked_by=:actor WHERE organization_id=:org AND scope_id=:scope AND user_id=:clerk AND revoked_at IS NULL'), ids)
-    assert await counted(ids, key, scope=ids['scope']) == 0
+    assert await counted(ids, key, scope=ids['scope']) == 1
 
 
 async def test_a_member_of_another_organization_counts_nothing_of_this_one(migrator_session, scope_seed, seed_data):
@@ -337,21 +359,62 @@ async def test_it_has_definer_rights_a_fixed_search_path_and_executes_for_the_ru
     assert await migrator_session.scalar(text("SELECT has_function_privilege('app_rw',CAST(:signature AS regprocedure),'EXECUTE')"), {'signature': SIGNATURE})
 
 
+FIRST_REVISION = 'migrations.versions.0203_dunning_level_across_scopes'
+SUCCESSOR_REVISION = 'migrations.versions.0212_dunning_demand_count_without_input_check'
+FUNCTIONS = text("""SELECT p.oid::regprocedure::text,pg_get_functiondef(p.oid),p.proacl::text,p.proconfig,p.proowner
+    FROM pg_proc p WHERE p.pronamespace='public'::regnamespace ORDER BY 1""")
+
+
+def _functions(db):
+    return {row[0]: tuple(row[1:]) for row in db.execute(FUNCTIONS)}
+
+
 def test_0203_adds_and_drops_only_the_function():
-    migration = importlib.import_module('migrations.versions.0203_dunning_level_across_scopes')
-    functions = text("""SELECT p.oid::regprocedure::text,pg_get_functiondef(p.oid),p.proacl::text,p.proconfig,p.proowner
-        FROM pg_proc p WHERE p.pronamespace='public'::regnamespace ORDER BY 1""")
+    first = importlib.import_module(FIRST_REVISION)
+    successor = importlib.import_module(SUCCESSOR_REVISION)
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
             savepoint = db.begin_nested()
             try:
-                head = {row[0]: tuple(row[1:]) for row in db.execute(functions)}
-                assert SIGNATURE in head
-                migration.downgrade()
-                assert {row[0]: tuple(row[1:]) for row in db.execute(functions)} == {key: value for key, value in head.items() if key != SIGNATURE}
-                migration.upgrade()
-                assert {row[0]: tuple(row[1:]) for row in db.execute(functions)} == head
+                # The function of the head is the successor's; 0203 is checked as it left the function.
+                successor.downgrade()
+                before = _functions(db)
+                assert SIGNATURE in before
+                first.downgrade()
+                assert _functions(db) == {key: value for key, value in before.items() if key != SIGNATURE}
+                first.upgrade()
+                assert _functions(db) == before
+            finally:
+                savepoint.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_0212_replaces_the_function_and_its_downgrade_restores_the_function_of_0203_exactly():
+    first = importlib.import_module(FIRST_REVISION)
+    successor = importlib.import_module(SUCCESSOR_REVISION)
+    engine = create_engine(MIGRATOR_SYNC_URL)
+    try:
+        with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
+            savepoint = db.begin_nested()
+            try:
+                head = _functions(db)
+                successor.downgrade()
+                restored = _functions(db)
+                # Only the function changes; the body of 0203 asks the context check, the body of 0212 does not.
+                assert {key: value for key, value in restored.items() if key != SIGNATURE} == {
+                    key: value for key, value in head.items() if key != SIGNATURE}
+                assert 'payment_computation_context_valid' in restored[SIGNATURE][0]
+                assert 'payment_computation_context_valid' not in head[SIGNATURE][0]
+                # The same owner, grants and settings (search path, row security), whichever body.
+                assert restored[SIGNATURE][1:] == head[SIGNATURE][1:]
+                # The restored function is the one 0203 creates: drop it, let 0203 create it, nothing differs.
+                first.downgrade()
+                first.upgrade()
+                assert _functions(db) == restored
+                successor.upgrade()
+                assert _functions(db) == head
             finally:
                 savepoint.rollback()
     finally:

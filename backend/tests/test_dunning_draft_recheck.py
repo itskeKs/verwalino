@@ -5,7 +5,10 @@ n+1. A notice issued for the same items meanwhile (in the same or in another acc
 same owner and property) refuses the draft at issue with a code and a German sentence that asks for a new draft. A draft
 whose items nobody demanded meanwhile issues as before.
 """
+import uuid
+
 import pytest
+from sqlalchemy import text
 
 from tests.test_dunning_level_across_scopes import DUNNING, REMINDER, issue, level, prepare, two_scopes as two_scopes
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
@@ -13,7 +16,7 @@ from tests.test_m7_dunning import (
     JANUARY, JANUARY_AGAIN, _escalation_account, _escalation_lease, _grant_levy_actor, _issue_notice, _tenant_notice,
 )
 from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world
-from tests.test_scoped_account_statements import client
+from tests.test_scoped_account_statements import client, mutate
 from tests.test_special_levy import client as levy_client, create, levy_db as levy_db, levy_fixture as levy_fixture
 
 pytestmark = pytest.mark.asyncio
@@ -96,6 +99,49 @@ async def test_a_draft_of_the_highest_level_still_issues_after_another_notice_of
         await issue(api, third)
         # Three demands make the next level 4, which the cap holds at 3: the draft says what it would say now.
         assert level(await issue(api, fourth)) == (3, '2.50')
+
+
+# --- an input of the property that no accounting scope has classified ---------------------------------------------------
+
+async def add_unbound_account(ids):
+    """A bank account of the property that belongs to no accounting scope: an unclassified input, which refuses a new
+    scoped draft at creation (SCOPE_ACCOUNT_UNCLASSIFIED) but not the issue of one that exists."""
+    await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) "
+        "VALUES (:account,:org,:property,'LAUFEND','Ungebunden','DE89370400440532013000')"), {**ids, 'account': uuid.uuid4()})
+
+
+@pytest.mark.parametrize('scope_of_second', ['scope', 'second_scope'])
+async def test_a_draft_that_another_notice_overtook_is_refused_although_an_input_is_unclassified(two_scopes, scope_of_second):
+    ids = two_scopes
+    async with client(ids) as api:
+        first = await prepare(api, ids, 'scope', period=FEBRUARY)
+        second = await prepare(api, ids, scope_of_second, period=FEBRUARY, reference='2026-01-16')
+        assert (level(first), level(second)) == (REMINDER, REMINDER)
+        await issue(api, first)
+        await add_unbound_account(ids)
+        message = await refusal(api, second)
+        assert 'als Mahnstufe 1 angelegt, wäre jetzt aber Mahnstufe 2' in message
+
+
+@pytest.mark.parametrize('scope_of_second', ['scope', 'second_scope'])
+async def test_a_draft_of_the_right_level_issues_with_its_fee_although_an_input_is_unclassified(two_scopes, scope_of_second):
+    ids = two_scopes
+    async with client(ids) as api:
+        await issue(api, await prepare(api, ids, 'scope', period=FEBRUARY))
+        second = await prepare(api, ids, scope_of_second, period=FEBRUARY, reference='2026-01-16')
+        assert (level(second), second['total_amount']) == (DUNNING, '602.50')
+        await add_unbound_account(ids)
+        issued = await issue(api, second)
+        assert (level(issued), issued['total_amount'], issued['status']) == (DUNNING, '602.50', 'issued')
+
+
+async def test_a_draft_nobody_demanded_meanwhile_issues_at_level_one_although_an_input_is_unclassified(two_scopes):
+    ids = two_scopes
+    async with client(ids) as api:
+        draft = await prepare(api, ids, 'second_scope', period=FEBRUARY)
+        await add_unbound_account(ids)
+        issued = await issue(api, draft)
+        assert (level(issued), issued['status']) == (REMINDER, 'issued')
 
 
 # --- without an accounting scope and for an owner ------------------------------------------------------------------
