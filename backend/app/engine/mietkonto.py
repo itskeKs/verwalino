@@ -1054,12 +1054,19 @@ def derive_advance_credits_for_period(
     their snapshots actually credited. Open drafts may share an outstanding
     adjustment until one finalizes; the final window receives the remainder.
     With fixed lease dates and payments each substitution is zero.
+
+    A finalized window of the same bounds (another accounting scope's: the
+    database allows identical periods across scopes) credited these very days:
+    what it froze, summed over all such windows, is credited already, so this
+    statement credits the share of its days less that, and the credits of
+    all statements of one lease add up to what was paid.
     """
     if not period_start.year <= filt.year <= period_end.year:
         return ()
     active = [p for p in payments if filt.matches(p)]
     frozen = [credit for credit in finalized_credits if credit.year == filt.year
-              and (credit.period_end < period_start or credit.period_start > period_end)]
+              and (credit.period_end < period_start or credit.period_start > period_end
+                   or (credit.period_start, credit.period_end) == (period_start, period_end))]
     signed_buckets = tenant_refund_buckets(active, frozen) if filt.types & _TENANT_ADVANCE_TYPES else set()
     year_start = date(filt.year, 1, 1)
     credits = []
@@ -1099,12 +1106,21 @@ def derive_advance_credits_for_period(
 
         amount = share(total, period_start, period_end)
         combined_amount, unallocated_amount = attributions(period_start, period_end)
+        # What the statements of one window froze for this month, summed: several can share their bounds.
+        windows: dict[tuple[date, date], list[Decimal]] = {}
         for previous in frozen:
             if previous.month == month:
-                amount += share(total, previous.period_start, previous.period_end) - previous.amount
-                prior_combined, prior_unallocated = attributions(previous.period_start, previous.period_end)
-                combined_amount += prior_combined - previous.combined_amount
-                unallocated_amount += prior_unallocated - previous.unallocated_amount
+                sums = windows.setdefault((previous.period_start, previous.period_end), [Decimal("0.00")] * 3)
+                sums[0] += previous.amount
+                sums[1] += previous.combined_amount
+                sums[2] += previous.unallocated_amount
+        for (start, end), (credited, credited_combined, credited_unallocated) in windows.items():
+            # The share of this statement's own days is the one above: only what is credited is taken from it.
+            own = (start, end) == (period_start, period_end)
+            prior_combined, prior_unallocated = (Decimal("0.00"),) * 2 if own else attributions(start, end)
+            amount += (Decimal("0.00") if own else share(total, start, end)) - credited
+            combined_amount += prior_combined - credited_combined
+            unallocated_amount += prior_unallocated - credited_unallocated
         # Freeze even a zero refund credit so a later reversal can reconcile it.
         if not signed:
             amount = max(Decimal("0.00"), amount)

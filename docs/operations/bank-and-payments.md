@@ -37,8 +37,12 @@ account, and optional payment link to the same organization and the same account
 After booking, this link is also immutable; linked transactions cannot be deleted.
 
 Under „Bankkonten“ (bank accounts), „Umsätze“ (transactions) opens the
-account-specific list with status filter and pagination. „Kontoauszug importieren“
-(import bank statement) takes write roles through file, preview, and explicit
+account-specific list with status filter and pagination. The filter starts on „Neu“, so a
+booked movement leaves the list: when no movement has the chosen status the list says
+„Keine Umsätze mit Status Neu.“ (likewise „Zugeordnet“, „Ignoriert“) and offers „Zugeordnete Umsätze
+anzeigen“ (under „Neu“) and „Alle Umsätze anzeigen“; „Keine Umsätze vorhanden.“ appears only under
+„Alle“.
+„Kontoauszug importieren“ (import bank statement) takes write roles through file, preview, and explicit
 „Übernehmen“ (commit); after a file change, a new preview is required. CSV,
 CAMT-XML, and ZIP can be selected; errors and the actual number of new
 transactions are shown. READ_ONLY can read but not import.
@@ -48,7 +52,8 @@ run with `make test-browser`; parsing and duplicate imports are covered by
 For write roles, the transactions page offers „Vorschlag übernehmen“ (accept
 suggestion), „Aufteilen“ (split), and „Ignorieren“ (ignore). Suggestions that
 require review open the split dialog; unclear amounts must be explicitly split
-completely there.
+completely there. A suggestion shows „Nicht aufgeteilt“ with the amount only while it leaves an
+amount open.
 
 For a debit, “Aufteilen” opens “Bestehende Kostenposition”. Select an active,
 confirmed cost of the bank account's property and choose “Kostenposition zuordnen”.
@@ -256,6 +261,13 @@ If an owner has no overdue charges for the selected period and reference date,
 and creates no draft. The owner, property, plan, accounting scope, period and
 reference date remain selected. Adjust **Stichtag** and submit again
 when the charge is overdue.
+
+A notice for an owner of a WEG or mixed property names its creditor: the PDF shows **Gläubigerin** „Gemeinschaft der
+Wohnungseigentümer“ with the name and address of the property, and „vertreten durch“ your organization.
+Both are saved when the notice is issued, so renaming the property or the organization later does not change
+an issued notice; notices issued before this change, notices to tenants and notices for an owner payment booked
+on a rental or single-owner (SEV) property show no such line. See the
+[creditor of an owner notice](../m6-zahlungen-mietkonto.md#escalation-levels-m7).
 
 Under **Mahnungen → Mahneinstellungen**, an administrator can set the fees for all three
 levels and switch on **Verzugszinsen automatisch berechnen**. Other members see the same
