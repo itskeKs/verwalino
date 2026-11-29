@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { InvoiceDocumentDetailPage } from "./InvoiceDocumentDetailPage";
 import { api, ApiError } from "../api/client";
@@ -361,4 +361,84 @@ it("says that nothing was recognised in the row of every field the proposal leav
     service_period_from: null, service_period_to: null, vendor_iban: null, field_confidences: {} } }));
   for (const label of ["Lieferant", "Rechnungsdatum", "Belegnummer", "Bruttobetrag", "USt-Betrag", "USt-Satz", "Leistungszeitraum von", "Leistungszeitraum bis", "Kategorievorschlag", "IBAN des Rechnungsstellers"])
     expect(await fieldValue(label)).toBe("nicht erkannt");
+});
+
+
+// ---- a new version of the receipt of a cost item (issue #436) ----
+
+const receiptOf = (costId: string | null, over: object = {}): InvoiceDocument =>
+  failedInvoice("succeeded", null, { id: "doc-1", chain_root_id: "doc-1", cost_entry_id: costId, released_at: costId ? "2026-03-01T10:00:00Z" : null, ...over });
+const costItem = (status: string, over: object = {}) => ({ id: "cost-1", status, gross_amount: "238.00", superseded_by_id: null, ...over });
+const refusal = { detail: { code: "cost_correction_required", message: "Die Kostenposition ist bestätigt und unveränderbar. Bitte zuerst eine Korrektur der Kostenposition erstellen." } };
+
+/** The receipt page of `doc-1`; `cost` is what the API answers for its cost item (null: the item cannot be read); the uploads are recorded. */
+function openReceipt(document: InvoiceDocument, cost: object | null, answer: () => Response = () => json(receiptOf("cost-2", { id: "doc-2", version: 2 }), 201)) {
+  const uploads: FormData[] = [];
+  const requested: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    requested.push(url);
+    if (url === "/api/invoice-documents/doc-1/version") { uploads.push(init!.body as FormData); return answer(); }
+    if (url === "/api/invoice-documents/doc-1") return json(document);
+    if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
+    if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
+    if (url === "/api/cost-entries/cost-1") return cost ? json(cost) : json({ detail: "Cost entry not found" }, 404);
+    throw new Error(`Unexpected request ${url}`);
+  }));
+  render(<MemoryRouter initialEntries={["/belege/doc-1"]}><Routes>
+    <Route path="/belege/doc-2" element={<p>Zweite Version geöffnet</p>} />
+    <Route path="/belege/:docId" element={<InvoiceDocumentDetailPage />} />
+  </Routes></MemoryRouter>);
+  return { uploads, requested };
+}
+
+const versionCard = async () => (await screen.findByRole("heading", { name: "Neue Version hochladen" })).closest(".card") as HTMLElement;
+const chooseVersion = () => fireEvent.change(screen.getByLabelText("Datei der neuen Version"), { target: { files: [new File(["v2"], "v2.pdf", { type: "application/pdf" })] } });
+
+it("says in German that a correction is needed first and offers no upload for the receipt of a confirmed cost item without one", async () => {
+  const { uploads } = openReceipt(receiptOf("cost-1"), costItem("confirmed"));
+  const card = await versionCard();
+  expect(await within(card).findByText(/bestätigt und unveränderbar.*Korrektur.*erstellt werden/s)).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Korrektur der Kostenposition erstellen" })).toHaveAttribute("href", "/kosten/cost-1");
+  expect(within(card).queryByRole("button", { name: "Version erstellen" })).not.toBeInTheDocument();
+  expect(within(card).queryByLabelText("Datei der neuen Version")).not.toBeInTheDocument();
+  expect(uploads).toHaveLength(0);
+});
+
+it("uploads the new version to the correction of a confirmed cost item and opens it", async () => {
+  const { uploads } = openReceipt(receiptOf("cost-1"), costItem("confirmed", { superseded_by_id: "cost-2" }));
+  const card = await versionCard();
+  expect(await within(card).findByText(/an die Korrektur der Kostenposition angehängt/)).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Zur Korrektur der Kostenposition" })).toHaveAttribute("href", "/kosten/cost-2");
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await screen.findByText("Zweite Version geöffnet");
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0].get("cost_entry_id")).toBe("cost-2");
+  expect((uploads[0].get("file") as File).name).toBe("v2.pdf");
+});
+
+it.each([
+  ["a cost item that is not confirmed", receiptOf("cost-1", { released_at: null }), costItem("needs_review"), true],
+  ["no cost item", receiptOf(null), null, false],
+  ["a cost item that cannot be read", receiptOf("cost-1"), null, true],
+])("uploads a new version without a target for %s", async (_name, document, cost, readsCost) => {
+  const { uploads, requested } = openReceipt(document, cost);
+  const card = await versionCard();
+  await waitFor(() => expect(requested.includes("/api/cost-entries/cost-1")).toBe(readsCost));
+  expect(within(card).queryByText(/Korrektur/)).not.toBeInTheDocument();
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await screen.findByText("Zweite Version geöffnet");
+  expect(uploads[0].has("cost_entry_id")).toBe(false);
+});
+
+it("shows the refusal of an upload next to the form, in German, and keeps the chosen file", async () => {
+  openReceipt(receiptOf(null), null, () => json(refusal, 409));
+  const card = await versionCard();
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  const alert = await within(card).findByRole("alert");
+  expect(alert).toHaveTextContent(refusal.detail.message);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect((screen.getByLabelText("Datei der neuen Version") as HTMLInputElement).files?.[0]?.name).toBe("v2.pdf");
 });

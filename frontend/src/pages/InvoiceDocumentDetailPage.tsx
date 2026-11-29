@@ -16,6 +16,7 @@ import {
   createInvoiceDocumentVersion,
   invoiceDocumentContentUrl,
   createCostEntry,
+  getCostEntry,
   listCostCategories,
   listProperties,
 } from "../api/endpoints";
@@ -24,6 +25,7 @@ import type {
   InvoiceDocument,
   VerifyResult,
   CostCategory,
+  CostEntry,
   Property,
   CostEntryCreate,
 } from "../api/types";
@@ -81,8 +83,10 @@ export function InvoiceDocumentDetailPage() {
   // Verify state
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
 
-  // Version upload
+  // Version upload: its refusal is shown beside the form, and the cost item decides where the new version goes
   const versionFileRef = useRef<HTMLInputElement>(null);
+  const [versionError, setVersionError] = useState<string | null>(null);
+  const [linkedCost, setLinkedCost] = useState<CostEntry | null>(null);
 
   const costAttempt = useRef<{ payload: string; key: string } | null>(null);
 
@@ -129,6 +133,18 @@ export function InvoiceDocumentDetailPage() {
     reload();
   }, [reload]);
 
+  // The cost item of the receipt: a confirmed one is never changed, so a new version goes to its correction.
+  const linkedCostId = doc?.cost_entry_id ?? null;
+  useEffect(() => {
+    if (!linkedCostId) return;
+    let active = true;
+    getCostEntry(linkedCostId)
+      .then((cost) => { if (active) setLinkedCost(cost); })
+      // Unreadable: the plain form stays, and the API's refusal explains what is needed.
+      .catch(() => { if (active) setLinkedCost(null); });
+    return () => { active = false; };
+  }, [linkedCostId]);
+
   useEffect(() => {
     if (!docId || !["queued", "running"].includes(doc?.processing_status ?? "")) return;
     let active = true;
@@ -162,18 +178,18 @@ export function InvoiceDocumentDetailPage() {
     }
   }
 
-  async function handleVersionUpload() {
+  async function handleVersionUpload(correctionId: string | null) {
     if (!docId) return;
     const file = versionFileRef.current?.files?.[0];
     if (!file) return;
     setActionLoading(true);
-    setActionError(null);
+    setVersionError(null);
     try {
-      const newDoc = await createInvoiceDocumentVersion(docId, file);
+      const newDoc = await createInvoiceDocumentVersion(docId, file, correctionId ?? undefined);
       // Navigate to the new version
       navigate(`/belege/${newDoc.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setVersionError(err instanceof ApiError ? err.message : String(err));
     } finally {
       setActionLoading(false);
     }
@@ -243,6 +259,11 @@ export function InvoiceDocumentDetailPage() {
 
   const ext = doc.extraction_payload;
   const isReleased = doc.released_at !== null;
+  // A confirmed cost item and its receipt are frozen: the new version waits for a correction and then goes to it.
+  const cost = linkedCost && linkedCost.id === doc.cost_entry_id ? linkedCost : null;
+  const costConfirmed = cost?.status === "confirmed";
+  const correctionId = costConfirmed ? cost.superseded_by_id : null;
+  const correctionNeeded = costConfirmed && !correctionId;
 
   return (
     <div>
@@ -510,31 +531,53 @@ export function InvoiceDocumentDetailPage() {
       {/* New version upload */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Neue Version hochladen</h2>
-        <p
-          style={{
-            fontSize: "0.85rem",
-            color: "var(--text-muted)",
-            marginBottom: "0.75rem",
-          }}
-        >
-          Die bestehende Version bleibt erhalten (GoBD). Es wird eine neue
-          Version in der Belegkette angelegt.
-        </p>
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-          <input
-            ref={versionFileRef}
-            type="file"
-            accept="application/pdf,application/xml,text/xml"
-            style={{ fontSize: "0.85rem" }}
-          />
-          <button
-            className="btn"
-            onClick={handleVersionUpload}
-            disabled={actionLoading}
+        {cost && costConfirmed ? (
+          <p
+            style={{
+              fontSize: "0.85rem",
+              color: "var(--text-muted)",
+              marginBottom: "0.75rem",
+            }}
           >
-            {actionLoading ? "Hochladen..." : "Version erstellen"}
-          </button>
-        </div>
+            Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD).{" "}
+            {correctionNeeded
+              ? "Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen. "
+              : "Die neue Version wird an die Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten. "}
+            <Link to={`/kosten/${correctionNeeded ? cost.id : correctionId}`} className="link">
+              {correctionNeeded ? "Korrektur der Kostenposition erstellen" : "Zur Korrektur der Kostenposition"}
+            </Link>
+          </p>
+        ) : (
+          <p
+            style={{
+              fontSize: "0.85rem",
+              color: "var(--text-muted)",
+              marginBottom: "0.75rem",
+            }}
+          >
+            Die bestehende Version bleibt erhalten (GoBD). Es wird eine neue
+            Version in der Belegkette angelegt.
+          </p>
+        )}
+        {!correctionNeeded && (
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              ref={versionFileRef}
+              type="file"
+              aria-label="Datei der neuen Version"
+              accept="application/pdf,application/xml,text/xml"
+              style={{ fontSize: "0.85rem" }}
+            />
+            <button
+              className="btn"
+              onClick={() => handleVersionUpload(correctionId)}
+              disabled={actionLoading}
+            >
+              {actionLoading ? "Hochladen..." : "Version erstellen"}
+            </button>
+          </div>
+        )}
+        {versionError && <p role="alert" className="error-text">{versionError}</p>}
       </div>
 
       {/* Cost entry creation form (pre-filled from extraction) */}

@@ -360,7 +360,7 @@ let browser;
   await selectLabel(page, 'Objekt *', propertyName);
   await selectLabel(page, 'Kontotyp *', 'Laufendes Konto');
   await field(page, 'Bezeichnung *').fill(bankName);
-  await field(page, 'IBAN').fill('DE02120300000000202051');
+  await field(page, 'IBAN *').fill('DE02120300000000202051');
   await selectScope();
   const { json: bank, payload: bankPayload } = await uiWrite('POST', '/api/bank-accounts',
     () => button(page, 'Speichern').click());
@@ -373,7 +373,7 @@ let browser;
   await selectLabel(page, 'Kontotyp *', 'Laufendes Konto');
   const bankBName = `${prefix} Zweites laufendes Konto`;
   await field(page, 'Bezeichnung *').fill(bankBName);
-  await field(page, 'IBAN').fill('DE89370400440532013000');
+  await field(page, 'IBAN *').fill('DE89370400440532013000');
   await selectScope();
   const { json: bankB, payload: bankBPayload } = await uiWrite('POST', '/api/bank-accounts',
     () => button(page, 'Speichern').click());

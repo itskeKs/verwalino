@@ -618,6 +618,41 @@ test database at 1280 × 900 and 360 × 900:
 | New tenancy | [before](docs/assets/design/profile-hints/before-tenancy-1280.png) · [after](docs/assets/design/profile-hints/after-tenancy-1280.png) | [before](docs/assets/design/profile-hints/before-tenancy-360.png) · [after](docs/assets/design/profile-hints/after-tenancy-360.png) |
 | New ownership | [before](docs/assets/design/profile-hints/before-ownership-1280.png) · [after](docs/assets/design/profile-hints/after-ownership-1280.png) | [before](docs/assets/design/profile-hints/before-ownership-360.png) · [after](docs/assets/design/profile-hints/after-ownership-360.png) |
 
+### Assigning a unit to its owner
+
+The unit page's “Neues Eigentum anlegen” form has two more entries, so that nobody has to find the
+small unit number by accident. Neither writes anything; both open the unit page with that form.
+
+- **Person page.** A person with an owner profile gets a `.card` “Eigentümer von Einheiten” below “Rollen
+  / Profile”. It holds a `data-table` of the units the person owns (“Einheit 1 · Sonnenhof” as `.link`,
+  “Von”, “Bis” or “offen”, “MEA-Anteil”; corrected rows left out) or the `.empty-hint` “Für Sie ist keine
+  Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.” (the list holds only the rows the viewer
+  may read, so the hint does not say that the person owns no unit). Writers with preparation rights for the
+  person also get the select “Einheit *” (units of WEG, MISCH and SEV objects, one group per object, placeholder
+  “-- wählen --”), a muted line that the unit asks for the start date and the MEA-Anteil, and the primary
+  button “Eigentum zuordnen”. A failed load reads “Die Einheiten und das Eigentum konnten nicht geladen
+  werden.” (`role="alert"`) instead of the card's content.
+- **Unit list.** In a WEG, MISCH or SEV object every row of “Einheiten” has the `btn btn--small` link
+  “Eigentümer zuweisen” beside “Bearbeiten” (writers only; the cell wraps at 360 px). The link's
+  accessible name carries the unit (`aria-label` “Eigentümer zuweisen, Einheit 1”), so the rows differ for a
+  screen reader.
+
+The unit page opens the form with the person of the person page selected and the cursor in “Gültig ab *”,
+or, from the unit list, with the owner still to be chosen and the cursor in “Eigentuemer *”; the form's
+card is scrolled to the top. The address that asks for this (`?eigentum=neu`, with `&eigentuemer=<id>`) is
+removed once the form is open, so a reload does not bring it back.
+
+Synthetic Anna Beispiel, owner of nothing yet, and the unit “1” of the WEG object “Sonnenhof”, on the
+shared test database at 1280 × 900 and 360 × 900:
+
+| Screen | Desktop before / after | 360 px before / after |
+| --- | --- | --- |
+| Person page | [before](docs/assets/design/unit-ownership-entry/before-person-1280.png) · [after](docs/assets/design/unit-ownership-entry/after-person-1280.png) | [before](docs/assets/design/unit-ownership-entry/before-person-360.png) · [after](docs/assets/design/unit-ownership-entry/after-person-360.png) |
+| Unit list | [before](docs/assets/design/unit-ownership-entry/before-units-1280.png) · [after](docs/assets/design/unit-ownership-entry/after-units-1280.png) | [before](docs/assets/design/unit-ownership-entry/before-units-360.png) · [after](docs/assets/design/unit-ownership-entry/after-units-360.png) |
+| Form opened from the person page | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-360.png) |
+| Form opened from the unit list | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-360.png) |
+| Person page with the saved assignment | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-360.png) |
+
 ### Tenant advance modes
 
 Lease and rent-change forms offer “Vorauszahlungsart”. “Gemeinsam inkl.
@@ -1226,6 +1261,23 @@ Spelling change on the pages outside the property, unit, person and cost screens
 | Resolution register, no property | [before](docs/assets/design/ascii-copy/before-resolutions-1280.png) · [after](docs/assets/design/ascii-copy/after-resolutions-1280.png) | [before](docs/assets/design/ascii-copy/before-resolutions-360.png) · [after](docs/assets/design/ascii-copy/after-resolutions-360.png) |
 | New bank account, reserve type | [before](docs/assets/design/ascii-copy/before-bankaccounts-1280.png) · [after](docs/assets/design/ascii-copy/after-bankaccounts-1280.png) | [before](docs/assets/design/ascii-copy/before-bankaccounts-360.png) · [after](docs/assets/design/ascii-copy/after-bankaccounts-360.png) |
 | Rent account, owner view | [before](docs/assets/design/ascii-copy/before-mietkonto-1280.png) · [after](docs/assets/design/ascii-copy/after-mietkonto-1280.png) | [before](docs/assets/design/ascii-copy/before-mietkonto-360.png) · [after](docs/assets/design/ascii-copy/after-mietkonto-360.png) |
+
+### Property page: knowledge documents and uploaded files
+
+One word names one list on the property page. The block „Dokumente & Wissen“ counts what the answers of
+the building knowledge rest on, the knowledge documents and the rules a declaration import fills when it
+is applied („Übernommen“): „1 Quelldokument · 0 Regeln“. The word follows the number („1 Quelldokument“,
+„2 Quelldokumente“, „1 Regel“, „2 Regeln“). A muted sentence under the count says where they are found:
+“Die Quelldokumente finden Sie unter „Dokumente & Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt
+die zu diesem Objekt hochgeladenen Dateien.” The list „Dokumente“ is the attachments panel
+(`AttachmentsPanel.tsx`); the original files of an import stay with the import and are not attachments of the
+property, so the count and the list differ by design.
+
+Property page after a declaration import (synthetic data, test database):
+
+| Screen | 1280 px | 360 px |
+|---|---|---|
+| Block „Dokumente & Wissen“, one document, no uploaded file | [before](docs/assets/design/knowledge-documents/before-1280.png) · [after](docs/assets/design/knowledge-documents/after-1280.png) | [before](docs/assets/design/knowledge-documents/before-360.png) · [after](docs/assets/design/knowledge-documents/after-360.png) |
 
 ### Lease and manual cost amount validation
 
@@ -2201,6 +2253,27 @@ at 360 px. Register access alone grants no financial disclosure.
 | Register after | [Desktop](docs/assets/design/levy-register-after-1280.png) | [Phone](docs/assets/design/levy-register-after-360.png) |
 
 
+### Bank account form: the IBAN of a Laufendes Konto (#618)
+
+In „Neues Bankkonto anlegen“ the caption of the IBAN field reads „IBAN *“ while the Kontotyp is
+„Laufendes Konto“ (the default) and „IBAN“ for „Rücklage“ and „Kaution“. The field carries no native
+`required`: an empty field is sent as `null`, and the API's refusal (422 with `detail.field: "iban"`,
+„Ein laufendes Konto braucht eine IBAN.“) is shown in the form itself, so the text is the same in every
+browser language. The message is a `role="alert"` paragraph (`error-text`) directly under the field, wired
+to it with `aria-describedby` and `aria-invalid="true"`; it disappears when the IBAN is edited. All other
+entries stay in the open form and no page-level alert appears. A refusal of an IBAN made of spaces only
+(„Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das Konto keine IBAN hat.“) is shown the
+same way, and in the „Bankkonto bearbeiten“ dialog as its alert. The captures use synthetic data on the
+test database: a rental property, the type „Laufendes Konto“, Bezeichnung „Girokonto Mietobjekt“, Bank
+„Commerzbank“ and the IBAN left empty. Before: the account is saved and the list shows „-“ in the IBAN
+column; after: the form stays open and the refusal sits under „IBAN *“. No new component or colour; the
+message wraps inside the field's grid cell at 360 px.
+
+| Bank account IBAN | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
+| After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
+
 ### Bank accounts without an Abrechnungskreis (#671)
 
 The Bankkonten table has a column “Abrechnungskreis”: the scope's label, or the badge
@@ -2463,6 +2536,35 @@ run with `VERWALINO_CAPTURE_STATE=before` against the previous frontend the "bef
 | AI settings card of an installation that processes invoices: one switch for declarations and invoices, invoice paragraph | [view](docs/assets/design/invoice-processing/settings-card-before-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-before-360.png) | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) |
 | AI settings card of an installation that processes no invoices (the local stack, as an installation whose operator switched invoice processing off) as of #500: declarations only; the before files are the card above, which named invoices there. Since #501 the card of such an installation names the inbox, see the inbox rows below | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-360.png) |
 
+### Receipt: a new version for the receipt of a confirmed cost item (#436)
+
+The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to (read once with
+`GET /api/cost-entries/:id`). A confirmed cost item and its receipt are never changed in place (GoBD), so the card guides the person to
+the correction instead of letting the upload fail:
+
+- the cost item is confirmed and has no correction: the card says „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar
+  (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs
+  hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts it. There is
+  no file field and no button until the correction exists;
+- the cost item is confirmed and has a correction: the card says that the new version is attached to the correction of the cost item
+  and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload carries the
+  correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version);
+- a draft cost item, no cost item, or one that cannot be read: the card as before.
+
+A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
+viewport, and the chosen file stays. The 409 of the API for a confirmed target carries the code `cost_correction_required` and a
+German text that names the correction. The file field is labelled „Datei der neuen Version“.
+
+Screenshots come from the real-browser scenario `features/receipt_version_correction.feature` on the test database with synthetic data
+(`VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same run with `VERWALINO_CAPTURE_STATE=before` against the previous
+frontend the "before" files):
+
+| Receipt screen (#436) | Before, 1280 px | Before, 360 px | After, 1280 px | After, 360 px |
+|---|---|---|---|---|
+| Card for a confirmed cost item without a correction (before: the upload form, no hint) | [view](docs/assets/design/receipt-version/no-correction-before-1280.png) | [view](docs/assets/design/receipt-version/no-correction-before-360.png) | [view](docs/assets/design/receipt-version/no-correction-after-1280.png) | [view](docs/assets/design/receipt-version/no-correction-after-360.png) |
+| Card once the correction exists (before: the same form, no hint) | [view](docs/assets/design/receipt-version/with-correction-before-1280.png) | [view](docs/assets/design/receipt-version/with-correction-before-360.png) | [view](docs/assets/design/receipt-version/with-correction-after-1280.png) | [view](docs/assets/design/receipt-version/with-correction-after-360.png) |
+| Page after the upload (before: the English refusal above the heading; after: the new version attached to the correction) | [view](docs/assets/design/receipt-version/uploaded-before-1280.png) | [view](docs/assets/design/receipt-version/uploaded-before-360.png) | [view](docs/assets/design/receipt-version/uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/uploaded-after-360.png) |
+
 ### Inbox processing: outcomes, evidence and usage (#501)
 
 The documents of the inbox are read by the organization's two models like invoices (`declarations/intake_pipeline.py`); the
@@ -2579,6 +2681,18 @@ document. Synthetic import on the test database; nothing scrolls horizontally at
 | Before: the relation to a document that matches none of the upload failed the import (no text for the code) | [view](docs/assets/design/declaration-inventory/failure-before-1280.png) | [view](docs/assets/design/declaration-inventory/failure-before-360.png) |
 | After: an inventory entry of a document outside the import fails it, with its German text | [view](docs/assets/design/declaration-inventory/failure-after-1280.png) | [view](docs/assets/design/declaration-inventory/failure-after-360.png) |
 | After: the same relation reaches the review as a hint | [view](docs/assets/design/declaration-inventory/review-hint-after-1280.png) | [view](docs/assets/design/declaration-inventory/review-hint-after-360.png) |
+
+The decisions of the review screen („Teilungserklärung prüfen“) are saved one at a time. While a decision and the reload that follows it
+run, the four buttons of every proposal („Akzeptieren“, „Korrektur speichern“, „Klärung anfordern“, „Ablehnen“) are disabled and the
+text fields of the other proposals stay editable; the buttons come back when the page shows the new „Entwurfsstand“. The sentence „Der
+Entwurf wurde parallel geändert. Aktuelle Daten wurden neu geladen; Ihre Korrektur bleibt erhalten.“ appears only when the server
+refuses a decision because the draft changed elsewhere, for example in a second browser tab.
+Synthetic draft with three proposals, the reload after the first decision held back for 2.5 seconds; nothing scrolls horizontally at 360 px:
+
+| State | Desktop (1280 px) | Mobile (360 px) |
+| --- | --- | --- |
+| Before: a second proposal accepted while the first decision reloads is refused with the sentence | [view](docs/assets/design/review-decisions/before-1280.png) | [view](docs/assets/design/review-decisions/before-360.png) |
+| After: the buttons of the second proposal are disabled until the page shows the new Entwurfsstand | [view](docs/assets/design/review-decisions/after-1280.png) | [view](docs/assets/design/review-decisions/after-360.png) |
 
 
 Provider selection uses the same settings card and native select. API-Basis-URL appears

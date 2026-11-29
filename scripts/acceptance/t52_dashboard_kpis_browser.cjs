@@ -268,7 +268,7 @@ let browser;
   await page.goto(`${base}/bankkonten`); await button(page, '+ Neues Bankkonto').click();
   await selectLabel(page, 'Objekt *', propertyName); await selectLabel(page, 'Kontotyp *', 'Laufendes Konto');
   await field(page, 'Bezeichnung *').fill(bankName);
-  await field(page, 'IBAN').fill('DE89370400440532013000'); // Public synthetic test vector, never transmitted.
+  await field(page, 'IBAN *').fill('DE89370400440532013000'); // Public synthetic test vector, never transmitted.
   await selectScope();
   const { json: bank, payload: bankPayload } = await uiWrite('POST', '/api/bank-accounts', () => button(page, 'Speichern').click());
   assert.equal(bank.property_id, property.id); assert.equal(bank.account_type, 'LAUFEND');

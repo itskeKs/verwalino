@@ -24,6 +24,7 @@ async def deposit_world(rent_world):
         for key, kind in (("bank", "KAUTION"), ("rent_bank", "LAUFEND")):
             response = await api.post("/api/bank-accounts", json={
                 "property_id": str(w["property"]), "account_type": kind, "label": key,
+                **({"iban": "DE89370400440532013000"} if kind == "LAUFEND" else {}),
             })
             assert response.status_code == 201, response.text
             w[key] = response.json()["id"]

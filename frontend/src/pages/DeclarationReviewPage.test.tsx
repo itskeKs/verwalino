@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import * as declarationApi from "../api/endpoints";
 import { api, ApiError } from "../api/client";
@@ -41,6 +41,28 @@ function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
+}
+
+// A draft whose revision rises with every saved decision, as the server's does; a request with any other revision is refused as stale.
+function mockRevisionTrackingReview(items: DeclarationCandidate[], gatedReload?: Promise<void>) {
+  const draft = { revision: 3, previewCalls: 0 };
+  vi.spyOn(declarationApi, "listDeclarationCandidates").mockResolvedValue(items);
+  vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue(documents);
+  vi.spyOn(declarationApi, "getDeclarationApprovalPreview").mockImplementation(async () => {
+    draft.previewCalls += 1;
+    if (draft.previewCalls === 2 && gatedReload) await gatedReload;
+    return { ...approveablePreview, draft_revision: draft.revision };
+  });
+  const review = vi.spyOn(declarationApi, "reviewDeclarationCandidate").mockImplementation(async (_importId, _candidateId, body) => {
+    if (body.draft_revision !== draft.revision) throw new ApiError(409, "STALE_DRAFT_REVISION");
+    draft.revision += 1;
+    return { draft_revision: draft.revision, candidate: null, candidates: [] };
+  });
+  return { draft, review };
+}
+
+function cardOf(heading: string) {
+  return within(screen.getByRole("heading", { name: heading }).closest("article") as HTMLElement);
 }
 
 function RouteSwitchButton() {
@@ -312,6 +334,82 @@ describe("Teilungserklärung review", () => {
     expect(await screen.findByText(/parallel geändert/i)).toBeVisible();
     expect(screen.getByLabelText("Korrigierter JSON-Wert")).toHaveValue('{"kind":"MEA","numerator":19,"denominator":1000}');
     expect(declarationApi.listDeclarationCandidates).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds the other decisions back until the reload after a decision is done, then sends the next with the revision that decision produced", async () => {
+    const reload = deferred<void>();
+    const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })], reload.promise);
+    renderReview();
+
+    await screen.findByRole("heading", { name: "street" });
+    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
+    expect(review.mock.calls[0][2]).toMatchObject({ draft_revision: 3, decision: "ACCEPTED" });
+
+    // The first decision is saved, its reload is still running: the page shows revision 3.
+    const second = cardOf("city").getByRole("button", { name: "Akzeptieren" });
+    expect(second).toBeDisabled();
+    fireEvent.click(second);
+    expect(review).toHaveBeenCalledTimes(1);
+
+    reload.resolve();
+    expect(await screen.findByText("Entwurfsstand 4")).toBeVisible();
+    await waitFor(() => expect(second).toBeEnabled());
+    fireEvent.click(second);
+
+    await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
+    expect(review.mock.calls[1][1]).toBe("second");
+    expect(review.mock.calls[1][2]).toMatchObject({ draft_revision: 4, decision: "ACCEPTED" });
+    expect(await screen.findByText("Entwurfsstand 5")).toBeVisible();
+    await waitFor(() => expect(second).toBeEnabled());
+    expect(screen.queryByText(/parallel geändert/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps the textareas of the other proposals usable while a decision runs", async () => {
+    const reload = deferred<void>();
+    const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })], reload.promise);
+    renderReview();
+
+    await screen.findByRole("heading", { name: "street" });
+    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+    await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
+
+    expect(cardOf("city").getByLabelText("Kommentar")).toBeEnabled();
+    expect(cardOf("city").getByLabelText("Korrigierter JSON-Wert")).toBeEnabled();
+    reload.resolve();
+    await screen.findByText("Entwurfsstand 4");
+  });
+
+  it("still reports a real parallel change, reloads the draft and releases the decisions", async () => {
+    const { draft, review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })]);
+    renderReview();
+
+    await screen.findByText("Entwurfsstand 3");
+    draft.revision = 4; // another browser tab saved a decision after this page loaded
+    fireEvent.click(cardOf("street").getByRole("button", { name: "Akzeptieren" }));
+
+    expect(await screen.findByText(/Der Entwurf wurde parallel geändert/)).toBeVisible();
+    expect(await screen.findByText("Entwurfsstand 4")).toBeVisible();
+    expect(draft.previewCalls).toBe(2);
+    await waitFor(() => expect(cardOf("city").getByRole("button", { name: "Akzeptieren" })).toBeEnabled());
+
+    fireEvent.click(cardOf("city").getByRole("button", { name: "Akzeptieren" }));
+    await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
+    expect(review.mock.calls[1][2]).toMatchObject({ draft_revision: 4, decision: "ACCEPTED" });
+  });
+
+  it("does not hold the other decisions back after a correction that is not valid JSON", async () => {
+    const { review } = mockRevisionTrackingReview([candidate({ id: "first", field_key: "street" }), candidate({ id: "second", field_key: "city" })]);
+    renderReview();
+
+    await screen.findByRole("heading", { name: "street" });
+    fireEvent.change(cardOf("street").getByLabelText("Korrigierter JSON-Wert"), { target: { value: "{" } });
+    fireEvent.click(cardOf("street").getByRole("button", { name: "Korrektur speichern" }));
+
+    expect(await screen.findByText("Der korrigierte Wert muss gültiges JSON sein.")).toBeVisible();
+    expect(review).not.toHaveBeenCalled();
+    expect(cardOf("city").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
+    expect(cardOf("street").getByRole("button", { name: "Akzeptieren" })).toBeEnabled();
   });
 
   it("does not enable final approval while the server reports unresolved review work", async () => {

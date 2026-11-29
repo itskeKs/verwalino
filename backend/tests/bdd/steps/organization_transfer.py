@@ -46,7 +46,7 @@ def export_organization_with_storno(world, rent_world, export_client):
     world.actor = export_client
     world.data["export_source"] = rent_world
     bank = world.act("POST", "/api/bank-accounts", json={
-        "property_id": str(rent_world["property"]), "account_type": "LAUFEND", "label": "Archive reversal bank"})
+        "property_id": str(rent_world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Archive reversal bank"})
     assert bank.status_code == 201, world.describe_response()
     created = world.act("POST", "/api/payments", json={
         "bank_account_id": bank.json()["id"], "direction": "IN", "amount": "700.00", "value_date": "2026-03-15",
@@ -76,7 +76,7 @@ def export_organization_with_form_property(world, rent_world, export_client):
         "tenant_profile_id": str(rent_world["tenant"]), "valid_from": "2026-01-01", "base_rent": "700.00",
         "advance_payment": "0.00"})
     assert lease.status_code == 201, world.describe_response()
-    bank = world.act("POST", "/api/bank-accounts", json={"property_id": prop, "account_type": "LAUFEND", "label": "Probehaus Konto"})
+    bank = world.act("POST", "/api/bank-accounts", json={"property_id": prop, "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Probehaus Konto"})
     assert bank.status_code == 201, world.describe_response()
     payment = world.act("POST", "/api/payments", json={
         "bank_account_id": bank.json()["id"], "direction": "IN", "amount": "700.00", "value_date": "2026-03-15",
@@ -99,7 +99,7 @@ def export_organization_with_clerk_payment(world, rent_world, export_client):
                                (rent_world["clerk"], ["read", "prepare", "confirm"])):
         create(world, f"/api/accounting-scopes/{scope['id']}/grants", {"user_id": str(user), "capabilities": capabilities,
             "reason": "Synthetic rent booking"}, keyed=True)
-    bank = create(world, "/api/bank-accounts", {"property_id": str(rent_world["property"]), "account_type": "LAUFEND",
+    bank = create(world, "/api/bank-accounts", {"property_id": str(rent_world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000",
         "label": "Mietkonto Probeweg"})
     create(world, f"/api/accounting-scopes/{scope['id']}/bindings", {
         "resource_type": "bank_account", "resource_id": bank["id"], "reason": "Konto der Mieten"})
