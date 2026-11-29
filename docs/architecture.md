@@ -1636,6 +1636,8 @@ Tests 1–6 cover selected resources; the sweep covers every API route. It enume
 - no answer contains an id of another organization's record that the request did not send;
 - after a write no row of another organization changed (row count and newest row version per table of `TENANT_TABLES`).
 
+Organization B and what the sweep creates as B stay in the test database, except its second-factor state: the enrolment probe stores an unconfirmed factor for B's administrator, and the downgrade of revision 0188 refuses to discard any row of `user_second_factor` or `user_recovery_code`, which would make a later downgrade test of the same session fail. The sweep's fixture deletes B's rows in these two tables when the sweep ends; `test_sweep_leaves_no_second_factor_state_behind` fails if one is left.
+
 Limits: a probe does not combine an own parent with a foreign child id, and foreign data that leaks without an id (a name, a sum in a report) is not detected. Run it with `make test-backend PYTEST_ARGS="-q tests/test_route_isolation_sweep.py"`.
 
 ### 7.5 App shell & infrastructure (in parallel, roadmap M0)
