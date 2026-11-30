@@ -40,10 +40,10 @@ class CostEntryRepository(TenantRepository[CostEntry]):
             stmt = stmt.where(CostEntry.status == status)
         if property_id is not None:
             stmt = stmt.where(CostEntry.property_id == property_id)
-        if status is not None:
-            stmt = stmt.order_by(CostEntry.created_at.desc())
-        elif property_id is not None:
-            stmt = stmt.order_by(CostEntry.invoice_date.desc())
+        if status is None and property_id is not None:
+            stmt = stmt.order_by(CostEntry.invoice_date.desc(), CostEntry.id)
+        else:
+            stmt = stmt.order_by(CostEntry.created_at.desc(), CostEntry.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
 

@@ -125,6 +125,18 @@ async def test_patch_end_persists_exclusive_bound_and_successor(client_a_admin, 
     assert response.json() == [{**seller, "valid_to": "2026-06-30"}, buyer]
 
 
+async def test_co_owners_of_one_start_date_come_back_by_ascending_id(ownership_world):
+    w = ownership_world
+    keys = sorted((uuid.uuid4(), uuid.uuid4()), reverse=True)  # inserted largest first
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        for key, owner in zip(keys, ("seller", "buyer")):
+            cur.execute("""INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from,mea_share)
+                VALUES (%s,%s,%s,%s,'2026-01-01',0.5)""", (str(key), str(w["org_a_id"]), w["unit"], w[owner]))
+    async with get_tenant_session(w["org_a_id"]) as db:
+        history = await OwnershipHistoryRepository(db, w["org_a_id"]).list_by_unit(uuid.UUID(w["unit"]))
+    assert [row.id for row in history] == sorted(keys)
+
+
 async def finalize_plan(api, w, *, planned_amount="365.00"):
     response = await api.post("/api/economic-plans", json={
         "property_id": w["property"], "plan_year": 2026,

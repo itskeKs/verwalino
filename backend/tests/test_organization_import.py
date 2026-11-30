@@ -918,6 +918,56 @@ async def test_import_restores_a_levy_allocation_that_names_an_ownership_row_cor
     await rent_db.rollback()
 
 
+async def test_levy_shares_keep_their_order_by_unit_number_through_export_and_import(
+    levy_db, scope_seed, import_target, rent_db, export_store,
+):
+    ids = {'org': scope_seed['org_a_id'], 'actor': scope_seed['user_a_admin_id'],
+        'property': uuid.uuid4(), 'scope': uuid.uuid4()}
+    await levy_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Ordered WEG','WEG')"), ids)
+    await levy_db.execute(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by) VALUES (:scope,:org,:property,'WEG','Ordered WEG','2025-01-01',true,'REVIEWED',:actor)"), ids)
+    # The unit ids run against the numbers (1, 2, 10), so only the number can put the shares in order.
+    by_number = dict(zip(('1', '2', '10'), sorted((uuid.uuid4() for _ in range(3)), reverse=True)))
+    ids.update(units=[], owners=[], histories=[], legacy_meas=[300, 300, 400])
+    for number, name in (('10', 'Clara'), ('2', 'Berta'), ('1', 'Anna')):
+        unit, person, owner, history = by_number[number], uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        params = {**ids, 'unit': unit, 'person': person, 'owner': owner, 'history': history, 'number': number, 'name': name}
+        for statement in (
+            "INSERT INTO unit(id,organization_id,property_id,number,usage_type,mea) VALUES (:unit,:org,:property,:number,'WOHNUNG',1000)",
+            "INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,:name,'Archive')",
+            "INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)",
+            "INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (:history,:org,:unit,:owner,'2025-01-01')",
+        ):
+            await levy_db.execute(text(statement), params)
+        ids['units'].append(unit)
+        ids['owners'].append(owner)
+        ids['histories'].append(history)
+    await levy_db.commit()
+    levy = await legacy_levy(levy_db, ids)
+    await levy_db.execute(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:scope,:actor,ARRAY['read','prepare','export'],:actor,'Archive an ordered levy')"), ids)
+    await levy_db.commit()
+    by_unit = {unit: number for number, unit in by_number.items()}
+    async with levy_client(ids, 'actor') as api:
+        before = await api.get('/api/special-levies', params={'property_id': str(ids['property']), 'accounting_scope_id': str(ids['scope'])})
+        assert before.status_code == 200, before.text
+        row = next(row for row in before.json() if row['id'] == str(levy))
+        assert [by_unit[uuid.UUID(a['unit_id'])] for a in row['allocations']] == ['1', '2', '10']
+        answer = await api.post('/api/organizations/export')
+        assert answer.status_code == 200, answer.text
+    files = unpack(answer.content)
+    await source_organization_deleted(rent_db, ids['org'], ids['actor'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('ordered.tar.gz', repack(files))})
+        assert answer.status_code == 200, answer.text
+        mapping = answer.json()['id_map']
+        after = await api.get('/api/special-levies', params={'property_id': mapping['property'][str(ids['property'])],
+            'accounting_scope_id': mapping['accounting_scope'][str(ids['scope'])]})
+        assert after.status_code == 200, after.text
+        restored = next(row for row in after.json() if row['id'] == mapping['special_levy'][str(levy)])
+        source_unit = {target: source for source, target in mapping['unit'].items()}
+        assert [by_unit[uuid.UUID(source_unit[a['unit_id']])] for a in restored['allocations']] == ['1', '2', '10']
+    await rent_db.rollback()
+
+
 async def levy_notice_source(db, seed):
     """A WEG with three owners and one live grant: everything an issued levy notice needs, nothing revoked.
 

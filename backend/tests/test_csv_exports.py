@@ -9,6 +9,8 @@ import pytest
 from sqlalchemy import text
 
 from tests.test_financial_scope_boundary import worker_tenant as worker_tenant, scope_seed as scope_seed
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world
+from tests.test_special_levy import levy_db as levy_db
 from tests.test_property_year_report import fixture, cost, ready, client, snapshot
 
 pytestmark = pytest.mark.asyncio
@@ -17,8 +19,8 @@ pytestmark = pytest.mark.asyncio
 async def payment(session, ids, amount, *, kind='KALTMIETE', direction='IN',
                   day='2026-06-01', status='booked', note=None,
                   tenant_profile_id=None, owner_profile_id=None, lease_agreement_id=None,
-                  period_year=2025, period_month=1, cancelled_at=None, reverses=None):
-    key = uuid.uuid4()
+                  period_year=2025, period_month=1, cancelled_at=None, reverses=None, key=None):
+    key = key or uuid.uuid4()
     await session.execute(text("""INSERT INTO payment(id,organization_id,property_id,bank_account_id,
         amount,direction,value_date,payment_type,tenant_profile_id,owner_profile_id,
         lease_agreement_id,period_year,period_month,status,note,cancelled_at,reverses_id)
@@ -417,3 +419,92 @@ async def test_expired_binding_never_becomes_legacy_after_read(migrator_session,
     async with client(ids) as api:
         response = await api.get(f'/api/{path}/export.csv')
     assert response.status_code == 404, response.text
+
+
+async def tied_rows_world(session, world):
+    """A mixed property with one unit, lease, bank account and owner in the synthetic organization of `rent_world`.
+
+    Only the rows of the test exist there, so rows with equal sort keys have nothing to be told apart by but their id.
+    """
+    ids = {'org': world['org'], 'actor': world['admin'], 'tenant': world['tenant'], 'person': world['person'],
+           'property': uuid.uuid4(), 'unit': uuid.uuid4(), 'lease': uuid.uuid4(), 'bank': uuid.uuid4(),
+           'owner': uuid.uuid4(), 'payments': [], 'costs': []}
+    for statement in (
+        "INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Tied rows','MISCH')",
+        "INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,'1','WOHNUNG')",
+        "INSERT INTO lease_agreement(id,organization_id,unit_id,tenant_profile_id,valid_from,base_rent,advance_payment,deposit,notes) VALUES (:lease,:org,:unit,:tenant,'2025-01-01',700,100,0,'')",
+        "INSERT INTO bank_account(id,organization_id,property_id,account_type,label) VALUES (:bank,:org,:property,'LAUFEND','Tied')",
+        "INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:owner,:org,:person,'')",
+    ):
+        await session.execute(text(statement), ids)
+    return ids
+
+
+async def tied_scan(session):
+    """Rows come back in the order they were written: what a read without a unique last sort key may show on any plan."""
+    await session.commit()
+    for setting in ('enable_indexscan', 'enable_bitmapscan', 'enable_indexonlyscan'):
+        await session.execute(text(f'SET LOCAL {setting}=off'))
+
+
+async def test_payments_that_tie_on_every_sort_key_come_back_by_ascending_id(rent_world, rent_db):
+    from app.core.db import set_tenant_context
+    from app.repositories.payment_repo import PaymentRepository
+    ids = await tied_rows_world(rent_db, rent_world)
+    # Three rent payments of the lease and three Hausgeld payments of the owner: one day, one booking time (one
+    # transaction), ids inserted largest first.
+    rent = sorted((uuid.uuid4() for _ in range(3)), reverse=True)
+    hausgeld = sorted((uuid.uuid4() for _ in range(3)), reverse=True)
+    for key in rent:
+        await payment(rent_db, ids, '700', key=key, lease_agreement_id=ids['lease'])
+    for key in hausgeld:
+        await payment(rent_db, ids, '300', key=key, kind='HAUSGELD_VORSCHUSS')
+    await tied_scan(rent_db)
+    await set_tenant_context(rent_db, ids['org'])
+    repository = PaymentRepository(rent_db, ids['org'])
+    mine = sorted([*rent, *hausgeld])
+    assert [p.id for p in await repository.list_all_ordered()] == mine
+    assert [p.id for p in await repository.list_by_filters()] == mine
+    assert [p.id for p in await repository.list_by_filters(lease_agreement_id=ids['lease'])] == sorted(rent)
+    assert [p.id for p in await repository.list_by_filters(owner_profile_id=ids['owner'])] == sorted(hausgeld)
+    assert [p.id for p in await repository.list_for_lease(ids['lease'])] == sorted(rent)
+    assert [p.id for p in await repository.list_for_owner(ids['owner'])] == sorted(hausgeld)
+
+
+async def test_a_storno_comes_out_below_the_payment_it_reverses_on_every_read(levy_db, scope_seed):
+    from app.repositories.payment_repo import PaymentRepository
+
+    async def reverse(original, **row):
+        storno = await payment(levy_db, ids, '200', direction='OUT', reverses=original, **row)
+        await levy_db.execute(text('UPDATE payment SET reversed_by_id=:storno WHERE id=:original'), {'storno': storno, 'original': original})
+        return storno
+    ids = await fixture(levy_db, scope_seed, bound=False)
+    # Booked one after the other on one value date: the Storno is the newest row, yet it follows its original.
+    original = await payment(levy_db, ids, '200', day='2026-06-01')
+    await levy_db.commit()
+    other = await payment(levy_db, ids, '50', day='2026-06-01')
+    await levy_db.commit()
+    storno = await reverse(original, day='2026-06-01')
+    await levy_db.commit()
+    # Written together, the booking time ties and the Storno's id is the smaller one.
+    later_id, earlier_id = sorted((uuid.uuid4(), uuid.uuid4()), reverse=True)
+    tied = await payment(levy_db, ids, '200', day='2026-06-02', key=later_id)
+    tied_storno = await reverse(tied, day='2026-06-02', key=earlier_id)
+    await ready(levy_db, ids)
+    expected = [tied, tied_storno, other, original, storno]
+    repository = PaymentRepository(levy_db, ids['org'])
+    assert [p.id for p in await repository.list_all_ordered() if p.id in expected] == expected
+    for filters in ({}, {'payment_type': 'KALTMIETE'}, {'status': 'booked'}, {'tenant_profile_id': ids['tenant']}):
+        assert [p.id for p in await repository.list_by_filters(**filters) if p.id in expected] == expected
+
+
+async def test_cost_entries_that_tie_on_every_sort_key_come_back_by_ascending_id_in_all_three_lists(rent_world, rent_db):
+    from app.repositories.cost_entry_repo import CostEntryRepository
+    ids = await tied_rows_world(rent_db, rent_world)
+    keys = sorted((uuid.uuid4() for _ in range(3)), reverse=True)
+    for key in keys:
+        await cost(rent_db, ids, '10', status='needs_review', key=key)
+    await tied_scan(rent_db)
+    repository = CostEntryRepository(rent_db, ids['org'])
+    for filters in ({}, {'status': 'needs_review'}, {'property_id': ids['property']}):
+        assert [e.id for e in await repository.list_by_filters(**filters)] == sorted(keys), filters
