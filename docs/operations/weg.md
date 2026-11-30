@@ -71,7 +71,12 @@ the cap, also one whose dated Soll is 0,00 (a buyer after the last due date), an
 Abrechnungskreis is credited nothing: his reserve payment stays in the reserve and his line carries the notice „Bitte
 prüfen Sie die Eigentümerzuordnung“. A unit of another Abrechnungskreis of the property makes nobody a unit holder here.
 After a year finalized by the assigned month (below) a reserve share that the finalized year counted above its cover
-is credited by neither year and stays in the reserve. Payments stay with the owner who paid.
+is credited by neither year and stays in the reserve; one that it could not count or never saw (received in it for a
+later month, or booked after its finalization) is credited by the next statement and taken out of the reserve by a
+correction row of the Rücklagenbuch of the next year („Nachträgliche Buchungen zum abgeschlossenen Jahr“, −1.000,00 € for
+1.000,00 €): 6.000,00 € of Hausgeld and 1.000,00 € of reserve share credited, 0,00 € in the reserve, the 7.000,00 € of the
+bank once. If the finalized year is of an engine before `m4.4.0`, the statement of the next year is refused until that
+year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
 The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a

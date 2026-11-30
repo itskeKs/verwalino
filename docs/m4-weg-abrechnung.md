@@ -436,13 +436,33 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   so the payment and its correction net to 0,00: in the example the Rücklagenbuch of 2026 shows the payment of
   1.000,00 € and its correction of −1.000,00 €, „Zuführung“ 0,00 € and an unchanged balance, and the statement credits
   her 1.000,00 €, together the 1.000,00 € of the bank, once. The correction is the credited amount itself, read with
-  the same function as the paid Hausgeld (`PaymentService`), so it includes what the transition rule below leaves out
+  the same function as the paid Hausgeld (`PaymentService`), so it leaves out what the transition rule below leaves out
   (a reserve share the finalized year already counted is not credited again and so not taken out again, it stays in
-  the reserve); the statement's lines, the house totals, the Vermögensbericht of the period and the balance
-  carried to the next year read the corrected rows. The line „Zuführung Erhaltungsrücklage (Ihr Anteil)“ of such an
-  owner is then 0,00 and is not written, and the notice „Bitte prüfen Sie die Eigentümerzuordnung“ is not frozen for an
-  owner whose contribution nets to 0,00; it stays for a person without any ownership, whose payment is a contribution
-  of the reserve and who is credited nothing. The one year
+  the reserve) and includes what that rule catches up; the statement's lines, the house totals, the Vermögensbericht of
+  the period and the balance carried to the next year read the corrected rows. The line „Zuführung Erhaltungsrücklage
+  (Ihr Anteil)“ of such an owner is then 0,00 and is not written, and the notice „Bitte prüfen Sie die
+  Eigentümerzuordnung“ is not frozen for an owner whose contribution nets to 0,00; it stays for a person without any
+  ownership, whose payment is a contribution of the reserve and who is credited nothing.
+  **Where the money sits:** the shares received in the period itself leave by the contribution row above. What the
+  transition rule catches up from a finalized year counted by the assigned month (a reserve share received in that year
+  and booked after its finalization, or received in it for a month after it) sits in that year's frozen ledger, which
+  cannot change, or came as late cash, so it leaves by one row of the ledger of the period of kind `LATE_CASH`
+  (component `CONTRIBUTION`, same marker and reason, dated the last day of the period, labelled „Nachträgliche
+  Buchungen zum abgeschlossenen Jahr“ on the page): as a contribution row it would show on the statement as a reserve
+  contribution of the payer, whom the statement credits instead. By hand, Anna sold on 30.06.2025, paid her Soll of
+  6.000,00 € as Hausgeld, 2025 was finalized by `m4.11.0`, the bank received 7.000,00 €: (a) 1.000,00 € of reserve share
+  with value date 20.11.2025, booked after the finalization: 2025 credits 6.000,00 €, 2026 credits 1.000,00 €, the
+  Rücklagenbuch of 2026 lists the late booking of +1.000,00 € and the correction row of −1.000,00 €, balance 0,00 €;
+  (b) 1.000,00 € received on 20.12.2025 for January 2026: 2025 credits 6.000,00 €, 2026 catches it up and credits
+  1.000,00 €, the frozen Rücklagenbuch of 2025 keeps it (closing balance 1.000,00 €, so the opening balance of 2026) and
+  the Rücklagenbuch of 2026 shows the correction row of −1.000,00 €, closing balance 0,00 €; each 6.000,00 € + 1.000,00 €
+  + 0,00 € = the 7.000,00 € of the bank, once. The row takes no more out than the reserve still holds of the payer's
+  shares from before the period: where the cover of the finalized year or its late cash took the share out already
+  (Soll 6.000,00 € paid by only 4.000,00 € of Hausgeld, the same reserve share), it is not taken out a second time,
+  4.000,00 € + 1.000,00 € + 0,00 € = the 5.000,00 € of the bank. Where the finalized year is of an engine before
+  `m4.4.0`, the statement of the next year refuses (`weg_previous_year_payments_unknown`, below), so there is no credit
+  and no correction: the Rücklagenbuch answers with the rows it had before the rule, as do the Vermögensbericht and the
+  ledger writes that read it, and does not refuse. The one year
   end between a year finalized by `m4.11.0` or earlier and the first statement computed by value date after it
   follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
@@ -501,8 +521,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   1.000,00 € of reserve share on 10.01.2026 for June 2025, booked before *Y* was finalized: *Y* credited 6.000,00 €, *P*
   0,00 €, the reserve keeps the 1.000,00 €, together the 7.000,00 € the bank received); one booked after *Y*'s
   finalization, which *Y* never saw, is credited in full by *P* (1.000,00 € for 0,00 € of *Y*) and taken out of the
-  reserve by the correction of §2.4 (1.000,00 € credited, 0,00 € kept). The reserve ledger takes out what *P* credits,
-  not what the payer paid: the correction is read through the same function as the paid Hausgeld, after the transition.
+  reserve by the correction of §2.4 (1.000,00 € credited, 0,00 € kept), whether its value date lies in *P* (a
+  contribution row) or in *Y* (a late-cash row of *P*: 20.11.2025, 6.000,00 € + 1.000,00 € + 0,00 € = 7.000,00 €); so is
+  1.000,00 € received on 20.12.2025 for January 2026, which *Y* could not count and *P* catches up, although the frozen
+  ledger of *Y* keeps it. The reserve ledger takes out what *P* credits, not what the payer paid: the correction is read
+  through the same function as the paid Hausgeld, after the transition.
   Where *Y* credited a reserve share by its cover and the payment was received in *P*'s period (1.000,00 € on 10.01.2026
   for June 2025, Soll 6.000,00 € unpaid), *Y* credited it, *P* credits nothing, and the ledger of *P* keeps the payment
   as a contribution: a year finalized by the assigned month cannot take a payment of the next year out of its own ledger
@@ -691,7 +714,7 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   period but owned one of the accounting scope at another time (#917, owner decision, option (a) of the issue): a seller
   after the year of the sale, a buyer before his first year, with Soll 0,00 and in the year of the value date (§2.4); the
   reserve ledger takes the credited amount out of the reserve (a correction row, the payment and its correction net to
-  0,00). A payer who holds a unit keeps the cover, a person who never owned one is credited nothing. No key or shape of
+  0,00; for what the transition rule catches up from a year counted by the assigned month a late-cash row of the period). A payer who holds a unit keeps the cover, a person who never owned one is credited nothing. No key or shape of
   the payload changes, only `inputs.paid_advances`, the owner results that follow it (`paid`, `account_balance`,
   `payment_amount`), the frozen reserve ledger (`reserve_ledger.entries`, `contributions_total`, `closing_balance`) and the
   notice `reserve_notice` (not frozen for an owner whose contribution nets to 0,00) of such a payer; the PDF source note of

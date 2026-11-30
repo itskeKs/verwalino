@@ -1335,11 +1335,15 @@ class PaymentService:
     async def derive_reserve_credited_in_full(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID, previous: PreviousStatement | None = None,
-    ) -> Decimal:
-        """The separately paid reserve shares the statement credits in full to a payer without a unit (#917).
+    ) -> tuple[Decimal, Decimal]:
+        """The separately paid reserve shares the statement credits in full to a payer without a unit (#917), and the part
+        of them received in the period itself.
 
         The reserve part of `derive_hausgeld_total_for_period(..., reserve_in_full=True)`, read the same way, also
-        after a year counted by the assigned month (#907): the reserve ledger corrects its contribution by this amount.
+        after a year counted by the assigned month (#907): the reserve ledger corrects its contributions by this amount. What
+        exceeds the shares received in the period is what the transition caught up from that year, which the ledger takes
+        out of the frozen ledger of that year, not of the contributions of the period.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        return self._hausgeld_and_reserve_in_period(rows, owner_profile_id, period_start, period_end, previous)[1]
+        credited = self._hausgeld_and_reserve_in_period(rows, owner_profile_id, period_start, period_end, previous)[1]
+        return credited, self.net_received_in_period(rows, RESERVE, period_start, period_end)
