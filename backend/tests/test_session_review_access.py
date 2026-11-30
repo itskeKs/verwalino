@@ -399,7 +399,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     config.set_main_option('script_location', str(Path(__file__).parents[1] / 'migrations'))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [TARGET]
-    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213']
+    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222']
     assert [r.revision for r in scripts.iterate_revisions(TARGET, '0131')] == expected_ancestry[:0:-1]
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
@@ -458,6 +458,14 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     return projected
 
                 assert version() == (TARGET,)
+                for table in ('settlement_run_recipient', 'settlement_run_resolution'):
+                    if connection.scalar(text(f'SELECT EXISTS(SELECT 1 FROM public.{table})')):
+                        # Earlier scenarios of the session may have linked a statement's resolution (#900) and frozen
+                        # its recipients (#901), which 0214 and 0218 refuse to discard (tests/test_weg_statement_resolution.py,
+                        # tests/test_weg_statement_recipients.py); the final rollback restores them. Recipients go first.
+                        connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
+                        connection.execute(text(f'DELETE FROM public.{table}'))
+                        connection.execute(text(f'ALTER TABLE public.{table} ENABLE TRIGGER USER'))
                 retained = _chain_snapshot(connection)
                 assert any(row['unit_id'] == str(w['unit']) for row in retained['data']['unit_household'])
                 connection.execute(text('LOCK TABLE public.lease_agreement, public.lease_rent_change, '

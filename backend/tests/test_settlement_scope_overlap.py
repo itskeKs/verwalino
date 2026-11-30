@@ -243,3 +243,183 @@ async def test_batch_reports_the_hidden_overlap_per_lease_and_creates_the_others
         assert [(row['lease_agreement_id'], row['code'], row['error']) for row in errors] == [
             (str(ids['lease']), CONFLICT['code'], CONFLICT['message'])]
     assert await settlement_count(ids) == 1
+
+
+# Classifying statements that already exist (issue #546): the binding is the second way into a scope.
+OVERLAPS = [
+    ('2026-01-01', '2026-12-31'),  # Straddles the held start.
+    ('2026-09-01', '2026-12-31'),  # Contained.
+    ('2026-01-01', '2027-12-31'),  # Containing.
+    ('2026-06-01', '2026-12-31'),  # Shared start.
+    ('2026-12-01', '2027-05-31'),  # Shared end.
+    ('2026-01-01', '2026-06-01'),  # Inclusive boundary day.
+]
+
+
+async def bind_run(session, ids, run, scope):
+    """Classify one existing statement the way the binding endpoint does, as the acting administrator."""
+    await session.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true)"),
+                          {'org': str(ids['org']), 'actor': str(ids['actor'])})
+    async with session.begin_nested():
+        await session.execute(text("""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,settlement_run_id,origin,reason,reviewed_by)
+            VALUES (:org,:property,:scope,:run,'REVIEWED','Classify the existing statement',:actor)"""),
+                              {**ids, 'scope': ids[scope], 'run': run})
+
+
+async def binding_count(session, run):
+    return await session.scalar(text('SELECT count(*) FROM accounting_scope_binding WHERE settlement_run_id=:run'), {'run': run})
+
+
+@pytest.mark.parametrize('first_status', ['draft', 'finalized'])
+@pytest.mark.parametrize('start,end', OVERLAPS)
+async def test_database_refuses_classifying_an_overlapping_statement_into_another_scope(migrator_session, scope_seed, first_status, start, end):
+    ids = await overlap_fixture(migrator_session, scope_seed)
+    held = await add_run(migrator_session, ids, *HELD, scope=None, status=first_status)
+    other = await add_run(migrator_session, ids, start, end, scope=None)
+    await bind_run(migrator_session, ids, held, 'first_scope')
+    with pytest.raises(DBAPIError) as refused:
+        await bind_run(migrator_session, ids, other, 'second_scope')
+    assert refused.value.orig.sqlstate == '23P01'
+    assert refused.value.orig.__cause__.constraint_name == 'settlement_run_active_period'
+    assert str(held) not in str(refused.value.orig)
+    assert [await binding_count(migrator_session, held), await binding_count(migrator_session, other)] == [1, 0]
+
+
+async def test_the_refusal_does_not_depend_on_which_statement_is_classified_first(migrator_session, scope_seed):
+    ids = await overlap_fixture(migrator_session, scope_seed)
+    held = await add_run(migrator_session, ids, *HELD, scope=None)
+    other = await add_run(migrator_session, ids, '2026-01-01', '2026-12-31', scope=None)
+    await bind_run(migrator_session, ids, other, 'second_scope')
+    with pytest.raises(DBAPIError) as refused:
+        await bind_run(migrator_session, ids, held, 'first_scope')
+    assert refused.value.orig.sqlstate == '23P01'
+    assert [await binding_count(migrator_session, held), await binding_count(migrator_session, other)] == [0, 1]
+
+
+@pytest.mark.parametrize('start,end', [
+    HELD,                          # Identical periods stay valid.
+    ('2025-06-01', '2026-05-31'),  # Adjacent before.
+    ('2027-06-01', '2028-05-31'),  # Adjacent after.
+])
+async def test_database_allows_classifying_identical_and_disjoint_statements_into_another_scope(migrator_session, scope_seed, start, end):
+    ids = await overlap_fixture(migrator_session, scope_seed)
+    held = await add_run(migrator_session, ids, *HELD, scope=None)
+    other = await add_run(migrator_session, ids, start, end, scope=None)
+    await bind_run(migrator_session, ids, held, 'first_scope')
+    await bind_run(migrator_session, ids, other, 'second_scope')
+    assert [await binding_count(migrator_session, held), await binding_count(migrator_session, other)] == [1, 1]
+
+
+async def test_overlapping_statements_can_be_classified_into_the_same_scope_in_any_order(migrator_session, scope_seed):
+    # An archive restore inserts every statement before its binding and orders the bindings freely.
+    ids = await overlap_fixture(migrator_session, scope_seed)
+    held = await add_run(migrator_session, ids, *HELD, scope=None)
+    other = await add_run(migrator_session, ids, '2026-01-01', '2026-12-31', scope=None)
+    third = await add_run(migrator_session, ids, '2026-09-01', '2027-02-28', scope=None)
+    for run in (other, third, held):
+        await bind_run(migrator_session, ids, run, 'first_scope')
+    assert await migrator_session.scalar(text('SELECT count(*) FROM accounting_scope_binding WHERE scope_id=:scope'), {'scope': ids['first_scope']}) == 3
+
+
+async def test_a_statement_beside_an_unclassified_overlap_can_still_be_classified(migrator_session, scope_seed):
+    # The first classification of two unclassified statements has nothing to compare with: only a statement
+    # that another scope already holds refuses the second one.
+    ids = await overlap_fixture(migrator_session, scope_seed)
+    held = await add_run(migrator_session, ids, *HELD, scope=None)
+    await add_run(migrator_session, ids, '2026-01-01', '2026-12-31', scope=None)
+    await bind_run(migrator_session, ids, held, 'first_scope')
+    assert await binding_count(migrator_session, held) == 1
+
+
+async def test_database_ignores_superseded_statements_other_leases_and_statements_without_a_lease_when_classifying(migrator_session, scope_seed):
+    ids = await overlap_fixture(migrator_session, scope_seed)
+    successor = await add_run(migrator_session, ids, '2028-01-01', '2028-12-31', scope=None)
+    superseded = await add_run(migrator_session, ids, *HELD, scope=None, status='finalized', successor=successor)
+    elsewhere = await add_run(migrator_session, ids, *HELD, scope=None, lease='other_lease')
+    active = await add_run(migrator_session, ids, '2026-01-01', '2026-12-31', scope=None)
+    annual = await add_run(migrator_session, ids, '2026-01-01', '2026-12-31', scope=None, lease=None)
+    annual_other = await add_run(migrator_session, ids, '2026-06-01', '2027-05-31', scope=None, lease=None)
+    # A successor keeps the scope of the statement it supersedes (checked when the transaction ends).
+    await bind_run(migrator_session, ids, successor, 'first_scope')
+    await bind_run(migrator_session, ids, superseded, 'first_scope')
+    await bind_run(migrator_session, ids, elsewhere, 'first_scope')
+    # A superseded statement holds nothing against the active one, and the active one holds nothing against it.
+    await bind_run(migrator_session, ids, active, 'second_scope')
+    await bind_run(migrator_session, ids, annual, 'weg_scope')
+    await bind_run(migrator_session, ids, annual_other, 'weg_other')
+    assert await migrator_session.scalar(text('SELECT count(*) FROM accounting_scope_binding WHERE organization_id=:org'), ids) == 6
+
+
+async def committed_unclassified(session, seed, *periods):
+    """Statements of one lease that no scope holds yet, committed so that the application can read them."""
+    ids = await overlap_fixture(session, seed)
+    runs = [await add_run(session, ids, start, end, scope=None) for start, end in periods]
+    await session.commit()
+    return ids, runs
+
+
+async def classify(api, ids, scope, run):
+    return await api.post(f"/api/accounting-scopes/{ids[scope]}/bindings", json={
+        'resource_type': 'settlement_run', 'resource_id': str(run), 'reason': 'Classify the existing statement'})
+
+
+async def held_by(run):
+    from tests.test_scope_payment_reconciliation import read_value
+    return await read_value('SELECT scope_id FROM accounting_scope_binding WHERE settlement_run_id=:run', {'run': run})
+
+
+async def test_administrator_is_refused_the_second_classification_of_overlapping_statements(migrator_session, scope_seed):
+    ids, (annual, rolling) = await committed_unclassified(migrator_session, scope_seed,
+        ('2026-01-01', '2026-12-31'), ('2026-06-01', '2027-05-31'))
+    async with client(ids, 'actor') as api:
+        first = await classify(api, ids, 'first_scope', annual)
+        assert first.status_code == 201, first.text
+        refused = await classify(api, ids, 'second_scope', rolling)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()['detail'] == CONFLICT
+        # Both statements stay as they were, and the refused one can still join the first scope.
+        assert (await held_by(annual), await held_by(rolling)) == (ids['first_scope'], None)
+        assert (await classify(api, ids, 'first_scope', rolling)).status_code == 201
+    assert await held_by(rolling) == ids['first_scope']
+
+
+async def test_administrator_may_classify_identical_and_disjoint_statements_into_different_scopes(migrator_session, scope_seed):
+    ids, (held, identical, later) = await committed_unclassified(migrator_session, scope_seed,
+        HELD, HELD, ('2027-06-01', '2028-05-31'))
+    async with client(ids, 'actor') as api:
+        assert (await classify(api, ids, 'first_scope', held)).status_code == 201
+        assert (await classify(api, ids, 'second_scope', identical)).status_code == 201
+        assert (await classify(api, ids, 'second_scope', later)).status_code == 201
+        # Repeating an accepted classification stays idempotent.
+        assert (await classify(api, ids, 'second_scope', later)).status_code == 201
+    assert [await held_by(run) for run in (held, identical, later)] == [ids['first_scope'], ids['second_scope'], ids['second_scope']]
+
+
+async def test_concurrent_classifications_into_two_scopes_cannot_both_succeed(migrator_session, scope_seed):
+    """Two administrators classify the two statements at the same moment: neither sees the other's uncommitted binding."""
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from tests.conftest import MIGRATOR_URL
+
+    ids, (held, other) = await committed_unclassified(migrator_session, scope_seed, HELD, ('2026-01-01', '2026-12-31'))
+    insert = text("""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,settlement_run_id,origin,reason,reviewed_by)
+        VALUES (:org,:property,:scope,:run,'REVIEWED','Classify the existing statement',:actor)""")
+    engine = create_async_engine(MIGRATOR_URL)
+    try:
+        async with engine.connect() as first, engine.connect() as second:
+            for connection in (first, second):
+                await connection.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true)"),
+                                         {'org': str(ids['org']), 'actor': str(ids['actor'])})
+            await first.execute(insert, {**ids, 'scope': ids['first_scope'], 'run': held})
+            pending = asyncio.ensure_future(second.execute(insert, {**ids, 'scope': ids['second_scope'], 'run': other}))
+            finished, _ = await asyncio.wait({pending}, timeout=2)
+            assert not finished, 'the second classification did not wait for the first'
+            await first.commit()
+            with pytest.raises(DBAPIError) as refused:
+                await asyncio.wait_for(pending, timeout=20)
+            assert refused.value.orig.sqlstate == '23P01'
+            await second.rollback()
+    finally:
+        await engine.dispose()
+    assert (await held_by(held), await held_by(other)) == (ids['first_scope'], None)

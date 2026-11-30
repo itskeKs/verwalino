@@ -44,6 +44,11 @@ async def _capture(browser_world, name: str, *, card: bool):
     await page.set_viewport_size(DESKTOP)
 
 
+def _shot(world, name: str) -> str:
+    """The picture name: the scenario with a confirmed first correction has pictures of its own."""
+    return f"two-corrections-{name}" if "last_correction" in world.data else name
+
+
 def _version_card(page):
     return page.locator(".card").filter(has=page.get_by_role("heading", name=HEADING, exact=True))
 
@@ -101,7 +106,34 @@ async def correction_first(browser_world):
 def create_correction(world, amount):
     answer = world.act("POST", f"/api/cost-entries/{world.data['cost']['id']}/correction", json={"gross_amount": f"{amount}.00"})
     assert answer.status_code == 201, world.describe_response()
-    world.data["correction"] = answer.json()
+    world.data["correction"] = world.data["open_correction"] = answer.json()
+
+
+@when("the manager confirms that correction")
+def confirm_correction(world):
+    # A manual correction needs no receipt to be confirmed: the receipt still hangs on the original.
+    answer = world.act("POST", f"/api/cost-entries/{world.data['correction']['id']}/confirm")
+    assert answer.status_code == 200, world.describe_response()
+
+
+@then("the page says in German that the last correction is confirmed and another one is needed first")
+@browser_step
+async def another_correction_first(browser_world):
+    world = browser_world.world
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "two-corrections-confirmed", card=True)
+    await expect(card).to_contain_text("Die letzte Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar")
+    await expect(card).to_contain_text("Zuerst muss für diese Korrektur eine weitere Korrektur erstellt werden")
+    await expect(card.get_by_role("link", name="Weitere Korrektur der Kostenposition erstellen")).to_have_attribute(
+        "href", f"/kosten/{world.data['correction']['id']}")
+    await expect(button(card, "Version erstellen")).to_have_count(0)
+
+
+@when(parsers.parse("the manager creates a correction of the last correction over {amount:d} euro"))
+def create_correction_of_correction(world, amount):
+    answer = world.act("POST", f"/api/cost-entries/{world.data['open_correction']['id']}/correction", json={"gross_amount": f"{amount}.00"})
+    assert answer.status_code == 201, world.describe_response()
+    world.data["last_correction"] = world.data["open_correction"] = answer.json()
 
 
 @when("the manager uploads a new version on the receipt page")
@@ -110,18 +142,20 @@ async def upload_new_version(browser_world):
     world, page = browser_world.world, browser_world.page
     await _open_receipt(browser_world)
     card = _version_card(page)
-    await expect(card).to_contain_text("wird an die Korrektur der Kostenposition angehängt")
-    await expect(card.get_by_role("link", name="Zur Korrektur der Kostenposition")).to_have_attribute(
-        "href", f"/kosten/{world.data['correction']['id']}")
+    # With two corrections the page names the last one: the first is confirmed and cannot take the receipt.
+    last = "last_correction" in world.data
+    await expect(card).to_contain_text("wird an die letzte Korrektur der Kostenposition angehängt" if last else "wird an die Korrektur der Kostenposition angehängt")
+    await expect(card.get_by_role("link", name="Zur letzten Korrektur der Kostenposition" if last else "Zur Korrektur der Kostenposition")).to_have_attribute(
+        "href", f"/kosten/{world.data['open_correction']['id']}")
     await page.get_by_label("Datei der neuen Version", exact=True).set_input_files({
         "name": "rechnung-v2.pdf", "mimeType": "application/pdf",
-        "buffer": make_text_pdf(f"Rechnung {world.data['correction']['gross_amount']} EUR (korrigiert)"),
+        "buffer": make_text_pdf(f"Rechnung {world.data['open_correction']['gross_amount']} EUR (korrigiert)"),
     })
-    await _capture(browser_world, "with-correction", card=True)
+    await _capture(browser_world, _shot(world, "with-correction"), card=True)
     async with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/version")) as pending:
         await button(card, "Version erstellen").click()
     answer = await pending.value
-    await _capture(browser_world, "uploaded", card=False)
+    await _capture(browser_world, _shot(world, "uploaded"), card=False)
     assert answer.status == 201, await answer.text()
     world.data["new_version"] = await answer.json()
 
@@ -136,12 +170,19 @@ async def _linked_receipts(browser_world, cost_id: str):
     return [[(await cell.inner_text()).strip() for cell in await row.locator("td").all()][:3] for row in await rows.all()]
 
 
-@then("the correction lists the new version of the receipt")
+@then(parsers.re(r"the (?:open )?correction lists the new version of the receipt"))
 @browser_step
 async def correction_lists_new_version(browser_world):
     world = browser_world.world
-    assert world.data["new_version"]["cost_entry_id"] == world.data["correction"]["id"], world.data["new_version"]
-    assert await _linked_receipts(browser_world, world.data["correction"]["id"]) == [["rechnung-v2.pdf", "v2", "active"]]
+    open_correction = world.data["open_correction"]
+    assert world.data["new_version"]["cost_entry_id"] == open_correction["id"], world.data["new_version"]
+    assert await _linked_receipts(browser_world, open_correction["id"]) == [["rechnung-v2.pdf", "v2", "active"]]
+
+
+@then("the confirmed correction lists no receipt")
+def confirmed_correction_lists_none(world):
+    answer = world.look(world.actor, f"/api/invoice-documents?cost_entry_id={world.data['correction']['id']}")
+    assert (answer.status_code, answer.json()) == (200, []), answer.text
 
 
 @then("the confirmed cost item lists only the first version of the receipt")

@@ -28,11 +28,13 @@ from app.engine.types import (
     PropertyInput,
     ReserveInput,
     UnitInput,
+    UnitPlanInput,
     WegSettlementInput,
     WegCostPositionInput,
 )
 from app.engine import weg as weg_engine
-from app.engine.weg import WegValidationError, compute_weg_jahresabrechnung
+from app.engine.weg import WegValidationError
+from tests.engine.weg_support import compute_with_unit_plan as compute_weg_jahresabrechnung, with_unit_plan
 
 pytestmark = pytest.mark.no_db
 
@@ -76,6 +78,29 @@ def test_owner_payment_amount_keeps_the_resolved_spitze(cost, plan, paid, spitze
         'plan_soll': plan, 'paid': paid, 'account_balance': balance, 'payment_amount': payment}
 
 
+@pytest.mark.parametrize('plan,paid,plan_rounded,paid_rounded,spitze,balance,payment', [
+    # 7200.125 -> 7200.13 and 6600.125 -> 6600.13 (half-even: .12). Spitze 6400.00 - 7200.13 = -800.13,
+    # account balance 7200.13 - 6600.13 = 600.00, payment -800.13 + 600.00 = -200.13.
+    ('7200.125', '6600.125', '7200.13', '6600.13', '-800.13', '600.00', '-200.13'),
+    # A net refund: paid -0.125 -> -0.13 (the tie goes to the larger magnitude). Balance 7200.13 + 0.13 = 7200.26,
+    # payment -800.13 + 7200.26 = 6400.13: the 6400.00 of costs and the 0.13 refunded.
+    ('7200.125', '-0.125', '7200.13', '-0.13', '-800.13', '7200.26', '6400.13'),
+])
+def test_owner_figures_round_half_cents_commercially(plan, paid, plan_rounded, paid_rounded, spitze, balance, payment):
+    inp = TestGolden2Abrechnungsspitze()._scenario()
+    inp = replace(inp, units=(inp.units[0],), owner_periods=(inp.owner_periods[0],),
+        cost_positions=(replace(inp.cost_positions[0], gross_amount=Decimal('6400.00')),),
+        plan_advances=(OwnerAdvanceInput(_U(21), Decimal(plan)),),
+        paid_advances=(OwnerAdvanceInput(_U(21), Decimal(paid)),))
+    owner = compute_weg_jahresabrechnung(inp).owners[0]
+    assert owner.abrechnungsspitze == Decimal(spitze)
+    assert owner.account_balance == Decimal(balance)
+    assert owner.payment_amount == Decimal(payment)
+    assert owner.paid_advances == Decimal(paid_rounded)
+    assert owner.account_balance == Decimal(plan_rounded) - owner.paid_advances
+    assert owner.payment_amount == owner.abrechnungsspitze + owner.account_balance + owner.levy_balance
+
+
 @pytest.mark.parametrize('reserve,shares,advances', [
     ('6000.00', ('3600.00', '2400.00'), ('7800.00', '5200.00')),
     ('6000.01', ('3600.01', '2400.00'), ('7800.01', '5200.00')),
@@ -102,10 +127,14 @@ def test_planned_reserve_is_owner_soll_without_becoming_cost(reserve, shares, ad
     assert [o['plan_reserve_soll'] for o in saved] == list(shares)
 
 
-def test_owner_with_only_planned_reserve_has_a_billed_result():
-    inp = TestGolden2Abrechnungsspitze()._scenario()
-    inp = replace(inp, plan_reserve=(OwnerAdvanceInput(_U(23), Decimal('123.45')),))
-    owner = _owner_result(compute_weg_jahresabrechnung(inp), _U(23))
+def test_owner_of_a_unit_with_only_planned_reserve_has_a_billed_result():
+    # No costs, no Hausgeld Soll: unit 2 has only a planned reserve of 123.45. Its Spitze is that reserve
+    # and goes to the owner of the unit; the other unit has nothing and nobody is billed for it (#899).
+    inp = replace(TestGolden2Abrechnungsspitze()._scenario(), cost_positions=(), plan_advances=(),
+        plan_units=(UnitPlanInput(_U(12), Decimal('0.00'), Decimal('123.45')),))
+    result = compute_weg_jahresabrechnung(inp)
+    assert [o.owner_profile_id for o in result.owners] == [_U(22)]
+    owner = _owner_result(result, _U(22))
     assert owner.owner_cost_total == Decimal('0.00')
     assert owner.plan_reserve_soll == owner.abrechnungsspitze == Decimal('123.45')
     assert owner.reserve_notice is None
@@ -132,73 +161,79 @@ def test_equal_mea_keeps_canonical_reserve_cents_and_exact_aggregate_spitze():
 
 
 def _spitze_from_the_frozen_payload(payload):
-    """Every owner's Abrechnungsspitze from the frozen payload alone, without the economic plan (#449).
+    """Every unit's Abrechnungsspitze from the frozen payload alone, without the economic plan (#449, #899).
 
-    The cost total is the result block's; the Soll positions (planned reserve, Hausgeld, levies) are
-    read from `inputs`, never from the result's own copy of them.
+    The unit's cost total is the result block's; the Soll positions (planned reserve, Hausgeld, levies)
+    are read from `inputs`, never from the result's own copy of them.
     """
     inputs = payload['inputs']
-    reserve = {row['owner_profile_id']: Decimal(row['plan_reserve_total']) for row in inputs['plan_reserve']}
-    advance = {row['owner_profile_id']: Decimal(row['plan_advance_total']) for row in inputs['plan_advances']}
+    plan = {row['unit_id']: row for row in inputs['plan_units']}
     levy = {}
     for row in inputs.get('special_levies', []):
-        levy[row['owner_profile_id']] = levy.get(row['owner_profile_id'], Decimal('0.00')) + Decimal(row['amount'])
-    return {o['owner_profile_id']: Decimal(o['owner_cost_total'])
-            + reserve.get(o['owner_profile_id'], Decimal('0.00'))
-            - advance.get(o['owner_profile_id'], Decimal('0.00'))
-            - levy.get(o['owner_profile_id'], Decimal('0.00'))
-            for o in payload['result']['owners']}
+        levy[row['unit_id']] = levy.get(row['unit_id'], Decimal('0.00')) + Decimal(row['amount'])
+    return {u['unit_id']: Decimal(u['cost_total'])
+            + Decimal(plan.get(u['unit_id'], {}).get('plan_reserve_total', '0.00'))
+            - Decimal(plan.get(u['unit_id'], {}).get('plan_advance_total', '0.00'))
+            - levy.get(u['unit_id'], Decimal('0.00'))
+            for u in payload['result']['units']}
 
 
-def _check_the_frozen_spitze(inp, expected, total):
-    """The engine, the payload's result block and the recomputation from `inputs` agree with the hand figures."""
+def _check_the_frozen_spitze(inp, expected_units, expected_owners, total):
+    """The engine, the payload's result block and the recomputation from `inputs` agree with the hand figures.
+
+    `expected_units` is every unit's Spitze, `expected_owners` what each owner receives of them.
+    """
+    inp = with_unit_plan(inp)
     result = compute_weg_jahresabrechnung(inp)
     payload = build_weg_snapshot_payload(inp, result)
-    figures = {str(owner): Decimal(spitze) for owner, spitze in expected.items()}
-    assert {o['owner_profile_id']: Decimal(o['abrechnungsspitze']) for o in payload['result']['owners']} == figures
-    assert _spitze_from_the_frozen_payload(payload) == figures
-    # The result's planned reserve Soll is the frozen input, owner by owner.
-    assert {o['owner_profile_id']: o['plan_reserve_soll'] for o in payload['result']['owners']} == {
-        row['owner_profile_id']: row['plan_reserve_total'] for row in payload['inputs']['plan_reserve']}
+    units = {str(unit): Decimal(spitze) for unit, spitze in expected_units.items()}
+    owners = {str(owner): Decimal(spitze) for owner, spitze in expected_owners.items()}
+    assert {u['unit_id']: Decimal(u['abrechnungsspitze']) for u in payload['result']['units']} == units
+    assert _spitze_from_the_frozen_payload(payload) == units
+    # Every unit's Spitze is handed out to the cent, and an owner's Spitze is what the owner receives.
+    for unit in payload['result']['units']:
+        assert sum((Decimal(r['amount']) for r in unit['recipients']), Decimal('0.00')) == Decimal(unit['abrechnungsspitze'])
+    assert {o['owner_profile_id']: Decimal(o['abrechnungsspitze']) for o in payload['result']['owners']} == owners
+    # The result's planned reserve Soll adds up to the frozen input, unit by unit.
+    assert sum((Decimal(o['plan_reserve_soll']) for o in payload['result']['owners']), Decimal('0.00')) == sum(
+        (Decimal(row['plan_reserve_total']) for row in payload['inputs']['plan_units']), Decimal('0.00'))
     # No drift: Σ Spitzen = costs + Σ planned reserve - Σ Hausgeld Soll, read from the inputs.
     frozen = payload['inputs']
-    assert sum(figures.values(), Decimal('0.00')) == Decimal(total) == (
+    assert sum(units.values(), Decimal('0.00')) == sum(owners.values(), Decimal('0.00')) == Decimal(total) == (
         Decimal(payload['result']['cost_total'])
-        + sum((Decimal(r['plan_reserve_total']) for r in frozen['plan_reserve']), Decimal('0.00'))
-        - sum((Decimal(r['plan_advance_total']) for r in frozen['plan_advances']), Decimal('0.00')))
+        + sum((Decimal(r['plan_reserve_total']) for r in frozen['plan_units']), Decimal('0.00'))
+        - sum((Decimal(r['plan_advance_total']) for r in frozen['plan_units']), Decimal('0.00')))
     assert payload['result']['abrechnungsspitze_total'] == total
 
 
-def test_the_frozen_inputs_rebuild_every_owners_spitze_without_the_plan():
+def test_the_frozen_inputs_rebuild_every_units_spitze_without_the_plan():
     # Costs 7,000.00 by MEA 600 / 400: 4,200.00 / 2,800.00. The planned reserve 6,000.00 by the same
     # MEA: 3,600.00 / 2,400.00. Hausgeld Soll 4,000.00 / 3,000.00.
-    # Anna: 4,200.00 + 3,600.00 - 4,000.00 = 3,800.00; Bernd: 2,800.00 + 2,400.00 - 3,000.00 = 2,200.00;
-    # Σ = 7,000.00 + 6,000.00 - 7,000.00 = 6,000.00.
+    # Unit 1: 4,200.00 + 3,600.00 - 4,000.00 = 3,800.00; unit 2: 2,800.00 + 2,400.00 - 3,000.00 = 2,200.00;
+    # Σ = 7,000.00 + 6,000.00 - 7,000.00 = 6,000.00. One owner each: the owners receive the same.
     inp = TestGolden2Abrechnungsspitze()._scenario()
     inp = replace(inp,
         cost_positions=(replace(inp.cost_positions[0], gross_amount=Decimal('7000.00')),),
         plan_advances=(OwnerAdvanceInput(_U(21), Decimal('4000.00')), OwnerAdvanceInput(_U(22), Decimal('3000.00'))),
         plan_reserve=(OwnerAdvanceInput(_U(21), Decimal('3600.00')), OwnerAdvanceInput(_U(22), Decimal('2400.00'))))
-    _check_the_frozen_spitze(inp, {_U(21): '3800.00', _U(22): '2200.00'}, '6000.00')
-    payload = build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp))
-    assert payload['inputs']['plan_reserve'] == [
-        {'owner_profile_id': str(_U(21)), 'plan_reserve_total': '3600.00'},
-        {'owner_profile_id': str(_U(22)), 'plan_reserve_total': '2400.00'}]
+    _check_the_frozen_spitze(inp, {_U(11): '3800.00', _U(12): '2200.00'}, {_U(21): '3800.00', _U(22): '2200.00'}, '6000.00')
+    payload = build_weg_snapshot_payload(with_unit_plan(inp), compute_weg_jahresabrechnung(inp))
+    assert payload['inputs']['plan_units'] == [
+        {'unit_id': str(_U(11)), 'plan_advance_total': '4000.00', 'plan_reserve_total': '3600.00'},
+        {'unit_id': str(_U(12)), 'plan_advance_total': '3000.00', 'plan_reserve_total': '2400.00'}]
 
 
 @pytest.mark.parametrize('reserve,advance,spitze,total', [
-    # Anna owns 01.01.-30.06. (181 days), Carla from 01.07. (184 days); costs 3,650.00 = 10.00 a day:
-    # Anna 1,810.00, Carla 1,840.00. Anna: 1,810.00 + 1,200.00 - 1,800.00 = 1,210.00;
-    # Carla: 1,840.00 + 1,500.00 - 1,800.00 = 1,540.00; Σ = 3,650.00 + 2,700.00 - 3,600.00 = 2,750.00.
-    (('1200.00', '1500.00'), ('1800.00', '1800.00'), ('1210.00', '1540.00'), '2750.00'),
-    # Credits: Anna 1,810.00 + 200.00 - 2,500.00 = -490.00; Carla 1,840.00 + 100.00 - 2,400.00 = -460.00;
-    # Σ = 3,650.00 + 300.00 - 4,900.00 = -950.00.
-    (('200.00', '100.00'), ('2500.00', '2400.00'), ('-490.00', '-460.00'), '-950.00'),
-    # Cents: Anna 1,810.00 + 333.33 - 1,800.00 = 343.33; Carla 1,840.00 + 333.34 - 1,800.00 = 373.34;
-    # Σ = 3,650.00 + 666.67 - 3,600.00 = 716.67.
-    (('333.33', '333.34'), ('1800.00', '1800.00'), ('343.33', '373.34'), '716.67'),
+    # Anna owns 01.01.-30.06., Carla from 01.07.; costs 3,650.00, planned reserve 1,200.00 + 1,500.00 and
+    # Hausgeld Soll 1,800.00 + 1,800.00 belong to the unit: 3,650.00 + 2,700.00 - 3,600.00 = 2,750.00.
+    # Carla owns the unit on 31.12., so the whole Spitze is hers and Anna has none.
+    (('1200.00', '1500.00'), ('1800.00', '1800.00'), '2750.00', '2750.00'),
+    # Credits: 3,650.00 + 300.00 - 4,900.00 = -950.00, all Carla's.
+    (('200.00', '100.00'), ('2500.00', '2400.00'), '-950.00', '-950.00'),
+    # Cents: 3,650.00 + 666.67 - 3,600.00 = 716.67, all Carla's.
+    (('333.33', '333.34'), ('1800.00', '1800.00'), '716.67', '716.67'),
 ])
-def test_the_frozen_inputs_rebuild_both_spitzen_of_an_owner_change_inside_the_year(reserve, advance, spitze, total):
+def test_the_frozen_inputs_rebuild_the_spitze_of_an_owner_change_inside_the_year(reserve, advance, spitze, total):
     inp = TestGolden2Abrechnungsspitze()._scenario()
     inp = replace(inp, units=(inp.units[0],), owner_periods=(
         replace(inp.owner_periods[0], valid_to=date(2025, 6, 30)),
@@ -206,26 +241,32 @@ def test_the_frozen_inputs_rebuild_both_spitzen_of_an_owner_change_inside_the_ye
         cost_positions=(replace(inp.cost_positions[0], gross_amount=Decimal('3650.00')),),
         plan_advances=tuple(OwnerAdvanceInput(_U(21 + i), Decimal(a)) for i, a in enumerate(advance)),
         plan_reserve=tuple(OwnerAdvanceInput(_U(21 + i), Decimal(r)) for i, r in enumerate(reserve)))
-    _check_the_frozen_spitze(inp, {_U(21): spitze[0], _U(22): spitze[1]}, total)
+    _check_the_frozen_spitze(inp, {_U(11): spitze}, {_U(21): '0.00', _U(22): spitze}, total)
 
 
-@pytest.mark.parametrize('reserve,advance,spitze,total', [
-    # One unit, costs 1,000.00 shared 50 / 50 by Bernd and Carla next to Anna: 500.00 / 250.00 / 250.00.
-    # Each co-owner has an entry of their own. Anna 500.00 + 100.00 - 400.00 = 200.00;
-    # Bernd and Carla 250.00 + 50.00 - 200.00 = 100.00 each; Σ = 1,000.00 + 200.00 - 800.00 = 400.00.
-    (('100.00', '50.00', '50.00'), ('400.00', '200.00', '200.00'), ('200.00', '100.00', '100.00'), '400.00'),
-    # Credits and a cent: Anna 500.00 + 100.01 - 700.00 = -99.99; Bernd and Carla 250.00 + 25.00 - 300.00
-    # = -25.00 each; Σ = 1,000.00 + 150.01 - 1,300.00 = -149.99.
-    (('100.01', '25.00', '25.00'), ('700.00', '300.00', '300.00'), ('-99.99', '-25.00', '-25.00'), '-149.99'),
+@pytest.mark.parametrize('reserve,advance,units,spitze,total', [
+    # One unit, costs 1,000.00 shared 50 / 50 by Bernd and Carla next to Anna: 500.00 / 500.00 by unit.
+    # Unit 1: 500.00 + 100.00 - 400.00 = 200.00 (Anna). Unit 2: 500.00 + 100.00 - 400.00 = 200.00, half each:
+    # Bernd and Carla 100.00 each; Σ = 1,000.00 + 200.00 - 800.00 = 400.00.
+    (('100.00', '50.00', '50.00'), ('400.00', '200.00', '200.00'), ('200.00', '200.00'),
+     ('200.00', '100.00', '100.00'), '400.00'),
+    # Credits and a cent: unit 1: 500.00 + 100.01 - 700.00 = -99.99; unit 2: 500.00 + 50.00 - 600.00 = -50.00,
+    # half each: -25.00; Σ = 1,000.00 + 150.01 - 1,300.00 = -149.99.
+    (('100.01', '25.00', '25.00'), ('700.00', '300.00', '300.00'), ('-99.99', '-50.00'),
+     ('-99.99', '-25.00', '-25.00'), '-149.99'),
 ])
-def test_the_frozen_inputs_rebuild_the_spitze_of_every_co_owner(reserve, advance, spitze, total):
+def test_the_frozen_inputs_rebuild_the_spitze_of_every_co_owner(reserve, advance, units, spitze, total):
     inp = _co_owner_scenario([_whole_year(_U(22), '50'), _whole_year(_U(23), '50')])
     assert _owner_costs(compute_weg_jahresabrechnung(inp), _U(21), _U(22), _U(23)) == (
         Decimal('500.00'), Decimal('250.00'), Decimal('250.00'))
+    # Unit 2 has two owners: its Soll is stated for the unit.
     inp = replace(inp,
         plan_advances=tuple(OwnerAdvanceInput(_U(21 + i), Decimal(a)) for i, a in enumerate(advance)),
-        plan_reserve=tuple(OwnerAdvanceInput(_U(21 + i), Decimal(r)) for i, r in enumerate(reserve)))
-    _check_the_frozen_spitze(inp, dict(zip((_U(21), _U(22), _U(23)), spitze)), total)
+        plan_reserve=tuple(OwnerAdvanceInput(_U(21 + i), Decimal(r)) for i, r in enumerate(reserve)),
+        plan_units=(
+            UnitPlanInput(_U(11), Decimal(advance[0]), Decimal(reserve[0])),
+            UnitPlanInput(_U(12), Decimal(advance[1]) + Decimal(advance[2]), Decimal(reserve[1]) + Decimal(reserve[2]))))
+    _check_the_frozen_spitze(inp, dict(zip((_U(11), _U(12)), units)), dict(zip((_U(21), _U(22), _U(23)), spitze)), total)
 
 
 def test_the_snapshot_freezes_the_planned_reserve_input_in_owner_order_and_hashes_it_stably():
@@ -274,29 +315,50 @@ def test_owner_change_never_transfers_payments_to_the_successor():
         plan_advances=(OwnerAdvanceInput(_U(21), Decimal('1800.00')), OwnerAdvanceInput(_U(22), Decimal('1800.00'))),
         paid_advances=(OwnerAdvanceInput(_U(21), Decimal('1600.00')), OwnerAdvanceInput(_U(22), Decimal('1900.00'))))
     old, new = compute_weg_jahresabrechnung(inp).owners
-    assert (old.abrechnungsspitze, old.account_balance, old.payment_amount) == (Decimal('10'), Decimal('200'), Decimal('210'))
-    assert (new.abrechnungsspitze, new.account_balance, new.payment_amount) == (Decimal('40'), Decimal('-100'), Decimal('-60'))
+    # The unit's Spitze is 3,650.00 - 3,600.00 = 50.00 and belongs to Carla, the owner on 31.12. (#899); what each
+    # paid stays with the payer: Anna 1,800.00 - 1,600.00 = 200.00 behind, Carla 100.00 ahead.
+    assert (old.abrechnungsspitze, old.account_balance, old.payment_amount) == (Decimal('0'), Decimal('200'), Decimal('200'))
+    assert (new.abrechnungsspitze, new.account_balance, new.payment_amount) == (Decimal('50'), Decimal('-100'), Decimal('-50'))
 
 
-def test_payment_only_successor_keeps_credit_without_changing_original_owners():
+def test_payment_only_owner_keeps_credit_without_changing_original_owners():
+    # An owner outside the period's owners who paid (say a seller of the year before) is listed with the
+    # payment alone: no costs, no Soll, no share of any unit's Spitze.
+    inp = TestGolden2Abrechnungsspitze()._scenario()
+    inp = replace(inp, paid_advances=(OwnerAdvanceInput(_U(21), Decimal('5000.00')), OwnerAdvanceInput(_U(22), Decimal('4000.00'))))
+    original = compute_weg_jahresabrechnung(inp)
+    inp = replace(inp, paid_advances=(*inp.paid_advances, OwnerAdvanceInput(_U(23), Decimal('1900.00'))))
+    result = compute_weg_jahresabrechnung(inp)
+    payer = next((o for o in result.owners if o.owner_profile_id == _U(23)), None)
+    assert payer is not None, 'An owner with only booked payments must have a result'
+    assert (payer.owner_cost_total, payer.plan_advance, payer.abrechnungsspitze) == (Decimal('0.00'),) * 3
+    assert (payer.paid_advances, payer.account_balance, payer.payment_amount) == (Decimal('1900.00'), Decimal('-1900.00'), Decimal('-1900.00'))
+    assert payer.reserve_notice is None
+    assert tuple(o for o in result.owners if o.owner_profile_id != _U(23)) == original.owners
+    assert result.abrechnungsspitze_total == original.abrechnungsspitze_total
+    saved = build_weg_snapshot_payload(with_unit_plan(inp), result)['result']['owners']
+    assert next(o['payment_amount'] for o in saved if o['owner_profile_id'] == str(_U(23))) == '-1900.00'
+
+
+def test_a_buyer_without_a_cost_of_his_months_receives_the_whole_spitze_of_the_unit():
+    # Unit 2 (400 of 1,000 MEA): Berta until 30.06., Clara from 01.07.; every cost belongs to January through
+    # June (cost 10,666.67, unit 2: 4,266.67). Hausgeld Soll of the unit 4,800.00 (Berta 2,400.00, Clara 2,400.00).
+    # The unit's Spitze 4,266.67 - 4,800.00 = -533.33 is Clara's, who owns it on 31.12.; Berta has none (#899).
     inp = TestGolden2Abrechnungsspitze()._scenario()
     inp = replace(inp,
         owner_periods=(inp.owner_periods[0], replace(inp.owner_periods[1], valid_to=date(2025, 6, 30)),
             replace(inp.owner_periods[1], owner_profile_id=_U(23), valid_from=date(2025, 7, 1))),
-        cost_positions=tuple(replace(p, service_period_to=date(2025, 6, 30)) for p in inp.cost_positions),
-        paid_advances=(OwnerAdvanceInput(_U(21), Decimal('5000.00')), OwnerAdvanceInput(_U(22), Decimal('4000.00'))))
-    original = compute_weg_jahresabrechnung(inp)
-    inp = replace(inp, paid_advances=(*inp.paid_advances, OwnerAdvanceInput(_U(23), Decimal('1900.00'))))
+        cost_positions=(replace(inp.cost_positions[0], gross_amount=Decimal('10666.67'), service_period_to=date(2025, 6, 30)),),
+        plan_advances=(OwnerAdvanceInput(_U(21), Decimal('7200.00')), OwnerAdvanceInput(_U(22), Decimal('2400.00')),
+                       OwnerAdvanceInput(_U(23), Decimal('2400.00'))),
+        plan_units=(UnitPlanInput(_U(11), Decimal('7200.00')), UnitPlanInput(_U(12), Decimal('4800.00'))))
     result = compute_weg_jahresabrechnung(inp)
-    successor = next((o for o in result.owners if o.owner_profile_id == _U(23)), None)
-    assert successor is not None, 'An owner with only booked payments must have a result'
-    assert (successor.owner_cost_total, successor.plan_advance, successor.abrechnungsspitze) == (Decimal('0.00'),) * 3
-    assert (successor.paid_advances, successor.account_balance, successor.payment_amount) == (Decimal('1900.00'), Decimal('-1900.00'), Decimal('-1900.00'))
-    assert successor.reserve_notice is None
-    assert tuple(o for o in result.owners if o.owner_profile_id != _U(23)) == original.owners
-    assert result.abrechnungsspitze_total == original.abrechnungsspitze_total
-    saved = build_weg_snapshot_payload(inp, result)['result']['owners']
-    assert next(o['payment_amount'] for o in saved if o['owner_profile_id'] == str(_U(23))) == '-1900.00'
+    anna, berta, clara = (_owner_result(result, _U(21 + i)) for i in range(3))
+    assert (anna.owner_cost_total, anna.abrechnungsspitze) == (Decimal('6400.00'), Decimal('-800.00'))
+    assert (berta.owner_cost_total, berta.plan_advance, berta.abrechnungsspitze) == (Decimal('0.00'), Decimal('2400.00'), Decimal('0.00'))
+    assert (clara.owner_cost_total, clara.plan_advance, clara.abrechnungsspitze) == (
+        Decimal('4266.67'), Decimal('2400.00'), Decimal('-533.33'))
+    assert result.abrechnungsspitze_total == Decimal('-1333.33')
 
 
 @pytest.mark.parametrize('funded, expected', [
@@ -632,18 +694,33 @@ class TestGolden4ReserveDevelopment:
             dev.opening_balance + dev.contributions_total - dev.withdrawals_total
         )
 
+    @pytest.mark.parametrize("opening,withdrawal,opening_rounded,withdrawal_rounded,closing", [
+        # 20000.125 -> 20000.13 (half-even: .12); closing 20000.13 + 6000.00 - 8000.00 = 18000.13.
+        ("20000.125", "8000.00", "20000.13", "8000.00", "18000.13"),
+        # 8000.125 -> 8000.13; closing 20000.00 + 6000.00 - 8000.13 = 17999.87.
+        ("20000.00", "8000.125", "20000.00", "8000.13", "17999.87"),
+        # A deficit: -20000.125 -> -20000.13 (the tie goes to the larger magnitude); closing -22000.13.
+        ("-20000.125", "8000.00", "-20000.13", "8000.00", "-22000.13"),
+    ])
+    def test_half_cent_balances_round_commercially(self, opening, withdrawal, opening_rounded, withdrawal_rounded, closing):
+        dev = compute_weg_jahresabrechnung(
+            self._scenario(Decimal(opening), Decimal(withdrawal), Decimal("6000.00"))
+        ).reserve
+        assert (dev.opening_balance, dev.withdrawals_total, dev.closing_balance) == (
+            Decimal(opening_rounded), Decimal(withdrawal_rounded), Decimal(closing))
+        assert dev.closing_balance == dev.opening_balance + dev.contributions_total - dev.withdrawals_total
+
 
 # ===========================================================================
 # Golden 5: Eigentuemerwechsel unterjaehrig tagegenau (m4 section 9.1 #5)
 #   Unit verkauft 30.06.->01.07. (2025); 1 MEA cost position full year.
 #   Verkaeufer 181/365, Kaeufer 184/365 of the unit's share; Σ = unit share.
 # ===========================================================================
-class TestGolden5OwnerChangeDayExact:
+class TestGolden5OwnerChangeKeyDate:
     def _scenario(self):
-        # Two units MEA 500/500 of 1000. A deliberately "krummer" cost so the
-        # unit-1 share is NOT a clean multiple of 365 -> the day-exact split
-        # genuinely exercises Largest-Remainder at the owner change.
-        # Cost 1000.00 -> each unit 500.00. Unit 1 changes owner mid-year.
+        # Two units MEA 500/500 of 1000. Cost 1000.00 -> each unit 500.00. Unit 1 changes
+        # owner mid-year: the unit's costs are not split by days (#899), they belong to the
+        # owner on the key date, 31.12.
         u1, u2 = _U(11), _U(12)
         seller, buyer, o2 = _U(21), _U(22), _U(23)
         units = (
@@ -671,27 +748,16 @@ class TestGolden5OwnerChangeDayExact:
             units=units, owner_periods=owners, cost_positions=pos, plan_advances=(),
         )
 
-    def test_seller_buyer_day_exact(self):
+    def test_the_unit_belongs_to_the_buyer_on_the_key_date(self):
         r = compute_weg_jahresabrechnung(self._scenario())
-        seller = _owner_result(r, _U(21))
         buyer = _owner_result(r, _U(22))
         o2 = _owner_result(r, _U(23))
-        # Unit 1 share = 1000 * 500/1000 = 500.00.
-        # Seller 500 * 181/365 = 247.945205... ; Buyer 500 * 184/365 = 252.0547...
-        # The single Largest-Remainder pass runs over ALL cells (seller, buyer,
-        # o2) so Σ = 1000.00 exactly. Cell exact shares:
-        #   seller = 1000 * (0.5 * 181/365) = 247.945205...
-        #   buyer  = 1000 * (0.5 * 184/365) = 252.054794...
-        #   o2     = 1000 * 0.5             = 500.000000
-        # floors: 247.94 / 252.05 / 500.00 = 999.99 ; 1 cent remnant ->
-        # largest fractional remnant is buyer (.054... > seller .945? no:
-        # frac(seller)=.945205, frac(buyer)=.054794, frac(o2)=.0) -> seller wins.
-        # seller 247.95 ; buyer 252.05 ; o2 500.00 ; Σ = 1000.00.
-        assert seller.owner_cost_total == Decimal("247.95")
-        assert buyer.owner_cost_total == Decimal("252.05")
+        # Unit 1 share = 1000 * 500/1000 = 500.00, all of it the buyer's (before #899: seller 247.95,
+        # buyer 252.05 by the days of each). The seller has no plan Soll here and no cost: no entry.
+        assert buyer.owner_cost_total == Decimal("500.00")
         assert o2.owner_cost_total == Decimal("500.00")
-        # No phantom day: seller + buyer == unit 1 share (500.00).
-        assert seller.owner_cost_total + buyer.owner_cost_total == Decimal("500.00")
+        assert [o.owner_profile_id for o in r.owners] == [_U(22), _U(23)]
+        assert _cost_line(buyer, "GRUNDSTEUER").time_share_days == 365
 
     def test_property_total_consistent(self):
         r = compute_weg_jahresabrechnung(self._scenario())
@@ -1075,14 +1141,10 @@ class TestGolden12CoOwnerShares:
         assert _owner_costs(r, ANNA, BERND, CARLA, DORA) == tuple(
             Decimal(x) for x in ("500.00", "250.00", "150.00", "100.00"))
 
-    def test_july_joiner_is_weighted_by_the_days_of_each_span(self):
-        # One unit MEA 1000. Anna 0.5 all year, Bernd 0.5 from 01.07.
-        # 01.01.-30.06. (181 days): Anna alone -> weight 1.
-        # 01.07.-31.12. (184 days): Anna 1/2, Bernd 1/2.
-        # Anna = 181/365 + 184/365 * 1/2 = 273/365, Bernd = 92/365.
-        # 1000 * 273/365 = 747.945205...; 1000 * 92/365 = 252.054794...
-        # floors 747.94 + 252.05 = 999.99, one cent left: remainders .5205 vs .4794 -> Anna.
-        # (Before #404 the whole slice was weighted: 664.85 / 335.15.)
+    def test_july_joiner_bears_his_share_of_the_whole_year(self):
+        # One unit MEA 1000. Anna 0.5 all year, Bernd 0.5 from 01.07. On the key date, 31.12., both own the
+        # unit: the unit's 1000.00 is split by their shares on that day, 1/2 each, whatever their days were
+        # (#899; before: by the days of each span, 747.95 / 252.05, and before #404 664.85 / 335.15).
         u1 = _U(11)
         inp = WegSettlementInput(
             period_start=YEAR_START, period_end=YEAR_END,
@@ -1097,15 +1159,13 @@ class TestGolden12CoOwnerShares:
             cost_positions=_co_owner_scenario([]).cost_positions, plan_advances=(),
         )
         r = compute_weg_jahresabrechnung(inp)
-        assert _owner_costs(r, ANNA, BERND) == (Decimal("747.95"), Decimal("252.05"))
+        assert _owner_costs(r, ANNA, BERND) == (Decimal("500.00"), Decimal("500.00"))
         assert _cost_line(_owner_result(r, ANNA), "GRUNDSTEUER").time_share_days == 365
-        assert _cost_line(_owner_result(r, BERND), "GRUNDSTEUER").time_share_days == 184
+        assert _cost_line(_owner_result(r, BERND), "GRUNDSTEUER").time_share_days == 365
 
     @pytest.mark.parametrize("anna,bernd", [("0.7", "0.3"), ("70", "30")])
     def test_july_joiner_with_unequal_shares(self, anna, bernd):
-        # Anna = 181/365 + 184/365 * 0.7 = 309.8/365, Bernd = 184/365 * 0.3 = 55.2/365.
-        # 1000 * 309.8/365 = 848.767123...; 1000 * 55.2/365 = 151.232876...
-        # floors 848.76 + 151.23 = 999.99, remainders .7123 vs .2876 -> the cent goes to Anna.
+        # On 31.12. Anna holds 0.7 and Bernd 0.3 of the unit: 700.00 / 300.00 of the unit's 1000.00.
         u1 = _U(11)
         inp = WegSettlementInput(
             period_start=YEAR_START, period_end=YEAR_END,
@@ -1120,21 +1180,19 @@ class TestGolden12CoOwnerShares:
             cost_positions=_co_owner_scenario([]).cost_positions, plan_advances=(),
         )
         r = compute_weg_jahresabrechnung(inp)
-        assert _owner_costs(r, ANNA, BERND) == (Decimal("848.77"), Decimal("151.23"))
+        assert _owner_costs(r, ANNA, BERND) == (Decimal("700.00"), Decimal("300.00"))
 
-    def test_a_co_owner_swap_keeps_every_dated_share(self):
+    def test_a_co_owner_swap_keeps_the_shares_of_the_key_date(self):
         # Dated ownership of #601/#663 is unchanged: shares add up to 1 in both spans.
-        # Unit 2 share 500.00: Bernd 0.5 = 250.00; Carla 0.3 until 30.06. and Dora 0.3 from 01.07.
-        # Carla 150 * 181/365 = 74.38; Dora 150 * 184/365 = 75.62; Carla+Dora must give 150.00.
+        # Unit 2 share 500.00: Bernd 0.7 all year; Carla 0.3 until 30.06. and Dora 0.3 from 01.07.
+        # On 31.12. Bernd 0.7 and Dora 0.3 own the unit: 350.00 / 150.00; Carla, out since 30.06., none (#899).
         r = compute_weg_jahresabrechnung(_co_owner_scenario([
             _whole_year(BERND, "0.7"),
             (CARLA, "0.3", date(2000, 1, 1), date(2025, 6, 30)),
             (DORA, "0.3", date(2025, 7, 1), None),
         ]))
-        # Bernd 350.00. Carla 500*0.3*181/365 = 74.383561..., Dora 500*0.3*184/365 = 75.616438...
-        # floors 74.38 + 75.61 = 149.99, one cent: remainders .3561 vs .6438 -> Dora 75.62.
-        assert _owner_costs(r, ANNA, BERND, CARLA, DORA) == tuple(
-            Decimal(x) for x in ("500.00", "350.00", "74.38", "75.62"))
+        assert [o.owner_profile_id for o in r.owners] == [ANNA, BERND, DORA]
+        assert _owner_costs(r, ANNA, BERND, DORA) == (Decimal("500.00"), Decimal("350.00"), Decimal("150.00"))
 
     @pytest.mark.parametrize("share", [None, "0.5", "7", "100", "0", "-1"])
     def test_a_sole_owner_weighs_one_whatever_the_share_says(self, share):
@@ -1382,13 +1440,13 @@ class TestGolden13SpecialLevy:
         assert (anna.abrechnungsspitze, anna.levy_balance, anna.payment_amount) == (
             Decimal("-3000.00"), Decimal("0.00"), Decimal("-3000.00"))
 
-    def test_the_seller_owes_the_levy_the_successor_owes_none(self):
+    def test_the_seller_owes_the_levy_the_successor_receives_the_units_spitze(self):
         # Anna owns unit 1 until 30.06.2025, Carla from 01.07.2025; every cost belongs to 01.01.-30.06.
-        # (181 days), so Anna bears unit 1's whole share 7,200.00 and Carla none. The levy fell due
-        # on 01.03.2025: the allocation names Anna (3,000.00) and Bernd (2,000.00).
+        # (181 days). The levy fell due on 01.03.2025: the allocation names Anna (3,000.00) and Bernd (2,000.00).
         # Plan Soll (dated) Anna 2,100.00, Carla 2,100.00, Bernd 2,800.00.
-        # Anna: 7,200.00 - 2,100.00 - 3,000.00 = 2,100.00; Carla: 0.00 - 2,100.00 = -2,100.00;
-        # Bernd: 4,800.00 - 2,800.00 - 2,000.00 = 0.00; Σ = 12,000.00 - 7,000.00 - 5,000.00 = 0.00.
+        # Unit 1 (#899): 7,200.00 - 4,200.00 - 3,000.00 = 0.00, Carla's, who owns it on 31.12. Anna keeps her own
+        # levy block (Soll 3,000.00, to be paid) but receives no cost and no Spitze.
+        # Unit 2: 4,800.00 - 2,800.00 - 2,000.00 = 0.00, Bernd's; Σ = 12,000.00 - 7,000.00 - 5,000.00 = 0.00.
         inp = _roof_scenario([_levy(ANNA, "3000.00"), _levy(BERND, "2000.00")])
         inp = replace(inp,
             owner_periods=(replace(inp.owner_periods[0], valid_to=date(2025, 6, 30)),
@@ -1398,8 +1456,8 @@ class TestGolden13SpecialLevy:
             plan_advances=(OwnerAdvanceInput(ANNA, Decimal("2100.00")), OwnerAdvanceInput(CARLA, Decimal("2100.00")),
                            OwnerAdvanceInput(BERND, Decimal("2800.00"))))
         r = compute_weg_jahresabrechnung(inp)
-        assert _figures(r, ANNA) == (Decimal("7200.00"), Decimal("3000.00"), Decimal("2100.00"))
-        assert _figures(r, CARLA) == (Decimal("0.00"), Decimal("0.00"), Decimal("-2100.00"))
+        assert _figures(r, ANNA) == (Decimal("0.00"), Decimal("3000.00"), Decimal("0.00"))
+        assert _figures(r, CARLA) == (Decimal("7200.00"), Decimal("0.00"), Decimal("0.00"))
         assert _figures(r, BERND) == (Decimal("4800.00"), Decimal("2000.00"), Decimal("0.00"))
         assert r.abrechnungsspitze_total == Decimal("0.00")
 
@@ -1492,21 +1550,25 @@ class TestGolden13SpecialLevy:
     def test_a_settlement_without_levies_keeps_its_figures_and_its_payload_digest(self):
         # The levy keys exist only for a run that has levy figures, so the digest of every other
         # statement is what it was before #405 (pinned from the unchanged engine).
-        inp = replace(TestGolden2Abrechnungsspitze()._scenario(),
+        inp = with_unit_plan(replace(TestGolden2Abrechnungsspitze()._scenario(),
             paid_advances=(OwnerAdvanceInput(_U(21), Decimal("5000.00")), OwnerAdvanceInput(_U(22), Decimal("4200.00"))),
-            plan_reserve=(OwnerAdvanceInput(_U(21), Decimal("100.00")),))
+            plan_reserve=(OwnerAdvanceInput(_U(21), Decimal("100.00")),)))
         result = compute_weg_jahresabrechnung(inp)
         payload = build_weg_snapshot_payload(inp, result)
         assert "special_levies" not in payload["inputs"] and "levy_paid" not in payload["inputs"]
         assert all("levy_soll" not in o for o in payload["result"]["owners"])
-        # The planned reserve input (#449) is the only key the payload has gained since: without it
-        # the digest is the one pinned for #405.
+        # The planned reserve input (#449) and the Soll per unit with the units' Spitzen (#899) are the
+        # only keys the payload has gained since: without them the digest is the one pinned for #405.
         assert payload["inputs"]["plan_reserve"] == [
             {"owner_profile_id": str(_U(21)), "plan_reserve_total": "100.00"}]
-        legacy = {**payload, "inputs": {k: v for k, v in payload["inputs"].items() if k != "plan_reserve"}}
+        legacy = {**payload,
+                  "inputs": {k: v for k, v in payload["inputs"].items() if k not in ("plan_reserve", "plan_units")},
+                  "result": {k: v for k, v in payload["result"].items() if k != "units"}}
         assert canonical_sha256(legacy) == "6ad5676f5720d1d7c6cea5008ac5b8ed9a36f8b1f2c6cb875cdf764a92ef2a13"
-        # With the input, pinned from the engine as #449 shaped it.
-        assert canonical_sha256(payload) == "218cf2e999873337da598b7cebb82a50df175ce2764b0dfa2f8192956036fd1b"
+        # Without the per-unit keys, as #449 shaped the payload.
+        shaped = {**payload, "inputs": {k: v for k, v in payload["inputs"].items() if k != "plan_units"},
+                  "result": {k: v for k, v in payload["result"].items() if k != "units"}}
+        assert canonical_sha256(shaped) == "218cf2e999873337da598b7cebb82a50df175ce2764b0dfa2f8192956036fd1b"
         assert all(o.levy_soll == o.levy_paid == o.levy_balance == Decimal("0.00") for o in result.owners)
 
 
@@ -1620,3 +1682,218 @@ class TestGolden14LevyOwnerOnDueDate:
 
     def test_a_run_without_levies_is_not_checked(self):
         compute_weg_jahresabrechnung(_unit_2_sold([]))
+
+
+# ===========================================================================
+# Golden 15 (#899): the Abrechnungsspitze is computed per UNIT and goes to the owners of the unit on
+# the key date, the last day of the settlement period (31.12.2025), not split by ownership days.
+#   One unit of 1000 MEA, plan 12,000.00 (Hausgeld Soll 6,000.00 for each of two owners who owned it
+#   half a year: Anna until 30.06. = 181 days, Bernd from 01.07. = 184 days).
+#   Spitze of the unit = costs - 12,000.00. The old engine split the costs by the days of each owner:
+#   costs 13,500.00 -> Anna 6,694.52 (Spitze +694.52), Bernd 6,805.48 (Spitze +805.48), Σ 1,500.00.
+# ===========================================================================
+def _sold_unit(cost, *, owners=None, advances=("6000.00", "6000.00"), **changes):
+    """One unit (1000 MEA), one cost position, `owners` (id, from, to, share) with their Hausgeld Soll `advances`.
+
+    The default is Anna until 30.06. and Bernd from 01.07., 6,000.00 each; the unit's Soll is their sum.
+    """
+    unit = _U(11)
+    owners = owners or [(ANNA, date(2000, 1, 1), date(2025, 6, 30), None), (BERND, date(2025, 7, 1), None, None)]
+    soll = tuple(Decimal(a) for a in advances)
+    inp = WegSettlementInput(
+        period_start=YEAR_START, period_end=YEAR_END,
+        property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
+        units=(UnitInput(id=unit, number="1", usage_type="WOHNUNG", mea=Decimal("1000")),),
+        owner_periods=tuple(OwnerPeriodInput(unit_id=unit, owner_profile_id=o, valid_from=start, valid_to=end,
+                                             mea_share=None if share is None else Decimal(share))
+                            for o, start, end, share in owners),
+        cost_positions=(WegCostPositionInput(
+            cost_entry_id=_U(50), category_id=_U(99), category_code="GARTENPFLEGE", label="Gartenpflege",
+            gross_amount=Decimal(cost), service_period_from=YEAR_START, service_period_to=YEAR_END,
+            owner_distribution_key="MEA", cost_group="UMLAGEFAEHIG"),),
+        plan_advances=tuple(OwnerAdvanceInput(o[0], s) for o, s in zip(owners, soll)),
+        plan_units=(UnitPlanInput(unit, sum(soll, Decimal("0.00"))),),
+    )
+    return replace(inp, **changes)
+
+
+def _spitzen(result, *owners):
+    return tuple(_owner_result(result, o).abrechnungsspitze for o in owners)
+
+
+class TestGolden15SpitzePerUnit:
+    @pytest.mark.parametrize("cost,spitze,old_split", [
+        # Costs as planned: nothing to settle. Anna, who sold, has no Spitze at all.
+        ("12000.00", "0.00", ("0.00", "0.00")),
+        # Nachschuss 1,500.00 -- the old engine gave +694.52 for Anna and +805.48 for Bernd (Σ 1,500.00).
+        ("13500.00", "1500.00", ("694.52", "805.48")),
+        # Guthaben -1,200.00 -- the old engine gave -644.38 and -555.62 (Σ -1,200.00).
+        ("10800.00", "-1200.00", ("-644.38", "-555.62")),
+    ])
+    def test_a_sold_units_spitze_is_one_amount_for_the_owner_on_the_key_date(self, cost, spitze, old_split):
+        r = compute_weg_jahresabrechnung(_sold_unit(cost))
+        assert _spitzen(r, ANNA, BERND) == (Decimal("0.00"), Decimal(spitze))
+        # The total is what the day split added up to, to the cent.
+        assert sum(map(Decimal, old_split)) == Decimal(spitze)
+        assert r.abrechnungsspitze_total == Decimal(spitze)
+        unit = r.units[0]
+        assert (unit.unit_number, unit.key_date, unit.cost_total) == ("1", YEAR_END, Decimal(cost))
+        assert (unit.plan_advance, unit.plan_reserve_soll, unit.levy_soll) == (Decimal("12000.00"), Decimal("0.00"), Decimal("0.00"))
+        assert unit.abrechnungsspitze == Decimal(spitze)
+        assert [(x.owner_profile_id, x.amount) for x in unit.recipients] == [(BERND, Decimal(spitze))]
+        # Anna bears none of the costs; her own Hausgeld block is her own time.
+        anna = _owner_result(r, ANNA)
+        assert (anna.owner_cost_total, anna.plan_advance) == (Decimal("0.00"), Decimal("6000.00"))
+        assert _owner_result(r, BERND).owner_cost_total == Decimal(cost)
+
+    def test_the_payments_stay_in_each_owners_own_block_and_the_zahlbetrag_adds_the_spitze_received(self):
+        # Anna paid 5,000.00 of her 6,000.00, Bernd paid 6,000.00; the Spitze of 1,500.00 is Bernd's.
+        inp = replace(_sold_unit("13500.00"), paid_advances=(
+            OwnerAdvanceInput(ANNA, Decimal("5000.00")), OwnerAdvanceInput(BERND, Decimal("6000.00"))))
+        r = compute_weg_jahresabrechnung(inp)
+        anna, bernd = _owner_result(r, ANNA), _owner_result(r, BERND)
+        assert (anna.abrechnungsspitze, anna.account_balance, anna.payment_amount) == (
+            Decimal("0.00"), Decimal("1000.00"), Decimal("1000.00"))
+        assert (bernd.abrechnungsspitze, bernd.account_balance, bernd.payment_amount) == (
+            Decimal("1500.00"), Decimal("0.00"), Decimal("1500.00"))
+
+    def test_two_changes_in_a_year_give_the_spitze_to_the_last_owner(self):
+        # Anna until 31.03. (Soll 3,000.00), Bernd 01.04.-30.09. (6,000.00), Carla from 01.10. (3,000.00).
+        owners = [(ANNA, date(2000, 1, 1), date(2025, 3, 31), None), (BERND, date(2025, 4, 1), date(2025, 9, 30), None),
+                  (CARLA, date(2025, 10, 1), None, None)]
+        r = compute_weg_jahresabrechnung(_sold_unit("13500.00", owners=owners, advances=("3000.00", "6000.00", "3000.00")))
+        assert _spitzen(r, ANNA, BERND, CARLA) == (Decimal("0.00"), Decimal("0.00"), Decimal("1500.00"))
+        assert tuple(_owner_result(r, o).plan_advance for o in (ANNA, BERND, CARLA)) == (
+            Decimal("3000.00"), Decimal("6000.00"), Decimal("3000.00"))
+        assert [x.owner_profile_id for x in r.units[0].recipients] == [CARLA]
+
+    def test_the_owner_on_the_last_day_receives_it_even_when_he_owned_it_for_one_day_only(self):
+        owners = [(ANNA, date(2000, 1, 1), date(2025, 12, 30), None), (BERND, date(2025, 12, 31), None, None)]
+        r = compute_weg_jahresabrechnung(_sold_unit("13500.00", owners=owners, advances=("11990.00", "10.00")))
+        assert _spitzen(r, ANNA, BERND) == (Decimal("0.00"), Decimal("1500.00"))
+
+    def test_the_owner_until_the_last_day_receives_it_and_the_buyer_of_the_next_day_does_not(self):
+        owners = [(ANNA, date(2000, 1, 1), date(2025, 12, 31), None), (BERND, date(2026, 1, 1), None, None)]
+        r = compute_weg_jahresabrechnung(_sold_unit("13500.00", owners=owners, advances=("12000.00",)))
+        assert _spitzen(r, ANNA) == (Decimal("1500.00"),)
+        assert [o.owner_profile_id for o in r.owners] == [ANNA]
+
+    @pytest.mark.parametrize("cost,halves", [
+        # No plan Soll, so the Spitze is the costs: 1,500.01 split 50 / 50.
+        ("1500.01", ("750.01", "750.00")),
+        ("1500.00", ("750.00", "750.00")),
+        ("0.01", ("0.01", "0.00")),
+    ])
+    def test_co_owners_split_the_spitze_to_the_cent(self, cost, halves):
+        owners = [(BERND, date(2000, 1, 1), None, "50"), (CARLA, date(2000, 1, 1), None, "50")]
+        inp = replace(_sold_unit(cost, owners=owners, advances=("0.00", "0.00")), plan_advances=(), plan_units=())
+        r = compute_weg_jahresabrechnung(inp)
+        # The cent that cannot be split goes to the first co-owner of the cover (by owner id).
+        assert _spitzen(r, BERND, CARLA) == tuple(map(Decimal, halves))
+        assert sum(_spitzen(r, BERND, CARLA), Decimal("0.00")) == Decimal(cost)
+        assert [x.amount for x in r.units[0].recipients] == list(map(Decimal, halves))
+
+    def test_co_owners_with_unequal_shares_split_a_credit_to_the_cent(self):
+        owners = [(BERND, date(2000, 1, 1), None, "60"), (CARLA, date(2000, 1, 1), None, "40")]
+        inp = _sold_unit("999.99", owners=owners, advances=("2000.00", "0.00"))
+        r = compute_weg_jahresabrechnung(inp)
+        # Spitze 999.99 - 2,000.00 = -1,000.01: Bernd's exact share is -600.006, Carla's -400.004. The floors
+        # -600.01 and -400.01 add up to -1,000.02, so one cent goes back to the larger remainder
+        # (.004 of Bernd's floor, .006 of Carla's): Bernd -600.01, Carla -400.00.
+        assert r.units[0].abrechnungsspitze == Decimal("-1000.01")
+        assert _spitzen(r, BERND, CARLA) == (Decimal("-600.01"), Decimal("-400.00"))
+        assert sum(_spitzen(r, BERND, CARLA), Decimal("0.00")) == Decimal("-1000.01")
+
+    def test_an_owner_of_two_units_receives_two_spitzen_and_the_zahlbetrag_adds_both(self):
+        # Anna owns units 1 (600 MEA) and 2 (400 MEA); costs 10,000.00 -> 6,000.00 / 4,000.00; Hausgeld Soll
+        # 5,500.00 / 4,200.00: the Spitzen +500.00 and -200.00 stay two amounts, her own are +300.00 in all.
+        base = TestGolden2Abrechnungsspitze()._scenario()
+        inp = replace(base,
+            owner_periods=tuple(replace(p, owner_profile_id=ANNA) for p in base.owner_periods),
+            plan_advances=(OwnerAdvanceInput(ANNA, Decimal("9700.00")),),
+            plan_units=(UnitPlanInput(_U(11), Decimal("5500.00")), UnitPlanInput(_U(12), Decimal("4200.00"))),
+            paid_advances=(OwnerAdvanceInput(ANNA, Decimal("9000.00")),))
+        r = compute_weg_jahresabrechnung(inp)
+        assert [(u.unit_number, u.abrechnungsspitze) for u in r.units] == [("1", Decimal("500.00")), ("2", Decimal("-200.00"))]
+        anna = _owner_result(r, ANNA)
+        assert (anna.owner_cost_total, anna.plan_advance, anna.abrechnungsspitze) == (
+            Decimal("10000.00"), Decimal("9700.00"), Decimal("300.00"))
+        assert (anna.account_balance, anna.payment_amount) == (Decimal("700.00"), Decimal("1000.00"))
+        assert r.abrechnungsspitze_total == Decimal("300.00")
+
+    def test_a_unit_without_soll_has_its_costs_as_spitze_and_a_unit_without_anything_has_no_entry(self):
+        # Unit 3 has a MEA of 0: no cost. Unit 2 has costs but no plan Soll. Unit 1 has both.
+        base = TestGolden2Abrechnungsspitze()._scenario()
+        units = (*base.units, UnitInput(id=_U(13), number="3", usage_type="WOHNUNG", mea=Decimal("0")))
+        owners = (*base.owner_periods, OwnerPeriodInput(unit_id=_U(13), owner_profile_id=_U(23),
+                                                       valid_from=date(2000, 1, 1), valid_to=None))
+        inp = replace(base, units=units, owner_periods=owners,
+                      plan_advances=(OwnerAdvanceInput(_U(21), Decimal("5500.00")),),
+                      plan_units=(UnitPlanInput(_U(11), Decimal("5500.00")),))
+        r = compute_weg_jahresabrechnung(inp)
+        assert [(u.unit_number, u.cost_total, u.plan_advance, u.abrechnungsspitze) for u in r.units] == [
+            ("1", Decimal("6000.00"), Decimal("5500.00"), Decimal("500.00")),
+            ("2", Decimal("4000.00"), Decimal("0.00"), Decimal("4000.00"))]
+        assert [o.owner_profile_id for o in r.owners] == [_U(21), _U(22)]
+
+    def test_levy_and_planned_reserve_are_subtracted_and_added_per_unit(self):
+        # Anna until 30.06., Bernd from 01.07.; costs 13,500.00, planned reserve 2,400.00 of the unit (all year),
+        # Hausgeld Soll 12,000.00 (6,000.00 + 6,000.00), a levy of 3,000.00 due 01.03. allocated to Anna.
+        # Spitze = 13,500.00 + 2,400.00 - 12,000.00 - 3,000.00 = 900.00, Bernd's. Anna keeps her own levy block.
+        inp = replace(_sold_unit("13500.00"),
+            plan_units=(UnitPlanInput(_U(11), Decimal("12000.00"), Decimal("2400.00")),),
+            special_levies=(OwnerLevyInput(ANNA, _U(60), _U(11), date(2025, 3, 1), Decimal("3000.00")),),
+            levy_paid=(OwnerAdvanceInput(ANNA, Decimal("3000.00")),))
+        r = compute_weg_jahresabrechnung(inp)
+        unit = r.units[0]
+        assert (unit.cost_total, unit.plan_reserve_soll, unit.plan_advance, unit.levy_soll, unit.abrechnungsspitze) == (
+            Decimal("13500.00"), Decimal("2400.00"), Decimal("12000.00"), Decimal("3000.00"), Decimal("900.00"))
+        anna, bernd = _owner_result(r, ANNA), _owner_result(r, BERND)
+        assert (anna.abrechnungsspitze, anna.levy_soll, anna.levy_paid, anna.levy_balance) == (
+            Decimal("0.00"), Decimal("3000.00"), Decimal("3000.00"), Decimal("0.00"))
+        assert (bernd.abrechnungsspitze, bernd.plan_reserve_soll, bernd.levy_soll, bernd.payment_amount) == (
+            Decimal("900.00"), Decimal("2400.00"), Decimal("0.00"), None)
+
+    def test_rounding_remainders_are_never_lost_between_the_units(self):
+        # 100.00 over three units of equal MEA: 33.34 / 33.33 / 33.33; Hausgeld Soll 33.33 each (99.99):
+        # the Spitzen are 0.01 / 0.00 / 0.00 -- exactly 100.00 - 99.99, no +-0.01 per owner (#401 had that).
+        base = TestGolden2Abrechnungsspitze()._scenario()
+        units = tuple(replace(base.units[0], id=_U(11 + i), number=str(i + 1), mea=Decimal("1")) for i in range(3))
+        owners = tuple(replace(base.owner_periods[0], unit_id=_U(11 + i), owner_profile_id=_U(21 + i)) for i in range(3))
+        inp = replace(base, units=units, owner_periods=owners,
+                      cost_positions=(replace(base.cost_positions[0], gross_amount=Decimal("100.00")),),
+                      plan_advances=tuple(OwnerAdvanceInput(_U(21 + i), Decimal("33.33")) for i in range(3)),
+                      plan_units=tuple(UnitPlanInput(_U(11 + i), Decimal("33.33")) for i in range(3)))
+        r = compute_weg_jahresabrechnung(inp)
+        assert [u.cost_total for u in r.units] == [Decimal("33.34"), Decimal("33.33"), Decimal("33.33")]
+        assert _spitzen(r, _U(21), _U(22), _U(23)) == (Decimal("0.01"), Decimal("0.00"), Decimal("0.00"))
+        assert r.abrechnungsspitze_total == Decimal("0.01") == r.cost_total - r.plan_advances_total
+
+    def test_the_snapshot_freezes_the_units_and_the_soll_per_unit(self):
+        inp = replace(_sold_unit("13500.00"), plan_units=(UnitPlanInput(_U(11), Decimal("12000.00"), Decimal("0.00")),))
+        payload = build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp))
+        assert payload["inputs"]["plan_units"] == [
+            {"unit_id": str(_U(11)), "plan_advance_total": "12000.00", "plan_reserve_total": "0.00"}]
+        assert payload["result"]["units"] == [{
+            "unit_id": str(_U(11)), "unit_number": "1", "key_date": "2025-12-31", "cost_total": "13500.00",
+            "plan_reserve_soll": "0.00", "plan_advance": "12000.00", "levy_soll": "0.00",
+            "abrechnungsspitze": "1500.00",
+            "recipients": [{"owner_profile_id": str(BERND), "amount": "1500.00"}]}]
+        # The owners' own figures stay where they were: Anna's Hausgeld Soll of her time, no Spitze.
+        anna = next(o for o in payload["result"]["owners"] if o["owner_profile_id"] == str(ANNA))
+        assert (anna["plan_soll"], anna["abrechnungsspitze"], anna["owner_cost_total"]) == ("6000.00", "0.00", "0.00")
+        # Same input, same digest.
+        assert canonical_sha256(payload) == canonical_sha256(build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp)))
+
+    def test_the_hausgeld_soll_of_the_owners_and_of_the_units_must_add_up(self):
+        inp = replace(_sold_unit("13500.00"), plan_units=(UnitPlanInput(_U(11), Decimal("12000.01")),))
+        with pytest.raises(WegValidationError, match="differs from the Soll of the units"):
+            compute_weg_jahresabrechnung(inp)
+
+    def test_a_soll_for_a_unit_that_is_not_in_the_property_or_given_twice_is_refused(self):
+        with pytest.raises(WegValidationError, match="not a unit of the property"):
+            compute_weg_jahresabrechnung(replace(_sold_unit("13500.00"), plan_units=(
+                UnitPlanInput(_U(11), Decimal("11000.00")), UnitPlanInput(_U(99), Decimal("1000.00")))))
+        with pytest.raises(WegValidationError, match="Duplicate plan Soll"):
+            compute_weg_jahresabrechnung(replace(_sold_unit("13500.00"), plan_units=(
+                UnitPlanInput(_U(11), Decimal("6000.00")), UnitPlanInput(_U(11), Decimal("6000.00")))))

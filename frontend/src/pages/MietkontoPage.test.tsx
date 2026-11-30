@@ -170,7 +170,8 @@ it("gives native owner account selectors exact accessible names", async () => {
   const view = await screen.findByRole("combobox", { name: "Ansicht" });
   await user.selectOptions(view, "owner");
   expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toBeVisible();
-  expect(screen.getByRole("option", { name: /Sonderumlagen/ })).toBeVisible();
+  expect(screen.getByRole("option", { name: "Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /kein --/ })).not.toBeInTheDocument();
 });
 
 
@@ -186,4 +187,75 @@ it("loads frozen levy dues for an owner without an economic plan using an explic
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   await waitFor(() => expect(api.ownerStatement).toHaveBeenCalledWith("owner-levy", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String)));
   expect(await screen.findByText("3.000,00 € (Rückstand)")).toBeVisible();
+});
+
+
+const RULE = "Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste Werktag. "
+  + "Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach dem Ende des Plans, gilt der letzte Tag des Plans.";
+const NO_SOLL = "Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“ bucht Zahlungen, nicht das Soll.";
+const ALL_PROPERTIES = `${NO_SOLL} Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis nur die seines Objekts.`;
+const ONE_PROPERTY = `${NO_SOLL} Als Ist zählen nur die Zahlungen für das Objekt des gewählten Abrechnungskreises.`;
+
+async function openOwnerView() {
+  vi.mocked(api.listOwnerProfiles).mockResolvedValueOnce([{ id: "owner-1", person_id: "anna", notes: "" }]);
+  vi.mocked(api.listPersons).mockResolvedValueOnce([{ id: "anna", first_name: "Anna", last_name: "Berg" }] as never);
+  vi.mocked(api.listProperties).mockResolvedValueOnce([{ id: "prop-1", name: "Sonnenhof" }] as never);
+  vi.mocked(api.listEconomicPlans).mockResolvedValueOnce([{
+    id: "plan-26", property_id: "prop-1", plan_year: 2026, status: "finalized", monthly_due_day: 1,
+    period_start: "2026-01-01", period_end: "2026-12-31",
+  }] as never);
+  const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "owner");
+  await screen.findByRole("option", { name: "Anna Berg" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Eigentümer *" }), "owner-1");
+  return user;
+}
+
+it("says what an owner account without a plan shows and which properties' payments count", async () => {
+  const user = await openOwnerView();
+  expect(screen.getByText(ALL_PROPERTIES)).toBeVisible();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
+  expect(screen.getByText(ONE_PROPERTY)).toBeVisible();
+  expect(screen.queryByText(ALL_PROPERTIES)).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
+  expect(screen.queryByText(/Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt/)).not.toBeInTheDocument();
+});
+
+it("repeats the note above the loaded account and keeps one copy of it", async () => {
+  vi.mocked(api.ownerStatement).mockResolvedValueOnce({
+    soll_total: "0.00", ist_total: "400.00", balance: "-400.00", due_balance: "-400.00", not_yet_due_balance: "0.00",
+    open_items: [{ period_year: 2026, period_month: 3, payment_type: "HAUSGELD_VORSCHUSS", soll: "0.00", ist: "400.00",
+      open_amount: "-400.00", due_date: null, is_due: true }],
+  });
+  const user = await openOwnerView();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  const account = (await screen.findByRole("heading", { name: "Kontoauszug" })).closest(".card") as HTMLElement;
+  expect(within(account).getByText(ONE_PROPERTY)).toBeVisible();
+  expect(screen.getAllByText(ONE_PROPERTY)).toHaveLength(1);
+  expect(api.ownerStatement).toHaveBeenLastCalledWith("owner-1", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String));
+});
+
+it("names the plan's due day and the rule and explains each Hausgeld row whose due date moved", async () => {
+  const row = (month: number, due: string, type = "HAUSGELD_VORSCHUSS") => ({
+    period_year: 2026, period_month: month, payment_type: type, soll: "400.00", ist: "0.00", open_amount: "400.00", due_date: due, is_due: true,
+  });
+  vi.mocked(api.ownerStatement).mockResolvedValueOnce({
+    soll_total: "1600.00", ist_total: "0.00", balance: "1600.00", due_balance: "1600.00", not_yet_due_balance: "0.00",
+    open_items: [row(1, "2026-01-02"), row(2, "2026-02-02"), row(4, "2026-04-01"), row(5, "2026-05-15", "SONDERZAHLUNG")],
+  });
+  const user = await openOwnerView();
+  await user.selectOptions(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
+  expect(screen.getByText(`Fälligkeit: jeweils zum 1. des Monats. ${RULE}`)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  const rowOf = async (period: string) => (await screen.findByText(period)).closest("tr")!;
+  expect(await rowOf("2026/01")).toHaveTextContent("Fällig am 02.01.2026");
+  expect(await rowOf("2026/01")).toHaveTextContent("Verschoben vom 01.01.2026");
+  expect(await rowOf("2026/02")).toHaveTextContent("Fällig am 02.02.2026");
+  expect(await rowOf("2026/02")).toHaveTextContent("Verschoben vom 01.02.2026");
+  expect(await rowOf("2026/04")).toHaveTextContent("Fällig am 01.04.2026");
+  expect(await rowOf("2026/04")).not.toHaveTextContent("Verschoben");
+  // A levy has its own due date; the plan's due day says nothing about it.
+  expect(await rowOf("2026/05")).toHaveTextContent("Fällig am 15.05.2026");
+  expect(await rowOf("2026/05")).not.toHaveTextContent("Verschoben");
 });

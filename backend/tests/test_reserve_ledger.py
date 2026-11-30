@@ -4601,7 +4601,7 @@ async def test_the_headroom_revision_downgrade_restores_the_uncapped_function(mi
     from importlib import import_module
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
-    migration = import_module('migrations.versions.0213_reserve_headroom_covered_reserve')
+    migration = import_module('migrations.versions.0222_reserve_headroom_covered_reserve')
     signature = 'public.reserve_contribution_headroom(uuid,uuid,uuid)'
     definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
     privileges = text('SELECT proacl::text FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)')

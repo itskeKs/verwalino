@@ -126,6 +126,70 @@ describe("SettlementDetailPage with database distribution keys", () => {
   });
 });
 
+describe("SettlementDetailPage typed external and manual amounts", () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+  const run: SettlementRun = {
+    id: "run-1", organization_id: "org-1", property_id: "property-1", unit_id: "unit-1",
+    management_mandate_id: null, lease_agreement_id: "lease-1", tenant_profile_id: "tenant-1",
+    run_type: "BK_MIETER", period_start: "2025-01-01", period_end: "2025-12-31",
+    status: "draft", advance_payments_total: "0.00", advance_payments_source: "MANUAL", heating_advance_payments_total: "0.00", heating_advance_payments_source: "MANUAL",
+    total_cost: null, balance: null, snapshot_sha256: null, engine_version: "m3.1.0",
+    finalized_at: null, finalized_by: null, superseded_by_id: null, lines: [],
+  };
+  async function showAmounts() {
+    vi.mocked(api.getSettlement).mockResolvedValue(run);
+    vi.mocked(api.listCostEntries).mockResolvedValue([
+      createCostEntry({ tenant_distribution_key: "EXTERNE_ABRECHNUNG", id: "heating" }),
+      createCostEntry({ tenant_distribution_key: "MANUELLER_BETRAG", id: "manual" }),
+    ]);
+    vi.mocked(api.computeSettlement).mockResolvedValue(run);
+    vi.mocked(api.previewSettlement).mockResolvedValue(run);
+    vi.mocked(api.finalizeSettlement).mockResolvedValue({ ...run, status: "finalized" });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<AuthCtx.Provider value={auth("OWNER_ADMIN")}><MemoryRouter initialEntries={["/abrechnungen/run-1"]}>
+      <Routes><Route path="/abrechnungen/:runId" element={<SettlementDetailPage />} /></Routes>
+    </MemoryRouter></AuthCtx.Provider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Strukturierte Eingaben anzeigen" }));
+    return { external: await screen.findByLabelText("heating"), manual: screen.getByLabelText("manual"), confirm };
+  }
+
+  it.each([["1.234,56", "1234.56"], ["700,00", "700.00"], ["1234.56", "1234.56"], ["0,00", "0.00"], ["-5,5", "-5.50"]])(
+    "sends the typed amount %s of both inputs as %s", async (typed, sent) => {
+      const { external, manual } = await showAmounts();
+      expect(external).toHaveAttribute("placeholder", "700,00");
+      expect(manual).toHaveAttribute("placeholder", "700,00");
+      fireEvent.change(external, { target: { value: typed } });
+      fireEvent.change(manual, { target: { value: typed } });
+      fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+      await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({
+        external_amounts: [{ cost_entry_id: "heating", unit_id: "unit-1", tenant_amount: sent }],
+        manual_amounts: [{ cost_entry_id: "manual", unit_id: "unit-1", amount: sent }],
+      })));
+    });
+
+  it.each([["Berechnen"], ["Vorschau"], ["Finalisieren"]])("keeps an amount that is no amount, names its field in German and sends nothing on %s", async button => {
+    const { external, manual, confirm } = await showAmounts();
+    fireEvent.change(external, { target: { value: "700,00" } });
+    fireEvent.change(manual, { target: { value: "7x" } });
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(button) }));
+    expect(await screen.findByText(/manual: Bitte eine Zahl wie 1\.234,56 mit höchstens zwei Nachkommastellen eingeben\./)).toBeVisible();
+    expect(manual).toHaveValue("7x");
+    expect(api.computeSettlement).not.toHaveBeenCalled();
+    expect(api.previewSettlement).not.toHaveBeenCalled();
+    expect(api.finalizeSettlement).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("leaves an empty amount out of the request and keeps a typed zero", async () => {
+    const { manual } = await showAmounts();
+    fireEvent.change(manual, { target: { value: "0,00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+    await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledWith("run-1", expect.objectContaining({
+      external_amounts: [], manual_amounts: [{ cost_entry_id: "manual", unit_id: "unit-1", amount: "0.00" }],
+    })));
+  });
+});
+
 describe("SettlementDetailPage needs* functions", () => {
   describe("needsConsumption", () => {
     it("returns true when entries contain CONSUMPTION", () => {
@@ -944,6 +1008,38 @@ describe("T31 meter consumption prefill", () => {
     await waitFor(() => expect(api.computeSettlement).toHaveBeenCalledTimes(2));
     expect(api.computeSettlement).toHaveBeenLastCalledWith("run-1", {
       heating_inputs: [], external_amounts: [], manual_amounts: [], unit_metrics: [{ unit_id: "unit-1", consumption: "0", person_count: null }],
+    });
+  });
+  describe("a draft that cannot be finalized (#553)", () => {
+    const refusal = "Das Bankkonto „Girokonto“ hat noch keinen Abrechnungskreis. Ordnen Sie ihm unter „Bankkonten“ "
+      + "einen Abrechnungskreis zu (nur Inhaber/Admin); danach kann dieser Abrechnungskreis berechnet werden.";
+    const actions = () => screen.getByRole("group", { name: "Abrechnung bearbeiten" });
+    it("names the blocker beside the disabled buttons without opening the structured inputs", async () => {
+      vi.mocked(api.getConsumptionSuggestions).mockRejectedValueOnce(new ApiError(409, refusal, "SCOPE_ACCOUNT_UNCLASSIFIED"));
+      showProposal();
+      const notice = await screen.findByRole("alert");
+      expect(notice).toHaveTextContent(refusal);
+      expect(notice).toHaveTextContent("Berechnen, Vorschau und Finalisieren");
+      expect(actions()).toContainElement(notice);
+      for (const name of ["Berechnen", "Vorschau", "Finalisieren"]) {
+        expect(within(actions()).getByRole("button", { name })).toBeDisabled();
+      }
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      fireEvent.click(within(notice).getByRole("button", { name: "Zählerbasis erneut laden" }));
+      await waitFor(() => expect(within(actions()).getByRole("button", { name: "Finalisieren" })).toBeEnabled());
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+    it("names the blocker of a refused finalize beside the buttons and stays a draft", async () => {
+      vi.mocked(api.finalizeSettlement).mockRejectedValueOnce(new ApiError(409, refusal, "SCOPE_ACCOUNT_UNCLASSIFIED"));
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      showProposal();
+      const finalize = await screen.findByRole("button", { name: "Finalisieren" });
+      await waitFor(() => expect(finalize).toBeEnabled());
+      fireEvent.click(finalize);
+      expect(await within(actions()).findByRole("alert")).toHaveTextContent(refusal);
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(screen.getByText("Entwurf")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Finalisieren" })).toBeEnabled();
     });
   });
 });

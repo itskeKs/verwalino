@@ -26,6 +26,18 @@ from app.services.quota_service import require_counts
 from app.engine.fristen import FederalState
 
 
+ZIP_CODE_PATTERN = re.compile(r"[0-9]{5}")
+ZIP_CODE_MESSAGE = "PLZ ungültig: Eine Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115."
+
+
+def clean_zip_code(value: str | None) -> str:
+    """The postal code of a property as it is stored: trimmed, five digits, or empty when none is known."""
+    cleaned = (value or "").strip()
+    if cleaned and ZIP_CODE_PATTERN.fullmatch(cleaned) is None:
+        raise HTTPException(422, {"code": "property_zip_code_invalid", "field": "zip_code", "message": ZIP_CODE_MESSAGE})
+    return cleaned
+
+
 class PropertyFacts(BaseModel):
     federal_state: FederalState | None = None
     construction_year: StrictInt | None = Field(default=None, ge=1, le=9999)
@@ -81,6 +93,7 @@ class PersonCreate(BaseModel):
 
 async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
     _validate_management_type(body.management_type)
+    zip_code = clean_zip_code(body.zip_code)
     repo = PropertyRepository(db, auth.organization_id)
     mode = await db.scalar(text('SELECT property_source_security_mode(:org)'), {'org':auth.organization_id})
     if mode == 'PAUSED':
@@ -118,7 +131,7 @@ async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
         id=property_id,
         name=body.name,
         street=body.street,
-        zip_code=body.zip_code,
+        zip_code=zip_code,
         city=body.city,
         management_type=body.management_type,
         fiscal_year_start_month=body.fiscal_year_start_month,

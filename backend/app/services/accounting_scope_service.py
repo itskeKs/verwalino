@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.core.rbac import ScopeCapability
 from app.models.accounting_scope import AccountingScope, AccountingScopeBinding, AccountingScopeUnit
@@ -17,6 +17,7 @@ from app.models.unit import Unit
 from app.repositories.accounting_scope_repo import AccountingScopeRepository
 from app.schemas.accounting_scope import BindingCreate, GrantCreate, ScopeCreate, ScopeUnitInput
 from app.services.authorization_service import AuthorizationService
+from app.services.settlement_service import HIDDEN_PERIOD_OVERLAP, SettlementPeriodConflict, refused_period_overlap
 
 
 class AccountingScopeService(AuthorizationService):
@@ -131,8 +132,13 @@ class AccountingScopeService(AuthorizationService):
                 # atomic 422 and is not deferred until response teardown.
                 await self.session.execute(text('SET CONSTRAINTS validate_binding_semantics IMMEDIATE'))
                 await self.session.execute(text('SET CONSTRAINTS validate_binding_semantics DEFERRED'))
-        except IntegrityError:
-            raise HTTPException(422, 'Original type, mandate or period conflicts with the selected accounting scope') from None
+        except DBAPIError as error:
+            # 0220 refuses a statement that overlaps one of another scope, which this user may not be able to read.
+            if refused_period_overlap(error):
+                raise SettlementPeriodConflict(HIDDEN_PERIOD_OVERLAP) from None
+            if isinstance(error, IntegrityError):
+                raise HTTPException(422, 'Original type, mandate or period conflicts with the selected accounting scope') from None
+            raise
         self.session.add(AuditEvent(organization_id=self.auth.organization_id, actor_user_id=self.auth.user_id,
             entity_type='accounting_scope_binding', entity_id=binding.id, action='scope.resource_classified',
             payload_diff=command.model_dump(mode='json') | {'scope_id': str(sphere.id)}))

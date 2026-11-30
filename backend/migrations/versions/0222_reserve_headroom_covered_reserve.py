@@ -25,15 +25,15 @@ stay, and no row is read or written that the function did not read before.
 ownership correction, and refuse to run when the text is not the one this chain produced. The function holds no data,
 so nothing can be lost; ``downgrade()`` restores the body of 0149 as patched by 0190.
 
-Revision ID: 0213
-Revises: 0212
+Revision ID: 0222
+Revises: 0221
 Create Date: 2026-11-29
 """
 from alembic import op
 from sqlalchemy import text
 
-revision = '0213'
-down_revision = '0212'
+revision = '0222'
+down_revision = '0221'
 branch_labels = None
 depends_on = None
 

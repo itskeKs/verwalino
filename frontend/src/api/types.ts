@@ -1102,7 +1102,7 @@ export interface EconomicPlan {
   } | null;
 }
 
-/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment. */
+/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment, `draft` rows a draft that is not booked or discarded yet. */
 export interface HausgeldBookingRow {
   owner_profile_id: string;
   period_year: number;
@@ -1110,11 +1110,12 @@ export interface HausgeldBookingRow {
   amount: string;
   value_date: string;
   booked: boolean;
+  draft: boolean;
 }
 
 export interface HausgeldBookingRequest {
   bank_account_id: string;
-  rows: Omit<HausgeldBookingRow, "booked">[];
+  rows: Omit<HausgeldBookingRow, "booked" | "draft">[];
 }
 
 export interface EconomicPlanCreate {
@@ -1499,18 +1500,35 @@ export interface WegLine {
   note: string | null;
 }
 
+/** The Abrechnungsspitze of one unit and this owner's share of it (#899, engine m4.14.0). */
+export interface WegOwnerUnitSpitze {
+  unit_number: string;
+  /** The key date: the last day of the settlement period, the day of the linked resolution once the link froze the recipients (#901); the owners of the unit on it receive the Spitze. */
+  key_date: string;
+  cost_total: string;
+  plan_reserve_soll: string;
+  plan_advance: string;
+  levy_soll: string;
+  abrechnungsspitze: string;
+  /** This owner's share of the unit's Spitze (the whole of it for a sole owner). */
+  amount: string;
+}
+
 export interface WegOwnerBalance {
   owner_profile_id: string;
   owner_cost_total: string;
   abrechnungsspitze: string;
-  plan_soll: string;
-  paid: string;
-  account_balance: string;
+  /** Null only for an owner of the day of the resolution who owned no unit in the settlement period: the statement has no Hausgeld figure of it for them (#901). */
+  plan_soll: string | null;
+  paid: string | null;
+  account_balance: string | null;
   payment_amount: string;
   /** Special levy block (#405); present only when the run froze levy figures for this owner. */
   levy_soll?: string | null;
   levy_paid?: string | null;
   levy_balance?: string | null;
+  /** The units whose Spitze this owner receives as owner on the key date; absent before engine m4.14.0, where the Spitze is the owner's own. */
+  units?: WegOwnerUnitSpitze[] | null;
   ownership_periods: { unit_number: string; valid_from: string; valid_to: string }[];
 }
 
@@ -1530,6 +1548,9 @@ export interface WegRun {
   engine_version: string;
   finalized_at: string | null;
   superseded_by_id: string | null;
+  /** The accepted resolution that resolved the Abrechnungsspitze and its day (ISO date), once linked (#900). */
+  resolution_id?: string | null;
+  resolution_date?: string | null;
   lines: WegLine[];
   owner_results?: WegOwnerBalance[];
   delete_restriction: { code: string; message: string } | null;
