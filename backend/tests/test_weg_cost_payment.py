@@ -227,7 +227,7 @@ async def test_a_finalized_statement_is_frozen_and_a_draft_follows_the_new_evide
     finalized = await compute(client_a_admin, m4_seed, run_id, action="finalize")
     assert finalized.status_code == 200, finalized.text
     digest, pdf = finalized.json()["snapshot_sha256"], await client_a_admin.get(f"/api/weg-settlements/{run_id}/pdf")
-    assert pdf.status_code == 200 and finalized.json()["engine_version"] == "m4.15.0"
+    assert pdf.status_code == 200 and finalized.json()["engine_version"] == "m4.16.0"
     assert "gezahlt am 22.12.2025" in pdf_text(pdf.content)
     # A later bank line changes neither the frozen figures nor the rendered statement.
     add_bank_line(m4_seed, m4_seed["bank_giro"], date(2025, 4, 1), "-10.00")
