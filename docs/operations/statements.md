@@ -44,9 +44,10 @@ finalized statement froze stay as they are. A second delete of the same draft (d
 tab) finds nothing: the API answers 404 like for an unknown id, and the page says that the draft was
 already deleted.
 
-`DELETE /api/settlements/{run_id}` answers an empty 204. Only a draft of this kind can be deleted, and
-the detail response's `delete_restriction` (absent when nothing stops the deletion) and a 409 carry the
-same structured code and German sentence, which the page shows instead of the button:
+`DELETE /api/settlements/{run_id}` answers an empty 204. Only a draft of this kind can be deleted. The
+detail response of a draft carries `delete_restriction` (absent when nothing stops the deletion) and a
+refused delete answers 409 with the same structured code and German sentence; the page shows it instead
+of the button:
 
 | Code | Draft is … | Why it stays |
 |---|---|---|

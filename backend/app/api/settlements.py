@@ -268,7 +268,7 @@ class SettlementRunOut(BaseModel):
     lines: list[SettlementLineOut] = []
     extra_inputs: dict | None = None
     vacancy_attribution: list[VacancyAttributionOut] = Field(default_factory=list, exclude_if=lambda rows: not rows)
-    # Only the detail response says; absent when nothing stops the deletion of the draft.
+    # Only the detail response of a draft says; absent when nothing stops the deletion.
     delete_restriction: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -434,7 +434,7 @@ async def get_settlement(
     svc = SettlementService(db, auth.organization_id, auth.user_id)
     out = _run_out(run, list(lines), vacancy_attribution=await svc.vacancy_disclosure(run))
     out.extra_inputs = await svc.current_extra_inputs(run)
-    if run.run_type == "BK_MIETER":
+    if run.run_type == "BK_MIETER" and run.status == "draft":
         out.delete_restriction = await svc.discard_restriction(run)
     return out
 

@@ -69,7 +69,8 @@ async def test_a_pristine_draft_is_deleted_for_good_and_its_period_can_be_starte
     api = client_a_admin
     first, other = await draft(api, m3_seed, 'lease_a'), await draft(api, m3_seed, 'lease_b')
     url = f'/api/settlements/{first}'
-    assert (await api.get(url)).json().get('delete_restriction') is None
+    shown = (await api.get(url)).json()
+    assert shown.get('delete_restriction') is None
     answer = await api.delete(url)
     assert answer.status_code == 204, answer.text
     assert answer.content == b''
@@ -82,8 +83,10 @@ async def test_a_pristine_draft_is_deleted_for_good_and_its_period_can_be_starte
     event = (await migrator_session.execute(text(
         "SELECT payload_diff FROM audit_event WHERE entity_id=:run AND action='settlement.draft.deleted'"),
         {'run': uuid.UUID(first)})).scalar_one()
+    # The period is the one the draft showed: the lease of this tenant ends on 30 June 2025.
+    assert (shown['period_start'], shown['period_end']) == ('2025-01-01', '2025-06-30')
     assert event == {'run_type': 'BK_MIETER', 'property_id': m3_seed['property'], 'lease_agreement_id': m3_seed['lease_a'],
-                     'period_start': '2025-01-01', 'period_end': '2025-12-31'}
+                     'period_start': shown['period_start'], 'period_end': shown['period_end']}
     again = await draft(api, m3_seed, 'lease_a')
     assert again != first
     assert (await api.get(f'/api/settlements/{again}')).json()['status'] == 'draft'
@@ -127,7 +130,8 @@ async def test_a_finalized_or_replaced_statement_is_refused_and_nothing_is_delet
         if step == 'replaced':
             correction = await api.post(url + '/correction')
             assert correction.status_code == 201, correction.text
-        assert (await api.get(url)).json()['delete_restriction'] == NOT_DRAFT
+        # A statement that is no draft has nothing to delete: its page says nothing, the route refuses.
+        assert (await api.get(url)).json().get('delete_restriction') is None
         answer = await api.delete(url)
         assert answer.status_code == 409, answer.text
         assert answer.json()['detail'] == NOT_DRAFT
@@ -208,7 +212,7 @@ async def test_a_draft_with_an_immutable_scope_binding_stays_and_says_why(client
     answer = await api.delete(url)
     assert answer.status_code == 409, answer.text
     assert answer.json()['detail'] == SCOPE
-    assert (await counts(migrator_session, run))[0] == 1
+    assert (await api.get(url)).json()['status'] == 'draft'
 
 
 async def test_a_member_without_the_right_to_prepare_in_the_scope_finds_nothing(
@@ -227,7 +231,7 @@ async def test_a_member_without_the_right_to_prepare_in_the_scope_finds_nothing(
     await migrator_session.commit()
     answer = await client_a_clerk.delete(f'/api/settlements/{run}')
     assert answer.status_code == 404, answer.text
-    assert (await counts(migrator_session, run))[0] == 1
+    assert (await client_a_clerk.get(f'/api/settlements/{run}')).json()['status'] == 'draft'
 
 
 async def test_foreign_and_read_only_users_cannot_delete_and_a_clerk_can(
