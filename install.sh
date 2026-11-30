@@ -72,6 +72,7 @@ fi
 
 command -v docker >/dev/null || fail 'Docker with Compose >= 2.24 is required.'
 compose_version=$(docker compose version --short 2>/dev/null) || fail 'Docker Compose >= 2.24 is required.'
+# Same rule as doctor_version_at_least in scripts/self-host.sh, which is not downloaded yet.
 [[ "$compose_version" =~ ^v?([0-9]+)\.([0-9]+)(\.|$) ]] \
     && (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 24) )) \
     || fail 'Docker Compose >= 2.24 is required.'
