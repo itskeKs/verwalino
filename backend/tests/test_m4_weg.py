@@ -1513,7 +1513,7 @@ async def test_a_correction_of_an_older_statement_computes_per_unit_and_leaves_t
     computed = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
     assert computed.status_code == 200, computed.text
     new = computed.json()
-    assert new['engine_version'] == 'm4.16.0'
+    assert new['engine_version'] == 'm4.17.0'
     owners = {o['owner_profile_id']: o for o in new['owner_results']}
     assert (owners[w['anna']]['abrechnungsspitze'], owners[w['anna']]['units']) == ('0.00', [])
     assert [(u['unit_number'], u['abrechnungsspitze'], u['amount']) for u in owners[bernd]['units']] == [('1', '1500.00', '1500.00')]
@@ -1786,7 +1786,7 @@ async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_dat
     # co-owner shares as ratios within their unit, #404; special levies as owner Soll, #405; the planned
     # reserve input frozen beside plan_advances, #449; paid amounts by value date, #904; the owner on
     # the due date owes the whole installment, #898; the Spitze per unit, #899).
-    assert result['engine_version'] == 'm4.16.0'
+    assert result['engine_version'] == 'm4.17.0'
 
 
 @pytest.mark.asyncio
@@ -1814,7 +1814,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert reloaded['engine_version'] == 'm4.16.0'
+    assert reloaded['engine_version'] == 'm4.17.0'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
     for owner_id, months in ((bernd, []), (carla, [(9, '1000.00')])):
@@ -1874,7 +1874,7 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
             assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
-    assert result['engine_version'] == 'm4.16.0'
+    assert result['engine_version'] == 'm4.17.0'
 
 
 @pytest.mark.asyncio
@@ -3399,17 +3399,17 @@ async def test_a_buyer_is_credited_in_the_year_before_his_first_year_for_a_payme
     assert _figures(second, bernd) == ('12000.00', '500.00', '11500.00')
 
 
-# A seller (Anna sold on 30.06.2025) pays in 2026, for June 2025: (payments, Hausgeld credited to her in the 2026 statement,
-# None when she is no part of it, and her levy payments in it). A separately paid reserve share credits her nothing: the
-# cover is capped at the Soll still unpaid by Hausgeld (`covered_reserve`), and an owner without a dated Soll in the period
-# (her Soll in 2026 is 0,00, which is no entry) receives no reserve credit at all (docs/m4-weg-abrechnung.md section 2.4).
+# A seller (Anna sold on 30.06.2025) pays in 2026, for June 2025: (payments, Hausgeld and reserve shares credited to her in the
+# 2026 statement, None when she is no part of it, and her levy payments in it). She holds no unit in 2026 and has no Soll: a
+# separately paid reserve share is credited in full beside her Hausgeld, as the cover has no Soll to cap it by (#917, owner
+# decision; before it the cover credited her nothing, docs/m4-weg-abrechnung.md section 2.4).
 SELLER_AFTER_THE_SALE_CASES = {
     'hausgeld': ([('3000.00', HV, 'IN', '2026-01-10', (2025, 6), False)], '3000.00', None),
     'refund-to-the-former-owner': ([('200.00', HV, 'OUT', '2026-02-01', (2025, 6), False)], '-200.00', None),
     'levy-payment': ([('600.00', 'SONDERZAHLUNG', 'IN', '2026-01-15', (2025, 5), False)], '0.00', '600.00'),
-    'reserve-share': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '0.00', None),
+    'reserve-share': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '1000.00', None),
     'reserve-share-beside-hausgeld': ([('500.00', HV, 'IN', '2026-01-05', (2025, 6), False),
-                                       ('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '500.00', None),
+                                       ('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '1500.00', None),
     'reversed-payment-and-its-storno': ([('300.00', HV, 'IN', '2026-01-10', (2025, 6), True)], None, None),
 }
 

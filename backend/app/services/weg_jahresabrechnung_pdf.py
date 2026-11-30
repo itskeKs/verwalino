@@ -228,10 +228,16 @@ def build_weg_jahresabrechnung_html(
                 )
         balance_section = ''
         if balance:
+            engine_version = (run.snapshot_payload or {}).get('engine_version')
             reserve_payment_source = (
                 'Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits '
                 'durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. '
-                if _engine_version_at_least((run.snapshot_payload or {}).get('engine_version'), 'm4.4.0') else '')
+                if _engine_version_at_least(engine_version, 'm4.4.0') else '')
+            # From m4.17.0 an owner without a unit in the period has no Soll, and his reserve payments count in full (#917).
+            if _engine_version_at_least(engine_version, 'm4.17.0') and not balance['ownership_periods']:
+                reserve_payment_source = (
+                    'Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte '
+                    'Rücklagenzahlungen voll; kein Hausgeld-Soll begrenzt sie. ')
             levy_block = 'levy_soll' in balance
             # A statement that follows a year counted by the assigned month says so (#907, m4.16.0).
             transition = ((run.snapshot_payload or {}).get('inputs') or {}).get('payment_transition')

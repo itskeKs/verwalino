@@ -91,7 +91,7 @@ from app.services.reserve_ledger_service import ReserveLedgerService
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.16.0"
+ENGINE_VERSION = "m4.17.0"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -756,7 +756,10 @@ class WegSettlementService:
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
                                   economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id)
         previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
-        owner_ids = await CoverageDeclarationRepository(self._session, self._org_id).owner_ids(subject)
+        coverage = CoverageDeclarationRepository(self._session, self._org_id)
+        owner_ids = await coverage.owner_ids(subject)
+        # An owner on the roster who holds no unit in the period has no Soll: his reserve shares count in full (#917).
+        unit_holders = await coverage.unit_holder_ids(subject)
         # Decision 1(b) caps reserve coverage with the same dated Soll the settlement shows.
         shares = await pay_svc.owner_plan_charge_totals(plan, start, end)
         plan_soll = dated_plan_soll(shares)
@@ -764,7 +767,7 @@ class WegSettlementService:
         for owner_id in sorted(owner_ids, key=str):
             total = await pay_svc.derive_hausgeld_total_for_period(
                 uuid.UUID(owner_id), start, end, property_id=plan.property_id,
-                plan_soll=plan_soll.get(uuid.UUID(owner_id)), previous=previous)
+                plan_soll=plan_soll.get(uuid.UUID(owner_id)), previous=previous, holds_unit=owner_id in unit_holders)
             result.append(
                 ManualOwnerAdvance(owner_profile_id=uuid.UUID(owner_id), paid_total=total)
             )

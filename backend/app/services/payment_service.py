@@ -1263,7 +1263,7 @@ class PaymentService:
     async def derive_hausgeld_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID | None = None, plan_soll: Decimal | None = None,
-        previous: PreviousStatement | None = None,
+        previous: PreviousStatement | None = None, holds_unit: bool = True,
     ) -> Decimal:
         """Read net Hausgeld received in the period; separate WEG reserve covers only unpaid plan Soll.
 
@@ -1278,13 +1278,18 @@ class PaymentService:
         a positive correction adds one negative contribution row at period end.
         Excess R-Rc stays in full. Frozen ledgers keep their stored amounts;
         late cash books the difference to the correction stored for that period.
+
+        A payer who holds no unit in the period (`holds_unit` False: a seller paying after the year of the sale, a buyer
+        paying before his first year) has no Soll to cap the cover by, and his reserve shares are credited in full, with
+        their sign, in the year of their value date, as his Hausgeld is (owner decision on #917). The reserve ledger books
+        the same payment once as a contribution and corrects it for no payer without Soll.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         listed = previous is None or previous.lists(owner_profile_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'paid_advances')
         hausgeld = self.net_received_in_period(rows, HAUSGELD, period_start, period_end, previous, listed=listed)
-        if plan_soll is None:
+        if holds_unit and plan_soll is None:
             return hausgeld
         reserve = self.net_received_in_period(rows, RESERVE, period_start, period_end, previous, listed=listed)
-        return hausgeld + covered_reserve(hausgeld, reserve, plan_soll)
+        return hausgeld + (covered_reserve(hausgeld, reserve, plan_soll) if holds_unit else reserve)
