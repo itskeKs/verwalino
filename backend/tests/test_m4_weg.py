@@ -15,6 +15,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
+from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture, finalize_weg_fixture, weg_values, reserve_evidence
 import pytest
 from sqlalchemy import text
@@ -112,7 +113,7 @@ async def test_historical_explicit_due_days_remain_frozen_with_the_approved_mont
 # three spheres (umlagefaehig / nicht umlagefaehig / Erhaltungsruecklage).
 # Mirrors engine Golden 2/3 so the Abrechnungsspitze is hand-checkable.
 # ===========================================================================
-def _seed_weg(seed_data):
+def _seed_weg(seed_data, paid=True):
     import psycopg2
 
     org = str(seed_data["org_a_id"])
@@ -196,6 +197,9 @@ def _seed_weg(seed_data):
                     str(seed_data["user_a_admin_id"]),
                 ),
             )
+            if paid and code != "ERHALTUNGSRUECKLAGE":
+                # The statement charges a cost in the year it was paid (#903): an outgoing bank line of the year.
+                pay_cost_sync(cur, ce)
             return ce
 
         ids["ce_garten"] = add_cost("GARTENPFLEGE", Decimal("4000.00"))
@@ -1509,7 +1513,7 @@ async def test_a_correction_of_an_older_statement_computes_per_unit_and_leaves_t
     computed = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
     assert computed.status_code == 200, computed.text
     new = computed.json()
-    assert new['engine_version'] == 'm4.14.0'
+    assert new['engine_version'] == 'm4.15.0'
     owners = {o['owner_profile_id']: o for o in new['owner_results']}
     assert (owners[w['anna']]['abrechnungsspitze'], owners[w['anna']]['units']) == ('0.00', [])
     assert [(u['unit_number'], u['abrechnungsspitze'], u['amount']) for u in owners[bernd]['units']] == [('1', '1500.00', '1500.00')]
@@ -1607,6 +1611,8 @@ async def _single_unit_weg(client, seed_data, *, period_start='2025-01-01', peri
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert entry.status_code == 201, entry.text
     assert (await client.post(f"/api/cost-entries/{entry.json()['id']}/confirm")).status_code == 200
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        pay_cost_sync(cursor, entry.json()['id'], date.fromisoformat(period_start))  # charged in the year it was paid (#903)
     plan = await client.post('/api/economic-plans', json={'property_id': property_id, 'plan_year': plan_year,
         'period_start': period_start, 'period_end': period_end})
     assert plan.status_code == 201, plan.text
@@ -1780,7 +1786,7 @@ async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_dat
     # co-owner shares as ratios within their unit, #404; special levies as owner Soll, #405; the planned
     # reserve input frozen beside plan_advances, #449; paid amounts by value date, #904; the owner on
     # the due date owes the whole installment, #898; the Spitze per unit, #899).
-    assert result['engine_version'] == 'm4.14.0'
+    assert result['engine_version'] == 'm4.15.0'
 
 
 @pytest.mark.asyncio
@@ -1808,7 +1814,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert reloaded['engine_version'] == 'm4.14.0'
+    assert reloaded['engine_version'] == 'm4.15.0'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
     for owner_id, months in ((bernd, []), (carla, [(9, '1000.00')])):
@@ -1868,7 +1874,7 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
             assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
-    assert result['engine_version'] == 'm4.14.0'
+    assert result['engine_version'] == 'm4.15.0'
 
 
 @pytest.mark.asyncio

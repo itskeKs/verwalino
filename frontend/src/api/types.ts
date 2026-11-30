@@ -1570,10 +1570,28 @@ export interface PaidAdvanceIn {
   paid_total: string;
 }
 
+/** The declared payment of a cost that no bank line evidences (#903): a date and a community account, or neither for „im Jahr nicht gezahlt“. */
+export interface CostPaymentIn {
+  cost_entry_id: string;
+  paid_on: string | null;
+  bank_account_id: string | null;
+}
+
+/** A cost whose payment is unknown (#903): the calculation is refused until a bank line is assigned or the payment is declared. */
+export interface CostPaymentBlocker {
+  cost_entry_id: string;
+  label: string;
+  document_number: string | null;
+  invoice_date: string;
+  gross_amount: string;
+  remainder: string;
+}
+
 export interface WegComputeRequest {
   reserve_opening_balance?: string | null;
   reserve_override_reason?: string;
   paid_advances: PaidAdvanceIn[];
+  cost_payments?: CostPaymentIn[];
 }
 
 export interface AssetReportCreate {

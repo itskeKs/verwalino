@@ -15,6 +15,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from app.engine.types import (
+    CHARGE_PAYMENT_YEAR,
     AssetReportResult,
     EngineResult,
     PlanResult,
@@ -24,6 +25,8 @@ from app.engine.types import (
     WegSettlementInput,
     WirtschaftsplanInput,
 )
+
+from app.engine.weg import payment_year_charge
 
 MONEY = Decimal("0.01")
 QUOTA = Decimal("0.000001")
@@ -353,6 +356,20 @@ def build_weg_snapshot_payload(
                     "owner_distribution_key": p.owner_distribution_key,
                     "cost_group": p.cost_group,
                     "reserve_relevant": p.reserve_relevant,
+                    # A position charged by its payment (#903, engine m4.15.0) freezes what later statements need:
+                    # what was paid in the period, the declared part, what it caught up from closed years, the
+                    # reserve financing deducted and what the statements before had charged. A position charged by its service period has none.
+                    **({
+                        "charge_basis": p.charge_basis,
+                        "paid_in_period": _m(p.paid_in_period),
+                        "declared_in_period": _m(p.declared_in_period),
+                        "caught_up": _m(p.caught_up),
+                        "reserve_deducted": _m(payment_year_charge(p)[1]),
+                        "evidence_dates": [d.isoformat() for d in p.evidence_dates],
+                        "declared_date": p.declared_date.isoformat() if p.declared_date else None,
+                        "charged_before": _m(p.charged_before),
+                        "reserve_deducted_before": _m(p.reserve_deducted_before),
+                    } if p.charge_basis == CHARGE_PAYMENT_YEAR else {}),
                     "external_amounts": [
                         {
                             "unit_id": str(e.unit_id),
