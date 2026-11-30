@@ -50,6 +50,12 @@ with socket.socket() as port_probe:
     TEST_PORT = str(port_probe.getsockname()[1])
 
 
+def fake_network(name, *subnets, compose=None, labels=None):
+    """One entry of FAKE_NETWORKS; compose names the network of the installation's own Compose project."""
+    own = {"com.docker.compose.project": "verwalino", "com.docker.compose.network": compose} if compose else {}
+    return {"name": name, "subnets": list(subnets), "labels": own | (labels or {})}
+
+
 def build_release_assets(destination):
     """Assemble the release payload with the release script, as the signing job does."""
     run(["bash", str(ROOT / "scripts/build-release-bundle.sh"), str(destination)],
@@ -230,6 +236,28 @@ if sys.argv[1:3] == ["compose", "version"]:
 if sys.argv[1] == "inspect":
     print(os.environ.get("FAKE_OWNER", os.environ["FAKE_CHECKOUT"] + "/infra/docker-compose.yml"))
     sys.exit(0)
+if sys.argv[1] == "network":
+    # FAKE_NETWORKS is the host's list of {name, subnets, labels}; a host with Docker's defaults when unset.
+    networks = json.loads(os.environ["FAKE_NETWORKS"]) if "FAKE_NETWORKS" in os.environ else [
+        {"name": "bridge", "subnets": ["172.17.0.0/16"]}, {"name": "host"}, {"name": "none"}]
+    if sys.argv[2:4] == ["ls", "-q"]:
+        if os.environ.get("FAKE_NETWORK_FAIL") == "ls": sys.exit(1)
+        for index in range(len(networks)): print("net%d" % index)
+        sys.exit(0)
+    if sys.argv[2:4] == ["inspect", "--format"]:
+        if os.environ.get("FAKE_NETWORK_FAIL") == "inspect": sys.exit(1)
+        # Render only the fields the installer may read; any other template action is a test error.
+        for identifier in sys.argv[5:]:
+            network = networks[int(identifier[3:])]
+            line = sys.argv[4].replace('{{range .IPAM.Config}}{{.Subnet}} {{end}}',
+                                       "".join(subnet + " " for subnet in network.get("subnets", [])))
+            for key in ("com.docker.compose.project", "com.docker.compose.network"):
+                line = line.replace('{{index .Labels "' + key + '"}}', network.get("labels", {}).get(key, ""))
+            line = line.replace("{{.Name}}", network["name"])
+            if "{{" in line: sys.exit("Unsupported fake network template: " + sys.argv[4])
+            print(line)
+        sys.exit(0)
+    sys.exit("Unsupported fake docker network call: " + " ".join(sys.argv[1:]))
 if "ps" in sys.argv and "--format" in sys.argv and sys.argv[-1] == "json":
     print(json.dumps([{"Service": "app", "State": "running", "Health": "healthy", "Name": os.environ["SESSION_SECRET"]}]))
     sys.exit(0)
@@ -670,6 +698,162 @@ elif name == "openssl":
         self.doctor_tools()
         self.env["FAKE_DOCKER_FAIL"] = "ps"
         self.assert_doctor("WARN", "Container db")
+
+    def proxy_findings(self, result):
+        return [line for line in result.stdout.splitlines() if re.match(r"(OK|WARN|FEHLER) Proxy-Subnetz: ", line)]
+
+    def overlapping_networks(self, result):
+        """Names of the networks the FEHLER lines of the proxy subnet check report."""
+        return {re.search(r"Docker-Netzwerk (.+?) \(", line).group(1)
+                for line in self.proxy_findings(result) if line.startswith("FEHLER ")}
+
+    def test_doctor_proxy_subnet_without_overlap_is_ok_and_reads_the_networks_in_two_calls(self):
+        self.init()
+        self.doctor_tools()
+        # A crowded host: 172.17.0.0/16 through 172.29.0.0/16 and 172.31.0.0/16 are taken, 172.30.97.0/28 is not.
+        networks = [fake_network("bridge", "172.17.0.0/16"), fake_network("host"), fake_network("none")]
+        networks += [fake_network(f"project{number}_default", f"172.{number}.0.0/16") for number in range(18, 30)]
+        networks += [fake_network("last_default", "172.31.0.0/16"), fake_network("lan", "192.168.0.0/20")]
+        self.env["FAKE_NETWORKS"] = json.dumps(networks)
+        result = self.assert_doctor("OK", "Proxy-Subnetz")
+        self.assertNotIn("FEHLER ", result.stdout)
+        self.assertNotIn("WARN ", result.stdout)
+        self.assertEqual(len(self.proxy_findings(result)), 1)
+        calls = [call["args"] for call in self.calls() if call["args"][0] == "network"]
+        self.assertEqual([args[:3] for args in calls], [["network", "ls", "-q"], ["network", "inspect", "--format"]])
+        self.assertEqual(calls[1][4:], [f"net{index}" for index in range(len(networks))])
+
+    def test_doctor_proxy_subnet_inside_a_foreign_network_is_a_blocker_until_it_is_changed(self):
+        config = self.init()
+        self.assertEqual(config["VERWALINO_PROXY_SUBNET"], "172.30.97.0/28")
+        self.doctor_tools()
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("bridge", "172.17.0.0/16"),
+                                                fake_network("shop_default", "172.30.0.0/16")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        finding, = self.proxy_findings(result)
+        for part in ("172.30.97.0/28", "shop_default", "(172.30.0.0/16)", "VERWALINO_PROXY_SUBNET", "DEPLOY.md"):
+            self.assertIn(part, finding)
+        # init refuses an existing configuration, so the finding must not send the operator there.
+        self.assertNotIn("init", finding)
+        self.assertEqual(result.stdout.count("FEHLER "), 1)
+        self.config.write_text(self.config.read_text().replace("VERWALINO_PROXY_SUBNET=172.30.97.0/28",
+                                                               "VERWALINO_PROXY_SUBNET=192.168.240.0/28"))
+        result = self.assert_doctor("OK", "Proxy-Subnetz")
+        self.assertNotIn("FEHLER ", result.stdout)
+
+    def test_doctor_proxy_subnet_overlap_follows_the_shorter_prefix_of_the_two_ranges(self):
+        self.init()
+        self.doctor_tools()
+        # The proxy subnet 172.30.97.0/28 spans 172.30.97.0 through 172.30.97.15.
+        overlapping = {"wide_16": "172.30.0.0/16", "wide_24": "172.30.97.0/24", "pool_12": "172.16.0.0/12",
+                       "everything": "0.0.0.0/0", "equal": "172.30.97.0/28", "inside_29": "172.30.97.8/29",
+                       "inside_first_32": "172.30.97.0/32", "inside_last_32": "172.30.97.15/32"}
+        apart = {"next_28": "172.30.97.16/28", "previous_28": "172.30.96.240/28", "previous_24": "172.30.96.0/24",
+                 "next_24": "172.30.98.0/24", "other_16": "172.31.0.0/16", "just_after_32": "172.30.97.16/32",
+                 "just_before_32": "172.30.96.255/32", "ten_8": "10.0.0.0/8", "lan_16": "192.168.0.0/16"}
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network(name, subnet) for name, subnet in (overlapping | apart).items()])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), set(overlapping))
+        for name, subnet in overlapping.items():
+            self.assertIn(f"Docker-Netzwerk {name} ({subnet});", result.stdout)
+        # The same table against a /24 proxy subnet: the wider side of each pair decides.
+        self.config.write_text(self.config.read_text().replace("VERWALINO_PROXY_SUBNET=172.30.97.0/28",
+                                                               "VERWALINO_PROXY_SUBNET=172.30.96.0/24"))
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result),
+                         {"wide_16", "pool_12", "everything", "previous_28", "previous_24", "just_before_32"})
+
+    def test_doctor_proxy_subnet_ignores_the_installations_own_proxy_network_and_decides_by_labels(self):
+        self.init()
+        self.doctor_tools()
+        own = [fake_network("verwalino_proxy", "172.30.97.0/28", compose="proxy"),
+               fake_network("verwalino_backend", "172.18.0.0/16", compose="backend"),
+               fake_network("verwalino_egress", "172.19.0.0/16", compose="egress")]
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("bridge", "172.17.0.0/16"), *own])
+        result = self.assert_doctor("OK", "Proxy-Subnetz")
+        self.assertNotIn("FEHLER ", result.stdout)
+        # Only the Compose network `proxy` of project `verwalino` is the installation's own proxy network:
+        # a name, one matching label or another project's `proxy` network do not make a network its own.
+        foreign = [fake_network("verwalino_proxy_copy", "172.30.97.0/28"),
+                   fake_network("other_network_label", "172.30.0.0/16", labels={"com.docker.compose.network": "other"}),
+                   fake_network("project_label_only", "172.30.0.0/16", labels={"com.docker.compose.project": "verwalino"}),
+                   fake_network("network_label_only", "172.30.0.0/16", labels={"com.docker.compose.network": "proxy"}),
+                   fake_network("other_project", "172.30.0.0/16", compose="proxy", labels={"com.docker.compose.project": "shop"})]
+        self.env["FAKE_NETWORKS"] = json.dumps([*own, *foreign])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {network["name"] for network in foreign})
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("verwalino_proxy", "172.30.97.0/28")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {"verwalino_proxy"})
+
+    def test_doctor_proxy_subnet_compares_the_installations_other_networks_but_not_its_old_proxy_range(self):
+        self.init()
+        self.doctor_tools()
+        # A started installation whose key now names a range that its own backend network already holds:
+        # Docker would refuse to create the proxy network there. Its old proxy network is replaced, so it is no conflict.
+        self.env["FAKE_NETWORKS"] = json.dumps([
+            fake_network("verwalino_proxy", "172.30.97.0/24", compose="proxy"),
+            fake_network("verwalino_backend", "172.30.0.0/16", compose="backend"),
+            fake_network("verwalino_egress", "172.19.0.0/16", compose="egress")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {"verwalino_backend"})
+
+    def test_doctor_proxy_subnet_skips_networks_without_an_ipv4_range_and_keeps_odd_names_whole(self):
+        self.init()
+        self.doctor_tools()
+        self.env["FAKE_NETWORKS"] = json.dumps([
+            fake_network("host"), fake_network("none"), fake_network("v6_only", "fd00:dead:beef::/48", "::/0"),
+            fake_network("dual", "fd00::/8", "172.30.0.0/16"), fake_network("odd|name with|bars", "172.30.97.0/30"),
+            fake_network("garbage", "300.1.1.0/24", "172.30.97.0/33", "172.30.97.0", ""),
+            fake_network("two_ranges", "10.9.0.0/16", "172.30.97.8/29")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {"dual", "odd|name with|bars", "two_ranges"})
+        self.assertIn("Docker-Netzwerk two_ranges (172.30.97.8/29);", result.stdout)
+        self.assertIn("Docker-Netzwerk dual (172.30.0.0/16);", result.stdout)
+        self.assertIn("Docker-Netzwerk odd|name with|bars (172.30.97.0/30);", result.stdout)
+
+    def test_doctor_proxy_subnet_warns_and_claims_nothing_when_the_networks_cannot_be_read(self):
+        self.init()
+        self.doctor_tools()
+        # A listing that would overlap, so that a claimed overlap shows.
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("shop_default", "172.30.0.0/16")])
+        for variable, value in (("FAKE_DOCKER_FAIL", "network"), ("FAKE_NETWORK_FAIL", "ls"), ("FAKE_NETWORK_FAIL", "inspect")):
+            with self.subTest(variable=variable, value=value):
+                self.env[variable] = value
+                result = self.assert_doctor("WARN", "Proxy-Subnetz")
+                self.assertNotIn("FEHLER ", result.stdout)
+                self.assertNotIn("shop_default", result.stdout)
+                self.assertNotIn("OK Proxy-Subnetz", result.stdout)
+                del self.env[variable]
+        self.env["FAKE_NETWORKS"] = "[]"
+        result = self.assert_doctor("WARN", "Proxy-Subnetz")
+        self.assertNotIn("OK Proxy-Subnetz", result.stdout)
+
+    def test_doctor_proxy_subnet_is_reported_as_unchecked_without_docker_or_a_valid_subnet(self):
+        self.init()
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("shop_default", "172.30.0.0/16")])
+        before = self.config.read_text()
+        for case in ("docker", "daemon", "subnet"):
+            with self.subTest(case=case):
+                self.doctor_tools(omit=("docker",) if case == "docker" else ())
+                self.env["FAKE_DOCKER_FAIL"] = "info" if case == "daemon" else ""
+                self.config.write_text(before.replace("VERWALINO_PROXY_SUBNET=172.30.97.0/28", "VERWALINO_PROXY_SUBNET=8.8.8.0/28")
+                                       if case == "subnet" else before)
+                result = self.assert_doctor("WARN", "Proxy-Subnetz", 1)
+                self.assertNotIn("FEHLER Proxy-Subnetz", result.stdout)
+                self.assertNotIn("shop_default", result.stdout)
+
+    def test_doctor_proxy_subnet_hint_names_a_section_of_deploy_md(self):
+        self.init()
+        self.doctor_tools()
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("shop_default", "172.30.0.0/16")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        section = re.search(r'DEPLOY\.md, Abschnitt "([^"]+)"', result.stdout).group(1)
+        deploy = (ROOT / "DEPLOY.md").read_text()
+        self.assertEqual(deploy.count(f"\n### {section}\n"), 1)
+        body = deploy.split(f"\n### {section}\n", 1)[1].split("\n#", 1)[0]
+        for part in ("VERWALINO_PROXY_SUBNET", "bash scripts/self-host.sh doctor", "bash scripts/self-host.sh start", "init --proxy-subnet"):
+            self.assertIn(part, body)
 
     def test_doctor_compares_schema_to_image_target_and_handles_uninitialised_db(self):
         self.init()
@@ -1255,6 +1439,23 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FEHLER", result.stdout)
         self.assertFalse(any("pull" in c["args"] or "pack" in c["args"] for c in self.calls()))
+
+    def test_update_is_not_refused_by_the_proxy_subnet_check_on_a_started_installation(self):
+        self.update_setup()
+        own = [fake_network("verwalino_proxy", "172.30.97.0/28", compose="proxy"),
+               fake_network("verwalino_backend", "172.18.0.0/16", compose="backend"),
+               fake_network("verwalino_egress", "172.19.0.0/16", compose="egress")]
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("bridge", "172.17.0.0/16"), *own])
+        result = self.run_script("update", "--image", self.old_image)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK Proxy-Subnetz: ", result.stdout)
+        self.assertIn("already using", result.stdout)
+        self.env["FAKE_NETWORKS"] = json.dumps([*own, fake_network("shop_default", "172.30.0.0/16")])
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FEHLER Proxy-Subnetz: ", result.stdout)
+        self.assertIn("Update refused: doctor reported blockers.", result.stderr)
+        self.assertFalse(any(set(call["args"]) & {"pull", "pack"} for call in self.calls()))
 
     def test_update_same_digest_is_a_healthy_noop(self):
         self.update_setup()
@@ -3018,7 +3219,7 @@ def load_tests(loader, tests, pattern):
     suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleGuardTests))
     suite.addTests(loader.loadTestsFromTestCase(ArchiveContractTests))
     suite.addTests(Bash32UpdateRestoreTests(name) for name in loader.getTestCaseNames(SelfHostTests)
-                   if name.startswith(("test_update_", "test_restore_")))
+                   if name.startswith(("test_update_", "test_restore_", "test_doctor_proxy_subnet_")))
     return suite
 
 
