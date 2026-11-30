@@ -3,6 +3,7 @@ import hashlib
 from sqlalchemy import text
 from app.models.coverage_declaration import CoverageDeclaration
 from app.repositories.base import TenantRepository
+from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
 
 
 class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
@@ -64,6 +65,17 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
                 {"org": self._org_id, "property": subject.property_id,
                  "start": subject.period_start, "end": subject.period_end})
             owners.update(str(i) for i in result.scalars())
+            # After a year counted by the assigned month (#907) the payer of a payment caught up from that year
+            # belongs to the statement as well, for the same reason.
+            scope_id = (await self._session.scalar(text(
+                "SELECT scope_id FROM accounting_scope_binding WHERE organization_id=:org AND settlement_run_id=:run"),
+                {"org": self._org_id, "run": subject.id}) if getattr(subject, '__tablename__', None) == 'settlement_run'
+                else subject.scope_id)
+            years = WegPaymentYearRepository(self._session, self._org_id)
+            previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
+            if previous is not None and previous.by_assigned_month:
+                owners.update(str(i) for i in await years.caught_up_owners(
+                    subject.property_id, previous, subject.period_start, subject.period_end))
         if is_plan or getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG':
             result = await self._session.execute(text(
                 "SELECT DISTINCT l.owner_profile_id FROM economic_plan_line l JOIN economic_plan p "

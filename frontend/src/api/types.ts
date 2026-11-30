@@ -1553,6 +1553,8 @@ export interface WegRun {
   resolution_date?: string | null;
   lines: WegLine[];
   owner_results?: WegOwnerBalance[];
+  /** Set when the statement carried payments over from the previous year, which counted them by the assigned month (#907, engine m4.16.0). */
+  payment_transition?: { previous_period_start: string; previous_period_end: string } | null;
   delete_restriction: { code: string; message: string } | null;
 }
 

@@ -51,6 +51,7 @@ from app.engine.mietkonto import (
     PaymentInput,
     account_statement,
     derive_advance_total,
+    derive_advance_total_for_period,
     derive_advance_credits_for_period,
     uncredited_advance_total,
     deposit_statement,
@@ -78,6 +79,7 @@ from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
 from app.repositories.payment_repo import PaymentRepository
 from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
+from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.settlement_repo import SettlementRunRepository
@@ -1192,7 +1194,31 @@ class PaymentService:
         return derive_advance_total([to_payment_input(p) for p in rows], filt)
 
     @staticmethod
-    def net_received_in_period(payments, payment_type: str, period_start: date, period_end: date) -> Decimal:
+    def _assigned_month_credit(payment, period_start: date, period_end: date) -> Decimal:
+        """What a statement of engine m4.11.0 or earlier credited of one payment for its period, signed (#907).
+
+        The assigned month decided. A Hausgeld or reserve-share payment credited the share of the months it names
+        that lie in the period (`derive_advance_total_for_period`; a payment of a year without a month is spread
+        over the twelve months of that year, a month at a period boundary by its days), a levy payment counted whole
+        when its month lies in the period (`_scope_payments_to_period`), and a payment without an assigned year
+        counted whole by its value date. A draft, a reversed payment and a reversal credit nothing.
+        """
+        item = to_payment_input(payment)
+        if not item.is_booked or item.is_reversed or item.is_reversal:
+            return Decimal("0.00")
+        if payment.period_year is None or payment.payment_type == "SONDERZAHLUNG":
+            credited = (payment.amount if PaymentService._scope_payments_to_period([payment], period_start, period_end)
+                        else Decimal("0.00"))
+        else:
+            credited = derive_advance_total_for_period(
+                [item], AdvanceFilter(frozenset({payment.payment_type}), payment.period_year,
+                                      owner_profile_id=payment.owner_profile_id), period_start, period_end)
+        return credited if payment.direction == "IN" else -credited
+
+    @staticmethod
+    def net_received_in_period(
+        payments, payment_type: str, period_start: date, period_end: date, previous: PreviousStatement | None = None,
+    ) -> Decimal:
         """Net booked amount of one payment type received in the period, by value date.
 
         The WEG Jahresabrechnung counts receipts and payments in the year they were made (owner
@@ -1200,14 +1226,37 @@ class PaymentService:
         and month it is assigned to, and counts once, so consecutive periods add up to what was
         received. The sum is the account statement's Ist: booked, not reversed, not a reversal,
         OUT reducing it. The owner account keeps `_scope_payments_to_period` (the assigned month).
+
+        `previous` is the finalized statement that closes the day before the period and counted its payments by
+        the assigned month (engine m4.11.0 or earlier, #907). At that one year end each payment counts once, so both
+        years add up to what was received. Of a payment received in the period, what that statement credited is left
+        out; it credited a payment booked up to its finalization. A payment received in that statement's period
+        that the old rule assigns to a month of this period could not be counted there: what the statement did not
+        credit of it is caught up. Every other payment is counted as without `previous`.
         """
-        return account_statement([], [
-            to_payment_input(p) for p in payments
-            if p.payment_type == payment_type and period_start <= p.value_date <= period_end]).ist_total
+        selected = [p for p in payments if p.payment_type == payment_type]
+        total = account_statement([], [
+            to_payment_input(p) for p in selected if period_start <= p.value_date <= period_end]).ist_total
+        if previous is None:
+            return total
+        for p in selected:
+            received = period_start <= p.value_date <= period_end
+            if not received and not previous.period_start <= p.value_date <= previous.period_end:
+                continue
+            credited = PaymentService._assigned_month_credit(p, previous.period_start, previous.period_end)
+            # A statement credits only what existed when it was finalized, and had no levy block before m4.10.0.
+            if credited and (p.booked_at > previous.finalized_at
+                             or (payment_type == "SONDERZAHLUNG" and not previous.credited_levy_payments)):
+                credited = Decimal("0.00")
+            if received:
+                total -= credited
+            elif PaymentService._assigned_month_credit(p, period_start, period_end):
+                total += (p.amount if p.direction == "IN" else -p.amount) - credited
+        return total
 
     async def derive_special_levy_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
-        *, property_id: uuid.UUID | None = None,
+        *, property_id: uuid.UUID | None = None, previous: PreviousStatement | None = None,
     ) -> Decimal:
         """Net booked SONDERZAHLUNG of the owner received in the period (value date, see `net_received_in_period`).
 
@@ -1215,11 +1264,12 @@ class PaymentService:
         Soll as a whole (#405).
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        return self.net_received_in_period(rows, 'SONDERZAHLUNG', period_start, period_end)
+        return self.net_received_in_period(rows, 'SONDERZAHLUNG', period_start, period_end, previous)
 
     async def derive_hausgeld_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID | None = None, plan_soll: Decimal | None = None,
+        previous: PreviousStatement | None = None,
     ) -> Decimal:
         """Read net Hausgeld received in the period; separate WEG reserve covers only unpaid plan Soll.
 
@@ -1236,8 +1286,8 @@ class PaymentService:
         late cash books the difference to the correction stored for that period.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        hausgeld = self.net_received_in_period(rows, 'HAUSGELD_VORSCHUSS', period_start, period_end)
+        hausgeld = self.net_received_in_period(rows, 'HAUSGELD_VORSCHUSS', period_start, period_end, previous)
         if plan_soll is None:
             return hausgeld
-        reserve = self.net_received_in_period(rows, 'RUECKLAGENANTEIL', period_start, period_end)
+        reserve = self.net_received_in_period(rows, 'RUECKLAGENANTEIL', period_start, period_end, previous)
         return hausgeld + covered_reserve(hausgeld, reserve, plan_soll)

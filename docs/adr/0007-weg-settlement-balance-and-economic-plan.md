@@ -236,7 +236,7 @@ had for a payment around the year end. The owner roster of the statement (`owner
 owners with a booked, not reversed Hausgeld, reserve-share or levy payment whose value date lies in the period;
 a Hausgeld or levy payment is credited in exactly one statement, and consecutive statements computed by
 `m4.12.0` add up to what was received. The switch from a year finalized by assigned month (`m4.11.0` and
-earlier) to the next year computed by value date is not part of this amendment.
+earlier) to the next year computed by value date is not part of this amendment; the amendment of 2026-11-30 (#907) decides it.
 
 The owner account (the ledger by month), owner dunning, the Fristenmonitor and „Hausgeld buchen" are
 not part of the statement and keep the assigned month; the reserve ledger already counted cash by value
@@ -368,3 +368,27 @@ statement, so that over all statements every cost is charged exactly once. A dec
 refused. Engine `m4.15.0`; finalized statements keep figures, hash and PDF
 (ADR 0003), drafts follow the new rule at their next computation. Details and examples:
 [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §4.3.2.
+
+## Amendment 2026-11-30 (#907)
+
+Statements of the engines `m4.4.0` to `m4.11.0` credit an owner's payment in the year of its assigned month and stay as they
+were finalized (ADR 0003). The owner decided on #907 (2026-11-28, option „transition rule“): in the first year computed by value
+date after such a year, **the payments the finalized year already counted are left out and the payments it did not count are
+caught up once, so both years together match the bank statement.** At that one year end the statement leaves out of a
+payment received in its own period what the finalized year credited of it (a payment booked up to the finalization of that
+year, by the assigned-month rule that year used), and catches up of a payment received in the finalized year what that year
+could not count because the old rule assigned it to a month of the statement. Hausgeld, separately paid reserve shares (before
+the reserve cover is formed) and special levy payments follow the same rule; the payer of a caught-up payment belongs to the
+statement without a unit in it, with Soll 0,00. Hand figures: 2025 finalized by `m4.11.0`, Hausgeld 600,00 € for December
+2025 received on 05.01.2026 is credited 600,00 € in 2025 and 0,00 € in 2026; 600,00 € for January 2026 received on 28.12.2025
+is 0,00 € in 2025 and 600,00 € in 2026.
+
+The evidence of what the finalized year counted is not in its payload, which holds only the paid total per owner. It is what the
+immutable payments tell (assigned year and month, amount, value date, `booked_at`; ADR 0003) and the period, `finalized_at` and
+engine version of that year. Unknown is not zero: a finalized year of an engine before `m4.4.0`, whose paid Hausgeld could be typed
+in, or without an engine version, refuses the calculation (422 `weg_previous_year_payments_unknown`); correcting that year is
+the way out. Only the statement of the same property and accounting scope that ends the day before counts, and a superseded one
+does not. The statement freezes the period it carried payments over from as `inputs.payment_transition.previous_period` and
+page and PDF say so in one sentence; the year after it has a statement of `m4.12.0` or later before it and carries nothing
+over. Engine `m4.16.0`; finalized statements keep payload, digest and PDF, drafts follow the rule at their next computation.
+No migration. Details and examples: [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4.

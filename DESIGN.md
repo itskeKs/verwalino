@@ -2388,6 +2388,26 @@ gezahlt” 1.900,00 €, “Rückstand / Guthaben aus Hausgeld” 500,00 € and
 | Before | [view](docs/assets/design/weg-value-date/before-1280.png) | [view](docs/assets/design/weg-value-date/before-360.png) |
 | After | [view](docs/assets/design/weg-value-date/after-1280.png) | [view](docs/assets/design/weg-value-date/after-360.png) |
 
+### WEG annual statement: payments carried over a year end (#907)
+
+A statement of engine `m4.16.0` that follows a year finalized by the assigned month (engines `m4.4.0` to `m4.11.0`) carries one
+more sentence in the source note under the balance block, after the reserve-cover sentence and before “Offene oder ungebuchte
+Zahlungen zählen nicht.”: “Die Abrechnung für den vorherigen Zeitraum 01.01.2025 bis 31.12.2025 zählte Zahlungen nach dem
+zugeordneten Monat: Zahlungen, die sie bereits berücksichtigt hat, zählen hier nicht erneut, Zahlungen, die sie nicht
+berücksichtigt hat, werden hier einmalig nachgeholt.” The dates are the period of that year. The page reads the run's
+`payment_transition` (the frozen `inputs.payment_transition`), the PDF the frozen payload; every other statement shows no such
+sentence. No new component, row or colour: the sentence wraps inside the existing paragraph and needs no horizontal scrolling at
+360 px. The captures use synthetic data on the test database: Anna Alt with a plan Soll of 12.000,00 € in 2026; Hausgeld of
+600,00 € for December 2025 received on 05.01.2026 and of 400,00 € for January 2026 received on 28.12.2025; 2025 finalized by an
+engine that counted by the assigned month (it credited the 600,00 €). Before: “Hausgeld gezahlt” 600,00 € (the December payment a
+second time, the January payment in no year); after: 400,00 € and the sentence (together with the 600,00 € of 2025 the 1.000,00 €
+received).
+
+| WEG payments carried over a year end | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-payment-transition/before-1280.png) | [view](docs/assets/design/weg-payment-transition/before-360.png) |
+| After | [view](docs/assets/design/weg-payment-transition/after-1280.png) | [view](docs/assets/design/weg-payment-transition/after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of

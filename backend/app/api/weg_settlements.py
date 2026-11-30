@@ -201,6 +201,13 @@ class OwnerBalanceOut(BaseModel):
     ownership_periods: list[OwnerBalancePeriodOut]
 
 
+class PaymentTransitionOut(BaseModel):
+    """The previous statement whose payments counted by the assigned month were carried over (#907, engine m4.16.0)."""
+
+    previous_period_start: date
+    previous_period_end: date
+
+
 class WegRunOut(BaseModel):
     addressees: list[DocumentAddressee] = []
     id: str
@@ -222,6 +229,7 @@ class WegRunOut(BaseModel):
     resolution_date: date | None = None
     lines: list[WegLineOut] = []
     owner_results: list[OwnerBalanceOut] = []
+    payment_transition: PaymentTransitionOut | None = None
     delete_restriction: dict[str, str] | None = None
 
 
@@ -308,12 +316,21 @@ def _line_out(ln: SettlementLine) -> WegLineOut:
     )
 
 
+def _payment_transition(payload: dict | None) -> PaymentTransitionOut | None:
+    frozen = ((payload or {}).get("inputs") or {}).get("payment_transition")
+    if not frozen:
+        return None
+    period = frozen["previous_period"]
+    return PaymentTransitionOut(previous_period_start=period["start"], previous_period_end=period["end"])
+
+
 def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
              recipients=None) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
         owner_results=owner_balance_results(run.snapshot_payload, recipients,
                                             resolution.resolution_date if resolution else None),
+        payment_transition=_payment_transition(run.snapshot_payload),
         id=str(run.id),
         organization_id=str(run.organization_id),
         property_id=str(run.property_id),

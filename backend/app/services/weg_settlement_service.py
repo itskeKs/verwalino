@@ -80,6 +80,7 @@ from app.repositories.coverage_declaration_repo import CoverageDeclarationReposi
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
+from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.repositories.settlement_repo import (
     SettlementLineRepository,
@@ -90,7 +91,7 @@ from app.services.reserve_ledger_service import ReserveLedgerService
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.15.0"
+ENGINE_VERSION = "m4.16.0"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -705,6 +706,30 @@ class WegSettlementService:
             detail['blockers'] = [{'code': 'owner_payment_coverage_missing', 'component': 'paid_advances'}]
         raise HTTPException(422, detail)
 
+    async def _previous_assigned_month_statement(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
+    ) -> PreviousStatement | None:
+        """The statement that closes the day before `start` if it counted owner payments by their assigned month (#907).
+
+        A statement counted by value date (engine m4.12.0 and later) or no statement at all leaves the period as it is.
+        Which payments a statement of an engine before m4.4.0 credited cannot be told (its paid Hausgeld could be
+        typed in), so the calculation is refused rather than guessed.
+        """
+        previous = await WegPaymentYearRepository(self._session, self._org_id).previous_statement(
+            property_id, scope_id, start)
+        if previous is None or previous.by_value_date:
+            return None
+        if not previous.by_assigned_month:
+            raise HTTPException(422, {
+                'code': 'weg_previous_year_payments_unknown',
+                'previous_period_start': previous.period_start.isoformat(),
+                'previous_period_end': previous.period_end.isoformat(),
+                'message': (f'Die Abrechnung {previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y} wurde mit einer '
+                            'älteren Version erstellt, deren Zahlungsstand sich nicht aus den gebuchten Zahlungen herleiten '
+                            'lässt. Bitte korrigieren Sie diese Abrechnung und berechnen Sie die Abrechnung dieses '
+                            'Zeitraums danach erneut.')})
+        return previous
+
     async def derive_paid_advances(
         self, economic_plan_id: uuid.UUID, period_year: int,
         period_start: date | None = None, period_end: date | None = None,
@@ -722,14 +747,15 @@ class WegSettlementService:
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
             raise HTTPException(404, "Economic plan not found")
-        await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, computation=True)
+        scope_id = await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, computation=True)
         start = period_start if period_start is not None else plan.period_start
         end = period_end if period_end is not None else plan.period_end
         if not start.year <= period_year <= end.year:
             raise HTTPException(422, "Reference year must belong to the settlement period")
         pay_svc = PaymentService(self._session, self._org_id, self._user_id)
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
-                                  economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG')
+                                  economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id)
+        previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
         owner_ids = await CoverageDeclarationRepository(self._session, self._org_id).owner_ids(subject)
         # Decision 1(b) caps reserve coverage with the same dated Soll the settlement shows.
         shares = await pay_svc.owner_plan_charge_totals(plan, start, end)
@@ -738,7 +764,7 @@ class WegSettlementService:
         for owner_id in sorted(owner_ids, key=str):
             total = await pay_svc.derive_hausgeld_total_for_period(
                 uuid.UUID(owner_id), start, end, property_id=plan.property_id,
-                plan_soll=plan_soll.get(uuid.UUID(owner_id)))
+                plan_soll=plan_soll.get(uuid.UUID(owner_id)), previous=previous)
             result.append(
                 ManualOwnerAdvance(owner_profile_id=uuid.UUID(owner_id), paid_total=total)
             )
@@ -820,6 +846,9 @@ class WegSettlementService:
         )
         special_levies, levy_paid = await self._levy_inputs(run, reserves, pay_svc, expected_owners)
         plan_rows = await reserves.repo.plan_rows(plan)
+        scope = await reserves.repo.current_scope(run)
+        previous = await self._previous_assigned_month_statement(
+            run.property_id, scope.id if scope is not None else None, run.period_start)
 
         return WegSettlementInput(
             period_start=run.period_start,
@@ -831,6 +860,7 @@ class WegSettlementService:
             plan_advances=tuple(plan_advances),
             plan_reserve=self._plan_reserve_per_owner(plan_rows),
             plan_units=self._plan_units(shares, plan_rows),
+            previous_period=(previous.period_start, previous.period_end) if previous else None,
             reserve=ReserveInput(
                 opening_balance=Decimal(ledger['opening_balance']),
                 withdrawals_total=Decimal(ledger['withdrawals_total']),
@@ -977,10 +1007,11 @@ class WegSettlementService:
             OwnerLevyInput(owner_profile_id=allocation.owner_profile_id, special_levy_id=allocation.special_levy_id,
                            unit_id=allocation.unit_id, due_date=due, amount=allocation.amount)
             for allocation, due in allocations)
+        previous = await self._previous_assigned_month_statement(run.property_id, scope_id, run.period_start)
         paid = []
         for owner_id in sorted(roster | {str(levy.owner_profile_id) for levy in levies}):
             total = await pay_svc.derive_special_levy_total_for_period(
-                uuid.UUID(owner_id), run.period_start, run.period_end, property_id=run.property_id)
+                uuid.UUID(owner_id), run.period_start, run.period_end, property_id=run.property_id, previous=previous)
             if total:
                 paid.append(OwnerAdvanceInput(owner_profile_id=uuid.UUID(owner_id), plan_advance_total=total))
         return levies, tuple(paid)

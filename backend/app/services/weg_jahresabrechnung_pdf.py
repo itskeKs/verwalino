@@ -233,6 +233,13 @@ def build_weg_jahresabrechnung_html(
                 'durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. '
                 if _engine_version_at_least((run.snapshot_payload or {}).get('engine_version'), 'm4.4.0') else '')
             levy_block = 'levy_soll' in balance
+            # A statement that carried payments over from a year counted by the assigned month says so (#907, m4.16.0).
+            transition = ((run.snapshot_payload or {}).get('inputs') or {}).get('payment_transition')
+            transition_note = (
+                f"Die Abrechnung für den vorherigen Zeitraum {_date(transition['previous_period']['start'])} bis "
+                f"{_date(transition['previous_period']['end'])} zählte Zahlungen nach dem zugeordneten Monat: Zahlungen, "
+                'die sie bereits berücksichtigt hat, zählen hier nicht erneut, Zahlungen, die sie nicht berücksichtigt hat, '
+                'werden hier einmalig nachgeholt. ' if transition else '')
             # From m4.12.0 the statement counts a payment in the year it was received, not by its assigned month (#904).
             by_value_date = _engine_version_at_least((run.snapshot_payload or {}).get('engine_version'), 'm4.12.0')
             hausgeld_basis = 'nach Wertstellung' if by_value_date else 'Periodenzuordnung'
@@ -301,6 +308,7 @@ def build_weg_jahresabrechnung_html(
                     'Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum '
                     f'({hausgeld_basis}, einschließlich Erstattungen). '
                     f'{reserve_payment_source}'
+                    f'{transition_note}'
                     'Offene oder ungebuchte Zahlungen zählen nicht. '
                     'Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>'
                     f'{levy_source}'

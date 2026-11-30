@@ -288,6 +288,19 @@ def test_the_snapshot_freezes_the_planned_reserve_input_in_owner_order_and_hashe
         canonical_sha256(payload)
 
 
+def test_the_snapshot_freezes_the_previous_period_of_a_year_counted_by_the_assigned_month_only_when_there_is_one():
+    # #907, engine m4.16.0: the key joins the payload only for a statement that carried payments over, so the digest of
+    # every other statement is what it was; with it, nothing else of the inputs moves.
+    inp = TestGolden2Abrechnungsspitze()._scenario()
+    plain = build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp))
+    assert 'payment_transition' not in plain['inputs']
+    carried = replace(inp, previous_period=(date(2024, 1, 1), date(2024, 12, 31)))
+    payload = build_weg_snapshot_payload(carried, compute_weg_jahresabrechnung(carried))
+    assert payload['inputs']['payment_transition'] == {'previous_period': {'start': '2024-01-01', 'end': '2024-12-31'}}
+    assert {key: value for key, value in payload['inputs'].items() if key != 'payment_transition'} == plain['inputs']
+    assert canonical_sha256(payload) != canonical_sha256(plain)
+
+
 def test_the_snapshot_writes_the_engine_inputs_entries_and_an_empty_input_as_an_empty_list():
     # This pins the writer only: one entry per entry of the engine input it is given, and `[]` for an
     # empty input. Which owners have an entry (none for an owner without planned reserve, none at all

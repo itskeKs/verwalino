@@ -461,6 +461,10 @@ class WegSettlementInput:
     # The Soll per unit the Abrechnungsspitze subtracts (#899): Hausgeld Soll and planned reserve of
     # each unit, from engine m4.14.0.
     plan_units: tuple[UnitPlanInput, ...] = ()
+    # The period of the statement that closes the day before this one and counted owner payments by their
+    # assigned month (#907, engine m4.16.0): the payments paid_advances and levy_paid hold were carried over from
+    # it. None for every other statement.
+    previous_period: tuple[date, date] | None = None
 
 
 @dataclass(frozen=True)

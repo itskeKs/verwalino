@@ -240,6 +240,7 @@ The settlement discloses, per owner, in a **structured** way (in `settlement_lin
 | **Rücklagenzuführung laut Wirtschaftsplan (Soll)** | `settlement_line(line_type='RESERVE_SOLL')` + payload `plan_reserve_soll` | planned reserve share from the linked plan; asset building, separate from costs; shown when nonzero (#401). |
 | **Owner's expected advance payments** (per plan) | `settlement_line(line_type='PLAN_ADVANCE')` (new) | from `economic_plan` (§1.5), copied into the snapshot. |
 | **Sonderumlage (Soll / gezahlt / Rückstand)** | payload `levy_soll`, `levy_paid`, `levy_balance` per owner and `inputs.special_levies`; no statement line | additional Soll of the owner (§2.4); present only when the run froze levy figures (#405). |
+| **Payments carried over from a year counted by the assigned month (#907)** | payload `inputs.payment_transition.previous_period` (`start`, `end`); no statement line | the period of the finalized statement before this one when it counted owner payments by their assigned month (engine `m4.4.0` to `m4.11.0`); only a statement from engine `m4.16.0` that carried payments over has the key (§2.4). |
 | **Settlement balance (additional payment/credit)** | `settlement_line(line_type='ABRECHNUNGSSPITZE')` (new) + payload `abrechnungsspitze` | = proportional actual costs + planned reserve Soll − expected advance payments − special levy Soll (§2.1, ADR-0007 amendments #401, #405). **The amount relevant for the resolution.** From engine `m4.14.0` it is computed per **unit** and the owner's `abrechnungsspitze` is the sum of the shares of the units the owner receives as owner on the key date (§2.4); 0,00 for an owner who receives none. |
 | **Settlement balance per unit and its recipients (#899)** | payload `result.units` (+ `inputs.plan_units`); no statement line | per unit: `cost_total`, `plan_reserve_soll`, `plan_advance` (the unit's Hausgeld Soll, all owners together), `levy_soll`, `abrechnungsspitze`, the `key_date` and the `recipients` with their cent-exact amounts; only for engine `m4.14.0` and later. |
 | **Owner's reserve contribution** | `settlement_line(line_type='RESERVE_CONTRIBUTION')` (new) | disclosed separately, **not a cost item** (§3). |
@@ -412,16 +413,46 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   the first year of ownership is credited in the year of the payment, with Soll 0,00, and the first year
   of ownership shows that amount as not paid in it. A Hausgeld or levy payment is therefore credited in
   exactly one statement of the property, the one whose period contains its value date, and consecutive
-  statements of `m4.12.0` or later add up to exactly what was received in their periods. Two things
-  stay outside that sum: a separately paid reserve share counts only up to the cover above, and a year
-  finalized by `m4.11.0` or earlier keeps its assigned-month figures, so the first statement computed by
-  value date after it can count a payment around their common year end twice or not at all (the switch
-  is issue #907). Statements of `m4.11.0` and earlier followed the assigned
+  statements of `m4.12.0` or later add up to exactly what was received in their periods. One thing
+  stays outside that sum: a separately paid reserve share counts only up to the cover above. The one year
+  end between a year finalized by `m4.11.0` or earlier and the first statement computed by value date after it
+  follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
   boundaries); finalized ones keep their figures, digest and PDF. The owner account
   (`account_statement_for_owner`), owner dunning, the Fristenmonitor and „Hausgeld buchen" keep the
   assigned month, so the account of an owner can show a payment in December that the statement
   counts in the following year.
+  **Transition rule (#907, engine `m4.16.0`, owner decision on #907).** Let *Y* be the finalized, not superseded
+  statement of the same property and accounting scope whose period ends the day before the statement *P* starts, and
+  let *Y* have been finalized by an engine from `m4.4.0` to `m4.11.0`, which credited a payment by its assigned
+  month. At that one year end *P* counts every payment once together with *Y*: of a payment received in *P*, what *Y*
+  credited is left out (*Y* credited a payment booked up to its finalization, `booked_at` not after `finalized_at`); of
+  a payment received in *Y* that the old rule assigns to a month of *P*, what *Y* did not credit is caught up. What *Y*
+  credited of a payment is what the old rule credited: the share of the months its assignment names that lie in *Y*'s
+  period for Hausgeld and reserve shares (a payment of a year without a month spread over the twelve months of that
+  year, a month cut by a period boundary split by its days), the whole amount for a levy payment whose month or year
+  lies in *Y*'s period (only a *Y* of `m4.10.0` or later had a levy block; an earlier one credited no levy payment),
+  the whole amount by value date for a payment without an assigned year. Hausgeld and reserve shares go through the
+  transition before the reserve cover is formed, levy payments before `levy_paid`. The payer of a
+  caught-up payment belongs to *P* whether or not the payer holds a unit in it (Soll 0,00, a credit). By hand,
+  *Y* = 2025 finalized 01.02.2026 by `m4.11.0`, *P* = 2026, Hausgeld 600,00 €: assigned to December 2025 and received on
+  05.01.2026, *Y* credited 600,00 € and *P* 0,00 € (without the rule 600,00 € again, 1.200,00 € for 600,00 € received);
+  assigned to January 2026 and received on 28.12.2025, *Y* credited 0,00 € and *P* 600,00 € (without the rule
+  0,00 € in both years); with 400,00 € on 30.12.2025 and 200,00 € on 05.01.2026 both for December 2025, *Y* credited
+  600,00 € and *P* 0,00 €; a refund of 100,00 € assigned to December 2025 and received on 10.01.2026, *Y* credited
+  −100,00 € and *P* 0,00 €. Every other payment is counted as without the rule, and the year after *P* has the
+  statement *P* of `m4.16.0` before it, which counted by value date, so nothing is carried over twice.
+  A statement with no previous statement, with one finalized by `m4.12.0` or later, with a superseded one (a correction
+  of *Y* supersedes it from its creation, and the correction counts by value date), or with one of another accounting
+  scope or property is computed exactly as before. Unknown is not zero: a previous statement of an engine before
+  `m4.4.0` (its paid Hausgeld could be typed in) or without an engine version refuses the calculation with 422
+  `weg_previous_year_payments_unknown` naming its period; correcting it and calculating again is the way out. Limits: a
+  payment received before *Y* is not touched, a payment of *Y*'s months booked after *Y*'s finalization and received in
+  *Y* is counted by no statement (as for two consecutive statements by value date), and a payment counted by *Y* and
+  reversed after its finalization stays credited in *Y* (a statement is never changed) and counts in no statement of
+  *P*; correcting *Y* later by the current engine also asks for a correction of *P*. The payload of *P* freezes the
+  period of *Y* as `inputs.payment_transition.previous_period`, the page and the PDF say so in one sentence in the
+  source note, and *Y* keeps payload, digest and PDF (ADR-0003). No migration.
   Payments stay with their assigned owner after an ownership change; there is no transfer
   of a predecessor's arrears. Manual coverage entries cannot create paid amounts.
   A successor with only booked payments is included even with no cost or plan lines:
@@ -564,6 +595,12 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   `abrechnungsspitze`, `account_balance`, `payment_amount`). The version-gated sentences of page and PDF
   read "at least" a version and are unchanged; a statement of `m4.12.0` or earlier keeps its day-split
   figures, digest and PDF bytes, and a draft takes the new rule at its next computation. No migration.
+- Engine `m4.16.0` adds the transition rule of §2.4 (#907): the first statement computed by value date after a year
+  finalized by the assigned month leaves out what that year credited of the payments received in the statement's
+  period and catches up what it could not count of the payments received in that year. A statement that did so
+  freezes `inputs.payment_transition.previous_period`; no other payload changes, so the digest of every other statement
+  is built as before. Page and PDF of such a statement carry one sentence in the source note. A statement finalized by
+  an earlier engine keeps figures, digest and PDF bytes, a draft takes the rule at its next computation. No migration.
 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
