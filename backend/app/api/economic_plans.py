@@ -157,6 +157,7 @@ class HausgeldBookingIn(BaseModel):
 
 class HausgeldRowOut(HausgeldRowIn):
     booked: bool
+    draft: bool
 
 
 def _dec(value: str, field: str) -> Decimal:
@@ -367,11 +368,11 @@ async def get_hausgeld_booking(
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_live_member_db),
 ):
-    """One row per owner and month of a finalized plan; booked months are marked, not hidden."""
+    """One row per owner and month of a finalized plan; booked and draft months are marked, not hidden."""
     rows = await HausgeldBookingService(db, auth.organization_id, auth.user_id).offer(plan_id)
     return [HausgeldRowOut(
         owner_profile_id=row.owner_profile_id, period_year=row.period_year, period_month=row.period_month,
-        amount=format(row.amount, ".2f"), value_date=row.value_date, booked=row.booked) for row in rows]
+        amount=format(row.amount, ".2f"), value_date=row.value_date, booked=row.booked, draft=row.draft) for row in rows]
 
 
 @router.post("/{plan_id}/hausgeld-booking", response_model=list[PaymentOut], status_code=201)

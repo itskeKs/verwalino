@@ -507,7 +507,7 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   period (§5.3a). A unit without an owner in a plan month is a data error
   the statement already refuses (`hausgeld_ownership_invalid`); the offer refuses it the same way and books nothing.
 - **Booked months** are marked `booked` and not offered again. The set is read by
-  `PaymentService.booked_hausgeld_months` from the payments the owner statement counts as Ist: the
+  `PaymentService.hausgeld_months` from the payments the owner statement counts as Ist: the
   owner's payments of the plan's property (`list_for_owner`), kept by `_scope_payments_to_period` over
   the plan period, and only booked, not reversed, non-Storno rows (the engine's Ist filter). The month
   assignment is this action's own rule, because the statement never files a payment without a month
@@ -518,9 +518,17 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   the statement in 2026 but marks no month here, so the month stays offered; tick only what was not
   paid yet (#566). The statement keeps a payment out of the plan period when its month, its year or, without
   a year, its value date lies outside it: 600.00 with value date 05.01.2026 and no month marks January
-  2026, the same payment dated 05.01.2027 marks nothing. A draft does not count; a Storno frees the month
+  2026, the same payment dated 05.01.2027 marks nothing. A Storno frees the month
   again. `POST` takes the organization-wide financial input lock before it reads that state, so two
   identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).
+- **Months with a draft:** the same read marks `draft` for a Hausgeld payment received (IN) that is
+  still a draft and was not discarded (`cancelled_at` empty), assigned to a month by the rule above.
+  The offer shows such a month with `draft: true` (a booked month can carry both flags) and `POST`
+  refuses it with 409 `HAUSGELD_MONTH_DRAFT` until the draft is booked or discarded: the month would
+  otherwise be booked twice once the draft is booked. A booked month is refused first
+  (`HAUSGELD_MONTH_BOOKED`). The draft of another owner, another month or another property, a
+  refund (OUT), another payment type, a discarded draft and a reversed booking mark nothing; a month
+  without any payment has `draft: false`, not an unknown state (#566, part B).
 - **Request:** one bank account of the plan's property (else 422) and at most 144 rows, each one an
   offered row (`owner_profile_id`, `period_year`, `period_month`), named once, with a positive
   decimal string amount of at most two places and a value date. A foreign plan, account or owner

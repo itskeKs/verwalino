@@ -335,6 +335,22 @@ administrator's live `prepare` grant on the scope (restored from the archive bef
 binding) and the origin `REVIEWED` are still required, and a binding stays immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 
+**Payments on a classified bank account.** A payment keeps the binding the archive
+holds for it, and a payment that has none (booked before its account was classified)
+gets none. The database binds every payment that is inserted while its bank account
+has a binding (trigger `bind_new_payment_to_account`, with the importing administrator
+as reviewer), so the import restores a bank account's binding only after every payment
+on that account, whichever order the archive lists the rows in and however long a
+payment waits for its own references: the account of the clerk who booked it, the
+original that a Storno reverses, or a settlement run. A Storno is linked to its
+original before either of them is bound, which the payment immutability trigger allows
+once (setting `reversed_by_id`); amounts, directions, dates, booking users and the
+reversal link equal the source. Two kinds of payment are still restored after the
+account's binding, because the database needs it first: a released reserve draft
+(its own binding comes first, and the trigger keeps it) and a payment of a bank
+movement whose classified cost match waits for the account's binding. No trigger,
+policy or grant is changed for this.
+
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
 administrator's act, and the archived actor stays the actor. The restored domain
