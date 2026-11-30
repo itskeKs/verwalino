@@ -769,6 +769,16 @@ function loadImport(item: DeclarationImport) {
   vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([lindenallee()]);
 }
 
+// The page starts polling, and the running step starts its clock, in effects. React hands those to its scheduler,
+// which yields after a slow render, so on a busy machine they run after the steps are on screen and a test that has
+// just found the steps would act before they exist. Rendering inside `act` runs the load, the render and all of its
+// effects to the end before the test goes on, however long the machine takes.
+async function renderImportRouteSettled(route: string) {
+  let rendered!: ReturnType<typeof renderImportRoute>;
+  await act(async () => { rendered = renderImportRoute(route); });
+  return rendered;
+}
+
 describe("status page of a started Teilungserklärung import", () => {
   it("replaces the upload form by a status page that names the import, says it waits and lists the steps", async () => {
     loadImport(queuedImport());
@@ -854,12 +864,12 @@ describe("status page of a started Teilungserklärung import", () => {
   it("shows a started import's page again after a reload from what the server says", async () => {
     loadImport(runningImport());
     const poll = vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
-    const first = renderImportRoute("/teilungserklaerung/import/import-1");
-    await screen.findByRole("list", { name: "Verarbeitungsschritte" });
+    const first = await renderImportRouteSettled("/teilungserklaerung/import/import-1");
+    screen.getByRole("list", { name: "Verarbeitungsschritte" });
     first.unmount();
-    renderImportRoute("/teilungserklaerung/import/import-1");
+    await renderImportRouteSettled("/teilungserklaerung/import/import-1");
 
-    const items = within(await screen.findByRole("list", { name: "Verarbeitungsschritte" })).getAllByRole("listitem");
+    const items = within(screen.getByRole("list", { name: "Verarbeitungsschritte" })).getAllByRole("listitem");
     expect(items[2]).toHaveTextContent("Angaben auslesenLäuft seit 1 Min. 35 s");
     expect(poll).toHaveBeenCalledTimes(2);
   });
@@ -868,8 +878,8 @@ describe("status page of a started Teilungserklärung import", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     loadImport(runningImport());
     vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
-    renderImportRoute("/teilungserklaerung/import/import-1");
-    const list = await screen.findByRole("list", { name: "Verarbeitungsschritte" });
+    await renderImportRouteSettled("/teilungserklaerung/import/import-1");
+    const list = screen.getByRole("list", { name: "Verarbeitungsschritte" });
     expect(within(list).getAllByRole("listitem")[2]).toHaveTextContent("Läuft seit 1 Min. 35 s");
 
     await act(async () => { vi.advanceTimersByTime(5_000); });
@@ -884,15 +894,17 @@ describe("status page of a started Teilungserklärung import", () => {
       update = options.onUpdate;
       return () => undefined;
     });
-    render(
-      <MemoryRouter initialEntries={["/teilungserklaerung/import/import-1"]}>
-        <Routes>
-          <Route path="/teilungserklaerung/import/:importId" element={<DeclarationImportPage />} />
-          <Route path="/teilungserklaerung/import/:importId/review" element={<h1>Teilungserklärung prüfen</h1>} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await screen.findByRole("list", { name: "Verarbeitungsschritte" });
+    await act(async () => {
+      render(
+        <MemoryRouter initialEntries={["/teilungserklaerung/import/import-1"]}>
+          <Routes>
+            <Route path="/teilungserklaerung/import/:importId" element={<DeclarationImportPage />} />
+            <Route path="/teilungserklaerung/import/:importId/review" element={<h1>Teilungserklärung prüfen</h1>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    screen.getByRole("list", { name: "Verarbeitungsschritte" });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     act(() => update(pendingImport({ status: "NEEDS_REVIEW", status_label: "Fachliche Prüfung", steps: DONE_STEPS })));
