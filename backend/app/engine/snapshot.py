@@ -446,8 +446,9 @@ def build_weg_snapshot_payload(
                 }
                 for a in sorted(inp.levy_paid, key=lambda a: str(a.owner_profile_id))
             ]} if inp.levy_paid else {}),
-            # Owner payments carried over from a year counted by the assigned month (#907, engine m4.16.0): the period
-            # of that year. The key joins the payload only for a statement that did, so no other digest moves.
+            # The year before counted owner payments by the assigned month (#907, engine m4.16.0): its period. The key
+            # joins the payload of every statement that follows such a year, whether or not a payment was carried over
+            # from it, and of no other statement, so no other digest moves.
             **({"payment_transition": {
                 "previous_period": {"start": inp.previous_period[0].isoformat(), "end": inp.previous_period[1].isoformat()},
             }} if inp.previous_period else {}),

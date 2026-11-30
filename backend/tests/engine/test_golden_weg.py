@@ -289,8 +289,9 @@ def test_the_snapshot_freezes_the_planned_reserve_input_in_owner_order_and_hashe
 
 
 def test_the_snapshot_freezes_the_previous_period_of_a_year_counted_by_the_assigned_month_only_when_there_is_one():
-    # #907, engine m4.16.0: the key joins the payload only for a statement that carried payments over, so the digest of
-    # every other statement is what it was; with it, nothing else of the inputs moves.
+    # #907, engine m4.16.0: the key joins the payload of a statement that follows a year counted by the assigned month,
+    # whether or not a payment was carried over, so the digest of every other statement is what it was; with it,
+    # nothing else of the inputs moves.
     inp = TestGolden2Abrechnungsspitze()._scenario()
     plain = build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp))
     assert 'payment_transition' not in plain['inputs']

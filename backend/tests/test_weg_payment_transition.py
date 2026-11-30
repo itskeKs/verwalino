@@ -3,31 +3,39 @@
 Engines m4.4.0 to m4.11.0 credited an owner's payment in the year of its assigned month; from m4.12.0 (#904) the
 year of its value date decides. The first statement by value date after a finalized year of the old rule leaves out
 what that year credited of a payment received in its own period, and catches up what that year could not count of a
-payment received in the year before. Every expected figure is worked out by hand from the two rules, never from the
-code; the old engine's own figure of the finalized year is written into the fixture beside it ("Y" below, the
-statement of 2025, finalized 01.02.2026 by an engine that counted by assigned month; "P" the statement of 2026).
+payment received in the year before for a month after it. What the finalized year credited is what existed at its
+`finalized_at` (a payment booked later, a Storno booked later), and a month cut by a year end is rounded once for all
+its payments, as that year froze it. Every expected figure is worked out by hand from the two rules and from the bank
+statement (what was received), never from the code; the old engine's own figure of the finalized year is written
+into the fixture beside it ("Y" below, the statement of 2025, finalized 01.02.2026 by an engine that counted by
+assigned month; "P" the statement of 2026).
 """
 from __future__ import annotations
 
+import asyncio
+import random
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import product
 from types import SimpleNamespace
 
 import psycopg2
 import pytest
+from fastapi import HTTPException
 from psycopg2.extras import Json
 
 from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.services.payment_service import PaymentService
 from tests.test_m4_weg import (
     HV, RN, SYNC_URL, _compute_statement, _derived, _draft_run, _figures, _finalize_statement, _next_statement_run,
-    _owner_payment, _roster, _single_unit_weg, _sell_unit,
+    _owner_payment, _roster, _sell_unit, _single_unit_weg, _statement_values,
 )
 
 LEVY = 'SONDERZAHLUNG'
 FINALIZED = datetime(2026, 2, 1, 10, 0, tzinfo=timezone.utc)
 BEFORE, AFTER = datetime(2026, 1, 10, 9, 0, tzinfo=timezone.utc), datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
+BETWEEN = datetime(2026, 1, 20, 9, 0, tzinfo=timezone.utc)  # after BEFORE, before FINALIZED
 OWNER = uuid.UUID(int=7)
 Y = PreviousStatement(date(2025, 1, 1), date(2025, 12, 31), FINALIZED, 'm4.11.0')
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
@@ -43,8 +51,23 @@ def _row(payment_type, amount, value_date, assigned=None, *, direction='IN', sta
         booked_at=booked_at)
 
 
+def _storno(original, *, booked_at):
+    """The Storno row of a payment, as the repository returns it beside the original (which it marks as reversed)."""
+    storno = _row(original.payment_type, str(original.amount), original.value_date.isoformat(),
+                  (original.period_year, original.period_month), direction='OUT' if original.direction == 'IN' else 'IN',
+                  booked_at=booked_at, reverses=original.id)
+    original.reversed_by_id = storno.id
+    return storno
+
+
 def _p(rows, payment_type=HV, previous=Y, period=YEAR_2026):
     return PaymentService.net_received_in_period(rows, payment_type, *period, previous)
+
+
+def _credited_by_y(rows, payment_type=HV, previous=Y):
+    """What the finalized year froze of these payments: the old rule applied to what existed at its finalization."""
+    from app.engine.payment_transition import credited_before
+    return credited_before(rows, payment_type, previous)
 
 
 def _received(rows, first, last):
@@ -93,8 +116,7 @@ def test_each_payment_around_the_year_end_counts_once_across_a_year_counted_by_t
     payment_type = payments[0][1]
     assert _p(rows, payment_type) == Decimal(paid)
     # The old rule, applied to what existed at the finalization, is what the finalized year froze.
-    assert sum((PaymentService._assigned_month_credit(row, Y.period_start, Y.period_end) for row in rows
-                if row.booked_at <= FINALIZED), Decimal('0.00')) == Decimal(credited)
+    assert _credited_by_y(rows, payment_type) == Decimal(credited)
     assert Decimal(credited) + Decimal(paid) == _received(rows, date(2025, 1, 1), date(2026, 12, 31))
 
 
@@ -173,7 +195,7 @@ def test_a_year_that_does_not_end_with_december_splits_a_payment_without_a_month
     amount, payment_type, direction, value_date, assigned, _ = payment
     rows = [_row(payment_type, amount, value_date, assigned, direction=direction)]
     assert _p(rows, payment_type, FISCAL_Y, FISCAL_P) == Decimal(paid)
-    assert PaymentService._assigned_month_credit(rows[0], FISCAL_Y.period_start, FISCAL_Y.period_end) == Decimal(credited)
+    assert _credited_by_y(rows, payment_type, FISCAL_Y) == Decimal(credited)
     assert Decimal(credited) + Decimal(paid) == Decimal(amount)
 
 
@@ -192,9 +214,7 @@ def test_a_year_before_the_levy_block_credited_no_levy_payment_and_the_rule_hold
     previous = PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.9.0')
     assert previous.by_assigned_month
     assert _p([row], payment_type, previous) == Decimal(paid)
-    credited_by_the_year = Decimal('0.00') if payment_type == LEVY else PaymentService._assigned_month_credit(
-        row, Y.period_start, Y.period_end)
-    assert credited_by_the_year == Decimal(credited)
+    assert _credited_by_y([row], payment_type, previous) == Decimal(credited)
 
 
 @pytest.mark.no_db
@@ -209,15 +229,17 @@ def test_the_previous_statement_tells_its_basis_from_the_frozen_engine_version(v
 
 
 @pytest.mark.no_db
-def test_the_pdf_and_the_payload_say_so_only_for_a_statement_that_carried_payments_over():
+def test_the_pdf_names_the_year_before_in_a_sentence_that_holds_whenever_the_statement_froze_it():
     from app.services.weg_jahresabrechnung_pdf import build_weg_jahresabrechnung_html
 
     owner_id = uuid.UUID(int=1)
     line = SimpleNamespace(addressee_owner_profile_id=owner_id, line_type='OWNER_COST_TOTAL',
         label='Summe anteilige Kosten (Ist)', amount=Decimal('4200.00'), sort_order=1)
+    # True in every case it is shown: it names what the finalized year had counted and what is caught up of the payments
+    # received in its period for later months, and it promises nothing about a payment booked after its finalization.
     sentence = ('Die Abrechnung für den vorherigen Zeitraum 01.01.2025 bis 31.12.2025 zählte Zahlungen nach dem zugeordneten '
-                'Monat: Zahlungen, die sie bereits berücksichtigt hat, zählen hier nicht erneut, Zahlungen, die sie nicht '
-                'berücksichtigt hat, werden hier einmalig nachgeholt.')
+                'Monat: Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen '
+                'für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.')
     for inputs, shown in (({}, False),
                           ({'payment_transition': {'previous_period': {'start': '2025-01-01', 'end': '2025-12-31'}}}, True)):
         payload = {'run_type': 'WEG_JAHRESABRECHNUNG', 'engine_version': 'm4.16.0', 'inputs': inputs,
@@ -228,6 +250,238 @@ def test_the_pdf_and_the_payload_say_so_only_for_a_statement_that_carried_paymen
         run = SimpleNamespace(snapshot_payload=payload, snapshot_sha256=None, engine_version='m4.16.0',
             period_start=date(2026, 1, 1), period_end=date(2026, 12, 31))
         assert (sentence in build_weg_jahresabrechnung_html(run, [line])) == shown
+
+
+# What existed at the finalization decides what the finalized year credited (review round 1, finding 1).
+@pytest.mark.no_db
+@pytest.mark.parametrize('rebooked_for', [(2026, 1), (2025, 12)])
+def test_a_payment_reversed_and_booked_again_after_the_finalization_counts_once_across_both_years(rebooked_for):
+    # 600,00 for December 2025, received on 05.01.2026 and booked before Y was finalized: Y froze 600,00. Afterwards the
+    # payment is reversed and booked again with the same value date, for January 2026 or for December again. The bank
+    # received the 600,00 once: Y froze it, so P credits 0,00. The Storno does not undo what Y credited, and the new
+    # booking is a payment Y never saw, so the 600,00 of the new booking are the 600,00 Y credited.
+    original = _row(HV, '600.00', '2026-01-05', (2025, 12))
+    rows = [original, _storno(original, booked_at=AFTER), _row(HV, '600.00', '2026-01-05', rebooked_for, booked_at=AFTER)]
+    assert _received(rows, *YEAR_2026) == Decimal('600.00')
+    assert _p(rows) == Decimal('0.00')
+    assert _credited_by_y(rows) + _p(rows) == Decimal('600.00')
+
+
+@pytest.mark.no_db
+def test_a_payment_reversed_after_the_finalization_is_taken_back_in_the_next_year():
+    # Y froze the 600,00 of a booking that was reversed afterwards and not booked again: the bank received nothing. Y
+    # keeps its figure (a statement is never changed), so P takes the 600,00 back and both years together show 0,00.
+    original = _row(HV, '600.00', '2026-01-05', (2025, 12))
+    rows = [original, _storno(original, booked_at=AFTER)]
+    assert _received(rows, date(2025, 1, 1), date(2026, 12, 31)) == Decimal('0.00')
+    assert _p(rows) == Decimal('-600.00')
+    assert _credited_by_y(rows) == Decimal('600.00')
+
+
+@pytest.mark.no_db
+def test_a_payment_reversed_before_the_finalization_was_never_credited():
+    original = _row(HV, '600.00', '2026-01-05', (2025, 12))
+    rows = [original, _storno(original, booked_at=BETWEEN)]
+    assert _p(rows) == Decimal('0.00')
+    assert _credited_by_y(rows) == Decimal('0.00')
+
+
+# A month cut by the year end is rounded once for all its payments, as the finalized year froze it (finding 2).
+# Y = 15.03.2025 to 14.03.2026 cuts March 2026 after 14 of its 31 days.
+CUT_Y = PreviousStatement(date(2025, 3, 15), date(2026, 3, 14), FINALIZED, 'm4.11.0')
+CUT_P = (date(2026, 3, 15), date(2027, 3, 14))
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('received', [('2026-03-05', '2026-03-06'), ('2026-03-05', '2026-03-20'), ('2026-03-20', '2026-03-21')])
+def test_a_month_cut_by_the_year_end_is_rounded_once_for_all_its_payments_as_the_finalized_year_froze_it(received):
+    # Two payments of 100,01 for March 2026 make a bucket of 200,02. Y credits 14/31 of it, rounded once: 90,33
+    # (rounding each payment gives 2 x 45,16 = 90,32). The 200,02 received are Y's 90,33 and P's 109,69, not 200,03.
+    rows = [_row(HV, '100.01', day, (2026, 3)) for day in received]
+    assert _p(rows, previous=CUT_Y, period=CUT_P) == Decimal('109.69')
+    assert _credited_by_y(rows, previous=CUT_Y) == Decimal('90.33')
+
+
+# A payment received in the finalized year is caught up whatever later month it is assigned to (finding 3).
+FIRST_HALF = (date(2026, 1, 1), date(2026, 6, 30))
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('assigned', [(2026, 7), (2026, 8), (2027, 1), (2027, None)])
+def test_a_payment_received_in_the_finalized_year_is_caught_up_whatever_later_month_it_is_assigned_to(assigned):
+    # P is the first half of 2026. Y credited nothing of a payment for August 2026, and the statement after P (July to
+    # December 2026, by value date like every statement from now on) never sees a payment received in 2025: 600,00 once.
+    rows = [_row(HV, '600.00', '2025-12-28', assigned)]
+    assert _p(rows, period=FIRST_HALF) == Decimal('600.00')
+    assert _credited_by_y(rows) == Decimal('0.00')
+    assert PaymentService.net_received_in_period(rows, HV, date(2026, 7, 1), date(2026, 12, 31)) == Decimal('0.00')
+
+
+# The bank statement is the measure: what Y credited and what P credits add up to what was received, to the cent.
+BASES = {
+    'calendar-year': (PreviousStatement(date(2025, 1, 1), date(2025, 12, 31), FINALIZED, 'm4.11.0'), (date(2026, 1, 1), date(2026, 12, 31))),
+    'year-cut-inside-a-month': (CUT_Y, CUT_P),
+    'fiscal-year-from-july': (PreviousStatement(date(2025, 7, 1), date(2026, 6, 30), FINALIZED, 'm4.11.0'), (date(2026, 7, 1), date(2027, 6, 30))),
+}
+
+
+def _random_payments(previous, period, payment_type, seed):
+    """Payments received in both years for months wholly inside them, some booked after the finalization of Y and some
+    reversed after it (the Storno row beside the original).
+
+    A payment booked after it, or reversed after it, is received in P: one received in Y for a month of Y is counted
+    by no statement, and one that Y credited stays credited in Y (documented limits), so they are left out here.
+    """
+    chance = random.Random(seed)
+    first, last = previous.period_start, period[1]
+    months = []
+    year, month = first.year, first.month
+    while (year, month) <= (last.year, last.month):
+        start = date(year, month, 1)
+        end = (date(year + month // 12, month % 12 + 1, 1)) - timedelta(days=1)
+        if first <= start and end <= last:
+            months.append((year, month))
+        year, month = year + month // 12, month % 12 + 1
+    years = [y for y in range(first.year, last.year + 1) if first <= date(y, 1, 1) and date(y, 12, 31) <= last]
+    rows = []
+    for _ in range(60):
+        value_date = first + timedelta(days=chance.randrange((last - first).days + 1))
+        late = chance.random() < 0.2 and value_date >= period[0]
+        assigned = chance.choice(months + [(y, None) for y in years])
+        row = _row(payment_type, f'{chance.randrange(100, 200000) / 100:.2f}', value_date.isoformat(), assigned,
+                   direction='OUT' if chance.random() < 0.15 else 'IN', booked_at=AFTER if late else BEFORE)
+        rows.append(row)
+        if not late and value_date >= period[0] and chance.random() < 0.1:
+            rows.append(_storno(row, booked_at=AFTER))
+    return rows
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('payment_type', [HV, RN, LEVY])
+@pytest.mark.parametrize('base', list(BASES))
+def test_both_years_add_up_to_what_the_bank_received_to_the_cent(base, payment_type):
+    previous, period = BASES[base]
+    for seed in range(5):
+        rows = _random_payments(previous, period, payment_type, seed)
+        received = _received(rows, previous.period_start, period[1])
+        assert _credited_by_y(rows, payment_type, previous) + _p(rows, payment_type, previous, period) == received, seed
+
+
+# What the finalized year froze is compared with what is derived from the payments (finding 4).
+def _service(rows):
+    async def list_for_owner(owner_profile_id, *, property_id=None):
+        return rows
+    service = PaymentService.__new__(PaymentService)
+    service._repo = SimpleNamespace(list_for_owner=list_for_owner)
+    return service
+
+
+def _frozen(paid, *, levy=None, plan_soll='12000.00', listed=True):
+    """The finalized year of the fixtures with the figures its payload froze for the owner."""
+    return PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0',
+        paid={OWNER: Decimal(paid)} if listed else {}, plan_soll={OWNER: Decimal(plan_soll)},
+        levy_paid={OWNER: Decimal(levy)} if levy else {})
+
+
+def _hausgeld(rows, previous):
+    return asyncio.run(_service(rows).derive_hausgeld_total_for_period(
+        OWNER, *YEAR_2026, plan_soll=Decimal('12000.00'), previous=previous))
+
+
+def _levy(rows, previous):
+    return asyncio.run(_service(rows).derive_special_levy_total_for_period(OWNER, *YEAR_2026, previous=previous))
+
+
+@pytest.mark.no_db
+def test_a_derivation_that_reproduces_what_the_finalized_year_froze_goes_through():
+    december = [_row(HV, '600.00', '2026-01-05', (2025, 12))]
+    assert _hausgeld(december, _frozen('600.00')) == Decimal('0.00')
+    reserve = [_row(RN, '1000.00', '2026-01-05', (2025, 12))]
+    assert _hausgeld(reserve, _frozen('1000.00')) == Decimal('0.00')
+    assert _levy([_row(LEVY, '800.00', '2026-01-15', (2025, 12))], _frozen('0.00', levy='800.00')) == Decimal('0.00')
+    # A payment booked after the finalization is not part of what it froze.
+    late = [_row(HV, '600.00', '2026-01-05', (2025, 12), booked_at=AFTER)]
+    assert _hausgeld(late, _frozen('0.00')) == Decimal('600.00')
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('rows,paid', [
+    # The year froze 500,00 of Hausgeld; the booked payments make 600,00.
+    ([_row(HV, '600.00', '2026-01-05', (2025, 12))], '500.00'),
+    # An engine before a4cae661 counted no separate reserve share: it froze 0,00, the payments make 1.000,00.
+    ([_row(RN, '1000.00', '2026-01-05', (2025, 12))], '0.00'),
+    # The year froze 600,00 for payments that do not exist.
+    ([], '600.00'),
+])
+def test_a_finalized_year_that_cannot_be_reproduced_refuses_the_hausgeld_calculation(rows, paid):
+    with pytest.raises(HTTPException) as refusal:
+        _hausgeld(rows, _frozen(paid))
+    detail = refusal.value.detail
+    assert refusal.value.status_code == 422
+    assert (detail['code'], detail['field'], detail['owner_profile_id']) == (
+        'weg_previous_year_payments_mismatch', 'paid_advances', str(OWNER))
+    assert (detail['previous_period_start'], detail['previous_period_end']) == ('2025-01-01', '2025-12-31')
+    assert 'Abrechnung 01.01.2025 bis 31.12.2025' in detail['message']
+    assert 'korrigieren Sie diese Abrechnung' in detail['message'] and 'berechnen Sie' in detail['message']
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('levy', [None, '500.00'])
+def test_a_finalized_year_whose_levy_payments_cannot_be_reproduced_refuses_the_calculation(levy):
+    with pytest.raises(HTTPException) as refusal:
+        _levy([_row(LEVY, '800.00', '2026-01-15', (2025, 12))], _frozen('0.00', levy=levy))
+    assert (refusal.value.status_code, refusal.value.detail['code'], refusal.value.detail['field']) == (
+        422, 'weg_previous_year_payments_mismatch', 'levy_paid')
+    assert 'korrigieren Sie diese Abrechnung' in refusal.value.detail['message']
+
+
+@pytest.mark.no_db
+def test_an_owner_the_finalized_year_did_not_list_had_nothing_credited_and_nothing_is_left_out():
+    # The year froze no figure for the owner, so it credited him nothing: the December payment received in January counts
+    # in P, and a payment received in 2025 for January 2026 is caught up as for every other owner.
+    rows = [_row(HV, '600.00', '2026-01-05', (2025, 12)), _row(HV, '700.00', '2025-12-28', (2026, 1))]
+    assert _hausgeld(rows, _frozen('0.00', listed=False)) == Decimal('1300.00')
+
+
+# A payer whose payments the transition leaves out has nothing to settle and is not named (finding 5).
+@pytest.mark.no_db
+@pytest.mark.parametrize('rows,settles', [
+    # December 2025 received on 05.01.2026 and credited by Y: nothing is left.
+    ([_row(HV, '600.00', '2026-01-05', (2025, 12))], False),
+    # A payment Y never saw, booked after its finalization, counts in P.
+    ([_row(HV, '600.00', '2026-01-05', (2025, 12), booked_at=AFTER)], True),
+    # January 2026 received on 28.12.2025 is caught up.
+    ([_row(HV, '600.00', '2025-12-28', (2026, 1))], True),
+    ([_row(HV, '600.00', '2026-06-05', (2026, 6))], True),
+    ([_row(RN, '600.00', '2026-01-05', (2025, 12))], False),
+    ([_row(LEVY, '600.00', '2026-01-05', (2025, 12))], False),
+])
+def test_a_payer_has_something_to_settle_only_if_a_payment_survives_the_transition(rows, settles):
+    from app.engine.payment_transition import has_payments_to_settle
+    assert has_payments_to_settle(rows, *YEAR_2026, Y) is settles
+
+
+@pytest.mark.no_db
+def test_a_payer_whose_payment_was_reversed_after_the_finalization_is_taken_back_and_stays_on_the_statement():
+    from app.engine.payment_transition import has_payments_to_settle
+    original = _row(HV, '600.00', '2026-01-05', (2025, 12))
+    assert has_payments_to_settle([original, _storno(original, booked_at=AFTER)], *YEAR_2026, Y) is True
+    # Reversed before the finalization it never counted anywhere.
+    reversed_early = _row(HV, '600.00', '2026-01-05', (2025, 12))
+    assert has_payments_to_settle([reversed_early, _storno(reversed_early, booked_at=BETWEEN)], *YEAR_2026, Y) is False
+
+
+@pytest.mark.no_db
+def test_the_month_rule_of_the_finalized_year_is_the_one_of_the_owner_account():
+    # The engines up to m4.11.0 selected a payment by `PaymentService._scope_payments_to_period`; the transition reads
+    # the same rule where the repository cannot call the service.
+    from app.engine.payment_transition import assigned_to_period
+    for (start, end), year, month, value_date in product(
+            [(date(2025, 1, 1), date(2025, 12, 31)), (date(2025, 3, 15), date(2026, 3, 14)), (date(2025, 7, 1), date(2026, 6, 30))],
+            [None, 2024, 2025, 2026, 2027], [None, *range(1, 13)],
+            ['2024-12-31', '2025-06-01', '2026-03-01', '2027-01-01']):
+        payment = _row(LEVY, '1.00', value_date, (year, month))
+        assert assigned_to_period(payment, start, end) is bool(PaymentService._scope_payments_to_period([payment], start, end))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -441,3 +695,99 @@ async def test_a_statement_of_another_accounting_scope_is_no_predecessor(client_
     # Only a statement that closes the day before counts.
     assert await years.previous_statement(uuid.UUID(w['property']), None, date(2026, 1, 2)) is None
     assert await years.previous_statement(uuid.UUID(w['property']), None, date(2025, 1, 1)) is None
+
+
+@pytest.mark.asyncio
+async def test_a_payment_reversed_and_booked_again_after_the_finalization_is_credited_once_across_both_years(
+        client_a_admin, seed_data):
+    # 600,00 for December 2025 received on 05.01.2026, booked before 2025 was finalized (2025 froze 600,00). It is reversed
+    # afterwards and booked again for January 2026 with the same value date: the bank received 600,00 once, so by hand
+    # 2026 credits 0,00 (the review reproduced 600,00, 1.200,00 for 600,00 received).
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, reserve='0.00')
+    payment = await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-05', assigned=(2025, 12))
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    await _finalize_statement(api, run_2025)
+    freeze_as_assigned_month_engine(run_2025, {w['anna']: '600.00'})
+    response = await api.post(f'/api/payments/{payment}/reverse', json={'note': 'Synthetic: booked for the wrong month'})
+    assert response.status_code == 201, response.text
+    run_2026 = await _next_statement_run(api, w)
+    # The Storno does not undo what 2025 credited, and nothing is received now: 2026 takes the 600,00 back.
+    assert await _derived(api, run_2026) == {w['anna']: '-600.00'}
+    await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-05', assigned=(2026, 1))
+    assert await _derived(api, run_2026) == {w['anna']: '0.00'}
+    assert _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), w['anna']) == Decimal('600.00')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('payments,credited,computes', [
+    # 2025 froze 500,00; the booked payments make 600,00.
+    ([('600.00', HV, 'IN', '2026-01-05', (2025, 12), False)], '500.00', True),
+    # An engine before a4cae661 counted no separate reserve share: it froze 0,00 where the payments make 1.000,00.
+    ([('1000.00', RN, 'IN', '2026-01-05', (2025, 12), False)], '0.00', False),
+])
+async def test_a_finalized_year_that_cannot_be_reproduced_from_the_payments_refuses_the_calculation(
+        client_a_admin, seed_data, payments, credited, computes):
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, reserve='0.00')
+    await _finalized_2025(api, w, payments, credited)
+    run_2026 = await _next_statement_run(api, w)
+    requests = [(f'/api/weg-settlements/{run_2026}/paid-advances-derived', {})]
+    if computes:
+        requests.append((f'/api/weg-settlements/{run_2026}/compute', {'json': await _statement_values(api, run_2026)}))
+    for path, arguments in requests:
+        response = await api.post(path, **arguments)
+        assert response.status_code == 422, response.text
+        detail = response.json()['detail']
+        assert (detail['code'], detail['field'], detail['owner_profile_id']) == (
+            'weg_previous_year_payments_mismatch', 'paid_advances', w['anna'])
+        assert (detail['previous_period_start'], detail['previous_period_end']) == ('2025-01-01', '2025-12-31')
+        assert 'Hausgeld' in detail['message'] and 'korrigieren Sie diese Abrechnung' in detail['message']
+
+
+@pytest.mark.asyncio
+async def test_a_former_owner_whose_only_payment_the_finalized_year_counted_is_not_on_the_statement(
+        client_a_admin, seed_data):
+    # Anna sold on 31.12.2025 and paid December's Hausgeld of 600,00 on 05.01.2026; 2025 credited it. 2026 leaves it out, so
+    # Anna has nothing to settle in 2026 (the review saw her listed with Soll, paid and balance 0,00) and Bernd is the
+    # only owner on the statement.
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data)
+    bernd = await _sell_unit(api, w['unit'], '2025-12-31', '2026-01-01')
+    await _finalized_2025(api, w, [('600.00', HV, 'IN', '2026-01-05', (2025, 12), False)], '600.00')
+    run_2026 = await _next_statement_run(api, w)
+    assert await _roster(api, run_2026) == [bernd]
+    assert await _derived(api, run_2026) == {bernd: '0.00'}
+    statement = await _compute_statement(api, run_2026)
+    assert list(statement) == [bernd]
+    assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
+
+
+@pytest.mark.asyncio
+async def test_a_former_owner_whose_counted_payment_was_reversed_afterwards_stays_on_the_statement_with_the_credit_taken_back(
+        client_a_admin, seed_data):
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data)
+    bernd = await _sell_unit(api, w['unit'], '2025-12-31', '2026-01-01')
+    payment = await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-05', assigned=(2025, 12))
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    await _finalize_statement(api, run_2025)
+    freeze_as_assigned_month_engine(run_2025, {w['anna']: '600.00'})
+    assert (await api.post(f'/api/payments/{payment}/reverse', json={'note': 'Synthetic duplicate'})).status_code == 201
+    run_2026 = await _next_statement_run(api, w)
+    assert await _roster(api, run_2026) == sorted([w['anna'], bernd])
+    assert await _derived(api, run_2026) == {w['anna']: '-600.00', bernd: '0.00'}
+
+
+@pytest.mark.asyncio
+async def test_the_payload_freezes_the_previous_period_whenever_the_year_before_counted_by_the_assigned_month(
+        client_a_admin, seed_data):
+    # The key is frozen for every statement after such a year, also when no payment was carried over, so that page and
+    # PDF name the basis of the year before whichever way the payments fall.
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data)
+    await _finalized_2025(api, w, [], '0.00')
+    run_2026 = await _next_statement_run(api, w)
+    finalized = await _finalize_statement(api, run_2026)
+    assert finalized['engine_version'] == 'm4.16.0'
+    assert finalized['payment_transition'] == {'previous_period_start': '2025-01-01', 'previous_period_end': '2025-12-31'}

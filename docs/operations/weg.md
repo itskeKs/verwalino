@@ -67,16 +67,25 @@ finalized statement and its PDF stay as they were.
 
 Statements finalized by the engines `m4.4.0` to `m4.11.0` credited a payment in the year of its **assigned month** and
 stay as they were. The first statement after such a year (engine `m4.16.0`, owner decision on #907) makes each payment
-count once over both years: a payment received in the new year that the finalized year already credited is left out, a
-payment received in the finalized year that it could not count (assigned to a month of the new year) is caught up. Hausgeld
-of December 2025 received on 05.01.2026 was credited 600,00 € in the 2025 statement and is not credited again in 2026;
-Hausgeld of January 2026 received on 28.12.2025 was credited in neither and is credited 600,00 € in 2026. Reserve shares and
-special levy payments follow the same rule. The source note of the new statement says so in one sentence („Die Abrechnung für den
-vorherigen Zeitraum … zählte Zahlungen nach dem zugeordneten Monat …“), and the payer of a caught-up payment is listed even
-without a unit in the year (Hausgeld-Soll 0,00). The rule needs the previous year finalized, not superseded and of the same
-accounting scope; a statement of an engine before `m4.4.0` or without an engine version refuses „Berechnen“ with
-`weg_previous_year_payments_unknown` and the period named; correct that statement and calculate again. If the previous year is
-corrected after the new year is finalized, correct the new year too. Nothing is needed on an installation without a finalized
+count once over both years, so that the two years together match the bank statement: a payment received in the new year
+that the finalized year already credited is left out, and a payment received in the finalized year that it did not credit
+and that is assigned to a month after it is caught up, whichever later month that is. What the finalized year credited is
+what it could read when it was finalized: a payment booked later is no part of it, and a reversal booked later does not
+undo it. Hausgeld of December 2025 received on 05.01.2026 was credited 600,00 € in the 2025 statement and is not credited
+again in 2026; Hausgeld of January 2026 received on 28.12.2025 was credited in neither and is credited 600,00 € in 2026.
+Reserve shares and special levy payments follow the same rule. The source note of the new statement names the year before
+in one sentence („Die Abrechnung für den vorherigen Zeitraum … zählte Zahlungen nach dem zugeordneten Monat …“), whether or
+not a payment was carried over, and the payer of a payment is listed even without a unit in the year (Hausgeld-Soll 0,00)
+unless the finalized year credited all of the payer's payments, which leaves the payer nothing to settle.
+The rule needs the previous year finalized, not superseded and of the same accounting scope. „Berechnen“ is refused when
+the result could only be guessed: a statement of an engine before `m4.4.0` or without an engine version
+(`weg_previous_year_payments_unknown`), and a statement whose frozen paid Hausgeld or levy payments of an owner differ
+from what the booked payments make of them at its finalization (`weg_previous_year_payments_mismatch`, with the period named
+and the German message); correct that statement and calculate again. Known limits: a payment received before the finalized
+year is not touched; a payment of that year's months booked after its finalization is counted by no statement; a
+payment the finalized year credited and that is reversed after its finalization stays credited there (and counts twice if it
+is booked again for a later month); correct the previous year in those cases, and correct the new year too if the previous
+year is corrected after the new year is finalized. Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment

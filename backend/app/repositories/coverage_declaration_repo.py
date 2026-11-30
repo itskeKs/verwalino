@@ -51,7 +51,17 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
             {"org": self._org_id, "property": subject.property_id, "start": subject.period_start, "end": subject.period_end})
         owners = {str(i) for i in result.scalars()}
         is_plan = getattr(subject, '__tablename__', None) == 'economic_plan'
-        if getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG':
+        is_statement = getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG'
+        if is_plan or is_statement:
+            result = await self._session.execute(text(
+                "SELECT DISTINCT l.owner_profile_id FROM economic_plan_line l JOIN economic_plan p "
+                "ON p.id=l.economic_plan_id AND p.organization_id=l.organization_id "
+                "WHERE l.organization_id=:org AND p.property_id=:property AND p.id=:plan "
+                "AND l.line_type='OWNER_ADVANCE' AND l.owner_profile_id IS NOT NULL"),
+                {"org": self._org_id, "property": subject.property_id,
+                 "plan": subject.id if is_plan else subject.economic_plan_id})
+            owners.update(str(i) for i in result.scalars())
+        if is_statement:
             # The statement counts a payment in the year it was received (#904), so an owner with such a payment
             # belongs to it without a unit in the period: a seller paying after the year of the sale, a buyer
             # paying before his first year. The payments are the ones `PaymentService.net_received_in_period` sums:
@@ -64,9 +74,10 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
                 "AND p.value_date BETWEEN :start AND :end"),
                 {"org": self._org_id, "property": subject.property_id,
                  "start": subject.period_start, "end": subject.period_end})
-            owners.update(str(i) for i in result.scalars())
-            # After a year counted by the assigned month (#907) the payer of a payment caught up from that year
-            # belongs to the statement as well, for the same reason.
+            payers = {str(i) for i in result.scalars()}
+            # After a year counted by the assigned month (#907) the transition decides who has a payment to settle:
+            # a payer whose payments that year credited is left out of it, one with a payment caught up from that
+            # year belongs to the statement as well, for the same reason.
             scope_id = (await self._session.scalar(text(
                 "SELECT scope_id FROM accounting_scope_binding WHERE organization_id=:org AND settlement_run_id=:run"),
                 {"org": self._org_id, "run": subject.id}) if getattr(subject, '__tablename__', None) == 'settlement_run'
@@ -74,17 +85,9 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
             years = WegPaymentYearRepository(self._session, self._org_id)
             previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
             if previous is not None and previous.by_assigned_month:
-                owners.update(str(i) for i in await years.caught_up_owners(
-                    subject.property_id, previous, subject.period_start, subject.period_end))
-        if is_plan or getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG':
-            result = await self._session.execute(text(
-                "SELECT DISTINCT l.owner_profile_id FROM economic_plan_line l JOIN economic_plan p "
-                "ON p.id=l.economic_plan_id AND p.organization_id=l.organization_id "
-                "WHERE l.organization_id=:org AND p.property_id=:property AND p.id=:plan "
-                "AND l.line_type='OWNER_ADVANCE' AND l.owner_profile_id IS NOT NULL"),
-                {"org": self._org_id, "property": subject.property_id,
-                 "plan": subject.id if is_plan else subject.economic_plan_id})
-            owners.update(str(i) for i in result.scalars())
+                payers = {str(i) for i in await years.payers_to_settle(
+                    subject.property_id, previous, subject.period_start, subject.period_end, known=owners)}
+            owners.update(payers)
         return owners
 
     async def bank_accounts(self, property_id):

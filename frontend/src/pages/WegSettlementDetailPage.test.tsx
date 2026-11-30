@@ -213,7 +213,7 @@ it.each([
 });
 
 it.each([[{ previous_period_start: '2025-01-01', previous_period_end: '2025-12-31' }, true], [undefined, false]])(
-  'says that a statement carried payments over from a year counted by the assigned month only when it did: %j (#907)',
+  'names the year before in one sentence only when the statement froze that it counted by the assigned month: %j (#907)',
   async (payment_transition, shown) => {
     install([{ ...draft(), status: 'finalized' as const, engine_version: 'm4.16.0', ...(payment_transition ? { payment_transition } : {}),
       lines: [frozenLine('seller', seller, '7200.00')],
@@ -222,7 +222,7 @@ it.each([[{ previous_period_start: '2025-01-01', previous_period_end: '2025-12-3
     show();
     const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
     const sentence = 'Die Abrechnung für den vorherigen Zeitraum 01.01.2025 bis 31.12.2025 zählte Zahlungen nach dem zugeordneten Monat: '
-      + 'Zahlungen, die sie bereits berücksichtigt hat, zählen hier nicht erneut, Zahlungen, die sie nicht berücksichtigt hat, werden hier einmalig nachgeholt.';
+      + 'Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.';
     if (shown) expect(section).toHaveTextContent(sentence); else expect(section.textContent).not.toContain('zugeordneten Monat');
   });
 

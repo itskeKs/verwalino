@@ -462,8 +462,8 @@ class WegSettlementInput:
     # each unit, from engine m4.14.0.
     plan_units: tuple[UnitPlanInput, ...] = ()
     # The period of the statement that closes the day before this one and counted owner payments by their
-    # assigned month (#907, engine m4.16.0): the payments paid_advances and levy_paid hold were carried over from
-    # it. None for every other statement.
+    # assigned month (#907, engine m4.16.0): paid_advances and levy_paid were counted against it, so that each payment
+    # around their year end counts once. Set whether or not a payment was carried over; None for every other statement.
     previous_period: tuple[date, date] | None = None
 
 

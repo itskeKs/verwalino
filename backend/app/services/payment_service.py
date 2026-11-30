@@ -37,6 +37,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.types import OwnerPeriodInput
+from app.engine.payment_transition import (
+    HAUSGELD, LEVY, RESERVE, credited_before, net_received_in_period as transition_net_received,
+)
 from app.engine.reserve_ledger import covered_reserve
 from app.engine.rounding import distribute_amount
 from app.engine.mietkonto import (
@@ -51,7 +54,6 @@ from app.engine.mietkonto import (
     PaymentInput,
     account_statement,
     derive_advance_total,
-    derive_advance_total_for_period,
     derive_advance_credits_for_period,
     uncredited_advance_total,
     deposit_statement,
@@ -1194,30 +1196,9 @@ class PaymentService:
         return derive_advance_total([to_payment_input(p) for p in rows], filt)
 
     @staticmethod
-    def _assigned_month_credit(payment, period_start: date, period_end: date) -> Decimal:
-        """What a statement of engine m4.11.0 or earlier credited of one payment for its period, signed (#907).
-
-        The assigned month decided. A Hausgeld or reserve-share payment credited the share of the months it names
-        that lie in the period (`derive_advance_total_for_period`; a payment of a year without a month is spread
-        over the twelve months of that year, a month at a period boundary by its days), a levy payment counted whole
-        when its month lies in the period (`_scope_payments_to_period`), and a payment without an assigned year
-        counted whole by its value date. A draft, a reversed payment and a reversal credit nothing.
-        """
-        item = to_payment_input(payment)
-        if not item.is_booked or item.is_reversed or item.is_reversal:
-            return Decimal("0.00")
-        if payment.period_year is None or payment.payment_type == "SONDERZAHLUNG":
-            credited = (payment.amount if PaymentService._scope_payments_to_period([payment], period_start, period_end)
-                        else Decimal("0.00"))
-        else:
-            credited = derive_advance_total_for_period(
-                [item], AdvanceFilter(frozenset({payment.payment_type}), payment.period_year,
-                                      owner_profile_id=payment.owner_profile_id), period_start, period_end)
-        return credited if payment.direction == "IN" else -credited
-
-    @staticmethod
     def net_received_in_period(
         payments, payment_type: str, period_start: date, period_end: date, previous: PreviousStatement | None = None,
+        *, listed: bool = True,
     ) -> Decimal:
         """Net booked amount of one payment type received in the period, by value date.
 
@@ -1228,31 +1209,43 @@ class PaymentService:
         OUT reducing it. The owner account keeps `_scope_payments_to_period` (the assigned month).
 
         `previous` is the finalized statement that closes the day before the period and counted its payments by
-        the assigned month (engine m4.11.0 or earlier, #907). At that one year end each payment counts once, so both
-        years add up to what was received. Of a payment received in the period, what that statement credited is left
-        out; it credited a payment booked up to its finalization. A payment received in that statement's period
-        that the old rule assigns to a month of this period could not be counted there: what the statement did not
-        credit of it is caught up. Every other payment is counted as without `previous`.
+        the assigned month (engine m4.11.0 or earlier, #907): at that one year end the arithmetic of
+        `app.engine.payment_transition` leaves out what it credited and catches up what it could not count.
         """
-        selected = [p for p in payments if p.payment_type == payment_type]
-        total = account_statement([], [
-            to_payment_input(p) for p in selected if period_start <= p.value_date <= period_end]).ist_total
-        if previous is None:
-            return total
-        for p in selected:
-            received = period_start <= p.value_date <= period_end
-            if not received and not previous.period_start <= p.value_date <= previous.period_end:
-                continue
-            credited = PaymentService._assigned_month_credit(p, previous.period_start, previous.period_end)
-            # A statement credits only what existed when it was finalized, and had no levy block before m4.10.0.
-            if credited and (p.booked_at > previous.finalized_at
-                             or (payment_type == "SONDERZAHLUNG" and not previous.credited_levy_payments)):
-                credited = Decimal("0.00")
-            if received:
-                total -= credited
-            elif PaymentService._assigned_month_credit(p, period_start, period_end):
-                total += (p.amount if p.direction == "IN" else -p.amount) - credited
-        return total
+        return transition_net_received(payments, payment_type, period_start, period_end, previous, listed=listed)
+
+    @staticmethod
+    def _require_previous_year_reproduced(owner_profile_id: uuid.UUID, rows, previous: PreviousStatement, field: str) -> None:
+        """Refuse when what the previous statement froze for the owner is not what its payments make (#907).
+
+        What it credited is derived from the immutable payments as they were at its finalization. When that differs
+        from the figure it froze (a statement of an engine that counted differently than the rule modelled, such as an
+        m4.4.0 statement before separate reserve shares were credited), carrying a figure over would be a guess, so the
+        calculation is refused and the previous statement has to be corrected first. `field` is `paid_advances`
+        (the Hausgeld including the covered reserve share) or `levy_paid`.
+        """
+        if previous.paid is None or owner_profile_id not in previous.paid:
+            return
+        if field == 'paid_advances':
+            hausgeld = credited_before(rows, HAUSGELD, previous)
+            reserve = credited_before(rows, RESERVE, previous)
+            soll = (previous.plan_soll or {}).get(owner_profile_id)
+            derived = hausgeld if soll is None else hausgeld + covered_reserve(hausgeld, reserve, soll)
+            frozen, what = previous.paid[owner_profile_id], 'das gezahlte Hausgeld'
+        else:
+            derived, frozen, what = (credited_before(rows, LEVY, previous),
+                                     (previous.levy_paid or {}).get(owner_profile_id, Decimal('0.00')), 'die gezahlten Sonderzahlungen')
+        if derived != frozen:
+            raise HTTPException(422, {
+                'code': 'weg_previous_year_payments_mismatch', 'field': field,
+                'owner_profile_id': str(owner_profile_id),
+                'previous_period_start': previous.period_start.isoformat(),
+                'previous_period_end': previous.period_end.isoformat(),
+                'message': (f'Die Abrechnung {previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y} lässt sich '
+                            f'aus den gebuchten Zahlungen nicht nachvollziehen: {what} eines Eigentümers weicht von dem ab, '
+                            'was die Zahlungen zum Zeitpunkt ihrer Fertigstellung ergeben. Welche Zahlungen sie bereits '
+                            'berücksichtigt hat, lässt sich deshalb nicht bestimmen. Bitte korrigieren Sie diese Abrechnung '
+                            'und berechnen Sie die Abrechnung dieses Zeitraums danach erneut.')})
 
     async def derive_special_levy_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
@@ -1264,7 +1257,10 @@ class PaymentService:
         Soll as a whole (#405).
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        return self.net_received_in_period(rows, 'SONDERZAHLUNG', period_start, period_end, previous)
+        if previous is not None:
+            self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'levy_paid')
+        return self.net_received_in_period(
+            rows, LEVY, period_start, period_end, previous, listed=previous is None or previous.lists(owner_profile_id))
 
     async def derive_hausgeld_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
@@ -1286,8 +1282,11 @@ class PaymentService:
         late cash books the difference to the correction stored for that period.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        hausgeld = self.net_received_in_period(rows, 'HAUSGELD_VORSCHUSS', period_start, period_end, previous)
+        listed = previous is None or previous.lists(owner_profile_id)
+        if previous is not None:
+            self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'paid_advances')
+        hausgeld = self.net_received_in_period(rows, HAUSGELD, period_start, period_end, previous, listed=listed)
         if plan_soll is None:
             return hausgeld
-        reserve = self.net_received_in_period(rows, 'RUECKLAGENANTEIL', period_start, period_end, previous)
+        reserve = self.net_received_in_period(rows, RESERVE, period_start, period_end, previous, listed=listed)
         return hausgeld + covered_reserve(hausgeld, reserve, plan_soll)

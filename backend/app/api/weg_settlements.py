@@ -202,7 +202,7 @@ class OwnerBalanceOut(BaseModel):
 
 
 class PaymentTransitionOut(BaseModel):
-    """The previous statement whose payments counted by the assigned month were carried over (#907, engine m4.16.0)."""
+    """The previous statement that counted owner payments by the assigned month, which this one counted against (#907, engine m4.16.0)."""
 
     previous_period_start: date
     previous_period_end: date
