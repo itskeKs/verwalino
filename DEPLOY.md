@@ -889,9 +889,11 @@ does not notice that the key and the existing network differ):
 
 1. Run `bash scripts/self-host.sh stop`, so that no container uses the network.
 2. Set `VERWALINO_PROXY_SUBNET` in `.env.selfhost` to the free range.
-3. Run `bash scripts/self-host.sh doctor`. It still compares the range with the
-   installation's other networks (`verwalino_backend`, `verwalino_egress`) and
-   reports one that holds it.
+3. Run `bash scripts/self-host.sh doctor`. It compares the range with every Docker
+   network except `verwalino_proxy`, including the installation's other networks
+   (`verwalino_backend`, `verwalino_egress`). When it reports `FEHLER Proxy-Subnetz`,
+   repeat step 2 with another range and run `doctor` again; go on only after
+   `OK Proxy-Subnetz`. The installation stays stopped meanwhile.
 4. Remove the old network with `docker network rm verwalino_proxy`, so that `start`
    creates it with the new range. Compose 5.5.0 also replaces a network whose range
    changed by itself; older releases down to the supported 2.24 were not tested for that,
