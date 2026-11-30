@@ -66,6 +66,18 @@ const RESULT_CSS: Record<string, string> = {
   ABGELEHNT: "badge--rejected",
 };
 
+/** The confirmation of "Versammlung löschen": a planned meeting goes with its TOPs and Beschlüsse, so it names them. */
+function deleteMeetingConfirmation(topCount: number, resolutionCount: number): string {
+  const base = "Versammlung löschen? Nur geplante Versammlungen können gelöscht werden.";
+  const parts = [
+    topCount > 0 ? (topCount === 1 ? "1 TOP" : `${topCount} TOPs`) : null,
+    resolutionCount > 0 ? (resolutionCount === 1 ? "1 Beschluss" : `${resolutionCount} Beschlüsse`) : null,
+  ].filter((part): part is string => part !== null);
+  if (parts.length === 0) return base;
+  const single = parts.length === 1 && (topCount === 1 || resolutionCount === 1);
+  return `${base} ${parts.join(" und ")} dieser Versammlung ${single ? "wird" : "werden"} mit gelöscht.`;
+}
+
 function emptyResolutionForm(meetingId: string): ResolutionCreate {
   return {
     meeting_id: meetingId,
@@ -241,9 +253,7 @@ export function MeetingDetailPage() {
 
   async function handleDelete() {
     if (!meetingId) return;
-    const confirmed = window.confirm(
-      "Versammlung löschen? Nur geplante Versammlungen können gelöscht werden.",
-    );
+    const confirmed = window.confirm(deleteMeetingConfirmation(agendaItems.length, resolutions.length));
     if (!confirmed) return;
     setActionLoading(true);
     setActionError(null);
@@ -251,11 +261,8 @@ export function MeetingDetailPage() {
       await deleteMeeting(meetingId);
       window.location.href = "/versammlungen";
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409) {
-        setActionError(
-          "Fehler: Durchgeführte Versammlungen können nicht gelöscht werden.",
-        );
-      } else if (err instanceof ApiError) {
+      // The API says in German why the meeting stays (held, or a Beschluss is in the Beschluss-Sammlung).
+      if (err instanceof ApiError) {
         setActionError(err.message);
       } else {
         setActionError(String(err));
