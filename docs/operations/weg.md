@@ -263,6 +263,16 @@ with the adopted roof-repair resolution from 15 May under TOP 3. The earlier
 `scripts/acceptance/t33_special_levies_browser.cjs` predates mandatory resolution
 selection; the feature is the current creation-path check.
 
+## Deleting a planned meeting
+
+**Versammlung löschen** on a planned meeting deletes it together with its TOPs and resolutions. The confirmation names
+them („1 TOP und 2 Beschlüsse dieser Versammlung werden mit gelöscht“); each is deleted the way it is on its own and
+leaves its own audit event, and the meeting's event carries the numbers. A meeting stays, with a German reason from
+the API (409), when it has been held (`meeting_held`) or when one of its resolutions is entered into the
+Beschluss-Sammlung (`meeting_has_registered_resolution`): a register entry is immutable and keeps naming its
+resolution, and nothing of the meeting is deleted then. A meeting of another organization answers 404, as an unknown
+one does.
+
 ## Invitation to the owners' meeting
 
 „Einladung als PDF“ (invitation as PDF) in the meeting detail opens

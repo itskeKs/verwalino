@@ -119,6 +119,24 @@ def validate_payment_counterparty(
         raise payment_counterparty_error(payment_type)
 
 
+RETENTION_YEARS = 8
+LAST_VALUE_DATE = date(date.max.year - RETENTION_YEARS, 12, 31)
+
+
+def require_representable_value_date(value_date: date) -> None:
+    """Refuse a value date whose retention anchor (value date + 8 years) would not be a date any more.
+
+    The one place for single payments and the Hausgeld booking, which books its rows through them.
+    """
+    if value_date > LAST_VALUE_DATE:
+        raise HTTPException(422, {
+            "code": "PAYMENT_VALUE_DATE_OUT_OF_RANGE", "field": "value_date",
+            "message": (f"Das Wertstellungsdatum {value_date.day:02d}.{value_date.month:02d}.{value_date.year} "
+                        f"ist zu weit entfernt. Bitte wählen Sie ein Datum bis zum "
+                        f"{LAST_VALUE_DATE.day:02d}.{LAST_VALUE_DATE.month:02d}.{LAST_VALUE_DATE.year}."),
+        })
+
+
 def _compute_retention_until(value_date: date) -> date:
     """Aufbewahrungs-Anker for a booking record (m6 section 5; ADR-0003 #3).
 
@@ -126,8 +144,9 @@ def _compute_retention_until(value_date: date) -> date:
     provisional rule as cost_entry_service / invoice_document, O-1). The correct
     legal start per record type is to be confirmed by tax advisor before M9.
     """
+    require_representable_value_date(value_date)
     year_end = date(value_date.year, 12, 31)
-    return year_end.replace(year=year_end.year + 8)
+    return year_end.replace(year=year_end.year + RETENTION_YEARS)
 
 
 def to_payment_input(
@@ -309,6 +328,7 @@ class PaymentService:
         (ADR-0010) -- never client-chosen. A draft is freely editable; the
         bewusste `book` step freezes it.
         """
+        require_representable_value_date(value_date)
         context = FinancialScopeService(self._session, self._org_id, self._user_id)
         await context.lock_inputs()
         parents = await self._resolve_parents({
@@ -374,6 +394,8 @@ class PaymentService:
 
     async def update_draft(self, payment_id: uuid.UUID, updates: dict) -> Payment:
         """Update a draft payment. Booked payments cannot be edited (ADR-0009)."""
+        if updates.get("value_date") is not None:
+            require_representable_value_date(updates["value_date"])
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         payment = await self._repo.get_by_id(payment_id)
         if payment is None:
