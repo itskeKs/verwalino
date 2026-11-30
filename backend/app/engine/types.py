@@ -353,6 +353,11 @@ class WegCostPositionInput:
     declared_in_period: Decimal = Decimal("0.00")
     evidence_dates: tuple[date, ...] = ()
     declared_date: date | None = None
+    # PAYMENT_YEAR: the gross paid before the period, in a year that a finalized statement already closed, which
+    # that statement did not charge (a bank line assigned after its finalization, or a cost that a statement of
+    # an earlier engine left out because its service period lay elsewhere). It is charged once, here; its
+    # bank-line dates are part of `evidence_dates`.
+    caught_up: Decimal = Decimal("0.00")
     # PAYMENT_YEAR: the gross and the reserve financing that finalized statements already charged for this
     # cost chain.
     charged_before: Decimal = Decimal("0.00")

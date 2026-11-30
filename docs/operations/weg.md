@@ -152,11 +152,17 @@ and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charge
   lines. The refusal names the invoice; its card „Zahlung der Kosten klären“ offers, per cost, „Gezahlt am Datum“
   (date and community account) or „Im Abrechnungsjahr nicht gezahlt“. The declaration covers the whole open
   amount of the cost, is saved with „Datengrundlage bestätigen“ and counts only for this statement; a payment dated after
-  the year, or „nicht gezahlt“, charges nothing in this year, and the same cost is asked again in the next year.
-- **Finalized statements** keep their figures, hash and PDF. A cost chain that a statement of an earlier engine charged by days
-  keeps the day share for its remaining days: after 1.840,00 € in 2024 the insurance above charges 1.810,00 € in 2025. Drafts
-  follow the new rule at their next calculation. A payment above what finalized statements left of a cost refuses the
-  calculation, naming the cost.
+  the year, or „nicht gezahlt“, charges nothing in this year, and the same cost is asked again in the next year. A payment
+  dated before the year is refused in German: it belongs to the statement of the year it was paid in; assign its bank line
+  instead.
+- **Finalized statements** keep their figures, hash and PDF. A cost chain that a finalized statement charged by days
+  keeps the day share for its remaining days: after 1.840,00 € in 2024 the insurance above charges 1.810,00 € in 2025, and a
+  correction of 2024 afterwards charges 1.840,00 € again. Drafts follow the new rule at their next calculation. A payment above
+  what finalized statements left of a cost refuses the calculation, naming the cost (for example a payment declared in a
+  finalized year and its real bank line assigned afterwards).
+- **A payment of an already finalized year that was not charged there** is charged once by the next statement, with its own
+  date in the note: insurance 1.200,00 € for 2025 paid on 15.12.2024 while 2024 was finalized without it adds 1.200,00 € to 2025
+  („gezahlt am 15.12.2024“). A bank line of a year that no finalized statement closed is charged by the statement of that year.
 
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 

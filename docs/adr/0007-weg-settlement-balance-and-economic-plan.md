@@ -361,7 +361,10 @@ that tops up the current account and never a payment of a cost, so reserve finan
 paid to the supplier and never counted a second time. A cost without a bank line is not guessed: the calculation is refused
 until the manager assigns a line or declares one payment date and one community account for the remainder, or that it was not
 paid in the year (the declaration is part of the attested coverage, like the paid advances). What finalized statements charged
-caps what a later statement may charge for the same cost chain; a chain that a statement of an engine before `m4.15.0` charged
-by days keeps the day share for its remaining days. Engine `m4.15.0`; finalized statements keep figures, hash and PDF
+caps what a later statement may charge for the same cost chain; a chain that any finalized statement charged by days (every
+statement of an engine before `m4.15.0`, and the day-share position that `m4.15.0` froze for such a chain) keeps the day share
+for its remaining days; a payment of a year that a finalized statement closed and did not charge is charged once by the next
+statement, so that over all statements every cost is charged exactly once. A declared payment date before the statement year is
+refused. Engine `m4.15.0`; finalized statements keep figures, hash and PDF
 (ADR 0003), drafts follow the new rule at their next computation. Details and examples:
 [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §4.3.2.

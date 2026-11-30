@@ -2298,7 +2298,9 @@ WEG)”, #900); the PDF has the same blocks and rows.
 
 From engine `m4.15.0` a cost line names its payment instead of its service days: the note under the position reads
 “gezahlt am 15.07.2024” (several bank lines: the dates separated by commas), “laut Erklärung gezahlt am 30.12.2024” for a
-payment the manager declared, and for a part payment “(Zahlung 500,00 € von 1.200,00 €)” after the date. Only heating and
+payment the manager declared, and for a part payment “(Zahlung 500,00 € von 1.200,00 €)” after the date. A payment of an
+earlier year that its finalized statement did not charge is charged by the next statement and carries its own date in the
+note (“gezahlt am 15.12.2024”). Only heating and
 hot water keep a time share (“92 / 365 Tage” in the PDF column “Zeitanteil”). Page and PDF carry one sentence above the owner
 blocks (below the cost table in the PDF): “Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder
 vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.”

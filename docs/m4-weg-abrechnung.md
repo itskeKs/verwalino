@@ -707,8 +707,11 @@ the process.
 consumption period** (owner decisions on #787 of 2026-11-22 and 2026-11-23, and of 2026-11-28 on #903). The service-period
 rule below, windowed by days, stays in force for exactly two kinds of positions: the codes `HEIZUNG_ZENTRAL` and
 `WARMWASSER_ZENTRAL` (the metering service `MESSDIENST` and `CO2_KOSTEN` follow the year of payment) and a cost chain that a
-finalized statement of an engine before `m4.15.0` charged by days (*legacy chain*: it keeps the day share for its remaining
-days, so 2024 finalized at 1.840,00 € means 2025 charges 1.810,00 € — never 0,00 € and never 3.650,00 € twice).
+finalized statement charged by days (*legacy chain*: every statement of an engine before `m4.15.0`, and the day-share position
+that `m4.15.0` itself froze for such a chain; it keeps the day share for its remaining days, so 2024 finalized at 1.840,00 €
+means 2025 charges 1.810,00 € — never 0,00 € and never 3.650,00 € twice, and correcting 2024 afterwards charges 1.840,00 €
+again, not 3.650,00 €). Whatever a finalized, non-superseded statement of the scope froze counts as charged, whichever side of
+the run's period it lies on; what none of them charged is charged by the next statement (*transition*, below).
 
 *Evidence.* The payment of a cost is its assigned outgoing bank lines (`bank_transaction.cost_entry_id`) on a **community
 account** of the run's accounting scope: type `LAUFEND` or `RUECKLAGE`, never `KAUTION`, never an account of another scope.
@@ -720,9 +723,12 @@ never evidence; the expense is the payment to the supplier from the current acco
 a cost and does not reduce it.
 
 *Charged amount.* A payment-year position is charged with the evidence inside the settlement period (plus a declared payment,
-below), capped at its gross amount minus what the finalized, non-superseded WEG statements of the scope already charged for
-the chain (`inputs.cost_positions[].paid_in_period` of their snapshots); above the cap the run is refused with 422
-`weg_cost_payment_exceeds_cost` naming the cost. Reserve financing (ADR-0013) is deducted from the amount charged, at most that
+below, and what the transition adds), capped at its gross amount minus what the finalized, non-superseded WEG statements of the
+scope already charged for the chain (`inputs.cost_positions[].paid_in_period` plus `caught_up` of their snapshots); above the cap
+the run is refused with 422 `weg_cost_payment_exceeds_cost` naming the cost, the amount to charge and the amount charged before
+(for example 480,00 € declared as paid in the finalized 2024 statement and the real bank line of 08.01.2025 assigned later: 2025
+is refused with „… über 480,00 € soll in diesem Abrechnungszeitraum mit 480,00 € umgelegt werden, und frühere finalisierte
+Abrechnungen haben bereits 480,00 € davon umgelegt …“, never as an unknown payment of −480,00 €). Reserve financing (ADR-0013) is deducted from the amount charged, at most that
 amount; a rest is deducted in the next year that charges the cost (`reserve_deducted`). Examples (hand-computed, §9.1 item
 13): insurance 3.650,00 € for 01.07.2024–30.06.2025 paid 15.07.2024 → **3.650,00 € in 2024 and 0,00 € in 2025**; Hausmeister
 1.200,00 € invoiced 10.12.2024, 500,00 € paid 20.12.2024 and 700,00 € paid 15.01.2025 → 500,00 € and 700,00 €; Gartenpflege
@@ -734,17 +740,32 @@ amounts of two consecutive years add up to its evidence in both years.
 *Unknown is not zero.* Compute and finalize refuse with 422 `financial_inputs_incomplete` (blocker codes in `blockers[]`)
 (a) while an outgoing bank line of the period on a community account is still „Neu“ (`bank_transaction_unassigned`) and
 (b) for every non-heating, non-legacy cost with an invoice date up to the period end whose remainder (gross − all assigned bank
-lines − what finalized statements charged on a declaration) has neither bank line nor declaration (`cost_payment_missing`, with
-the invoice and the open amount). The German message names the invoice and both ways out: assign a bank line, or declare on the
+lines − what finalized statements charged on a declaration) is positive and has neither bank line nor declaration
+(`cost_payment_missing`, with the invoice and the open amount). A cost already covered above its gross amount has no open
+amount: it is no unknown payment and the message never names a negative amount; the cap refuses it when it would be charged
+twice. The German message names the invoice and both ways out: assign a bank line, or declare on the
 draft one payment date and one community account for the whole remainder, or „im Jahr nicht gezahlt“. The declaration is
 `cost_payments[]` of the compute request (`{cost_entry_id, paid_on, bank_account_id}`; `paid_on` and `bank_account_id` both
 null for „not paid in the year“) and part of the attested coverage values, like `paid_advances`. A declared date inside the
-year is evidence of that date; a declared date before or after the year charges nothing this year. A declaration for a cost
-that has nothing left to declare, for an account that is no community account of the scope, or twice for one cost is refused
-(`weg_cost_payment_not_declarable`, `weg_cost_payment_account`, `weg_cost_payment_duplicate`).
+year is evidence of that date; a declared date after the year charges nothing this year. A declared date before the
+year is refused (`weg_cost_payment_before_period`: a payment of an earlier year belongs to the statement of that year, and an
+assigned bank line is caught up by the transition below). A declaration for a cost that has nothing left to declare, for an
+account that is no community account of the scope, or twice for one cost is refused (`weg_cost_payment_not_declarable`,
+`weg_cost_payment_account`, `weg_cost_payment_duplicate`).
+
+*Transition: every cost is charged exactly once over all statements.* Two reads of the finalized statements of the scope
+(`weg_cost_payment_repo.fold_statements`) decide it. (1) A chain with a position charged by days in any of them is *legacy*: it
+stays by days, so a cost is never charged by days in one year and in full in another. (2) A payment-year chain charges, in the
+first statement after a year that a finalized statement closed, the bank lines dated in that closed year which that statement
+did not charge (`caught_up`, oldest lines first, a declared part is no evidence): insurance 1.200,00 € for calendar 2025, paid
+15.12.2024 while 2024 was finalized without it, gives 7.000,00 € + 1.200,00 € = **8.200,00 €** in 2025, and the line says „gezahlt
+am 15.12.2024“; the 2026 statement then finds it charged. A bank line dated in a year that no finalized statement closed is not
+caught up: the statement of that year charges it. Hand figures: 2024 finalized by an engine before `m4.15.0` at 1.840,00 €,
+2025 1.810,00 €, and 2024 corrected afterwards 1.840,00 € again, 3.650,00 € in total.
 
 *Statement.* A payment-year line has no time share (`time_share_days` is empty) and its note names the payment: „gezahlt am
-15.07.2024“, „laut Erklärung gezahlt am 30.12.2024“, and for a part payment „(Zahlung 500,00 € von 1.200,00 €)“. Page and PDF of a
+15.07.2024“ (the date of a caught-up payment too), „laut Erklärung gezahlt am 30.12.2024“, and for a part payment „(Zahlung
+500,00 € von 1.200,00 €)“. Page and PDF of a
 statement from `m4.15.0` on carry one sentence on the rule; a statement of an earlier engine renders as before, byte for byte.
 Finalized statements keep figures, hash and PDF (ADR-0003); a draft follows the new rule at its next compute.
 
@@ -1238,7 +1259,7 @@ There are **no** real WEG sample settlements. Test cases are **synthetic**, deri
 11. **Short plan (#602):** 3.000,00 € for 01.07.–30.09.2025, one unit/owner → 3 × 1.000,00 € on plan, ledger and statement; 1.000,00 € over three months 333,34/333,33/333,33; one month 3.000,00 €; a year end inside the plan; first and last month partly covered; thirteen touched months → twelve; a transfer on 16.08. (Karl 1.483,87 €, Lena 1.516,13 €); co-owner lines 1.500,01 €/1.499,99 € keep their cents (§5.3a).
 12. **Co-owner shares (#404):** two units of 500 MEA, Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 → 500,00 / 250,00 / 250,00 (0,5 / 0,5 and 60 / 40 equal 0,6 / 0,4); a July joiner (Anna 0,5 all year, Bernd 0,5 from 01.07.) → 747,95 / 252,05; 0,7 / 0,3 from July → 848,77 / 151,23; a sole owner weighs 1 for any stored share; 0,6 / 0,3, 60 / 30, 1 / 1, 33,33 × 3 are refused naming the unit and the first wrong span, thirds as stored are accepted (§4.3.3).
 12. **Mid-month plan edges (#662):** 3.000,00 € for 15.07.–10.09.2026 → 3 × 1.000,00 €; sold 10.07. seller 0,00 €/buyer 3.000,00 €; sold 20.07. seller 294,12 €/buyer 2.705,88 €; sold 05.09. seller 2.400,00 €/buyer 600,00 €; sold 20.09. seller 3.000,00 €/buyer 0,00 €; ledger, dunning, Hausgeld offer and settlement Soll agree (§5.3a).
-13. **Costs by payment (#903, engine `m4.15.0`):** `backend/tests/engine/test_golden_weg.py` class `TestGolden11PaymentYear`: insurance 3.650,00 € for 01.07.2024–30.06.2025 paid 15.07.2024 → 3.650,00 € / 0,00 €; Hausmeister 500,00 € / 700,00 €; Gartenpflege 0,00 € / 480,00 €; cap; reserve financing 0,00 € / 2.000,00 € and the rest of a financing above the first payment; heating 1.932,00 € / 5.733,00 € with the insurance in the same run (Gesamtkosten 5.582,00 € / 5.733,00 €); two consecutive years add up to the payments; uneven split over units to the cent (§4.3.2).
+13. **Costs by payment (#903, engine `m4.15.0`):** `backend/tests/engine/test_golden_weg.py` class `TestGolden11PaymentYear`: insurance 3.650,00 € for 01.07.2024–30.06.2025 paid 15.07.2024 → 3.650,00 € / 0,00 €; Hausmeister 500,00 € / 700,00 €; Gartenpflege 0,00 € / 480,00 €; cap, also with a declared payment and a later bank line (480,00 € + 480,00 € refused); reserve financing 0,00 € / 2.000,00 € and the rest of a financing above the first payment; heating 1.932,00 € / 5.733,00 € with the insurance in the same run (Gesamtkosten 5.582,00 € / 5.733,00 €); two consecutive years add up to the payments; uneven split over units to the cent; legacy chain 1.840,00 € / 1.810,00 €; a payment of a closed year caught up: 7.000,00 € + 1.200,00 € = 8.200,00 € (§4.3.2). The transition across finalized statements: `backend/tests/test_weg_cost_payment.py` (insurance 1.200,00 € paid 15.12.2024 → 8.200,00 € in 2025; insurance 3.650,00 € by days 1.840,00 € / 1.810,00 € and 2024 corrected → 1.840,00 €; a declaration before the year refused; the cap message for 480,00 € and 480,00 €) and its folds without a database.
 
 Each golden test checks **not only the final total** but the **individual line amounts, key base values, subtotals, balance, and reserve development** against the hand calculation (otherwise a compensating double error slips through — M3 discipline).
 

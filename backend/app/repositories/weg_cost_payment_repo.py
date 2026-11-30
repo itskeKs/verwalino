@@ -11,16 +11,14 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# The first engine that charges a cost by its payment. A finalized statement of an earlier engine charged
-# every cost by its service period.
-PAYMENT_YEAR_ENGINE = (4, 15, 0)
 COMMUNITY_ACCOUNT_TYPES = ("LAUFEND", "RUECKLAGE")
 _MAX_CHAIN = 100
 
@@ -44,31 +42,90 @@ class UnassignedDebit:
     counterparty: str | None
 
 
+_ZERO = Decimal("0.00")
+_PAYMENT_YEAR = "PAYMENT_YEAR"
+
+
 @dataclass(frozen=True)
 class FrozenCharge:
     """What the finalized statements of the scope charged for one current cost (its whole chain).
 
-    `legacy`: a finalized statement of an engine before `m4.15.0` charged the chain by its service
-    period, so it keeps that rule for its remaining days. `charged`, `declared` and `reserve_deducted`
-    sum the payment-year positions of the statements since: the gross charged, the part of it that was
-    a declaration and the reserve financing deducted from it.
+    `legacy`: a finalized statement charged the chain by its service period (a position without the
+    payment-year basis: every statement of an engine before `m4.15.0`, and the day-share position of a
+    chain that a later statement kept by days), so the chain keeps that rule for its remaining days.
+    `charged`, `declared` and `reserve_deducted` sum the payment-year positions of the statements: the
+    gross charged, the part of it that was a declaration and the reserve financing deducted from it.
+    `earlier_evidence` is the part of `charged` that was bank-line evidence and was charged by statements
+    that end before the run's period.
     """
 
     legacy: bool = False
-    charged: Decimal = Decimal("0.00")
-    declared: Decimal = Decimal("0.00")
-    reserve_deducted: Decimal = Decimal("0.00")
+    charged: Decimal = _ZERO
+    declared: Decimal = _ZERO
+    reserve_deducted: Decimal = _ZERO
+    earlier_evidence: Decimal = _ZERO
 
 
-def engine_before_payment_year(engine_version: str | None) -> bool:
-    """Whether a statement's engine version is older than `m4.15.0`; a missing or unreadable one is."""
-    try:
-        parts = tuple(int(part) for part in (engine_version or "").removeprefix("m").split("."))
-    except ValueError:
-        return True
-    width = max(len(parts), len(PAYMENT_YEAR_ENGINE))
-    padded = parts + (0,) * (width - len(parts))
-    return padded < PAYMENT_YEAR_ENGINE + (0,) * (width - len(PAYMENT_YEAR_ENGINE))
+@dataclass(frozen=True)
+class FrozenCharges:
+    """The charges of all finalized statements around a run, and the periods those before it closed."""
+
+    by_cost: dict[uuid.UUID, FrozenCharge]
+    earlier_periods: tuple[tuple[date, date], ...] = ()
+
+    def of(self, cost_id: uuid.UUID) -> FrozenCharge:
+        return self.by_cost.get(cost_id, FrozenCharge())
+
+    def caught_up(self, cost_id: uuid.UUID, lines: Iterable[BankEvidence], start: date) -> tuple[Decimal, tuple[date, ...]]:
+        """What a year closed before `start` left uncharged of the cost's bank lines, with the lines' dates.
+
+        A line dated in the period of a finalized statement before the run belongs to that statement. If
+        that statement did not charge it (the line was assigned after its finalization, or the cost was
+        left out because its service period lay elsewhere), nothing else ever would: the run charges it
+        once. What the earlier statements charged as evidence is taken off the oldest lines first. A line
+        in a year that no finalized statement closed is not caught up; its own statement charges it.
+        """
+        left = self.of(cost_id).earlier_evidence
+        amount, dates = _ZERO, []
+        for line in lines:
+            if line.value_date >= start or not any(a <= line.value_date <= b for a, b in self.earlier_periods):
+                continue
+            taken = min(left, line.amount)
+            left -= taken
+            if line.amount > taken:
+                amount += line.amount - taken
+                dates.append(line.value_date)
+        return amount, tuple(dates)
+
+
+def fold_statements(statements: Iterable[tuple[date, date, list | None]], current_cost_of, start: date) -> FrozenCharges:
+    """Fold the cost positions of finalized statements (period start, period end, positions) into charges.
+
+    A position of the payment-year basis adds what it charged to its chain; any other position was charged
+    by days and makes the chain legacy. `start` is the first day of the run, which tells the statements
+    before it from those after it.
+    """
+    charges: dict[uuid.UUID, FrozenCharge] = {}
+    earlier: list[tuple[date, date]] = []
+    for period_start, period_end, positions in statements:
+        before_run = period_end < start
+        if before_run:
+            earlier.append((period_start, period_end))
+        for position in positions or []:
+            cost = current_cost_of(uuid.UUID(position["cost_entry_id"]))
+            if cost is None:
+                continue
+            before = charges.get(cost, FrozenCharge())
+            if position.get("charge_basis") != _PAYMENT_YEAR:
+                charges[cost] = replace(before, legacy=True)
+                continue
+            charged = Decimal(position["paid_in_period"]) + Decimal(position["caught_up"])
+            declared = Decimal(position["declared_in_period"])
+            charges[cost] = FrozenCharge(
+                before.legacy, before.charged + charged, before.declared + declared,
+                before.reserve_deducted + Decimal(position["reserve_deducted"]),
+                before.earlier_evidence + (charged - declared if before_run else _ZERO))
+    return FrozenCharges(charges, tuple(earlier))
 
 
 class WegCostPaymentRepository:
@@ -147,35 +204,22 @@ class WegCostPaymentRepository:
 
     async def frozen_charges(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date, current_cost_of,
-    ) -> dict[uuid.UUID, FrozenCharge]:
+    ) -> FrozenCharges:
         """What the finalized, non-superseded WEG statements of the scope charged, per current cost.
 
         Statements whose period overlaps the run's are left out: the same period is a statement this run
         replaces, and the period conflict rule keeps any other overlap out of finalization.
         """
         rows = await self._session.execute(text(
-            "SELECT r.engine_version, r.snapshot_payload->'inputs'->'cost_positions' AS positions "
+            "SELECT r.period_start, r.period_end, r.snapshot_payload->'inputs'->'cost_positions' AS positions "
             "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
             "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' AND r.superseded_by_id IS NULL "
             "AND NOT (r.period_start<=:end AND r.period_end>=:start) "
             "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
-            "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id)"),
+            "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
+            "ORDER BY r.period_start"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start, "end": end})
-        charges: dict[uuid.UUID, FrozenCharge] = {}
-        for row in rows:
-            legacy = engine_before_payment_year(row.engine_version)
-            positions = json.loads(row.positions) if isinstance(row.positions, str) else row.positions
-            for position in positions or []:
-                cost = current_cost_of(uuid.UUID(position["cost_entry_id"]))
-                if cost is None:
-                    continue
-                before = charges.get(cost, FrozenCharge())
-                if legacy:
-                    charges[cost] = FrozenCharge(True, before.charged, before.declared, before.reserve_deducted)
-                elif position.get("charge_basis") == "PAYMENT_YEAR":
-                    charges[cost] = FrozenCharge(
-                        before.legacy,
-                        before.charged + Decimal(position["paid_in_period"]),
-                        before.declared + Decimal(position["declared_in_period"]),
-                        before.reserve_deducted + Decimal(position["reserve_deducted"]))
-        return charges
+        return fold_statements(
+            ((row.period_start, row.period_end, json.loads(row.positions) if isinstance(row.positions, str) else row.positions)
+             for row in rows),
+            current_cost_of, start)

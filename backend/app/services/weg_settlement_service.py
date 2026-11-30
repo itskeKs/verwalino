@@ -79,7 +79,7 @@ from app.repositories.audit_repo import AuditRepository
 from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
-from app.repositories.weg_cost_payment_repo import FrozenCharge, WegCostPaymentRepository
+from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.repositories.settlement_repo import (
     SettlementLineRepository,
@@ -140,17 +140,18 @@ def _german_amount(amount: Decimal) -> str:
 
 
 def _cost_cap_refusal(exc: WegCostCapError) -> dict:
-    """The structured 422 of a cost that was paid more than finalized statements left of it (#903)."""
+    """The structured 422 of a cost that would be charged more than finalized statements left of it (#903)."""
     return {
         'code': 'weg_cost_payment_exceeds_cost',
         'cost_entry_id': str(exc.cost_entry_id), 'category_code': exc.category_code,
-        'gross_amount': str(exc.gross_amount), 'paid_in_period': str(exc.paid_in_period),
+        'gross_amount': str(exc.gross_amount), 'charged': str(exc.charged),
         'charged_before': str(exc.charged_before),
         'message': (
-            f'Die Kostenposition „{exc.label}“ über {_german_amount(exc.gross_amount)} € wurde im Abrechnungszeitraum '
-            f'mit {_german_amount(exc.paid_in_period)} € bezahlt, und frühere finalisierte Abrechnungen haben bereits '
-            f'{_german_amount(exc.charged_before)} € davon umgelegt. Zusammen wäre mehr als der Rechnungsbetrag '
-            f'umgelegt. Bitte prüfen Sie die Bankzuordnungen und Zahlungserklärungen der Position.'),
+            f'Die Kostenposition „{exc.label}“ über {_german_amount(exc.gross_amount)} € soll in diesem '
+            f'Abrechnungszeitraum mit {_german_amount(exc.charged)} € umgelegt werden, und frühere finalisierte '
+            f'Abrechnungen haben bereits {_german_amount(exc.charged_before)} € davon umgelegt. Zusammen wäre mehr '
+            f'als der Rechnungsbetrag umgelegt. Bitte prüfen Sie die Bankzuordnungen und Zahlungserklärungen der '
+            f'Position.'),
     }
 
 
@@ -872,7 +873,7 @@ class WegSettlementService:
                 evidence.setdefault(cost, []).append(line)
         frozen = await payments.frozen_charges(run.property_id, scope_id, start, end, current_cost_of)
         entries = await self._runs.weg_cost_entries(run.property_id, start, end, [
-            cost for cost, lines in evidence.items() if any(start <= line.value_date <= end for line in lines)])
+            cost for cost, lines in evidence.items() if any(line.value_date <= end for line in lines)])
         declarations = {declaration.cost_entry_id: declaration for declaration in extras.cost_payments}
 
         positions: list[WegCostPositionInput] = []
@@ -887,7 +888,7 @@ class WegSettlementService:
                 )
             if category.reserve_relevant:
                 continue  # a reserve contribution stays outside the costs
-            charge = frozen.get(entry.id, FrozenCharge())
+            charge = frozen.of(entry.id)
             base = dict(
                 cost_entry_id=entry.id, category_id=entry.cost_category_id, category_code=category.code,
                 label=category.label, gross_amount=entry.gross_amount,
@@ -903,9 +904,12 @@ class WegSettlementService:
             lines = evidence.get(entry.id, [])
             in_period = [line for line in lines if start <= line.value_date <= end]
             paid = sum((line.amount for line in in_period), zero)
+            caught_up, caught_dates = frozen.caught_up(entry.id, lines, start)
             remainder = entry.gross_amount - sum((line.amount for line in lines), zero) - charge.declared
             declared_in, declared_on = zero, None
-            if remainder != 0:
+            # Something is open only on the side of the gross amount; a cost already covered above it is not
+            # an unknown payment but the cap's to refuse (below, in the engine).
+            if remainder * entry.gross_amount > 0:
                 declarable.add(entry.id)
                 declaration = declarations.get(entry.id)
                 if declaration is None:
@@ -913,15 +917,16 @@ class WegSettlementService:
                         unknown.append({
                             'cost_entry_id': str(entry.id), 'category_code': category.code, 'label': category.label,
                             'document_number': entry.document_number, 'invoice_date': entry.invoice_date.isoformat(),
-                            'gross_amount': str(entry.gross_amount), 'remainder': str(remainder)})
+                            'gross_amount': str(entry.gross_amount), 'remainder': str(abs(remainder))})
                 elif declaration.paid_on is not None and start <= declaration.paid_on <= end:
                     declared_in, declared_on = remainder, declaration.paid_on
                     paid += remainder
-            if paid == 0:
+            if paid + caught_up == 0:
                 continue
             positions.append(WegCostPositionInput(
                 **base, charge_basis=CHARGE_PAYMENT_YEAR, paid_in_period=paid, declared_in_period=declared_in,
-                evidence_dates=tuple(sorted({line.value_date for line in in_period})), declared_date=declared_on,
+                caught_up=caught_up, declared_date=declared_on,
+                evidence_dates=tuple(sorted({line.value_date for line in in_period} | set(caught_dates))),
                 charged_before=charge.charged, reserve_deducted_before=charge.reserve_deducted))
 
         for declaration in extras.cost_payments:
@@ -930,6 +935,13 @@ class WegSettlementService:
                     'code': 'weg_cost_payment_not_declarable', 'cost_entry_id': str(declaration.cost_entry_id),
                     'message': 'Die Zahlungserklärung gehört zu keiner Kostenposition, deren Zahlung noch offen ist. '
                                'Bitte entfernen Sie die Erklärung und prüfen Sie die Bankzuordnungen.'})
+            if declaration.paid_on is not None and declaration.paid_on < start:
+                raise HTTPException(422, {
+                    'code': 'weg_cost_payment_before_period', 'cost_entry_id': str(declaration.cost_entry_id),
+                    'message': f'Die Zahlung kann nicht mit einem Datum vor dem Abrechnungszeitraum erklärt werden: '
+                               f'{declaration.paid_on:%d.%m.%Y} liegt vor dem {start:%d.%m.%Y}. Eine früher gezahlte '
+                               f'Position gehört in die Abrechnung des Jahres der Zahlung; bitte ordnen Sie einen '
+                               f'Bankumsatz zu oder erklären Sie ein Datum im Abrechnungszeitraum.'})
             if declaration.bank_account_id is not None and declaration.bank_account_id not in accounts:
                 raise HTTPException(422, {
                     'code': 'weg_cost_payment_account', 'cost_entry_id': str(declaration.cost_entry_id),

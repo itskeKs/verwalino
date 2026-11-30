@@ -116,22 +116,22 @@ class WegShareSumError(WegValidationError):
 
 
 class WegCostCapError(WegValidationError):
-    """A cost paid in the period exceeds what finalized statements left of it (#903).
+    """A cost charged in the period exceeds what finalized statements left of it (#903).
 
-    The payments of the period plus what finalized statements already charged for the cost would
-    exceed its gross amount: the same money counted twice. Structured so the service answers with a
-    code and the cost, never by parsing the message.
+    The amount charged now plus what finalized statements already charged for the cost would exceed
+    its gross amount: the same money counted twice. Structured so the service answers with a code and
+    the cost, never by parsing the message.
     """
 
-    def __init__(self, pos: WegCostPositionInput, paid: Decimal, charged_before: Decimal) -> None:
+    def __init__(self, pos: WegCostPositionInput, charged: Decimal, charged_before: Decimal) -> None:
         self.cost_entry_id = pos.cost_entry_id
         self.category_code = pos.category_code
         self.label = pos.label
         self.gross_amount = pos.gross_amount
-        self.paid_in_period = paid
+        self.charged = charged
         self.charged_before = charged_before
         super().__init__(
-            f"Cost {pos.category_code} ({pos.cost_entry_id}): {paid} paid in the period plus {charged_before} "
+            f"Cost {pos.category_code} ({pos.cost_entry_id}): {charged} to charge plus {charged_before} "
             f"charged by finalized statements exceed its gross amount {pos.gross_amount} (escalate, #903)."
         )
 
@@ -226,12 +226,13 @@ def _effective_total(pos: WegCostPositionInput) -> Decimal:
 def payment_year_charge(pos: WegCostPositionInput) -> tuple[Decimal, Decimal, Decimal]:
     """(gross charged, reserve financing deducted, net for the owners) of a PAYMENT_YEAR position (#903).
 
-    The gross charged is what was paid inside the settlement period. Reserve financing (ADR-0013) is
-    deducted from it, at most that amount; what the financing exceeds the payments of this period
-    stays to be deducted in the next period that charges the cost, so what earlier statements
-    deducted (`reserve_deducted_before`) is not deducted twice.
+    The gross charged is what was paid inside the settlement period plus what an earlier, already
+    finalized year left uncharged (`caught_up`). Reserve financing (ADR-0013) is deducted from it, at
+    most that amount; what the financing exceeds the payments of this period stays to be deducted in
+    the next period that charges the cost, so what earlier statements deducted
+    (`reserve_deducted_before`) is not deducted twice.
     """
-    charged = pos.paid_in_period
+    charged = pos.paid_in_period + pos.caught_up
     open_financing = max(Decimal("0.00"), pos.reserve_funded_amount - pos.reserve_deducted_before)
     deducted = min(max(charged, Decimal("0.00")), open_financing)
     return charged, deducted, charged - deducted
@@ -406,9 +407,10 @@ def _validate(inp: WegSettlementInput) -> None:
                 raise WegValidationError(
                     f"Cost position {pos.category_code} ({pos.cost_entry_id}) has invalid reserve financing"
                 )
-            total = pos.paid_in_period + pos.charged_before
+            charged = pos.paid_in_period + pos.caught_up
+            total = charged + pos.charged_before
             if (pos.gross_amount >= 0 and total > pos.gross_amount) or (pos.gross_amount < 0 and total < pos.gross_amount):
-                raise WegCostCapError(pos, pos.paid_in_period, pos.charged_before)
+                raise WegCostCapError(pos, charged, pos.charged_before)
         elif pos.reserve_funded_amount < 0 or (pos.reserve_funded_amount and _effective_total(pos) < 0):
             raise WegValidationError(
                 f"Cost position {pos.category_code} ({pos.cost_entry_id}) has invalid reserve financing"
@@ -922,8 +924,9 @@ def _payment_note(pos: WegCostPositionInput) -> str:
     if pos.declared_date is not None:
         parts.append("laut Erklärung gezahlt am " + _german_date(pos.declared_date))
     note = "; ".join(parts)
-    if pos.paid_in_period != pos.gross_amount:
-        note += f" (Zahlung {_german_money(pos.paid_in_period)} € von {_german_money(pos.gross_amount)} €)"
+    charged = pos.paid_in_period + pos.caught_up
+    if charged != pos.gross_amount:
+        note += f" (Zahlung {_german_money(charged)} € von {_german_money(pos.gross_amount)} €)"
     return note
 
 

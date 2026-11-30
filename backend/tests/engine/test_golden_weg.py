@@ -1907,13 +1907,14 @@ class TestGolden15SpitzePerUnit:
 #   a SERVICE_PERIOD position (heating, hot water, a legacy chain) keeps the day share of #403.
 # ===========================================================================
 def _paid(gross, paid, *, sp, dates, cost=50, code="GEBAEUDEVERSICHERUNG", before="0.00", funded="0.00",
-          deducted_before="0.00", declared=None, key="MEA", cost_group="UMLAGEFAEHIG"):
-    """A PAYMENT_YEAR position: `paid` inside the period (`dates` are its bank lines, `declared` a declared date)."""
+          deducted_before="0.00", declared=None, key="MEA", cost_group="UMLAGEFAEHIG", caught="0.00"):
+    """A PAYMENT_YEAR position: `paid` inside the period (`dates` are its bank lines, `declared` a declared date),
+    `caught` what an earlier, already finalized year left uncharged."""
     return WegCostPositionInput(
         cost_entry_id=_U(cost), category_id=_U(99), category_code=code, label=code.title(),
         gross_amount=Decimal(gross), service_period_from=sp[0], service_period_to=sp[1],
         owner_distribution_key=key, cost_group=cost_group, charge_basis="PAYMENT_YEAR",
-        paid_in_period=Decimal(paid), evidence_dates=tuple(dates), declared_date=declared,
+        paid_in_period=Decimal(paid), caught_up=Decimal(caught), evidence_dates=tuple(dates), declared_date=declared,
         declared_in_period=Decimal(paid) if declared else Decimal("0.00"),
         charged_before=Decimal(before), reserve_funded_amount=Decimal(funded),
         reserve_deducted_before=Decimal(deducted_before),
@@ -2002,7 +2003,7 @@ class TestGolden11PaymentYear:
                                    before="500.00")])
         assert isinstance(refusal.value, WegValidationError)
         assert refusal.value.cost_entry_id == _U(50) and refusal.value.category_code == "HAUSMEISTER"
-        assert (refusal.value.paid_in_period, refusal.value.charged_before) == (Decimal("800.00"), Decimal("500.00"))
+        assert (refusal.value.charged, refusal.value.charged_before) == (Decimal("800.00"), Decimal("500.00"))
         # Exactly what is left is fine: 700,00.
         assert self._run(2025, [_paid("1200.00", "700.00", sp=sp, dates=[date(2025, 1, 15)], before="500.00")]
                          ).cost_total == Decimal("700.00")
@@ -2073,8 +2074,61 @@ class TestGolden11PaymentYear:
         payload = build_weg_snapshot_payload(with_unit_plan(inp), compute_weg_jahresabrechnung(inp))
         by_code = {p["category_code"]: p for p in payload["inputs"]["cost_positions"]}
         frozen = by_code["GEBAEUDEVERSICHERUNG"]
-        assert (frozen["charge_basis"], frozen["paid_in_period"], frozen["declared_in_period"],
+        assert (frozen["charge_basis"], frozen["paid_in_period"], frozen["declared_in_period"], frozen["caught_up"],
                 frozen["reserve_deducted"], frozen["evidence_dates"], frozen["declared_date"],
                 frozen["charged_before"], frozen["reserve_deducted_before"]) == (
-            "PAYMENT_YEAR", "1000.00", "0.00", "1000.00", ["2024-11-10"], None, "0.00", "0.00")
+            "PAYMENT_YEAR", "1000.00", "0.00", "0.00", "1000.00", ["2024-11-10"], None, "0.00", "0.00")
         assert "charge_basis" not in by_code["HEIZUNG_ZENTRAL"] and "paid_in_period" not in by_code["HEIZUNG_ZENTRAL"]
+
+    def test_a_legacy_chain_keeps_the_day_share_for_its_remaining_days(self):
+        # Insurance 3.650,00 for 01.07.2024-30.06.2025 charged by days (10,00 EUR a day): 184 days = 1.840,00 in 2024 and
+        # 181 days = 1.810,00 in 2025, 3.650,00 in total: never 0,00 in 2025 and never 3.650,00 twice.
+        chain = _by_service_period("3650.00", (date(2024, 7, 1), date(2025, 6, 30)), cost=50, code="GEBAEUDEVERSICHERUNG")
+        r2024, r2025 = self._run(2024, [chain]), self._run(2025, [chain])
+        assert (r2024.cost_total, r2025.cost_total) == (Decimal("1840.00"), Decimal("1810.00"))
+        assert r2024.cost_total + r2025.cost_total == Decimal("3650.00")
+        assert _cost_line(_owner_result(r2025, _U(21)), "GEBAEUDEVERSICHERUNG").time_share_days == 181
+
+    def test_a_payment_of_a_closed_year_that_its_statement_did_not_charge_is_caught_up_with_its_own_date(self):
+        # Insurance 1.200,00 for calendar 2025 paid 15.12.2024; 2024 was finalized without it. The 2025 statement has
+        # Gartenpflege 7.000,00 paid in 2025 and charges the 1.200,00 as well: 8.200,00, not 7.000,00.
+        sp = (date(2025, 1, 1), date(2025, 12, 31))
+        caught = _paid("1200.00", "0.00", sp=sp, dates=[date(2024, 12, 15)], caught="1200.00")
+        garden = _paid("7000.00", "7000.00", sp=sp, dates=[date(2025, 6, 3)], code="GARTENPFLEGE", cost=51)
+        result = self._run(2025, [caught, garden])
+        assert result.cost_total == Decimal("8200.00")
+        line = _cost_line(_owner_result(result, _U(21)), "GEBAEUDEVERSICHERUNG")
+        assert (line.amount, line.note) == (Decimal("1200.00"), "gezahlt am 15.12.2024")
+
+    def test_a_caught_up_payment_counts_against_the_cap_with_what_statements_charged_before(self):
+        # 1.200,00 with 500,00 charged before: 700,00 left, whether paid in the period or caught up from a closed year.
+        sp = (date(2025, 1, 1), date(2025, 12, 31))
+        assert self._run(2025, [_paid("1200.00", "0.00", sp=sp, dates=[date(2024, 12, 15)], caught="700.00",
+                                      before="500.00")]).cost_total == Decimal("700.00")
+        with pytest.raises(weg_engine.WegCostCapError) as refusal:
+            self._run(2025, [_paid("1200.00", "100.00", sp=sp, dates=[date(2025, 2, 1)], caught="700.00", before="500.00")])
+        assert (refusal.value.charged, refusal.value.charged_before) == (Decimal("800.00"), Decimal("500.00"))
+
+    def test_a_cost_charged_on_a_declaration_and_paid_by_a_bank_line_later_is_refused_by_the_cap(self):
+        # Gartenpflege 480,00: 480,00 declared as paid on 30.12.2024 and charged in 2024; the bank line of 08.01.2025 is
+        # assigned afterwards. 2025 would charge 480,00 on top of 480,00 charged before: 960,00 for a cost of 480,00.
+        sp = (date(2024, 12, 28), date(2024, 12, 28))
+        with pytest.raises(weg_engine.WegCostCapError) as refusal:
+            self._run(2025, [_paid("480.00", "480.00", sp=sp, dates=[date(2025, 1, 8)], code="GARTENPFLEGE", before="480.00")])
+        assert (refusal.value.gross_amount, refusal.value.charged, refusal.value.charged_before) == (
+            Decimal("480.00"), Decimal("480.00"), Decimal("480.00"))
+
+    def test_the_snapshot_freezes_what_a_position_caught_up(self):
+        sp = (date(2025, 1, 1), date(2025, 12, 31))
+        inp = WegSettlementInput(
+            period_start=date(2025, 1, 1), period_end=date(2025, 12, 31),
+            property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
+            units=(UnitInput(id=_U(11), number="1", usage_type="WOHNUNG", mea=Decimal("1000")),),
+            owner_periods=(OwnerPeriodInput(unit_id=_U(11), owner_profile_id=_U(21), valid_from=date(2000, 1, 1),
+                                            valid_to=None),),
+            cost_positions=(_paid("1200.00", "0.00", sp=sp, dates=[date(2024, 12, 15)], caught="1200.00"),), plan_advances=(),
+        )
+        payload = build_weg_snapshot_payload(with_unit_plan(inp), compute_weg_jahresabrechnung(inp))
+        frozen = payload["inputs"]["cost_positions"][0]
+        assert (frozen["paid_in_period"], frozen["caught_up"], frozen["evidence_dates"]) == ("0.00", "1200.00", ["2024-12-15"])
+
