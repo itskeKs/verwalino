@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from installer_test_process import install_interrupt_handlers, run, unittest_main
+from installer_test_process import RELEASE_ASSETS as ASSETS, install_interrupt_handlers, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install.sh"
@@ -26,15 +26,6 @@ IMAGE = "ghcr.io/itskeks/verwalino@" + DIGEST
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
-ASSETS = {
-    "install.sh": "install.sh",
-    "self-host.sh": "scripts/self-host.sh",
-    "docker-compose.yml": "infra/docker-compose.yml",
-    "Caddyfile": "infra/Caddyfile",
-    "prod-init.sh": "infra/db/prod-init.sh",
-    "env.example": "env.example",
-    "IMAGE_DIGEST": "IMAGE_DIGEST",
-}
 
 FAKE_TOOL = r'''
 import json, os, pathlib, shutil, sys

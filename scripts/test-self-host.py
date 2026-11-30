@@ -23,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from installer_test_process import install_interrupt_handlers, managed_process, run, unittest_main
+from installer_test_process import RELEASE_ASSETS, install_interrupt_handlers, managed_process, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TARGET = runpy.run_path(str(ROOT / "backend/app/deployment.py"))["TARGET"]
@@ -47,6 +47,15 @@ SMTP_DEFAULTS = {key: "" for key in SMTP} | {
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
+
+
+def build_release_assets(destination):
+    """Assemble the release payload with the release script, as the signing job does."""
+    run(["bash", str(ROOT / "scripts/build-release-bundle.sh"), str(destination)],
+        env=dict(os.environ, DIGEST="sha256:" + "a" * 64), check=True, capture_output=True, text=True, timeout=30)
+    shipped = {line.split("  ", 1)[1] for line in (destination / "SHA256SUMS").read_text().splitlines()}
+    if shipped != set(RELEASE_ASSETS):
+        raise AssertionError(f"RELEASE_ASSETS does not match the release payload: {sorted(shipped ^ set(RELEASE_ASSETS))}")
 
 
 class FormatIsolationTests(unittest.TestCase):
@@ -93,15 +102,23 @@ class SelfHostTests(unittest.TestCase):
         self.assertIn("`downgrade()` of 0142 refuses while rows exist", section)
         self.assertIn("delete the `auth_throttle` rows first", section)
 
+    @classmethod
+    def setUpClass(cls):
+        release = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(release.cleanup)
+        cls.release = Path(release.name) / "release-assets"
+        build_release_assets(cls.release)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        self.root = self.base / "checkout"
-        for name in ("scripts/self-host.sh", "backend/app/selfhost_backup.py", "backend/app/deployment.py", "infra/docker-compose.yml"):
+        # The installation holds exactly the files a release ships, where install.sh puts them.
+        self.root = self.base / "installation"
+        for asset, name in RELEASE_ASSETS.items():
             destination = self.root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / name, destination)
+            shutil.copyfile(self.release / asset, destination)
         self.config = self.base / ".env.selfhost"
         self.log = self.base / "docker.jsonl"
         binary = self.base / "bin"
@@ -313,17 +330,23 @@ if "pg_dump" in sys.argv:
     sys.stdout.buffer.write(b"PGDMPsynthetic-dump")
 if "pg_restore" in sys.argv:
     sys.stdin.buffer.read()
-if "-c" in sys.argv:
+# The archive module runs as the image would run it: python -m app.selfhost_backup
+# from the image's app package, never from a file of the installation directory.
+module_run = "-m" in sys.argv and sys.argv[sys.argv.index("-m") + 1] == "app.selfhost_backup"
+if "-c" in sys.argv or module_run:
     for argument in sys.argv:
         if argument.startswith("BACKUP_OWNER="):
             os.environ["BACKUP_OWNER"] = argument.split("=", 1)[1]
-    position = sys.argv.index("-c")
+    position = sys.argv.index("-m" if module_run else "-c")
     args = sys.argv[position + 2:]
     if "--volume" in sys.argv:
         mount = sys.argv[sys.argv.index("--volume") + 1].rsplit(":", 1)[0]
         args = [arg.replace("/backup", mount).replace("/data/documents", os.environ["FAKE_DOCUMENTS"]) for arg in args]
     # Emulate root's container-only ownership operations without chown on the host.
     wrapper = """import os, sys
+if os.environ.get("FAKE_NO_ARCHIVE_MODULE"):
+    # An image from before backup support: the import system reports the module as absent.
+    sys.modules["app.selfhost_backup"] = None
 from app import deployment
 targets = __import__("json").loads(os.environ.get("FAKE_IMAGE_TARGETS", "{}"))
 if os.environ.get("VERWALINO_IMAGE") in targets:
@@ -357,8 +380,12 @@ if "swap-documents" in sys.argv or "rollback-documents" in sys.argv:
             raise OSError("sensitive path")
         return result
     Path.rename = rename
+if os.environ.get("FAKE_RUN_MODULE"):
+    import runpy
+    runpy._run_module_as_main(sys.argv.pop(1))
 exec(compile(sys.argv.pop(1), '<archive-helper>', 'exec'))"""
-    sys.exit(subprocess.call([sys.executable, "-c", wrapper, sys.argv[position + 1], *args]))
+    child = dict(os.environ, FAKE_RUN_MODULE="1") if module_run else os.environ
+    sys.exit(subprocess.call([sys.executable, "-c", wrapper, sys.argv[position + 1], *args], env=child))
 if "run" in sys.argv and "bootstrap" in sys.argv:
     password = sys.stdin.readline()
     with open(os.environ["FAKE_DOCKER_STDIN"], "w") as capture:
@@ -1551,6 +1578,101 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("image predates backup support; update the image first", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_release_layout_holds_only_the_files_the_release_ships(self):
+        files = {str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.is_file()}
+        self.assertEqual(files, set(RELEASE_ASSETS.values()))
+        self.assertFalse((self.root / "backend").exists())
+
+    def test_backup_on_the_release_layout_names_the_archive_it_wrote(self):
+        self.init()
+        result = self.run_script("backup")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        self.assertIn(f"Backup: {archive.resolve()} ", result.stdout)
+        with tarfile.open(archive) as tar:
+            self.assertEqual(set(tar.getnames()), {"db.dump", "documents.tar.gz", "manifest.json"})
+
+    def test_restore_on_the_release_layout_brings_back_the_backed_up_state(self):
+        self.init()
+        backup = self.run_script("backup")
+        self.assertEqual(backup.returncode, 0, backup.stderr)
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        (self.documents / "original.pdf").write_bytes(b"changed after the backup")
+        (self.documents / "later.pdf").write_bytes(b"written after the backup")
+        self.db_state.write_text(json.dumps({"hausverwaltung": "changed after the backup"}))
+        result = self.run_script("restore", str(archive), "--yes", input="")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
+        self.assertFalse((self.documents / "later.pdf").exists())
+        self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "restored data"})
+        self.assertEqual(list(self.documents.glob(".restore-*")), [])
+        self.assert_restore_cleaned()
+
+    def test_update_on_the_release_layout_gets_past_its_backup(self):
+        self.update_setup()
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Update failed before the switch", result.stdout + result.stderr)
+        archive, = self.update_archives()
+        self.assertIn(f"backup kept at {archive}", result.stdout)
+
+    def image_without_archive_module(self):
+        self.env["FAKE_NO_ARCHIVE_MODULE"] = "1"
+
+    def assert_image_named_without_archive_module(self, result, image):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("image predates backup support; update the image first", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        # The image is asked after the failure, without privileges, network or mounts.
+        probe, = [c["args"] for c in self.calls() if c["args"][:1] == ["run"] and "app.selfhost_backup" in c["args"][-1]]
+        self.assertEqual(probe[:-1], [
+            "run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "10001:10001",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--entrypoint", "python", image, "-c"])
+
+    def test_backup_names_an_image_without_the_archive_module_and_writes_nothing(self):
+        config = self.init()
+        self.image_without_archive_module()
+        result = self.run_script("backup")
+        self.assert_image_named_without_archive_module(result, config["VERWALINO_IMAGE"])
+        self.assertEqual(list((self.root / "backups").glob("*.tar")), [])
+
+    def test_restore_names_an_image_without_the_archive_module_before_changing_anything(self):
+        config = self.init()
+        archive, _ = self.archive(config)
+        self.image_without_archive_module()
+        result = self.run_script("restore", str(archive), "--yes")
+        self.assert_image_named_without_archive_module(result, config["VERWALINO_IMAGE"])
+        self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "old data"})
+        self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
+        self.assertFalse(any({"up", "createdb", "stage-documents"} & set(c["args"]) for c in self.calls()))
+        self.assert_restore_cleaned()
+
+    def test_update_names_an_image_without_the_archive_module_before_stopping_the_app(self):
+        self.update_setup()
+        before = self.config.read_bytes()
+        self.image_without_archive_module()
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assert_image_named_without_archive_module(result, self.old_image)
+        self.assertFalse(any("stop" in c["args"] for c in self.calls()))
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.update_archives(), [])
+
+    def test_a_failing_image_probe_does_not_blame_the_image(self):
+        self.init()
+        self.env.update(FAKE_NO_ARCHIVE_MODULE="1", FAKE_DOCKER_FAIL="--pull")
+        result = self.run_script("backup")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("predates backup support", result.stderr)
+        self.assertEqual(list((self.root / "backups").glob("*.tar")), [])
+
+    def test_a_refusal_by_the_archive_module_is_not_blamed_on_the_image(self):
+        config = self.init()
+        archive, _ = self.archive(config, schema_head="9999")
+        result = self.run_script("restore", str(archive), "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("archive schema is newer than the selected image release target", result.stderr)
+        self.assertNotIn("predates backup support", result.stderr)
 
     def test_restore_refuses_running_writers_before_any_changes(self):
         config = self.init()
@@ -2754,6 +2876,17 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual((assets / "prod-init.sh").read_bytes(), (ROOT / "infra/db/prod-init.sh").read_bytes())
 
 
+class ReleaseBundleGuardTests(unittest.TestCase):
+    def test_self_host_reads_no_installation_file_the_release_does_not_ship(self):
+        source = (ROOT / "scripts/self-host.sh").read_text()
+        # ROOT is the installation directory. The script creates its own configuration and backups.
+        created = {".env.selfhost", "backups"}
+        referenced = set(re.findall(r'\$\{?ROOT\}?"?/([\w.][\w./-]*)', source))
+        self.assertEqual(sorted(referenced - set(RELEASE_ASSETS.values()) - created), [])
+        # A path derived another way would escape the scan above.
+        self.assertEqual(len(re.findall(r'BASH_SOURCE|"\$0"', source)), 1)
+
+
 @unittest.skipUnless("version 3." in MAC_BASH_VERSION, "/bin/bash is unavailable or is not Bash 3.x")
 class Bash32UpdateRestoreTests(SelfHostTests):
     bash = "/bin/bash"
@@ -2766,6 +2899,7 @@ def load_tests(loader, tests, pattern):
     suite.addTests(loader.loadTestsFromTestCase(StackContractTests))
     suite.addTests(loader.loadTestsFromTestCase(SiteExtensionTests))
     suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleTests))
+    suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleGuardTests))
     suite.addTests(Bash32UpdateRestoreTests(name) for name in loader.getTestCaseNames(SelfHostTests)
                    if name.startswith(("test_update_", "test_restore_")))
     return suite
