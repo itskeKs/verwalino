@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
 from app.engine.rounding import DistributionError
-from app.engine.reserve_ledger import planned_reserve_per_owner, planned_reserve_per_unit
+from app.engine.reserve_ledger import planned_reserve_per_owner, planned_reserve_per_unit, reserve_credited_in_full
 from app.engine.snapshot import (
     build_asset_report_payload,
     build_weg_snapshot_payload,
@@ -80,7 +80,7 @@ from app.repositories.coverage_declaration_repo import CoverageDeclarationReposi
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
-from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
+from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.repositories.settlement_repo import (
     SettlementLineRepository,
@@ -91,7 +91,7 @@ from app.services.reserve_ledger_service import ReserveLedgerService
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.16.0"
+ENGINE_VERSION = "m4.17.0"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -709,26 +709,11 @@ class WegSettlementService:
     async def _previous_assigned_month_statement(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
     ) -> PreviousStatement | None:
-        """The statement that closes the day before `start` if it counted owner payments by their assigned month (#907).
+        """The statement that closes the day before `start` if it counted owner payments by their assigned month (#907)."""
+        from app.services.payment_service import PaymentService
 
-        A statement counted by value date (engine m4.12.0 and later) or no statement at all leaves the period as it is.
-        Which payments a statement of an engine before m4.4.0 credited cannot be told (its paid Hausgeld could be
-        typed in), so the calculation is refused rather than guessed.
-        """
-        previous = await WegPaymentYearRepository(self._session, self._org_id).previous_statement(
+        return await PaymentService(self._session, self._org_id, self._user_id).previous_assigned_month_statement(
             property_id, scope_id, start)
-        if previous is None or previous.by_value_date:
-            return None
-        if not previous.by_assigned_month:
-            raise HTTPException(422, {
-                'code': 'weg_previous_year_payments_unknown',
-                'previous_period_start': previous.period_start.isoformat(),
-                'previous_period_end': previous.period_end.isoformat(),
-                'message': (f'Die Abrechnung {previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y} wurde mit einer '
-                            'älteren Version erstellt, deren Zahlungsstand sich nicht aus den gebuchten Zahlungen herleiten '
-                            'lässt. Bitte korrigieren Sie diese Abrechnung und berechnen Sie die Abrechnung dieses '
-                            'Zeitraums danach erneut.')})
-        return previous
 
     async def derive_paid_advances(
         self, economic_plan_id: uuid.UUID, period_year: int,
@@ -756,7 +741,11 @@ class WegSettlementService:
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
                                   economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id)
         previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
-        owner_ids = await CoverageDeclarationRepository(self._session, self._org_id).owner_ids(subject)
+        coverage = CoverageDeclarationRepository(self._session, self._org_id)
+        owner_ids = await coverage.owner_ids(subject)
+        # An owner on the roster who holds no unit in the period but owned one at another time has no Soll: his
+        # reserve shares count in full (#917). The reserve ledger decides it the same way.
+        unit_owners = await coverage.unit_owners(subject)
         # Decision 1(b) caps reserve coverage with the same dated Soll the settlement shows.
         shares = await pay_svc.owner_plan_charge_totals(plan, start, end)
         plan_soll = dated_plan_soll(shares)
@@ -764,7 +753,10 @@ class WegSettlementService:
         for owner_id in sorted(owner_ids, key=str):
             total = await pay_svc.derive_hausgeld_total_for_period(
                 uuid.UUID(owner_id), start, end, property_id=plan.property_id,
-                plan_soll=plan_soll.get(uuid.UUID(owner_id)), previous=previous)
+                plan_soll=plan_soll.get(uuid.UUID(owner_id)), previous=previous,
+                reserve_in_full=reserve_credited_in_full(
+                    holds_unit=unit_owners.get(owner_id, False), ever_owned=owner_id in unit_owners,
+                    plan_soll=plan_soll.get(uuid.UUID(owner_id), Decimal('0.00'))))
             result.append(
                 ManualOwnerAdvance(owner_profile_id=uuid.UUID(owner_id), paid_total=total)
             )

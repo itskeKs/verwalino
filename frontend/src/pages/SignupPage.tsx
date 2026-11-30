@@ -71,7 +71,7 @@ export function SignupPage() {
     {error && <PublicAuthMessage id="signup-error">{error}</PublicAuthMessage>}
     {receipt ? <>
       <PublicAuthMessage role="status">{receipt}</PublicAuthMessage>
-      <p className="public-auth-note">Bitte prüfen Sie auch Ihren Spam-Ordner. Ein neuer Link kann frühestens nach 10 Minuten gesendet werden.</p>
+      <p className="public-auth-note">Bitte prüfen Sie auch Ihren Spam-Ordner. „Erneut senden“ fordert frühestens 10 Minuten nach der letzten E-Mail einen neuen Link an. Auch eine erneute Registrierung mit derselben Adresse sendet in dieser Zeit keine weitere E-Mail.</p>
       <Button variant="outline" className="w-full" disabled={busy} onClick={() => void submit()}>{busy ? "Anfrage läuft …" : "Erneut senden"}</Button>
     </> : <form onSubmit={submit} aria-busy={busy} aria-describedby={error ? "signup-error" : undefined}>
       <fieldset disabled={busy} className="min-w-0 space-y-4">

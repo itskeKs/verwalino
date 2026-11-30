@@ -34,7 +34,7 @@ from app.api.password_reset import (
     RECIPIENT_RULES,
     cleanup_expired_requests,
 )
-from app.api.users import user_admin_db
+from app.api.users import SIGNIN_ADDRESS_TAKEN, admit_address_attempt, refusal, user_admin_db
 from app.core import rate_limit
 from app.core.config import settings
 from app.core.db import get_session_factory
@@ -53,6 +53,8 @@ logger = logging.getLogger(__name__)
 
 # One documented validity for the single-use link (owner decision on #135).
 INVITATION_VALID_HOURS = 72
+# The wait of the shared refusal count of issue #562 (see api/users.py), worded for this form.
+USER_INVITE_WAIT = "Zu viele abgelehnte Versuche, einen Benutzer einzuladen. Bitte versuchen Sie es später erneut."
 PENDING = "accepted_at IS NULL AND revoked_at IS NULL"
 OPEN = PENDING + " AND expires_at > now()"
 
@@ -263,6 +265,7 @@ async def create_invitation(
     auth: AuthContext = Depends(require_admin_dep),
     db: AsyncSession = Depends(user_admin_db),
     throttle: ThrottleRequest = Depends(throttled("user_invitation")),
+    refusals: ThrottleRequest = Depends(throttled("user_create_refusal")),
 ):
     if body.role not in {role.value for role in Role}:
         raise HTTPException(status_code=422, detail=f"Ungültige Rolle: {body.role}")
@@ -270,14 +273,23 @@ async def create_invitation(
         raise HTTPException(
             409, "Einladungen sind ohne konfigurierten E-Mail-Versand nicht verfügbar."
         )
-    recipient_attempt, recipient_hash = await recipient_admission(
-        db, body.email, throttle
-    )
+    # A taken address is refused before the recipient and IP windows reserve
+    # anything: a refusal sends no mail, so it must not use up those windows, and
+    # its answer is returned, not raised, so that its count commits (issue #940).
+    attempt, wait = await admit_address_attempt(db, auth, refusals, USER_INVITE_WAIT)
+    if wait is not None:
+        return wait
     taken = await db.scalar(
         text("SELECT public.signup_email_registered(:email)"), {"email": body.email}
     )
     if taken:
-        raise HTTPException(409, "Diese E-Mail-Adresse wird bereits verwendet.")
+        await attempt.record_failure()
+        return refusal(409, SIGNIN_ADDRESS_TAKEN)
+    # A free address refunds its own reservation and keeps the earlier refusals.
+    await attempt.refund_reservation()
+    recipient_attempt, recipient_hash = await recipient_admission(
+        db, body.email, throttle
+    )
     existing = (
         await db.execute(
             text(

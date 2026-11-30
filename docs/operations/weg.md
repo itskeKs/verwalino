@@ -56,8 +56,33 @@ pays an arrear after the year of the sale is credited in the year of the payment
 Wirtschaftsplan“ 0,00, „Hausgeld gezahlt“ the amount), a buyer who pays before his first year is credited in
 the year of the payment, and the statement of the year of the sale or of the first year of ownership shows the
 arrears as they stood in it. Each Hausgeld and levy payment is therefore credited in exactly one statement and
-consecutive statements of engine `m4.12.0` or later add up to exactly what was received (a separately paid
-reserve share counts only up to the Soll still unpaid by Hausgeld). Payments stay with the owner who paid.
+consecutive statements of engine `m4.12.0` or later add up to exactly what was received. A separately paid
+reserve share counts only up to the Soll still unpaid by Hausgeld, except for a payer who holds no unit in the
+period but owned one of the Abrechnungskreis at another time (engine `m4.17.0`, owner decision on #917): the seller
+who pays a reserve share after the year of the sale and the buyer who pays one before his first year are credited it in
+full in the year of the payment, with „Hausgeld-Soll laut Wirtschaftsplan“ 0,00, and the PDF source note of that owner
+says so („Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll …“).
+The credited amount leaves the reserve, so the payment counts once: unit sold on 30.06.2025, 1.000,00 € of reserve share
+for June 2025 received on 10.01.2026: the 2025 statement keeps the arrears, the 2026 statement credits her 1.000,00 €
+(„Rückstand / Guthaben aus Hausgeld“ −1.000,00 €), and the Rücklagenbuch of 2026 shows her payment of 1.000,00 € and its
+correction of −1.000,00 € („Rücklagenanteil in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben“): „Zuführung“
+0,00 € and an unchanged balance, the 1.000,00 € of the bank statement once. An owner who holds a unit in the period keeps
+the cap, also one whose dated Soll is 0,00 (a buyer after the last due date), and a person who never owned a unit of the
+Abrechnungskreis is credited nothing: his reserve payment stays in the reserve and his line carries the notice „Bitte
+prüfen Sie die Eigentümerzuordnung“. A unit of another Abrechnungskreis of the property makes nobody a unit holder here.
+After a year finalized by the assigned month (below) a reserve share that the finalized year counted above its cover
+is credited by neither year and stays in the reserve; one that it could not count or never saw (received in it for a
+later month, or booked after its finalization) is credited by the next statement and taken out of the reserve by a
+correction row of the Rücklagenbuch of the next year („Nachträgliche Buchungen zum abgeschlossenen Jahr“, −1.000,00 € for
+1.000,00 €): 6.000,00 € of Hausgeld and 1.000,00 € of reserve share credited, 0,00 € in the reserve, the 7.000,00 € of the
+bank once. A reserve share that is reversed after the finalization of that year is taken back from the payer by what the
+finalized year credited of it (what its cover took: nothing, a part or the whole share), not by the share: 6.000,00 € of
+Hausgeld paid in full credited 6.000,00 € and the next year credits 0,00 €, 5.400,00 € of Hausgeld credited 6.000,00 € and
+the next year −600,00 €, and the Rücklagenbuch of the next year takes the share out once, adding no row. What the payer
+pays in the next year is credited to her and leaves the reserve whatever the take-back nets against it: with 5.000,00 € of
+Hausgeld and a new share of 400,00 € the next year credits −600,00 € and the reserve closes at 0,00 €. If the finalized
+year is of an engine before `m4.4.0`, the statement of the next year is refused until that
+year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
 The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a

@@ -38,7 +38,8 @@ SIGNIN_ADDRESS_TAKEN = "Diese E-Mail-Adresse kann nicht verwendet werden."
 
 # Every refusal above is a probe of the sign-in addresses of the whole instance
 # (issue #562): after 20 refused creations within ten minutes the acting
-# administrator waits ten minutes. Documented constants, the same in both
+# administrator waits ten minutes. The invitation route (issue #940) counts its
+# refusals into the same count. Documented constants, the same in both
 # deployment modes; the IP and cleanup fields are unused by this scope.
 USER_CREATE_REFUSAL_RULES = RateLimitRules(
     ip_failures=20, email_failures=20, window_minutes=10, lockout_minutes=10, lockout_multiplier=1,
@@ -197,10 +198,13 @@ def refusal(status_code: int, detail: str, headers: dict[str, str] | None = None
     return JSONResponse(status_code=status_code, content={"detail": detail}, headers=headers)
 
 
-async def admit_user_creation(
-    db: AsyncSession, auth: AuthContext, throttle: ThrottleRequest
+async def admit_address_attempt(
+    db: AsyncSession, auth: AuthContext, throttle: ThrottleRequest, wait_detail: str = USER_CREATE_WAIT
 ) -> tuple[ThrottleAttempt, JSONResponse | None]:
-    """Reserve one creation for the acting administrator; the wait when none is left.
+    """Reserve one attempt to use a sign-in address; the wait when none is left.
+
+    Creating a user and inviting one are such attempts and share one count per
+    acting administrator, so that using both routes does not double the bound.
 
     Runs on the request's own connection, under the organization's exclusive lock,
     which also serializes the administrator's creations: a second pooled
@@ -218,7 +222,7 @@ async def admit_user_creation(
     locked = row["locked_until"] is not None and row["locked_until"] > attempt.now
     ends = row["locked_until"] if locked else row["window_start"] + timedelta(minutes=attempt.rules.window_minutes)
     wait = max(1, math.ceil((ends - attempt.now).total_seconds()))
-    return attempt, refusal(429, USER_CREATE_WAIT, {"Retry-After": str(wait)})
+    return attempt, refusal(429, wait_detail, {"Retry-After": str(wait)})
 
 
 async def add_user(db: AsyncSession, auth: AuthContext, body: UserCreate) -> User | None:
@@ -259,7 +263,7 @@ async def create_user(
     if body.role not in {r.value for r in Role}:
         raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
 
-    attempt, wait = await admit_user_creation(db, auth, throttle)
+    attempt, wait = await admit_address_attempt(db, auth, throttle)
     if wait is not None:
         return wait
     user = await add_user(db, auth, body)
