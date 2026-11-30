@@ -209,6 +209,22 @@ class InstallTests(unittest.TestCase):
         self.assert_aborted(self.run_install(offline=False), "daemon")
         self.assertEqual(self.calls("curl") + self.calls("wget"), [])
 
+    def test_compose_2_24_and_every_later_major_version_is_accepted(self):
+        # 2.024.0: a leading zero is decimal 24, not octal 20.
+        for number, version in enumerate(("2.24.0", "2.40.0", "2.024.0", "3.0.0", "5.8.0", "v5.8.0", "5.8")):
+            with self.subTest(version=version):
+                self.env["COMPOSE_VERSION"] = version
+                self.dest = self.base / f"installation-{number}"
+                result = self.run_install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_compose_below_2_24_is_refused_with_the_minimum_named(self):
+        for version in ("2.23.0", "1.29.2", "2.09.0"):
+            with self.subTest(version=version):
+                self.env["COMPOSE_VERSION"] = version
+                self.assert_aborted(self.run_install(offline=False), "2.24")
+        self.assertEqual(self.calls("curl") + self.calls("wget"), [])
+
     def test_latest_api_tag_selects_release_assets_when_piped_to_bash(self):
         self.env["LATEST_JSON"] = '{\n "tag_name" : "v1.2.3",\n "prerelease": false\n}'
         result = self.run_install(offline=False, version=None, piped=True)

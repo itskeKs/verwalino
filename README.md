@@ -21,7 +21,7 @@
 > **Project status (2026-11-01): not working as intended.** Verwalino is in active
 > development and does not yet work end to end the way it should. Expect broken or
 > incomplete workflows; do not rely on it for real property management until this notice
-> is removed. The hosted instance and the v0.1.x releases exist to test the deployment
+> is removed. The hosted instance and the published releases exist to test the deployment
 > path, not the product. What exists and in which state: [docs/feature-status.md](docs/feature-status.md);
 > open work: [issues](https://github.com/itskeKs/verwalino/issues). A full functional
 > walkthrough of every screen and process follows once the open issues are fixed.
@@ -130,8 +130,8 @@ call. Details: [declaration imports](docs/operations/declaration-imports.md),
 
 Prerequisites: Linux or macOS, Bash, OpenSSL, Docker Engine 24 or later, and Compose 2.24 or later.
 
-**Install in one command** downloads the latest release, verifies its checksums and starts it
-(available once the first release with installer assets is published):
+**Install in one command** is the intended way to self-host: it downloads the latest release,
+verifies its checksums and starts it (published releases carry the installer assets):
 
 ```bash
 curl -fsSL https://github.com/itskeKs/verwalino/releases/latest/download/install.sh | bash -s --
@@ -171,8 +171,10 @@ voucher processing always works. An optional inbox worker (compose profile `inbo
 processes intake documents locally; see [DEPLOY.md](DEPLOY.md#inbox-worker) and the
 [inbox review chain](docs/operations/inbox-review-chain.md). Database and documents live in named volumes:
 back up the private configuration, database, and documents together. A signed
-multi-arch image on `ghcr.io/itskeks/verwalino` is prepared but not published yet;
-this is not yet a general production release. See
+multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
+The clean-host acceptance of this path, started from `install.sh` on a fresh VM, is not claimed yet
+([#6](https://github.com/itskeKs/verwalino/issues/6)), and this is not yet a general production
+release. See
 [portable installation](DEPLOY.md#portable-docker-first-installation) for HTTPS,
 image verification and selection, operation, backups, and the remaining
 acceptance limits.
