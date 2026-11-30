@@ -212,6 +212,20 @@ it.each([
   expect(section.textContent?.includes('Periodenzuordnung')).toBe(hausgeld.includes('Periodenzuordnung'));
 });
 
+it.each([[{ previous_period_start: '2025-01-01', previous_period_end: '2025-12-31' }, true], [undefined, false]])(
+  'names the year before in one sentence only when the statement froze that it counted by the assigned month: %j (#907)',
+  async (payment_transition, shown) => {
+    install([{ ...draft(), status: 'finalized' as const, engine_version: 'm4.16.0', ...(payment_transition ? { payment_transition } : {}),
+      lines: [frozenLine('seller', seller, '7200.00')],
+      owner_results: [{ owner_profile_id: seller, owner_cost_total: '7200.00', plan_soll: '4200.00', paid: '4200.00',
+        abrechnungsspitze: '0.00', account_balance: '0.00', payment_amount: '0.00', ownership_periods: [] }] }]);
+    show();
+    const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+    const sentence = 'Die Abrechnung für den vorherigen Zeitraum 01.01.2025 bis 31.12.2025 zählte Zahlungen nach dem zugeordneten Monat: '
+      + 'Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.';
+    if (shown) expect(section).toHaveTextContent(sentence); else expect(section.textContent).not.toContain('zugeordneten Monat');
+  });
+
 it('shows the current opening beside the corrected balance input and reason', async () => {
   install(); show();
   expect(await screen.findByText(/Aktueller Anfangsbestand: 0,00/)).toBeInTheDocument();
