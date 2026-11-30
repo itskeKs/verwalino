@@ -507,6 +507,7 @@ async def test_registered_resolution_scrubs_retained_meeting_and_agenda_text(ren
             'agenda_item_id': agenda.json()['id'], 'wording': 'Retained legal wording',
             'votes_yes': 5, 'votes_no': 0, 'votes_abstain': 0, 'result': 'ANGENOMMEN'})
         assert resolution.status_code == 201, resolution.text
+        assert (await api.post(f'/api/meetings/{mid}/hold')).status_code == 200
         entry = await api.post(f"/api/meetings/resolutions/{resolution.json()['id']}/register")
         assert entry.status_code == 201, entry.text
         assert (await api.post('/api/organizations/deletion')).status_code == 200

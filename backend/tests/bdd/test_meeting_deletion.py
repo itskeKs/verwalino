@@ -6,6 +6,7 @@ from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bdd.steps.browser_common import browser_step, button
+from tests.meeting_helpers import enter_while_planned
 
 ROOT = Path(__file__).resolve().parents[3]
 scenarios(str(ROOT / "features" / "meeting_deletion.feature"))
@@ -48,9 +49,10 @@ def meeting_has_resolution(world, wording):
         "votes_yes": 5, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
 
 
-@given("that resolution is entered into the Beschluss-Sammlung")
+@given("that resolution was entered into the Beschluss-Sammlung while the meeting was still planned")
 def resolution_registered(world):
-    create(world, f"/api/meetings/resolutions/{world.data['resolution']['id']}/register", None)
+    # Older data only: the API refuses the entry of a resolution of a planned meeting.
+    enter_while_planned(world.data["resolution"]["id"])
 
 
 @when("the manager deletes the meeting")
