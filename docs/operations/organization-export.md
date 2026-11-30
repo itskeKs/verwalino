@@ -467,7 +467,11 @@ before its notice) are still required, and a context stays immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 
 Rows are inserted in dependency order in one transaction under ordinary runtime
-RLS and integrity guards. Original registration reuses its native validated
+RLS and integrity guards. The frozen recipients of a statement's Abrechnungsspitze
+(`settlement_run_recipient`, #901) name the resolution link of their statement
+(`settlement_run_resolution`) by a key without an `id`, so the importer orders each after
+its link explicitly; the link and its recipients are written by this one transaction, which
+the database's rule that recipients are written once, with the link, requires. Original registration reuses its native validated
 trigger; a transaction-local registration map supplies the chosen reference ID
 while kind/hash/size and the new registration timestamp still come from the
 native original/registration path. Registration time is local import provenance,
@@ -914,6 +918,7 @@ not an immutable field; a separate minimization policy remains an owner decision
 | `scope_payment_reconciliation_item` | `source_digest` | Retained source, scope or review evidence and its technical provenance. |
 | `settlement_line` | `cost_category_code`, `distribution_key`, `label`, `line_type`, `note` | Frozen voucher content, accounting classifications and computation provenance. |
 | `settlement_run` | `advance_payments_source`, `heating_advance_payments_source`, `engine_version`, `run_type`, `snapshot_payload`, `snapshot_sha256`, `status` | Frozen voucher content, accounting classifications and computation provenance. |
+| `settlement_run_recipient` | `owner_name` | The owner's name frozen on the day of the resolution as a recipient of a statement's Abrechnungsspitze (#901), retained with the statement like the addressee of a dated document (migration 0218) and never rewritten; the person of a recipient is bound for as long as the statement is retained. |
 | `source_partition_revision` | `content_sha256`, `reason`, `request_digest` | Retained source, scope or review evidence and its technical provenance. |
 | `source_security_authorization` | `previous_mode`, `target_mode` | Retained source, scope or review evidence and its technical provenance. |
 | `source_security_transition` | `assessment_digest`, `manifest_digest`, `previous_mode`, `reason`, `request_digest`, `target_mode` | Retained source, scope or review evidence and its technical provenance. |

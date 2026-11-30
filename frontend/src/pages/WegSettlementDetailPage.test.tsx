@@ -572,3 +572,61 @@ it("names the day of the linked resolution in the label of a statement of an ear
   expect(screen.getByText(/Nur die Abrechnungsspitze ist am 20\.04\.2027 beschlossen;/)).toBeVisible();
   expect(screen.getByRole("region", { name: "Beschluss der Eigentümerversammlung" })).toHaveTextContent("Die Abrechnungsspitze ist am 20.04.2027 beschlossen.");
 });
+
+// #901: the Abrechnungsspitze goes to the owners of the unit on the day of the resolution.
+it("shows the unit's Spitze to the owner on the day of the resolution, who has no line in the statement (#901)", async () => {
+  const day = "2027-04-20";
+  install([unitStatement({ resolution_id: "accepted", resolution_date: day,
+    lines: [{ ...frozenLine("seller", seller, "0.00"), line_type: "OWNER_COST_TOTAL", label: "Summe anteilige Kosten (Ist)", note: null },
+      frozenLine("buyer", buyer, "13500.00")],
+    owner_results: [
+      { owner_profile_id: seller, owner_cost_total: "0.00", plan_soll: "6000.00", paid: "6000.00", abrechnungsspitze: "0.00",
+        account_balance: "0.00", payment_amount: "0.00", units: [],
+        ownership_periods: [{ unit_number: "1", valid_from: "2026-01-01", valid_to: "2026-06-30" }] },
+      { owner_profile_id: buyer, owner_cost_total: "13500.00", plan_soll: "6000.00", paid: "6000.00", abrechnungsspitze: "0.00",
+        account_balance: "0.00", payment_amount: "0.00", units: [],
+        ownership_periods: [{ unit_number: "1", valid_from: "2026-07-01", valid_to: "2026-12-31" }] },
+      // Clara owns the unit on the day of the resolution but on no day of the statement period: no line, no Hausgeld figure.
+      { owner_profile_id: outsider, owner_cost_total: "0.00", plan_soll: null, paid: null, abrechnungsspitze: "1500.00",
+        account_balance: null, payment_amount: "1500.00", units: [unitSpitze({ key_date: day })], ownership_periods: [] }] })]);
+  show();
+  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
+  expect(screen.getAllByLabelText(/^Abrechnungsspitze Einheit/)).toHaveLength(1);
+  expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 20.04.2027");
+  for (const [label, value] of [["Kosten der Einheit (Ist)", "13.500,00 €"],
+      ["Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)", "1.500,00 €"]]) {
+    expect(within(unit).getByText(label).parentElement).toHaveTextContent(value);
+  }
+  const clara = screen.getByLabelText("Hausgeld-Abgleich · Clara Fremd");
+  for (const [label, value] of [["Abrechnungsspitze erhalten (beschlossen am 20.04.2027)", "1.500,00 €"], ["Zahlbetrag", "1.500,00 €"]]) {
+    expect(within(clara).getByText(label).parentElement).toHaveTextContent(value);
+  }
+  expect(clara).toHaveTextContent("Zahlung an die Gemeinschaft");
+  expect(clara).toHaveTextContent("Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des Abrechnungszeitraums aus, nur die Abrechnungsspitze.");
+  // Nothing of her own Hausgeld is invented: no Soll, no payment, no arrears, no ownership of the period, no table.
+  for (const absent of [/Hausgeld-Soll laut Wirtschaftsplan/, /Hausgeld gezahlt/, /Rückstand \/ Guthaben/, /Eigentümerzuordnung/, /vorläufig/]) {
+    expect(clara).not.toHaveTextContent(absent);
+  }
+  expect(within(screen.getByRole("heading", { name: "Clara Fremd" }).parentElement!).queryByRole("table")).toBeNull();
+  // Berta, the owner of the key date, and Anna keep their own blocks and receive nothing of the Spitze.
+  for (const name of ["Berta Neu", "Anna Alt"]) {
+    const owner = screen.getByLabelText(`Hausgeld-Abgleich · ${name}`);
+    expect(within(owner).queryByText(/Abrechnungsspitze erhalten/)).toBeNull();
+    for (const [label, value] of [["Hausgeld-Soll laut Wirtschaftsplan", "6.000,00 €"], ["Hausgeld gezahlt", "6.000,00 €"], ["Zahlbetrag", "0,00 €"]]) {
+      expect(within(owner).getByText(label).parentElement).toHaveTextContent(value);
+    }
+    expect(owner).toHaveTextContent("Einheit 1: Am 20.04.2027 ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.");
+    expect(owner).toHaveTextContent("am Tag des Beschlusses zugerechnet, Miteigentümern nach ihren Anteilen, und ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG).");
+    expect(owner).not.toHaveTextContent("am Stichtag");
+  }
+  // Berta's own cost lines are part of the frozen statement and stay.
+  expect(within(screen.getByRole("heading", { name: "Berta Neu" }).parentElement!).getByRole("table")).toBeVisible();
+});
+
+it("still names the key date of the statement when the link froze no recipients (#901)", async () => {
+  // A statement linked before the recipients were frozen, or of an earlier engine: the layout of #899 and #900 as it was.
+  install([unitStatement({ resolution_id: "accepted", resolution_date: "2027-04-20" })]); show();
+  const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
+  expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
+  expect(screen.getByLabelText("Hausgeld-Abgleich · Berta Neu")).toHaveTextContent("am Stichtag 31.12.2026 zugerechnet");
+});
