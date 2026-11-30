@@ -12,8 +12,9 @@ stopped a levy from being allocated to a corrected row.
 The check now accepts a corrected row only when its correction came at or after the creation of
 the levy: the row the levy was calculated from, corrected afterwards. A levy that is created now
 cannot have been calculated from a row that was already corrected, so a counting row naming one
-is refused at commit, whoever inserts it. The archived time of the levy and the archived time
-of the correction keep a restore of an earlier state exact. A row that is superseded in the
+is refused at commit for every insert that leaves the levy's ``created_at`` to the database (a
+direct write that dates the levy before the correction is not caught). The archived time of the
+levy and the archived time of the correction keep a restore of an earlier state exact. A row that is superseded in the
 transaction that creates it is still not checked (0191), and a moved allocation still needs an
 uncorrected row.
 
