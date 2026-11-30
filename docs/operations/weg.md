@@ -75,7 +75,11 @@ is credited by neither year and stays in the reserve; one that it could not coun
 later month, or booked after its finalization) is credited by the next statement and taken out of the reserve by a
 correction row of the Rücklagenbuch of the next year („Nachträgliche Buchungen zum abgeschlossenen Jahr“, −1.000,00 € for
 1.000,00 €): 6.000,00 € of Hausgeld and 1.000,00 € of reserve share credited, 0,00 € in the reserve, the 7.000,00 € of the
-bank once. If the finalized year is of an engine before `m4.4.0`, the statement of the next year is refused until that
+bank once. A reserve share that is reversed after the finalization of that year is taken back from the payer by what the
+finalized year credited of it (what its cover took: nothing, a part or the whole share), not by the share: 6.000,00 € of
+Hausgeld paid in full credited 6.000,00 € and the next year credits 0,00 €, 5.400,00 € of Hausgeld credited 6.000,00 € and
+the next year −600,00 €, and the Rücklagenbuch of the next year takes the share out once, adding no row. If the finalized
+year is of an engine before `m4.4.0`, the statement of the next year is refused until that
 year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
 The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement

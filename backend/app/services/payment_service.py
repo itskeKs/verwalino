@@ -1196,7 +1196,7 @@ class PaymentService:
     @staticmethod
     def net_received_in_period(
         payments, payment_type: str, period_start: date, period_end: date, previous: PreviousStatement | None = None,
-        *, listed: bool = True,
+        *, listed: bool = True, credited_in_full: bool = False, cover_soll: Decimal | None = None,
     ) -> Decimal:
         """Net booked amount of one payment type received in the period, by value date.
 
@@ -1210,7 +1210,8 @@ class PaymentService:
         the assigned month (engine m4.11.0 or earlier, #907): at that one year end the arithmetic of
         `app.engine.payment_transition` leaves out what it credited and catches up what it could not count.
         """
-        return transition_net_received(payments, payment_type, period_start, period_end, previous, listed=listed)
+        return transition_net_received(payments, payment_type, period_start, period_end, previous, listed=listed,
+                                       credited_in_full=credited_in_full, cover_soll=cover_soll)
 
     @staticmethod
     def _require_previous_year_reproduced(owner_profile_id: uuid.UUID, rows, previous: PreviousStatement, field: str) -> None:
@@ -1287,15 +1288,20 @@ class PaymentService:
     @classmethod
     def _hausgeld_and_reserve_in_period(
         cls, rows, owner_profile_id: uuid.UUID, period_start: date, period_end: date, previous: PreviousStatement | None,
+        *, reserve_in_full: bool = False,
     ) -> tuple[Decimal, Decimal]:
         """The net Hausgeld and the net separately paid reserve shares the statement counts for the owner in the period.
 
         The one place that sums them, so that the paid Hausgeld of a statement and the reserve ledger that takes the
-        credited reserve shares out of the reserve (#917) cannot differ.
+        credited reserve shares out of the reserve (#917) cannot differ. For a payer credited in full
+        (`reserve_in_full`) the previous statement credited of a share what its cover took of it, which is what a share
+        reversed after its finalization takes back (`app.engine.payment_transition.net_received_in_period`).
         """
         listed = previous is None or previous.lists(owner_profile_id)
+        soll = None if previous is None else (previous.plan_soll or {}).get(owner_profile_id)
         return (cls.net_received_in_period(rows, HAUSGELD, period_start, period_end, previous, listed=listed),
-                cls.net_received_in_period(rows, RESERVE, period_start, period_end, previous, listed=listed))
+                cls.net_received_in_period(rows, RESERVE, period_start, period_end, previous, listed=listed,
+                                           credited_in_full=reserve_in_full, cover_soll=soll))
 
     async def derive_hausgeld_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
@@ -1325,7 +1331,8 @@ class PaymentService:
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'paid_advances')
-        hausgeld, reserve = self._hausgeld_and_reserve_in_period(rows, owner_profile_id, period_start, period_end, previous)
+        hausgeld, reserve = self._hausgeld_and_reserve_in_period(
+            rows, owner_profile_id, period_start, period_end, previous, reserve_in_full=reserve_in_full)
         if reserve_in_full:
             return hausgeld + reserve
         if plan_soll is None:
@@ -1345,5 +1352,6 @@ class PaymentService:
         out of the frozen ledger of that year, not of the contributions of the period.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        credited = self._hausgeld_and_reserve_in_period(rows, owner_profile_id, period_start, period_end, previous)[1]
+        credited = self._hausgeld_and_reserve_in_period(
+            rows, owner_profile_id, period_start, period_end, previous, reserve_in_full=True)[1]
         return credited, self.net_received_in_period(rows, RESERVE, period_start, period_end)

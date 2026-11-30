@@ -462,7 +462,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   4.000,00 € + 1.000,00 € + 0,00 € = the 5.000,00 € of the bank. Where the finalized year is of an engine before
   `m4.4.0`, the statement of the next year refuses (`weg_previous_year_payments_unknown`, below), so there is no credit
   and no correction: the Rücklagenbuch answers with the rows it had before the rule, as do the Vermögensbericht and the
-  ledger writes that read it, and does not refuse. The one year
+  ledger writes that read it, and does not refuse. A credit below zero that no refund of the period itself carries is a
+  credit of the finalized year taken back (below): the Storno and the recomputed cover row of the ledger already book
+  what it took out of the reserve, so the correction adds no row for it, and never one that would raise the reserve. The one year
   end between a year finalized by `m4.11.0` or earlier and the first statement computed by value date after it
   follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
@@ -526,6 +528,16 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   1.000,00 € received on 20.12.2025 for January 2026, which *Y* could not count and *P* catches up, although the frozen
   ledger of *Y* keeps it. The reserve ledger takes out what *P* credits, not what the payer paid: the correction is read
   through the same function as the paid Hausgeld, after the transition.
+  A reserve share that was reversed after *Y*'s finalization is taken back from such a payer by exactly what *Y* credited
+  of it, which is what its cover took of it (`covered_reserve`: the share up to the Soll the Hausgeld left unpaid; nothing,
+  a part or the whole of it), not by the share itself. By hand, *Y* = 2025 with Anna's Soll of 6.000,00 €, 1.000,00 € of
+  reserve share on 10.06.2025 for June 2025, booked before *Y* was finalized and reversed after it, so the bank keeps
+  only her Hausgeld: with 6.000,00 € of Hausgeld *Y* credited 6.000,00 € (the cover took nothing of the share) and *P*
+  0,00 €, the frozen ledger of *Y* keeps the 1.000,00 € and the Storno alone takes it out (opening balance 1.000,00 €,
+  closing balance 0,00 €); with 5.000,00 € *Y* credited 5.000,00 € + 1.000,00 € and *P* −1.000,00 €; with 5.400,00 € *Y*
+  credited 5.400,00 € + 600,00 € and *P* −600,00 €. In the last two the Rücklagenbuch of *P* (opening balance 0,00 € and
+  400,00 €) nets to 0,00 € through the Storno (−1.000,00 €) and the recomputed cover row (+1.000,00 € and +600,00 €).
+  Credited by both statements plus the reserve is the net of the bank: 6.000,00 €, 5.000,00 € and 5.400,00 €, once.
   Where *Y* credited a reserve share by its cover and the payment was received in *P*'s period (1.000,00 € on 10.01.2026
   for June 2025, Soll 6.000,00 € unpaid), *Y* credited it, *P* credits nothing, and the ledger of *P* keeps the payment
   as a contribution: a year finalized by the assigned month cannot take a payment of the next year out of its own ledger

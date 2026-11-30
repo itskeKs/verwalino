@@ -24,6 +24,18 @@ def reserve_credited_in_full(*, holds_unit: bool, ever_owned: bool, plan_soll: D
     return ever_owned and not holds_unit and plan_soll == Decimal('0.00')
 
 
+def own_cash_credit(credited: Decimal, received: Decimal) -> Decimal:
+    """The part of a credit given to a payer in full that the shares received in the period itself carry (#917).
+
+    `credited` is what the statement credits of the payer's reserve shares, `received` what the period itself received
+    of them, both signed. The correction of the contribution rows takes out of the reserve what its own cash carries and
+    never gives back more than its own refunds took out: a credit below zero that no refund of the period carries is a
+    credit of a finalized year taken back, and what that year took out of the reserve is booked by the late-cash rows
+    (the Storno and the recomputed cover), so it adds no row that would raise the reserve.
+    """
+    return max(min(credited, received), min(received, Decimal('0.00')))
+
+
 def reserve_contribution_correction(hausgeld: Decimal, reserve: Decimal, plan_soll: Decimal,
                                     hausgeld_share: Decimal, planned_reserve: Decimal) -> Decimal:
     """Remove covered reserve and Hausgeld shares above planned reserve."""

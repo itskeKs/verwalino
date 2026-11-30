@@ -23,6 +23,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from app.engine.mietkonto import AdvanceFilter, PaymentInput, account_statement, derive_advance_total_for_period
+from app.engine.reserve_ledger import covered_reserve
 
 HAUSGELD, RESERVE, LEVY = "HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"
 TYPES = (HAUSGELD, RESERVE, LEVY)
@@ -115,6 +116,7 @@ def _reaches_past(payment, payment_type: str, end: date) -> bool:
 
 def net_received_in_period(
     payments, payment_type: str, start: date, end: date, previous=None, *, listed: bool = True,
+    credited_in_full: bool = False, cover_soll: Decimal | None = None,
 ) -> Decimal:
     """Net booked amount of one payment type received in the period (value date), after the year before (#907).
 
@@ -134,6 +136,12 @@ def net_received_in_period(
     The credit of `previous` of the touched payments is the difference of two bucket sums (`credited_by_assigned_month`
     of all and of the untouched payments), so a month cut by the year end is rounded once. `listed` is False for an
     owner the statement froze no figure for: it credited him nothing, so nothing is left out.
+
+    `credited_in_full` is set for the separately paid reserve shares of a payer the statement credits in full (#917,
+    `payment_type` RESERVE). `previous` credited of such a share only what its cover took of it (`covered_reserve`
+    against `cover_soll`, the Soll it froze for the payer, none: no cover), which may be nothing, a part or the whole
+    share, and the rest stayed in its reserve. A share that was reversed after the finalization is taken back by exactly
+    that credit, not by the share: otherwise the payer is charged what `previous` never credited her.
     """
     mine = [p for p in payments if p.payment_type == payment_type]
     received = account_statement([], [_item(p) for p in mine if start <= p.value_date <= end]).ist_total
@@ -156,10 +164,23 @@ def net_received_in_period(
 
     held = held_at(mine, previous.finalized_at) if listed and (payment_type != LEVY or previous.credited_levy_payments) else []
     touched = {p.id for p in held if start <= p.value_date <= end or carried(p) or withdrawn(p)}
-    left_out = (
-        credited_by_assigned_month(held, payment_type, previous.period_start, previous.period_end)
-        - credited_by_assigned_month([p for p in held if p.id not in touched], payment_type,
-                                     previous.period_start, previous.period_end))
+
+    def credit(selection):
+        return credited_by_assigned_month(selection, payment_type, previous.period_start, previous.period_end)
+
+    left_out = credit(held) - credit([p for p in held if p.id not in touched])
+    reversed_shares = credited_in_full and payment_type == RESERVE
+    taken_back = {p.id for p in held if p.id in touched and p.reversed_by_id is not None} if reversed_shares else set()
+    if taken_back:
+        # The credit of `previous` of the reversed shares is what its cover took of them, with the Hausgeld it credited
+        # (`credited_before`), not their value by the assigned month: the other touched shares keep the arithmetic above.
+        remaining = [p for p in held if p.id not in taken_back]
+        hausgeld = credited_before(payments, HAUSGELD, previous)
+
+        def cover(reserve):
+            return Decimal("0.00") if cover_soll is None else covered_reserve(hausgeld, reserve, cover_soll)
+
+        left_out += (cover(credit(held)) - cover(credit(remaining))) - (credit(held) - credit(remaining))
     caught_up = account_statement([], [_item(p) for p in mine if carried(p) or (received_before(p) and unseen(p))]).ist_total
     return received + caught_up - left_out
 

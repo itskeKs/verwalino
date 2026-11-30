@@ -8,7 +8,8 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.rbac import ScopeCapability
 from app.engine.reserve_ledger import (
-    money, planned_reserve_per_owner, reserve_contribution_correction, reserve_credited_in_full, reserve_totals,
+    money, own_cash_credit, planned_reserve_per_owner, reserve_contribution_correction, reserve_credited_in_full,
+    reserve_totals,
 )
 from app.models.audit_event import AuditEvent
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
@@ -253,7 +254,7 @@ class ReserveLedgerService:
             soll = await self._dated_plan_soll(plan, run.period_start, run.period_end)
             planned = planned_reserve_per_owner(rows)
             credited_in_full = await self._reserve_credited_in_full(run, current_id, reserve_payers, soll)
-            corrections = {owner: (min(credited, received), FORMER_OWNER_CORRECTION_REASON)
+            corrections = {owner: (own_cash_credit(credited, received), FORMER_OWNER_CORRECTION_REASON)
                            for owner, (credited, received) in credited_in_full.items()}
             for owner, reserve in reserve_cash.items():
                 if owner in soll and owner not in corrections:
@@ -342,8 +343,10 @@ class ReserveLedgerService:
             # that year's frozen ledger or came as late cash, so they leave as a late-cash row; as a contribution row they
             # would show on the statement as a reserve contribution of the payer. No more leaves than the reserve still
             # holds of the payer's shares from before the period: what the cover of that year, or its late cash above, took
-            # out of them already is not taken out twice.
-            carried = credited - min(credited, received)
+            # out of them already is not taken out twice. A credit below zero here is a credit of that year taken back
+            # (a share reversed after its finalization): the Storno and the recomputed cover above already book what it
+            # took out of the reserve, so it needs no row, and none that would raise the reserve.
+            carried = credited - own_cash_credit(credited, received)
             if carried > ZERO:
                 held = sum((p.amount if p.direction == 'IN' else -p.amount for p in payment_by_id.values()
                             if p.payment_type == 'RUECKLAGENANTEIL' and str(p.owner_profile_id) == owner

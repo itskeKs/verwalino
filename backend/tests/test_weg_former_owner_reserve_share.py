@@ -33,6 +33,7 @@ from tests.test_m4_weg import (
 )
 from tests.test_weg_payment_transition import (
     AFTER, BEFORE, OWNER, Y, _finalized_2025, _frozen, _frozen_paid, _received, _row, _rows, _service, _storno,
+    freeze_as_assigned_month_engine,
 )
 
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
@@ -1005,3 +1006,104 @@ async def test_who_holds_a_unit_is_decided_per_accounting_scope_of_one_weg(clien
     assert await decided(scopes['two']) == ({anna: True}, set())
     # Without a selected scope the property is one: she holds unit 2, so nobody is credited in full.
     assert await decided('') == ({anna: True, bernd: True}, set())
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A reserve share reversed (Storno) after the finalization of a year counted by the assigned month (#907)
+# ---------------------------------------------------------------------------------------------------------------
+# Anna sold on 30.06.2025, Soll of 2025 6.000,00. She paid Hausgeld on 05.06.2025 and 1.000,00 of reserve share on 10.06.2025
+# for June 2025, both booked before 2025 was finalized (m4.11.0, finalized 01.02.2026), and the share was reversed after it.
+# The bank's net is what she paid of Hausgeld. 2025 credited her the Hausgeld and what its cover took of the share (`covered_
+# reserve`: the share up to the Soll left unpaid, the rest of it stays in the frozen ledger of 2025); 2026 takes back from her
+# exactly that cover part and no more, and the reserve of 2026 loses the share once: through the Storno, plus what the cover of
+# 2025 had taken out of it already, which the ledger gives back (the late-cash row of the recomputed cover). The statements
+# and the reserve then add up to the bank's net, once. A case is (Hausgeld paid, what 2025 credited, what 2026 credits, her rows
+# in the ledger of 2026 (kind, amount, what it is), the opening balance of 2026), by hand.
+REVERSED_AFTER_THE_FINALIZATION = {
+    # Soll 6.000,00 paid in full by Hausgeld: the cover of 2025 took nothing of the share (2025: 6.000,00), the frozen ledger
+    # keeps its 1.000,00. 2026 takes back 0,00 (not the 1.000,00 of the share), the Storno takes the 1.000,00 out of the
+    # reserve: 6.000,00 + 0,00 + 0,00 in the reserve = the 6.000,00 of the bank.
+    'share-above-the-cover': ('6000.00', '6000.00', '0.00', [('LATE_CASH', '-1000.00', 'payment')], '1000.00'),
+    # Soll 6.000,00 paid by 5.000,00 of Hausgeld: the cover took the whole share (2025: 5.000,00 + 1.000,00), and the
+    # ledger of 2025 kept 0,00 of it. 2026 takes back the 1.000,00; its ledger nets to 0,00 through the Storno (-1.000,00) and
+    # the recomputed cover (+1.000,00) and gets no further row: 6.000,00 - 1.000,00 + 0,00 = the 5.000,00 of the bank.
+    'share-covered-in-full': ('5000.00', '6000.00', '-1000.00',
+                              [('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '1000.00', COVER_REASON)], '0.00'),
+    # Soll 6.000,00 paid by 5.400,00 of Hausgeld: the cover took 600,00 of the share (2025: 5.400,00 + 600,00), the ledger of
+    # 2025 kept the other 400,00. 2026 takes back the 600,00 the cover credited; its ledger opens with 400,00 and nets to 0,00
+    # through the Storno (-1.000,00) and the recomputed cover (+600,00): 6.000,00 - 600,00 + 0,00 = the 5.400,00 of the bank.
+    'share-covered-in-part': ('5400.00', '6000.00', '-600.00',
+                              [('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '600.00', COVER_REASON)], '400.00'),
+}
+
+
+def _reversed_share(case):
+    """(the rows as the repository returns them, the previous statement Y, the credit of 2026, the bank's net) of a case."""
+    paid, credited_2025, credited_2026, _, _ = REVERSED_AFTER_THE_FINALIZATION[case]
+    rows = _book([(paid, HV, 'IN', '2025-06-05', (2025, 6), False), ('1000.00', RN, 'IN', '2025-06-10', (2025, 6), True)])
+    return rows, _frozen(credited_2025, plan_soll='6000.00'), Decimal(credited_2026), Decimal(paid)
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('case', list(REVERSED_AFTER_THE_FINALIZATION))
+def test_the_statement_takes_back_of_a_reversed_reserve_share_what_the_finalized_year_credited_of_it(case):
+    rows, previous, credited_2026, bank = _reversed_share(case)
+    assert _credit(rows, reserve_in_full=True, previous=previous) == credited_2026
+    # The ledger takes out of the reserve what the statement credits of the shares: one computation.
+    assert _ledger_credit(rows, previous=previous) == credited_2026
+    # Both statements together are the bank's net, the share being reversed.
+    assert previous.paid[OWNER] + credited_2026 == bank == _received(rows, date(2025, 1, 1), date(2026, 12, 31))
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', list(REVERSED_AFTER_THE_FINALIZATION))
+async def test_the_reserve_ledger_adds_no_row_for_what_the_statement_takes_back_of_a_reversed_share(monkeypatch, case):
+    paid, credited_2025, credited_2026, expected, opening = REVERSED_AFTER_THE_FINALIZATION[case]
+    rows, previous, _, bank = _reversed_share(case)
+    hausgeld, share, storno = rows
+    entries = [{'kind': 'CONTRIBUTION', 'date': '2025-06-05', 'amount': '0.00', 'payment_id': str(hausgeld.id), 'owner_profile_id': str(OWNER)},
+               {'kind': 'CONTRIBUTION', 'date': '2025-06-10', 'amount': '1000.00', 'payment_id': str(share.id), 'owner_profile_id': str(OWNER)}]
+    covered = Decimal(credited_2025) - Decimal(paid)
+    if covered:
+        entries.append({'kind': 'CONTRIBUTION', 'date': '2025-12-31', 'amount': format(-covered, '.2f'), 'owner_profile_id': str(OWNER),
+                        'reason': COVER_REASON, 'correction': 'SPLIT_RESERVE'})
+    year = {'closing': opening, 'entries': entries, 'soll': '6000.00'}
+    ledger = await _ledger_of(monkeypatch, rows, held=SELLER, previous=previous, statement_rows=rows, year=year)
+    assert sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
+                  for row in ledger['entries'] if row.get('owner_profile_id') == str(OWNER)) == sorted(expected)
+    # Nothing is added to the reserve: it opens with what 2025 kept of the share and closes at 0,00, once.
+    assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == (opening, '0.00', '0.00')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', list(REVERSED_AFTER_THE_FINALIZATION))
+async def test_a_reserve_share_reversed_after_the_finalization_is_taken_back_of_the_seller_as_far_as_the_finalized_year_credited_it(
+        client_a_admin, seed_data, case):
+    api = client_a_admin
+    paid, credited_2025, credited_2026, expected, opening = REVERSED_AFTER_THE_FINALIZATION[case]
+    w = await _single_unit_weg(api, seed_data)
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
+    await _owner_payment(api, w, anna, paid, HV, '2025-06-05', assigned=(2025, 6))
+    share = await _owner_payment(api, w, anna, '1000.00', RN, '2025-06-10', assigned=(2025, 6))
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    await _finalize_statement(api, run_2025)
+    freeze_as_assigned_month_engine(run_2025, {anna: credited_2025})
+    reversed_share = await api.post(f'/api/payments/{share}/reverse', json={'note': 'Synthetic: reversed after the finalization'})
+    assert reversed_share.status_code == 201, reversed_share.text
+    run_2026 = await _next_statement_run(api, w)
+    assert await _derived(api, run_2026) == {anna: credited_2026, bernd: '0.00'}
+    statement = await _compute_statement(api, run_2026)
+    soll, paid_2026, balance = _figures(statement, anna)
+    assert (Decimal(soll), Decimal(paid_2026), Decimal(balance)) == (Decimal('0.00'), Decimal(credited_2026), Decimal('0.00') - Decimal(credited_2026))
+    assert _has_no_cost_share(statement, anna)
+    assert _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna) == Decimal(credited_2025)
+    ledger_2025, ledger_2026 = await _ledger(api, run_2025), await _ledger(api, run_2026)
+    assert (ledger_2025['closing_balance'], ledger_2026['opening_balance']) == (opening, opening)
+    assert sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
+                  for row in ledger_2026['entries'] if row.get('owner_profile_id') == anna) == sorted(expected)
+    assert (ledger_2026['contributions_total'], _kept(ledger_2026, anna), ledger_2026['closing_balance']) == (
+        '0.00', Decimal('0.00'), '0.00')
+    # The statements and the reserve add up to the bank's net, once: the share was reversed, so only the Hausgeld is left.
+    assert Decimal(credited_2025) + Decimal(credited_2026) + Decimal(ledger_2026['closing_balance']) == Decimal(paid)
