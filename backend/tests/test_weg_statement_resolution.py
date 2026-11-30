@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from tests.meeting_helpers import enter_while_planned
 from tests.test_m4_weg import _finalize_single_run, _single_unit_weg, _statement_html
 from tests.test_reserve_ledger import pdf_text
 
@@ -240,15 +241,15 @@ async def test_a_resolution_of_a_meeting_not_yet_held_cannot_be_linked_so_its_da
 @pytest.mark.asyncio
 async def test_a_resolution_entered_in_the_beschluss_sammlung_is_linked_before_its_meeting_is_held(client_a_admin, seed_data):
     # The entry freezes the day (ADR 0011), so the link may take it although the meeting is still planned.
+    # The API no longer writes such an entry (a planned meeting can still move); an older one still governs.
     api = client_a_admin
     w = await _statement(api, seed_data)
     planned = await _meeting(api, w['property'], '2027-04-20', held=False)
     accepted = await _resolution(api, planned)
-    entered = await api.post(f'/api/meetings/resolutions/{accepted}/register')
-    assert entered.status_code == 201, entered.text
+    assert (await api.post(f'/api/meetings/resolutions/{accepted}/register')).status_code == 409
+    enter_while_planned(accepted)
     linked = await _link(api, w['run'], accepted)
-    assert (linked.status_code, linked.json()['resolution_date']) == (200, entered.json()['resolution_date'])
-    assert linked.json()['resolution_date'] == '2027-04-20'
+    assert (linked.status_code, linked.json()['resolution_date']) == (200, '2027-04-20')
 
 
 @pytest.mark.asyncio

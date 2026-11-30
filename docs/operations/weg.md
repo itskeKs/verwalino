@@ -346,8 +346,9 @@ them („1 TOP und 2 Beschlüsse dieser Versammlung werden mit gelöscht“); ea
 leaves its own audit event, and the meeting's event carries the numbers. A meeting stays, with a German reason from
 the API (409), when it has been held (`meeting_held`) or when one of its resolutions is entered into the
 Beschluss-Sammlung (`meeting_has_registered_resolution`): a register entry is immutable and keeps naming its
-resolution, and nothing of the meeting is deleted then. A meeting of another organization answers 404, as an unknown
-one does.
+resolution, and nothing of the meeting is deleted then. Since a resolution is entered only once its meeting is held
+(below), the second reason meets a planned meeting only where an entry was written before that rule. A meeting of
+another organization answers 404, as an unknown one does.
 
 ## Invitation to the owners' meeting
 
@@ -382,6 +383,14 @@ ownership history, or existing minutes. The real Chrome flow is repeatable with
 `scripts/acceptance/t34_meeting_invitation_browser.cjs`.
 
 ### Dates in the resolution register
+
+A resolution can be entered into the Beschluss-Sammlung only once its meeting is held
+(„Als durchgeführt markieren“; the page offers „In Beschluss-Sammlung“ on held meetings only). The API
+refuses a resolution of a planned meeting with 409 (`meeting_not_held`, German reason „Der Beschluss kann noch
+nicht in die Beschluss-Sammlung übernommen werden: Die Versammlung ist noch nicht durchgeführt. …“) and writes
+nothing: the entry is immutable and freezes the meeting's date and place, which a planned meeting can still
+change. An unknown resolution or one of another organization still answers 404, and a resolution already
+entered 409 as before.
 
 Each meeting resolution entered into the Beschluss-Sammlung stores its meeting date
 and place as immutable copies. The page and newly generated PDF extracts show

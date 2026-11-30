@@ -709,6 +709,7 @@ async def test_register_archive_upgrade_preserves_both_dates_and_refuses_invalid
         meeting = await api.post('/api/meetings', json={'property_id': prop_id, 'meeting_date': '2026-06-15',
             'meeting_type': 'ORDENTLICH', 'location': 'Historic meeting place'})
         assert meeting.status_code == 201, meeting.text
+        assert (await api.post(f"/api/meetings/{meeting.json()['id']}/hold")).status_code == 200
         resolution = await api.post('/api/meetings/resolutions', json={'meeting_id': meeting.json()['id'],
             'wording': 'Historic registered wording', 'votes_yes': 5, 'votes_no': 0, 'votes_abstain': 0,
             'result': 'ANGENOMMEN'})

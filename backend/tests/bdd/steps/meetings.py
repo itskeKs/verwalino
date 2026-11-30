@@ -6,8 +6,7 @@ import pdfplumber
 from pytest_bdd import given, when, then
 
 
-@given('Gartenstraße 5 has a held meeting on 15 June 2026 with a resolution')
-def register_meeting(world):
+def register_meeting_with_resolution(world, held):
     def create(path, payload):
         response = world.act('POST', path, json=payload)
         assert response.status_code == 201, world.describe_response()
@@ -15,14 +14,37 @@ def register_meeting(world):
     prop = create('/api/properties', {'name': 'Gartenstraße 5', 'management_type': 'WEG'})
     meeting = create('/api/meetings', {'property_id': prop['id'], 'meeting_date': '2026-06-15',
         'meeting_type': 'ORDENTLICH', 'location': 'Gemeinschaftsraum Gartenstraße 5'})
-    response = world.act('POST', f"/api/meetings/{meeting['id']}/hold")
-    assert response.status_code == 200, world.describe_response()
+    if held:
+        response = world.act('POST', f"/api/meetings/{meeting['id']}/hold")
+        assert response.status_code == 200, world.describe_response()
     resolution = create("/api/meetings/resolutions", {
         'meeting_id': meeting['id'],
         'wording': 'Die Gartenpflege wird beschlossen.', 'votes_yes': 5, 'votes_no': 0,
         'votes_abstain': 0, 'result': 'ANGENOMMEN'})
     world.data['register_property'] = prop['id']
+    world.data['register_meeting'] = meeting['id']
     world.data['register_resolution'] = resolution['id']
+
+
+@given('Gartenstraße 5 has a held meeting on 15 June 2026 with a resolution')
+def register_meeting(world):
+    register_meeting_with_resolution(world, held=True)
+
+
+@given('Gartenstraße 5 has a planned meeting on 15 June 2026 with a resolution')
+def register_planned_meeting(world):
+    register_meeting_with_resolution(world, held=False)
+
+
+@when('the manager marks the meeting as held')
+def register_meeting_held(world):
+    response = world.act('POST', f"/api/meetings/{world.data['register_meeting']}/hold")
+    assert response.status_code == 200, world.describe_response()
+
+
+@when('the manager tries to enter that resolution into the register')
+def register_resolution_tried(world):
+    world.act('POST', f"/api/meetings/resolutions/{world.data['register_resolution']}/register")
 
 
 @when('the manager enters that resolution into the register')
@@ -30,6 +52,21 @@ def register_resolution(world):
     response = world.act('POST', f"/api/meetings/resolutions/{world.data['register_resolution']}/register")
     assert response.status_code == 201, world.describe_response()
     world.data['register_entry'] = response.json()
+
+
+@then('the manager is told in German that the meeting must be held first')
+def register_refused(world):
+    assert world.response.status_code == 409, world.describe_response()
+    message = world.response.json()['detail']['message']
+    assert message.startswith('Der Beschluss kann noch nicht in die Beschluss-Sammlung übernommen werden:'), message
+    assert 'Markieren Sie die Versammlung zuerst als durchgeführt.' in message, message
+
+
+@then('the register of Gartenstraße 5 has no entry')
+def register_empty(world):
+    response = world.act('GET', f"/api/meetings/register/{world.data['register_property']}")
+    assert response.status_code == 200, world.describe_response()
+    assert response.json() == []
 
 
 @then('the register shows 15 June 2026 as the meeting date and a separate entry date')

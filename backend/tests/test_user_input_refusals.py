@@ -16,6 +16,7 @@ import psycopg2
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from tests.meeting_helpers import enter_while_planned
 from tests.test_m6_zahlungen import _payment_row, _put, _set_org, _storno_row, m6_seed as m6_seed
 
 SYNC_URL = os.environ.get(
@@ -139,7 +140,7 @@ async def meeting_with_resolution(client, seed):
 async def meeting_with_registered_resolution(client, seed):
     meeting = await new_meeting(client, seed)
     resolution = await new_resolution(client, meeting)
-    assert (await client.post(f"/api/meetings/resolutions/{resolution}/register")).status_code == 201
+    enter_while_planned(resolution)  # older data: the API refuses the entry of a planned meeting
     return await client.delete(f"/api/meetings/{meeting}")
 
 
@@ -309,7 +310,7 @@ async def test_a_registered_resolution_keeps_the_whole_meeting(client_a_admin, r
     top = await new_top(client_a_admin, meeting)
     registered = await new_resolution(client_a_admin, meeting, top)
     loose = await new_resolution(client_a_admin, meeting)
-    assert (await client_a_admin.post(f"/api/meetings/resolutions/{registered}/register")).status_code == 201
+    enter_while_planned(registered)  # older data: the API refuses the entry of a planned meeting
     response = await client_a_admin.delete(f"/api/meetings/{meeting}")
     assert response.status_code == 409
     assert response.json()["detail"]["message"].startswith("Die Versammlung kann nicht gelöscht werden: Ein Beschluss steht")
