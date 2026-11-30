@@ -684,6 +684,60 @@ async def test_a_draft_is_refused_at_issue_after_a_share_correction_between_co_o
         assert (await api.post(f"/api/dunning/{unchanged['id']}/issue")).status_code == 200
 
 
+async def hausgeld_draft(levy_db, levy_fixture):
+    """A scoped draft for the owner of unit 1 with July 2026's Hausgeld of 400,00 EUR, due on 01.07. (#898)."""
+    ids = {**levy_fixture, 'profile': levy_fixture['owners'][0], 'unit': levy_fixture['units'][0]}
+    ids['plan'] = await add_monitor_plan(ids, 'scope', day=1, amount='400.00', start='2026-01-01', end='2026-12-31')
+    await draft_dunning_grants(levy_db, ids)
+    body = dunning_body(ids, economic_plan_id=str(ids['plan']), period_start='2026-07-01', period_end='2026-07-31',
+                        reference_date='2026-07-15')
+    return ids, body
+
+
+@pytest.mark.asyncio
+async def test_a_draft_is_refused_at_issue_after_a_sale_moved_its_hausgeld_to_the_buyer(levy_db, levy_fixture):
+    """The draft demands July's 400,00 EUR of the seller; a sale with effect from the due date makes the buyer owe it (#898)."""
+    from tests.test_special_levy import end, new_owner, start
+    ids, body = await hausgeld_draft(levy_db, levy_fixture)
+    buyer = await new_owner(levy_db, ids)
+    async with client(ids, 'actor') as api:
+        created = await api.post('/api/dunning/owner', json=body)
+        assert created.status_code == 201, created.text
+        draft = created.json()
+        assert (draft['principal_amount'], draft['included_items'][0]['due_date']) == ('400.00', '2026-07-01')
+        await end(api, ids['histories'][0], '2026-06-30')
+        await start(api, ids['units'][0], buyer, '2026-07-01')
+        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()['detail']
+        assert detail['code'] == 'dunning_hausgeld_moved'
+        assert detail['message'] == (
+            'Die Mahnung fordert für das Hausgeld 07/2026 (fällig am 01.07.2026) 400,00 €, diesem Eigentümer sind '
+            'nach einem Eigentümerwechsel oder einer Korrektur der Eigentümer-Historie dafür aber nur noch 0,00 € '
+            'zugeordnet. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.')
+        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
+        assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
+        # The notice for the owner on the due date issues.
+        fresh = await api.post('/api/dunning/owner', json={**body, 'owner_profile_id': str(buyer)})
+        assert fresh.status_code == 201, fresh.text
+        assert fresh.json()['principal_amount'] == '400.00'
+        assert (await api.post(f"/api/dunning/{fresh.json()['id']}/issue")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_draft_is_issued_when_the_sale_leaves_its_hausgeld_with_the_seller(levy_db, levy_fixture):
+    """Sold with effect from 02.07.: the seller owned the unit on July's due date 01.07. and still owes it (#898)."""
+    from tests.test_special_levy import end, new_owner, start
+    ids, body = await hausgeld_draft(levy_db, levy_fixture)
+    buyer = await new_owner(levy_db, ids)
+    async with client(ids, 'actor') as api:
+        draft = (await api.post('/api/dunning/owner', json=body)).json()
+        await end(api, ids['histories'][0], '2026-07-01')
+        await start(api, ids['units'][0], buyer, '2026-07-02')
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert issued.status_code == 200, issued.text
+
+
 @pytest.mark.asyncio
 async def test_a_draft_is_issued_when_only_a_levy_it_does_not_contain_moved(levy_db, levy_fixture):
     from tests.test_special_levy import end, new_owner, start

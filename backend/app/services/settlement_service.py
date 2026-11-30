@@ -124,7 +124,7 @@ HIDDEN_PERIOD_OVERLAP = "Für diesen Mietvertrag existiert bereits eine Abrechnu
 
 
 def refused_period_overlap(error: DBAPIError) -> bool:
-    """The guards of the database (0182 on a run, 0213 on a binding) refused an overlap, by sqlstate and constraint."""
+    """The guards of the database (0182 on a run, 0220 on a binding) refused an overlap, by sqlstate and constraint."""
     cause = getattr(error.orig, "__cause__", None)
     return (getattr(error.orig, "sqlstate", None), getattr(cause, "constraint_name", None)) == (
         "23P01", "settlement_run_active_period")

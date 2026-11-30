@@ -293,10 +293,13 @@ def balance_pdf(world, weg_balance):
     response = world.look(world.actor, f"/api/weg-settlements/{weg_balance['run']}/pdf")
     assert response.status_code == 200, response.text
     content = pdf_text(response.content)
-    for expected in ('Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)', 'Hausgeld-Soll laut Wirtschaftsplan',
+    for expected in ('Abrechnungsspitze der Einheit (vorläufig)', 'Abrechnungsspitze erhalten (vorläufig)',
+                     'Eigentümer am 31.12.2026', 'Hausgeld-Soll laut Wirtschaftsplan',
                      'Hausgeld gezahlt', 'Rückstand / Guthaben aus Hausgeld', 'Zahlbetrag',
                      '-800,00', '7.200,00', '6.600,00', '600,00', '-200,00'):
         assert expected in content
+    # No resolution is linked to the statement (#900): the Spitze is provisional, not „beschlossen“.
+    assert 'beschlossen am' not in content and 'Abrechnungsspitze (beschlossen' not in content
 
 
 @then('finalization has not changed the booked Hausgeld payments')
@@ -318,13 +321,14 @@ def successor_unpaid(world, weg_balance):
     owner = next((row for row in result['owner_results'] if row['owner_profile_id'] == w['successor']), None)
     assert owner is not None, 'The finalized statement omitted the successor, who owned the unit from July'
     # Received on 05.01.2027, the 1900 euros are not a payment of 2026, whatever month they are assigned to.
+    # Unit 2's costs (4266.67) and Hausgeld Soll (4800.00) are one Spitze of -533.33, which Clara receives as owner on 31.12.
     assert {key: owner[key] for key in ('owner_cost_total', 'plan_soll', 'abrechnungsspitze',
                                       'paid', 'account_balance', 'payment_amount')} == {
-        'owner_cost_total': '0.00', 'plan_soll': '2400.00', 'abrechnungsspitze': '-2400.00',
-        'paid': '0.00', 'account_balance': '2400.00', 'payment_amount': '0.00'}
+        'owner_cost_total': '4266.67', 'plan_soll': '2400.00', 'abrechnungsspitze': '-533.33',
+        'paid': '0.00', 'account_balance': '2400.00', 'payment_amount': '1866.67'}
     assert owner['ownership_periods'] == [{'unit_number': '2', 'valid_from': '2026-07-01', 'valid_to': '2026-12-31'}]
     originals = {row['owner_profile_id']: row for row in result['owner_results'] if row['owner_profile_id'] != w['successor']}
-    for oid, cost, plan, spitze in zip(w['owners'][:2], ('6400.00', '4266.67'), ('7200.00', '2400.00'), ('-800.00', '1866.67')):
+    for oid, cost, plan, spitze in zip(w['owners'][:2], ('6400.00', '0.00'), ('7200.00', '2400.00'), ('-800.00', '0.00')):
         assert originals[oid]['owner_cost_total'] == cost
         assert originals[oid]['plan_soll'] == plan and originals[oid]['abrechnungsspitze'] == spitze
         assert originals[oid]['paid'] == '0.00'
@@ -335,9 +339,20 @@ def successor_unpaid(world, weg_balance):
     block = content.split('Clara Nachfolgerin', 1)[1]
     end = min((block.index(name) for name in ('Anna Berg', 'Berta Vollständig') if name in block), default=len(block))
     block = block[:end]
-    for expected in ('Hausgeld gezahlt', '0,00', '2.400,00', '-2.400,00', 'Zahlbetrag', 'Einheit 2: 01.07.2026 bis 31.12.2026'):
+    for expected in ('Hausgeld gezahlt', '0,00', '2.400,00', '-533,33', '1.866,67', 'Zahlbetrag', 'Eigentümer am 31.12.2026',
+                     'Einheit 2: 01.07.2026 bis 31.12.2026'):
         assert expected in block
     assert '1.900,00' not in block
+
+
+@then('the Abrechnungsspitze of unit 2 is minus 533,33 euros and belongs to the successor, not to its seller')
+def unit_spitze_belongs_to_the_successor(weg_balance):
+    w = weg_balance
+    seller, successor = owner_row(w['statement'], w['owners'][1]), owner_row(w['statement'], w['successor'])
+    assert [(u['unit_number'], u['key_date'], u['abrechnungsspitze'], u['amount']) for u in successor['units']] == [
+        ('2', '2026-12-31', '-533.33', '-533.33')]
+    # Berta sold on 30.06.: no Spitze, her own Hausgeld block only (2400 euros of Soll, none paid).
+    assert (seller['units'], seller['abrechnungsspitze'], seller['payment_amount']) == ([], '0.00', '2400.00')
 
 
 @then('the PDF names the value date as the basis of the paid Hausgeld')
@@ -372,8 +387,9 @@ def value_date_browser(browser_world, weg_balance):
         for width in (1280, 360):
             await resize_window(b.page, width, 1000)
             region = b.page.get_by_role('region', name=region_name, exact=True)
+            # Clara's Zahlbetrag is the Spitze of unit 2 she receives (-533,33) plus her arrears (2.400,00) (#899).
             for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '2.400,00'), ('Hausgeld gezahlt', '0,00'),
-                                 ('Rückstand / Guthaben aus Hausgeld', '2.400,00'), ('Zahlbetrag', '0,00')):
+                                 ('Rückstand / Guthaben aus Hausgeld', '2.400,00'), ('Zahlbetrag', '1.866,67')):
                 row = region.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
@@ -438,7 +454,7 @@ def balance_browser(browser_world, weg_balance):
             region = b.page.get_by_role('region', name='Hausgeld-Abgleich · Anna Berg', exact=True)
             await expect(region).to_be_visible()
             for label, value in (
-                ('Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)', '-800,00'),
+                ('Abrechnungsspitze erhalten (vorläufig)', '-800,00'),
                 ('Hausgeld-Soll laut Wirtschaftsplan', '7.200,00'), ('Hausgeld gezahlt', '6.600,00'),
                 ('Rückstand / Guthaben aus Hausgeld', '600,00'), ('Zahlbetrag', '-200,00')):
                 row = region.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
@@ -567,9 +583,9 @@ def dated_annual_periods(world, dated_owners):
         assert results[oid]['ownership_periods'] == [{'unit_number': '2', 'valid_from': start, 'valid_to': end}]
 
 
-@given('Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 12000 euro costs',
+@given(parsers.parse('Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and {costs:d} euro costs'),
        target_fixture='dated_soll')
-def dated_plan_soll_world(world, seed_data):
+def dated_plan_soll_world(world, seed_data, costs):
     user = str(seed_data['user_a_admin_id'])
     world.actor = world.administrator_of('Verwaltung Alpha')
     world.actor_organization = 'Verwaltung Alpha'
@@ -594,7 +610,7 @@ def dated_plan_soll_world(world, seed_data):
     cost = create(world, '/api/cost-entries', {**basis, 'cost_category_id': category['id'],
         'cost_category_plan_version': category['plan_version'], 'document_number': 'RE-LINDWEG',
         'invoice_date': '2026-02-01', 'service_period_from': '2026-01-01',
-        'service_period_to': '2026-12-31', 'gross_amount': '12000.00',
+        'service_period_to': '2026-12-31', 'gross_amount': f'{costs}.00',
         'owner_distribution_key': 'MEA',
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
@@ -614,7 +630,7 @@ def dated_plan_soll_world(world, seed_data):
         'valid_from': '2026-07-01'})
     run = create(world, '/api/weg-settlements', {**basis, 'economic_plan_id': plan['id'],
         'period_start': '2026-01-01', 'period_end': '2026-12-31'})
-    return {'run': run['id'], 'property': home['id'], 'bank': account['id'], 'anna': anna['id'],
+    return {'run': run['id'], 'property': home['id'], 'unit': unit['id'], 'bank': account['id'], 'anna': anna['id'],
             'bernd': bernd['id'], 'owners': [anna['id'], bernd['id']], 'plan': plan['id'], 'scope': scope['id']}
 
 
@@ -628,20 +644,264 @@ def compute_dated_soll(world, dated_soll):
     w['statement'] = response.json()
 
 
-@then("Anna's Hausgeld Soll is 6000 euros and her Abrechnungsspitze is minus 49,32 euros")
-def anna_dated_soll(world, dated_soll):
-    owner = next(o for o in dated_soll['statement']['owner_results']
-                 if o['owner_profile_id'] == dated_soll['anna'])
-    assert (owner['owner_cost_total'], owner['plan_soll'], owner['abrechnungsspitze']) == (
-        '5950.68', '6000.00', '-49.32')
+def dated_owner(dated_soll, key):
+    return owner_row(dated_soll['statement'], dated_soll[key])
 
 
-@then("Bernd's Hausgeld Soll is 6000 euros and his Abrechnungsspitze is 49,32 euros")
-def bernd_dated_soll(world, dated_soll):
-    owner = next(o for o in dated_soll['statement']['owner_results']
-                 if o['owner_profile_id'] == dated_soll['bernd'])
+@then("Anna's Hausgeld Soll is 6000 euros and she has no Abrechnungsspitze")
+def anna_dated_soll(dated_soll):
+    owner = dated_owner(dated_soll, 'anna')
+    # Anna sold on 30.06.: she bears no cost of the unit and receives none of its Spitze (#899).
+    assert (owner['owner_cost_total'], owner['plan_soll'], owner['abrechnungsspitze'], owner['units']) == (
+        '0.00', '6000.00', '0.00', [])
+
+
+@then("Bernd's Hausgeld Soll is 6000 euros and his Abrechnungsspitze is 0 euros")
+def bernd_dated_soll(dated_soll):
+    owner = dated_owner(dated_soll, 'bernd')
     assert (owner['owner_cost_total'], owner['plan_soll'], owner['abrechnungsspitze']) == (
-        '6049.32', '6000.00', '49.32')
+        '12000.00', '6000.00', '0.00')
+    assert [(u['unit_number'], u['abrechnungsspitze'], u['amount']) for u in owner['units']] == [('1', '0.00', '0.00')]
+
+
+@then(parsers.parse("Anna has no Abrechnungsspitze and Bernd's is {spitze:d} euros for unit 1"))
+def sold_unit_spitze(dated_soll, spitze):
+    expected = f'{spitze}.00'
+    anna, bernd = dated_owner(dated_soll, 'anna'), dated_owner(dated_soll, 'bernd')
+    assert (anna['abrechnungsspitze'], anna['units']) == ('0.00', [])
+    assert bernd['abrechnungsspitze'] == expected
+    # One amount for the unit, the owner on the key date, the last day of the statement year (31.12.2026).
+    assert bernd['units'] == [{
+        'unit_number': '1', 'key_date': '2026-12-31', 'cost_total': f'{12000 + spitze}.00', 'plan_reserve_soll': '0.00',
+        'plan_advance': '12000.00', 'levy_soll': '0.00', 'abrechnungsspitze': expected, 'amount': expected}]
+    assert dated_soll['statement']['balance'] == expected
+
+
+@then("Anna's Hausgeld Soll and Bernd's are 6000 euros each")
+def both_dated_soll(dated_soll):
+    assert [dated_owner(dated_soll, key)['plan_soll'] for key in ('anna', 'bernd')] == ['6000.00', '6000.00']
+
+
+@when("I finalize their sold unit's WEG annual settlement")
+def finalize_sold_unit(world, dated_soll):
+    w = dated_soll
+    for owner, month in zip(w['owners'], ('06', '12')):
+        payment = create(world, '/api/payments', {'bank_account_id': w['bank'], 'direction': 'IN',
+            'owner_profile_id': owner, 'amount': '6000.00', 'value_date': f'2026-{month}-01',
+            'payment_type': 'HAUSGELD_VORSCHUSS', 'period_year': 2026})
+        assert world.act('POST', f"/api/payments/{payment['id']}/book").status_code == 200
+    values = {'paid_advances': [{'owner_profile_id': oid, 'paid_total': '99999.00'} for oid in w['owners']]}
+    world.run(attest_fixture(world.actor, 'settlement', w['run'], values))
+    response = world.act('POST', f"/api/weg-settlements/{w['run']}/finalize", json=values)
+    assert response.status_code == 200, response.text
+    w['statement'] = response.json()
+
+
+@then("Bernd's Einzelabrechnung shows the unit's Spitze of 1.500,00 provisional on the key date 31.12.2026 and Anna's none "
+      "without horizontal scrolling")
+def sold_unit_browser(browser_world, dated_soll):
+    import os
+    import re
+    from playwright.async_api import expect
+    b, w = browser_world, dated_soll
+    # VERWALINO_CAPTURE_DESIGN=1 refreshes the "after" captures of DESIGN.md, =before the "before" ones.
+    phase = {'1': 'after', 'before': 'before'}.get(os.environ.get('VERWALINO_CAPTURE_DESIGN', ''))
+    async def check():
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            bernd = b.page.get_by_role('region', name='Hausgeld-Abgleich · Bernd Neu', exact=True)
+            await expect(bernd).to_be_visible()
+            if phase:
+                directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-unit-spitze'
+                directory.mkdir(parents=True, exist_ok=True)
+                for owner, name in (('bernd', 'Bernd Neu'), ('anna', 'Anna Alt')):
+                    card = b.page.get_by_role('heading', name=name, exact=True).locator('..')
+                    height = await card.evaluate('el => Math.ceil(el.getBoundingClientRect().height) + 200')
+                    await b.page.set_viewport_size({'width': width, 'height': max(1000, height)})
+                    await card.screenshot(path=str(directory / f'{phase}-{owner}-{width}.png'))
+                await b.page.set_viewport_size({'width': width, 'height': 1000})
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1', exact=True)
+            await expect(unit).to_have_count(1)
+            await expect(unit).to_contain_text('Einheit 1: Eigentümer am 31.12.2026')
+            for label, value in (('Kosten der Einheit (Ist)', '13.500,00'),
+                                 ('abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '12.000,00'),
+                                 ('Abrechnungsspitze der Einheit (vorläufig)', '1.500,00')):
+                row = unit.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
+                await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
+                assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+            bernd = b.page.get_by_role('region', name='Hausgeld-Abgleich · Bernd Neu', exact=True)
+            for label, value in (('Abrechnungsspitze erhalten (vorläufig)', '1.500,00'),
+                                 ('Hausgeld-Soll laut Wirtschaftsplan', '6.000,00'), ('Hausgeld gezahlt', '6.000,00'),
+                                 ('Zahlbetrag', '1.500,00')):
+                row = bernd.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
+                await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
+                assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+            anna = b.page.get_by_role('region', name='Hausgeld-Abgleich · Anna Alt', exact=True)
+            await expect(anna.get_by_text('Abrechnungsspitze erhalten (vorläufig)', exact=True)).to_have_count(0)
+            for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '6.000,00'), ('Hausgeld gezahlt', '6.000,00'),
+                                 ('Zahlbetrag', '0,00')):
+                row = anna.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
+                await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
+            assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+    b.run(check())
+
+
+# ---------------------------------------------------------------------------
+# #901: the Abrechnungsspitze goes to the owners of the unit on the day of the resolution
+# ---------------------------------------------------------------------------
+def bernd_ends_ownership(world, w):
+    row = next(r for r in world.act('GET', f"/api/ownership?unit_id={w['unit']}").json() if r['owner_profile_id'] == w['bernd'])
+    response = world.act('PATCH', f"/api/ownership/{row['id']}", json={'valid_to': '2027-02-28'})
+    assert response.status_code == 200, response.text
+
+
+@when('Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027')
+def clara_buys(world, dated_soll):
+    w = dated_soll
+    bernd_ends_ownership(world, w)
+    person = create_person(world, 'Verwaltung Alpha', 'Clara Roth')
+    clara = create(world, '/api/owner-profiles', {'person_id': person.id})
+    create(world, '/api/ownership', {'unit_id': w['unit'], 'owner_profile_id': clara['id'], 'valid_from': '2027-03-01'})
+    w['clara'] = clara['id']
+
+
+@when('Bernd ends his ownership on 28 February 2027 and no new owner is entered')
+def nobody_follows(world, dated_soll):
+    bernd_ends_ownership(world, dated_soll)
+
+
+@when("the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit")
+def meeting_of_their_unit(world, dated_soll):
+    w = dated_soll
+    meeting = held_meeting(world, w['property'], '2027-04-20')
+    agenda = create(world, f'/api/meetings/{meeting}/agenda', {'meeting_id': meeting, 'title': 'Jahresabrechnung 2026'})
+    w['accepted'] = meeting_resolution(world, meeting, 'ANGENOMMEN',
+        'Die Jahresabrechnung 2026 und die Abrechnungsspitzen werden beschlossen.', agenda['id'])
+
+
+@then("Clara's Einzelabrechnung shows no Abrechnungsspitze until the resolution is linked")
+def clara_has_nothing_before_the_link(world, dated_soll):
+    w = dated_soll
+    statement = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    # Provisional (#899): Bernd, the owner of 31 December 2026, receives it; Clara is not in the statement.
+    assert w['clara'] not in {o['owner_profile_id'] for o in statement['owner_results']}
+    assert owner_row(statement, w['bernd'])['abrechnungsspitze'] == '1500.00'
+    assert 'Clara' not in statement_pdf_text(world, w)
+    w['unlinked'] = statement
+
+
+@when('I link the accepted resolution of the meeting on 20 April 2027 to their statement')
+def link_their_resolution(world, dated_soll):
+    w = dated_soll
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert response.status_code == 200, response.text
+    w['linked'] = response.json()
+
+
+@then('Clara receives the Abrechnungsspitze of unit 1 of 1500 euros on 20.04.2027 and Bernd and Anna receive none')
+def clara_receives_the_spitze(world, dated_soll):
+    w = dated_soll
+    linked = w['linked']
+    assert (linked['resolution_id'], linked['resolution_date']) == (w['accepted'], '2027-04-20')
+    clara = owner_row(linked, w['clara'])
+    assert (clara['abrechnungsspitze'], clara['payment_amount']) == ('1500.00', '1500.00')
+    assert [(u['unit_number'], u['key_date'], u['abrechnungsspitze'], u['amount']) for u in clara['units']] == [
+        ('1', '2027-04-20', '1500.00', '1500.00')]
+    for key in ('bernd', 'anna'):
+        owner = owner_row(linked, w[key])
+        # Their own Hausgeld blocks stay: Soll 6000 euros each.
+        assert (owner['abrechnungsspitze'], owner['units'], owner['plan_soll']) == ('0.00', [], '6000.00')
+    # The finalized statement keeps its lines, digest and totals; only the link and who receives the Spitze are new.
+    unchanged = ('resolution_id', 'resolution_date', 'owner_results')
+    assert {k: v for k, v in linked.items() if k not in unchanged} == {k: v for k, v in w['unlinked'].items() if k not in unchanged}
+    content = statement_pdf_text(world, w)
+    clara_part = content[content.index('Clara Roth'):]
+    for expected in ('Einheit 1: Eigentümer am 20.04.2027',
+                     'Abrechnungsspitze erhalten (beschlossen am 20.04.2027) 1.500,00 EUR'):
+        assert expected in clara_part, expected
+    assert 'vorläufig' not in content
+
+
+@then('linking the resolution to their statement is refused with a German message and the statement is unchanged')
+def link_without_an_owner_refused(world, dated_soll):
+    w = dated_soll
+    before = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert (response.status_code, response.json()) == (422, {'detail': 'Für Einheit 1 fehlt ein Eigentümer mit Namen am '
+        '20.04.2027. Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein und ordnen Sie den '
+        'Beschluss danach zu.'})
+    assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == before
+    assert before['resolution_id'] is None
+
+
+@then("on the statement page I link the resolution and Clara's card shows the Spitze of unit 1 on 20.04.2027 and "
+      "Bernd's and Anna's none without horizontal scrolling")
+def recipients_on_the_page(browser_world, dated_soll):
+    import os
+    import re
+    from playwright.async_api import expect
+    b, w = browser_world, dated_soll
+    # VERWALINO_CAPTURE_DESIGN=1 refreshes the "after" captures of DESIGN.md, =before the "before" ones.
+    phase = {'1': 'after', 'before': 'before'}.get(os.environ.get('VERWALINO_CAPTURE_DESIGN', ''))
+    directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-spitze-resolution-day'
+
+    async def capture(width):
+        directory.mkdir(parents=True, exist_ok=True)
+        await b.page.wait_for_load_state('networkidle')  # the reserve ledger above the cards loads on its own
+        for key, name in (('bernd', 'Bernd Neu'), ('clara', 'Clara Roth')):
+            card = b.page.get_by_role('heading', name=name, exact=True).locator('..')
+            if await card.count():
+                # A viewport as tall as the card keeps the sticky header off the capture (as for #899).
+                height = await card.evaluate('el => Math.ceil(el.getBoundingClientRect().height) + 400')
+                await b.page.set_viewport_size({'width': width, 'height': max(1000, height)})
+                await card.screenshot(path=str(directory / f'{phase}-{key}-{width}.png'), animations='disabled')
+        await b.page.set_viewport_size({'width': width, 'height': 1000})
+
+    async def row_of(part, label, value):
+        row = part.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
+        await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
+        assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+
+    async def check():
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        section = b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung', exact=True)
+        choice = section.get_by_label('Beschluss einmalig zuordnen')
+        await choice.select_option(value=w['accepted'])
+        await section.get_by_role('button', name='Beschluss zuordnen', exact=True).click()
+        await expect(section).to_contain_text('Die Abrechnungsspitze ist am 20.04.2027 beschlossen.')
+        if phase == 'before':
+            # The page as it was before the change: after the link Bernd, the owner of the key date, still receives it.
+            for width in (1280, 360):
+                await b.page.set_viewport_size({'width': width, 'height': 1000})
+                await capture(width)
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            clara = b.page.get_by_role('region', name='Hausgeld-Abgleich · Clara Roth', exact=True)
+            await expect(clara).to_be_visible()
+            unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1')
+            await expect(unit).to_have_count(1)  # only Clara receives the unit's Spitze
+            await expect(unit).to_contain_text('Einheit 1: Eigentümer am 20.04.2027')
+            for label, value in (('Kosten der Einheit (Ist)', '13.500,00'),
+                                 ('abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '12.000,00'),
+                                 ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', '1.500,00')):
+                await row_of(unit, label, value)
+            await row_of(clara, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', '1.500,00')
+            await row_of(clara, 'Zahlbetrag', '1.500,00')
+            await expect(clara).not_to_contain_text('Hausgeld gezahlt')
+            for name in ('Bernd Neu', 'Anna Alt'):
+                # Their own blocks stay (Soll and booked Hausgeld 6.000,00 each), nothing of the Spitze.
+                owner = b.page.get_by_role('region', name=f'Hausgeld-Abgleich · {name}', exact=True)
+                await expect(owner.get_by_text('Abrechnungsspitze erhalten', exact=False)).to_have_count(0)
+                for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '6.000,00'), ('Hausgeld gezahlt', '6.000,00'),
+                                     ('Zahlbetrag', '0,00')):
+                    await row_of(owner, label, value)
+            assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+            if phase == 'after':
+                await capture(width)
+    b.run(check())
 
 
 @then('both document pages show their dated addressees at desktop and phone widths')
@@ -923,7 +1183,10 @@ def planned_reserve_has_no_spitze(world, weg_balance):
         assert line['amount'] == reserve
     response = world.act('GET', f"/api/weg-settlements/{w['run']}/pdf")
     assert response.status_code == 200
-    assert 'zuzueglich Ruecklagenzufuehrung laut Wirtschaftsplan (Soll)' in pdf_text(response.content)
+    # The planned reserve is part of the unit's Spitze (#899): it is named in the unit block of each owner.
+    content = pdf_text(response.content)
+    assert content.count('zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)') == 2
+    assert content.count('Abrechnungsspitze der Einheit (vorläufig)') == 2
 
 
 def draft_plan_of_co_owned_units(world, seed_data, bernd_share, carla_share):
@@ -1110,6 +1373,43 @@ def plan_advances_of_the_co_owners(world, co_owned):
 def plan_engine_version(co_owned):
     assert co_owned['planned']['engine_version'] == 'm4.2.0'
 
+
+@then('the Wirtschaftsplan shows no amounts, also when it is opened again')
+def plan_shows_no_amounts(world, co_owned):
+    for _opened in range(2):
+        page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+        assert (page['status'], page['lines'], page['addressees']) == ('draft', [], [])
+
+
+@then('the Wirtschaftsplan still offers its costs for editing')
+def plan_still_offers_its_costs(world, co_owned):
+    page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+    assert [Decimal(row['planned_amount']) for row in page['draft_inputs']['planned_costs']] == [Decimal('1000')]
+
+
+@when('I finalize the Wirtschaftsplan of the co-owned units')
+def finalize_plan_of_co_owned(world, co_owned):
+    response = plan_request(world, co_owned, 'finalize')
+    assert response.status_code == 200, response.text
+    co_owned['frozen'] = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+
+
+@when('I try to compute and to finalize the finalized Wirtschaftsplan')
+def try_compute_and_finalize_finalized(world, co_owned):
+    co_owned['responses'] = [world.act('POST', f"/api/economic-plans/{co_owned['plan']}/{action}", json=co_owned['values'])
+                             for action in ('compute', 'finalize')]
+
+
+@then('both are refused because the Wirtschaftsplan is finalized')
+def both_refused_as_finalized(co_owned):
+    assert [response.status_code for response in co_owned['responses']] == [409, 409]
+
+
+@then('the finalized Wirtschaftsplan is unchanged')
+def finalized_plan_is_unchanged(world, co_owned):
+    page = world.act('GET', f"/api/economic-plans/{co_owned['plan']}").json()
+    assert page['status'] == 'finalized' and page == co_owned['frozen']
+
 # ---------------------------------------------------------------------------
 # #405: a special levy is an additional Soll of the owner
 # ---------------------------------------------------------------------------
@@ -1291,7 +1591,7 @@ def levy_block_browser(browser_world, weg_balance):
             region = b.page.get_by_role('region', name='Hausgeld-Abgleich · Anna Berg', exact=True)
             await expect(region).to_be_visible()
             for label, value in (
-                ('Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)', '0,00'), ('Sonderumlage-Soll', '3.000,00'),
+                ('Abrechnungsspitze erhalten (vorläufig)', '0,00'), ('Sonderumlage-Soll', '3.000,00'),
                 ('Sonderumlage gezahlt', '3.000,00'), ('Rückstand / Guthaben aus Sonderumlage', '0,00'),
                 ('Zahlbetrag', '0,00')):
                 row = region.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
@@ -1320,3 +1620,166 @@ def sale_recorded_after_the_levy(world, weg_balance):
 def successor_levy_payment(world, weg_balance):
     w = weg_balance
     book_payment(world, w, w['successor'], '2000.00', 'SONDERZAHLUNG', '2026-10-05', period_year=2026, period_month=10)
+
+
+# ---------------------------------------------------------------------------
+# #900: the accepted resolution of the owners' meeting is linked to the finalized statement; only then is the
+# Abrechnungsspitze „beschlossen“, on the day of the resolution
+# ---------------------------------------------------------------------------
+def held_meeting(world, property_id, day):
+    meeting = create(world, '/api/meetings', {'property_id': property_id, 'meeting_date': day,
+        'meeting_type': 'ORDENTLICH', 'location': 'Gemeinschaftsraum'})
+    assert world.act('POST', f"/api/meetings/{meeting['id']}/hold").status_code == 200
+    return meeting['id']
+
+
+def meeting_resolution(world, meeting, result, wording, agenda_item=None):
+    return create(world, '/api/meetings/resolutions', {'meeting_id': meeting, 'agenda_item_id': agenda_item,
+        'wording': wording, 'votes_yes': 2, 'votes_no': 0 if result == 'ANGENOMMEN' else 2, 'votes_abstain': 0,
+        'result': result})['id']
+
+
+def statement_pdf_text(world, w):
+    response = world.look(world.actor, f"/api/weg-settlements/{w['run']}/pdf")
+    assert response.status_code == 200, response.text
+    # Long labels and sentences may wrap in the PDF: compare with single spaces.
+    return ' '.join(pdf_text(response.content).split())
+
+
+@given("the owners' meeting on 20 April 2027 accepted the annual settlement 2026 and rejected another motion")
+def resolving_meeting(world, weg_balance, seed_data):
+    w = weg_balance
+    meeting = held_meeting(world, w['property'], '2027-04-20')
+    agenda = create(world, f'/api/meetings/{meeting}/agenda', {'meeting_id': meeting, 'title': 'Jahresabrechnung 2026'})
+    w['accepted'] = meeting_resolution(world, meeting, 'ANGENOMMEN',
+        'Die Jahresabrechnung 2026 und die Abrechnungsspitzen werden beschlossen.', agenda['id'])
+    w['rejected'] = meeting_resolution(world, meeting, 'ABGELEHNT', 'Die Hausgeldvorschüsse werden erhöht.')
+    user = str(seed_data['user_a_admin_id'])
+    neighbour = create(world, '/api/properties', {'name': 'WEG Nachbarhaus 7', 'management_type': 'WEG',
+        'mea_denominator': 1000, 'data_audience': {'label': 'Nachbarhaus', 'reason': 'Synthetic settlement',
+            'grants': [{'user_id': user, 'capabilities': ['read', 'prepare', 'approve', 'export'],
+                        'reason': 'Synthetic settlement'}]}}, keyed=True)
+    w['elsewhere'] = meeting_resolution(world, held_meeting(world, neighbour['id'], '2027-04-20'), 'ANGENOMMEN',
+        'Die Jahresabrechnung 2026 des Nachbarhauses wird beschlossen.')
+
+
+@then('the statement and its PDF do not say that the Abrechnungsspitze is beschlossen')
+def statement_not_resolved(world, weg_balance):
+    w = weg_balance
+    statement = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    assert (statement['resolution_id'], statement['resolution_date']) == (None, None)
+    content = statement_pdf_text(world, w)
+    assert 'Abrechnungsspitze erhalten (vorläufig)' in content
+    assert 'beschlossen am' not in content and 'Abrechnungsspitze (beschlossen' not in content
+    w['unlinked'] = statement
+
+
+@when('I try to link the rejected resolution and an accepted resolution of another property')
+def refused_resolution_links(world, weg_balance):
+    w = weg_balance
+    w['refused'] = [world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w[key]})
+                    for key in ('rejected', 'elsewhere')]
+
+
+@then('both links are refused with a German message and the statement has no resolution')
+def resolution_links_refused(world, weg_balance):
+    w = weg_balance
+    assert [(r.status_code, r.json()) for r in w['refused']] == [
+        (422, {'detail': 'Die Abrechnungsspitze braucht einen angenommenen Beschluss.'}),
+        (404, {'detail': 'Beschluss in diesem Objekt nicht gefunden.'})]
+    assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == w['unlinked']
+
+
+@when('I link the accepted resolution of the meeting on 20 April 2027 to the statement')
+def link_accepted_resolution(world, weg_balance):
+    w = weg_balance
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert response.status_code == 200, response.text
+    w['linked'] = response.json()
+
+
+@then('the statement and its PDF say that the Abrechnungsspitze is beschlossen am 20.04.2027')
+def statement_resolved(world, weg_balance):
+    w = weg_balance
+    assert (w['linked']['resolution_id'], w['linked']['resolution_date']) == (w['accepted'], '2027-04-20')
+    content = statement_pdf_text(world, w)
+    for expected in ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)',
+                     'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)',
+                     'und ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG)', '-800,00', '-200,00'):
+        assert expected in content, expected
+    assert 'vorläufig' not in content
+
+
+@then('the link has not changed the finalized figures, digest and lines of the statement')
+def link_keeps_the_statement(world, weg_balance):
+    w = weg_balance
+    reloaded = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    assert reloaded == w['linked']
+    link_fields = ('resolution_id', 'resolution_date', 'owner_results')
+    assert {k: v for k, v in reloaded.items() if k not in link_fields} == {
+        k: v for k, v in w['unlinked'].items() if k not in link_fields}
+    # The owners keep their figures; the unit blocks name the day of the resolution as their key date (#901).
+    def figures(statement, key_date):
+        return [{**o, 'units': [{**u, 'key_date': key_date} for u in o['units']]} for o in statement['owner_results']]
+    assert figures(reloaded, None) == figures(w['unlinked'], None)
+    assert {u['key_date'] for o in reloaded['owner_results'] for u in o['units']} == {'2027-04-20'}
+
+
+@then("on the statement page I link the accepted resolution and Anna's Spitze reads beschlossen am 20.04.2027 "
+      "without horizontal scrolling")
+def link_resolution_on_the_page(browser_world, weg_balance):
+    import os
+    from playwright.async_api import expect
+    b, w = browser_world, weg_balance
+    # VERWALINO_CAPTURE_DESIGN=1 refreshes the "after" captures of DESIGN.md, =before the "before" ones.
+    phase = {'1': 'after', 'before': 'before'}.get(os.environ.get('VERWALINO_CAPTURE_DESIGN', ''))
+    directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-statement-resolution'
+
+    async def capture(state, width, parts=('beschluss', 'anna')):
+        directory.mkdir(parents=True, exist_ok=True)
+        await b.page.wait_for_load_state('networkidle')  # the reserve ledger above the cards loads on its own
+        located = {'beschluss': b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung'),
+                   'anna': b.page.get_by_role('heading', name='Anna Berg', exact=True).locator('..')}
+        for name in parts:
+            if await located[name].count():
+                # A viewport as tall as the part keeps the sticky header off the capture (as for #899).
+                height = await located[name].evaluate('el => Math.ceil(el.getBoundingClientRect().height) + 400')
+                await b.page.set_viewport_size({'width': width, 'height': max(1000, height)})
+                await located[name].screenshot(path=str(directory / f'{state}-{name}-{width}.png'), animations='disabled')
+        await b.page.set_viewport_size({'width': width, 'height': 1000})
+
+    async def check():
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        anna = b.page.get_by_role('region', name='Hausgeld-Abgleich · Anna Berg', exact=True)
+        await expect(anna).to_contain_text('Abrechnungsspitze erhalten (vorläufig)')
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            if phase == 'before':
+                await capture('before', width)
+            elif phase == 'after':
+                await capture('choice', width, parts=('beschluss',))
+        await b.page.set_viewport_size({'width': 1280, 'height': 1000})
+        section = b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung', exact=True)
+        await expect(section).to_contain_text('Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.')
+        choice = section.get_by_label('Beschluss einmalig zuordnen')
+        # Only the accepted resolution of this property is offered, with the day of the resolution.
+        await expect(choice.locator('option')).to_have_count(2)
+        offered = await choice.locator('option').nth(1).inner_text()
+        assert offered.startswith('20.04.2027 · ') and 'Die Jahresabrechnung 2026 und die Abrechnungsspitzen' in offered
+        await choice.select_option(value=w['accepted'])
+        await section.get_by_role('button', name='Beschluss zuordnen', exact=True).click()
+        await expect(section).to_contain_text('Die Abrechnungsspitze ist am 20.04.2027 beschlossen.')
+        await expect(section.get_by_role('button', name='Beschluss zuordnen')).to_have_count(0)
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1', exact=True)
+            for part, label, value in ((unit, 'Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', '-800,00'),
+                                       (anna, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', '-800,00')):
+                row = part.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
+                await expect(row).to_contain_text(value)
+                assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+            await expect(anna).not_to_contain_text('vorläufig')
+            assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+            if phase == 'after':
+                await capture('after', width)
+    b.run(check())

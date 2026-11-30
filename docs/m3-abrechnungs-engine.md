@@ -54,7 +54,7 @@ periods remain possible after a property's start month changes. An
 inclusive period from 29 February 2024 through 28 February 2025 is twelve months
 and is accepted.
 
-Migration 0213 closes the second way into another scope: classifying an existing
+Migration 0220 closes the second way into another scope: classifying an existing
 statement. A trigger on `accounting_scope_binding` checks each new binding of a
 lease run against every other active run of that lease and type with row security
 off and without returning row data. It refuses the binding (`23P01`, constraint
@@ -227,8 +227,31 @@ finalized from a 1,200-euro annual payment leaves 900 euros after entering a Sep
 leaves 54.84 euros after entering an end on 20 March. Frozen credits are read from
 the snapshot, never recomputed. This includes later calendar windows finalized
 first, preventing duplicate adjustments during reordering or corrections.
-Identical finalized periods count once and
-superseded runs do not count twice. `PATCH /api/leases/{id}` returns German,
+Superseded runs do not count. The advances of the lease that the selected
+accounting scope cannot read (paid into another scope's account) are credited
+like the others (#805): they come from `lease_payments_outside_scope` (0194) as
+amounts with type, assigned month and direction only, and are credited by the
+month they are assigned to. The frozen credits come from every active finalized
+statement of the lease, whichever accounting scope it belongs to:
+`lease_frozen_advance_credits` (0216) returns, per statement and advance type,
+its period and the credit it froze per assigned year and month, never the
+statement itself, so a statement is reconciled with what the statements of the
+other scopes froze. A refund booked after another scope finalized its months,
+and a lease end entered after it, change the credit of the statement that
+follows, never the frozen one: with twelve 100-euro advances and a statement for
+July–December that froze 600 euros, a refund of 40 euros of July leaves 560 euros
+for January–June; a 1,200-euro annual advance of which July–December froze
+600 euros, the lease then ending on 30 September, leaves 600 euros for
+January–June. Two statements of identical bounds in two scopes (0182 allows
+them) credit each advance once: the second credits the share of those days less
+what the first froze, nothing when the first froze all of it, so the credits of
+all statements of the lease add up to what was paid. A statement derived before
+the other froze the same days is stale when it is confirmed (the freshness check
+below). A finalized statement of the same days that froze no breakdown (a
+snapshot from before they were recorded) gives 409 `advance_credit_history_missing`,
+as for any window a refund affects. A database guard (0182) refuses overlapping,
+non-identical periods across scopes.
+`PATCH /api/leases/{id}` returns German,
 structured HTTP 409 (`lease_end_conflicts_finalized_statement`) if the proposed
 last occupied day falls before an active finalized DERIVED statement's last day
 and changes one of its advance-credit buckets. MANUAL statements do not block date edits;
@@ -1031,7 +1054,9 @@ SDD §11 lists the formal minimum requirements (BGH case law for tenant settleme
 
 This makes "formally complete" (M3 exit) a **verifiable** property: a test (§9) asserts that all of these fields are present/consistent for a `BK_MIETER` run.
 
-> **[OPEN/§18] Exact PDF structure.** SDD §18: "Exact PDF structure for the operating cost statement …" is open. M3 provides **all data** for a complete PDF; the **concrete layout** (column arrangement, texts, footnotes, objection-deadline notice per § 556 III BGB) is an [OPEN/§18]/design question. Provisionally, a functional, BGH-complete standard layout is assumed; the final layout is to be agreed with the product/domain side.
+> **[OPEN/§18] Exact PDF structure.** SDD §18: "Exact PDF structure for the operating cost statement …" is open. M3 provides **all data** for a complete PDF; the **concrete layout** (column arrangement, texts, footnotes) is an [OPEN/§18]/design question. Provisionally, a functional, BGH-complete standard layout is assumed; the final layout is to be agreed with the product/domain side.
+>
+> **Decided (owner, #625):** the Hinweis on the objection period of § 556 Abs. 3 BGB is the constant `OBJECTION_NOTICE` in `app/services/settlement_pdf.py` (wording on [statements](operations/statements.md#objection-notice-in-the-tenant-pdf)). It is printed only when the addressee unit frozen in the snapshot is a `WOHNUNG`, because § 556 BGB covers residential leases; commercial units, parking spaces, other units and snapshots without a known addressee unit carry no notice.
 
 ### 8.2 PDF pipeline (WeasyPrint, M0 infrastructure)
 
@@ -1197,7 +1222,7 @@ ASGITransport request completes would wait for request cleanup and mask the race
 | **O3-1** | Input path of external heating/water values (amount/unit, PDF, plausibility) | [OPEN/§18] | not unilaterally; provisionally per-(unit, usage period); tax advisor/metering service | before production use |
 | **O3-2** | CO2 10-tier: compute ourselves vs. adopt tenant share | [OPEN/§18] | provisionally **adopt** (`apportionable_tenant_amount`); own tier logic = separate building block requiring sign-off | before production use |
 | **O3-3** | Commercial advance deduction (different apportionment logic, VAT option) | [OPEN/§18] | provisionally **none** automatically; manual if needed; tax advisor/attorney specializing in the field | later round |
-| **O3-4** | Exact PDF structure of the BK statement (layout, objection-deadline notice) | [OPEN/§18] | data fully ready; layout with product/domain side | before production use |
+| **O3-4** | Exact PDF structure of the BK statement (layout; the objection-deadline notice is decided, #625) | [OPEN/§18] | data fully ready; layout with product/domain side | before production use |
 | **O3-5** | `PERSONENZAHL` source resolved by #201 (§2.3); consumption substitute procedure remains separate. | partly resolved | saved household history; M3-A8 remains | consumption follow-up |
 
 > **No self-certification (stance):** This design makes the distribution, the pro rata periods, the rounding, and the expected/actual calculation (Soll/Ist) **transparent, deterministic, and reproducible** (golden tests + property-based invariants as the objective yardstick). It **cannot** guarantee that a concrete BK statement withstands court or audit scrutiny in an individual case. The professional correctness of the rules (esp. CO2 tiers, commercial advance deduction, external heating costs, retention) must be signed off by a **tax advisor/attorney specializing in the field** before productive use.
@@ -1209,7 +1234,7 @@ ASGITransport request completes would wait for request cleanup and mask the race
 - **WEG annual settlement / settlement balance (Abrechnungsspitze) (WEMoG), economic plan, asset report (§ 28 IV WEG):** M4 — reuses this engine (`owner_distribution_key`, owner sphere, `reserve_relevant` separation) and the same snapshot/trigger mechanism; `run_type` is reserved (§1.3).
 - **Own CO2 10-tier calculation, commercial advance deduction, consumption substitute procedure:** delimited building blocks requiring professional sign-off (§5/§6/§2.4, SDD §18).
 - **Real payments/tenant ledger (Mietkonto) (advance payment `DERIVED`):** M6 (§7.2).
-- **Exact PDF layout / objection-deadline texts:** SDD §18 (§8.1).
+- **Exact PDF layout:** SDD §18 (§8.1). The objection-deadline notice is decided (§8.1, #625).
 - **§ 35a EStG disclosure** in owner settlements: M4/SDD §18.
 - **Final legal sign-off:** tax advisor/attorney specializing in the field — not replaceable by this document.
 

@@ -41,6 +41,20 @@ Feature: Organization export import
     And the imported payments list shows the clerk's payment of 700.00 on 15.03.2026 and the tenant account shows the archived totals
     And the restored binding of that payment names the clerk's account, which cannot sign in, as its reviewer
 
+  Scenario Outline: A clerk's rent payment that the administrator reversed is restored linked to its Storno whichever the archive lists first
+    Given a separate organization has a rent payment that a clerk booked on a scope-classified bank account and the administrator reversed for export
+    When its administrator downloads the organization archive
+    And the archive lists the Storno <position> the payment it reverses
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then the imported organization has equal entity counts and normalized content
+    And the imported payments list shows the original linked to its Storno with the archived dates
+    And the imported payments list shows the clerk's payment of 700.00 on 15.03.2026 and the tenant account shows the archived totals
+
+    Examples:
+      | position |
+      | before   |
+      | after    |
+
   Scenario: An organization whose owner contact has a data domain is restored with its label
     Given a separate organization has an owner contact with a data domain for export
     When its administrator downloads the organization archive
@@ -73,6 +87,15 @@ Feature: Organization export import
     When its administrator downloads the organization archive
     And a required person is removed from the archive before import
     Then the import lists missing dependencies and writes nothing
+
+  Scenario: An archive that names a colleague's address is refused and the colleague keeps their access
+    Given a separate organization has rental records and an original for export
+    And the empty organization has a colleague with their own password
+    When its administrator downloads the organization archive
+    And the archive names the colleague's address in its user list
+    And the administrator of the empty organization imports the archive
+    Then the import is refused with a sentence that names that address and writes nothing
+    And the colleague signs in with their own password
 
   @browser
   Scenario: Import refusals keep technical identifiers in a disclosure

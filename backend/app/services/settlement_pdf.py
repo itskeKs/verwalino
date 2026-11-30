@@ -11,9 +11,10 @@ All BGH-Pflichtangaben (section 8.1) are present:
   Zeitanteil); Abzug der Vorauszahlungen; Nachzahlung/Guthaben; Hinweis auf
   externe Werte.
 
-[OFFEN/§18] O3-4: the exact layout / the § 556 III BGB Einwendungsfrist text is
-a product/fachliche decision. A functional, BGH-complete standard layout is
-used here with a clearly-marked provisional Einwendungsfrist hint.
+The Hinweis on the Einwendungsfrist (§ 556 Abs. 3 BGB) is the owner-decided
+wording OBJECTION_NOTICE. § 556 BGB applies to residential leases, so the
+Hinweis is printed only when the frozen addressee unit is a WOHNUNG.
+[OFFEN/§18] O3-4: the rest of the layout is a functional, BGH-complete standard.
 """
 
 from __future__ import annotations
@@ -45,6 +46,14 @@ class SettlementDisplayNames:
 
 _CSS = (Path(__file__).resolve().parent.parent / "templates" / "bk_abrechnung.css").read_text(
     encoding="utf-8"
+)
+
+# Hinweis on the objection period of a residential tenant (owner decision on #625).
+OBJECTION_NOTICE = (
+    "Hinweis: Einwendungen gegen diese Abrechnung sind dem Vermieter spätestens bis zum "
+    "Ablauf des zwölften Monats nach Zugang dieser Abrechnung mitzuteilen. Nach Ablauf "
+    "dieser Frist können Einwendungen nicht mehr geltend gemacht werden, es sei denn, "
+    "die verspätete Geltendmachung ist nicht zu vertreten (§ 556 Abs. 3 Satz 5 und 6 BGB)."
 )
 
 # Distribution-key display labels (German, prueffest).
@@ -127,6 +136,15 @@ def _heating_html(run: SettlementRun) -> str:
             <table class="lines"><thead><tr><th>Nutzungszeitraum</th><th>Grundanteil / Basis × Tage</th>
             <th>Verbrauchsanteil / Messmenge</th><th>Ihr Ergebnis</th></tr></thead><tbody>{''.join(rows)}</tbody></table></section>""")
     return ''.join(blocks)
+
+
+def _is_residential(payload: dict) -> bool:
+    """True only if the frozen addressee unit is a WOHNUNG; an unknown unit is not."""
+    unit_id = (payload.get("addressee") or {}).get("unit_id")
+    return unit_id is not None and any(
+        unit.get("id") == unit_id and unit.get("usage_type") == "WOHNUNG"
+        for unit in (payload.get("inputs") or {}).get("units") or []
+    )
 
 
 def _commercial_cost_ids(payload):
@@ -216,6 +234,9 @@ def build_settlement_html(
     if dn.property_address:
         property_display += f"<br/><span class='meta-sub'>{_esc(dn.property_address)}</span>"
 
+    objection_notice = (f"<p class='objection-notice'><em>{_esc(OBJECTION_NOTICE)}</em></p>"
+                        if _is_residential(payload) else "")
+
     return f"""<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -259,11 +280,7 @@ def build_settlement_html(
     Guthaben sind vorstehend ausgewiesen. Bei extern abgerechneten Positionen
     (z. B. Heizung/Warmwasser) wurde der Mieteranteil aus der Abrechnung des
     Messdienstes uebernommen.
-    <br/><br/>
-    <em>Hinweis (vorlaeufig, § 556 Abs. 3 BGB): Einwendungen gegen diese
-    Abrechnung sind dem Vermieter spaetestens bis zum Ablauf des zwoelften
-    Monats nach Zugang der Abrechnung mitzuteilen. Der genaue Hinweistext und
-    das endgueltige Layout sind fachlich abzustimmen.</em>
+    {objection_notice}
   </div>
   {integrity}
 </body>

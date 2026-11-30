@@ -2866,21 +2866,39 @@ class TestHausgeldBooking:
         assert (statement.json()["soll_total"], statement.json()["balance"]) == ("2400.00", "0.00")
 
     @pytest.mark.asyncio
-    async def test_a_transfer_inside_a_month_splits_that_month_by_owner_days_between_both_owners(self, client_a_admin):
-        # Karl owns until 15.07. (15 of 31 days), Lena from 16.07. (16 days): 400,00 EUR split 193,55 / 206,45.
+    async def test_a_transfer_inside_a_month_leaves_that_month_to_the_owner_on_its_due_date(self, client_a_admin):
+        # Karl owns until 15.07., Lena from 16.07.: July (due 01.07.) is Karl's, 400,00 EUR, in full, and the
+        # first month offered to Lena is August (due on Monday 03.08.), not 206,45 EUR of July (#898).
         world = await _hausgeld_world(client_a_admin, karl_until="2026-07-15", lena_from="2026-07-16")
         rows = (await client_a_admin.get(PLAN_PATH.format(plan=world["plan"]))).json()
         grouped = _by_owner(rows, world)
-        assert grouped["karl"] == {**{month: "400.00" for month in range(1, 7)}, 7: "193.55"}
-        assert grouped["lena"] == {7: "206.45", **{month: "400.00" for month in range(8, 13)}}
-        assert Decimal(grouped["karl"][7]) + Decimal(grouped["lena"][7]) == Decimal("400.00")
-        both = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json={
-            "bank_account_id": world["account"], "rows": [
-                {"owner_profile_id": world["owners"]["karl"], "period_year": 2026, "period_month": 7,
-                 "amount": "193.55", "value_date": "2026-07-01"},
-                {"owner_profile_id": world["owners"]["lena"], "period_year": 2026, "period_month": 7,
-                 "amount": "206.45", "value_date": "2026-07-01"}]})
-        assert both.status_code == 201, both.text
+        assert grouped["karl"] == {month: "400.00" for month in range(1, 8)}
+        assert grouped["lena"] == {month: "400.00" for month in range(8, 13)}
+        base = PLAN_PATH.format(plan=world["plan"])
+        lena_july = await client_a_admin.post(base, json=_booking(world, "lena", [7], amount="400.00"))
+        assert lena_july.status_code == 422, lena_july.text
+        assert lena_july.json()["detail"]["code"] == "HAUSGELD_ROW_NOT_OFFERED"
+        karl_july = await client_a_admin.post(base, json=_booking(world, "karl", [7], amount="400.00"))
+        assert karl_july.status_code == 201, karl_july.text
+
+    @pytest.mark.asyncio
+    async def test_a_payment_stays_with_its_payer_when_the_installment_belongs_to_the_other_owner(self, client_a_admin):
+        # Lena pays 400,00 EUR for July although Karl owns the unit on its due date: it is a credit on
+        # Lena's account, Karl's July stays open, and nothing moves between the two owners.
+        world = await _hausgeld_world(client_a_admin, karl_until="2026-07-15", lena_from="2026-07-16")
+        await _single_hausgeld(client_a_admin, world, value_date="2026-07-05", amount="400.00", owner="lena",
+                               period_year=2026, period_month=7)
+
+        async def july(owner):
+            statement = await client_a_admin.get(f"/api/payments/mietkonto/owner/{world['owners'][owner]}", params={
+                "period_start": "2026-07-01", "period_end": "2026-07-31", "economic_plan_id": world["plan"],
+                "as_of": "2026-07-31"})
+            assert statement.status_code == 200, statement.text
+            return [(item["soll"], item["ist"], item["open_amount"], item["due_date"])
+                    for item in statement.json()["open_items"]]
+
+        assert await july("karl") == [("400.00", "0.00", "400.00", "2026-07-01")]
+        assert await july("lena") == [("0.00", "400.00", "-400.00", None)]
 
     @pytest.mark.asyncio
     async def test_a_unit_without_an_owner_in_a_plan_month_offers_and_books_nothing(self, client_a_admin):
@@ -3020,3 +3038,158 @@ class TestHausgeldBooking:
         assert (await client_a_readonly.get(base)).status_code == 200
         assert (await client_a_readonly.post(base, json=_booking(world, "anna", [1]))).status_code == 403
         assert await _booked(client_a_admin, world) == []
+
+
+# ---------------------------------------------------------------------------
+# A month that has an unbooked draft is shown as such and refused (#566, part B).
+# ---------------------------------------------------------------------------
+async def _draft_hausgeld(client, world, *, value_date, amount="600.00", owner="anna", direction="IN",
+                          payment_type="HAUSGELD_VORSCHUSS", account=None, **period):
+    """A Hausgeld payment that stays a draft; without a month unless given."""
+    created = await client.post("/api/payments", json={
+        "bank_account_id": account or world["account"], "direction": direction, "amount": amount,
+        "value_date": value_date, "payment_type": payment_type, "owner_profile_id": world["owners"][owner], **period})
+    assert created.status_code == 201, created.text
+    assert created.json()["status"] == "draft"
+    return created.json()
+
+
+def _drafts(offer, world, owner="anna"):
+    return {row["period_month"]: row["draft"] for row in offer if row["owner_profile_id"] == world["owners"][owner]}
+
+
+class TestHausgeldBookingDraft:
+    @pytest.mark.asyncio
+    async def test_a_month_with_a_draft_is_shown_as_a_draft_and_not_as_booked(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        # Nothing known is nothing blocking: without any payment no month is a draft.
+        empty = (await client_a_admin.get(base)).json()
+        assert len(empty) == 24 and not any(row["draft"] for row in empty)
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-02-05", period_year=2026, period_month=2)
+        offer = (await client_a_admin.get(base)).json()
+        assert len(offer) == 24
+        assert _drafts(offer, world) == {month: month == 2 for month in ALL_MONTHS}
+        assert not any(row["booked"] for row in offer)
+        assert not any(row["draft"] for row in offer if row["owner_profile_id"] != world["owners"]["anna"])
+
+    @pytest.mark.asyncio
+    async def test_booking_a_month_with_a_draft_is_refused_with_a_structured_message_and_books_nothing(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        draft = await _draft_hausgeld(client_a_admin, world, value_date="2026-02-05", period_year=2026, period_month=2)
+        refused = await client_a_admin.post(base, json=_booking(world, "anna", [1, 2, 3]))
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "HAUSGELD_MONTH_DRAFT"
+        assert "02/2026" in detail["message"] and "Zahlungsentwurf" in detail["message"]
+        assert await _booked(client_a_admin, world, status="booked") == []  # January and March were not booked either
+        assert [row["id"] for row in await _booked(client_a_admin, world)] == [draft["id"]]  # nor was a second payment created
+
+    @pytest.mark.asyncio
+    async def test_the_month_is_booked_when_its_draft_is_booked_and_a_second_booking_names_the_booked_month(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        draft = await _draft_hausgeld(client_a_admin, world, value_date="2026-02-05", period_year=2026, period_month=2)
+        assert (await client_a_admin.post(f"/api/payments/{draft['id']}/book")).status_code == 200
+        offer = (await client_a_admin.get(base)).json()
+        assert _anna_booked(offer, world) == {month: month == 2 for month in ALL_MONTHS}
+        assert not any(row["draft"] for row in offer)
+        refused = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED"
+
+    @pytest.mark.asyncio
+    async def test_a_booked_month_that_also_has_a_draft_is_refused_as_booked(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        await _single_hausgeld(client_a_admin, world, value_date="2026-02-05", period_year=2026, period_month=2)
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-02-20", period_year=2026, period_month=2)
+        offer = (await client_a_admin.get(base)).json()
+        assert (_anna_booked(offer, world)[2], _drafts(offer, world)[2]) == (True, True)
+        refused = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("how", ["deleted", "cancelled"])
+    async def test_a_discarded_draft_does_not_block_its_month(self, client_a_admin, migrator_session, how):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        draft = await _draft_hausgeld(client_a_admin, world, value_date="2026-02-05", period_year=2026, period_month=2)
+        assert _drafts((await client_a_admin.get(base)).json(), world)[2] is True
+        if how == "deleted":  # a draft outside an accounting scope is deleted
+            assert (await client_a_admin.delete(f"/api/payments/{draft['id']}")).status_code == 204
+        else:  # a draft of a scope stays as a cancelled row
+            await migrator_session.execute(text("UPDATE payment SET cancelled_at=now() WHERE id=CAST(:id AS uuid)"),
+                                           {"id": draft["id"]})
+            await migrator_session.commit()
+        offer = (await client_a_admin.get(base)).json()
+        assert not any(row["draft"] or row["booked"] for row in offer)
+        booked = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
+        assert booked.status_code == 201, booked.text
+
+    @pytest.mark.asyncio
+    async def test_a_reversed_booking_leaves_no_draft_and_its_month_is_bookable_again(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        created = (await client_a_admin.post(base, json=_booking(world, "anna", [2]))).json()
+        assert (await client_a_admin.post(f"/api/payments/{created[0]['id']}/reverse")).status_code == 201
+        offer = (await client_a_admin.get(base)).json()
+        assert not any(row["draft"] or row["booked"] for row in offer)
+        again = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
+        assert again.status_code == 201, again.text
+
+    @pytest.mark.asyncio
+    async def test_a_draft_of_another_owner_blocks_only_that_owner(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        await _draft_hausgeld(client_a_admin, world, owner="karl", amount="400.00", value_date="2026-02-05",
+                              period_year=2026, period_month=2)
+        offer = (await client_a_admin.get(base)).json()
+        assert _drafts(offer, world, "karl")[2] is True
+        assert not any(_drafts(offer, world, "anna").values())
+        anna = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
+        assert anna.status_code == 201, anna.text
+        karl = await client_a_admin.post(base, json=_booking(world, "karl", [2], amount="400.00"))
+        assert karl.status_code == 409 and karl.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT", karl.text
+
+    @pytest.mark.asyncio
+    async def test_a_draft_of_another_month_blocks_only_its_own_month(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-03-05", period_year=2026, period_month=3)
+        february = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
+        assert february.status_code == 201, february.text
+        assert _drafts((await client_a_admin.get(base)).json(), world) == {month: month == 3 for month in ALL_MONTHS}
+
+    @pytest.mark.asyncio
+    async def test_a_refund_another_kind_and_another_property_do_not_mark_the_month(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        elsewhere = await _hausgeld_world(client_a_admin, plan=None)
+        await _draft_hausgeld(client_a_admin, world, direction="OUT", value_date="2026-02-05", period_year=2026, period_month=2)
+        await _draft_hausgeld(client_a_admin, world, payment_type="SONDERZAHLUNG", value_date="2026-02-05",
+                              period_year=2026, period_month=2)
+        await _draft_hausgeld(client_a_admin, world, account=elsewhere["account"], value_date="2026-02-05",
+                              period_year=2026, period_month=2)
+        assert not any(row["draft"] for row in (await client_a_admin.get(base)).json())
+        february = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
+        assert february.status_code == 201, february.text
+
+    @pytest.mark.asyncio
+    async def test_a_draft_without_a_month_marks_the_month_of_its_value_date_like_a_booked_payment(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        # Outside the plan year the payment names no month of the plan: nothing is blocked.
+        await _draft_hausgeld(client_a_admin, world, value_date="2027-01-05")
+        await _draft_hausgeld(client_a_admin, world, value_date="2025-12-31")
+        assert not any(row["draft"] for row in (await client_a_admin.get(base)).json())
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-03-02")
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-04-02", period_year=2026)
+        offer = (await client_a_admin.get(base)).json()
+        assert _drafts(offer, world) == {month: month in (3, 4) for month in ALL_MONTHS}
+        refused = await client_a_admin.post(base, json=_booking(world, "anna", [3]))
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT", refused.text
+        january = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
+        assert january.status_code == 201, january.text

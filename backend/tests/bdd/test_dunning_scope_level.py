@@ -42,9 +42,9 @@ def issued_reminder(world, month, day, when):
     assert issued.status_code == 200, world.describe_response()
 
 
-@given(parsers.parse("the first scope prepared a reminder for {month} 2026 as of {day:d} {when} 2026 and did not issue it"))
-def prepared_reminder(world, month, day, when):
-    create_notice(world, "first", month, day, when)
+@given(parsers.parse("the {scope} scope prepared a reminder for {month} 2026 as of {day:d} {when} 2026 and did not issue it"))
+def prepared_reminder(world, scope, month, day, when):
+    world.data.setdefault("drafts", {})[scope] = create_notice(world, scope, month, day, when)
 
 
 @when(parsers.parse("the manager creates a notice for {month} 2026 in the second scope as of {day:d} {when} 2026"))
@@ -56,3 +56,31 @@ def create_second_scope_notice(world, month, day, when):
 def notice_level_fee_total(world, level, kind, fee, total):
     notice = world.data["notice"]
     assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == (level, fee, total), notice
+
+
+@given("the second scope has its own current account")
+def second_scope_account(world):
+    response = world.act("POST", "/api/bank-accounts", json={
+        "property_id": world.data["property"]["id"], "accounting_scope_id": world.data["scopes"]["second"]["id"],
+        "account_type": "LAUFEND", "label": "Mietkonto Zweiter Mietkreis", "iban": "DE89370400440532013000"})
+    assert response.status_code == 201, world.describe_response()
+
+
+@when(parsers.parse("the manager issues the draft of the {scope} scope"))
+def issue_draft(world, scope):
+    world.act("POST", f"/api/dunning/{world.data['drafts'][scope]['id']}/issue")
+
+
+@then("the issue is refused because the draft is level 1 and would now be level 2")
+def refused_for_the_level(world):
+    assert world.response.status_code == 409, world.describe_response()
+    detail = world.response.json()["detail"]
+    assert detail["code"] == "dunning_level_changed", detail
+    assert "Mahnstufe 1" in detail["message"] and "Mahnstufe 2" in detail["message"], detail
+    assert detail["message"].endswith("Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."), detail
+
+
+@then(parsers.parse("the draft of the {scope} scope is still a draft"))
+def still_a_draft(world, scope):
+    answer = world.look(world.actor, f"/api/dunning/{world.data['drafts'][scope]['id']}")
+    assert answer.json()["status"] == "draft", answer.text

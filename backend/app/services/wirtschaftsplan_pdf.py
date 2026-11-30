@@ -21,7 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.core.pdf import render_pdf
-from app.engine.periods import plan_instalment_count
+from app.engine.periods import is_twelve_month_period, plan_instalment_count
 from app.engine.rounding import distribute_amount
 from app.services.document_addressee_pdf import addressed_copies
 from app.models.economic_plan import EconomicPlan
@@ -57,6 +57,18 @@ def _eur(value: Decimal | None) -> str:
 
 def _esc(text: str | None) -> str:
     return html.escape(text or "")
+
+
+def _amount_labels(plan: EconomicPlan) -> tuple[str, str]:
+    """Header of the plan amount and the name of the owner advance: „Jahr“ only for a twelve-month plan.
+
+    The wording of a twelve-month plan is the original one, character for character (GoBD); any
+    shorter plan names its amounts after its period (#751). Page and PDF decide alike (frontend
+    `planAdvanceLabel`).
+    """
+    if is_twelve_month_period(plan.period_start, plan.period_end):
+        return "Planbetrag (Jahr)", "Jahresvorschuss"
+    return "Planbetrag (Zeitraum)", "Vorschuss im Zeitraum"
 
 
 _MONTH_NAMES = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
@@ -143,13 +155,15 @@ def build_wirtschaftsplan_html(
         )
 
     count = _frozen_rate_count(plan)
-    # For twelve rates this is the original wording, character for character: a finalized
-    # document keeps its content (GoBD); a shorter plan names its own number of rates (#602).
+    cost_header, advance_name = _amount_labels(plan)
+    # For twelve rates of a twelve-month plan this is the original wording, character for character: a
+    # finalized document keeps its content (GoBD); a shorter plan names its own number of rates (#602)
+    # and its amounts after its period (#751).
     rates_hint = (
         f"{count} gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der {count}\n"
-        "    Raten ergibt exakt den Jahresvorschuss)."
+        f"    Raten ergibt exakt den {advance_name})."
         if count > 1 else
-        "1 Monatsrate umgelegt (die Rate ergibt exakt\n    den Jahresvorschuss)."
+        f"1 Monatsrate umgelegt (die Rate ergibt exakt\n    den {advance_name})."
     )
 
     return f"""<!DOCTYPE html>
@@ -166,13 +180,13 @@ def build_wirtschaftsplan_html(
 
   <h2>Geplante Kosten je Kostenart</h2>
   <table class="lines">
-    <thead><tr><th>Kostenart</th><th class="num">Planbetrag (Jahr)</th></tr></thead>
+    <thead><tr><th>Kostenart</th><th class="num">{cost_header}</th></tr></thead>
     <tbody>{''.join(cost_rows)}</tbody>
   </table>
 
   <h2>Hausgeldvorschuesse je Eigentuemer</h2>
   <table class="lines">
-    <thead><tr><th>Eigentuemer</th><th class="num">Jahresvorschuss</th>
+    <thead><tr><th>Eigentuemer</th><th class="num">{advance_name}</th>
       <th class="num">Monatlich (Hausgeld)</th></tr></thead>
     <tbody>{''.join(advance_rows)}</tbody>
   </table>

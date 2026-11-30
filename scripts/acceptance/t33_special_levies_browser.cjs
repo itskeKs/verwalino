@@ -147,10 +147,10 @@ function decimal(value, expected) {
     await field(page, label).fill(prefix);
     await button(page.getByRole('search'), 'Suchen').click();
   }
-  async function selectScope(id, root = page) {
-    await field(root, 'Abrechnungskreis suchen').fill(scopeName);
-    await selectLabel(root, 'Abrechnungskreis', `${scopeName} · WEG · 2026-01-01 – offen`);
-    assert.equal(await field(root, 'Abrechnungskreis').inputValue(), id);
+  async function selectScope(id, root = page, label = 'Abrechnungskreis') {
+    await field(root, `${label} suchen`).fill(scopeName);
+    await selectLabel(root, label, `${scopeName} · WEG · 2026-01-01 – offen`);
+    assert.equal(await field(root, label).inputValue(), id);
   }
   // Never load Dashboard: unrelated T42 errors are not waived.
   await page.goto(base + '/objekte');
@@ -251,7 +251,7 @@ function decimal(value, expected) {
   const levyFilters = page.locator('div.card').filter({ has: field(page, 'WEG-Objekt *') });
   await selectScope(scope.id, levyFilters);
   const levyForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Sonderumlage anlegen', exact: true }) });
-  await selectScope(scope.id, levyForm);
+  await selectScope(scope.id, levyForm, 'Abrechnungskreis der Sonderumlage');
   await field(page, 'Fällig am *').fill('2026-06-15');
   await field(page, 'Betrag (EUR) *').fill('0');
   // Native invalid form: no write permit exists, so even a faulty submit cannot

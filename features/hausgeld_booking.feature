@@ -15,3 +15,10 @@ Feature: Booking the monthly Hausgeld of a finalized plan in one step
     Given the second flat of Gartenstraße 5 belongs to Karl Weiß until 30 June 2026 and to Lena Roth from 1 July 2026
     When the manager opens the Hausgeld booking of the plan
     Then Karl Weiß is offered January to June and Lena Roth July to December, 400 euros each
+
+  Scenario: A month with a draft payment is shown as a draft and is not booked a second time
+    Given Gartenstraße 5 has a finalized plan for 2026 with a monthly Hausgeld of 600 euros for Anna Berg
+    And a draft Hausgeld payment of 600 euros for Anna Berg for February 2026 exists
+    When the manager opens the Hausgeld booking of the plan
+    Then February 2026 of Anna Berg is shown as a draft and no other month is
+    And booking February 2026 for Anna Berg is refused and nothing is booked

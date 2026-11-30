@@ -133,7 +133,7 @@ class AccountingScopeService(AuthorizationService):
                 await self.session.execute(text('SET CONSTRAINTS validate_binding_semantics IMMEDIATE'))
                 await self.session.execute(text('SET CONSTRAINTS validate_binding_semantics DEFERRED'))
         except DBAPIError as error:
-            # 0213 refuses a statement that overlaps one of another scope, which this user may not be able to read.
+            # 0220 refuses a statement that overlaps one of another scope, which this user may not be able to read.
             if refused_period_overlap(error):
                 raise SettlementPeriodConflict(HIDDEN_PERIOD_OVERLAP) from None
             if isinstance(error, IntegrityError):
