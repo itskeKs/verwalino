@@ -6,7 +6,7 @@
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB" alt="React 19" /></a>
   <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" /></a>
   <a href="DEPLOY.md#portable-docker-first-installation"><img src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white" alt="Docker" /></a>
-  <!-- release badge: add https://img.shields.io/github/v/release/itskeKs/verwalino once a first tag exists -->
+  <a href="https://github.com/itskeKs/verwalino/releases/latest"><img src="https://img.shields.io/github/v/release/itskeKs/verwalino" alt="Latest release" /></a>
 </p>
 
 <p align="center">
@@ -155,6 +155,13 @@ signed in. There is no default password; the token expires after 24 hours, and
 `bash scripts/self-host.sh admin --org "Meine Hausverwaltung" --email admin@example.org`.
 For a new server with a domain, use `bash scripts/self-host.sh init --https <domain>`
 before the first start; DNS and public TCP ports 80/443 must be ready for Caddy.
+These are the two modes today: local HTTP and HTTPS with the bundled Caddy. A mode for an installation
+behind a reverse proxy you already run is planned
+([#882](https://github.com/itskeKs/verwalino/issues/882)).
+An installation made by `install.sh` of a release up to v0.5.0 needs a fixed helper before `backup`,
+`restore` and `update` work; read
+[Installations made with a release up to v0.5.0](DEPLOY.md#installations-made-with-a-release-up-to-v050)
+first.
 Back up with `bash scripts/self-host.sh backup [--out DIR]` and recover with `stop`, then
 `restore FILE [--yes]`; keep `.env.selfhost` separately
 ([backup and restore](DEPLOY.md#portable-backup-and-restore)).
