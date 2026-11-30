@@ -934,6 +934,8 @@ export interface SettlementRun {
   lines: SettlementLine[];
   extra_inputs?: ComputeRequest | null;
   vacancy_attribution?: { unit_number: string; cost_label: string; days: number; person_days: number; amount: string }[];
+  /** Why the draft cannot be deleted; absent when it can. Only the detail response carries it. */
+  delete_restriction?: { code: string; message: string } | null;
 }
 
 export interface AdvanceProposal {
