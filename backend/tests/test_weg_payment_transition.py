@@ -286,6 +286,73 @@ def test_a_payment_reversed_before_the_finalization_was_never_credited():
     assert _credited_by_y(rows) == Decimal('0.00')
 
 
+# A payment received in the finalized year that the finalized year credited and that is reversed afterwards (review round 2).
+# Hand figures from the bank statement: the payment is received on 15.12.2025 for December 2025 and booked before 2025 is
+# finalized, so Y froze it (600,00 Hausgeld, 1.000,00 reserve share, 800,00 levy payment). After the finalization it is
+# reversed. The bank received the amount once, if it is booked again, and not at all, if it is not: Y + P must say so.
+RECEIVED_IN_Y = {HV: '600.00', RN: '1000.00', LEVY: '800.00'}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('rebooked_for', [(2026, 1), (2026, 8)])
+@pytest.mark.parametrize('payment_type', list(RECEIVED_IN_Y))
+def test_a_payment_of_the_finalized_year_reversed_and_booked_again_for_a_later_month_counts_once_across_both_years(
+        payment_type, rebooked_for):
+    # Y froze the amount for December 2025; the new booking, for a month after Y, has the same value date, so P catches it
+    # up, and what Y froze of the reversed booking is taken back: the amount once, Y's credit and P's 0,00.
+    amount = RECEIVED_IN_Y[payment_type]
+    original = _row(payment_type, amount, '2025-12-15', (2025, 12))
+    rows = [original, _storno(original, booked_at=AFTER), _row(payment_type, amount, '2025-12-15', rebooked_for, booked_at=AFTER)]
+    assert _received(rows, date(2025, 1, 1), date(2026, 12, 31)) == Decimal(amount)
+    assert _credited_by_y(rows, payment_type) == Decimal(amount)
+    assert _p(rows, payment_type) == Decimal('0.00')
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('payment_type', list(RECEIVED_IN_Y))
+def test_a_payment_of_the_finalized_year_reversed_and_not_booked_again_is_taken_back_in_the_next_year(payment_type):
+    amount = RECEIVED_IN_Y[payment_type]
+    original = _row(payment_type, amount, '2025-12-15', (2025, 12))
+    rows = [original, _storno(original, booked_at=AFTER)]
+    assert _received(rows, date(2025, 1, 1), date(2026, 12, 31)) == Decimal('0.00')
+    assert _credited_by_y(rows, payment_type) == Decimal(amount)
+    assert _p(rows, payment_type) == -Decimal(amount)
+
+
+@pytest.mark.no_db
+def test_a_refund_of_the_finalized_year_reversed_afterwards_is_taken_back_with_the_right_sign():
+    # 600,00 received on 05.03.2025 and 100,00 paid back on 20.12.2025, both for their month: Y froze 500,00. The refund is
+    # reversed afterwards, so the bank statement shows 600,00 in the end and P credits the 100,00 that Y deducted.
+    paid, refund = _row(HV, '600.00', '2025-03-05', (2025, 3)), _row(HV, '100.00', '2025-12-20', (2025, 12), direction='OUT')
+    rows = [paid, refund, _storno(refund, booked_at=AFTER)]
+    assert _received(rows, date(2025, 1, 1), date(2026, 12, 31)) == Decimal('600.00')
+    assert _credited_by_y(rows) == Decimal('500.00')
+    assert _p(rows) == Decimal('100.00')
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('assigned,booked_at', [
+    ((2026, 1), AFTER),     # Y credited nothing of a payment for January 2026, so there is nothing to take back.
+    ((2025, 12), BETWEEN),  # reversed before the finalization: Y never credited it.
+    ((2025, 12), AFTER),    # the case above, as a control: Y did credit it.
+])
+def test_only_what_the_finalized_year_credited_of_a_reversed_payment_is_taken_back(assigned, booked_at):
+    original = _row(HV, '600.00', '2025-12-28', assigned)
+    rows = [original, _storno(original, booked_at=booked_at)]
+    credited = Decimal('600.00') if (assigned, booked_at) == ((2025, 12), AFTER) else Decimal('0.00')
+    assert _credited_by_y(rows) == credited
+    assert _p(rows) == -credited
+
+
+@pytest.mark.no_db
+def test_a_payer_whose_payment_of_the_finalized_year_was_reversed_afterwards_stays_on_the_statement():
+    from app.engine.payment_transition import has_payments_to_settle
+    original = _row(HV, '600.00', '2025-12-15', (2025, 12))
+    assert has_payments_to_settle([original, _storno(original, booked_at=AFTER)], *YEAR_2026, Y) is True
+    reversed_early = _row(HV, '600.00', '2025-12-15', (2025, 12))
+    assert has_payments_to_settle([reversed_early, _storno(reversed_early, booked_at=BETWEEN)], *YEAR_2026, Y) is False
+
+
 # A month cut by the year end is rounded once for all its payments, as the finalized year froze it (finding 2).
 # Y = 15.03.2025 to 14.03.2026 cuts March 2026 after 14 of its 31 days.
 CUT_Y = PreviousStatement(date(2025, 3, 15), date(2026, 3, 14), FINALIZED, 'm4.11.0')
@@ -326,11 +393,13 @@ BASES = {
 
 
 def _random_payments(previous, period, payment_type, seed):
-    """Payments received in both years for months wholly inside them, some booked after the finalization of Y and some
-    reversed after it (the Storno row beside the original).
+    """Payments received in both years for months wholly inside them: some booked after the finalization of Y, some
+    reversed (before or after it, the Storno row beside the original) and some of those booked again.
 
-    A payment booked after it, or reversed after it, is received in P: one received in Y for a month of Y is counted
-    by no statement, and one that Y credited stays credited in Y (documented limits), so they are left out here.
+    A payment received in Y for a month of Y (or of the year it lies in) that is booked only after the finalization is
+    counted by no statement: whether P catches it up is the owner question of #1002, so no payment of that kind is
+    generated, neither late-booked nor booked again after a reversal. Every other payment has an outcome the rule
+    defines, in either year: a payment received in P for any month, and one received in Y for a month after Y.
     """
     chance = random.Random(seed)
     first, last = previous.period_start, period[1]
@@ -343,17 +412,43 @@ def _random_payments(previous, period, payment_type, seed):
             months.append((year, month))
         year, month = year + month // 12, month % 12 + 1
     years = [y for y in range(first.year, last.year + 1) if first <= date(y, 1, 1) and date(y, 12, 31) <= last]
+    assignments = months + [(y, None) for y in years]
+
+    def may_be_booked_late(value_date, assigned):
+        """A payment of P, or one of Y for a month after Y; the rest is #1002."""
+        return value_date >= period[0] or date(assigned[0], assigned[1] or 1, 1) > previous.period_end
+
     rows = []
     for _ in range(60):
         value_date = first + timedelta(days=chance.randrange((last - first).days + 1))
-        late = chance.random() < 0.2 and value_date >= period[0]
-        assigned = chance.choice(months + [(y, None) for y in years])
-        row = _row(payment_type, f'{chance.randrange(100, 200000) / 100:.2f}', value_date.isoformat(), assigned,
-                   direction='OUT' if chance.random() < 0.15 else 'IN', booked_at=AFTER if late else BEFORE)
+        assigned = chance.choice(assignments)
+        late = chance.random() < 0.2 and may_be_booked_late(value_date, assigned)
+        direction = 'OUT' if chance.random() < 0.15 else 'IN'
+        amount = f'{chance.randrange(100, 200000) / 100:.2f}'
+        row = _row(payment_type, amount, value_date.isoformat(), assigned, direction=direction,
+                   booked_at=AFTER if late else BEFORE)
         rows.append(row)
-        if not late and value_date >= period[0] and chance.random() < 0.1:
-            rows.append(_storno(row, booked_at=AFTER))
+        if not late and chance.random() < 0.25:
+            reversed_at = chance.choice([BETWEEN, AFTER])
+            rows.append(_storno(row, booked_at=reversed_at))
+            if chance.random() < 0.6:
+                again = chance.choice([a for a in assignments if reversed_at != AFTER or may_be_booked_late(value_date, a)])
+                rows.append(_row(payment_type, amount, value_date.isoformat(), again, direction=direction, booked_at=reversed_at))
     return rows
+
+
+def _kinds(rows, previous):
+    """What the generated payments cover, so that the property cannot pass over a kind without noticing."""
+    original = {row.id: row for row in rows if row.reverses_id is None}
+    kinds = set()
+    for row in original.values():
+        year = 'old' if row.value_date <= previous.period_end else 'new'
+        if row.reversed_by_id is not None:
+            storno = next(r for r in rows if r.reverses_id == row.id)
+            kinds.add(f'{year}-reversed-{"after" if storno.booked_at > FINALIZED else "before"}')
+        elif row.booked_at > FINALIZED:
+            kinds.add(f'{year}-booked-after')
+    return kinds
 
 
 @pytest.mark.no_db
@@ -361,10 +456,15 @@ def _random_payments(previous, period, payment_type, seed):
 @pytest.mark.parametrize('base', list(BASES))
 def test_both_years_add_up_to_what_the_bank_received_to_the_cent(base, payment_type):
     previous, period = BASES[base]
-    for seed in range(5):
+    kinds = set()
+    for seed in range(8):
         rows = _random_payments(previous, period, payment_type, seed)
+        kinds |= _kinds(rows, previous)
         received = _received(rows, previous.period_start, period[1])
         assert _credited_by_y(rows, payment_type, previous) + _p(rows, payment_type, previous, period) == received, seed
+    # A payment received in Y is reversed after the finalization, and one is booked after it, as well as one of P.
+    assert kinds >= {'old-reversed-after', 'old-reversed-before', 'old-booked-after', 'new-reversed-after',
+                     'new-reversed-before', 'new-booked-after'}
 
 
 # What the finalized year froze is compared with what is derived from the payments (finding 4).
@@ -715,6 +815,27 @@ async def test_a_payment_reversed_and_booked_again_after_the_finalization_is_cre
     # The Storno does not undo what 2025 credited, and nothing is received now: 2026 takes the 600,00 back.
     assert await _derived(api, run_2026) == {w['anna']: '-600.00'}
     await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-05', assigned=(2026, 1))
+    assert await _derived(api, run_2026) == {w['anna']: '0.00'}
+    assert _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), w['anna']) == Decimal('600.00')
+
+
+@pytest.mark.asyncio
+async def test_a_payment_received_in_the_finalized_year_and_reversed_afterwards_is_credited_once_across_both_years(
+        client_a_admin, seed_data):
+    # 600,00 for December 2025, received on 15.12.2025 and booked before 2025 was finalized (2025 froze 600,00). It is
+    # reversed afterwards and booked again for January 2026 with the same value date: the bank received 600,00 once, so by
+    # hand 2026 credits 0,00 (the review reproduced 600,00, 1.200,00 over both years). Only reversed, 2026 takes it back.
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, reserve='0.00')
+    payment = await _owner_payment(api, w, w['anna'], '600.00', HV, '2025-12-15', assigned=(2025, 12))
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    await _finalize_statement(api, run_2025)
+    freeze_as_assigned_month_engine(run_2025, {w['anna']: '600.00'})
+    response = await api.post(f'/api/payments/{payment}/reverse', json={'note': 'Synthetic: booked for the wrong month'})
+    assert response.status_code == 201, response.text
+    run_2026 = await _next_statement_run(api, w)
+    assert await _derived(api, run_2026) == {w['anna']: '-600.00'}
+    await _owner_payment(api, w, w['anna'], '600.00', HV, '2025-12-15', assigned=(2026, 1))
     assert await _derived(api, run_2026) == {w['anna']: '0.00'}
     assert _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), w['anna']) == Decimal('600.00')
 

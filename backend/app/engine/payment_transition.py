@@ -8,8 +8,9 @@ the finalized year Y that closes the day before it, so that both years together 
 What Y credited is what its engine credited of the payments that existed at its `finalized_at`: a payment booked later,
 or reversed later, is no part of it, and a month cut by a year end was rounded once for all the payments of that month.
 P then counts, of the payments received in its own period, what the bank statement shows, less what Y credited of them,
-and catches up what Y could not count of a payment received in Y's period for a month after it. Pure arithmetic over
-rows with the attributes of a payment (`id`, `payment_type`, `direction`, `amount`, `period_year`, `period_month`,
+and catches up what Y could not count of a payment received in Y's period for a month after it. What Y credited of a
+payment received in either period that was reversed after its finalization is taken back. Pure arithmetic over rows
+with the attributes of a payment (`id`, `payment_type`, `direction`, `amount`, `period_year`, `period_month`,
 `value_date`, `status`, `booked_at`, `reversed_by_id`, `reverses_id`); the repository and the service load them.
 """
 
@@ -121,7 +122,9 @@ def net_received_in_period(
     to what was received, to the cent:
 
     - of every payment received in the period, what `previous` credited of it is left out, even if the payment was
-      reversed after that statement was finalized (then the credit is taken back);
+      reversed after that statement was finalized (then the credit is taken back); the same holds for a payment received
+      in the period of `previous` that `previous` credited and that was reversed after it was finalized, whether or not
+      a new booking replaces it;
     - of every payment received in the period of `previous` whose assigned month lies after it, what `previous` did not
       credit is caught up, whichever month of whichever later period it is assigned to.
 
@@ -138,8 +141,12 @@ def net_received_in_period(
         return previous.period_start <= p.value_date <= previous.period_end and _reaches_past(
             p, payment_type, previous.period_end)
 
+    def withdrawn(p):
+        # Held at the finalization and reversed after it (`held_at`), received in the period `previous` counted.
+        return p.reversed_by_id is not None and previous.period_start <= p.value_date <= previous.period_end
+
     held = held_at(mine, previous.finalized_at) if listed and (payment_type != LEVY or previous.credited_levy_payments) else []
-    touched = {p.id for p in held if start <= p.value_date <= end or carried(p)}
+    touched = {p.id for p in held if start <= p.value_date <= end or carried(p) or withdrawn(p)}
     left_out = (
         credited_by_assigned_month(held, payment_type, previous.period_start, previous.period_end)
         - credited_by_assigned_month([p for p in held if p.id not in touched], payment_type,

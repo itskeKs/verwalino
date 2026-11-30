@@ -82,10 +82,11 @@ the result could only be guessed: a statement of an engine before `m4.4.0` or wi
 (`weg_previous_year_payments_unknown`), and a statement whose frozen paid Hausgeld or levy payments of an owner differ
 from what the booked payments make of them at its finalization (`weg_previous_year_payments_mismatch`, with the period named
 and the German message); correct that statement and calculate again. Known limits: a payment received before the finalized
-year is not touched; a payment of that year's months booked after its finalization is counted by no statement; a
-payment the finalized year credited and that is reversed after its finalization stays credited there (and counts twice if it
-is booked again for a later month); correct the previous year in those cases, and correct the new year too if the previous
-year is corrected after the new year is finalized. Nothing is needed on an installation without a finalized
+year is not touched; a payment of that year's months booked after its finalization is counted by no statement (#1002
+asks whether the new year catches it up; it includes the booking that replaces a reversed payment for a month of the
+finalized year); correct the new year too if the previous year is corrected after the new year is finalized. A payment the
+finalized year credited and that is reversed after its finalization is taken back in the new year (a negative paid
+Hausgeld of 600,00 € when it is not booked again, 0,00 € when it is booked again for a later month). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
