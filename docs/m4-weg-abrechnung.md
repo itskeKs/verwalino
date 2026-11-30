@@ -1513,8 +1513,21 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   contribution corrections. The API displays `GREATEST(0, raw)`, the amount accepted
   right now: IN 1,300 with 100 assigned followed by OUT 650 shows 300 even though
   500 can be corrected in two steps; the service and database guard refuse any
-  correction above raw headroom. Direct reserve payments enter neither aggregate.
-  Frozen plan cells and the cash ratio use the same SQL helpers for automatic
+  correction above raw headroom. Direct reserve payments enter neither aggregate,
+  with one limit on `S` for a split payer (since revision 0222): the headroom may not bring back
+  the euros that the ledger's split-payer correction above removes. For a payer with
+  `R_c > 0` in the run's own plan, her Hausgeld part (assigned or automatic shares plus manual
+  corrections) is at most `planned reserve − R_c`. The room that is left,
+  `max(0, planned reserve − R_c − Σ share(H))`, is distributed to her units by the planned
+  reserve cells, and `S` of each unit is at most `D + room` (the difference `S − D` is what a hand
+  assignment left open): Soll 7,800.00, planned reserve 3,600.00, 4,200.00 Hausgeld with
+  1,000.00 assigned and 3,600.00 reserve leaves 0.00 (938.46 without the reserve payment);
+  6,000.00 Hausgeld with 0.00 assigned and 1,800.00 reserve leaves 1,800.00 of the 2,769.23
+  share. `R_c`, Soll and planned reserve are those of the ledger's rule above (net cash by
+  value date in the run's period, the Soll of the plan's owner lines, no correction for a run
+  without a plan of exactly its period, for an owner without Soll or with `R_c = 0`), so a
+  Storno or refund of the reserve payment gives the Hausgeld-only headroom back. A unit that
+  changed hands inside the period is not dated here (#492). Frozen plan cells and the cash ratio use the same SQL helpers for automatic
   contributions, displayed headroom and the definer ledger guard. Plan selection is
   shared too: use the exact current plan or, for a partial-period asset report,
   the finalized plan covering each cash date. Multi-unit cash
