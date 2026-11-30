@@ -45,6 +45,16 @@ it("submits signup once, shows the generic receipt and requests a resend", async
   expect(vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/signup/resend")?.[1]).toMatchObject({ method: "POST", body: JSON.stringify({ email: "erika@example.test", website: "" }) });
   expect(await screen.findByRole("status")).toHaveTextContent(message);
 });
+it("names the actions the ten-minute wait applies to on the receipt", async () => {
+  open(); await fill();
+  await userEvent.click(screen.getByRole("button", { name: "Konto erstellen" }));
+  await screen.findByRole("status");
+  // The backend shares one ten-minute cooldown between the resend button and a repeated
+  // registration of the same address (test_double_submit_and_resend_share_a_persistent_ten_minute_cooldown).
+  expect(screen.getByText(/Spam-Ordner/)).toHaveTextContent(
+    "Bitte prüfen Sie auch Ihren Spam-Ordner. „Erneut senden“ fordert frühestens 10 Minuten nach der letzten E-Mail einen neuen Link an. Auch eine erneute Registrierung mit derselben Adresse sendet in dieser Zeit keine weitere E-Mail.",
+  );
+});
 it("explains mismatching passwords without submitting and preserves failed form input", async () => {
   open(); await fill("Different-password-123");
   await userEvent.click(screen.getByRole("button", { name: "Konto erstellen" }));

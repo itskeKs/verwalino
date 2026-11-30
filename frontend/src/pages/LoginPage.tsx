@@ -13,7 +13,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 
 export function LoginPage({ signupEnabled = false, mailAvailable = false }: { signupEnabled?: boolean; mailAvailable?: boolean }) {
-  const { login, completeSecondFactor, reloadSession } = useAuth();
+  const { login, completeSecondFactor, reloadSession, sessionEnded } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +118,8 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
             </Button>
           </fieldset>
         </form>
+        {/* Only an account that has a factor and whose password was accepted reaches this step. */}
+        <p className="public-auth-note">Weder Authenticator-App noch Wiederherstellungscodes mehr? Bitten Sie eine Person mit Admin-Rechten in Ihrer Organisation, den zweiten Faktor zurückzusetzen. Gibt es niemanden, wenden Sie sich an den Betreiber dieser verwalino-Installation.</p>
         <p className="public-auth-footer"><button type="button" className="link" disabled={loading} onClick={backToPassword}>Zurück zur Anmeldung</button></p>
       </PublicAuthLayout>
     );
@@ -125,6 +127,7 @@ export function LoginPage({ signupEnabled = false, mailAvailable = false }: { si
 
   return (
     <PublicAuthLayout title="Anmelden" description="Melden Sie sich mit Ihrem Benutzerkonto an.">
+      {sessionEnded && <p role="status" className="public-auth-message public-auth-message--status">Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut an.</p>}
       <form onSubmit={handleSubmit} aria-labelledby="public-auth-title" aria-busy={loading} aria-describedby={error ? "login-error" : undefined}>
         {error && <PublicAuthMessage id="login-error">{error}</PublicAuthMessage>}
         <fieldset disabled={loading} className="min-w-0 space-y-5">

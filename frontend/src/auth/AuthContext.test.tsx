@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "./AuthContext";
 import { useAuth } from "./useAuth";
 
@@ -132,5 +132,70 @@ describe("AuthProvider", () => {
     await screen.findByText("admin");
     await screen.getByRole("button", { name: "reload" }).click();
     await screen.findByText("clerk");
+  });
+});
+
+describe("AuthProvider: a session that ended", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const principal = { user_id: "user-1", organization_id: "org-1", role: "admin" };
+
+  function Ended() {
+    const { loading, session: current, sessionEnded, logout, reloadSession } = useAuth();
+    return (
+      <>
+        <span>{loading ? "loading" : current ? "signed in" : sessionEnded ? "ended" : "anonymous"}</span>
+        <button onClick={() => logout()}>logout</button>
+        <button onClick={() => reloadSession()}>reload</button>
+      </>
+    );
+  }
+
+  async function holdASession() {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse(principal)));
+    const view = render(<AuthProvider><Ended /></AuthProvider>);
+    await screen.findByText("signed in");
+    return view;
+  }
+
+  it("reports an ended session when a tab that held one is refused with 401", async () => {
+    (await holdASession()).unmount();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    render(<AuthProvider><Ended /></AuthProvider>);
+    await screen.findByText("ended");
+  });
+
+  it("reports an ended session when reloading the session is refused with 401", async () => {
+    await holdASession();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    screen.getByRole("button", { name: "reload" }).click();
+    await screen.findByText("ended");
+  });
+
+  it("reports nothing after the user's own Abmelden", async () => {
+    const first = await holdASession();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 })));
+    screen.getByRole("button", { name: "logout" }).click();
+    await screen.findByText("anonymous");
+    first.unmount();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    render(<AuthProvider><Ended /></AuthProvider>);
+    await screen.findByText("anonymous");
+  });
+
+  it("does not call a failed probe an ended session", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    (await holdASession()).unmount();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Interner Fehler" }, 500)));
+    render(<AuthProvider><Ended /></AuthProvider>);
+    await screen.findByText("anonymous");
+  });
+
+  it("keeps working without browser storage", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "Not authenticated" }, 401)));
+    render(<AuthProvider><Ended /></AuthProvider>);
+    await screen.findByText("anonymous");
   });
 });

@@ -4,7 +4,7 @@
  * Shared by the settings section and the hosted enrolment wizard.
  */
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import QRCode from "qrcode";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
@@ -15,10 +15,15 @@ import { Label } from "./ui/label";
 type Phase =
   | { kind: "intro" }
   | { kind: "pending"; secret: string; otpauthUri: string; qrDataUrl: string }
-  | { kind: "confirmed"; recoveryCodes: string[] };
+  | { kind: "confirmed"; recoveryCodes: string[] }
+  | { kind: "done" };
 
-export function SecondFactorEnrolment({ onDone }: { onDone?: () => void }) {
+export type EnrolmentPhase = Phase["kind"];
+
+/** `onPhaseChange` lets the hosted wizard keep its heading and sign-out in step with the flow. */
+export function SecondFactorEnrolment({ onDone, onPhaseChange }: { onDone?: () => void; onPhaseChange?: (phase: EnrolmentPhase) => void }) {
   const [phase, setPhase] = useState<Phase>({ kind: "intro" });
+  useEffect(() => { onPhaseChange?.(phase.kind); }, [phase.kind, onPhaseChange]);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,10 +66,14 @@ export function SecondFactorEnrolment({ onDone }: { onDone?: () => void }) {
         </ol>
         <div className="theme-save-row">
           <Button variant="outline" onClick={() => window.print()}>Wiederherstellungscodes drucken</Button>
-          <Button onClick={() => { setPhase({ kind: "intro" }); setCode(""); onDone?.(); }}>Fertig</Button>
+          <Button onClick={() => { setPhase({ kind: "done" }); setCode(""); onDone?.(); }}>Fertig</Button>
         </div>
       </div>
     );
+  }
+
+  if (phase.kind === "done") {
+    return <p role="status">Der zweite Faktor ist eingerichtet.</p>;
   }
 
   if (phase.kind === "pending") {
