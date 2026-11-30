@@ -30,7 +30,7 @@ from app.models.audit_event import AuditEvent
 from app.repositories.pagination import Page, PageQuery, page_query, page_rows
 
 from app.services.master_creation_service import (
-    PropertyCreate, PropertyFacts, create_property as create_property_record, _validate_management_type,
+    PropertyCreate, PropertyFacts, clean_zip_code, create_property as create_property_record, _validate_management_type,
 )
 
 from app.services.master_import_service import (
@@ -196,6 +196,9 @@ async def update_property(
 
     if body.management_type is not None:
         _validate_management_type(body.management_type)
+    # A postal code saved before the rule stays as it is until it is changed.
+    if body.zip_code is not None and body.zip_code != prop.zip_code:
+        body.zip_code = clean_zip_code(body.zip_code)
 
     for field in ("name", "street", "zip_code", "city", "management_type", "fiscal_year_start_month"):
         val = getattr(body, field)

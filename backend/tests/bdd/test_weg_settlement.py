@@ -630,7 +630,7 @@ def dated_plan_soll_world(world, seed_data, costs):
         'valid_from': '2026-07-01'})
     run = create(world, '/api/weg-settlements', {**basis, 'economic_plan_id': plan['id'],
         'period_start': '2026-01-01', 'period_end': '2026-12-31'})
-    return {'run': run['id'], 'property': home['id'], 'bank': account['id'], 'anna': anna['id'],
+    return {'run': run['id'], 'property': home['id'], 'unit': unit['id'], 'bank': account['id'], 'anna': anna['id'],
             'bernd': bernd['id'], 'owners': [anna['id'], bernd['id']], 'plan': plan['id'], 'scope': scope['id']}
 
 
@@ -746,6 +746,161 @@ def sold_unit_browser(browser_world, dated_soll):
                 row = anna.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
             assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+    b.run(check())
+
+
+# ---------------------------------------------------------------------------
+# #901: the Abrechnungsspitze goes to the owners of the unit on the day of the resolution
+# ---------------------------------------------------------------------------
+def bernd_ends_ownership(world, w):
+    row = next(r for r in world.act('GET', f"/api/ownership?unit_id={w['unit']}").json() if r['owner_profile_id'] == w['bernd'])
+    response = world.act('PATCH', f"/api/ownership/{row['id']}", json={'valid_to': '2027-02-28'})
+    assert response.status_code == 200, response.text
+
+
+@when('Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027')
+def clara_buys(world, dated_soll):
+    w = dated_soll
+    bernd_ends_ownership(world, w)
+    person = create_person(world, 'Verwaltung Alpha', 'Clara Roth')
+    clara = create(world, '/api/owner-profiles', {'person_id': person.id})
+    create(world, '/api/ownership', {'unit_id': w['unit'], 'owner_profile_id': clara['id'], 'valid_from': '2027-03-01'})
+    w['clara'] = clara['id']
+
+
+@when('Bernd ends his ownership on 28 February 2027 and no new owner is entered')
+def nobody_follows(world, dated_soll):
+    bernd_ends_ownership(world, dated_soll)
+
+
+@when("the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit")
+def meeting_of_their_unit(world, dated_soll):
+    w = dated_soll
+    meeting = held_meeting(world, w['property'], '2027-04-20')
+    agenda = create(world, f'/api/meetings/{meeting}/agenda', {'meeting_id': meeting, 'title': 'Jahresabrechnung 2026'})
+    w['accepted'] = meeting_resolution(world, meeting, 'ANGENOMMEN',
+        'Die Jahresabrechnung 2026 und die Abrechnungsspitzen werden beschlossen.', agenda['id'])
+
+
+@then("Clara's Einzelabrechnung shows no Abrechnungsspitze until the resolution is linked")
+def clara_has_nothing_before_the_link(world, dated_soll):
+    w = dated_soll
+    statement = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    # Provisional (#899): Bernd, the owner of 31 December 2026, receives it; Clara is not in the statement.
+    assert w['clara'] not in {o['owner_profile_id'] for o in statement['owner_results']}
+    assert owner_row(statement, w['bernd'])['abrechnungsspitze'] == '1500.00'
+    assert 'Clara' not in statement_pdf_text(world, w)
+    w['unlinked'] = statement
+
+
+@when('I link the accepted resolution of the meeting on 20 April 2027 to their statement')
+def link_their_resolution(world, dated_soll):
+    w = dated_soll
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert response.status_code == 200, response.text
+    w['linked'] = response.json()
+
+
+@then('Clara receives the Abrechnungsspitze of unit 1 of 1500 euros on 20.04.2027 and Bernd and Anna receive none')
+def clara_receives_the_spitze(world, dated_soll):
+    w = dated_soll
+    linked = w['linked']
+    assert (linked['resolution_id'], linked['resolution_date']) == (w['accepted'], '2027-04-20')
+    clara = owner_row(linked, w['clara'])
+    assert (clara['abrechnungsspitze'], clara['payment_amount']) == ('1500.00', '1500.00')
+    assert [(u['unit_number'], u['key_date'], u['abrechnungsspitze'], u['amount']) for u in clara['units']] == [
+        ('1', '2027-04-20', '1500.00', '1500.00')]
+    for key in ('bernd', 'anna'):
+        owner = owner_row(linked, w[key])
+        # Their own Hausgeld blocks stay: Soll 6000 euros each.
+        assert (owner['abrechnungsspitze'], owner['units'], owner['plan_soll']) == ('0.00', [], '6000.00')
+    # The finalized statement keeps its lines, digest and totals; only the link and who receives the Spitze are new.
+    unchanged = ('resolution_id', 'resolution_date', 'owner_results')
+    assert {k: v for k, v in linked.items() if k not in unchanged} == {k: v for k, v in w['unlinked'].items() if k not in unchanged}
+    content = statement_pdf_text(world, w)
+    clara_part = content[content.index('Clara Roth'):]
+    for expected in ('Einheit 1: Eigentümer am 20.04.2027',
+                     'Abrechnungsspitze erhalten (beschlossen am 20.04.2027) 1.500,00 EUR'):
+        assert expected in clara_part, expected
+    assert 'vorläufig' not in content
+
+
+@then('linking the resolution to their statement is refused with a German message and the statement is unchanged')
+def link_without_an_owner_refused(world, dated_soll):
+    w = dated_soll
+    before = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert (response.status_code, response.json()) == (422, {'detail': 'Für Einheit 1 fehlt ein Eigentümer mit Namen am '
+        '20.04.2027. Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein und ordnen Sie den '
+        'Beschluss danach zu.'})
+    assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == before
+    assert before['resolution_id'] is None
+
+
+@then("on the statement page I link the resolution and Clara's card shows the Spitze of unit 1 on 20.04.2027 and "
+      "Bernd's and Anna's none without horizontal scrolling")
+def recipients_on_the_page(browser_world, dated_soll):
+    import os
+    import re
+    from playwright.async_api import expect
+    b, w = browser_world, dated_soll
+    # VERWALINO_CAPTURE_DESIGN=1 refreshes the "after" captures of DESIGN.md, =before the "before" ones.
+    phase = {'1': 'after', 'before': 'before'}.get(os.environ.get('VERWALINO_CAPTURE_DESIGN', ''))
+    directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-spitze-resolution-day'
+
+    async def capture(width):
+        directory.mkdir(parents=True, exist_ok=True)
+        await b.page.wait_for_load_state('networkidle')  # the reserve ledger above the cards loads on its own
+        for key, name in (('bernd', 'Bernd Neu'), ('clara', 'Clara Roth')):
+            card = b.page.get_by_role('heading', name=name, exact=True).locator('..')
+            if await card.count():
+                # A viewport as tall as the card keeps the sticky header off the capture (as for #899).
+                height = await card.evaluate('el => Math.ceil(el.getBoundingClientRect().height) + 400')
+                await b.page.set_viewport_size({'width': width, 'height': max(1000, height)})
+                await card.screenshot(path=str(directory / f'{phase}-{key}-{width}.png'), animations='disabled')
+        await b.page.set_viewport_size({'width': width, 'height': 1000})
+
+    async def row_of(part, label, value):
+        row = part.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
+        await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
+        assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+
+    async def check():
+        await b.visit(f"/weg-abrechnungen/{w['run']}")
+        section = b.page.get_by_role('region', name='Beschluss der Eigentümerversammlung', exact=True)
+        choice = section.get_by_label('Beschluss einmalig zuordnen')
+        await choice.select_option(value=w['accepted'])
+        await section.get_by_role('button', name='Beschluss zuordnen', exact=True).click()
+        await expect(section).to_contain_text('Die Abrechnungsspitze ist am 20.04.2027 beschlossen.')
+        if phase == 'before':
+            # The page as it was before the change: after the link Bernd, the owner of the key date, still receives it.
+            for width in (1280, 360):
+                await b.page.set_viewport_size({'width': width, 'height': 1000})
+                await capture(width)
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            clara = b.page.get_by_role('region', name='Hausgeld-Abgleich · Clara Roth', exact=True)
+            await expect(clara).to_be_visible()
+            unit = b.page.get_by_role('region', name='Abrechnungsspitze Einheit 1')
+            await expect(unit).to_have_count(1)  # only Clara receives the unit's Spitze
+            await expect(unit).to_contain_text('Einheit 1: Eigentümer am 20.04.2027')
+            for label, value in (('Kosten der Einheit (Ist)', '13.500,00'),
+                                 ('abzüglich Hausgeld-Soll der Einheit laut Wirtschaftsplan', '12.000,00'),
+                                 ('Abrechnungsspitze der Einheit (beschlossen am 20.04.2027)', '1.500,00')):
+                await row_of(unit, label, value)
+            await row_of(clara, 'Abrechnungsspitze erhalten (beschlossen am 20.04.2027)', '1.500,00')
+            await row_of(clara, 'Zahlbetrag', '1.500,00')
+            await expect(clara).not_to_contain_text('Hausgeld gezahlt')
+            for name in ('Bernd Neu', 'Anna Alt'):
+                # Their own blocks stay (Soll and booked Hausgeld 6.000,00 each), nothing of the Spitze.
+                owner = b.page.get_by_role('region', name=f'Hausgeld-Abgleich · {name}', exact=True)
+                await expect(owner.get_by_text('Abrechnungsspitze erhalten', exact=False)).to_have_count(0)
+                for label, value in (('Hausgeld-Soll laut Wirtschaftsplan', '6.000,00'), ('Hausgeld gezahlt', '6.000,00'),
+                                     ('Zahlbetrag', '0,00')):
+                    await row_of(owner, label, value)
+            assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+            if phase == 'after':
+                await capture(width)
     b.run(check())
 
 
@@ -1560,9 +1715,14 @@ def link_keeps_the_statement(world, weg_balance):
     w = weg_balance
     reloaded = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
     assert reloaded == w['linked']
-    link_fields = ('resolution_id', 'resolution_date')
+    link_fields = ('resolution_id', 'resolution_date', 'owner_results')
     assert {k: v for k, v in reloaded.items() if k not in link_fields} == {
         k: v for k, v in w['unlinked'].items() if k not in link_fields}
+    # The owners keep their figures; the unit blocks name the day of the resolution as their key date (#901).
+    def figures(statement, key_date):
+        return [{**o, 'units': [{**u, 'key_date': key_date} for u in o['units']]} for o in statement['owner_results']]
+    assert figures(reloaded, None) == figures(w['unlinked'], None)
+    assert {u['key_date'] for o in reloaded['owner_results'] for u in o['units']} == {'2027-04-20'}
 
 
 @then("on the statement page I link the accepted resolution and Anna's Spitze reads beschlossen am 20.04.2027 "

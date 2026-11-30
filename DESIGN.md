@@ -2248,6 +2248,30 @@ link, whatever its engine. The PDF has the same rows.
 | After: the card with the linked resolution | [view](docs/assets/design/weg-statement-resolution/after-beschluss-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-beschluss-360.png) |
 | After: Anna's Spitze „beschlossen am 20.04.2027“ | [view](docs/assets/design/weg-statement-resolution/after-anna-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-anna-360.png) |
 
+### WEG annual statement: the owners on the day of the resolution (#901)
+
+Once a resolution is linked, the Spitze of each unit belongs to the owners of the unit on the day of the resolution
+instead of the owners of the key date, and the cards move with it. The unit block's heading names that day
+(“Einheit N: Eigentümer am TT.MM.JJJJ”, the day of the resolution) and the Spitze rows read “(beschlossen am
+TT.MM.JJJJ)”; the explanation says the Spitze goes to the owners of the unit “am Tag des Beschlusses” (“am Stichtag
+TT.MM.JJJJ” for a statement whose link froze no recipients). An owner of the day who owned no unit in the statement
+period has no line in the statement but gets a card of their own: the unit block and a `weg-owner-balance` section
+“Hausgeld-Abgleich · Name” with only the rows “Abrechnungsspitze erhalten (beschlossen am TT.MM.JJJJ)” and the bold
+“Zahlbetrag”, the direction text and the sentence “Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des
+Abrechnungszeitraums aus, nur die Abrechnungsspitze.”; no Hausgeld row is shown for them (the statement has none), no
+“Eigentümerzuordnung im Abrechnungszeitraum”, no cost table. An owner of the period who is no recipient keeps their
+card, Hausgeld rows and cost table, shows no unit block and no “Abrechnungsspitze erhalten” row, and one sentence per unit
+says “Einheit N: Am TT.MM.JJJJ ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.” with the day
+of the resolution; their Zahlbetrag no longer includes the Spitze. Amounts, direction text and the 360 px rules are
+those of the blocks above, and the PDF has the same blocks, rows and sentences (the recipient's name is the one frozen
+with the link). A statement whose link froze no recipients keeps the key date, the labels and the sentences of #899 and #900.
+
+| WEG Spitze on the day of the resolution (#901) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Bernd (owner of the key date) after the link: still the Spitze, „Eigentümer am 31.12.2026“ | [view](docs/assets/design/weg-spitze-resolution-day/before-bernd-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/before-bernd-360.png) |
+| After: Bernd, no Spitze, his own Hausgeld block | [view](docs/assets/design/weg-spitze-resolution-day/after-bernd-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/after-bernd-360.png) |
+| After: Clara (owner on 20.04.2027), the unit's Spitze „Eigentümer am 20.04.2027“ | [view](docs/assets/design/weg-spitze-resolution-day/after-clara-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/after-clara-360.png) |
+
 ### WEG annual statement: payments by value date (#904)
 
 The source note under the balance block names the basis of the paid amounts. A statement of engine
@@ -2451,6 +2475,41 @@ message wraps inside the field's grid cell at 360 px.
 | --- | --- | --- |
 | Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
 | After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
+
+### Property form: the PLZ (#611) and deleting a planned meeting (#529)
+
+In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five digits or empty. A refusal of the
+API (422 with `detail.field: "zip_code"`) is shown under the PLZ field, not above the form: „PLZ ungültig: Eine
+Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.“ as a `role="alert"` paragraph (`error-text`) wired to the
+input with `aria-describedby` and `aria-invalid="true"`; it disappears when the PLZ is edited, and every other entry
+stays in the open form. Any other refusal of the save keeps its place above the form. The captures use synthetic data
+on the test database: Name „Sonnenweg 1280“ and „Sonnenweg 360“, Strasse „Sonnenweg 5“, Stadt „Teststadt“ and the
+PLZ „abc“. Before: the property is saved with the PLZ „abc“ (found in the paged list by its name); after: the form stays open,
+scrolled to its heading, and the refusal sits under „PLZ“. No new component or colour; the message wraps inside the field's grid cell at 360 px.
+
+| Property PLZ | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/property-postal-code/before-1280.png) | [view](docs/assets/design/property-postal-code/before-360.png) |
+| After | [view](docs/assets/design/property-postal-code/after-1280.png) | [view](docs/assets/design/property-postal-code/after-360.png) |
+
+„Versammlung löschen“ on a planned meeting asks „Versammlung löschen? Nur geplante Versammlungen können gelöscht
+werden.“ and, when TOPs or Beschlüsse exist, names them after that sentence („1 TOP und 2 Beschlüsse dieser Versammlung
+werden mit gelöscht.“, „1 TOP … wird mit gelöscht.“ for a single one, „Beschluss“/„Beschlüsse“ and „TOP“/„TOPs“ by
+count) in the browser's confirmation. A refusal (the meeting was held, or a Beschluss is in the Beschluss-Sammlung) is
+the API's German message in the page's red „Fehler:“ box; the page has no text of its own for it. The confirmation is
+the browser's own dialog and cannot be captured; its text is asserted in `MeetingDetailPage.test.tsx` and in the
+browser scenarios of `features/meeting_deletion.feature`, which also take the captures below with synthetic data on the
+test database (Gartenstraße 5, a planned meeting on 20.11.2027 with the TOP „Genehmigung der Jahresabrechnung“, or with
+the Beschluss „Die Jahresabrechnung wird genehmigt.“ already entered into the Beschluss-Sammlung). Before: the
+deletion answered „Internal Server Error (Request-ID: …)“ in the red box; after: the meeting list without the deleted
+meeting (the meeting of the other scenario, which stays, is still listed), or the German reason in the red box.
+
+| Meeting deletion | 1280 px | 360 px |
+| --- | --- | --- |
+| With a TOP, before | [view](docs/assets/design/meeting-deletion/deleted-before-1280.png) | [view](docs/assets/design/meeting-deletion/deleted-before-360.png) |
+| With a TOP, after | [view](docs/assets/design/meeting-deletion/deleted-after-1280.png) | [view](docs/assets/design/meeting-deletion/deleted-after-360.png) |
+| With a registered Beschluss, before | [view](docs/assets/design/meeting-deletion/refused-before-1280.png) | [view](docs/assets/design/meeting-deletion/refused-before-360.png) |
+| With a registered Beschluss, after | [view](docs/assets/design/meeting-deletion/refused-after-1280.png) | [view](docs/assets/design/meeting-deletion/refused-after-360.png) |
 
 ### Bank accounts without an Abrechnungskreis (#671)
 

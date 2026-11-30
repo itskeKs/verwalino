@@ -92,6 +92,11 @@ edit/end management mandates, but cannot rewrite a definition already
 bound by financial scopes (409). This does not concern SEPA mandates.
 Properties have optional **Baujahr** (year built) and **Gesamtfläche (m²)** (total area); the area is stored as
 Decimal, not invented from units. Empty entries remain unknown.
+The **PLZ** of a property is five digits or empty, stored trimmed. Creating or changing it to anything else answers
+422 with `{code: "property_zip_code_invalid", field: "zip_code", message}`; the form shows “PLZ ungültig: Eine
+Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.” under the field and keeps every other entry. A PLZ saved
+before the rule stays as it is until it is changed (`PUT` with the unchanged value passes). The CSV master data import
+reports a wrong PLZ on its line in the preview (`zip_code`); no other address field is checked.
 The [UI-only acceptance](../../DEPLOY.md#editable-master-metadata-t55-local-head-0136) verifies the real
 rename, 1984 / 1.234,56 m² and unchanged sources after desktop/phone reload.
 
