@@ -184,7 +184,9 @@ are booked and linked atomically; errors also roll back audit and status.
 apply only to `NEU`; repeated or concurrent attempts return 409. A write role as well as, for
 bound accounts, `prepare` and, for booking, `confirm` are required; no
 additional `approve` permission. The split dialog selects the lease or
-owner of the bank account's property, payment type, and period; totals are checked to the cent
+owner of the bank account's property, payment type, and period; the owner list names the units of
+an owner by the current ownership entries only, so an entry that was corrected (see
+[the WEG guide](weg.md)) does not show a unit twice beside its replacement; totals are checked to the cent
 without floating-point arithmetic. API errors remain visible, double clicks
 do not create a second booking. „Alle“ (all) also shows assigned/ignored transactions.
 The [bank assignment browser feature](../../features/bank_assignment.feature) checks gross rent,
@@ -202,7 +204,9 @@ differs, and confirm once: all ticked months are created and booked together as
 Hausgeld advances (type `HAUSGELD_VORSCHUSS`), or none if a row is refused. Months that already
 have a booked payment of that owner are shown as „gebucht“ and are not offered again, so repeating
 the action cannot book a month twice; a payment entered without a month counts for the month of its
-value date, a reversed (Storno) month is offered again. If a month was booked meanwhile, the refusal
+value date, a reversed (Storno) month is offered again. A month for which a Hausgeld payment of that
+owner exists only as a draft is shown as „Entwurf“ and is not offered either: book or discard the
+draft under „Zahlungen“ first. If a month was booked meanwhile, the refusal
 reloads the form with the real state. After an owner
 change within the year the owner on a month's due date gets its row in full: the buyer's rows start with the first month whose due date (the plan's due day, moved past a weekend or a holiday) lies on or after the transfer, and a transfer inside a
 month leaves that month to the owner on its due date, nothing is split by days. Single payments and the bank statement

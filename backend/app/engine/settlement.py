@@ -38,7 +38,7 @@ from app.engine.periods import (
     time_factor,
 )
 from app.engine.heating_settlement import distribute_heating_position
-from app.engine.rounding import CENT, day_share_for_period, distribute_amount
+from app.engine.rounding import CENT, day_share_for_period, distribute_amount, round_money as _money
 from app.engine.types import (
     ALL_KEYS,
     HEATING_CATEGORY_CODES,
@@ -57,10 +57,6 @@ class EngineValidationError(ValueError):
     Carries a structured message with position/unit context so the caller can
     surface exactly what is wrong instead of producing a partial snapshot.
     """
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT)
 
 
 def commercial_preallocation_amount(pos: CostPositionInput, total: Decimal) -> Decimal | None:

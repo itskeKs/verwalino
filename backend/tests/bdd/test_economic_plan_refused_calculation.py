@@ -151,7 +151,8 @@ def refusal_in_view_and_no_hausgeld(browser_world, refused_plan):
         await capture(page, "refused-below", width)
         await page.reload()
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026", exact=False)).to_be_visible()
-        await expect(page.get_by_label(f"{w['category']['label']} – Jahresbetrag", exact=True)).to_have_value("12000")
+        # The stored amount is pre-filled in German notation (#635), not as the API decimal 12000.00.
+        await expect(page.get_by_label(f"{w['category']['label']} – Jahresbetrag", exact=True)).to_have_value("12.000,00")
         await capture(page, "reloaded", width)
         if await amounts_shown():
             failures.append(f"{width}: Hausgeld of the earlier calculation is shown after loading the page again")

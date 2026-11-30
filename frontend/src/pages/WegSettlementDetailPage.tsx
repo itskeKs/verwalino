@@ -27,6 +27,7 @@ import {
 import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person } from "../api/types";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
@@ -58,11 +59,13 @@ function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined):
   const spitze: [string, string][] = o.units == null
     ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, o.abrechnungsspitze]]
     : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, o.abrechnungsspitze]] : [];
+  // An owner of the day of the resolution who owned no unit in the statement period has no Hausgeld figure of it (#901).
+  const hausgeld: [string, string][] = o.plan_soll != null && o.paid != null && o.account_balance != null
+    ? [["Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll], ["Hausgeld gezahlt", o.paid], ["Rückstand / Guthaben aus Hausgeld", o.account_balance]]
+    : [];
   return [
     ...spitze,
-    ["Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll],
-    ["Hausgeld gezahlt", o.paid],
-    ["Rückstand / Guthaben aus Hausgeld", o.account_balance],
+    ...hausgeld,
     ...levy,
     ["Zahlbetrag", o.payment_amount],
   ];
@@ -201,8 +204,22 @@ export function WegSettlementDetailPage() {
     return [per.first_name, per.last_name].filter(Boolean).join(" ") || "—";
   }
 
-  function req(): WegComputeRequest {
-    return { reserve_opening_balance: opening || null, reserve_override_reason: reserveReason, paid_advances: paidOwners.map((id) => ({ owner_profile_id: id, paid_total: paidValues[id] ?? "" })) };
+  /** The request of the form and the first amount that is no amount; nothing is sent while there is one. */
+  function build() {
+    const amounts = amountReader();
+    const request: WegComputeRequest = {
+      reserve_opening_balance: amounts.optional("Rücklagen-Anfangsbestand", opening, null),
+      reserve_override_reason: reserveReason,
+      paid_advances: paidOwners.map((id) => ({ owner_profile_id: id, paid_total: amounts.optional(paidLabel(id), paidValues[id] ?? "", "") })),
+    };
+    return { request, refusal: amounts.refusal };
+  }
+  const paidLabel = (id: string) => `Tatsächlich gezahltes Hausgeld · ${ownerName(id)}`;
+
+  function send(call: (runId: string, request: WegComputeRequest) => Promise<WegRun>) {
+    const { request, refusal } = build();
+    if (refusal) setActionError(refusal.message);
+    else if (runId) void run_(() => call(runId, request));
   }
 
   async function run_(fn: () => Promise<WegRun>) {
@@ -219,10 +236,8 @@ export function WegSettlementDetailPage() {
     }
   }
 
-  async function handleFinalize() {
-    if (!runId) return;
-    if (!window.confirm("WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).")) return;
-    await run_(() => finalizeWegRun(runId, req()));
+  function handleFinalize() {
+    if (build().refusal || window.confirm("WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).")) send(finalizeWegRun);
   }
 
   async function handleTakePaidAdvances() {
@@ -232,7 +247,7 @@ export function WegSettlementDetailPage() {
       // Map owner_profile_id -> paid_total as Decimal string
       const newValues: Record<string, string> = {};
       for (const item of result) {
-        newValues[item.owner_profile_id] = item.paid_total;
+        newValues[item.owner_profile_id] = amountInputValue(item.paid_total);
       }
       setPaidValues((prev) => ({ ...prev, ...newValues }));
     } catch (err) {
@@ -245,12 +260,17 @@ export function WegSettlementDetailPage() {
     <p role="alert" className="error-text">{error ?? "WEG-Abrechnung nicht gefunden."}</p>
     <button className="btn" onClick={() => setGeneration(value => value + 1)}>Erneut laden</button>
   </div>;
+  const editor = build();
 
   // From engine m4.12.0 the statement counts a payment in the year it was received (Wertstellung), not by its assigned month.
   const byValueDate = engineVersionAtLeast(run.engine_version, "m4.12.0");
 
-  // Group lines by owner.
-  const ownerIds = Array.from(new Set(run.lines.map((l) => l.addressee_owner_profile_id ?? "—")));
+  // Group lines by owner; an owner of the day of the resolution who owned no unit in the period has no line (#901).
+  const ownerIds = Array.from(new Set([...run.lines.map((l) => l.addressee_owner_profile_id ?? "—"),
+    ...(run.owner_results ?? []).map(o => o.owner_profile_id)]));
+  // From the link on, the Spitze of each unit goes to the owners of the day of the resolution (#901): the units name that day.
+  const onTheDay = run.resolution_date != null
+    && (run.owner_results ?? []).some(o => o.units?.some(u => u.key_date === run.resolution_date));
 
   function ownerLines(oid: string): WegLine[] {
     return run!.lines.filter((l) => (l.addressee_owner_profile_id ?? "—") === oid);
@@ -312,7 +332,7 @@ export function WegSettlementDetailPage() {
           <p>{run.engine_version === "m4.4.0"
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
-          {paidOwners.map((id) => <label key={id}>Tatsächlich gezahltes Hausgeld · {ownerName(id)}
+          {paidOwners.map((id) => <label key={id}>{paidLabel(id)}
             <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
           </label>)}
           <div style={{ marginBottom: "1rem" }}>
@@ -323,15 +343,15 @@ export function WegSettlementDetailPage() {
           <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklagen-Anfangsbestand
-              <input type="text" inputMode="decimal" placeholder="0.00" value={opening} onChange={(e) => setOpening(e.target.value)} />
+              <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />
             </label>
             <label className="form-full-width">Begründung der Rücklagenwerte
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
             </label>
           </div>
-      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={req()} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
+      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={() => runId && run_(() => computeWegRun(runId, req()))}>
+            <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
             <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
@@ -372,13 +392,19 @@ export function WegSettlementDetailPage() {
                 {o.units == null
                   ? <p>{run.resolution_date ? `Nur die Abrechnungsspitze ist am ${formatDate(run.resolution_date)} beschlossen` : "Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist"}; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
                   : <>
-                    <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag {formatDate(run.period_end)} zugerechnet, Miteigentümern nach ihren Anteilen, und ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} beschlossen (§ 28 Abs. 2 WEG).` : "vorläufig, solange kein Beschluss verknüpft ist."} Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
-                    {o.ownership_periods.filter(p => p.valid_to < run.period_end).map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
+                    <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit {onTheDay ? "am Tag des Beschlusses" : `am Stichtag ${formatDate(run.period_end)}`} zugerechnet, Miteigentümern nach ihren Anteilen, und ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} beschlossen (§ 28 Abs. 2 WEG).` : "vorläufig, solange kein Beschluss verknüpft ist."} Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                    {o.ownership_periods
+                      .filter(p => onTheDay ? !o.units!.some(u => u.unit_number === p.unit_number) : p.valid_to < run.period_end)
+                      .map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(onTheDay ? run.resolution_date! : run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
                   </>}
-                <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>
+                {o.plan_soll == null
+                  ? <p>Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des Abrechnungszeitraums aus, nur die Abrechnungsspitze.</p>
+                  : <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>}
                 {o.levy_soll != null && <p>Sonderumlage: Soll aus den beschlossenen Sonderumlagen, die im Abrechnungszeitraum fällig waren, verteilt auf die Eigentümer am Fälligkeitstag. Sie vermindert die Abrechnungsspitze als zusätzliches Soll; ein Überschuss oder Fehlbetrag erscheint als Guthaben oder Nachschuss. Gezahlt aus gebuchten, nicht stornierten Sonderzahlungen dieses Eigentümers und Objekts {byValueDate && "mit Wertstellung "}im Abrechnungszeitraum. Der Zahlbetrag verrechnet zusätzlich den Rückstand oder das Guthaben aus der Sonderumlage.</p>}
-                <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>
-                {o.ownership_periods.map((p, i) => <p key={i}>Einheit {p.unit_number}: {formatDate(p.valid_from)} bis {formatDate(p.valid_to)}</p>)}
+                {o.plan_soll != null && <>
+                  <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>
+                  {o.ownership_periods.map((p, i) => <p key={i}>Einheit {p.unit_number}: {formatDate(p.valid_from)} bis {formatDate(p.valid_to)}</p>)}
+                </>}
               </section>
               </div>
             ))}

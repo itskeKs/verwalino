@@ -40,6 +40,15 @@ Feature: Settlement period
     When the manager creates the January through June 2026 statement in the second scope
     Then the second scope holds its own January through June 2026 statement
 
+  Scenario: An existing statement cannot be classified into a second scope beside an overlapping one
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a tenancy whose statements are kept in two accounting scopes
+    And the tenancy has unclassified drafts for January through June 2026 and April through December 2026
+    When the manager classifies the January through June 2026 draft into the first scope
+    And the manager tries to classify the April through December 2026 draft into the second scope
+    Then the statement is refused because the tenancy already has an overlapping statement
+    And the April through December 2026 draft can still be classified into the first scope
+
   Scenario: Calendar-year costs are shared between successive tenants by occupancy
     Given an administrator of "Verwaltung Alpha" is signed in
     And a calendar-year property where tenant A leaves on 30 September and tenant B moves in on 1 October
