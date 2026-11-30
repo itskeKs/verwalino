@@ -116,6 +116,33 @@ Feature: WEG settlement and the owner's Hausgeld balance
       | 13500 | 1500   |
       | 10800 | -1200  |
 
+  # Once the resolution is linked, the Abrechnungsspitze goes to the owner of the unit on the day of the resolution, not
+  # to the owner of the last day of the statement year (#901): Clara, who buys on 1 March 2027, receives what Bernd, the
+  # owner of 31 December 2026, no longer does; Bernd and Anna keep their own Hausgeld blocks.
+  Scenario: The Abrechnungsspitze goes to the owner on the day of the resolution
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then Clara's Einzelabrechnung shows no Abrechnungsspitze until the resolution is linked
+    When I link the accepted resolution of the meeting on 20 April 2027 to their statement
+    Then Clara receives the Abrechnungsspitze of unit 1 of 1500 euros on 20.04.2027 and Bernd and Anna receive none
+
+  Scenario: A unit without an owner on the day of the resolution refuses the link
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and no new owner is entered
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then linking the resolution to their statement is refused with a German message and the statement is unchanged
+
+  @browser
+  Scenario: The statement page shows the owner on the day of the resolution at desktop width and on a 360 pixel phone
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then on the statement page I link the resolution and Clara's card shows the Spitze of unit 1 on 20.04.2027 and Bernd's and Anna's none without horizontal scrolling
+
   @browser
   Scenario: The unit's Abrechnungsspitze and the owner's Hausgeld block fit desktop and a 360 pixel phone
     Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs

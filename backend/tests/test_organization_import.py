@@ -264,6 +264,36 @@ async def test_commercial_rules_and_finalized_statements_survive_an_archive_roun
     await rent_db.rollback()
 
 
+async def test_import_restores_the_frozen_recipients_of_a_statement_linked_to_its_resolution(
+    rent_world, import_target, rent_db, export_store,
+):
+    # Issue #901: the owners on the day of the resolution are frozen beside the link. A recipient names the link of its
+    # statement by (organization_id, settlement_run_id), a key without an `id`, and must still be written after it.
+    from tests.test_weg_statement_recipients import hand_over, recipients_of, resolve_on, sold_unit
+    from tests.test_weg_statement_resolution import _link
+    async with api_client(rent_world) as api:
+        w = await sold_unit(api, rent_world)
+        await hand_over(api, w)
+        await resolve_on(api, w, '2027-04-20')
+        linked = await _link(api, w['run'], w['accepted'])
+        assert linked.status_code == 200, linked.text
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    frozen = await recipients_of(rent_db, w['run'])
+    assert frozen == [(w['unit'], w['clara'], 'Clara Roth', Decimal('1500.00'))]
+    await rent_db.rollback()
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('weg.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+    rows = await rent_db.execute(text('''SELECT unit_id, owner_profile_id, owner_name, amount FROM settlement_run_recipient
+        WHERE organization_id=:org ORDER BY owner_name'''), import_target)
+    # The same unit, owner, name and amount, with the identities of the target organization.
+    assert [(str(unit), str(owner), name, amount) for unit, owner, name, amount in rows] == [
+        (ids['unit'][unit], ids['owner_profile'][owner], name, amount) for unit, owner, name, amount in frozen]
+    await rent_db.rollback()
+
+
 async def test_import_remaps_collisions_and_preserves_source_identity(rent_world, import_target, rent_db, export_store):
     archive = await exported(rent_world)
     async with api_client(import_target) as api:

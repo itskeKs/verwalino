@@ -4,22 +4,34 @@ The statement is finalized first and the resolution is linked afterwards (owner 
 link is a row of ``settlement_run_resolution`` (migration 0214), never a change of the frozen statement. Only with a
 link do the page and the PDF say „beschlossen am <Tag des Beschlusses>“. Only a resolution whose day is settled can be
 linked: one that is entered in the Beschluss-Sammlung or belongs to a meeting that was held.
+
+From engine m4.14.0 the statement gives each unit's Abrechnungsspitze to the owners of the unit on the day of the
+resolution (#901): they are frozen beside the link, in the same transaction, as rows of ``settlement_run_recipient``
+(migration 0218): the owner, the owner's name on that day and the owner's cent-exact share of the Spitze.
 """
 from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from datetime import date
+from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import exists, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac import ScopeCapability
+from app.core.temporal import db_exclusive_to_engine_inclusive
+from app.engine.periods import owner_at
+from app.engine.rounding import DistributionError
+from app.engine.types import OwnerPeriodInput, UnitInput
+from app.engine.weg import WegShareSumError, WegValidationError, spitze_recipients_on
 from app.models.audit_event import AuditEvent
 from app.models.owners_meeting import OwnersMeeting
 from app.models.resolution import Resolution
 from app.models.resolution_register_entry import ResolutionRegisterEntry
 from app.models.settlement_run import SettlementRun
+from app.models.settlement_run_recipient import SettlementRunRecipient
 from app.models.settlement_run_resolution import SettlementRunResolution
 from app.repositories.settlement_repo import SettlementRunRepository
 from app.services.financial_scope_service import FinancialScopeService
@@ -36,9 +48,65 @@ async def resolution_links(db: AsyncSession, org_id: uuid.UUID,
     return {row.settlement_run_id: row for row in rows}
 
 
+async def resolution_recipients(db: AsyncSession, org_id: uuid.UUID,
+                                run_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, list[SettlementRunRecipient]]:
+    """The owners on the day of the resolution that each statement froze with its link (#901), in a fixed order."""
+    ids = list(run_ids)
+    found: dict[uuid.UUID, list[SettlementRunRecipient]] = {}
+    if ids:
+        rows = await db.scalars(select(SettlementRunRecipient).where(
+            SettlementRunRecipient.organization_id == org_id, SettlementRunRecipient.settlement_run_id.in_(ids)
+        ).order_by(SettlementRunRecipient.settlement_run_id, SettlementRunRecipient.unit_id,
+                   SettlementRunRecipient.owner_profile_id))
+        for row in rows:
+            found.setdefault(row.settlement_run_id, []).append(row)
+    return found
+
+
 class WegStatementResolutionService:
     def __init__(self, db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID):
         self.db, self.org, self.user = db, org_id, user_id
+
+    async def _recipients_on(self, run: SettlementRun, day: date) -> list[SettlementRunRecipient]:
+        """The owners of each unit of the statement on `day` with their shares of the unit's Abrechnungsspitze (#901).
+
+        Read from the live ownership history, uncorrected rows only, once: what is frozen is what the owners' meeting
+        resolved on, so a later ownership correction moves none of them. A statement of an engine before m4.14.0 has
+        no Spitze per unit (``result.units``) and freezes none. A unit without an owner who has a name on that day
+        refuses the link, as does one whose co-owner shares add up to neither 1 nor 100.
+        """
+        entries = ((run.snapshot_payload or {}).get('result') or {}).get('units')
+        if entries is None:
+            return []
+        repo = SettlementRunRepository(self.db, self.org)
+        units = {str(unit.id): UnitInput(id=unit.id, number=unit.number, usage_type=unit.usage_type)
+                 for unit in await repo.units_for_property(run.property_id)}
+        history = [OwnerPeriodInput(o.unit_id, o.owner_profile_id, o.valid_from, db_exclusive_to_engine_inclusive(o.valid_to),
+                                    o.mea_share) for o in await repo.ownership_for_property(run.property_id)]
+        names = {profile.id: ' '.join(filter(None, [person.first_name, person.last_name]))
+                 for profile, person in await repo.owner_profiles_for_property(run.property_id) if person}
+        rows = []
+        for entry in entries:
+            unit, number = units[entry['unit_id']], entry['unit_number']
+            owners = owner_at(history, unit.id, day)
+            if not owners or any(not names.get(owner.owner_profile_id) for owner in owners):
+                raise HTTPException(422, f'Für Einheit {number} fehlt ein Eigentümer mit Namen am {day:%d.%m.%Y}. '
+                                         'Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein '
+                                         'und ordnen Sie den Beschluss danach zu.')
+            try:
+                shares = spitze_recipients_on(unit, history, Decimal(entry['abrechnungsspitze']), day)
+            except WegShareSumError as exc:
+                total = format(exc.share_sum.normalize(), 'f').replace('.', ',')
+                raise HTTPException(422, f'Die Miteigentumsanteile der Eigentümer von Einheit {number} ergeben am '
+                                         f'{day:%d.%m.%Y} zusammen {total} statt 1 oder 100. Bitte korrigieren Sie die '
+                                         'MEA-Anteile mit „Korrigieren“ in der Eigentümer-Historie der Einheit und '
+                                         'ordnen Sie den Beschluss danach zu.') from exc
+            except (WegValidationError, DistributionError) as exc:
+                raise HTTPException(422, f'Die Abrechnungsspitze von Einheit {number} kann nicht zugeordnet werden: {exc}') from exc
+            rows.extend(SettlementRunRecipient(
+                settlement_run_id=run.id, organization_id=self.org, unit_id=unit.id, owner_profile_id=share.owner_profile_id,
+                owner_name=names[share.owner_profile_id], amount=share.amount) for share in shares)
+        return rows
 
     async def link(self, run_id: uuid.UUID, resolution_id: uuid.UUID) -> tuple[SettlementRun, SettlementRunResolution]:
         run = await SettlementRunRepository(self.db, self.org).get_by_id(run_id)
@@ -71,11 +139,14 @@ class WegStatementResolutionService:
                 ResolutionRegisterEntry.resolution_id == resolution_id))):
             raise HTTPException(422, 'Der Beschluss ist weder in die Beschluss-Sammlung eingetragen noch gehört er zu '
                                      'einer abgehaltenen Versammlung.')
-        # The database guard sets the day of the resolution (Beschluss-Sammlung, else the meeting) and freezes the row.
-        day = await self.db.scalar(text(
-            'INSERT INTO settlement_run_resolution(settlement_run_id,organization_id,resolution_id) '
-            'VALUES (:run,:org,:resolution) RETURNING resolution_date'),
-            {'run': run.id, 'org': self.org, 'resolution': resolution_id})
+        # The database guard sets the day of the resolution (Beschluss-Sammlung, else the meeting) and freezes the row;
+        # the owners of the unit on that day are frozen with it. A refusal on either leaves nothing written.
+        async with self.db.begin_nested():
+            day = await self.db.scalar(text(
+                'INSERT INTO settlement_run_resolution(settlement_run_id,organization_id,resolution_id) '
+                'VALUES (:run,:org,:resolution) RETURNING resolution_date'),
+                {'run': run.id, 'org': self.org, 'resolution': resolution_id})
+            self.db.add_all(await self._recipients_on(run, day))
         self.db.add(AuditEvent(organization_id=self.org, actor_user_id=self.user, entity_type='settlement_run',
             entity_id=run.id, action='settlement.weg.resolution_linked',
             payload_diff={'resolution_id': str(resolution_id), 'resolution_date': day.isoformat()}))
