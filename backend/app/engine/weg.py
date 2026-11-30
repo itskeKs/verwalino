@@ -877,8 +877,9 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
                 paid_advances=paid_by_owner.get(owner_id),
                 account_balance=account_balance,
                 payment_amount=_money(spitze + account_balance + levy_balance) if account_balance is not None else None,
+                # A payer whose reserve contribution nets to 0,00 (a former owner credited in full, #917) has none to check.
                 reserve_notice='Rücklagenzahlung ohne Kosten- oder Planposition. Bitte prüfen Sie die Eigentümerzuordnung.'
-                    if owner_id not in billed_owner_ids and owner_id in owner_reserve else None,
+                    if owner_id not in billed_owner_ids and res != 0 else None,
             )
         )
 

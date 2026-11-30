@@ -43,13 +43,23 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
             parts.extend(['finalized_reserve_sources', *result.scalars()])
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
-    async def owner_ids(self, subject):
+    async def unit_owners(self, subject):
+        """Every owner of a unit of the property, by whether he holds one on a day of the subject's period (#917).
+
+        The uncorrected ownership rows of the units the selected accounting scope shows (row-level security limits
+        `unit` and `ownership_history` to the scope's units): an owner with a row anywhere in time is a key, `True`
+        when a row overlaps the period.
+        """
         result = await self._session.execute(text(
-            "SELECT DISTINCT o.owner_profile_id FROM ownership_history o JOIN unit u "
-            "ON u.id=o.unit_id AND u.organization_id=o.organization_id WHERE o.organization_id=:org "
-            "AND o.corrected_at IS NULL AND u.property_id=:property AND o.valid_from<=:end AND (o.valid_to IS NULL OR o.valid_to>:start)"),
+            "SELECT o.owner_profile_id, bool_or(o.valid_from<=:end AND (o.valid_to IS NULL OR o.valid_to>:start)) "
+            "FROM ownership_history o JOIN unit u ON u.id=o.unit_id AND u.organization_id=o.organization_id "
+            "WHERE o.organization_id=:org AND o.corrected_at IS NULL AND u.property_id=:property GROUP BY o.owner_profile_id"),
             {"org": self._org_id, "property": subject.property_id, "start": subject.period_start, "end": subject.period_end})
-        owners = {str(i) for i in result.scalars()}
+        return {str(owner): holds for owner, holds in result}
+
+    async def owner_ids(self, subject):
+        unit_owners = await self.unit_owners(subject)
+        owners = {owner for owner, holds in unit_owners.items() if holds}
         is_plan = getattr(subject, '__tablename__', None) == 'economic_plan'
         is_statement = getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG'
         if is_plan or is_statement:
@@ -86,7 +96,8 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
             previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
             if previous is not None and previous.by_assigned_month:
                 payers = {str(i) for i in await years.payers_to_settle(
-                    subject.property_id, previous, subject.period_start, subject.period_end, known=owners)}
+                    subject.property_id, previous, subject.period_start, subject.period_end, known=owners,
+                    ever_owned=set(unit_owners))}
             owners.update(payers)
         return owners
 
