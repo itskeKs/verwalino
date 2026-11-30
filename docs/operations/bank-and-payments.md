@@ -184,7 +184,9 @@ are booked and linked atomically; errors also roll back audit and status.
 apply only to `NEU`; repeated or concurrent attempts return 409. A write role as well as, for
 bound accounts, `prepare` and, for booking, `confirm` are required; no
 additional `approve` permission. The split dialog selects the lease or
-owner of the bank account's property, payment type, and period; totals are checked to the cent
+owner of the bank account's property, payment type, and period; the owner list names the units of
+an owner by the current ownership entries only, so an entry that was corrected (see
+[the WEG guide](weg.md)) does not show a unit twice beside its replacement; totals are checked to the cent
 without floating-point arithmetic. API errors remain visible, double clicks
 do not create a second booking. „Alle“ (all) also shows assigned/ignored transactions.
 The [bank assignment browser feature](../../features/bank_assignment.feature) checks gross rent,

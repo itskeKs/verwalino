@@ -1021,9 +1021,9 @@ async def test_hausgeld_soll_follows_the_corrected_start_date(client_a_admin, ow
 # corrected row that a levy allocation or a snapshot points to. A new function that reads the table
 # has to be put in one of the two sets, which is the review of that choice.
 # guard_settlement_run_recipient (migration 0218) takes the owners of a unit on the day of a resolution from uncorrected rows.
-# guard_special_levy and validate_special_levy_total (migration 0191) accept a corrected row only for the rows of
-# a levy's creation or import, which point at the row the levy was calculated from, and refuse it for a moved
-# allocation. report_scope_source_access (migration 0193) names the properties an owner holds units of now; a levy
+# guard_special_levy and validate_special_levy_total (migrations 0191, 0219) accept a corrected row only for the rows
+# of a levy's creation or import whose correction came at or after the levy, which point at the row the levy was
+# calculated from, and refuse it for a moved allocation. report_scope_source_access (migration 0193) names the properties an owner holds units of now; a levy
 # whose share a corrected row still carries is found through the owner's allocation.
 SKIPS_CORRECTED_ROWS = {"guard_settlement_run_recipient", "guard_special_levy", "payment_computation_context_valid",
                         "report_scope_source_access", "reserve_contribution_headroom", "validate_dunning_context",
