@@ -13,6 +13,7 @@ The expected values are derived by hand in the comments from that rule, not read
 from __future__ import annotations
 
 import calendar
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -298,6 +299,20 @@ def test_a_month_after_the_lease_ended_inside_a_finalized_period_is_credited_by_
     result = statements.derive(paid, january_to_september)
     assert total(result) == D("900.00")
     assert result == statements.derive(paid, january_to_september, windows=())
+
+
+@pytest.mark.parametrize("flag", ["combined_advance", "unallocated_advance"])
+def test_a_late_joint_advance_keeps_its_attribution_when_it_is_credited(flag):
+    ptype = PT_NK_VORAUSZAHLUNG
+    advances, statements, _ = february_frozen_at_zero(ptype)
+    late = replace(pay(ptype, "100.00", 2), **{flag: True})
+    january = statements.derive(books(without(advances, 2), extra=[late]), JAN)
+    row = next(credit for credit in january if credit.month == 2)
+    # The 100.00 paid for February as one joint (or unallocated) advance is credited in full, and all of it carries
+    # the attribution it was booked with: nothing of it is the operating advance.
+    assert row.amount == D("100.00")
+    assert (row.combined_amount, row.unallocated_amount) == (
+        (D("100.00"), D("0.00")) if flag == "combined_advance" else (D("0.00"), D("100.00")))
 
 
 # ---------------------------------------------------------------------------
