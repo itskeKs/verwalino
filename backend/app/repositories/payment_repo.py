@@ -107,6 +107,33 @@ class PaymentRepository(TenantRepository[Payment]):
         return [Payment(organization_id=self._org_id, lease_agreement_id=lease_agreement_id, status='booked',
                         **row._mapping) for row in rows]
 
+    async def list_outside_scope_for_leases(
+        self, lease_agreement_ids: Sequence[uuid.UUID], listed: Sequence[uuid.UUID],
+    ) -> dict[uuid.UUID, list[Payment]]:
+        """`list_outside_scope_for_lease` for many leases in one query (#805).
+
+        The same function (0194) answers for each lease, one round trip whatever the number of leases, so a
+        property with many leases costs one query more, not one per lease. `listed` are the ids read for any of
+        the leases; the function leaves out a lease's own payments only, so the others in it do no harm. Leases
+        without such a payment are absent from the result.
+        """
+        found: dict[uuid.UUID, list[Payment]] = {}
+        if not lease_agreement_ids:
+            return found
+        rows = await self._session.execute(text(
+            'SELECT l.lease_id, f.payment_type, f.direction, f.amount, f.period_year, f.period_month, '
+            'f.value_date, f.booked_at '
+            'FROM unnest(CAST(:leases AS uuid[])) WITH ORDINALITY AS l(lease_id, ord) '
+            'CROSS JOIN LATERAL lease_payments_outside_scope(:org, l.lease_id, CAST(:listed AS uuid[])) AS f '
+            'ORDER BY l.ord, f.value_date, f.booked_at'),
+            {'org': self._org_id, 'leases': list(lease_agreement_ids), 'listed': list(listed)})
+        for row in rows:
+            columns = dict(row._mapping)
+            lease_id = columns.pop('lease_id')
+            found.setdefault(lease_id, []).append(Payment(
+                organization_id=self._org_id, lease_agreement_id=lease_id, status='booked', **columns))
+        return found
+
     async def list_for_owner(
         self, owner_profile_id: uuid.UUID, *, property_id: uuid.UUID | None = None,
     ) -> Sequence[Payment]:
@@ -145,20 +172,6 @@ class PaymentRepository(TenantRepository[Payment]):
             .with_only_columns(Payment.payment_type, amount)
             .group_by(Payment.payment_type).order_by(Payment.payment_type))
         return (await self._session.execute(stmt)).all()
-
-    async def derived_for_nk(
-        self, lease_agreement_id: uuid.UUID, period_year: int
-    ) -> Sequence[Payment]:
-        """booked, active NK_VORAUSZAHLUNG payments for one lease + year (§6.2)."""
-        await self.require_computation_context(lease_id=lease_agreement_id)
-        stmt = (
-            self._booked_active()
-            .where(Payment.payment_type == "NK_VORAUSZAHLUNG")
-            .where(Payment.lease_agreement_id == lease_agreement_id)
-            .where(Payment.period_year == period_year)
-        )
-        result = await self._session.execute(stmt)
-        return result.scalars().all()
 
     async def derived_for_nk_for_lease(
         self, lease_agreement_id: uuid.UUID, *, payment_type: str = "NK_VORAUSZAHLUNG",

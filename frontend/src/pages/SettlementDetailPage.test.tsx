@@ -1010,6 +1010,38 @@ describe("T31 meter consumption prefill", () => {
       heating_inputs: [], external_amounts: [], manual_amounts: [], unit_metrics: [{ unit_id: "unit-1", consumption: "0", person_count: null }],
     });
   });
+  describe("a draft that cannot be finalized (#553)", () => {
+    const refusal = "Das Bankkonto „Girokonto“ hat noch keinen Abrechnungskreis. Ordnen Sie ihm unter „Bankkonten“ "
+      + "einen Abrechnungskreis zu (nur Inhaber/Admin); danach kann dieser Abrechnungskreis berechnet werden.";
+    const actions = () => screen.getByRole("group", { name: "Abrechnung bearbeiten" });
+    it("names the blocker beside the disabled buttons without opening the structured inputs", async () => {
+      vi.mocked(api.getConsumptionSuggestions).mockRejectedValueOnce(new ApiError(409, refusal, "SCOPE_ACCOUNT_UNCLASSIFIED"));
+      showProposal();
+      const notice = await screen.findByRole("alert");
+      expect(notice).toHaveTextContent(refusal);
+      expect(notice).toHaveTextContent("Berechnen, Vorschau und Finalisieren");
+      expect(actions()).toContainElement(notice);
+      for (const name of ["Berechnen", "Vorschau", "Finalisieren"]) {
+        expect(within(actions()).getByRole("button", { name })).toBeDisabled();
+      }
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      fireEvent.click(within(notice).getByRole("button", { name: "Zählerbasis erneut laden" }));
+      await waitFor(() => expect(within(actions()).getByRole("button", { name: "Finalisieren" })).toBeEnabled());
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+    it("names the blocker of a refused finalize beside the buttons and stays a draft", async () => {
+      vi.mocked(api.finalizeSettlement).mockRejectedValueOnce(new ApiError(409, refusal, "SCOPE_ACCOUNT_UNCLASSIFIED"));
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      showProposal();
+      const finalize = await screen.findByRole("button", { name: "Finalisieren" });
+      await waitFor(() => expect(finalize).toBeEnabled());
+      fireEvent.click(finalize);
+      expect(await within(actions()).findByRole("alert")).toHaveTextContent(refusal);
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+      expect(screen.getByText("Entwurf")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Finalisieren" })).toBeEnabled();
+    });
+  });
 });
 
 it('shows the frozen owner vacancy result directly without deriving a remainder', async () => {

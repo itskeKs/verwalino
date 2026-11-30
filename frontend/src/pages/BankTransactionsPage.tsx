@@ -68,6 +68,7 @@ function AccountTransactions({ id }: { id: string }) {
   const mutationLock = useRef(false);
   const importLock = useRef(false);
   const fileVersion = useRef(0);
+  const statusSelect = useRef<HTMLSelectElement>(null);
   const mounted = useRef(false);
   const accessVersion = useRef(0);
   const showImport = canWrite && searchParams.get("import") === "1";
@@ -128,6 +129,18 @@ function AccountTransactions({ id }: { id: string }) {
     setListError(null);
     setItems([]);
     setNextOffset(null);
+  }
+
+  function changeStatus(value: BankTransactionStatus | "") {
+    resetList();
+    setStatus(value);
+    setOffsets([0]);
+  }
+
+  // The empty-state button vanishes with the reload, so the focus moves to the filter it changed.
+  function showOtherStatus(value: BankTransactionStatus | "") {
+    changeStatus(value);
+    statusSelect.current?.focus();
   }
 
   function changeFile(value: File | null) {
@@ -252,11 +265,7 @@ function AccountTransactions({ id }: { id: string }) {
         onClose={() => { if (!mutationLock.current) { setEditing(null); setMutationError(null); } }}
         onSubmit={lines => void mutate(editing, lines)} />}
       <label htmlFor="bank-transaction-status">Status</label>
-      <select id="bank-transaction-status" value={status} onChange={event => {
-        resetList();
-        setStatus(event.target.value as BankTransactionStatus | "");
-        setOffsets([0]);
-      }}>
+      <select id="bank-transaction-status" ref={statusSelect} value={status} onChange={event => changeStatus(event.target.value as BankTransactionStatus | "")}>
         <option value="">Alle</option>
         {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
@@ -264,7 +273,13 @@ function AccountTransactions({ id }: { id: string }) {
         <p role="alert" className="error-text">{listError}</p>
         <button className="btn" onClick={() => { resetList(); setRevision(value => value + 1); }}>Erneut laden</button>
       </div>}
-      {loading && items.length === 0 ? <p>Lade Umsätze…</p> : items.length === 0 ? !listError && <p className="empty-hint">Keine Umsätze vorhanden.</p> : <div className="card paged-table">
+      {loading && items.length === 0 ? <p>Lade Umsätze…</p> : items.length === 0 ? !listError && (status === "" ? <p className="empty-hint">Keine Umsätze vorhanden.</p> : <div className="empty-hint">
+        <p>Keine Umsätze mit Status {STATUS_LABELS[status]}.</p>
+        <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+          {status === "NEU" && <button type="button" className="link-button" onClick={() => showOtherStatus("ZUGEORDNET")}>Zugeordnete Umsätze anzeigen</button>}
+          <button type="button" className="link-button" onClick={() => showOtherStatus("")}>Alle Umsätze anzeigen</button>
+        </p>
+      </div>) : <div className="card paged-table">
         <table className="data-table">
           <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Status</th><th>Vorschläge / Aktionen</th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id}>
@@ -350,7 +365,7 @@ function SuggestionDetails({ suggestion }: { suggestion: BankMatchSuggestion }) 
     </li>)}</ul>
     <ul>{suggestion.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
     {(suggestion.requires_review || suggestion.confidence === "LOW") && <p>Prüfung erforderlich – Beträge und Ziele vor dem Buchen prüfen.</p>}
-    <p>Nicht aufgeteilt: {money(suggestion.unallocated_amount)}</p>
+    {cents(suggestion.unallocated_amount) !== 0n && <p>Nicht aufgeteilt: {money(suggestion.unallocated_amount)}</p>}
   </div>;
 }
 
@@ -482,7 +497,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent style={{ width: 'calc(100% - 2rem)', gridTemplateColumns: 'minmax(0, 1fr)' }} className="max-w-3xl max-h-[90vh] overflow-y-auto" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onPointerDownOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle>Umsatz aufteilen</DialogTitle>
-      <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang (OUT)" : "Eingang (IN)"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00. Die Buchungsberechtigung wird serverseitig geprüft."}</DialogDescription>
+      <DialogDescription>{transaction.counterparty_name ?? "Unbekannte Gegenpartei"} · {money(transaction.amount)} · {outgoing ? "Ausgang (OUT)" : "Eingang (IN)"}. {mode === "cost" ? "Ordnen Sie den vollständigen Umsatz einer bestehenden bestätigten Kostenposition zu. Teilzahlungen auf eine Kostenposition sind möglich." : "Splitbeträge immer positiv, z. B. 700,00."}</DialogDescription>
       {outgoing && <div className="form-grid min-w-0"><label className="form-full-width min-w-0">Zuordnen als<select className="min-w-0 w-full" aria-label="Zuordnen als" value={mode} disabled={busy} onChange={event => setMode(event.target.value as "cost" | "payment")}>
         <option value="cost">Bestehende Kostenposition</option><option value="payment">Zahlung (z. B. Erstattung oder Rücklagenentnahme)</option>
       </select></label></div>}
