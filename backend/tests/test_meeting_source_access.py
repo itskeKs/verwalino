@@ -24,6 +24,8 @@ async def meeting_graph(api,property):
     result=await api.post('/api/meetings/resolutions',json={'meeting_id':meeting,'agenda_item_id':agenda,'wording':'Private resolution','votes_yes':1,'votes_no':0,'votes_abstain':0,'result':'ANGENOMMEN'})
     assert result.status_code==201,result.text
     resolution=result.json()['id']
+    result=await api.post(f'/api/meetings/{meeting}/hold')
+    assert result.status_code==200,result.text
     result=await api.post(f'/api/meetings/resolutions/{resolution}/register')
     assert result.status_code==201,result.text
     return dict(zip(TABLES,map(uuid.UUID,[meeting,agenda,resolution,result.json()['id']])))
@@ -71,7 +73,6 @@ async def test_strict_meeting_lifecycle_audit_pause_and_revocation(client_a_admi
         async with synthetic_enforcement(m8_seed):
             rows=await meeting_graph(client_a_admin,m8_seed['prop_m8'])
             meeting=rows['owners_meeting']
-            assert (await client_a_admin.post(f'/api/meetings/{meeting}/hold')).status_code==200
             assert (await client_a_admin.put(f'/api/meetings/{meeting}',json={'protocol_text':'Reviewed protocol'})).status_code==200
             assert (await client_a_admin.put(f"/api/meetings/register/entry/{rows['resolution_register_entry']}/challenge",json={'annotation':'Reviewed challenge'})).status_code==200
             async with get_tenant_session(m8_seed['org_a_id']) as db:
@@ -97,7 +98,7 @@ async def test_register_effects_need_approve_beyond_prepare(client_a_admin,m8_se
     try:
         await grant(client_a_admin,m8_seed,m8_seed['prop_m8'],caps=['read','prepare'])
         async with synthetic_enforcement(m8_seed):
-            assert (await client_a_admin.put(f"/api/meetings/{rows['owners_meeting']}",json={'location':'Prepared location'})).status_code==200
+            assert (await client_a_admin.put(f"/api/meetings/{rows['owners_meeting']}",json={'protocol_text':'Prepared protocol'})).status_code==200
             assert (await client_a_admin.post(f"/api/meetings/resolutions/{rows['resolution']}/register")).status_code==404
             assert (await client_a_admin.put(f"/api/meetings/register/entry/{rows['resolution_register_entry']}/challenge",json={'annotation':'Denied'})).status_code==404
             async with get_tenant_session(m8_seed['org_a_id']) as db:

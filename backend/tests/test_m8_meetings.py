@@ -307,6 +307,7 @@ class TestRegisterEntries:
             "location": "Saal 1",
         })
         mid = resp.json()["id"]
+        assert (await client_a_admin.post(f"/api/meetings/{mid}/hold")).status_code == 200
 
         # Two resolutions
         r1 = await client_a_admin.post("/api/meetings/resolutions", json={
@@ -351,6 +352,7 @@ class TestRegisterEntries:
             "location": "Saal 2",
         })
         mid = resp.json()["id"]
+        assert (await client_a_admin.post(f"/api/meetings/{mid}/hold")).status_code == 200
 
         r = await client_a_admin.post("/api/meetings/resolutions", json={
             "meeting_id": mid,
@@ -367,6 +369,56 @@ class TestRegisterEntries:
         assert e2.status_code == 409
 
     @pytest.mark.asyncio
+    async def test_planned_meeting_resolution_is_not_entered(self, client_a_admin, m8_seed):
+        """A planned meeting can still move or be cancelled: its resolution stays out of the immutable register."""
+        prop_id = str(m8_seed["prop_m8"])
+        resp = await client_a_admin.post("/api/meetings", json={
+            "property_id": prop_id, "meeting_date": "2027-09-05", "meeting_type": "ORDENTLICH",
+            "location": "Saal 5",
+        })
+        mid = resp.json()["id"]
+        r = await client_a_admin.post("/api/meetings/resolutions", json={
+            "meeting_id": mid, "wording": "Noch nicht beschlossen.",
+            "votes_yes": 5, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN",
+        })
+        rid = r.json()["id"]
+        before = (await client_a_admin.get(f"/api/meetings/register/{prop_id}")).json()
+
+        refused = await client_a_admin.post(f"/api/meetings/resolutions/{rid}/register")
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "meeting_not_held"
+        assert detail["message"].startswith("Der Beschluss kann noch nicht in die Beschluss-Sammlung übernommen werden:")
+        assert "durchgeführt" in detail["message"]
+        after = (await client_a_admin.get(f"/api/meetings/register/{prop_id}")).json()
+        assert after == before
+        assert rid not in [entry["resolution_id"] for entry in after]
+        # The meeting is still free to move, and the resolution still free to go.
+        assert (await client_a_admin.put(f"/api/meetings/{mid}", json={"meeting_date": "2027-09-12"})).status_code == 200
+
+        # Held, the same resolution is entered with the date the meeting then has.
+        assert (await client_a_admin.post(f"/api/meetings/{mid}/hold")).status_code == 200
+        entered = await client_a_admin.post(f"/api/meetings/resolutions/{rid}/register")
+        assert entered.status_code == 201, entered.text
+        assert entered.json()["resolution_date"] == "2027-09-12"
+
+    @pytest.mark.asyncio
+    async def test_unknown_and_foreign_resolution_still_answer_404(self, client_a_admin, client_b_admin, m8_seed):
+        """The status check comes after the lookup: a foreign id never learns about the meeting's status."""
+        resp = await client_a_admin.post("/api/meetings", json={
+            "property_id": str(m8_seed["prop_m8"]), "meeting_date": "2027-09-06", "meeting_type": "ORDENTLICH",
+            "location": "Saal 6",
+        })
+        mid = resp.json()["id"]
+        r = await client_a_admin.post("/api/meetings/resolutions", json={
+            "meeting_id": mid, "wording": "Fremd.", "votes_yes": 1, "votes_no": 0, "votes_abstain": 0,
+            "result": "ANGENOMMEN",
+        })
+        rid = r.json()["id"]
+        assert (await client_b_admin.post(f"/api/meetings/resolutions/{rid}/register")).status_code == 404
+        assert (await client_a_admin.post(f"/api/meetings/resolutions/{uuid.uuid4()}/register")).status_code == 404
+
+    @pytest.mark.asyncio
     async def test_challenge_annotation(self, client_a_admin, m8_seed):
         """Setting the Anfechtungsvermerk must succeed."""
         resp = await client_a_admin.post("/api/meetings", json={
@@ -376,6 +428,7 @@ class TestRegisterEntries:
             "location": "Saal 3",
         })
         mid = resp.json()["id"]
+        assert (await client_a_admin.post(f"/api/meetings/{mid}/hold")).status_code == 200
 
         r = await client_a_admin.post("/api/meetings/resolutions", json={
             "meeting_id": mid,
@@ -414,6 +467,7 @@ class TestRegisterEntries:
             "location": "Saal 4",
         })
         mid = resp.json()["id"]
+        assert (await client_a_admin.post(f"/api/meetings/{mid}/hold")).status_code == 200
 
         r = await client_a_admin.post("/api/meetings/resolutions", json={
             "meeting_id": mid,

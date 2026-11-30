@@ -92,6 +92,7 @@ async def core_seeded(isolated_batch_seed, rent_world, attachment_store, attachm
     resolution = await created(api, "/api/meetings/resolutions", json={
         "meeting_id": meeting["id"], "agenda_item_id": item["id"], "wording": "Der Plan wird genehmigt.",
         "votes_yes": 3, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
+    await created(api, f"/api/meetings/{meeting['id']}/hold")
     await created(api, f"/api/meetings/resolutions/{resolution['id']}/register")
 
     exported = await api.post("/api/organizations/export")
