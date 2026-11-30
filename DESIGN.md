@@ -1514,6 +1514,28 @@ never carry an arrears label.
 Owner rows also show “Fällig am DD.MM.YYYY” from the backend, including the
 resolved working-day shift. The full-period balance stays visible as the cutoff changes.
 
+The owner view says which Soll it shows and why a due date moved. The plan option without
+a plan reads “Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)”. A muted note, under the form
+until “Abrufen” loads the account and then directly under “Kontoauszug”, says: “Ohne
+Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“
+bucht Zahlungen, nicht das Soll.” followed by “Als Ist zählen nur die Zahlungen für das
+Objekt des gewählten Abrechnungskreises.” when an Abrechnungskreis is chosen, otherwise by
+“Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis
+nur die seines Objekts.” With a plan chosen, that note is gone and a muted note under the
+form words the plan's due day and the rule as the plan page does: “Fälligkeit: jeweils zum
+N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste
+Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach
+dem Ende des Plans, gilt der letzte Tag des Plans.” A Hausgeld row whose due date is not the
+plan's due day of that month adds the line “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a Sonderumlage row never does.
+Synthetic owner with a unit in two WEGs (Hausgeld 400 EUR and 200 EUR a month, due day 1,
+the March Hausgeld of both paid), no accounting scope, 2026:
+
+| Screen | Before desktop | Before 360 px | After desktop | After 360 px |
+|---|---|---|---|---|
+| Owner without a plan | [View](docs/assets/design/mietkonto-owner-soll/before-owner-without-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-owner-without-plan-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-without-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-without-plan-360.png) |
+| Owner with the plan of one WEG | [View](docs/assets/design/mietkonto-owner-soll/before-owner-with-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-owner-with-plan-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-with-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-with-plan-360.png) |
+| Plan page | [View](docs/assets/design/mietkonto-owner-soll/before-plan-page-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-plan-page-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-plan-page-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-plan-page-360.png) |
+
 Synthetic lease of 600 EUR monthly (500 EUR rent, 100 EUR advance) over 2025, with 100 EUR
 paid into the first rental scope's account and 900 EUR into the second one's in June,
 read in the first scope:
@@ -1524,7 +1546,8 @@ read in the first scope:
 | After: both count, 6.200,00 € open | [Desktop](docs/assets/design/rent-account-other-scopes/after-1280.png) | [Phone](docs/assets/design/rent-account-other-scopes/after-360.png) |
 
 The economic-plan detail displays “Fälligkeit: jeweils zum N. des Monats”
-below its title, using the stored day and showing 1 for historical NULL.
+below its title, using the stored day and showing 1 for historical NULL; a muted line below it
+names the rule that moves a due date, in the words of the owner account above.
 The creation form defaults to 1, accepts days 1–28, and treats an empty entry
 as the default. Historical explicit values remain visible as stored.
 For historical days 29–31 absent from a month, owner rows show the derived
@@ -2452,6 +2475,41 @@ message wraps inside the field's grid cell at 360 px.
 | --- | --- | --- |
 | Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
 | After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
+
+### Property form: the PLZ (#611) and deleting a planned meeting (#529)
+
+In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five digits or empty. A refusal of the
+API (422 with `detail.field: "zip_code"`) is shown under the PLZ field, not above the form: „PLZ ungültig: Eine
+Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.“ as a `role="alert"` paragraph (`error-text`) wired to the
+input with `aria-describedby` and `aria-invalid="true"`; it disappears when the PLZ is edited, and every other entry
+stays in the open form. Any other refusal of the save keeps its place above the form. The captures use synthetic data
+on the test database: Name „Sonnenweg 1280“ and „Sonnenweg 360“, Strasse „Sonnenweg 5“, Stadt „Teststadt“ and the
+PLZ „abc“. Before: the property is saved with the PLZ „abc“ (found in the paged list by its name); after: the form stays open,
+scrolled to its heading, and the refusal sits under „PLZ“. No new component or colour; the message wraps inside the field's grid cell at 360 px.
+
+| Property PLZ | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/property-postal-code/before-1280.png) | [view](docs/assets/design/property-postal-code/before-360.png) |
+| After | [view](docs/assets/design/property-postal-code/after-1280.png) | [view](docs/assets/design/property-postal-code/after-360.png) |
+
+„Versammlung löschen“ on a planned meeting asks „Versammlung löschen? Nur geplante Versammlungen können gelöscht
+werden.“ and, when TOPs or Beschlüsse exist, names them after that sentence („1 TOP und 2 Beschlüsse dieser Versammlung
+werden mit gelöscht.“, „1 TOP … wird mit gelöscht.“ for a single one, „Beschluss“/„Beschlüsse“ and „TOP“/„TOPs“ by
+count) in the browser's confirmation. A refusal (the meeting was held, or a Beschluss is in the Beschluss-Sammlung) is
+the API's German message in the page's red „Fehler:“ box; the page has no text of its own for it. The confirmation is
+the browser's own dialog and cannot be captured; its text is asserted in `MeetingDetailPage.test.tsx` and in the
+browser scenarios of `features/meeting_deletion.feature`, which also take the captures below with synthetic data on the
+test database (Gartenstraße 5, a planned meeting on 20.11.2027 with the TOP „Genehmigung der Jahresabrechnung“, or with
+the Beschluss „Die Jahresabrechnung wird genehmigt.“ already entered into the Beschluss-Sammlung). Before: the
+deletion answered „Internal Server Error (Request-ID: …)“ in the red box; after: the meeting list without the deleted
+meeting (the meeting of the other scenario, which stays, is still listed), or the German reason in the red box.
+
+| Meeting deletion | 1280 px | 360 px |
+| --- | --- | --- |
+| With a TOP, before | [view](docs/assets/design/meeting-deletion/deleted-before-1280.png) | [view](docs/assets/design/meeting-deletion/deleted-before-360.png) |
+| With a TOP, after | [view](docs/assets/design/meeting-deletion/deleted-after-1280.png) | [view](docs/assets/design/meeting-deletion/deleted-after-360.png) |
+| With a registered Beschluss, before | [view](docs/assets/design/meeting-deletion/refused-before-1280.png) | [view](docs/assets/design/meeting-deletion/refused-before-360.png) |
+| With a registered Beschluss, after | [view](docs/assets/design/meeting-deletion/refused-after-1280.png) | [view](docs/assets/design/meeting-deletion/refused-after-360.png) |
 
 ### Bank accounts without an Abrechnungskreis (#671)
 

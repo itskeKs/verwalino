@@ -209,6 +209,15 @@ month leaves that month to the owner on its due date, nothing is split by days. 
 assignment stay as they are. Details: [M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
 scenarios in [hausgeld_booking.feature](../../features/hausgeld_booking.feature).
 
+## Value date limit
+
+A payment's retention anchor is 31 December of its value date's year plus 8 years, and that has to be a date.
+The latest value date is therefore 31.12.9991. Creating or changing a payment with a later one, and booking a draft
+that already has one, answers 422 with `{code: "PAYMENT_VALUE_DATE_OUT_OF_RANGE", field: "value_date", message}`
+and the German message names the value date („Das Wertstellungsdatum 31.12.9995 ist zu weit entfernt …“). One
+function in the payment service decides it for single payments, the bank statement assignment and the Hausgeld
+booking, which create and book their rows through it. Nothing is created or booked on a refusal.
+
 ## Reversing a booked payment (Stornobuchung)
 
 On a booked payment, **Stornieren (Gegenbuchung)** creates a counter booking: a new booked
