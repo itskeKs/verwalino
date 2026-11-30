@@ -1261,6 +1261,23 @@ reset the count. A refusal is answered, not raised, so that the request transact
 commits and keeps the count; the answer has the body and headers the error handler
 builds. The 429 never depends on the address and the 409 body is unchanged below the
 bound. No migration: the table and its grants are the ones of 0142.
+
+**Invitation refusals (issue #940):** `POST /api/users/invitations` asks
+`public.signup_email_registered` across organizations and answers a taken address, of
+the own or of any other organization, with the same generic `409` as the user creation
+(no lookup tells the own organization apart, so the answer cannot either). Its refusals
+use the mechanism above unchanged: `admit_address_attempt` reserves one count in scope
+`user_create_refusal` on the request's connection, `record_failure` keeps it on a
+refusal, `refund_reservation` gives it back for a free address, and the refusal is
+answered, not raised. Both routes therefore fill the same count of the same constant
+`USER_CREATE_REFUSAL_RULES` in both deployment modes; the 21st attempt of either route
+answers `429` with `Retry-After`, worded for the route (`USER_INVITE_WAIT` in
+`api/user_invitations.py` for invitations). The count is taken before the recipient and
+IP windows (scopes `user_invitation_recipient` and `user_invitation`) reserve anything:
+a refusal sends no mail and must not spend those windows (the hosted IP window is 10),
+and a request that fails later (an open invitation for the address, a window) is rolled
+back with its reservation, so only taken addresses count. No migration.
+
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,
 with IP-only submit/resend accounting and failure-only confirmation accounting

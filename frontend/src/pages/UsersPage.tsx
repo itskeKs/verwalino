@@ -345,6 +345,7 @@ function ResetSecondFactorDialog({ user, onClose, onReset }: {
         Der zweite Faktor von {user.display_name || user.email} wird entfernt, die bisherigen Wiederherstellungscodes verfallen.
         Bei der nächsten Anmeldung richtet die Person den Faktor neu ein. Im gehosteten Angebot enden ihre bestehenden Sitzungen sofort.
         Die Aktion wird im Prüfprotokoll festgehalten.
+        {!user.is_active && <span className="mt-2 block">Das Konto von {user.display_name || user.email} ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.</span>}
       </DialogDescription>
       {error && <p role="alert" className="error-text">{error}</p>}
       <DialogFooter className="gap-2 sm:gap-0">
@@ -452,7 +453,9 @@ function UserAdministration({ actorId }: { actorId: string }) {
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
     {action?.mode === "reset-second-factor"
       ? <ResetSecondFactorDialog user={action.user} onClose={() => setAction(null)}
-          onReset={user => setNotice(`Der zweite Faktor von ${user.display_name || user.email} wurde zurückgesetzt. Die Person richtet ihn bei der nächsten Anmeldung neu ein.`)} />
+          onReset={user => setNotice(`Der zweite Faktor von ${user.display_name || user.email} wurde zurückgesetzt. ${user.is_active
+            ? "Die Person richtet ihn bei der nächsten Anmeldung neu ein."
+            : "Das Konto ist deaktiviert; die Person richtet ihn nach einer Reaktivierung bei der nächsten Anmeldung neu ein."}`)} />
       : action && <UserActionDialog action={action} actorId={actorId} onClose={() => setAction(null)} onSuccess={page.reload} />}
   </>;
 }
