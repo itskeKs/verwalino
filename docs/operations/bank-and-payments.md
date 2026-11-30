@@ -202,7 +202,9 @@ differs, and confirm once: all ticked months are created and booked together as
 Hausgeld advances (type `HAUSGELD_VORSCHUSS`), or none if a row is refused. Months that already
 have a booked payment of that owner are shown as „gebucht“ and are not offered again, so repeating
 the action cannot book a month twice; a payment entered without a month counts for the month of its
-value date, a reversed (Storno) month is offered again. If a month was booked meanwhile, the refusal
+value date, a reversed (Storno) month is offered again. A month for which a Hausgeld payment of that
+owner exists only as a draft is shown as „Entwurf“ and is not offered either: book or discard the
+draft under „Zahlungen“ first. If a month was booked meanwhile, the refusal
 reloads the form with the real state. After an owner
 change within the year the owner on a month's due date gets its row in full: the buyer's rows start with the first month whose due date (the plan's due day, moved past a weekend or a holiday) lies on or after the transfer, and a transfer inside a
 month leaves that month to the owner on its due date, nothing is split by days. Single payments and the bank statement
