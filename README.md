@@ -158,7 +158,7 @@ before the first start; DNS and public TCP ports 80/443 must be ready for Caddy.
 These are the two modes today: local HTTP and HTTPS with the bundled Caddy. A mode for an installation
 behind a reverse proxy you already run is planned
 ([#882](https://github.com/itskeKs/verwalino/issues/882)).
-An installation made by `install.sh` of a release up to v0.5.0 needs a fixed helper before `backup`,
+An installation made by `install.sh` of a release up to v0.5.0 needs a fixed helper (`scripts/self-host.sh`) or a workaround before `backup`,
 `restore` and `update` work; read
 [Installations made with a release up to v0.5.0](DEPLOY.md#installations-made-with-a-release-up-to-v050)
 first.
