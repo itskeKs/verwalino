@@ -69,7 +69,7 @@ monthly Hausgeld amount = distribute_amount(annual_advance, [1]*12) -> 12 cent i
 - **Method consistency with ADR-0004:** day-accurate for actual, month-based for plan — explicitly separated, not silently mixed (exactly the trap ADR-0004 wanted to avoid).
 - Reuse of the central `distribute_amount` (ADR-0005) for the 12-installment split as well → no second rounding location.
 - The owner account and dunning derive installment `k` from each frozen `OWNER_ADVANCE.planned_amount` with `distribute_amount(annual_amount, [Decimal(1)] * n)[k]`, where `n = plan_instalment_count(period_start, period_end)` is the number of calendar months the plan period touches, at most twelve (#602: a plan shorter than twelve months is charged in full, not by `months / 12`; the plan engine splits with the same `n`). Index zero is the plan's first calendar month, retained across later reporting windows. At most twelve installments exist: a thirteenth calendar month touched by a mid-month plan start gets no installment. Thus 1000.00 EUR over twelve months is charged as four installments of 83.34 EUR and eight of 83.33 EUR, totaling exactly 1000.00 EUR, and 3000.00 EUR over July to September as three of 1000.00 EUR. Finalized plans, their stored `monthly_amount` and finalized snapshots are preserved.
-- Dated ownership transitions are applied in one walk from the plan's beginning to all installments of each line; month `k` charges installment `k`, bounded to twelve calendar months per unit. Continuing co-owners keep their own cents; departed shares pass only to unambiguous successors, with inclusive-day splitting in transfer months and positive MEA weights for concurrent successors. Constant installments retain the existing successor behavior and ambiguous transfers remain refused. *Amendment (#662):* in the month a plan starts and in the month it ends the walk covers only the days of that month inside the plan period, so an owner outside the plan period shares neither instalment; the instalment keeps its amount.
+- Dated ownership transitions are applied in one walk from the plan's beginning to all installments of each line; month `k` charges installment `k`, bounded to twelve calendar months per unit. Continuing co-owners keep their own cents; departed shares pass only to unambiguous successors, and positive MEA weights for concurrent successors. Constant installments retain the existing successor behavior and ambiguous transfers remain refused. *Amendment (#662, replaced by #898):* in the month a plan starts and in the month it ends the walk covered only the days of that month inside the plan period. *Amendment (#898):* an installment is owed in full by the owner on its due date; a transfer month is no longer split by days (amendment of 2026-11-28 below).
 
 **Negative / to note:**
 - The balance presupposes a **stored economic plan** (source of the expected amount). **[§18/domain F4-1]:** What applies if **no** plan was resolved for the settlement year? Provisional assumption: `economic_plan_id` is **required** for `WEG_JAHRESABRECHNUNG`; the expected amount comes from the plan (captured at least as `draft`). It must be domain-reviewed (WEG specialist attorney) whether this suffices or whether a substitute expected amount is needed (e.g., a carried-forward prior-year plan, or expected = payments made).
@@ -138,7 +138,7 @@ The annual settlement's plan Soll follows dated ownership. The seller no longer
 carries the whole annual advance: each roster owner's `plan_advance_total` is
 derived from the same month rule the Hausgeld ledger and dunning already apply
 (`PaymentService.owner_plan_charge_totals` over the settlement period), so a
-transfer month splits by inclusive ownership days and the settlement and the
+owner on an installment's due date owes it in full (amendment of 2026-11-28, #898) and the settlement and the
 owner account agree on who owes which month. The owners' Soll of a unit always
 sums to the unit's OWNER_ADVANCE `planned_amount` to the cent — the dated
 charges only divide it (central largest-remainder, remainder exactly once), so
@@ -236,9 +236,173 @@ had for a payment around the year end. The owner roster of the statement (`owner
 owners with a booked, not reversed Hausgeld, reserve-share or levy payment whose value date lies in the period;
 a Hausgeld or levy payment is credited in exactly one statement, and consecutive statements computed by
 `m4.12.0` add up to what was received. The switch from a year finalized by assigned month (`m4.11.0` and
-earlier) to the next year computed by value date is not part of this amendment.
+earlier) to the next year computed by value date is not part of this amendment; the amendment of 2026-11-30 (#907) decides it.
 
 The owner account (the ledger by month), owner dunning, the Fristenmonitor and „Hausgeld buchen" are
 not part of the statement and keep the assigned month; the reserve ledger already counted cash by value
 date. Engine `m4.12.0` carries the rule, page and PDF name the basis „Wertstellung" only for a
 statement of that version, and finalized statements keep payload, digest and PDF bytes (ADR-0003). The change needs no migration.
+
+## Amendment 2026-11-28 (#898)
+
+The owner decided on #788 („Fälligkeit entscheidet", 2026-11-22) that the day split of a transfer month goes:
+**an installment is owed in full by whoever owns the unit on its due date.** This replaces the provisional
+rule of #402 (a transfer month split by inclusive ownership days) and the plan-day sharing of #662 for the
+plan installments; the due date decides in the owner account, owner dunning, the Fristenmonitor, „Hausgeld
+buchen“ and the settlement's plan Soll alike, because all of them read `owner_expected_charges`.
+
+The due date is the one the account shows, and it lies inside the plan's period (decisions of 2026-11-23 and
+2026-11-28): the regular due date of the month (`owner_due_date`: the plan's due day, clamped to the month's
+last day, shifted to the next working day, § 193 BGB), moved to the plan's first day when it lies before the
+plan begins (a plan beginning after the due day of its first month: the buyer owes every installment of a
+plan that began after the sale, the seller nothing), and on to the next working day when that day is a
+Saturday, a Sunday or a public holiday of the property's state; moved to the plan's last day when it lies
+after the plan ends (the last installment, not shifted). Each holder still carries one rate per installment
+and the walk from the plan's beginning still applies every transfer to all installments, so continuing
+co-owners keep their cents and a departed owner's share passes to the unambiguous successor; installment `k` is
+read from the holders on its due date. A unit without an owner on any day of the plan months and an ambiguous
+transfer stay refused. Per installment the sum over the owners is the installment, per unit the sum is the
+planned amount. Payments stay with the payer; nothing moves between owners.
+
+A draft owner notice of a scoped plan whose Hausgeld items no longer equal the owner's charge of that month is
+refused at issue (409, `dunning_hausgeld_moved`) like the levy guard of #681; issued notices stay documents.
+The owner's liability towards the seller or buyer under their contract is out of scope. Engine `m4.13.0` carries
+the rule; payload shape, version-gated wording and finalized statements, plans and asset reports (payload,
+digest, PDF bytes) are unchanged, and the change needs no migration. The Abrechnungsspitze per unit and the
+costs of the statement are not part of this amendment.
+
+## Amendment 2026-11-29 (#899)
+
+The owner decided on #788 („Fälligkeit entscheidet", 2026-11-22) that the Abrechnungsspitze concerns the owner at
+the time of the resolution on the statement, and that the split by days (Anna −49,32 €, Bernd +49,32 € on a plan of
+12.000,00 € with costs of 12.000,00 €) goes; and on 2026-11-23, point 2 („Letzter Tag des Jahres"), that as long as no
+resolution is linked to the statement the Abrechnungsspitze falls to the owners on the last day of the statement year
+and is marked as provisional. **The Abrechnungsspitze is one amount per unit:** the unit's costs plus its planned
+reserve Soll minus its Hausgeld Soll (the planned amount of the unit, all owners together) minus its levy Soll. The
+costs are distributed over the units only; nothing of the cost is split by ownership days. The amount is given to the
+owners of the unit on the key date, which is the last day of the settlement period, co-owners by their shares on that
+day (cent-exact, largest remainder). Two changes in a year give it to the last owner; the owners before receive none of it.
+It supersedes the per-owner formula of this ADR (`owner_cost_total + plan_reserve_soll − plan_advance − levy_soll`),
+which stays the formula of statements finalized by engine `m4.13.0` and earlier.
+
+Every owner of the period keeps a block of their own from their own charges: the Hausgeld Soll of their time (the due
+date decides, #898), what they paid, arrears or credit, and their levy block. `Zahlbetrag = Spitzen received + own
+arrears or credit from Hausgeld + own levy balance`, so a seller's late payments count in the seller's block only and
+nothing moves between owners. An owner of several units receives one Spitze per unit, shown apart. Example (plan 12.000,00 €,
+Anna until 30.06., Bernd from 01.07., each paid 6.000,00 €): costs 13.500,00 € give Bernd +1.500,00 € (before: +694,52 € and
++805,48 €), costs 10.800,00 € give him −1.200,00 € (before: −644,38 € and −555,62 €), costs of 12.000,00 € give 0,00 €. The
+sum over the units equals the sum over the owners of the earlier formula on the same inputs.
+
+The day of the resolution as key date and the link between statement and resolution are separate issues (#900, #901);
+until they land the key date is the last day of the statement year, and page and PDF name it („Eigentümer am 31.12.2026")
+and call the Spitze provisional. Engine `m4.14.0` carries the rule: the snapshot freezes the Soll per unit
+(`inputs.plan_units`) and each unit's figures and recipients (`result.units`); the owner's `abrechnungsspitze` is the sum
+of their shares; the per-owner planned reserve input of #449 is still frozen, but the Spitze no longer depends on who owned
+the unit when the plan began. Finalized statements keep payload, digest and PDF bytes, including their split Spitzen,
+and the page shows them as before; a correction run computes per unit and leaves the superseded run unchanged. The change
+needs no migration. The liability of co-owners for each other's share (#785, question 3) is not decided here.
+
+## Amendment 2026-11-29 (#900)
+
+The statement links the accepted resolution of the owners' meeting that resolved its Abrechnungsspitze, and says
+„beschlossen" only with that link, whatever its engine version. The owner decided on #788 (2026-11-23, point 3,
+„Erst festschreiben") that the statement is finalized first and the resolution is linked afterwards; there is no
+separate draft PDF for the invitation. A finalized statement is frozen (ADR 0003), so the link is a row of its own
+(`settlement_run_resolution`, migration 0214): one per statement, written once, never changed or removed, for a
+finalized Jahresabrechnung and an accepted resolution of a meeting of the same property only, and only for a
+resolution that is entered in the Beschluss-Sammlung or belongs to a meeting that was held: the date of a planned
+meeting can still change, and the day of the resolution is frozen with the link. The day of the resolution is the date
+of its entry in the Beschluss-Sammlung, also for an Umlaufbeschluss, and the date of its meeting when it has none
+(owner decision on #900, 2026-11-28).
+
+With a link the Spitze rows read „beschlossen am <Tag>" instead of „vorläufig", and a statement of an engine before
+`m4.14.0` reads „Abrechnungsspitze (beschlossen am <Tag>, § 28 Abs. 2 WEG)". Without a link no statement says
+„beschlossen": from `m4.14.0` on it is provisional as before, and a statement of an earlier engine, which printed
+„Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)" and „Nur die Abrechnungsspitze ist beschlossen" unconditionally
+because no link existed, now reads „Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)" and „Die Abrechnungsspitze ist
+vorläufig, solange kein Beschluss verknüpft ist". The word was wrong before; this corrects what is rendered, not what
+is stored. What the amendments above say about finalized statements keeping their PDF bytes holds for payload, digest and
+lines only; the PDF of a statement of an earlier engine without a link changes by exactly those words (a
+test pins the rest of the page to the bytes of the earlier layout). The link changes no amount, line, payload or digest and needs no
+engine change. Moving the Spitze to the owners on the day of the resolution is #901 (below).
+
+## Amendment 2026-11-29 (#901)
+
+With the link the Abrechnungsspitze of each unit goes to the owners of the unit **on the day of the resolution**, not to
+the owners of the last day of the statement year (owner decisions on #788, 2026-11-22 and 2026-11-23: the Spitze
+concerns the owner at the time of the resolution; while no resolution is linked it falls to the owners of the key date
+and is provisional; and on #901, 2026-11-28: the day is the date of the resolution's Beschluss-Sammlung entry, else of
+its meeting). The statement stays frozen (ADR 0003): the owners of the day are frozen beside the link, in the same
+transaction, in the new table `settlement_run_recipient` (migration 0218), per statement, unit and owner with the
+owner's name on that day and the owner's cent-exact share of the unit's Spitze, computed with the rule of the key date
+(a sole owner the whole of it, co-owners by their shares of that day as ratios, cents by largest remainder, ADR-0005,
+shares adding up to neither 1 nor 100 refused). Example: Anna owns unit 1 until 30.06.2026, Bernd from 01.07.2026 and
+sells to Clara from 01.03.2027; the meeting of 20.04.2027 resolves the statement 2026 with a Spitze of 1.500,00 EUR for
+the unit: Clara receives it, Bernd and Anna do not and keep their own Hausgeld blocks. A unit without an owner on that
+day refuses the link; a buyer who owned the unit on no day of the period becomes a recipient with the Spitze only. Only
+a statement with a Spitze per unit (engine `m4.14.0` or later) freezes recipients; earlier statements and links written
+before migration 0218 keep their layout and digest. Engine and payload do not change, so the engine version stays
+`m4.14.0`: a draft shows the Spitze of its key date as before, because only a finalized statement can be linked. The
+recipients are frozen, so an ownership correction after the link moves none of them, and closed with the link: the
+database refuses a recipient that another transaction than the link's writes (the deferred check compares the writing
+transaction of every recipient with that of the link), so a later transaction adds none; a correction run links its own
+resolution. The recipient table is retained and its persons are bound like the addressees of a dated document (#207).
+The liability of co-owners for each other's share (#785, question 3) and the transfer of the Spitze to the owner's
+current account (#903) are not decided here.
+
+## Amendment 2026-11-30 (#903)
+
+The costs of the Abrechnungsspitze belong to the year in which they were paid, not to the year of their service period
+(owner decisions on #787, 2026-11-22 and 2026-11-23, which replace the provisional day-share rule of #403, and on #903,
+2026-11-28). Only heating and hot water (`HEIZUNG_ZENTRAL`, `WARMWASSER_ZENTRAL`) follow their consumption period, by days as
+before; the metering service follows the year of payment. A payment is an assigned outgoing bank line on a community account
+(`LAUFEND` or `RUECKLAGE`) of the statement's accounting scope, dated by its value date; a `RUECKLAGENENTNAHME` is a transfer
+that tops up the current account and never a payment of a cost, so reserve financing (ADR 0013) is deducted from the amount
+paid to the supplier and never counted a second time. A cost without a bank line is not guessed: the calculation is refused
+until the manager assigns a line or declares one payment date and one community account for the remainder, or that it was not
+paid in the year (the declaration is part of the attested coverage, like the paid advances). What finalized statements charged
+caps what a later statement may charge for the same cost chain; a chain that any finalized statement charged by days (every
+statement of an engine before `m4.15.0`, and the day-share position that `m4.15.0` froze for such a chain) keeps the day share
+for its remaining days; a payment of a year that a finalized statement closed and did not charge is charged once by the next
+statement, so that over all statements every cost is charged exactly once. A declared payment date before the statement year is
+refused. Engine `m4.15.0`; finalized statements keep figures, hash and PDF
+(ADR 0003), drafts follow the new rule at their next computation. Details and examples:
+[../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §4.3.2.
+
+## Amendment 2026-11-30 (#907)
+
+Statements of the engines `m4.4.0` to `m4.11.0` credit an owner's payment in the year of its assigned month and stay as they
+were finalized (ADR 0003). The owner decided on #907 (2026-11-28, option „transition rule“): in the first year computed by value
+date after such a year, **the payments the finalized year already counted are left out and the payments it did not count are
+caught up once, so both years together match the bank statement.** At that one year end the statement leaves out of a
+payment received in its own period what the finalized year credited of it, and catches up of a payment received in the
+finalized year what that year did not credit of it: the part for a month after that year, whichever month of whichever later
+period, and the whole of a payment booked after its finalization, which it never saw, whatever month it is assigned to. What the finalized year credited is what the assigned-month rule of its engine credited of the
+payments that existed at its `finalized_at`: a payment booked later is no part of it and a Storno booked later does not undo
+it, and a month cut by a year end was rounded once for all its payments, so both years add up to the cent. Hausgeld,
+separately paid reserve shares (before the reserve cover is formed) and special levy payments follow the same rule; the payer
+of a payment belongs to the statement without a unit in it, with Soll 0,00, as long as a payment of the payer survives the
+transition (a payer whose only payments the finalized year credited has nothing to settle and is not named). Hand figures: 2025
+finalized by `m4.11.0`, Hausgeld 600,00 € for December 2025 received on 05.01.2026 is credited 600,00 € in 2025 and 0,00 € in
+2026; 600,00 € for January 2026 received on 28.12.2025 is 0,00 € in 2025 and 600,00 € in 2026; a payment of 600,00 € for
+December 2025 received on 05.01.2026, reversed after 2025 was finalized and booked again for January 2026, is 600,00 € in 2025
+and 0,00 € in 2026; the same payment received on 15.12.2025, reversed after 2025 was finalized and booked again for January
+or August 2026 with the same value date, is 600,00 € in 2025 and 0,00 € in 2026 (the credit of the reversed payment is taken
+back, the new booking caught up), and −600,00 € in 2026 when it is not booked again; Hausgeld of 600,00 € for November 2025
+received on 20.11.2025 and booked after 2025 was finalized is 0,00 € in 2025 and 600,00 € in 2026, and 0,00 € in 2027.
+
+The evidence of what the finalized year counted is not in its payload per payment. It is what the immutable payments tell
+(assigned year and month, amount, value date, `booked_at`, and the `booked_at` of a Storno; ADR 0003) and the period,
+`finalized_at` and engine version of that year. Unknown is not zero, and nothing is guessed: a finalized year of an engine before
+`m4.4.0`, whose paid Hausgeld could be typed in, or without an engine version, refuses the calculation (422
+`weg_previous_year_payments_unknown`), and so does a finalized year whose frozen `paid_advances` (with the Soll in
+`plan_advances`) or `levy_paid` of an owner differ from what the payments make of them at its finalization (422
+`weg_previous_year_payments_mismatch`, for an engine that counted differently than modelled); correcting that year is the way
+out. Only the statement of the same property and accounting scope that ends the day before counts, and a superseded one does
+not. The statement freezes the period of that year as `inputs.payment_transition.previous_period`, whether or not a payment was
+carried over, and page and PDF say so in one sentence; the year after it has a statement of `m4.12.0` or later before it and
+carries nothing over. Limits: a payment received before the finalized year is not touched (booked late or reversed after the
+finalization, no credit of that year is taken back and no booking is caught up). The years after the transition count by value
+date alone, where a payment booked after the finalization of its year is credited by no statement: the open question of #1002.
+Engine `m4.16.0`; finalized statements keep payload, digest and PDF, drafts follow the rule
+at their next computation. No migration. Details and examples: [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4.

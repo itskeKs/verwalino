@@ -301,6 +301,33 @@ class TestGolden1FlaecheTrivial:
         ) == Decimal("1200.00")
 
 
+@pytest.mark.parametrize("advance,heating,advance_rounded,heating_rounded,operating_subtotal,heating_subtotal,balance", [
+    # Costs 600.00; 100.125 -> 100.13 and 20.125 -> 20.13 (half-even would give .12 for both).
+    #   Betriebskosten abzueglich Vorauszahlungen 600.00 - 100.13 = 499.87; Heizkosten 0.00 - 20.13 = -20.13;
+    #   balance 600.00 - 100.13 - 20.13 = 479.74 = 499.87 - 20.13.
+    ("100.125", "20.125", "100.13", "20.13", "499.87", "-20.13", "479.74"),
+    # Net refunds: -100.125 -> -100.13 and -20.125 -> -20.13 (the tie goes to the larger magnitude, as for a positive
+    # value). 600.00 + 100.13 = 700.13; 0.00 + 20.13 = 20.13; balance 600.00 + 100.13 + 20.13 = 720.26.
+    ("-100.125", "-20.125", "-100.13", "-20.13", "700.13", "20.13", "720.26"),
+])
+def test_advance_payments_on_a_half_cent_round_commercially(
+    advance, heating, advance_rounded, heating_rounded, operating_subtotal, heating_subtotal, balance,
+):
+    inp = replace(TestGolden1FlaecheTrivial()._scenario(_U(21)),
+                  advance_payments_total=Decimal(advance), heating_advance_payments_total=Decimal(heating))
+    result = compute_bk_settlement(inp)
+    assert result.total_cost == Decimal("600.00")
+    assert (result.advance_payments_total, result.heating_advance_payments_total) == (
+        Decimal(advance_rounded), Decimal(heating_rounded))
+    by_label = {line.label: line.amount for line in result.lines if line.label}
+    assert by_label["Betriebskosten abzüglich Vorauszahlungen"] == Decimal(operating_subtotal)
+    assert by_label["Heizkosten abzüglich Vorauszahlungen"] == Decimal(heating_subtotal)
+    assert result.balance == Decimal(balance)
+    # The balance is the cost total less both advances, and the two subtotals add up to it.
+    assert result.balance == result.total_cost - result.advance_payments_total - result.heating_advance_payments_total
+    assert Decimal(operating_subtotal) + Decimal(heating_subtotal) == result.balance
+
+
 # ===========================================================================
 # Golden 3: unterjaehriger Mieterwechsel (the core ADR-0004 case)
 # ===========================================================================

@@ -19,6 +19,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import MIGRATOR_SYNC_URL
+from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture
 from tests.write_response_support import create_visible_draft
 from sqlalchemy import text
@@ -317,6 +318,8 @@ def t13_seed(seed_data):
                     str(user_id),
                 ),
             )
+            if code != "ERHALTUNGSRUECKLAGE":
+                pay_cost_sync(cur, ce)  # the statement charges a cost in the year it was paid (#903)
 
         conn.commit()
     except Exception:
@@ -512,6 +515,8 @@ async def test_full_weg_journey(t13_seed, journey_client: AsyncClient, app_rw_se
     })
     assert resp.status_code == 201, resp.text
     agenda_id = resp.json()["id"]
+    resp = await client_a_admin.post(f"/api/meetings/{meeting_id}/hold")
+    assert resp.status_code == 200, resp.text
     for number, wording in enumerate((
         "Jahresabrechnung 2025 wird genehmigt", "Nächste Sitzung im Januar 2026",
     ), start=1):

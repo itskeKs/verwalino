@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from app.engine.rounding import CENT
+from app.engine.rounding import round_money as _money
 from app.engine.types import (
     AssetReportLine,
     AssetReportResult,
@@ -26,10 +26,6 @@ from app.engine.types import (
     VermoegensberichtInput,
 )
 from app.engine.weg import WegValidationError
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT)
 
 
 def build_vermoegensbericht(inp: VermoegensberichtInput) -> AssetReportResult:

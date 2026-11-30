@@ -507,6 +507,7 @@ async def test_registered_resolution_scrubs_retained_meeting_and_agenda_text(ren
             'agenda_item_id': agenda.json()['id'], 'wording': 'Retained legal wording',
             'votes_yes': 5, 'votes_no': 0, 'votes_abstain': 0, 'result': 'ANGENOMMEN'})
         assert resolution.status_code == 201, resolution.text
+        assert (await api.post(f'/api/meetings/{mid}/hold')).status_code == 200
         entry = await api.post(f"/api/meetings/resolutions/{resolution.json()['id']}/register")
         assert entry.status_code == 201, entry.text
         assert (await api.post('/api/organizations/deletion')).status_code == 200
@@ -949,7 +950,8 @@ async def test_retention_catalog_classifies_every_organization_table(rent_db):
         'conditional', 'false')
     for name in ('person_data_domain', 'person_data_grant', 'property_data_domain', 'property_data_grant',
                  'dunning_scope_context', 'property_source_admission', 'special_levy', 'special_levy_allocation',
-                 'special_levy_allocation_supersession', 'reserve_ledger_entry'):
+                 'special_levy_allocation_supersession', 'reserve_ledger_entry', 'settlement_run_resolution',
+                 'settlement_run_recipient'):
         assert by_name[name] == 'retain', name
     assert by_name['sepa_mandate'] == 'delete'
     await rent_db.execute(text('CREATE TRIGGER immutable_probe BEFORE DELETE ON sepa_mandate FOR EACH ROW EXECUTE FUNCTION protect_scope_evidence()'))

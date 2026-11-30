@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { PropertiesPage } from "./PropertiesPage";
-import { api } from "../api/client";
+import { ApiError, api } from "../api/client";
 
 const auth = vi.hoisted(() => ({ role: "OWNER_ADMIN", user_id: "publisher" }));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: auth }) }));
@@ -78,4 +78,47 @@ it("saves the property state and allows the nationwide fallback", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(post).toHaveBeenCalled());
   expect(post.mock.calls[0][1]).toMatchObject({ federal_state: "BY" });
+});
+
+it("shows the refusal of the PLZ at the field and keeps the other entries", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ items: [], next_cursor: null });
+  const message = "PLZ ungültig: Eine Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.";
+  const post = vi.spyOn(api, "post")
+    .mockRejectedValueOnce(new ApiError(422, message, "property_zip_code_invalid", undefined, { code: "property_zip_code_invalid", field: "zip_code", message }))
+    .mockResolvedValue({ id: "created" });
+  render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
+  fireEvent.change(screen.getByLabelText("Name *"), { target: { value: "Sonnenweg 5" } });
+  fireEvent.change(screen.getByLabelText("Stadt"), { target: { value: "Teststadt" } });
+  const zip = screen.getByLabelText("PLZ");
+  fireEvent.change(zip, { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(message);
+  expect(zip).toHaveAccessibleDescription(message);
+  expect(zip).toHaveAttribute("aria-invalid", "true");
+  expect(zip).toHaveValue("abc");
+  expect(screen.getByLabelText("Name *")).toHaveValue("Sonnenweg 5");
+  expect(screen.getByLabelText("Stadt")).toHaveValue("Teststadt");
+  expect(screen.getByRole("heading", { name: "Neues Objekt anlegen" })).toBeInTheDocument();
+  // The refusal belongs to the field: it is not repeated above the form.
+  expect(screen.getAllByText(message)).toHaveLength(1);
+  fireEvent.change(zip, { target: { value: "10115" } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(zip).toHaveAttribute("aria-invalid", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Speichern" })).not.toBeInTheDocument());
+  expect(post.mock.calls[1][1]).toMatchObject({ name: "Sonnenweg 5", zip_code: "10115", city: "Teststadt" });
+});
+
+it("keeps another refusal of the save above the form, not at the PLZ", async () => {
+  vi.spyOn(api, "get").mockResolvedValue({ items: [], next_cursor: null });
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, "Ein Eintrag mit diesen Angaben existiert bereits.", "database_duplicate", undefined, { code: "database_duplicate", message: "Ein Eintrag mit diesen Angaben existiert bereits." }));
+  render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
+  fireEvent.change(screen.getByLabelText("Name *"), { target: { value: "Sonnenweg 5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByText("Ein Eintrag mit diesen Angaben existiert bereits.")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("PLZ")).toHaveAttribute("aria-invalid", "false");
 });

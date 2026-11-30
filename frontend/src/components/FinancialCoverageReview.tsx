@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 
-export function FinancialCoverageReview({ kind, subjectId, values, onSaved }: {
+export function FinancialCoverageReview({ kind, subjectId, values, blocked, onSaved }: {
   kind: "settlement" | "economic_plan"; subjectId: string; values: object;
+  /** Why the values cannot be saved (an amount that is no amount): shown instead of sending them. */
+  blocked?: string | null;
   onSaved?: () => void;
 }) {
   const [reason, setReason] = useState("");
@@ -39,6 +41,7 @@ export function FinancialCoverageReview({ kind, subjectId, values, onSaved }: {
   }
   async function save() {
     if (busy || loadingSources || !complete || !reason.trim()) return;
+    if (blocked) { setError(blocked); return; }
     setBusy(true); setError(null);
     try {
       await api.post("/api/financial-input-coverage", { subject_kind: kind, subject_id: subjectId,

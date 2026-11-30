@@ -10,7 +10,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.engine.mietkonto import PaymentInput, PT_HK_VORAUSZAHLUNG, PT_NK_VORAUSZAHLUNG
-from app.repositories.settlement_repo import SettlementRunRepository
+from app.repositories.settlement_repo import FrozenAdvanceBucket, FrozenAdvanceWindow, SettlementRunRepository
 from app.services.payment_service import PaymentService
 
 LEASE_ID = UUID(int=1)
@@ -21,30 +21,30 @@ YEAR_END = date(2025, 12, 31)
 @pytest.fixture(params=[PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG])
 def advance_history(request, monkeypatch):
     kind = request.param
-    prefix = 'heating_' if kind == PT_HK_VORAUSZAHLUNG else ''
     service = PaymentService(None, UUID(int=2), UUID(int=3))
     lease = SimpleNamespace(id=LEASE_ID, valid_from=YEAR_START, valid_to=None)
     inputs = []
-    runs = []
+    windows = []
     monkeypatch.setattr(service, '_nk_advance_inputs', AsyncMock(return_value=(lease, inputs)))
-    monkeypatch.setattr(SettlementRunRepository, 'finalized_bk_for_advance_years', AsyncMock(return_value=runs))
+    monkeypatch.setattr(SettlementRunRepository, 'frozen_advance_windows', AsyncMock(return_value=windows))
 
     def payment(direction, amount, month):
         inputs.append(PaymentInput(UUID(int=10 + len(inputs)), kind, direction, Decimal(amount), 2025, month,
                                    lease_agreement_id=LEASE_ID))
 
     def finalize(start, end, total, buckets):
-        data = {prefix + 'advance_payments_source': 'DERIVED',
-                'lease_periods': [{'lease_agreement_id': str(LEASE_ID), 'from': '2025-01-01', 'to': None}]}
-        if buckets is not None:
-            data[prefix + 'advance_payment_credits'] = [
-                {'year': 2025, 'month': month, 'amount': amount} for month, amount in buckets]
-        payload = {'period': {'start': start, 'end': end}, 'inputs': data,
-                   'result': {prefix + 'advance_payments_total': total}}
-        runs.append(SimpleNamespace(snapshot_payload=payload))
+        # What `lease_frozen_advance_credits` (0216) answers for a statement: the credit per month, or for a
+        # snapshot without a breakdown the lease end and the total it froze.
+        start, end = date.fromisoformat(start), date.fromisoformat(end)
+        if buckets is None:
+            windows.append(FrozenAdvanceWindow(start, end, None, None, Decimal(total)))
+        else:
+            windows.append(FrozenAdvanceWindow(start, end, tuple(
+                FrozenAdvanceBucket(2025, month, Decimal(amount), Decimal('0.00'), Decimal('0.00'))
+                for month, amount in buckets), None, None))
 
-    async def derive(start):
-        return await service.derive_nk_advance_total_for_period(LEASE_ID, start, YEAR_END, payment_type=kind)
+    async def derive(start, end=YEAR_END):
+        return await service.derive_nk_advance_total_for_period(LEASE_ID, start, end, payment_type=kind)
 
     return payment, finalize, derive
 
@@ -57,6 +57,35 @@ async def test_a_late_refund_accounts_for_an_omitted_zero_in_known_history(advan
     payment('OUT', '70.00', 7)
 
     assert await derive(date(2025, 8, 1)) == Decimal('-20.00')
+
+
+@pytest.mark.parametrize('before,buckets,expected', [
+    # Nothing was paid when February froze: its breakdown is empty, and January credits only the late advance.
+    ([], [], '100.00'),
+    # January and March were paid and listed with 0.00 (their shares of February's days); February is not listed.
+    ([1, 3], [(1, '0.00'), (3, '0.00')], '200.00'),
+])
+async def test_an_advance_booked_after_a_statement_froze_its_month_at_zero_is_credited_by_the_next_one(
+        advance_history, before, buckets, expected):
+    payment, finalize, derive = advance_history
+    for month in before:
+        payment('IN', '100.00', month)
+    finalize('2025-02-01', '2025-02-28', '0.00', buckets)
+    payment('IN', '100.00', 2)   # booked after the statement credited 0.00 for February
+
+    # January's own 100.00 if it was paid, and the 100.00 of February that the finalized statement did not credit.
+    assert await derive(date(2025, 1, 1), date(2025, 1, 31)) == Decimal(expected)
+
+
+async def test_an_advance_for_a_month_a_finalized_statement_did_not_cover_is_credited_as_before(advance_history):
+    payment, finalize, derive = advance_history
+    payment('IN', '100.00', 1)
+    finalize('2025-03-01', '2025-03-31', '0.00', [(1, '0.00')])
+    payment('IN', '100.00', 2)
+
+    # March never covered February: January credits its own 100.00 and February's statement credits its own.
+    assert await derive(date(2025, 1, 1), date(2025, 1, 31)) == Decimal('100.00')
+    assert await derive(date(2025, 2, 1), date(2025, 2, 28)) == Decimal('100.00')
 
 
 async def test_a_refund_requires_the_affected_legacy_breakdown_even_with_fixed_lease_dates(advance_history):

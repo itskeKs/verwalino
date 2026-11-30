@@ -7,7 +7,7 @@ M8 is primarily CRUD + an append-only register with sequencing.
 
 Lifecycle:
   Meeting: PLANNED -> HELD (one-way; a HELD meeting cannot revert).
-  Register entry: immutable from INSERT (ADR-0011 trigger).
+  Register entry: only for a resolution of a HELD meeting; immutable from INSERT (ADR-0011 trigger).
 
 [section 18/fachlich] Ladungsfristen, Stimmrechtsausschlüsse, and automatic
 majority enforcement are NOT implemented. The result (ANGENOMMEN/ABGELEHNT)
@@ -189,20 +189,46 @@ class MeetingService:
         return meeting
 
     async def delete_meeting(self, meeting_id: uuid.UUID) -> None:
-        """Delete a PLANNED meeting. HELD meetings cannot be deleted."""
+        """Delete a PLANNED meeting together with its TOPs and Beschlüsse.
+
+        What the manager prepared for a planned meeting goes with it (the confirmation names the
+        numbers); each one is deleted the way it is on its own, with its own audit event. A HELD
+        meeting stays, and so does a meeting one of whose Beschlüsse is entered into the
+        Beschluss-Sammlung: a register entry is immutable and keeps naming its resolution.
+        """
         await self.require_source_access("owners_meeting", meeting_id, "prepare")
         meeting = await self._meetings.get_by_id(meeting_id)
         if meeting is None:
             raise HTTPException(status_code=404, detail="Meeting not found")
         if meeting.status == "HELD":
-            raise HTTPException(status_code=409, detail="Cannot delete a HELD meeting")
+            raise HTTPException(status_code=409, detail={
+                "code": "meeting_held",
+                "message": "Durchgeführte Versammlungen können nicht gelöscht werden.",
+            })
+        agenda_items = await self._agenda.list_for_meeting(meeting_id)
+        resolutions = await self._resolutions.list_for_meeting(meeting_id)
+        registered = [r for r in resolutions if await self._register.get_by_resolution_id(r.id) is not None]
+        if registered:
+            raise HTTPException(status_code=409, detail={
+                "code": "meeting_has_registered_resolution",
+                "message": (
+                    "Die Versammlung kann nicht gelöscht werden: "
+                    + ("Ein Beschluss steht" if len(registered) == 1 else f"{len(registered)} Beschlüsse stehen")
+                    + " bereits in der Beschluss-Sammlung. Eingetragene Beschlüsse sind unveränderlich."
+                ),
+            })
+        # Beschlüsse first: one may name a TOP.
+        for resolution in resolutions:
+            await self.delete_resolution(resolution.id)
+        for item in agenda_items:
+            await self.delete_agenda_item(item.id)
         await self._meetings.delete(meeting)
         await self._audit.create(AuditEvent(
             actor_user_id=self._user_id,
             entity_type="owners_meeting",
             entity_id=meeting_id,
             action="owners_meeting.deleted",
-            payload_diff={"status": "PLANNED"},
+            payload_diff={"status": "PLANNED", "agenda_items": len(agenda_items), "resolutions": len(resolutions)},
         ))
 
     # ------------------------------------------------------------------
@@ -384,10 +410,12 @@ class MeetingService:
         self,
         resolution_id: uuid.UUID,
     ) -> ResolutionRegisterEntry:
-        """Enter a resolution into the Beschluss-Sammlung.
+        """Enter a resolution of a held meeting into the Beschluss-Sammlung.
 
         Assigns the next sequential number for the property. The UNIQUE
         constraint prevents duplicates; on collision the caller must retry.
+        The entry is immutable and freezes the meeting's date and place, which a
+        planned meeting can still change, so the meeting must be held (409).
         """
         await self.require_source_access("resolution", resolution_id, "approve")
         resolution = await self._resolutions.get_by_id(resolution_id)
@@ -406,6 +434,15 @@ class MeetingService:
         meeting = await self._meetings.get_by_id(resolution.meeting_id)
         if meeting is None:
             raise HTTPException(status_code=404, detail="Meeting not found")
+        if meeting.status != "HELD":
+            raise HTTPException(status_code=409, detail={
+                "code": "meeting_not_held",
+                "message": (
+                    "Der Beschluss kann noch nicht in die Beschluss-Sammlung übernommen werden: "
+                    "Die Versammlung ist noch nicht durchgeführt. Ein Eintrag ist unveränderlich und hält "
+                    "Datum und Ort der Versammlung fest. Markieren Sie die Versammlung zuerst als durchgeführt."
+                ),
+            })
 
         # Next sequence number (within the same transaction)
         seq = await self._register.next_sequence_number(meeting.property_id)

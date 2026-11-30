@@ -185,6 +185,22 @@ it("confirms the second-factor reset in a dialog with real buttons and reports t
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(await screen.findByRole("status")).toHaveTextContent("Der zweite Faktor von Eva Beispiel wurde zurückgesetzt. Die Person richtet ihn bei der nächsten Anmeldung neu ein.");
 });
+it("says in the second-factor reset dialog that a deactivated account is deactivated", async () => {
+  rows[0].is_active = false;
+  show(); const dialog = await open("Zweiten Faktor zurücksetzen");
+  expect(within(dialog).getByText(/Das Konto von Eva Beispiel ist deaktiviert/)).toHaveTextContent(
+    "Das Konto von Eva Beispiel ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.",
+  );
+  await userEvent.click(within(dialog).getByRole("button", { name: "Zweiten Faktor zurücksetzen" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Der zweite Faktor von Eva Beispiel wurde zurückgesetzt. Das Konto ist deaktiviert; die Person richtet ihn nach einer Reaktivierung bei der nächsten Anmeldung neu ein.",
+  );
+});
+it("does not call an active account deactivated in the second-factor reset dialog", async () => {
+  show(); const dialog = await open("Zweiten Faktor zurücksetzen");
+  expect(within(dialog).queryByText(/deaktiviert/)).not.toBeInTheDocument();
+});
 it("keeps the second-factor reset dialog open with the server error and reports no success", async () => {
   vi.mocked(api.post).mockRejectedValueOnce(new ApiError(404, "Benutzer nicht gefunden"));
   show(); const dialog = await open("Zweiten Faktor zurücksetzen");

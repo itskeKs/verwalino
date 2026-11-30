@@ -4,6 +4,7 @@ from pathlib import Path
 from pytest_bdd import given, when, then, scenarios
 
 from tests.bdd.steps.browser_setup import create
+from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_reserve_ledger import pdf_text
@@ -47,6 +48,7 @@ def funded_repair(world, seed_data):
             'service_period_to': '2025-12-31', 'gross_amount': amount,
             'owner_distribution_key': 'MEA', 'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
         assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+        pay_cost(world, account['id'], cost['id'], amount, '2025-02-03')  # charged in the year it was paid (#903)
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2025,
         'period_start': '2025-01-01', 'period_end': '2025-12-31'})
     values = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Bewirtschaftung',

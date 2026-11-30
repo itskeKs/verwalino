@@ -20,7 +20,7 @@ from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
 from app.services.master_creation_service import (
-    PersonCreate, PropertyCreate, UnitCreate, create_person, create_property, create_unit,
+    PersonCreate, PropertyCreate, UnitCreate, clean_zip_code, create_person, create_property, create_unit,
     _validate_management_type, _validate_usage_type,
 )
 from app.services.person_source_access import require_contact_creation, require_person_prepare
@@ -168,6 +168,10 @@ def parse_csv(source: str) -> dict:
                     _validate_management_type(values['management_type'])
                 except HTTPException:
                     error(line, 'management_type', 'Invalid management_type')
+                try:
+                    clean_zip_code(values['zip_code'])
+                except HTTPException:
+                    error(line, 'zip_code', 'Expected a five-digit postal code')
             elif kind == 'unit':
                 try:
                     _validate_usage_type(values['usage_type'])

@@ -86,6 +86,114 @@ def test_commercial_pdf_keeps_long_escaped_reasons_below_the_whole_position(reas
     assert not tree.xpath('//sonderlast')
 
 
+# Wording decided by the owner on #625 (2026-11-13); deliberately not imported from the renderer.
+OBJECTION_NOTICE = (
+    'Hinweis: Einwendungen gegen diese Abrechnung sind dem Vermieter spätestens bis zum Ablauf des zwölften '
+    'Monats nach Zugang dieser Abrechnung mitzuteilen. Nach Ablauf dieser Frist können Einwendungen nicht mehr '
+    'geltend gemacht werden, es sei denn, die verspätete Geltendmachung ist nicht zu vertreten '
+    '(§ 556 Abs. 3 Satz 5 und 6 BGB).')
+STATEMENT_EXPLANATION = 'Die Gesamtkosten je Kostenart, der jeweils angewandte'
+
+
+def _tenant_statement(usage_type='WOHNUNG', positions=1, label='Grundsteuer', payload=None):
+    """Frozen run and lines of the golden scenario's first tenant; its unit has the given usage type."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from app.engine.settlement import compute_bk_settlement
+    from app.engine.snapshot import build_snapshot_payload
+    from tests.engine.test_golden import TestGolden1FlaecheTrivial, _U
+    inp = TestGolden1FlaecheTrivial()._scenario(_U(21))
+    inp = replace(inp, units=(replace(inp.units[0], usage_type=usage_type), *inp.units[1:]),
+        cost_positions=tuple(replace(inp.cost_positions[0], cost_entry_id=_U(1000 + i), label=f'{label} {i + 1}')
+            for i in range(positions)))
+    result = compute_bk_settlement(inp)
+    run = SimpleNamespace(period_start=inp.period_start, period_end=inp.period_end, total_cost=result.total_cost,
+        snapshot_sha256=None, lease_agreement_id=_U(21),
+        snapshot_payload=build_snapshot_payload(inp, result) if payload is None else payload)
+    return run, result.lines
+
+
+def _statement_pdf_pages(run, lines):
+    """Whitespace-normalised text of every page of the rendered PDF."""
+    from io import BytesIO
+    import pdfplumber
+    from app.services.settlement_pdf import render_settlement_pdf
+    with pdfplumber.open(BytesIO(render_settlement_pdf(run, lines))) as pdf:
+        return [' '.join((page.extract_text() or '').split()) for page in pdf.pages]
+
+
+@pytest.mark.no_db
+def test_residential_statement_pdf_ends_with_the_final_objection_period_notice():
+    pages = _statement_pdf_pages(*_tenant_statement('WOHNUNG'))
+    content = ' '.join(pages)
+    assert content.count(OBJECTION_NOTICE) == 1
+    assert STATEMENT_EXPLANATION in content
+    for placeholder in ('vorläufig', 'vorlaeufig', 'fachlich abzustimmen', 'Hinweistext', 'endgültige', 'endgueltige'):
+        assert placeholder not in content
+    assert content.index(STATEMENT_EXPLANATION) < content.index(OBJECTION_NOTICE)
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('usage_type', ['GEWERBE', 'STELLPLATZ', 'SONSTIGE'])
+def test_statement_pdf_of_a_unit_that_is_not_residential_carries_no_objection_period_notice(usage_type):
+    content = ' '.join(_statement_pdf_pages(*_tenant_statement(usage_type)))
+    assert STATEMENT_EXPLANATION in content
+    for absent in ('Einwendungen', 'Hinweis', '§ 556', 'zwölften Monats', 'vorläufig', 'abzustimmen'):
+        assert absent not in content
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('payload', [{}, {'addressee': {}, 'inputs': {}},
+    {'addressee': {'unit_id': None}, 'inputs': {'units': [{'id': None, 'usage_type': 'WOHNUNG'}]}},
+    {'addressee': {'unit_id': 'other'}, 'inputs': {'units': [{'id': 'unit', 'usage_type': 'WOHNUNG'}]}}],
+    ids=['empty', 'no_units', 'null_ids', 'addressee_not_among_units'])
+def test_statement_pdf_prints_no_objection_period_notice_when_the_frozen_unit_is_unknown(payload):
+    # An unknown unit is never claimed to be residential: the notice is a statement about § 556 BGB.
+    content = ' '.join(_statement_pdf_pages(*_tenant_statement(payload=payload)))
+    assert STATEMENT_EXPLANATION in content
+    assert 'Einwendungen' not in content and '§ 556' not in content
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('positions', [12, 32, 33, 34, 54, 75, 160])
+def test_objection_period_notice_stays_whole_on_the_last_page_of_a_long_statement(positions):
+    pages = _statement_pdf_pages(*_tenant_statement(positions=positions, label='Hausmeisterleistungen und Gartenpflege'))
+    assert len(pages) >= 2
+    assert [number for number, page in enumerate(pages) if OBJECTION_NOTICE in page] == [len(pages) - 1]
+
+
+@pytest.mark.asyncio
+async def test_pdf_of_a_finalized_statement_keeps_its_notice_when_the_unit_is_reclassified(client_a_admin):
+    import subprocess
+    import psycopg2
+    from tests.commercial_preallocation_support import commercial_property
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    def text_of(pdf):
+        return ' '.join(subprocess.run(['pdftotext', '-', '-'], input=pdf, capture_output=True, check=True).stdout.decode().split())
+
+    def reclassify(*assignments):
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection:
+            with connection.cursor() as cursor:
+                for row, usage_type in assignments:
+                    cursor.execute('UPDATE unit SET usage_type=%s WHERE id=%s', (usage_type, row['unit']['id']))
+
+    data = await commercial_property(client_a_admin)
+    shop, flat = data['rows'][0], data['rows'][1]
+    for row in (flat, shop):
+        assert (await client_a_admin.post(f"/api/settlements/{row['run']['id']}/finalize", json={})).status_code == 200
+    flat_url, shop_url = (f"/api/settlements/{row['run']['id']}/pdf" for row in (flat, shop))
+    flat_pdf = await client_a_admin.get(flat_url)
+    shop_pdf = await client_a_admin.get(shop_url)
+    assert OBJECTION_NOTICE in text_of(flat_pdf.content) and 'Einwendungen' not in text_of(shop_pdf.content)
+    reclassify((flat, 'GEWERBE'), (shop, 'WOHNUNG'))
+    try:
+        assert (await client_a_admin.get(flat_url)).content == flat_pdf.content
+        assert (await client_a_admin.get(shop_url)).content == shop_pdf.content
+    finally:
+        reclassify((flat, 'WOHNUNG'), (shop, 'GEWERBE'))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('length', ['earlier_long', 'maximum'])
 @pytest.mark.parametrize('compute_first', [True, False], ids=['compute_then_finalize', 'finalize_direct'])
@@ -3114,7 +3222,7 @@ async def test_degree_day_snapshot_freezes_exact_weights_and_ignores_later_readi
         payload, digest = (await rent_db.execute(text(
             'SELECT snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'),
             {'id': uuid.UUID(w['run'])})).one()
-        assert payload['engine_version'] == 'm3.5.0'
+        assert payload['engine_version'] == 'm3.7.0'
         heat = next(p for p in payload['heating_costs'] if p['kind'] == 'HEATING')
         own = sorted((r for r in heat['rows'] if r['unit_id'] == str(w['unit'])), key=lambda r:r['period_from'])
         assert [r['meter_source']['split'] for r in own] == [

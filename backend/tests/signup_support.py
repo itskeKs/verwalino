@@ -7,7 +7,9 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import db
 from app.core.config import settings
 from app.core.legal_documents import AV_VERTRAG_VERSION, TERMS_VERSION
 from tests.setup_support import fresh_setup as fresh_setup
@@ -49,10 +51,29 @@ class SignupInspection:
         return (await self.execute(statement, parameters)).scalar()
 
 
+def requests_end_their_tenant_context(connection):
+    """A session factory on the test's one connection whose sessions end the tenant context they set.
+
+    A request of the application sets `app.current_org_id` and `app.current_user_id` transaction-locally and its own
+    transaction ends them. Here one transaction carries the whole test, so the context of an authenticated request
+    (the sign-out of a new owner, say) would still be set for the next public sign-up, which the definer refuses
+    while an organization is set.
+    """
+    class RequestSession(AsyncSession):
+        async def close(self):
+            await super().close()
+            await connection.execute(text(
+                "SELECT set_config('app.current_org_id', '', true), set_config('app.current_user_id', '', true)"))
+
+    return async_sessionmaker(
+        connection, class_=RequestSession, expire_on_commit=False, join_transaction_mode="create_savepoint")
+
+
 @pytest_asyncio.fixture
 async def signup(fresh_setup, signup_mail, monkeypatch):
     monkeypatch.setattr(settings, "deployment_mode", "hosted")
     client, connection = fresh_setup
+    monkeypatch.setattr(db, "_session_factory", requests_end_their_tenant_context(connection))
     inspection = SignupInspection(connection)
     await inspection.execute(text("DELETE FROM public.signup_request"))
     return client, inspection, signup_mail

@@ -123,6 +123,65 @@ it('shows the German deletion refusal and hides the action for a booked draft', 
   expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).not.toBeInTheDocument();
 });
 
+async function showDraftReport() {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, overdrawn: false });
+    if (url === "/api/properties") return json([{ id: "property-1", name: "Synthetic house" }]);
+    if (url.startsWith("/api/bank-accounts")) return json([{ id: "bank-1", label: "Giro", account_type: "LAUFEND" }]);
+    if (init?.method === "POST") {
+      bodies.push(JSON.parse(init.body as string));
+      return json({ id: "run-1", status: "draft", property_id: "property-1", period_end: "2025-12-31", engine_version: "test", lines: [] });
+    }
+    return json({ id: "run-1", status: "draft", property_id: "property-1", period_end: "2025-12-31", engine_version: "test", lines: [] });
+  }));
+  render(<MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  await screen.findByLabelText("Rücklage Anfangsbestand");
+  return bodies;
+}
+
+it("sends the German amounts of the reserve, the account and the receivable and payable items as decimals", async () => {
+  const bodies = await showDraftReport();
+  expect(screen.getByLabelText("Rücklage Anfangsbestand")).toHaveAttribute("placeholder", "700,00");
+  fireEvent.change(screen.getByLabelText("Rücklage Anfangsbestand"), { target: { value: "1.250,50" } });
+  fireEvent.change(screen.getByLabelText("Kontostand · Giro"), { target: { value: "-3.000,00" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "+ Position" })[0]);
+  fireEvent.change(screen.getByLabelText("Forderungen · Position 1"), { target: { value: "700,00" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "+ Position" })[1]);
+  fireEvent.change(screen.getByLabelText("Verbindlichkeiten · Position 1"), { target: { value: "238.00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]).toMatchObject({
+    reserve_opening_balance: "1250.50", bank_balances: [{ balance: "-3000.00" }],
+    receivables: [{ amount: "700.00" }], payables: [{ amount: "238.00" }],
+  });
+});
+
+it.each([
+  ["Rücklage Anfangsbestand", "1.250,5x", "Rücklage Anfangsbestand"],
+  ["Kontostand · Giro", "abc", "Kontostand · Giro"],
+  ["Forderungen · Position 1", "12,345", "Forderungen · Position 1"],
+])("keeps %s typed as %j, names the field in German and sends nothing", async (field, typed, named) => {
+  const bodies = await showDraftReport();
+  fireEvent.click(screen.getAllByRole("button", { name: "+ Position" })[0]);
+  fireEvent.change(screen.getByLabelText("Forderungen · Position 1"), { target: { value: "5,00" } });
+  fireEvent.change(screen.getByLabelText(field), { target: { value: typed } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(new RegExp(`^${named}: Bitte eine Zahl wie 1\\.234,56 mit höchstens zwei Nachkommastellen eingeben\\.$`))).toBeVisible();
+  expect(screen.getByLabelText(field)).toHaveValue(typed);
+  expect(bodies).toHaveLength(0);
+});
+
+it("does not save the confirmed values of an amount that is no amount", async () => {
+  const bodies = await showDraftReport();
+  fireEvent.change(screen.getByLabelText("Rücklage Anfangsbestand"), { target: { value: "1,2,3" } });
+  fireEvent.change(screen.getByLabelText("Grundlage der Prüfung"), { target: { value: "Complete records" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Rücklage Anfangsbestand: Bitte eine Zahl wie 1.234,56");
+  expect(bodies).toHaveLength(0);
+});
+
 it("keeps missing reserve/account values blank and sends an explicitly reviewed zero", async () => {
   const bodies: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {

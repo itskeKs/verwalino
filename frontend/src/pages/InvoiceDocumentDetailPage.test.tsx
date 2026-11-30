@@ -189,6 +189,33 @@ it.each([
   });
 });
 
+it.each([
+  ["238,00", "19", "238.00", "19.00"], ["1.238,00", "19,5", "1238.00", "19.50"], ["238.00", "", "238.00", null],
+])("sends the receipt's typed gross %s and rate %s as %s and %s", async (gross, rate, sentGross, sentRate) => {
+  const create = await openInvoiceCostForPayload();
+  expect(screen.getByLabelText("Bruttobetrag *", { exact: true })).toHaveValue("100,00");
+  await fillInvoiceCostForm();
+  fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: gross } });
+  fireEvent.change(screen.getByLabelText("USt-Satz (%)"), { target: { value: rate } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
+  await screen.findByText("Saved invoice cost");
+  expect(create.mock.calls[0][0]).toMatchObject({ gross_amount: sentGross, vat_rate: sentRate, vat_amount: null });
+});
+
+it("keeps an invalid receipt amount, names its field in German and sends nothing", async () => {
+  const create = await openInvoiceCostForPayload();
+  await fillInvoiceCostForm();
+  fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: "23x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bruttobetrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(screen.getByLabelText("Bruttobetrag *", { exact: true })).toHaveValue("23x");
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: "238,00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
+  await screen.findByText("Saved invoice cost");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 
 // ---- what the screen says when the model-assisted processing did not produce a proposal (issue #500) ----
 
@@ -371,8 +398,11 @@ const receiptOf = (costId: string | null, over: object = {}): InvoiceDocument =>
 const costItem = (status: string, over: object = {}) => ({ id: "cost-1", status, gross_amount: "238.00", superseded_by_id: null, ...over });
 const refusal = { detail: { code: "cost_correction_required", message: "Die Kostenposition ist bestätigt und unveränderbar. Bitte zuerst eine Korrektur der Kostenposition erstellen." } };
 
-/** The receipt page of `doc-1`; `cost` is what the API answers for its cost item (null: the item cannot be read); the uploads are recorded. */
-function openReceipt(document: InvoiceDocument, cost: object | null, answer: () => Response = () => json(receiptOf("cost-2", { id: "doc-2", version: 2 }), 201)) {
+/**
+ * The receipt page of `doc-1`; `cost` is what the API answers for its cost item (null: the item cannot be read), `corrections`
+ * the items after it in the chain (an item that is not listed cannot be read); the uploads and the requests are recorded.
+ */
+function openReceipt(document: InvoiceDocument, cost: object | null, answer: () => Response = () => json(receiptOf("cost-2", { id: "doc-2", version: 2 }), 201), corrections: object[] = []) {
   const uploads: FormData[] = [];
   const requested: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -381,7 +411,10 @@ function openReceipt(document: InvoiceDocument, cost: object | null, answer: () 
     if (url === "/api/invoice-documents/doc-1") return json(document);
     if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
     if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
-    if (url === "/api/cost-entries/cost-1") return cost ? json(cost) : json({ detail: "Cost entry not found" }, 404);
+    if (url.startsWith("/api/cost-entries/")) {
+      const item = [cost, ...corrections].find((candidate) => candidate && `/api/cost-entries/${(candidate as { id: string }).id}` === url);
+      return item ? json(item) : json({ detail: "Cost entry not found" }, 404);
+    }
     throw new Error(`Unexpected request ${url}`);
   }));
   render(<MemoryRouter initialEntries={["/belege/doc-1"]}><Routes>
@@ -405,7 +438,7 @@ it("says in German that a correction is needed first and offers no upload for th
 });
 
 it("uploads the new version to the correction of a confirmed cost item and opens it", async () => {
-  const { uploads } = openReceipt(receiptOf("cost-1"), costItem("confirmed", { superseded_by_id: "cost-2" }));
+  const { uploads } = openReceipt(receiptOf("cost-1"), costItem("confirmed", { superseded_by_id: "cost-2" }), undefined, [costItem("needs_review", { id: "cost-2" })]);
   const card = await versionCard();
   expect(await within(card).findByText(/an die Korrektur der Kostenposition angehängt/)).toBeVisible();
   expect(within(card).getByRole("link", { name: "Zur Korrektur der Kostenposition" })).toHaveAttribute("href", "/kosten/cost-2");
@@ -441,4 +474,45 @@ it("shows the refusal of an upload next to the form, in German, and keeps the ch
   expect(alert).toHaveTextContent(refusal.detail.message);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect((screen.getByLabelText("Datei der neuen Version") as HTMLInputElement).files?.[0]?.name).toBe("v2.pdf");
+});
+
+// ---- the receipt follows the chain of corrections to its open end (issue #947) ----
+
+const chain = (...states: string[]) => states.map((status, index) => costItem(status, { id: `cost-${index + 1}`, superseded_by_id: index + 1 < states.length ? `cost-${index + 2}` : null }));
+
+it("says that the last correction is confirmed and another one is needed first, and offers no upload", async () => {
+  const [first, ...later] = chain("confirmed", "confirmed");
+  const { uploads, requested } = openReceipt(receiptOf("cost-1"), first, undefined, later);
+  const card = await versionCard();
+  expect(await within(card).findByText(/Die letzte Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar.*weitere Korrektur erstellt werden/s)).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Weitere Korrektur der Kostenposition erstellen" })).toHaveAttribute("href", "/kosten/cost-2");
+  expect(within(card).queryByRole("button", { name: "Version erstellen" })).not.toBeInTheDocument();
+  expect(within(card).queryByLabelText("Datei der neuen Version")).not.toBeInTheDocument();
+  // Each item of the chain is read once.
+  expect(requested.filter((url) => url.startsWith("/api/cost-entries/"))).toEqual(["/api/cost-entries/cost-1", "/api/cost-entries/cost-2"]);
+  expect(uploads).toHaveLength(0);
+});
+
+it("uploads the new version to the open correction after a confirmed one", async () => {
+  const [first, ...later] = chain("confirmed", "confirmed", "needs_review");
+  const { uploads } = openReceipt(receiptOf("cost-1"), first, undefined, later);
+  const card = await versionCard();
+  expect(await within(card).findByText(/an die letzte Korrektur der Kostenposition angehängt/)).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Zur letzten Korrektur der Kostenposition" })).toHaveAttribute("href", "/kosten/cost-3");
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await screen.findByText("Zweite Version geöffnet");
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0].get("cost_entry_id")).toBe("cost-3");
+});
+
+it("keeps the plain form when a correction of the chain cannot be read", async () => {
+  const [first] = chain("confirmed", "confirmed", "needs_review");
+  const { uploads } = openReceipt(receiptOf("cost-1"), first);
+  const card = await versionCard();
+  chooseVersion();
+  expect(within(card).queryByText(/Korrektur/)).not.toBeInTheDocument();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await screen.findByText("Zweite Version geöffnet");
+  expect(uploads[0].has("cost_entry_id")).toBe(false);
 });

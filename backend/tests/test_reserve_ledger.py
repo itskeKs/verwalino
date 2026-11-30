@@ -18,8 +18,9 @@ from tests.test_ownership_change import (
 )
 
 
-async def reserve_world(api, seed):
-    world = _seed_weg(seed)
+async def reserve_world(api, seed, paid=True):
+    """The seed WEG with its plan and a draft run; `paid=False` leaves its costs without a bank line (so they can be corrected below it)."""
+    world = _seed_weg(seed, paid=paid)
     plan = await _create_and_finalize_plan(api, world)
     response = await api.post('/api/weg-settlements', json={
         'property_id': world['property'], 'economic_plan_id': plan,
@@ -1906,7 +1907,8 @@ async def test_reserve_migration_roundtrip_below_oldest_affected_revision(migrat
                 clear_disposable_source_context(cursor)
             signatures = ['financial_computation_source_digest(uuid,uuid,uuid,boolean)',
                           'validate_accounting_binding_baseline(public.accounting_scope_binding)',
-                          'organization_retention_catalog()']
+                          'organization_retention_catalog()',
+                          'reserve_contribution_headroom(uuid,uuid,uuid)']
             def definitions():
                 return {signature: connection.scalar(text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))'),
                     {'signature': signature}) for signature in signatures}
@@ -2810,7 +2812,7 @@ async def test_booking_limits_total_active_payouts_to_confirmed_cost(client_a_ad
 async def test_cost_correction_chain_keeps_payout_cap_and_frozen_references(
         client_a_admin, seed_data, corrected_gross, amount, status):
     api = client_a_admin
-    w = await reserve_world(api, seed_data)
+    w = await reserve_world(api, seed_data, paid=False)
     evidence = await reserve_evidence(api, w)
     original = await payment(api, w, '4000.00', kind='RUECKLAGENENTNAHME', direction='OUT', evidence=evidence)
     before = (await api.get(f'/api/payments/{original}')).json()
@@ -3003,7 +3005,7 @@ async def test_adjustment_net_withdrawals_follow_the_receipt_correction_chain(cl
 @pytest.mark.asyncio
 async def test_positive_adjustment_can_reduce_a_receipt_whose_corrected_gross_is_lower(client_a_admin, seed_data):
     api = client_a_admin
-    w = await reserve_world(api, seed_data)
+    w = await reserve_world(api, seed_data, paid=False)
     sources = await reserve_evidence(api, w)
     await payment(api, w, '1200.00', kind='RUECKLAGENENTNAHME', direction='OUT', evidence=sources)
     corrected = await api.post(f"/api/cost-entries/{w['ce_garten']}/correction", json={'gross_amount': '500.00'})
@@ -4389,3 +4391,237 @@ def test_external_retention_setup_preserves_the_original_privacy_assertions(
         finally:
             source.close()
             world.run(isolated_client.aclose())
+
+
+async def split_payer_world(api, seed, payers, *, two_units=False):
+    """Hausgeld and reserve receipts booked before the plan, as in the unit correction world.
+
+    A payment booked before the plan cannot be resolved by it, so the manager assigns the reserve part
+    of the Hausgeld by hand (`assigned`, between zero and the payment). `None` leaves it to the plan, which
+    then resolves it automatically. `payers` are (owner key, Hausgeld, assigned, reserve receipt or None).
+    Plan 2025: costs 7,000.00 and reserve 6,000.00 over MEA 600/400, so Anna's Soll is 7,800.00 with a
+    planned reserve of 3,600.00 and Bernd's 5,200.00 with 2,400.00.
+    """
+    w = _seed_weg(seed)
+    if two_units:
+        old = (await api.get('/api/ownership', params={'unit_id': w['u2']})).json()[0]
+        response = await api.patch(f"/api/ownership/{old['id']}", json={'valid_to': '2024-12-31'})
+        assert response.status_code == 200, response.text
+        response = await api.post('/api/ownership', json={'unit_id': w['u2'],
+            'owner_profile_id': w['owner_a'], 'valid_from': '2025-01-01', 'mea_share': '1'})
+        assert response.status_code == 201, response.text
+    cash = {}
+    for key, hausgeld, assigned, reserve in payers:
+        local = {**w, 'owner_a': w[key]}
+        cash[key] = await payment(api, local, hausgeld, kind='HAUSGELD_VORSCHUSS')
+        if reserve:
+            await payment(api, local, reserve)
+    report = await api.post('/api/weg-settlements/asset-reports', json={
+        'property_id': w['property'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
+    assert report.status_code == 201, report.text
+    w['run'] = report.json()['id']
+    for key, hausgeld, assigned, reserve in payers:
+        if assigned is not None:
+            response = await api.post(f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
+                'component': 'CONTRIBUTION', 'payment_id': cash[key], 'amount': assigned,
+                'reason': 'Reserve part of the Hausgeld assigned by hand'})
+            assert response.status_code == 201, response.text
+    w['plan'] = await _create_and_finalize_plan(api, w)
+    w['cash'] = cash
+    return w
+
+
+async def unit_headroom(api, w, unit='u1', run=None):
+    ledger = (await api.get(f"/api/weg-settlements/{run or w['run']}/reserve-ledger")).json()
+    return next(row for row in ledger['contribution_headroom'] if row['unit_id'] == w[unit])['remaining']
+
+
+async def ledger_contributions(api, w, run=None):
+    return (await api.get(f"/api/weg-settlements/{run or w['run']}/reserve-ledger")).json()['contributions_total']
+
+
+async def book_unit_correction(api, w, amount, *, unit='u1', run=None, status=201):
+    response = await api.post(f"/api/weg-settlements/{run or w['run']}/reserve-ledger/overrides", json={
+        'component': 'CONTRIBUTION', 'unit_id': w[unit], 'amount': amount, 'reason': 'Reconcile the unit reserve share'})
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+async def refused_unit_correction(api, w, amount, remaining, **kwargs):
+    detail = (await book_unit_correction(api, w, amount, status=422, **kwargs))['detail']
+    assert detail['code'] == 'RESERVE_CONTRIBUTION_EXCEEDS_BOOKED'
+    assert detail['message'] == f'Sie können dieser Einheit noch höchstens {remaining} € als Zuführung zuordnen.'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('hausgeld,assigned,reserve,remaining,total', [
+    # Soll 7,800.00, planned reserve 3,600.00, so 4,200.00 Hausgeld carries 1,938.46 of reserve. The total is
+    # the owner's contribution once the headroom is used: R_c + min(Hausgeld part, planned - R_c) + (R - R_c).
+    ('4200.00', None, '3600.00', '0.00', '3600.00'),
+    ('4200.00', '1000.00', '3600.00', '0.00', '3600.00'),
+    ('4200.00', '0.00', '3600.00', '0.00', '3600.00'),
+    ('4200.00', '1000.00', '1000.00', '938.46', '2938.46'),
+    ('6000.00', '0.00', '1800.00', '1800.00', '3600.00'),
+    ('4200.00', '1000.00', None, '938.46', '1938.46'),
+    ('7800.00', '2000.00', '1000.00', '1600.00', '4600.00'),
+], ids=['plan-share', 'assigned-partly', 'assigned-zero', 'reserve-below-planned', 'room-binds',
+        'hausgeld-only', 'excess-reserve'])
+async def test_a_unit_contribution_never_exceeds_what_the_corrected_ledger_leaves(
+        client_a_admin, seed_data, hausgeld, assigned, reserve, remaining, total):
+    api = client_a_admin
+    w = await split_payer_world(api, seed_data, [('owner_a', hausgeld, assigned, reserve)])
+    assert await unit_headroom(api, w) == remaining
+    if Decimal(remaining):
+        await book_unit_correction(api, w, remaining)
+    else:
+        await refused_unit_correction(api, w, '1000.00', '0,00')
+    await refused_unit_correction(api, w, '0.01', '0,00')
+    assert await unit_headroom(api, w) == '0.00'
+    assert await ledger_contributions(api, w) == total
+
+
+@pytest.mark.asyncio
+async def test_a_reserve_storno_and_a_net_refund_return_the_hausgeld_only_headroom(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await split_payer_world(api, seed_data, [('owner_a', '4200.00', '1000.00', '3600.00')])
+    # R_c = 3,600.00 fills the planned reserve, so nothing of the Hausgeld's 1,938.46 is left to assign.
+    assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == ('0.00', '3600.00')
+    receipt = next(row['payment_id'] for row in (await api.get(f"/api/weg-settlements/{w['run']}/reserve-ledger")).json()['entries']
+                   if row.get('payment_id') and row['amount'] == '3600.00')
+    response = await api.post(f'/api/payments/{receipt}/reverse', json={'note': 'Synthetic duplicate'})
+    assert response.status_code == 201, response.text
+    # The Storno takes the receipt and its cap back: the Hausgeld alone, 1,938.46 - 1,000.00 still assignable.
+    assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == ('938.46', '1000.00')
+    await payment(api, w, '3500.00')
+    # Net reserve 3,500.00: 3,500.00 + 1,000.00 - 3,600.00 = 900.00 of the Hausgeld part leaves, no room remains.
+    assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == ('0.00', '3600.00')
+    refund = await api.post('/api/payments', json={
+        'bank_account_id': w['bank_giro'], 'owner_profile_id': w['owner_a'], 'direction': 'OUT', 'amount': '4000.00',
+        'value_date': '2025-02-01', 'payment_type': 'RUECKLAGENANTEIL', 'period_year': 2025, 'period_month': 2})
+    assert refund.status_code == 201, refund.text
+    assert (await api.post(f"/api/payments/{refund.json()['id']}/book")).status_code == 200
+    # A net negative reserve adds nothing to R_c: the Hausgeld-only headroom is back, the refund stays.
+    assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == ('938.46', '500.00')
+
+
+@pytest.mark.asyncio
+async def test_a_chain_of_unit_corrections_stays_inside_the_cap(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await split_payer_world(api, seed_data, [('owner_a', '6000.00', '0.00', '1800.00')])
+    path = f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides"
+    original = (await book_unit_correction(api, w, '1800.00'))['id']
+    assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == ('0.00', '3600.00')
+    for amount, remaining, total in [('1000.00', '800.00', '2800.00'), ('1800.00', '0.00', '3600.00'), ('0.00', '1800.00', '1800.00')]:
+        response = await api.post(f'{path}/{original}/reduce', json={'reduced_to': amount, 'reason': 'Chain of corrections'})
+        assert response.status_code == 201, response.text
+        assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == (remaining, total)
+    await refused_unit_correction(api, w, '1800.01', '1.800,00')
+    await book_unit_correction(api, w, '1800.00')
+    assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == ('0.00', '3600.00')
+
+
+@pytest.mark.asyncio
+async def test_a_correction_in_a_sibling_run_of_the_same_period_uses_up_the_room(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await split_payer_world(api, seed_data, [('owner_a', '6000.00', '0.00', '1800.00')])
+    created = await api.post('/api/weg-settlements', json={'property_id': w['property'], 'economic_plan_id': w['plan'],
+        'period_start': '2025-01-01', 'period_end': '2025-12-31'})
+    assert created.status_code == 201, created.text
+    sibling = created.json()['id']
+    await book_unit_correction(api, w, '1000.00')
+    assert await unit_headroom(api, w, run=sibling) == '800.00'
+    await refused_unit_correction(api, w, '800.01', '800,00', run=sibling)
+    await book_unit_correction(api, w, '800.00', run=sibling)
+    assert [await unit_headroom(api, w, run=each) for each in (w['run'], sibling)] == ['0.00', '0.00']
+    assert [await ledger_contributions(api, w, run=each) for each in (w['run'], sibling)] == ['3600.00', '3600.00']
+
+
+@pytest.mark.asyncio
+async def test_a_split_payers_cap_leaves_the_other_owners_unit_alone(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await split_payer_world(api, seed_data, [
+        ('owner_a', '4200.00', '1000.00', '3600.00'), ('owner_b', '5200.00', '0.00', None)])
+    # Bernd's 5,200.00 Hausgeld carries 2,400.00 of reserve (Soll 5,200.00, planned reserve 2,400.00).
+    assert [await unit_headroom(api, w, unit=unit) for unit in ('u1', 'u2')] == ['0.00', '2400.00']
+    await book_unit_correction(api, w, '2400.00', unit='u2')
+    await refused_unit_correction(api, w, '1.00', '0,00', unit='u1')
+    assert await ledger_contributions(api, w) == '6000.00'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reserve,first,second', [('3000.00', '1800.00', '1200.00'), ('6000.00', '0.00', '0.00')])
+async def test_the_room_of_an_owner_with_two_units_is_split_by_the_plan_weights(
+        client_a_admin, seed_data, reserve, first, second):
+    api = client_a_admin
+    # Anna owns both units: Soll 13,000.00, planned reserve 6,000.00 (3,600.00 and 2,400.00).
+    # Her 7,000.00 Hausgeld carries 3,230.77 of reserve; R_c is 3,000.00 or 6,000.00.
+    w = await split_payer_world(api, seed_data, [('owner_a', '7000.00', '0.00', reserve)], two_units=True)
+    assert [await unit_headroom(api, w, unit=unit) for unit in ('u1', 'u2')] == [first, second]
+    for unit, amount in (('u1', first), ('u2', second)):
+        if Decimal(amount):
+            await book_unit_correction(api, w, amount, unit=unit)
+    assert await ledger_contributions(api, w) == '6000.00'
+
+
+@pytest.mark.asyncio
+async def test_a_run_without_its_own_plan_keeps_the_uncapped_headroom_like_its_ledger(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await split_payer_world(api, seed_data, [('owner_a', '4200.00', '0.00', '3600.00')])
+    assert (await unit_headroom(api, w), await ledger_contributions(api, w)) == ('0.00', '3600.00')
+    # The first half-year has no plan of exactly its period: the covering plan serves the Hausgeld, but no
+    # correction is made (Soll unknown for the run), so neither the ledger nor the headroom is capped.
+    report = await api.post('/api/weg-settlements/asset-reports', json={
+        'property_id': w['property'], 'period_start': '2025-01-01', 'period_end': '2025-06-30'})
+    assert report.status_code == 201, report.text
+    half = report.json()['id']
+    assert (await unit_headroom(api, w, run=half), await ledger_contributions(api, w, run=half)) == ('1938.46', '3600.00')
+    await book_unit_correction(api, w, '1938.46', run=half)
+    assert await ledger_contributions(api, w, run=half) == '5538.46'
+
+
+@pytest.mark.asyncio
+async def test_database_guard_and_function_apply_the_cap_as_app_rw(client_a_admin, seed_data, app_rw_session):
+    w = await split_payer_world(client_a_admin, seed_data, [('owner_a', '6000.00', '0.00', '1800.00')])
+    values = {'org': seed_data['org_a_id'], 'actor': seed_data['user_a_admin_id'], 'property': w['property'],
+              'run': w['run'], 'unit': w['u1']}
+    await app_rw_session.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true)"),
+        {'org': str(values['org']), 'actor': str(values['actor'])})
+    assert await app_rw_session.scalar(text('SELECT reserve_contribution_headroom(:org,:run,:unit)'), values) == Decimal('1800.00')
+    insert = text("""INSERT INTO reserve_ledger_entry
+        (organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,created_by,unit_id)
+        VALUES (:org,:property,:run,'2025-12-31','CONTRIBUTION',:amount,'Unit cap',:actor,:unit)""")
+    with pytest.raises(DBAPIError) as refused:
+        async with app_rw_session.begin_nested():
+            await app_rw_session.execute(insert, {**values, 'amount': Decimal('1800.01')})
+    assert refused.value.orig.sqlstate == '23514'
+    assert refused.value.orig.__cause__.constraint_name == 'reserve_contribution_exceeds_booked'
+
+
+@pytest.mark.asyncio
+async def test_the_headroom_revision_downgrade_restores_the_uncapped_function(migrator_session):
+    from importlib import import_module
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    migration = import_module('migrations.versions.0222_reserve_headroom_covered_reserve')
+    signature = 'public.reserve_contribution_headroom(uuid,uuid,uuid)'
+    definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
+    privileges = text('SELECT proacl::text FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)')
+
+    def run(step, sync_session):
+        with Operations.context(MigrationContext.configure(sync_session.connection())):
+            step()
+
+    savepoint = await migrator_session.begin_nested()
+    try:
+        current = await migrator_session.scalar(definition, {'signature': signature})
+        acl = await migrator_session.scalar(privileges, {'signature': signature})
+        assert 'RUECKLAGENANTEIL' in current
+        await migrator_session.run_sync(lambda sync: run(migration.downgrade, sync))
+        previous = await migrator_session.scalar(definition, {'signature': signature})
+        assert 'RUECKLAGENANTEIL' not in previous and 'corrected_at IS NULL' in previous
+        assert await migrator_session.scalar(privileges, {'signature': signature}) == acl
+        await migrator_session.run_sync(lambda sync: run(migration.upgrade, sync))
+        assert await migrator_session.scalar(definition, {'signature': signature}) == current
+        assert await migrator_session.scalar(privileges, {'signature': signature}) == acl
+    finally:
+        await savepoint.rollback()
