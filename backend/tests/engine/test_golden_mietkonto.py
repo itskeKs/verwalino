@@ -179,7 +179,7 @@ def test_annual_advance_remainder_preserves_the_two_booked_attributions(combined
     assert first_credit.unallocated_amount + second_credit.unallocated_amount == Decimal("0.01")
 
 
-def test_reversing_combined_bookings_preserves_the_unsigned_floor_after_a_december_credit():
+def test_reversing_combined_bookings_after_a_december_credit_is_taken_from_the_statement_that_follows():
     combined = [
         replace(_pay(1, PT_NK_VORAUSZAHLUNG, "2880.00"), combined_advance=True),
         replace(_pay(2, PT_NK_VORAUSZAHLUNG, "0.01", direction="OUT"), combined_advance=True),
@@ -192,9 +192,14 @@ def test_reversing_combined_bookings_preserves_the_unsigned_floor_after_a_decemb
     january_to_november, = mietkonto.derive_advance_credits_for_period(
         [*reversed_combined, unallocated], filt, YEAR_START, date(2025, 11, 30), finalized_credits=(december,))
 
-    assert january_to_november.amount == Decimal("0.00")
+    # Only the 0.01 paid without an allocation is left of what was paid; December froze 240.00 (239.99 and that 0.01),
+    # so January to November takes back the 239.99 of the combined payments that were reversed (#966).
+    assert january_to_november.amount == Decimal("-239.99")
+    assert january_to_november.combined_amount == Decimal("-239.99")
+    assert january_to_november.unallocated_amount == Decimal("0.00")
     assert december.amount == Decimal("240.00")
     assert Decimal("0.00") <= december.unallocated_amount <= Decimal("0.01")
+    assert december.amount + january_to_november.amount == Decimal("0.01")
 
 
 @pytest.mark.parametrize("month,amount,first_end,lease_end,frozen,expected", [
@@ -1164,10 +1169,12 @@ def test_extending_a_lease_preserves_the_non_refund_credit_floor(ptype, july_ref
 
 @pytest.mark.parametrize("ptype", [PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG])
 @pytest.mark.parametrize("direction,frozen_amount,expected", [
-    ("IN", "24.96", "0.00"),
+    # The payment of 50.00 is reversed after January to June froze 24.96 of it: nothing was paid in the end, so the
+    # statement that follows takes the 24.96 back (#966). A reversed refund gives back what the refund took.
+    ("IN", "24.96", "-24.96"),
     ("OUT", "-24.96", "24.96"),
 ])
-def test_reversal_after_finalization_preserves_the_frozen_credit_policy(ptype, direction, frozen_amount, expected):
+def test_reversal_after_finalization_is_taken_from_the_statement_that_follows(ptype, direction, frozen_amount, expected):
     payment = _pay(1, ptype, "50.00", lease=_U(50), direction=direction)
     filt = AdvanceFilter(frozenset({ptype}), 2025, _U(50))
     june_end = date(2025, 6, 30)

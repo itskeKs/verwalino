@@ -73,6 +73,24 @@ class InvoiceDocumentService:
             raise HTTPException(404, "Cost entry not found")
         return entry
 
+    async def _correction_end(self, cost):
+        """The last cost item of the correction chain that starts at ``cost``: the one a receipt version can go to.
+
+        A correction is a new cost item that the confirmed one points at (``superseded_by_id``); a correction can be
+        confirmed and corrected again, so the chain is followed to its end, locking every item in chain order.
+        No database rule forbids a pointer that leads back into the chain: such a chain is refused, not walked for ever.
+        """
+        seen = {cost.id}
+        while cost.superseded_by_id is not None:
+            if cost.superseded_by_id in seen:
+                raise HTTPException(409, {"code": "cost_correction_chain_broken", "message":
+                    "Die Korrekturkette dieser Kostenposition ist fehlerhaft: eine Position verweist auf sich selbst oder "
+                    "auf eine frühere Position der Kette. Eine neue Version des Belegs kann deshalb nicht angehängt "
+                    "werden; es wurde nichts geändert. Bitte den Betreiber der Installation informieren."})
+            cost = await self._lock_cost(cost.superseded_by_id)
+            seen.add(cost.id)
+        return cost
+
     async def upload(
         self,
         file_bytes: bytes,
@@ -185,21 +203,35 @@ class InvoiceDocumentService:
         destination_id = cost_entry_id or active.cost_entry_id
         destination = original_cost
         if destination_id and (original_cost is None or destination_id != original_cost.id):
+            # The requested item is read first, under the organization filter: a foreign or unknown id is a 404 whatever the chain is.
             destination = await self._lock_cost(destination_id)
-            if original_cost and original_cost.superseded_by_id != destination_id:
-                raise HTTPException(409, "Document can only move to the linked cost correction")
+        if original_cost is not None:
+            # The one rule: the new version goes to the end of the chain of corrections that starts at the receipt's cost item.
+            destination = await self._correction_end(original_cost)
+            if destination.status != "confirmed" and destination_id != destination.id:
+                raise HTTPException(409, {"code": "receipt_destination_mismatch", "message":
+                    "Die neue Version des Belegs kann nur an die letzte, noch nicht bestätigte Kostenposition seiner "
+                    "Korrekturkette angehängt werden. Bitte den Beleg neu laden und es erneut versuchen."})
+            destination_id = destination.id
         await self._repo.get_by_id_for_update(chain_root_id)
         old_active = await self._repo.get_active_by_chain(chain_root_id, lock=True)
         if old_active is None or (old_active.id, old_active.cost_entry_id) != expected_revision:
-            raise HTTPException(409, "Document revision changed; reload before replacing")
+            raise HTTPException(409, {"code": "receipt_revision_changed", "message":
+                "Der Beleg wurde inzwischen geändert. Bitte den Beleg neu laden und es erneut versuchen."})
         if destination and destination.status == "confirmed":
+            correction_of_original = original_cost is not None and destination.id != original_cost.id
             raise HTTPException(409, {"code": "cost_correction_required", "message":
+                "Die letzte Korrektur der Kostenposition ist bestätigt und unveränderbar. Eine neue Version des Belegs "
+                "kann nur an eine noch nicht bestätigte Korrektur angehängt werden. Bitte zuerst eine Korrektur "
+                "dieser Korrektur erstellen." if correction_of_original else
                 "Die Kostenposition ist bestätigt und unveränderbar. Eine neue Version des Belegs kann nur an eine "
                 "Korrektur der Kostenposition angehängt werden. Bitte zuerst eine Korrektur der Kostenposition erstellen."})
         if destination_id:
             attached = await self._repo.get_active_for_cost_entry(destination_id)
             if attached and attached.id != old_active.id:
-                raise HTTPException(409, "Destination cost already has an active source")
+                raise HTTPException(409, {"code": "cost_has_active_source", "message":
+                    "An der Kostenposition hängt bereits ein Beleg. Eine neue Version kann nur an eine "
+                    "Kostenposition ohne Beleg angehängt werden."})
 
         sha256 = compute_sha256(file_bytes)
         ref = await put_document(self._session, self._org_id, file_bytes, content_type=mime_type, store=store)
