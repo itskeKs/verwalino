@@ -1267,7 +1267,7 @@ in the PR. A local cross-platform build alone does not prove installation.
    `IMAGE_DIGEST`, `SHA256SUMS` and `SHA256SUMS.sigstore.json`. Compare `IMAGE_DIGEST`
    and the release notes with the image job's index digest. Verify the checksum
    signature and all seven payload checksums as above; test anonymous asset
-   downloads after the repository/release is made public by the maintainer.
+   downloads.
 6. On a fresh VM, run the one-line command through browser setup, sign-in and
    stop/start persistence. Repeat with a real domain for DNS/TLS acceptance.
    Record the tag, digest, host and result in the PR; fake-Docker contracts do
