@@ -85,7 +85,7 @@ from app.repositories.settlement_repo import (
     SettlementRunRepository,
 )
 
-ENGINE_VERSION = "m3.6.0"
+ENGINE_VERSION = "m3.7.0"
 
 
 def frozen_vacancy_attribution(run: SettlementRun, allowed_units: set[str], allowed_costs: set[str]) -> list[dict]:

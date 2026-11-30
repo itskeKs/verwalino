@@ -43,8 +43,8 @@ def advance_history(request, monkeypatch):
                 FrozenAdvanceBucket(2025, month, Decimal(amount), Decimal('0.00'), Decimal('0.00'))
                 for month, amount in buckets), None, None))
 
-    async def derive(start):
-        return await service.derive_nk_advance_total_for_period(LEASE_ID, start, YEAR_END, payment_type=kind)
+    async def derive(start, end=YEAR_END):
+        return await service.derive_nk_advance_total_for_period(LEASE_ID, start, end, payment_type=kind)
 
     return payment, finalize, derive
 
@@ -57,6 +57,35 @@ async def test_a_late_refund_accounts_for_an_omitted_zero_in_known_history(advan
     payment('OUT', '70.00', 7)
 
     assert await derive(date(2025, 8, 1)) == Decimal('-20.00')
+
+
+@pytest.mark.parametrize('before,buckets,expected', [
+    # Nothing was paid when February froze: its breakdown is empty, and January credits only the late advance.
+    ([], [], '100.00'),
+    # January and March were paid and listed with 0.00 (their shares of February's days); February is not listed.
+    ([1, 3], [(1, '0.00'), (3, '0.00')], '200.00'),
+])
+async def test_an_advance_booked_after_a_statement_froze_its_month_at_zero_is_credited_by_the_next_one(
+        advance_history, before, buckets, expected):
+    payment, finalize, derive = advance_history
+    for month in before:
+        payment('IN', '100.00', month)
+    finalize('2025-02-01', '2025-02-28', '0.00', buckets)
+    payment('IN', '100.00', 2)   # booked after the statement credited 0.00 for February
+
+    # January's own 100.00 if it was paid, and the 100.00 of February that the finalized statement did not credit.
+    assert await derive(date(2025, 1, 1), date(2025, 1, 31)) == Decimal(expected)
+
+
+async def test_an_advance_for_a_month_a_finalized_statement_did_not_cover_is_credited_as_before(advance_history):
+    payment, finalize, derive = advance_history
+    payment('IN', '100.00', 1)
+    finalize('2025-03-01', '2025-03-31', '0.00', [(1, '0.00')])
+    payment('IN', '100.00', 2)
+
+    # March never covered February: January credits its own 100.00 and February's statement credits its own.
+    assert await derive(date(2025, 1, 1), date(2025, 1, 31)) == Decimal('100.00')
+    assert await derive(date(2025, 2, 1), date(2025, 2, 28)) == Decimal('100.00')
 
 
 async def test_a_refund_requires_the_affected_legacy_breakdown_even_with_fixed_lease_dates(advance_history):

@@ -254,7 +254,26 @@ reconcile, and a negative credit is derived like the one of a refund: the
 balance subtracts it. Finalized statements are never recomputed and stay
 byte-identical; a bucket of a finalized statement without a breakdown (before
 breakdowns were recorded) cannot be reconciled. From engine version `m3.6.0`
-a draft derived again after such a reversal credits less than before. Two statements of identical bounds in two scopes (0182 allows
+a draft derived again after such a reversal credits less than before. An advance
+booked after a statement froze its month at 0.00 is the mirror case (#995): a
+finalized statement lists a bucket in its breakdown only when it held a booked
+advance, so a month it credited nothing for has no entry, and the engine
+(`derive_advance_credits_for_period`, given the bounds of every finalized
+statement that recorded a breakdown) counts that month as frozen with 0.00 for
+the days of the statement. With eleven 100-euro advances paid and February
+finalized at 0.00, the 100-euro advance of February booked afterwards gives
+January 200 euros (its own month and the late one), not 100 euros; the finalized
+February statement still shows 0.00, and the statement derived after January
+credits nothing of February again, because January's breakdown holds it. A
+statement that covered half of the month takes half of the late payment by days,
+the other half goes to the statement of the other days; a late payment that is
+reversed afterwards nets to nothing like any reversal. A month no finalized
+statement covered, a month before the lease began or after it ended (its share
+of every statement is nothing), a statement without a recorded breakdown and a
+statement of MANUAL advances behave as before, and the credits of all the
+statements of a lease add up to what was paid for the days they cover. From
+engine version `m3.7.0` a draft derived again after such a late payment credits
+more than before. Two statements of identical bounds in two scopes (0182 allows
 them) credit each advance once: the second credits the share of those days less
 what the first froze, nothing when the first froze all of it, so the credits of
 all statements of the lease add up to what was paid. A statement derived before
