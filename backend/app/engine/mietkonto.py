@@ -1055,6 +1055,11 @@ def derive_advance_credits_for_period(
     adjustment until one finalizes; the final window receives the remainder.
     With fixed lease dates and payments each substitution is zero.
 
+    A bucket whose booked net fell below what the finalized windows credited for it (an advance reversed after
+    another statement froze its month, down to a net of zero) is reconciled like a refunded one: the statement
+    derived next takes the difference, below zero if need be, and the finalized statements are never recomputed.
+    Every other bucket keeps the zero floor.
+
     A finalized window of the same bounds (another accounting scope's: the
     database allows identical periods across scopes) credited these very days:
     what it froze, summed over all such windows, is credited already, so this
@@ -1067,13 +1072,17 @@ def derive_advance_credits_for_period(
     frozen = [credit for credit in finalized_credits if credit.year == filt.year
               and (credit.period_end < period_start or credit.period_start > period_end
                    or (credit.period_start, credit.period_end) == (period_start, period_end))]
-    signed_buckets = tenant_refund_buckets(active, frozen) if filt.types & _TENANT_ADVANCE_TYPES else set()
+    tenant = bool(filt.types & _TENANT_ADVANCE_TYPES)
+    signed_buckets = tenant_refund_buckets(active, frozen) if tenant else set()
     year_start = date(filt.year, 1, 1)
     credits = []
     for month in [*range(1, 13), None]:
         bucket = [p for p in active if p.period_month == month]
         total = _sum_advances(bucket)
-        signed = (filt.year, month) in signed_buckets
+        # A reversal removes the payment and its Storno from `active`, so the bucket shows no sign of it: what
+        # finalized statements credited more than the bucket nets to is the trace.
+        credited = sum((credit.amount for credit in frozen if credit.month == month), Decimal("0.00"))
+        signed = (filt.year, month) in signed_buckets or (tenant and credited > total)
         if not total and not signed:
             continue
         combined = _sum_advances([p for p in bucket if p.combined_advance])

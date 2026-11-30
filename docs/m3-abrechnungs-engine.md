@@ -200,10 +200,11 @@ do not depend on other drafts or finalization order while lease dates and booked
 later statements cannot change earlier finalized shares. After a lease-end edit
 or a change to booked advances, each year/month bucket uses already finalized
 snapshot credits in place of those windows' current shares. Ordinary buckets
-keep the zero floor. For a bucket with an active standalone refund or a negative
-frozen credit, the last open statement takes the signed remainder, including
-when the booked net is zero. A bucket omitted from a known finalized breakdown
-counts as zero for this refund reconciliation. For example, 300 euros already
+keep the zero floor. For a bucket with an active standalone refund, a negative
+frozen credit, or a booked net (reversals included) below what the finalized
+statements credited for it, the last open statement takes the signed remainder,
+including when the booked net is zero (#966). A bucket omitted from a known
+finalized breakdown counts as zero for this refund reconciliation. For example, 300 euros already
 finalized from a 1,200-euro annual payment leaves 900 euros after entering a September end;
 245.16 euros already finalized from three 100-euro payments through 14 March
 leaves 54.84 euros after entering an end on 20 March. Frozen credits are read from
@@ -224,7 +225,18 @@ follows, never the frozen one: with twelve 100-euro advances and a statement for
 July–December that froze 600 euros, a refund of 40 euros of July leaves 560 euros
 for January–June; a 1,200-euro annual advance of which July–December froze
 600 euros, the lease then ending on 30 September, leaves 600 euros for
-January–June. Two statements of identical bounds in two scopes (0182 allows
+January–June. A reversed advance is the same: a reversal removes the payment
+and its Storno from the booked advances, so its month shows nothing, but with
+July–December finalized at 600 euros and July's advance reversed afterwards,
+January–June credits 500 euros (its six months less the 100 euros frozen for
+July), the two statements together 1,100 euros against the 1,100 euros paid,
+and a later statement of the same days credits −100 euros where it used to
+credit nothing. A month that no finalized statement froze has nothing to
+reconcile, and a negative credit is derived like the one of a refund: the
+balance subtracts it. Finalized statements are never recomputed and stay
+byte-identical; a bucket of a finalized statement without a breakdown (before
+breakdowns were recorded) cannot be reconciled. From engine version `m3.6.0`
+a draft derived again after such a reversal credits less than before. Two statements of identical bounds in two scopes (0182 allows
 them) credit each advance once: the second credits the share of those days less
 what the first froze, nothing when the first froze all of it, so the credits of
 all statements of the lease add up to what was paid. A statement derived before
