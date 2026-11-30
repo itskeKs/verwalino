@@ -462,9 +462,15 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   4.000,00 € + 1.000,00 € + 0,00 € = the 5.000,00 € of the bank. Where the finalized year is of an engine before
   `m4.4.0`, the statement of the next year refuses (`weg_previous_year_payments_unknown`, below), so there is no credit
   and no correction: the Rücklagenbuch answers with the rows it had before the rule, as do the Vermögensbericht and the
-  ledger writes that read it, and does not refuse. A credit below zero that no refund of the period itself carries is a
-  credit of the finalized year taken back (below): the Storno and the recomputed cover row of the ledger already book
-  what it took out of the reserve, so the correction adds no row for it, and never one that would raise the reserve. The one year
+  ledger writes that read it, and does not refuse. The contribution row takes out her own cash of the period that the
+  statement credits (the shares received in the period itself, less what the finalized year credited of them),
+  whatever a credit of the finalized year that is taken back (below) nets against it: the Storno and the recomputed cover
+  row of the ledger already book what that credit took out of the reserve, so the correction adds no row for it, and
+  never one that would raise the reserve. By hand, Hausgeld 5.000,00 € of the Soll 6.000,00 €, her share of 1.000,00 € of
+  2025 reversed after the finalization and a new share of 400,00 € in 2026: 2026 credits −1.000,00 € + 400,00 € =
+  −600,00 € and the correction row is −400,00 €, so the reserve closes at 0,00 € (6.000,00 € − 600,00 € + 0,00 € = the
+  5.400,00 € of the bank); the share booked again as 1.000,00 €: 2026 credits 0,00 €, the correction row is −1.000,00 €,
+  the reserve closes at 0,00 €. The one year
   end between a year finalized by `m4.11.0` or earlier and the first statement computed by value date after it
   follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
@@ -552,7 +558,14 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   The payer of a payment is on the roster of *P* whether or not the payer holds a unit in it (Soll 0,00) as long as a
   payment of the payer survives the transition: a payment *Y* credited and *P* leaves out, a payer whose only payment
   it is has nothing to settle and is not named (a seller who paid December's Hausgeld on 05.01.2026 is not on the statement
-  of 2026), a caught-up payment, a payment *Y* never saw and a credit that is taken back keep the payer on it.
+  of 2026), a caught-up payment, a payment *Y* never saw and a credit that is taken back keep the payer on it. The
+  roster reads the figure the statement credits, with the same decision (`reserve_credited_in_full`) and the same Soll
+  of *Y* that capped its cover (`has_payments_to_settle`), so a payer the statement credits is always on it; a payer
+  credited in full whose reserve share was reversed after *Y*'s finalization stays on it, with 0,00 where its cover
+  credited nothing of it. By hand, Anna with Hausgeld 6.000,00 €, the share of 1.000,00 € of 10.06.2025 reversed after
+  the finalization and a new share of 1.000,00 € on 15.01.2026: nothing is taken back (the cover took nothing), *P*
+  credits her +1.000,00 € and names her, the reserve closes at 0,00 €: 6.000,00 € + 1.000,00 € + 0,00 € = the 7.000,00 €
+  of the bank.
   A statement with no previous statement, with one finalized by `m4.12.0` or later, with a superseded one (a correction
   of *Y* supersedes it from its creation, and the correction counts by value date), or with one of another accounting
   scope or property is computed exactly as before. Unknown is not zero: a previous statement of an engine before

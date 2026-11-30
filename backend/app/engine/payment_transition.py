@@ -185,11 +185,38 @@ def net_received_in_period(
     return received + caught_up - left_out
 
 
-def has_payments_to_settle(payments, start: date, end: date, previous, *, listed: bool = True) -> bool:
+def own_cash_credited(
+    payments, start: date, end: date, previous, *, listed: bool = True, cover_soll: Decimal | None = None,
+) -> Decimal:
+    """What the statement credits of the separately paid reserve shares received in the period itself (#917).
+
+    For a payer credited in full: the shares with a value date in the period that were not reversed, less what `previous`
+    credited of them where it had them at its finalization, signed (`net_received_in_period` over just those shares). It
+    is the part of the credit that the contribution rows of the period carry, so the reserve ledger takes exactly this
+    out of them. A credit of the finalized year that is taken back (a share reversed after its finalization) is no cash
+    of this period, whatever it nets against what the payer pays in it, and a share reversed within it is no cash at all.
+    """
+    own = [p for p in payments if start <= p.value_date <= end and p.reversed_by_id is None and p.reverses_id is None]
+    return net_received_in_period(own, RESERVE, start, end, previous, listed=listed, credited_in_full=True,
+                                  cover_soll=cover_soll)
+
+
+def has_payments_to_settle(
+    payments, start: date, end: date, previous, *, listed: bool = True, credited_in_full: bool = False,
+    cover_soll: Decimal | None = None,
+) -> bool:
     """Whether a payer outside the period's owners still has a payment to settle after the transition (#907).
 
     A payer whose only payments `previous` already credited has nothing to settle and is not named; a credit that is
-    taken back, or a payment `previous` never saw, keeps the payer on the statement.
+    taken back, or a payment `previous` never saw, keeps the payer on the statement. The figure that decides is the one
+    the statement credits (`net_received_in_period` with the same `listed`, `credited_in_full` and `cover_soll`, #917),
+    so a payer the statement credits is always on it. For a payer credited in full the reading by the assigned month
+    names her beside it: a share reversed after the finalization keeps her on the statement, with 0,00 where its cover
+    credited nothing of it, as it did before.
     """
-    return any(net_received_in_period(payments, payment_type, start, end, previous, listed=listed)
-               for payment_type in TYPES)
+    def net(payment_type: str, in_full: bool) -> Decimal:
+        return net_received_in_period(payments, payment_type, start, end, previous, listed=listed,
+                                      credited_in_full=in_full, cover_soll=cover_soll)
+
+    return any(net(payment_type, credited_in_full) for payment_type in TYPES) or (
+        credited_in_full and net(RESERVE, False) != 0)

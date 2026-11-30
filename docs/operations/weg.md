@@ -78,7 +78,9 @@ correction row of the Rücklagenbuch of the next year („Nachträgliche Buchung
 bank once. A reserve share that is reversed after the finalization of that year is taken back from the payer by what the
 finalized year credited of it (what its cover took: nothing, a part or the whole share), not by the share: 6.000,00 € of
 Hausgeld paid in full credited 6.000,00 € and the next year credits 0,00 €, 5.400,00 € of Hausgeld credited 6.000,00 € and
-the next year −600,00 €, and the Rücklagenbuch of the next year takes the share out once, adding no row. If the finalized
+the next year −600,00 €, and the Rücklagenbuch of the next year takes the share out once, adding no row. What the payer
+pays in the next year is credited to her and leaves the reserve whatever the take-back nets against it: with 5.000,00 € of
+Hausgeld and a new share of 400,00 € the next year credits −600,00 € and the reserve closes at 0,00 €. If the finalized
 year is of an engine before `m4.4.0`, the statement of the next year is refused until that
 year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
 The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account

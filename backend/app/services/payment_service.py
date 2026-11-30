@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.types import OwnerPeriodInput
 from app.engine.payment_transition import (
-    HAUSGELD, LEVY, RESERVE, credited_before, net_received_in_period as transition_net_received,
+    HAUSGELD, LEVY, RESERVE, credited_before, net_received_in_period as transition_net_received, own_cash_credited,
 )
 from app.engine.reserve_ledger import covered_reserve
 from app.engine.rounding import distribute_amount
@@ -1285,6 +1285,13 @@ class PaymentService:
                             'Zeitraums danach erneut.')})
         return previous
 
+    @staticmethod
+    def _previous_reading(previous: PreviousStatement | None, owner_profile_id: uuid.UUID) -> tuple[bool, Decimal | None]:
+        """Whether the previous statement listed the owner, and the Soll it froze for him (which capped its cover)."""
+        if previous is None:
+            return True, None
+        return previous.lists(owner_profile_id), previous.soll_of(owner_profile_id)
+
     @classmethod
     def _hausgeld_and_reserve_in_period(
         cls, rows, owner_profile_id: uuid.UUID, period_start: date, period_end: date, previous: PreviousStatement | None,
@@ -1295,10 +1302,10 @@ class PaymentService:
         The one place that sums them, so that the paid Hausgeld of a statement and the reserve ledger that takes the
         credited reserve shares out of the reserve (#917) cannot differ. For a payer credited in full
         (`reserve_in_full`) the previous statement credited of a share what its cover took of it, which is what a share
-        reversed after its finalization takes back (`app.engine.payment_transition.net_received_in_period`).
+        reversed after its finalization takes back (`app.engine.payment_transition.net_received_in_period`); the roster
+        of the statement reads the same figure (`has_payments_to_settle`).
         """
-        listed = previous is None or previous.lists(owner_profile_id)
-        soll = None if previous is None else (previous.plan_soll or {}).get(owner_profile_id)
+        listed, soll = cls._previous_reading(previous, owner_profile_id)
         return (cls.net_received_in_period(rows, HAUSGELD, period_start, period_end, previous, listed=listed),
                 cls.net_received_in_period(rows, RESERVE, period_start, period_end, previous, listed=listed,
                                            credited_in_full=reserve_in_full, cover_soll=soll))
@@ -1344,14 +1351,17 @@ class PaymentService:
         *, property_id: uuid.UUID, previous: PreviousStatement | None = None,
     ) -> tuple[Decimal, Decimal]:
         """The separately paid reserve shares the statement credits in full to a payer without a unit (#917), and the part
-        of them received in the period itself.
+        of them that is her own cash of the period.
 
         The reserve part of `derive_hausgeld_total_for_period(..., reserve_in_full=True)`, read the same way, also
-        after a year counted by the assigned month (#907): the reserve ledger corrects its contributions by this amount. What
-        exceeds the shares received in the period is what the transition caught up from that year, which the ledger takes
-        out of the frozen ledger of that year, not of the contributions of the period.
+        after a year counted by the assigned month (#907): the reserve ledger corrects its contributions by this amount.
+        The second figure is the part the shares received in the period itself carry (`own_cash_credited`), which the
+        contribution rows take out of the reserve whatever the rest nets against it; what the credit holds beyond it
+        is what the transition caught up from that year, which the ledger takes out of the frozen ledger of that year,
+        or a credit of that year taken back, which the Storno and the recomputed cover of the ledger already book.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         credited = self._hausgeld_and_reserve_in_period(
             rows, owner_profile_id, period_start, period_end, previous, reserve_in_full=True)[1]
-        return credited, self.net_received_in_period(rows, RESERVE, period_start, period_end)
+        listed, soll = self._previous_reading(previous, owner_profile_id)
+        return credited, own_cash_credited(rows, period_start, period_end, previous, listed=listed, cover_soll=soll)

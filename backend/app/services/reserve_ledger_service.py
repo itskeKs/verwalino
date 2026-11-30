@@ -8,7 +8,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.rbac import ScopeCapability
 from app.engine.reserve_ledger import (
-    money, own_cash_credit, planned_reserve_per_owner, reserve_contribution_correction, reserve_credited_in_full,
+    money, planned_reserve_per_owner, reserve_contribution_correction, reserve_credited_in_full,
     reserve_totals,
 )
 from app.models.audit_event import AuditEvent
@@ -90,8 +90,9 @@ class ReserveLedgerService:
         Soll. The decision is the one the paid Hausgeld of the statement takes (`reserve_credited_in_full`, per
         accounting scope), and so is the amount (`PaymentService.derive_reserve_credited_in_full`, also after a year
         counted by the assigned month), so that the reserve loses exactly what the statement credits, no more and no
-        less. Owner -> (credited, of it received in the period itself), signed: a refund is a credit taken back; only
-        a payer the statement credits something is named. A year finalized by an engine before m4.4.0 gives no figure of
+        less. Owner -> (credited, of it her own cash of the period), signed: a refund is a credit taken back; only a
+        payer the statement credits something, or who pays something in the period that it credits (what a take-back
+        nets against it may leave the credit at 0,00), is named. A year finalized by an engine before m4.4.0 gives no figure of
         what it credited: the statement refuses (`weg_previous_year_payments_unknown`), there is no credit, and so no
         correction to book; the ledger shows what it showed before the rule instead of refusing.
         """
@@ -115,7 +116,7 @@ class ReserveLedgerService:
         amounts = {owner: await pay_svc.derive_reserve_credited_in_full(
             uuid.UUID(owner), run.period_start, run.period_end, property_id=run.property_id, previous=previous)
             for owner in owners}
-        return {owner: amount for owner, amount in amounts.items() if amount[0] != ZERO}
+        return {owner: amount for owner, amount in amounts.items() if any(amount)}
 
     async def read(self, run):
         if run.status == 'finalized':
@@ -254,8 +255,7 @@ class ReserveLedgerService:
             soll = await self._dated_plan_soll(plan, run.period_start, run.period_end)
             planned = planned_reserve_per_owner(rows)
             credited_in_full = await self._reserve_credited_in_full(run, current_id, reserve_payers, soll)
-            corrections = {owner: (own_cash_credit(credited, received), FORMER_OWNER_CORRECTION_REASON)
-                           for owner, (credited, received) in credited_in_full.items()}
+            corrections = {owner: (own, FORMER_OWNER_CORRECTION_REASON) for owner, (_, own) in credited_in_full.items()}
             for owner, reserve in reserve_cash.items():
                 if owner in soll and owner not in corrections:
                     corrections[owner] = (reserve_contribution_correction(hausgeld_cash.get(owner, ZERO), reserve, soll[owner],
@@ -337,16 +337,17 @@ class ReserveLedgerService:
                     rows.append({'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': str(historical.period_end),
                                  'amount': format(delta, '.2f'), 'owner_profile_id': owner,
                                  'reason': SPLIT_RESERVE_CORRECTION_REASON, 'correction': SPLIT_RESERVE_CORRECTION})
-        for owner, (credited, received) in sorted(credited_in_full.items()):
+        for owner, (credited, own) in sorted(credited_in_full.items()):
             # What the statement credits beyond the shares received in the period itself, it caught up from a finalized year
             # counted by the assigned month (#907): shares of that year that it could not count or never saw. They sit in
             # that year's frozen ledger or came as late cash, so they leave as a late-cash row; as a contribution row they
             # would show on the statement as a reserve contribution of the payer. No more leaves than the reserve still
             # holds of the payer's shares from before the period: what the cover of that year, or its late cash above, took
-            # out of them already is not taken out twice. A credit below zero here is a credit of that year taken back
-            # (a share reversed after its finalization): the Storno and the recomputed cover above already book what it
-            # took out of the reserve, so it needs no row, and none that would raise the reserve.
-            carried = credited - own_cash_credit(credited, received)
+            # out of them already is not taken out twice. What the credit holds below zero beyond her own cash is a credit of
+            # that year taken back (a share reversed after its finalization): the Storno and the recomputed cover above
+            # already book what it took out of the reserve, so it needs no row, and none that would raise the reserve; her
+            # own cash left the reserve by the contribution row above whatever the take-back nets against it.
+            carried = credited - own
             if carried > ZERO:
                 held = sum((p.amount if p.direction == 'IN' else -p.amount for p in payment_by_id.values()
                             if p.payment_type == 'RUECKLAGENANTEIL' and str(p.owner_profile_id) == owner

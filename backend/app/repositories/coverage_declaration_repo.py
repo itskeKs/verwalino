@@ -58,7 +58,8 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
         return {str(owner): holds for owner, holds in result}
 
     async def owner_ids(self, subject):
-        owners = {owner for owner, holds in (await self.unit_owners(subject)).items() if holds}
+        unit_owners = await self.unit_owners(subject)
+        owners = {owner for owner, holds in unit_owners.items() if holds}
         is_plan = getattr(subject, '__tablename__', None) == 'economic_plan'
         is_statement = getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG'
         if is_plan or is_statement:
@@ -95,7 +96,8 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
             previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
             if previous is not None and previous.by_assigned_month:
                 payers = {str(i) for i in await years.payers_to_settle(
-                    subject.property_id, previous, subject.period_start, subject.period_end, known=owners)}
+                    subject.property_id, previous, subject.period_start, subject.period_end, known=owners,
+                    ever_owned=set(unit_owners))}
             owners.update(payers)
         return owners
 

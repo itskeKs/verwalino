@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.payment_transition import TYPES, has_payments_to_settle
+from app.engine.reserve_ledger import reserve_credited_in_full
 
 # The first engine that counts owner payments by value date (#904).
 _BY_VALUE_DATE_FROM = (4, 12, 0)
@@ -64,6 +65,10 @@ class PreviousStatement:
     def lists(self, owner_id: uuid.UUID) -> bool:
         """The statement had a figure for the owner, so it credited him payments; unknown counts as listed."""
         return self.paid is None or owner_id in self.paid
+
+    def soll_of(self, owner_id: uuid.UUID) -> Decimal | None:
+        """The Soll the statement froze for the owner, which capped the cover of his reserve shares; None: he had none."""
+        return (self.plan_soll or {}).get(owner_id)
 
     @property
     def by_value_date(self) -> bool:
@@ -118,6 +123,7 @@ class WegPaymentYearRepository:
 
     async def payers_to_settle(
         self, property_id: uuid.UUID, previous: PreviousStatement, start: date, end: date, *, known: set[str],
+        ever_owned: set[str],
     ) -> set[uuid.UUID]:
         """The payers outside `known` (the owners and plan owners of the run) who still have a payment to settle.
 
@@ -125,7 +131,10 @@ class WegPaymentYearRepository:
         (#904) unless the transition leaves nothing of his payments: his payments the previous statement credited
         are left out, and a person with nothing to settle is not named. A payment reversed after that statement
         was finalized stays in the reading, because its credit is taken back from the payer, and so does a payment
-        received in the previous period and booked after that statement was finalized, which is caught up.
+        received in the previous period and booked after that statement was finalized, which is caught up. A payer
+        outside `known` holds no unit and has no Soll in the run; whether his reserve shares count in full is decided by
+        `reserve_credited_in_full` with `ever_owned` (the owners with an ownership of the scope at any time), as for
+        the statement and the reserve ledger, and he is read with the credit the statement gives him.
         """
         rows = await self._session.execute(text(
             "SELECT DISTINCT p.owner_profile_id FROM payment p WHERE p.organization_id=:org "
@@ -142,6 +151,9 @@ class WegPaymentYearRepository:
                 "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id=:owner "
                 "AND p.payment_type = ANY(:types)"),
                 {"org": self._org_id, "property": property_id, "owner": owner_id, "types": list(TYPES)})).all()
-            if has_payments_to_settle(payments, start, end, previous, listed=previous.lists(owner_id)):
+            in_full = reserve_credited_in_full(
+                holds_unit=False, ever_owned=str(owner_id) in ever_owned, plan_soll=Decimal("0.00"))
+            if has_payments_to_settle(payments, start, end, previous, listed=previous.lists(owner_id),
+                                      credited_in_full=in_full, cover_soll=previous.soll_of(owner_id)):
                 found.add(owner_id)
         return found

@@ -1107,3 +1107,267 @@ async def test_a_reserve_share_reversed_after_the_finalization_is_taken_back_of_
         '0.00', Decimal('0.00'), '0.00')
     # The statements and the reserve add up to the bank's net, once: the share was reversed, so only the Hausgeld is left.
     assert Decimal(credited_2025) + Decimal(credited_2026) + Decimal(ledger_2026['closing_balance']) == Decimal(paid)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Review round 4: what a former owner paid is credited or kept once, whatever becomes of her reserve shares after the year end
+# ---------------------------------------------------------------------------------------------------------------
+# The walk: Anna sold on 30.06.2025 (Soll 2025 6.000,00), 2025 was finalized by m4.11.0 on 01.02.2026. It goes over what she
+# paid in 2025 (Hausgeld 6.000,00, 5.400,00 or 5.000,00 and a reserve share of 1.000,00 on 10.06.2025), what becomes of the
+# share after the finalization (it stays, or it is reversed) and what she pays or gets back in 2026. A row is judged by the bank
+# alone: what 2025 credited her, what 2026 credits her and what the reserve keeps of her money add up to what the bank
+# received from her, to the cent; the figures of each row are worked out by hand, never read from the code.
+#
+# 2025 credits her 6.000,00 in every row: the Hausgeld and the part of the share its cover took, which is only the Soll left
+# unpaid (0,00 / 600,00 / 1.000,00 of the share); the reserve keeps the rest of the share, 1.000,00 / 400,00 / 0,00. 2026
+# credits her the cash she pays in it, in full and with its sign (Soll 0,00). A share of 2025 that is reversed after the
+# finalization is taken back by exactly what 2025 credited of it (0,00 / 600,00 / 1.000,00) and the reserve keeps nothing of it.
+# No payment of hers in 2026 stays in the reserve: the contribution rows of the ledger of 2026 net to 0,00.
+HAUSGELD_2025 = ('6000.00', '5400.00', '5000.00')
+SHARE_OF_2025 = ('1000.00', RN, 'IN', '2025-06-10', (2025, 6))
+# What she pays or gets back in 2026, booked after the finalization: (amount, type, direction, value date, assigned month,
+# reversed at once).
+CASH_OF_2026 = {
+    'no-new-cash': [],
+    'share-of-400': [('400.00', RN, 'IN', '2026-01-15', (2026, 1), False)],
+    'share-of-1000': [('1000.00', RN, 'IN', '2026-01-15', (2026, 1), False)],
+    'share-of-1000-reversed-again': [('1000.00', RN, 'IN', '2026-01-15', (2026, 1), True)],
+    'share-of-1000-and-a-refund-of-300': [('1000.00', RN, 'IN', '2026-01-15', (2026, 1), False),
+                                          ('300.00', RN, 'OUT', '2026-02-20', (2026, 2), False)],
+    'refund-of-300-of-the-share-of-2025': [('300.00', RN, 'OUT', '2026-02-20', (2025, 6), False)],
+}
+# What 2026 credits her for Hausgeld 6.000,00 / 5.400,00 / 5.000,00, when the share of 2025 stays and when it is reversed.
+CREDITS_2026 = {
+    'no-new-cash': (('0.00', '0.00', '0.00'), ('0.00', '-600.00', '-1000.00')),
+    'share-of-400': (('400.00', '400.00', '400.00'), ('400.00', '-200.00', '-600.00')),
+    'share-of-1000': (('1000.00', '1000.00', '1000.00'), ('1000.00', '400.00', '0.00')),
+    'share-of-1000-reversed-again': (('0.00', '0.00', '0.00'), ('0.00', '-600.00', '-1000.00')),
+    'share-of-1000-and-a-refund-of-300': (('700.00', '700.00', '700.00'), ('700.00', '100.00', '-300.00')),
+    # A refund is a credit taken back: -300,00, and the take-back of a reversed share comes on top.
+    'refund-of-300-of-the-share-of-2025': (('-300.00', '-300.00', '-300.00'), ('-300.00', '-900.00', '-1300.00')),
+}
+# What the reserve closes 2026 with, no reserve being planned: what 2025 kept of a share that stays, otherwise nothing.
+CLOSING_2026 = (('1000.00', '400.00', '0.00'), ('0.00', '0.00', '0.00'))
+
+
+def _matrix():
+    walk = {}
+    for column, hausgeld in enumerate(HAUSGELD_2025):
+        for state, share in enumerate(('kept', 'reversed')):
+            for cash, payments in CASH_OF_2026.items():
+                walk[f'hausgeld-{hausgeld[:-3]}-share-{share}-{cash}'] = {
+                    'before': [(hausgeld, HV, 'IN', '2025-06-05', (2025, 6)), SHARE_OF_2025],
+                    'after': ([('reverse', 1)] if share == 'reversed' else []) + [('book', *payment) for payment in payments],
+                    'credit_2025': '6000.00', 'credit_2026': CREDITS_2026[cash][state][column],
+                    'closing': CLOSING_2026[state][column]}
+    return walk
+
+
+def _with_a_planned_reserve(hausgeld, cash, credit_2026, closing, reserve_part):
+    # The plan 2025 of 13.200,00 (12.000,00 of cost, 1.200,00 of reserve) gives Anna a Soll of 6.600,00 for January to June, so
+    # the cover of 2025 takes 600,00 of the share where Hausgeld 6.000,00 leaves that unpaid, and 2025 credits 6.600,00; the share
+    # is reversed after the finalization. Her Hausgeld carries a reserve share of 1/11 (`reserve_part`: 545,45 of 6.000,00,
+    # 600,00 of 6.600,00), which the reserve keeps (the closing balance) and the statement credits as Hausgeld, so the bank's net
+    # is what the credits and the reserve hold less that share.
+    return {'reserve': '1200.00', 'reserve_part': reserve_part, 'credit_2025': '6600.00',
+            'before': [(hausgeld, HV, 'IN', '2025-06-05', (2025, 6)), SHARE_OF_2025],
+            'after': [('reverse', 1)] + [('book', *payment) for payment in cash],
+            'credit_2026': credit_2026, 'closing': closing}
+
+
+def _share_and_refund_of_2025(hausgeld, credit_2026, closing):
+    # 1.000,00 of reserve share and 1.000,00 of it refunded in 2025 (nothing for the cover to take, 2025 credits the Hausgeld),
+    # the refund reversed after the finalization: the bank has the share, which the statement never credited.
+    return {'before': [(hausgeld, HV, 'IN', '2025-06-05', (2025, 6)), SHARE_OF_2025,
+                       ('1000.00', RN, 'OUT', '2025-06-20', (2025, 6))],
+            'after': [('reverse', 2)], 'credit_2025': hausgeld, 'credit_2026': credit_2026, 'closing': closing}
+
+
+WALK = {
+    **_matrix(),
+    # Round 2 (a): Soll paid by Hausgeld, 1.000,00 of reserve share received 20.11.2025 and booked after the finalization,
+    # which 2025 never saw: 2026 credits it and the reserve keeps none of it: 6.000,00 + 1.000,00 + 0,00 = 7.000,00.
+    'share-of-november-booked-after-the-finalization': {
+        'before': [('6000.00', HV, 'IN', '2025-06-05', (2025, 6))],
+        'after': [('book', '1000.00', RN, 'IN', '2025-11-20', (2025, 11), False)],
+        'credit_2025': '6000.00', 'credit_2026': '1000.00', 'closing': '0.00'},
+    # Round 2 (b): 1.000,00 received 20.12.2025 for January 2026 and booked before the finalization: 2025 cannot count it
+    # (its frozen ledger keeps it), 2026 credits it and the reserve gives it up: 6.000,00 + 1.000,00 + 0,00 = 7.000,00.
+    'share-of-december-for-january': {
+        'before': [('6000.00', HV, 'IN', '2025-06-05', (2025, 6)), ('1000.00', RN, 'IN', '2025-12-20', (2026, 1))],
+        'after': [], 'credit_2025': '6000.00', 'credit_2026': '1000.00', 'closing': '0.00'},
+    # The refund of 2025 reversed after the finalization returns money 2025 never credited. Soll paid: the share is above the
+    # cap, 2026 credits 0,00 and the reserve keeps the 1.000,00: 6.000,00 + 0,00 + 1.000,00 = 7.000,00. Soll left unpaid by
+    # 1.000,00: the share now covers it, 2026 credits 1.000,00 and the reserve keeps nothing: 5.000,00 + 1.000,00 + 0,00.
+    'refund-of-2025-reversed-after-the-finalization-soll-paid': _share_and_refund_of_2025('6000.00', '0.00', '1000.00'),
+    'refund-of-2025-reversed-after-the-finalization-soll-unpaid': _share_and_refund_of_2025('5000.00', '1000.00', '0.00'),
+    # With a planned reserve, by hand. Hausgeld 6.000,00: 2025 credits 6.000,00 + 600,00, the reversal takes the 600,00 back
+    # (-600,00) and the reserve keeps the 545,45 of her Hausgeld: 6.600,00 - 600,00 + 545,45 - 545,45 = the 6.000,00 of the bank.
+    # Hausgeld 6.600,00: the cover took nothing, 2026 credits 0,00 and the reserve keeps 600,00. New cash of hers in 2026 is
+    # credited and leaves the reserve whatever the take-back nets against it: 400,00 -> -200,00, 1.000,00 -> +400,00, the
+    # reserve keeps the same 545,45.
+    'planned-reserve-hausgeld-6000-share-reversed': _with_a_planned_reserve('6000.00', [], '-600.00', '545.45', '545.45'),
+    'planned-reserve-hausgeld-6600-share-reversed': _with_a_planned_reserve('6600.00', [], '0.00', '600.00', '600.00'),
+    'planned-reserve-hausgeld-6000-share-reversed-share-of-400': _with_a_planned_reserve(
+        '6000.00', CASH_OF_2026['share-of-400'], '-200.00', '545.45', '545.45'),
+    'planned-reserve-hausgeld-6000-share-reversed-share-of-1000': _with_a_planned_reserve(
+        '6000.00', CASH_OF_2026['share-of-1000'], '400.00', '545.45', '545.45'),
+}
+
+
+def _bank(walk):
+    """What the bank received from her, net, by hand: a payment that was reversed is no money."""
+    reversed_ = {event[1] for event in walk['after'] if event[0] == 'reverse'}
+    payments = [payment for index, payment in enumerate(walk['before']) if index not in reversed_]
+    payments += [event[1:6] for event in walk['after'] if event[0] == 'book' and not event[6]]
+    return sum((Decimal(amount) if direction == 'IN' else -Decimal(amount) for amount, _, direction, _, _ in payments),
+               Decimal('0.00'))
+
+
+def _walk_rows(walk):
+    """The rows of the repository for a walk: 2025 booked before the finalization, the rest after it."""
+    rows = [_row(payment_type, amount, value_date, assigned, direction=direction)
+            for amount, payment_type, direction, value_date, assigned in walk['before']]
+    for event in walk['after']:
+        if event[0] == 'reverse':
+            rows.append(_storno(rows[event[1]], booked_at=AFTER))
+            continue
+        _, amount, payment_type, direction, value_date, assigned, at_once = event
+        rows.append(_row(payment_type, amount, value_date, assigned, direction=direction, booked_at=AFTER))
+        if at_once:
+            rows.append(_storno(rows[-1], booked_at=AFTER))
+    return rows
+
+
+async def _credit_of(rows, previous):
+    """What the statement 2026 credits her (Hausgeld and reserve shares), as `_credit` does, inside a running loop."""
+    return await _service(rows).derive_hausgeld_total_for_period(OWNER, *YEAR_2026, previous=previous, reserve_in_full=True)
+
+
+def _frozen_year_2025(walk, rows):
+    """The ledger 2025 froze for the walk: her payments by value date and the cover of the Soll left unpaid."""
+    entries, kept = [], Decimal('0.00')
+    for row in rows[:len(walk['before'])]:
+        signed = row.amount if row.direction == 'IN' else -row.amount
+        share = signed if row.payment_type == RN else Decimal('0.00')
+        entries.append({'kind': 'CONTRIBUTION', 'date': row.value_date.isoformat(), 'amount': format(share, '.2f'),
+                        'payment_id': str(row.id), 'owner_profile_id': str(OWNER)})
+        kept += share
+    covered = Decimal(walk['credit_2025']) - sum((row.amount for row in rows if row.payment_type == HV), Decimal('0.00'))
+    if covered:
+        entries.append({'kind': 'CONTRIBUTION', 'date': '2025-12-31', 'amount': format(-covered, '.2f'), 'owner_profile_id': str(OWNER),
+                        'reason': COVER_REASON, 'correction': 'SPLIT_RESERVE'})
+    return {'closing': format(kept - covered, '.2f'), 'entries': entries, 'soll': '6000.00'}
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', [name for name, walk in WALK.items() if 'reserve' not in walk])
+async def test_the_statement_the_roster_and_the_ledger_read_the_same_credit_of_a_former_owners_reserve_shares(monkeypatch, case):
+    from app.engine.payment_transition import has_payments_to_settle
+
+    walk = WALK[case]
+    rows = _walk_rows(walk)
+    previous = _frozen(walk['credit_2025'], plan_soll='6000.00')
+    credit = await _credit_of(rows, previous)
+    assert credit == Decimal(walk['credit_2026'])
+    # The roster names her whenever the statement credits her something (the arguments are the ones the repository derives).
+    assert has_payments_to_settle(rows, *YEAR_2026, previous, credited_in_full=True, cover_soll=Decimal('6000.00')) or not credit
+    ledger = await _ledger_of(monkeypatch, rows, held=SELLER, previous=previous, statement_rows=rows,
+                              year=_frozen_year_2025(walk, rows))
+    assert (ledger['contributions_total'], ledger['closing_balance']) == ('0.00', walk['closing'])
+    assert Decimal(walk['credit_2025']) + credit + Decimal(ledger['closing_balance']) == _bank(walk)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', list(WALK))
+async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve_once_whatever_becomes_of_her_reserve_shares(
+        client_a_admin, seed_data, case):
+    api = client_a_admin
+    walk = WALK[case]
+    w = await _single_unit_weg(api, seed_data, reserve=walk.get('reserve', '0.00'))
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
+    booked = [await _owner_payment(api, w, anna, amount, payment_type, value_date, direction=direction, assigned=assigned)
+              for amount, payment_type, direction, value_date, assigned in walk['before']]
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    await _finalize_statement(api, run_2025)
+    # What the statement of 2025 credits her, by hand; it is frozen as an engine that counted by the assigned month froze it.
+    credit_2025 = _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna)
+    assert credit_2025 == Decimal(walk['credit_2025'])
+    freeze_as_assigned_month_engine(run_2025, {anna: walk['credit_2025']})
+    for event in walk['after']:
+        if event[0] == 'reverse':
+            response = await api.post(f'/api/payments/{booked[event[1]]}/reverse', json={'note': 'Synthetic: reversed after the finalization'})
+            assert response.status_code == 201, response.text
+            continue
+        _, amount, payment_type, direction, value_date, assigned, at_once = event
+        await _owner_payment(api, w, anna, amount, payment_type, value_date, direction=direction, assigned=assigned, reverse=at_once)
+    run_2026 = await _next_statement_run(api, w)
+    statement = await _compute_statement(api, run_2026)
+    credit_2026 = Decimal(statement[anna]['paid']) if anna in statement else Decimal('0.00')
+    assert credit_2026 == Decimal(walk['credit_2026'])
+    assert anna in statement or not credit_2026, 'a payer the statement credits is on its roster'
+    assert Decimal((await _derived(api, run_2026)).get(anna, '0.00')) == credit_2026
+    ledger = await _ledger(api, run_2026)
+    # The reserve of her money: nothing of what she is credited stays in it. The credits and the reserve are what the bank
+    # received, but for the reserve share of the Hausgeld that a planned reserve adds to both.
+    assert (ledger['contributions_total'], ledger['closing_balance']) == ('0.00', walk['closing'])
+    assert credit_2025 + credit_2026 + Decimal(ledger['closing_balance']) - Decimal(walk.get('reserve_part', '0.00')) == _bank(walk)
+    assert bernd in statement
+
+
+@pytest.mark.asyncio
+async def test_a_former_owner_whose_share_was_reversed_is_credited_the_share_she_pays_again_in_the_next_year(client_a_admin, seed_data):
+    # Soll 6.000,00 paid as Hausgeld; her share of 1.000,00 of 10.06.2025 was booked before 2025 was finalized (m4.11.0) and
+    # is reversed after it; she pays a new share of 1.000,00 on 15.01.2026. By hand: the cover of 2025 took nothing of the
+    # share, so nothing is taken back: 2026 credits +1.000,00 and the reserve closes at 0,00 (the old share is gone with its
+    # Storno): 6.000,00 + 1.000,00 + 0,00 = the 7.000,00 of the bank.
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data)
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
+    await _owner_payment(api, w, anna, '6000.00', HV, '2025-06-05', assigned=(2025, 6))
+    share = await _owner_payment(api, w, anna, '1000.00', RN, '2025-06-10', assigned=(2025, 6))
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    await _finalize_statement(api, run_2025)
+    freeze_as_assigned_month_engine(run_2025, {anna: '6000.00'})
+    assert (await api.post(f'/api/payments/{share}/reverse', json={'note': 'Synthetic: reversed after the finalization'})).status_code == 201
+    await _owner_payment(api, w, anna, '1000.00', RN, '2026-01-15', assigned=(2026, 1))
+    run_2026 = await _next_statement_run(api, w)
+    assert await _roster(api, run_2026) == sorted([anna, bernd])
+    assert await _derived(api, run_2026) == {anna: '1000.00', bernd: '0.00'}
+    statement = await _compute_statement(api, run_2026)
+    assert _figures(statement, anna) == ('0.00', '1000.00', '-1000.00')
+    ledger = await _ledger(api, run_2026)
+    assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == ('1000.00', '0.00', '0.00')
+    assert Decimal('6000.00') + Decimal('1000.00') + Decimal(ledger['closing_balance']) == Decimal('7000.00')
+
+
+# Hausgeld 5.000,00 of the Soll 6.000,00: the cover of 2025 took the whole share (credited 6.000,00, nothing kept), the share
+# is reversed after the finalization (2026 takes back 1.000,00), and she pays again in 2026. The bank has 5.000,00 plus the new
+# cash; her own cash of 2026 leaves the reserve whatever the take-back nets against it, so the reserve closes at 0,00.
+NEW_CASH_AFTER_A_TAKE_BACK = {
+    # 400,00 of new share: credit -1.000,00 + 400,00 = -600,00; 6.000,00 - 600,00 + 0,00 = the 5.400,00 of the bank.
+    'share-of-400': ('400.00', '-600.00'),
+    # The share booked again as 1.000,00: credit -1.000,00 + 1.000,00 = 0,00; 6.000,00 + 0,00 + 0,00 = the 6.000,00 of the bank.
+    'share-booked-again': ('1000.00', '0.00'),
+}
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', list(NEW_CASH_AFTER_A_TAKE_BACK))
+async def test_the_own_cash_of_a_former_owner_leaves_the_reserve_whatever_a_take_back_nets_against_it(monkeypatch, case):
+    amount, credit = NEW_CASH_AFTER_A_TAKE_BACK[case]
+    walk = {'before': [('5000.00', HV, 'IN', '2025-06-05', (2025, 6)), SHARE_OF_2025],
+            'after': [('reverse', 1), ('book', amount, RN, 'IN', '2026-01-15', (2026, 1), False)], 'credit_2025': '6000.00'}
+    rows = _walk_rows(walk)
+    previous = _frozen('6000.00', plan_soll='6000.00')
+    assert await _credit_of(rows, previous) == Decimal(credit)
+    ledger = await _ledger_of(monkeypatch, rows, held=SELLER, previous=previous, statement_rows=rows, year=_frozen_year_2025(walk, rows))
+    assert sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
+                  for row in ledger['entries'] if row.get('owner_profile_id') == str(OWNER)) == sorted([
+        ('CONTRIBUTION', amount, 'payment'), ('CONTRIBUTION', f'-{amount}', FORMER_OWNER_REASON),
+        ('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '1000.00', COVER_REASON)])
+    assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == ('0.00', '0.00', '0.00')
