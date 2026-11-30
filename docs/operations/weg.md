@@ -182,7 +182,9 @@ positive shares within the unit, and the existing cent-exact remainder distribut
 10,000 EUR on MEA 300/300/400 yields 3,000/3,000/4,000 EUR.
 A levy is allocated to the uncorrected ownership entries of the due date only. The database
 refuses a counting allocation on an entry that was already corrected when the levy was created
-(revision 0219, `Allocation does not match due-date ownership`), whoever inserts it; an allocation
+(revision 0219, `Allocation does not match due-date ownership`) for every insert that leaves the
+levy's `created_at` to the database; a direct write that dates the levy before the correction is
+not caught. An allocation
 that still names the entry it was calculated from, corrected after the levy, stays valid, and an
 archive of that state is restored as it was.
 
