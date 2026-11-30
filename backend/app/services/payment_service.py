@@ -953,15 +953,13 @@ class PaymentService:
             if plan.status == "finalized":
                 charges = await self.owner_plan_charges(plan, owner_profile_id, period_start, period_end)
 
-        if sphere is not None and property_id is not None and sphere.property_id != property_id:
-            raise HTTPException(422, 'Property differs from accounting scope')
+        read_property = self.owner_payments_property(sphere, plan, property_id)
         allocations = await SpecialLevyService(self._session, self._org_id, self._user_id).owner_allocations(
             owner_profile_id, period_start, period_end, sphere.id if sphere is not None else None, property_id)
         charges.extend(special_levy_expected_charges(
             [(due, allocation.amount) for allocation, due in allocations], owner_profile_id, period_start, period_end))
 
-        payments = await self._repo.list_for_owner(
-            owner_profile_id, property_id=self.owner_payments_property(sphere, plan, property_id))
+        payments = await self._repo.list_for_owner(owner_profile_id, property_id=read_property)
         scoped = self._scope_payments_to_period(payments, period_start, period_end)
         return account_statement(charges, [to_payment_input(p) for p in scoped], as_of=as_of or date.today())
 
@@ -971,9 +969,14 @@ class PaymentService:
 
         The property asked for, otherwise the one of the selected accounting scope, otherwise the one
         of the economic plan: a payment booked for another WEG never reduces what one WEG shows as
-        open. Without any of them the account is the owner's over every property.
+        open. Without any of them the account is the owner's over every property. A property asked
+        for that differs from the scope's or the plan's is refused (422), never read over them (#753).
         """
         if property_id is not None:
+            if sphere is not None and sphere.property_id != property_id:
+                raise HTTPException(422, 'Property differs from accounting scope')
+            if plan is not None and plan.property_id != property_id:
+                raise HTTPException(422, 'Property differs from economic plan')
             return property_id
         if sphere is not None:
             return sphere.property_id
