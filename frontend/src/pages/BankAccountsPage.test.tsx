@@ -26,6 +26,16 @@ it("keeps the account table mounted while a confirmed edit refreshes", async () 
   await act(async () => finish(json([{ ...account, label: "Neues Hauskonto" }])));
   expect(await screen.findByText("Neues Hauskonto")).toBeVisible();
 });
+it("hints the IBAN of a new account in blocks of four", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = new URL(input, "http://test");
+    if (url.pathname === "/api/bank-accounts") return json([]);
+    return json({ items: [], next_cursor: null });
+  }));
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role: "OWNER_ADMIN" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neues Bankkonto" }));
+  expect(screen.getByLabelText(/^IBAN/)).toHaveAttribute("placeholder", "DE89 3704 0044 0532 0130 00");
+});
 it("clears incompatible scope when switching between deposit and reserve accounts", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const url = new URL(input, "http://test");

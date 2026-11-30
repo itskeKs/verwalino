@@ -53,10 +53,10 @@ from app.engine.periods import (
     overlap_days,
 )
 from app.engine.rounding import (
-    CENT,
     DistributionError,
     day_share_for_period,
     distribute_amount,
+    round_money as _money,
 )
 from app.engine.types import (
     ALL_KEYS,
@@ -132,10 +132,6 @@ class WegLevyOwnerError(WegValidationError):
             f"Special levy {levy_id} due {due_date}: its allocation for unit {unit_number} ({unit_id}) "
             f"does not name the owners of the unit on the due date (escalate, #405)."
         )
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT)
 
 
 # ---------------------------------------------------------------------------

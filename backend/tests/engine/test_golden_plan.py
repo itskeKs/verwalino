@@ -9,6 +9,7 @@ Pure-function tests -- no DB, no server.
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
@@ -361,6 +362,57 @@ class TestPlanCoOwnerShares:
 
 
 # ===========================================================================
+# Plan rounding: every amount of the plan is rounded commercially (HALF_UP,
+# ADR-0005) once, to the cent, through the central round_money.
+# ===========================================================================
+class TestPlanRoundsCommercially:
+    def _plan(self, umlagefaehig, nicht_umlagefaehig, reserve):
+        unit = UnitInput(id=_U(11), number="1", usage_type="WOHNUNG", mea=Decimal("1000"))
+        owner = OwnerPeriodInput(unit_id=_U(11), owner_profile_id=_U(21), valid_from=date(2000, 1, 1), valid_to=None)
+        planned = tuple(
+            PlannedCostInput(category_id=_U(90 + i), category_code=code, label=code.title(), planned_amount=Decimal(amount),
+                             distribution_key="MEA", cost_group=group)
+            for i, (code, amount, group) in enumerate([("HEIZUNG", umlagefaehig, "UMLAGEFAEHIG"),
+                                                       ("VERWALTUNG", nicht_umlagefaehig, "NICHT_UMLAGEFAEHIG")]))
+        return WirtschaftsplanInput(
+            plan_year=2025, period_start=YEAR_START, period_end=YEAR_END,
+            property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
+            units=(unit,), owner_periods=(owner,), planned_costs=planned, reserve_contribution_total=Decimal(reserve))
+
+    def test_cent_amounts_keep_every_total(self):
+        # 1234.56 + 78.90 + 321.00 = 1634.46; 1634.46 / 12 = 136.205 -> 136.20 * 12 = 1634.40, 6 cents go to 6 months.
+        r = compute_wirtschaftsplan(self._plan("1234.56", "78.90", "321.00"))
+        assert [(ln.line_type, ln.amount) for ln in r.planned_lines] == [
+            ("PLANNED_COST", Decimal("1234.56")), ("PLANNED_COST", Decimal("78.90")),
+            ("RESERVE_CONTRIBUTION", Decimal("321.00"))]
+        assert (r.subtotal_umlagefaehig, r.subtotal_nicht_umlagefaehig, r.reserve_contribution_total) == (
+            Decimal("1234.56"), Decimal("78.90"), Decimal("321.00"))
+        assert r.total_advance_volume == Decimal("1634.46")
+        (owner,) = r.owners
+        assert owner.annual_advance == Decimal("1634.46")
+        assert owner.monthly_rates == (Decimal("136.21"),) * 6 + (Decimal("136.20"),) * 6
+        assert sum(owner.monthly_rates, Decimal("0.00")) == owner.annual_advance
+
+    def test_a_half_cent_after_an_even_digit_rounds_up(self):
+        # 100.125 -> 100.13, 50.125 -> 50.13, 0.125 -> 0.13 (half-even would give .12 for each). The lines are what the
+        # document shows, so the volume is their sum: 100.13 + 50.13 + 0.13 = 150.39; 150.39 / 12 = 12.5325 ->
+        # 12.53 * 12 = 150.36, 3 cents go to 3 months.
+        r = compute_wirtschaftsplan(self._plan("100.125", "50.125", "0.125"))
+        assert [ln.amount for ln in r.planned_lines] == [Decimal("100.13"), Decimal("50.13"), Decimal("0.13")]
+        assert (r.subtotal_umlagefaehig, r.subtotal_nicht_umlagefaehig, r.reserve_contribution_total) == (
+            Decimal("100.13"), Decimal("50.13"), Decimal("0.13"))
+        assert r.total_advance_volume == sum((ln.amount for ln in r.planned_lines), Decimal("0.00")) == Decimal("150.39")
+        (owner,) = r.owners
+        assert owner.annual_advance == Decimal("150.39")
+        assert owner.monthly_rates == (Decimal("12.54"),) * 3 + (Decimal("12.53"),) * 9
+        assert sum(owner.monthly_rates, Decimal("0.00")) == owner.annual_advance
+
+    def test_a_negative_planned_amount_is_refused_so_no_negative_half_cent_is_rounded(self):
+        with pytest.raises(WegValidationError, match="negative amount"):
+            compute_wirtschaftsplan(self._plan("-0.125", "0.00", "0.00"))
+
+
+# ===========================================================================
 # Vermoegensbericht (m4 section 6): reserve development automatic + manual.
 # ===========================================================================
 class TestVermoegensbericht:
@@ -422,6 +474,45 @@ class TestVermoegensbericht:
         assert r.bank_balance_total == Decimal("33000.00")
         assert r.receivables_total == Decimal("500.00")
         assert r.payables_total == Decimal("1200.00")
+
+    def test_half_cents_after_an_even_digit_round_up(self):
+        # Every manual and ledger figure ends on x.xx5 after an even digit, where half-even would give .12;
+        # commercial rounding gives .13, and the sums are those of the rounded lines.
+        inp = replace(
+            self._scenario(),
+            reserve=ReserveInput(opening_balance=Decimal("20000.125"), withdrawals_total=Decimal("8000.125")),
+            reserve_contributions_total=Decimal("6000.125"),
+            bank_balances=tuple(replace(b, balance=b.balance + Decimal("0.125")) for b in self._scenario().bank_balances),
+            receivables=(AssetItemInput(label="Hausgeldrueckstand Mueller", amount=Decimal("500.125")),),
+            payables=(AssetItemInput(label="offene Handwerkerrechnung", amount=Decimal("1200.125")),),
+        )
+        r = build_vermoegensbericht(inp)
+        dev = r.reserve
+        # Closing = 20000.13 + 6000.13 - 8000.13 = 18000.13.
+        assert (dev.opening_balance, dev.contributions_total, dev.withdrawals_total, dev.closing_balance) == (
+            Decimal("20000.13"), Decimal("6000.13"), Decimal("8000.13"), Decimal("18000.13"))
+        assert dev.closing_balance == dev.opening_balance + dev.contributions_total - dev.withdrawals_total
+        banks = [ln.amount for ln in r.lines if ln.line_type == "BANK_BALANCE"]
+        assert banks == [Decimal("15000.13"), Decimal("18000.13")]
+        assert r.bank_balance_total == sum(banks, Decimal("0.00")) == Decimal("33000.26")
+        assert (r.receivables_total, r.payables_total) == (Decimal("500.13"), Decimal("1200.13"))
+
+    def test_negative_half_cents_round_away_from_zero(self):
+        # A deficit, an overdrawn account and a credit balance: -0.125 is -0.13 (the tie goes to the larger
+        # magnitude, as for positive values). Closing = -20000.13 + 6000.00 - 8000.00 = -22000.13.
+        inp = replace(
+            self._scenario(),
+            reserve=ReserveInput(opening_balance=Decimal("-20000.125"), withdrawals_total=Decimal("8000.00")),
+            bank_balances=(BankBalanceInput(bank_account_id=_U(31), label="Girokonto", account_type="LAUFEND",
+                                            balance=Decimal("-15000.125")),),
+            receivables=(AssetItemInput(label="Guthaben Mueller", amount=Decimal("-500.125")),),
+            payables=(),
+        )
+        r = build_vermoegensbericht(inp)
+        assert r.reserve.opening_balance == Decimal("-20000.13")
+        assert r.reserve.closing_balance == Decimal("-22000.13")
+        assert r.bank_balance_total == Decimal("-15000.13")
+        assert r.receivables_total == Decimal("-500.13")
 
 
 class TestPlanFailLoud:

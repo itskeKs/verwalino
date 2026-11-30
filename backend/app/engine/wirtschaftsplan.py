@@ -29,7 +29,7 @@ import uuid
 from decimal import Decimal
 
 from app.engine.periods import owner_at, plan_instalment_count
-from app.engine.rounding import CENT, DistributionError, distribute_amount
+from app.engine.rounding import DistributionError, distribute_amount, round_money as _money
 from app.engine.types import (
     COST_GROUP_NICHT_UMLAGEFAEHIG,
     PlanOwnerResult,
@@ -44,10 +44,6 @@ from app.engine.weg import (
     _unit_weight,
     share_sum_is_accepted,
 )
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT)
 
 
 def _validate(inp: WirtschaftsplanInput) -> None:

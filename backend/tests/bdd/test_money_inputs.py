@@ -50,8 +50,8 @@ def commercial_tenancy_persisted(browser_world):
     async def check():
         await b.page.reload()
         await button(b.page, "Bearbeiten / beenden").click()
-        await expect(field(b.page, "Kaltmiete (EUR) *")).to_have_value("750.00")
-        await expect(field(b.page, "Kaution (EUR)")).to_have_value("2400.00")
+        await expect(field(b.page, "Kaltmiete (EUR) *")).to_have_value("750,00")
+        await expect(field(b.page, "Kaution (EUR)")).to_have_value("2.400,00")
     b.run(check())
 
 
@@ -94,8 +94,8 @@ def tenancy_persisted(browser_world):
     async def check():
         await b.page.reload()
         await button(b.page, "Bearbeiten / beenden").click()
-        for label, value in (("Kaltmiete (EUR) *", "750.00"), ("Betriebskosten-Vorauszahlung (EUR) *", "150.00"),
-                             ("Heizkosten-Vorauszahlung (EUR) *", "90.00"), ("Kaution (EUR)", "2250.00")):
+        for label, value in (("Kaltmiete (EUR) *", "750,00"), ("Betriebskosten-Vorauszahlung (EUR) *", "150,00"),
+                             ("Heizkosten-Vorauszahlung (EUR) *", "90,00"), ("Kaution (EUR)", "2.250,00")):
             await expect(field(b.page, label)).to_have_value(value)
         await b.page.get_by_role("heading", name="Mietvertrag bearbeiten / beenden", exact=True).scroll_into_view_if_needed()
         await capture(b.page, "lease", b.page.viewport_size["width"])
