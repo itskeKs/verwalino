@@ -454,7 +454,7 @@ An account that is also locked by failed attempts additionally needs
 ## Install in one command
 
 For a **new** Linux server or macOS/Linux laptop with Bash, OpenSSL, Docker
-Engine/Desktop, Compose **v2 >= 2.24**, `curl` or `wget`, and `sha256sum` or
+Engine/Desktop, Compose **>= 2.24**, `curl` or `wget`, and `sha256sum` or
 `shasum`. Docker must already be running and accessible to your user. The
 script does not use sudo or install system packages. Choose a Docker context
 without an existing Verwalino installation; only one installation per context
@@ -654,7 +654,7 @@ artifacts with run URL/OS provenance in a separately authorized issue-writing
 context. No issue-filing step is active yet.
 
 To reproduce locally, use a **new disposable Linux VM**, with Bash 5, Python 3,
-OpenSSL, curl, netcat-openbsd, Docker and Compose v2 >= 2.24. Never use the
+OpenSSL, curl, netcat-openbsd, Docker and Compose >= 2.24. Never use the
 production host or this project's test database. In the VM console, check out
 the revision to test and execute the workflow's native image build and
 runner-local TLS registry steps (substitute a private temporary directory for
