@@ -18,8 +18,9 @@ from tests.test_ownership_change import (
 )
 
 
-async def reserve_world(api, seed):
-    world = _seed_weg(seed)
+async def reserve_world(api, seed, paid=True):
+    """The seed WEG with its plan and a draft run; `paid=False` leaves its costs without a bank line (so they can be corrected below it)."""
+    world = _seed_weg(seed, paid=paid)
     plan = await _create_and_finalize_plan(api, world)
     response = await api.post('/api/weg-settlements', json={
         'property_id': world['property'], 'economic_plan_id': plan,
@@ -2810,7 +2811,7 @@ async def test_booking_limits_total_active_payouts_to_confirmed_cost(client_a_ad
 async def test_cost_correction_chain_keeps_payout_cap_and_frozen_references(
         client_a_admin, seed_data, corrected_gross, amount, status):
     api = client_a_admin
-    w = await reserve_world(api, seed_data)
+    w = await reserve_world(api, seed_data, paid=False)
     evidence = await reserve_evidence(api, w)
     original = await payment(api, w, '4000.00', kind='RUECKLAGENENTNAHME', direction='OUT', evidence=evidence)
     before = (await api.get(f'/api/payments/{original}')).json()
@@ -3003,7 +3004,7 @@ async def test_adjustment_net_withdrawals_follow_the_receipt_correction_chain(cl
 @pytest.mark.asyncio
 async def test_positive_adjustment_can_reduce_a_receipt_whose_corrected_gross_is_lower(client_a_admin, seed_data):
     api = client_a_admin
-    w = await reserve_world(api, seed_data)
+    w = await reserve_world(api, seed_data, paid=False)
     sources = await reserve_evidence(api, w)
     await payment(api, w, '1200.00', kind='RUECKLAGENENTNAHME', direction='OUT', evidence=sources)
     corrected = await api.post(f"/api/cost-entries/{w['ce_garten']}/correction", json={'gross_amount': '500.00'})

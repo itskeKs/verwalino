@@ -2294,6 +2294,30 @@ WEG)”, #900); the PDF has the same blocks and rows.
 | Before: Anna (seller) | [view](docs/assets/design/weg-unit-spitze/before-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-anna-360.png) |
 | After: Anna, no Spitze | [view](docs/assets/design/weg-unit-spitze/after-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-anna-360.png) |
 
+### WEG annual statement: costs by payment (#903)
+
+From engine `m4.15.0` a cost line names its payment instead of its service days: the note under the position reads
+“gezahlt am 15.07.2024” (several bank lines: the dates separated by commas), “laut Erklärung gezahlt am 30.12.2024” for a
+payment the manager declared, and for a part payment “(Zahlung 500,00 € von 1.200,00 €)” after the date. Only heating and
+hot water keep a time share (“92 / 365 Tage” in the PDF column “Zeitanteil”). Page and PDF carry one sentence above the owner
+blocks (below the cost table in the PDF): “Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder
+vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.”
+A statement of an earlier engine shows neither the sentence nor the payment notes.
+
+A refusal of “Berechnen” or “Finalisieren” because payments are unknown is shown in the red “Fehler:” card with its German
+message, naming the invoice and both ways out. Its costs open the `card` section “Zahlung der Kosten klären” in the draft
+form, above “Datengrundlage bestätigen”: one `fieldset` per cost, its legend “<Kostenart> · Rechnung <Nr.> vom TT.MM.JJJJ ·
+offen <Betrag>”, a select “Zahlung · <Kostenart> · Rechnung <Nr.>” (“Bitte wählen”, “Gezahlt am Datum”, “Im Abrechnungsjahr nicht gezahlt”) and, for “Gezahlt am …”, a date field “Zahlungsdatum · …” and a select
+“Gemeinschaftskonto · …” with the accounts of the object except deposit accounts. A date without an account is refused in
+German before anything is sent: “<Kostenart>: Bitte geben Sie das Zahlungsdatum und das Gemeinschaftskonto der Zahlung an.”
+The form uses the existing `form-grid`, labels and selects, wraps at 360 px and needs no horizontal scrolling.
+
+| WEG costs by payment (#903) | 1280 px | 360 px |
+| --- | --- | --- |
+| The card after a refusal | [view](docs/assets/design/weg-cost-payments/declaration-open-1280.png) | [view](docs/assets/design/weg-cost-payments/declaration-open-360.png) |
+| A payment declared with date and account | [view](docs/assets/design/weg-cost-payments/declaration-chosen-1280.png) | [view](docs/assets/design/weg-cost-payments/declaration-chosen-360.png) |
+| The statement lines with their payment notes | [view](docs/assets/design/weg-cost-payments/statement-1280.png) | [view](docs/assets/design/weg-cost-payments/statement-360.png) |
+
 ### WEG annual statement: the resolution of the owners' meeting (#900)
 
 A finalized statement shows the card “Beschluss der Eigentümerversammlung” (a `card` section with that label, below

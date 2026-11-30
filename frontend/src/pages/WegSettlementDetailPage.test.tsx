@@ -653,3 +653,58 @@ it("still names the key date of the statement when the link froze no recipients 
   expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
   expect(screen.getByLabelText("Hausgeld-Abgleich · Berta Neu")).toHaveTextContent("am Stichtag 31.12.2026 zugerechnet");
 });
+
+const unpaidGarden = { code: "cost_payment_missing", component: "cost_payments", cost_entry_id: "cost-1", label: "Gartenpflege", document_number: "RE-1",
+  invoice_date: "2024-12-28", gross_amount: "480.00", remainder: "480.00" };
+function refuseFirstCompute() {
+  const fetchMock = install(); const original = fetchMock.getMockImplementation()!;
+  let computes = 0;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url.endsWith("/compute") && init?.method === "POST") {
+      computes += 1;
+      if (computes === 1) return json({ detail: { code: "financial_inputs_incomplete", blockers: [unpaidGarden],
+        message: "Für „Gartenpflege“ (Rechnung RE-1 vom 28.12.2024 über 480,00 €) liegt keine Zahlung vor." } }, 422);
+    }
+    if (url.startsWith("/api/bank-accounts")) return json([{ id: "giro", label: "Girokonto", account_type: "LAUFEND" }, { id: "kaution", label: "Kaution", account_type: "KAUTION" }]);
+    return original(url, init);
+  });
+  return { fetchMock, computes: () => computes };
+}
+const computeBodies = (fetchMock: ReturnType<typeof install>) =>
+  fetchMock.mock.calls.filter(([url]) => url.endsWith("/compute")).map(([, init]) => JSON.parse(init!.body as string));
+
+it("opens the declaration of a cost without a payment and sends the declared date and account with the next calculation (#903)", async () => {
+  const { fetchMock, computes } = refuseFirstCompute(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/liegt keine Zahlung vor/)).toBeVisible();
+  expect(computeBodies(fetchMock)[0].cost_payments).toBeUndefined();
+  fireEvent.change(await screen.findByRole("combobox", { name: /^Zahlung · Gartenpflege · Rechnung RE-1/ }), { target: { value: "paid" } });
+  fireEvent.change(screen.getByLabelText(/Zahlungsdatum · Gartenpflege/), { target: { value: "2024-12-30" } });
+  expect(await screen.findByRole("option", { name: "Girokonto" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Kaution" })).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: /^Gemeinschaftskonto · Gartenpflege/ }), { target: { value: "giro" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(computes()).toBe(2));
+  expect(computeBodies(fetchMock)[1].cost_payments).toEqual([{ cost_entry_id: "cost-1", paid_on: "2024-12-30", bank_account_id: "giro" }]);
+});
+
+it("declares a cost as not paid in the year without a date and an account, and refuses a date without an account (#903)", async () => {
+  const { fetchMock, computes } = refuseFirstCompute(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  const choose = await screen.findByRole("combobox", { name: /^Zahlung · Gartenpflege/ });
+  fireEvent.change(choose, { target: { value: "paid" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/Gartenpflege: Bitte geben Sie das Zahlungsdatum und das Gemeinschaftskonto/)).toBeVisible();
+  expect(computes()).toBe(1);
+  fireEvent.change(choose, { target: { value: "unpaid" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(computes()).toBe(2));
+  expect(computeBodies(fetchMock)[1].cost_payments).toEqual([{ cost_entry_id: "cost-1", paid_on: null, bank_account_id: null }]);
+});
+
+it.each([["m4.15.0", true], ["m4.14.0", false]])("explains the payment-year rule only for a statement of engine %s: %s (#903)", async (engine, shown) => {
+  install([{ ...draft(), status: "finalized", engine_version: engine, lines: [frozenLine("seller", seller, "7200.00")] }]); show();
+  await screen.findByRole("heading", { name: "Anna Alt" });
+  const rule = /Kosten werden im Jahr der Zahlung berücksichtigt/;
+  if (shown) expect(screen.getByText(rule)).toBeVisible(); else expect(screen.queryByText(rule)).toBeNull();
+});

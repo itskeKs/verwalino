@@ -317,10 +317,16 @@ def build_weg_jahresabrechnung_html(
             f"<th>Kostenart</th><th>Schluessel</th><th class='num'>Gesamtkosten</th>"
             f"<th>Anteil (Basis)</th><th>Zeitanteil</th><th class='num'>Ihr Betrag</th>"
             f"</tr></thead><tbody>{''.join(rows)}</tbody></table>")
+        # From m4.15.0 a cost belongs to the year it was paid (#903); statements of an earlier engine show no such sentence.
+        cost_rule = (
+            '<p>Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder vom Verwalter '
+            'erklärtes Zahlungsdatum, je Zeile angegeben); Heizung und Warmwasser (zentral) folgen ihrem '
+            'Verbrauchszeitraum, ihr Zeitanteil steht in der Spalte „Zeitanteil“.</p>'
+            if not no_costs and _engine_version_at_least((run.snapshot_payload or {}).get('engine_version'), 'm4.15.0') else '')
         owner_blocks.append(
             f"<div class='owner-block'>"
             f"<div class='owner-name'>{_esc(owner_name)}</div>"
-            f"{cost_table}{balance_section}</div>"
+            f"{cost_table}{cost_rule}{balance_section}</div>"
         )
 
     # Object-wide reserve development table.

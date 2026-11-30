@@ -6,6 +6,7 @@ from pytest_bdd import given, when, then, scenarios
 
 from tests.bdd.steps.browser_common import capture_amount_form
 from tests.bdd.steps.browser_setup import create
+from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
@@ -214,6 +215,8 @@ def reserve_correction_property(world, seed_data, *, scoped=True, actor=None):
             'tenant_distribution_key': 'MEA', 'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
         response = world.act('POST', f"/api/cost-entries/{cost['id']}/confirm")
         assert response.status_code == 200, response.text
+        if code != 'ERHALTUNGSRUECKLAGE':
+            pay_cost(world, w['bank_giro'], cost['id'], amount, '2025-06-03')  # charged in the year it was paid (#903)
     return w
 
 
@@ -273,6 +276,7 @@ def positive_adjustment(world, reserve_scenario):
         'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31',
         'gross_amount': '1200.00', 'tenant_apportionable': 'UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    pay_cost(world, w['bank_giro'], cost['id'], '1200.00', '2025-06-03')  # charged in the year it was paid (#903)
     w['ce_garten'] = cost['id']
     evidence = world.run(reserve_evidence(world.actor, w))
     w['adjustment_refusal'] = world.act('POST', f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
@@ -600,6 +604,7 @@ def finalize_plain_asset_report(world, reserve_scenario):
         'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31',
         'gross_amount': '50.00', 'tenant_apportionable': 'UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    pay_cost(world, w['bank_giro'], cost['id'], '50.00', '2025-06-03')  # charged in the year it was paid (#903)
     evidence = world.run(reserve_evidence(world.actor, {**w, 'ce_garten': cost['id']}))
     response = world.act('POST', f"/api/weg-settlements/{report['id']}/reserve-ledger/overrides", json={
         'component': 'ADJUSTMENT', 'amount': '-50.00', 'reason': 'Begründete Rücklagenkorrektur',
@@ -821,6 +826,7 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
         'gross_amount': '1200.00', 'tenant_apportionable': 'UMLAGEFAEHIG', 'source': 'MANUAL'})
     response = world.act('POST', f"/api/cost-entries/{cost['id']}/confirm")
     assert response.status_code == 200, response.text
+    pay_cost(world, w['bank_giro'], cost['id'], '1200.00', '2025-06-03')  # charged in the year it was paid (#903)
     meeting = create(world, '/api/meetings', {'property_id': w['property'], 'meeting_date': '2025-01-15', 'meeting_type': 'ORDENTLICH'})
     assert world.act('POST', f"/api/meetings/{meeting['id']}/hold").status_code == 200
     resolution = create(world, '/api/meetings/resolutions', {'meeting_id': meeting['id'],

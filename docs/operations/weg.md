@@ -133,6 +133,31 @@ statement links its own resolution. Statements finalized by an engine before `m4
 like the addressees of a dated document: the person of a recipient cannot be erased while the statement is retained
 ([M4 §2.2](../m4-weg-abrechnung.md#22-what-the-annual-settlement-discloses-per-owner)).
 
+## Costs in the annual settlement: the year they were paid
+
+A cost belongs to the year in which it was **paid**, whatever its service period (#903, engine `m4.15.0`, owner decisions
+on #787 and #903); only heating and hot water (`Heizung zentral`, `Warmwasser zentral`) follow their consumption period by
+days. Example: building insurance 3.650,00 € for 01.07.2024–30.06.2025 paid on 15.07.2024 is charged 3.650,00 € in 2024
+and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charged 1.932,00 € in 2024 (92 days) and 5.733,00 € in
+2025 (273 days). Each cost line names its payment: „gezahlt am 15.07.2024“, and for a part payment „(Zahlung 500,00 € von
+1.200,00 €)“.
+
+- **Proof of payment.** An outgoing bank line of a community account (Girokonto or Rücklagenkonto of the statement's
+  accounting scope, never a Kautionskonto) that is assigned to the cost under „Bankkonten“. Its value date decides the year;
+  a corrected cost keeps the lines assigned to its predecessors. A reserve payout (`RUECKLAGENENTNAHME`) is a transfer that tops up
+  the current account, not a payment of the cost: the supplier's payment from the current account is the proof, and the
+  reserve financing of the repair is deducted from it (ADR-0013).
+- **Unknown is not zero.** „Berechnen“ and „Finalisieren“ refuse, in German, while an outgoing bank line of the year on a
+  community account is still „Neu“, and for every cost invoiced up to the end of the year that is not fully proven by bank
+  lines. The refusal names the invoice; its card „Zahlung der Kosten klären“ offers, per cost, „Gezahlt am Datum“
+  (date and community account) or „Im Abrechnungsjahr nicht gezahlt“. The declaration covers the whole open
+  amount of the cost, is saved with „Datengrundlage bestätigen“ and counts only for this statement; a payment dated after
+  the year, or „nicht gezahlt“, charges nothing in this year, and the same cost is asked again in the next year.
+- **Finalized statements** keep their figures, hash and PDF. A cost chain that a statement of an earlier engine charged by days
+  keeps the day share for its remaining days: after 1.840,00 € in 2024 the insurance above charges 1.810,00 € in 2025. Drafts
+  follow the new rule at their next calculation. A payment above what finalized statements left of a cost refuses the
+  calculation, naming the cost.
+
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction

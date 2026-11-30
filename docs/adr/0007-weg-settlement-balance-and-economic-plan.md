@@ -349,3 +349,19 @@ transaction of every recipient with that of the link), so a later transaction ad
 resolution. The recipient table is retained and its persons are bound like the addressees of a dated document (#207).
 The liability of co-owners for each other's share (#785, question 3) and the transfer of the Spitze to the owner's
 current account (#903) are not decided here.
+
+## Amendment 2026-11-30 (#903)
+
+The costs of the Abrechnungsspitze belong to the year in which they were paid, not to the year of their service period
+(owner decisions on #787, 2026-11-22 and 2026-11-23, which replace the provisional day-share rule of #403, and on #903,
+2026-11-28). Only heating and hot water (`HEIZUNG_ZENTRAL`, `WARMWASSER_ZENTRAL`) follow their consumption period, by days as
+before; the metering service follows the year of payment. A payment is an assigned outgoing bank line on a community account
+(`LAUFEND` or `RUECKLAGE`) of the statement's accounting scope, dated by its value date; a `RUECKLAGENENTNAHME` is a transfer
+that tops up the current account and never a payment of a cost, so reserve financing (ADR 0013) is deducted from the amount
+paid to the supplier and never counted a second time. A cost without a bank line is not guessed: the calculation is refused
+until the manager assigns a line or declares one payment date and one community account for the remainder, or that it was not
+paid in the year (the declaration is part of the attested coverage, like the paid advances). What finalized statements charged
+caps what a later statement may charge for the same cost chain; a chain that a statement of an engine before `m4.15.0` charged
+by days keeps the day share for its remaining days. Engine `m4.15.0`; finalized statements keep figures, hash and PDF
+(ADR 0003), drafts follow the new rule at their next computation. Details and examples:
+[../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §4.3.2.

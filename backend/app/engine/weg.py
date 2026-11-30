@@ -14,10 +14,13 @@ Flow (m4 section 10.1):
      inconsistent reserve) -- escalate, never emit a plausible-but-wrong bill.
   2. build each unit's gap-free OWNER cover (build_owner_cover).
   3. for every cost position:
-       - the amount to distribute is the position's effective total WINDOWED to
-         the settlement period for weighted keys (inclusive day share,
-         ADR-0004, mirroring M3 #122); a cross-year service period therefore
-         contributes only its days of the settlement year.
+       - the amount to distribute is what was PAID inside the settlement period
+         for a payment-year position (#903, engine m4.15.0: every cost except
+         heating and hot water, whose consumption period decides), after reserve
+         financing; any other position is its effective total WINDOWED to the
+         settlement period for weighted keys (inclusive day share, ADR-0004,
+         mirroring M3 #122): a cross-year service period contributes only its
+         days of the settlement year.
        - if reserve_relevant: it is a RESERVE CONTRIBUTION (Vermoegensbildung),
          distributed to owners by key but summed into the reserve subtotal, NOT
          into OWNER_COST_TOTAL (m4 section 3).
@@ -60,6 +63,8 @@ from app.engine.rounding import (
 )
 from app.engine.types import (
     ALL_KEYS,
+    CHARGE_PAYMENT_YEAR,
+    CHARGE_SERVICE_PERIOD,
     COST_GROUP_NICHT_UMLAGEFAEHIG,
     COST_GROUP_UMLAGEFAEHIG,
     DIRECT_KEYS,
@@ -107,6 +112,27 @@ class WegShareSumError(WegValidationError):
         super().__init__(
             f"Co-owner shares of unit {unit_number} ({unit_id}) sum to {share_sum} on "
             f"[{span_start}..{span_end}], neither 1 nor 100 (escalate, #404)."
+        )
+
+
+class WegCostCapError(WegValidationError):
+    """A cost paid in the period exceeds what finalized statements left of it (#903).
+
+    The payments of the period plus what finalized statements already charged for the cost would
+    exceed its gross amount: the same money counted twice. Structured so the service answers with a
+    code and the cost, never by parsing the message.
+    """
+
+    def __init__(self, pos: WegCostPositionInput, paid: Decimal, charged_before: Decimal) -> None:
+        self.cost_entry_id = pos.cost_entry_id
+        self.category_code = pos.category_code
+        self.label = pos.label
+        self.gross_amount = pos.gross_amount
+        self.paid_in_period = paid
+        self.charged_before = charged_before
+        super().__init__(
+            f"Cost {pos.category_code} ({pos.cost_entry_id}): {paid} paid in the period plus {charged_before} "
+            f"charged by finalized statements exceed its gross amount {pos.gross_amount} (escalate, #903)."
         )
 
 
@@ -201,19 +227,36 @@ def _effective_total(pos: WegCostPositionInput) -> Decimal:
     return pos.gross_amount - pos.reserve_funded_amount
 
 
+def payment_year_charge(pos: WegCostPositionInput) -> tuple[Decimal, Decimal, Decimal]:
+    """(gross charged, reserve financing deducted, net for the owners) of a PAYMENT_YEAR position (#903).
+
+    The gross charged is what was paid inside the settlement period. Reserve financing (ADR-0013) is
+    deducted from it, at most that amount; what the financing exceeds the payments of this period
+    stays to be deducted in the next period that charges the cost, so what earlier statements
+    deducted (`reserve_deducted_before`) is not deducted twice.
+    """
+    charged = pos.paid_in_period
+    open_financing = max(Decimal("0.00"), pos.reserve_funded_amount - pos.reserve_deducted_before)
+    deducted = min(max(charged, Decimal("0.00")), open_financing)
+    return charged, deducted, charged - deducted
+
+
 def _windowed_effective_total(
     pos: WegCostPositionInput, period_start: date, period_end: date
 ) -> Decimal:
-    """The effective total attributable to the settlement period (ADR-0004).
+    """The effective total attributable to the settlement period (ADR-0004, #903).
 
-    A service period crossing the settlement boundary contributes only its
-    inclusive day share (cumulative cents via day_share_for_period, the same
-    windowing the M3 tenant side has used since #122); adjacent years
-    telescope exactly back to the effective total. The window applies to the
-    effective total, i.e. after reserve financing (ADR-0013). Direct keys
+    A PAYMENT_YEAR position is what was paid inside the period, after reserve financing. Any other
+    service period crossing the settlement boundary (heating and hot water, and a chain that a
+    finalized statement of an earlier engine charged that way) contributes only its inclusive day
+    share (cumulative cents via day_share_for_period, the same windowing the M3 tenant side has used
+    since #122); adjacent years telescope exactly back to the effective total. The window applies to
+    the effective total, i.e. after reserve financing (ADR-0013). Direct keys
     (EXTERNE_ABRECHNUNG / MANUELLER_BETRAG) keep their explicit per-unit
     amounts (m4 section 4.5) and are not windowed.
     """
+    if pos.charge_basis == CHARGE_PAYMENT_YEAR:
+        return payment_year_charge(pos)[2]
     total = _effective_total(pos)
     if pos.owner_distribution_key in WEIGHTED_KEYS:
         return day_share_for_period(
@@ -356,11 +399,25 @@ def _validate(inp: WegSettlementInput) -> None:
         raise WegValidationError("WEG settlement has no units")
 
     for pos in inp.cost_positions:
-        if pos.reserve_funded_amount < 0 or (pos.reserve_funded_amount and _effective_total(pos) < 0):
+        if pos.charge_basis not in (CHARGE_SERVICE_PERIOD, CHARGE_PAYMENT_YEAR):
+            raise WegValidationError(
+                f"Cost position {pos.category_code} ({pos.cost_entry_id}) has unknown charge basis {pos.charge_basis}"
+            )
+        if pos.charge_basis == CHARGE_PAYMENT_YEAR:
+            # What was paid in the period, not the service period, decides (#903): no overlap check, but
+            # the payments of the period and of the statements before must not exceed the gross amount.
+            if pos.reserve_funded_amount < 0 or pos.reserve_funded_amount > pos.gross_amount > 0:
+                raise WegValidationError(
+                    f"Cost position {pos.category_code} ({pos.cost_entry_id}) has invalid reserve financing"
+                )
+            total = pos.paid_in_period + pos.charged_before
+            if (pos.gross_amount >= 0 and total > pos.gross_amount) or (pos.gross_amount < 0 and total < pos.gross_amount):
+                raise WegCostCapError(pos, pos.paid_in_period, pos.charged_before)
+        elif pos.reserve_funded_amount < 0 or (pos.reserve_funded_amount and _effective_total(pos) < 0):
             raise WegValidationError(
                 f"Cost position {pos.category_code} ({pos.cost_entry_id}) has invalid reserve financing"
             )
-        if (
+        if pos.charge_basis == CHARGE_SERVICE_PERIOD and (
             day_count(
                 max(pos.service_period_from, inp.period_start),
                 min(pos.service_period_to, inp.period_end),
@@ -441,7 +498,7 @@ def _distribute_one_position(
     units: list[UnitInput],
     period_start: date,
     period_end: date,
-) -> list[tuple[uuid.UUID, Decimal, Decimal | None, Decimal | None, int, int]]:
+) -> list[tuple[uuid.UUID, Decimal, Decimal | None, Decimal | None, int | None, int | None]]:
     """Build the rounded per-UNIT cells for ONE position (#899).
 
     Returns tuples
@@ -460,8 +517,10 @@ def _distribute_one_position(
     total = _windowed_effective_total(pos, period_start, period_end)
     sp_from = pos.service_period_from
     sp_to = pos.service_period_to
-    sp_total = day_count(sp_from, sp_to)
-    billed = overlap_days(sp_from, sp_to, period_start, period_end)
+    # A PAYMENT_YEAR position has no days: what was paid in the period is charged, whatever the service period.
+    by_payment = pos.charge_basis == CHARGE_PAYMENT_YEAR
+    sp_total = None if by_payment else day_count(sp_from, sp_to)
+    billed = None if by_payment else overlap_days(sp_from, sp_to, period_start, period_end)
 
     # spec: (unit_id, exact_weight, base_share, base_total)
     cell_specs: list[tuple[uuid.UUID, Fraction, Decimal | None, Decimal | None]] = []
@@ -634,7 +693,7 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
         # yields several cells; sum them -- already cent-exact per cell, add without re-rounding).
         per_owner: dict[
             uuid.UUID,
-            tuple[Decimal, Decimal | None, Decimal | None, int, int],
+            tuple[Decimal, Decimal | None, Decimal | None, int | None, int | None],
         ] = {}
         # value: (amount, base_share, base_total, billed_days, sp_total)
         for unit_id, unit_amount, base_share, base_total, billed, sp_total in cells:
@@ -653,7 +712,7 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
                         p_amt + amount,
                         p_bs,
                         p_bt,
-                        max(p_billed, billed),
+                        None if billed is None else max(p_billed or 0, billed),
                         p_sp,
                     )
 
@@ -851,12 +910,36 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
     )
 
 
+def _german_date(day: date) -> str:
+    return day.strftime("%d.%m.%Y")
+
+
+def _german_money(amount: Decimal) -> str:
+    return f"{amount:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _payment_note(pos: WegCostPositionInput) -> str:
+    """When a PAYMENT_YEAR position was paid: the value dates of its bank lines and a declared date (#903)."""
+    parts = []
+    if pos.evidence_dates:
+        parts.append("gezahlt am " + ", ".join(_german_date(day) for day in pos.evidence_dates))
+    if pos.declared_date is not None:
+        parts.append("laut Erklärung gezahlt am " + _german_date(pos.declared_date))
+    note = "; ".join(parts)
+    if pos.paid_in_period != pos.gross_amount:
+        note += f" (Zahlung {_german_money(pos.paid_in_period)} € von {_german_money(pos.gross_amount)} €)"
+    return note
+
+
 def _position_note(pos: WegCostPositionInput) -> str:
     """A short, prueffest note for a WEG position line (m4 section 3/4)."""
     if pos.reserve_relevant:
         return "Zufuehrung Erhaltungsruecklage (keine Kostenumlage)"
+    base = ""
     if pos.cost_group == COST_GROUP_NICHT_UMLAGEFAEHIG:
-        return "nicht umlagefaehig (Eigentuemerkosten)"
-    if pos.owner_distribution_key == "EXTERNE_ABRECHNUNG":
-        return "extern abgerechnet"
-    return ""
+        base = "nicht umlagefaehig (Eigentuemerkosten)"
+    elif pos.owner_distribution_key == "EXTERNE_ABRECHNUNG":
+        base = "extern abgerechnet"
+    if pos.charge_basis == CHARGE_PAYMENT_YEAR:
+        return " · ".join(part for part in (base, _payment_note(pos)) if part)
+    return base
