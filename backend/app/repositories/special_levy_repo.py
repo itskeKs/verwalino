@@ -1,9 +1,11 @@
 """Tenant-scoped levy authority and frozen allocation reads under native RLS."""
-from sqlalchemy import select, text
+from sqlalchemy import and_, select, text
 
 from app.models.owners_meeting import OwnersMeeting
 from app.models.resolution import Resolution
 from app.models.special_levy import SpecialLevy, SpecialLevyAllocation, counting_allocation
+from app.models.unit import Unit
+from app.repositories.unit_repo import unit_number_order
 
 
 class SpecialLevyRepository:
@@ -26,10 +28,17 @@ class SpecialLevyRepository:
         await self.db.refresh(levy)
 
     async def allocations(self, levy_id):
-        return list((await self.db.scalars(select(SpecialLevyAllocation).where(
+        """The counting shares of a levy by unit number in natural order, as the list shows them.
+
+        The unit number is what an export and an import keep; the ids are new after an import and only end the order.
+        """
+        return list((await self.db.scalars(select(SpecialLevyAllocation).join(Unit, and_(
+            Unit.organization_id == SpecialLevyAllocation.organization_id, Unit.id == SpecialLevyAllocation.unit_id,
+        )).where(
             SpecialLevyAllocation.organization_id == self.org, SpecialLevyAllocation.special_levy_id == levy_id,
             counting_allocation(),
-        ).order_by(SpecialLevyAllocation.unit_id, SpecialLevyAllocation.owner_profile_id))).all())
+        ).order_by(unit_number_order(), SpecialLevyAllocation.unit_id, SpecialLevyAllocation.owner_profile_id,
+                   SpecialLevyAllocation.id))).all())
 
     async def resolution(self, resolution_id, property_id):
         return await self.db.scalar(select(Resolution).join(OwnersMeeting,

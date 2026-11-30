@@ -14,6 +14,7 @@ from datetime import date
 from typing import Sequence
 
 from sqlalchemy import case, func, select, text
+from sqlalchemy.orm import aliased
 from fastapi import HTTPException
 
 from app.models.payment import Payment
@@ -42,8 +43,23 @@ class PaymentRepository(TenantRepository[Payment]):
     # ------------------------------------------------------------------
     # General queries
     # ------------------------------------------------------------------
+    @staticmethod
+    def _newest_first():
+        """The order of the payment list and its CSV export: newest value date first, then newest booking first.
+
+        A Storno copies its original's value date and, for this order, its booking time too: it stays next to the
+        payment it reverses, below it. The group id (the original's) and the Storno flag end the order, so rows
+        that tie on every other key come out the same on every read.
+        """
+        original = aliased(Payment)
+        original_created = (select(original.created_at)
+            .where(original.organization_id == Payment.organization_id, original.id == Payment.reverses_id)
+            .correlate(Payment).scalar_subquery())
+        return (Payment.value_date.desc(), func.coalesce(original_created, Payment.created_at).desc(),
+                func.coalesce(Payment.reverses_id, Payment.id), Payment.reverses_id.is_not(None))
+
     async def list_all_ordered(self) -> Sequence[Payment]:
-        stmt = self._base_query().order_by(Payment.value_date.desc(), Payment.created_at.desc())
+        stmt = self._base_query().order_by(*self._newest_first())
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
@@ -75,7 +91,7 @@ class PaymentRepository(TenantRepository[Payment]):
             stmt = stmt.where(Payment.cancelled_at.is_not(None))
         elif status is not None:
             stmt = stmt.where(Payment.status == status, Payment.cancelled_at.is_(None))
-        stmt = stmt.order_by(Payment.value_date.desc(), Payment.created_at.desc())
+        stmt = stmt.order_by(*self._newest_first())
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
@@ -84,7 +100,7 @@ class PaymentRepository(TenantRepository[Payment]):
         stmt = (
             self._base_query()
             .where(Payment.lease_agreement_id == lease_agreement_id)
-            .order_by(Payment.value_date, Payment.created_at)
+            .order_by(Payment.value_date, Payment.created_at, Payment.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -141,7 +157,7 @@ class PaymentRepository(TenantRepository[Payment]):
         stmt = (
             self._base_query()
             .where(Payment.owner_profile_id == owner_profile_id)
-            .order_by(Payment.value_date, Payment.created_at)
+            .order_by(Payment.value_date, Payment.created_at, Payment.id)
         )
         if property_id is not None:
             stmt = stmt.where(Payment.property_id == property_id)
