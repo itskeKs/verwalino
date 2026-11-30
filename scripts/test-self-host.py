@@ -2967,15 +2967,31 @@ class ArchiveContractTests(unittest.TestCase):
         tree = ast.parse((ROOT / "backend/app/selfhost_backup.py").read_text())
         return next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
 
-    def test_every_action_the_script_calls_is_accepted_by_the_module(self):
-        called = set(re.findall(r"\barchive_tool ([a-z][a-z-]*)", self.script_source()))
+    # The actions the self-host.sh of every release from v0.1.0 to v0.5.0 calls. Installed copies of
+    # those scripts keep calling them after an update, so this list only ever grows.
+    RELEASED_ACTIONS = frozenset({
+        "check-documents", "discard-documents", "document-state", "pack", "rollback-documents",
+        "stage-documents", "swap-documents", "target", "verify"})
+
+    def accepted_actions(self):
         accepted = {comparator.value for compare in ast.walk(self.module_main())
                     if isinstance(compare, ast.Compare) and isinstance(compare.left, ast.Name)
                     and compare.left.id == "action" and isinstance(compare.ops[0], ast.Eq)
                     for comparator in compare.comparators if isinstance(comparator, ast.Constant)}
-        self.assertTrue(called, "no archive_tool call found in scripts/self-host.sh")
         self.assertTrue(accepted, "no action comparison found in main() of backend/app/selfhost_backup.py")
-        self.assertEqual(sorted(called - accepted), [], "actions of self-host.sh that main() does not accept")
+        return accepted
+
+    def test_every_action_the_script_calls_is_accepted_by_the_module(self):
+        called = set(re.findall(r"\barchive_tool ([a-z][a-z-]*)", self.script_source()))
+        self.assertTrue(called, "no archive_tool call found in scripts/self-host.sh")
+        self.assertEqual(sorted(called - self.accepted_actions()), [],
+                         "actions of self-host.sh that main() does not accept")
+
+    def test_the_module_still_accepts_every_action_of_a_released_script(self):
+        # Renaming an action in the script and the module together passes the test above and
+        # breaks every installed script; only a fixed list catches that.
+        self.assertEqual(sorted(self.RELEASED_ACTIONS - self.accepted_actions()), [],
+                         "released actions that main() no longer accepts")
 
     def test_the_script_passes_the_module_the_work_and_documents_directories_last_and_in_order(self):
         _, found, rest = self.script_source().partition("\narchive_tool() {")
