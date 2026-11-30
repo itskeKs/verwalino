@@ -240,6 +240,7 @@ PROBES: dict[str, Probe] = {
     "PUT /api/payments/sepa/accounts/{bank_id}/creditor": Probe(row("bank_account", bank_id="id"), body=CREDITOR),
     "PUT /api/payments/sepa/mandates/{mandate_id}": Probe(row("sepa_mandate", mandate_id="id"), body={"sequence_type": "FRST", "last_used_on": None}),
     # app/api/settlements.py
+    "DELETE /api/settlements/{run_id}": Probe(run(BK)),
     "GET /api/settlements": Probe(PROPERTY, status=200, because=NO_MATCH),
     "GET /api/settlements/{run_id}": Probe(run(BK)),
     "GET /api/settlements/{run_id}/advance-proposal": Probe(run(BK)),
