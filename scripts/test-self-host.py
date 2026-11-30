@@ -2,6 +2,7 @@
 
 Run in backend/ with uv run python ../scripts/test-self-host.py.
 """
+import ast
 import hashlib
 import errno
 import io
@@ -56,6 +57,25 @@ def build_release_assets(destination):
     shipped = {line.split("  ", 1)[1] for line in (destination / "SHA256SUMS").read_text().splitlines()}
     if shipped != set(RELEASE_ASSETS):
         raise AssertionError(f"RELEASE_ASSETS does not match the release payload: {sorted(shipped ^ set(RELEASE_ASSETS))}")
+
+
+# The options between `run` and the service name in the one compose call that runs the archive module.
+ARCHIVE_RUN_SWITCHES = {"--rm", "--no-deps", "-T"}
+ARCHIVE_RUN_VALUES = {"--user", "--cap-add", "--entrypoint", "--env", "--volume"}
+
+
+def archive_run_options(options):
+    """Split them into sorted switches and flag values; an option not listed above fails the test."""
+    switches, values = [], {}
+    pending = iter(options)
+    for option in pending:
+        if option in ARCHIVE_RUN_SWITCHES:
+            switches.append(option)
+        elif option in ARCHIVE_RUN_VALUES:
+            values.setdefault(option, []).append(next(pending))
+        else:
+            raise AssertionError(f"unexpected option of the archive helper run: {option}")
+    return sorted(switches), values
 
 
 class FormatIsolationTests(unittest.TestCase):
@@ -1617,6 +1637,39 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         archive, = self.update_archives()
         self.assertIn(f"backup kept at {archive}", result.stdout)
 
+    def archive_runs(self):
+        """Every docker call that runs the archive module of the image, as the script made it."""
+        return [call["args"] for call in self.calls()
+                if "run" in call["args"] and "-m" in call["args"]
+                and call["args"][call["args"].index("-m") + 1] == "app.selfhost_backup"]
+
+    def test_restore_runs_every_archive_helper_with_its_exact_privileges_and_arguments(self):
+        self.init()
+        backup = self.run_script("backup")
+        self.assertEqual(backup.returncode, 0, backup.stderr)
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        restore = self.run_script("restore", str(archive), "--yes", input="")
+        self.assertEqual(restore.returncode, 0, restore.stdout + restore.stderr)
+        runs = self.archive_runs()
+        actions = {args[args.index("app.selfhost_backup") + 1] for args in runs}
+        self.assertLessEqual({"pack", "verify", "swap-documents"}, actions, "backup and restore must both be covered")
+        for args in runs:
+            with self.subTest(action=args[args.index("app.selfhost_backup") + 1]):
+                run_at = args.index("run")
+                service_at = args.index("app", run_at)
+                switches, values = archive_run_options(args[run_at + 1:service_at])
+                # A one-shot container without dependent services, running python as root
+                # with only the two added capabilities, and one private bind at /backup.
+                self.assertEqual(switches, ["--no-deps", "--rm", "-T"])
+                volume, = values.pop("--volume")
+                self.assertTrue(volume.startswith("/") and volume.endswith(":/backup"), volume)
+                self.assertEqual(values, {
+                    "--user": ["0:0"], "--cap-add": ["CHOWN", "DAC_OVERRIDE"], "--entrypoint": ["python"],
+                    "--env": [f"BACKUP_OWNER={os.getuid()}:{os.getgid()}"]})
+                self.assertEqual(args[service_at + 1:service_at + 3], ["-m", "app.selfhost_backup"])
+                # The module reads them as the work directory and the documents directory, in this order.
+                self.assertEqual(args[-2:], ["/backup", "/data/documents"])
+
     def image_without_archive_module(self):
         self.env["FAKE_NO_ARCHIVE_MODULE"] = "1"
 
@@ -2878,13 +2931,60 @@ class ReleaseBundleTests(unittest.TestCase):
 
 class ReleaseBundleGuardTests(unittest.TestCase):
     def test_self_host_reads_no_installation_file_the_release_does_not_ship(self):
+        # Coverage, exactly: the scan sees a path written $ROOT/..., ${ROOT}/... or "$ROOT"/....
+        # It does not see a relative path after `cd "$ROOT"` (the second check pins the one such cd),
+        # a path built from $(dirname "$CONFIG")/... (these lie next to the private configuration
+        # and are made by the script itself), or a path built from $0 or BASH_SOURCE (the third check
+        # pins the single BASH_SOURCE that defines ROOT; an unquoted $0 is not seen).
         source = (ROOT / "scripts/self-host.sh").read_text()
         # ROOT is the installation directory. The script creates its own configuration and backups.
         created = {".env.selfhost", "backups"}
         referenced = set(re.findall(r'\$\{?ROOT\}?"?/([\w.][\w./-]*)', source))
         self.assertEqual(sorted(referenced - set(RELEASE_ASSETS.values()) - created), [])
         # A path derived another way would escape the scan above.
+        self.assertEqual(len(re.findall(r'\bcd "?\$\{?ROOT', source)), 1)
         self.assertEqual(len(re.findall(r'BASH_SOURCE|"\$0"', source)), 1)
+
+
+class ArchiveContractTests(unittest.TestCase):
+    """The command line between the installed self-host.sh and the archive module of the app image.
+
+    The two ship separately. `update` replaces the image, and with it app/selfhost_backup.py, but
+    never the installed self-host.sh, which an operator replaces by hand and only when told to. So a
+    script and an image of different releases meet in the field, and the action names the script
+    calls and the two trailing arguments are an interface that must stay stable across versions:
+    never rename or drop an action of main(), never reorder the arguments, and call no new action
+    from the script before every image still in use has it.
+    The module itself is read with ast: running main() would run archive code and change the umask.
+    """
+
+    @staticmethod
+    def script_source():
+        return (ROOT / "scripts/self-host.sh").read_text()
+
+    @staticmethod
+    def module_main():
+        tree = ast.parse((ROOT / "backend/app/selfhost_backup.py").read_text())
+        return next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+
+    def test_every_action_the_script_calls_is_accepted_by_the_module(self):
+        called = set(re.findall(r"\barchive_tool ([a-z][a-z-]*)", self.script_source()))
+        accepted = {comparator.value for compare in ast.walk(self.module_main())
+                    if isinstance(compare, ast.Compare) and isinstance(compare.left, ast.Name)
+                    and compare.left.id == "action" and isinstance(compare.ops[0], ast.Eq)
+                    for comparator in compare.comparators if isinstance(comparator, ast.Constant)}
+        self.assertTrue(called, "no archive_tool call found in scripts/self-host.sh")
+        self.assertTrue(accepted, "no action comparison found in main() of backend/app/selfhost_backup.py")
+        self.assertEqual(sorted(called - accepted), [], "actions of self-host.sh that main() does not accept")
+
+    def test_the_script_passes_the_module_the_work_and_documents_directories_last_and_in_order(self):
+        _, found, rest = self.script_source().partition("\narchive_tool() {")
+        self.assertTrue(found, "archive_tool() not found in scripts/self-host.sh")
+        body = rest.split("\n}\n", 1)[0]
+        trailing = re.findall(r'-m app\.selfhost_backup\s*\\?\s*"\$@"((?: /[\w/]+)+)', body)
+        self.assertEqual([arguments.split() for arguments in trailing], [["/backup", "/data/documents"]])
+        assignments = [ast.unparse(node) for node in ast.walk(self.module_main()) if isinstance(node, ast.Assign)]
+        self.assertIn("work, documents = map(Path, arguments[-2:])", assignments)
 
 
 @unittest.skipUnless("version 3." in MAC_BASH_VERSION, "/bin/bash is unavailable or is not Bash 3.x")
@@ -2900,6 +3000,7 @@ def load_tests(loader, tests, pattern):
     suite.addTests(loader.loadTestsFromTestCase(SiteExtensionTests))
     suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleTests))
     suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleGuardTests))
+    suite.addTests(loader.loadTestsFromTestCase(ArchiveContractTests))
     suite.addTests(Bash32UpdateRestoreTests(name) for name in loader.getTestCaseNames(SelfHostTests)
                    if name.startswith(("test_update_", "test_restore_")))
     return suite
