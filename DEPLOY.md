@@ -533,8 +533,8 @@ Each stable GitHub Release carries flat assets; the installer arranges them
 into the directory layout the helper and Compose file require. The helper reads
 nothing else from the installation directory except what it creates itself (the
 private configuration and `backups/`); `backup`, `update` and `restore` run their
-archive code from the app image. The helper of v0.5.0 did not: see
-[Installations made by the v0.5.0 installer](#installations-made-by-the-v050-installer).
+archive code from the app image. The helper of v0.1.0 to v0.5.0 did not: see
+[Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
 | Release asset | Installed path | Verification |
 | --- | --- | --- |
@@ -913,34 +913,8 @@ bash scripts/self-host.sh restore /private/backups/verwalino-backup-20261030T120
 bash scripts/self-host.sh start
 ```
 
-#### Installations made by the v0.5.0 installer
-
-In these, `backup`, `update` and `restore` do not work. The `scripts/self-host.sh`
-of that release reads `backend/app/selfhost_backup.py` from the installation
-directory, and no release ships that file. `backup` ends with `Could not copy backup
-for publication.` and writes no archive; `restore` ends with `Cannot read the image
-release target.` before it changes anything; `update` stops the app and then fails at
-its automatic backup, leaving configuration and data unchanged and the app stopped
-until `bash scripts/self-host.sh start`. Do not run `update` before the script is
-replaced. Later releases run `python -m app.selfhost_backup` from the app image
-instead, so the archive code always matches the image; the v0.5.0 image already
-contains that module, so no image change is needed.
-
-`update` does not replace `scripts/self-host.sh` itself. Take `self-host.sh`,
-`SHA256SUMS` and `SHA256SUMS.sigstore.json` from a release whose notes say it carries
-the fix, verify the signature of `SHA256SUMS` as in
-[Release assets and manual verification](#release-assets-and-manual-verification),
-check the script against it, and replace the installed copy:
-
-```bash
-# On macOS, replace sha256sum -c with shasum -a 256 -c.
-grep '  self-host.sh$' SHA256SUMS | sha256sum -c - &&
-install -m 755 self-host.sh /path/to/verwalino/scripts/self-host.sh
-```
-
-Until then, copying `/app/app/selfhost_backup.py` out of the image the installation
-runs to `backend/app/selfhost_backup.py` in the installation directory makes the old
-script work.
+An installation made by `install.sh` from a release up to v0.5.0 needs its script or a workaround
+first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
 `backup` works with the app and database running. It writes one private (0600)
 `verwalino-backup-YYYYMMDDTHHMMSSZ.tar`, prints its absolute path and size in
@@ -1070,6 +1044,47 @@ runs these before pytest. Real Caddyfile validation and the complete portable
 stack smoke test require a separately authorized clean Docker host. Unattended update
 automation remains outstanding; this is not yet a general production release.
 
+#### Installations made with a release up to v0.5.0
+
+In an installation made by the `install.sh` of any release from v0.1.0 to v0.5.0,
+`backup`, `update` and `restore` do not work. The `scripts/self-host.sh` of these
+releases reads `backend/app/selfhost_backup.py` from the installation directory, and
+no release ships that file. `backup` ends with `Could not copy backup for publication.`
+and writes no archive; `restore` ends with `Cannot read the image release target.`
+before it changes anything; `update` stops the app and then fails at its automatic
+backup, leaving configuration and data unchanged and the app stopped until
+`bash scripts/self-host.sh start`. Do not run `update` before the script is replaced
+or the workaround below is in place. Later releases run `python -m app.selfhost_backup`
+from the app image instead, so the archive code always matches the image; the image
+of every release up to v0.5.0 already contains that module, so no image change is
+needed.
+
+`update` does not replace `scripts/self-host.sh` itself. What to do depends on the
+release the installation was made from:
+
+- **v0.4.0 and v0.5.0:** their Compose file defines every service the fixed script
+  addresses. Take `self-host.sh`, `SHA256SUMS` and `SHA256SUMS.sigstore.json` from a
+  release whose notes say it carries the fix, verify the signature of `SHA256SUMS` as in
+  [Release assets and manual verification](#release-assets-and-manual-verification),
+  check the script against it, and replace the installed copy:
+
+  ```bash
+  # On macOS, replace sha256sum -c with shasum -a 256 -c.
+  grep '  self-host.sh$' SHA256SUMS | sha256sum -c - &&
+  install -m 755 self-host.sh /path/to/verwalino/scripts/self-host.sh
+  ```
+
+- **v0.1.0 to v0.3.0:** do not replace the script alone. The Compose file of these
+  releases has no `declaration-worker` service, which the fixed script names in
+  `start`, `restore` and `update`, so those commands would fail. Use the workaround
+  below. Replacing the Compose file as well is not covered here: it also sets the
+  environment of the running app, which differs between releases.
+
+The workaround, for every installation of these releases until the script is replaced:
+copy `/app/app/selfhost_backup.py` out of the image the installation runs to
+`backend/app/selfhost_backup.py` in the installation directory. The script of these
+releases then works.
+
 ### Portable update and recovery
 
 Review the release and checkout first. For published images, **run `cosign verify`
@@ -1078,6 +1093,8 @@ certificate identity and OIDC issuer. Digest pinning in the installer does not
 verify signatures or publisher identity. Pause external writers before confirming
 the update and keep them paused until the final diagnostics are accepted.
 The installer stops app writes and uploads before taking its backup.
+An installation made by `install.sh` from a release up to v0.5.0 must not run `update`
+first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
 ```bash
 bash scripts/self-host.sh update --image registry.example.org/verwalino@sha256:<64-hex-digest>
