@@ -174,6 +174,39 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         result = await self._session.execute(stmt)
         return [(row[0], row[1]) for row in result.all()]
 
+    async def weg_cost_entries(
+        self,
+        property_id: uuid.UUID,
+        period_start: date,
+        period_end: date,
+        evidenced_ids: Sequence[uuid.UUID],
+    ) -> Sequence[tuple[CostEntry, CostCategory | None]]:
+        """Active + confirmed costs of a property that a WEG statement of the period may charge (#903).
+
+        A WEG cost belongs to the year it was paid, so the candidates are not those whose service
+        period overlaps the year (`active_cost_entries_for_period` stays the tenant side's read): every
+        active cost invoiced up to the end of the period (it may have been paid in it, or be a payment
+        that is still unknown), every cost whose service period overlaps the period (heating and hot
+        water follow it, and an invoice may come after the year) and every cost with a bank line in the
+        period (`evidenced_ids`, paid before its invoice date). The service decides per cost.
+        """
+        stmt = (
+            select(CostEntry, CostCategory)
+            .outerjoin(CostCategory, CostCategory.id == CostEntry.cost_category_id)
+            .where(CostEntry.organization_id == self._org_id)
+            .where(CostEntry.property_id == property_id)
+            .where(CostEntry.status == "confirmed")
+            .where(CostEntry.superseded_by_id.is_(None))
+            .where(or_(
+                CostEntry.invoice_date <= period_end,
+                and_(CostEntry.service_period_from <= period_end, CostEntry.service_period_to >= period_start),
+                CostEntry.id.in_(list(evidenced_ids)),
+            ))
+            .order_by(CostEntry.service_period_from, CostEntry.id)
+        )
+        result = await self._session.execute(stmt)
+        return [(row[0], row[1]) for row in result.all()]
+
     async def units_for_property(self, property_id: uuid.UUID) -> Sequence[Unit]:
         stmt = (
             self._base_query_for(Unit)

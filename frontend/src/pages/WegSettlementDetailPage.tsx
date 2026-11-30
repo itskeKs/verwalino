@@ -15,6 +15,7 @@ import {
   finalizeWegRun,
   wegRunPdfUrl,
   listProperties,
+  listBankAccounts,
   listOwnerProfiles,
   listPersons,
   derivePaidAdvances,
@@ -24,7 +25,9 @@ import {
   listAgendaItems,
   listResolutions,
 } from "../api/endpoints";
-import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person } from "../api/types";
+import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person, BankAccount, CostPaymentBlocker, CostPaymentIn } from "../api/types";
+import { WegCostPayments } from "../components/WegCostPayments";
+import { costPaymentBlockers, type CostPaymentChoice } from "../lib/costPayments";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { amountInputValue, amountReader } from "../lib/germanAmount";
@@ -155,6 +158,10 @@ export function WegSettlementDetailPage() {
   const [persons, setPersons] = useState<Person[]>([]);
   const [paidOwners, setPaidOwners] = useState<string[]>([]);
   const [paidValues, setPaidValues] = useState<Record<string, string>>({});
+  // The costs whose payment is unknown (#903) with what the manager declared for each, and the accounts to declare from.
+  const [costBlockers, setCostBlockers] = useState<CostPaymentBlocker[]>([]);
+  const [costChoices, setCostChoices] = useState<Record<string, CostPaymentChoice>>({});
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [opening, setOpening] = useState("");
   const [currentOpening, setCurrentOpening] = useState<string | null>(null);
   const [reserveReason, setReserveReason] = useState("");
@@ -177,6 +184,7 @@ export function WegSettlementDetailPage() {
     pageGeneration.current += 1; setBusy(false);
     setLoading(true); setRun(null); setError(null); setActionError(null);
     setPaidOwners([]); setPaidValues({}); setOpening(''); setReserveReason('');
+    setCostBlockers([]); setCostChoices({}); setAccounts([]);
     Promise.all([getWegRun(runId), listProperties(), listOwnerProfiles(), listPersons()])
       .then(async ([r, pr, op, per]) => {
         if (!active) return;
@@ -207,12 +215,21 @@ export function WegSettlementDetailPage() {
   /** The request of the form and the first amount that is no amount; nothing is sent while there is one. */
   function build() {
     const amounts = amountReader();
+    const costPayments: CostPaymentIn[] = [];
+    let costRefusal: { message: string } | null = null;
+    for (const cost of costBlockers) {
+      const choice = costChoices[cost.cost_entry_id];
+      if (choice?.state === "unpaid") costPayments.push({ cost_entry_id: cost.cost_entry_id, paid_on: null, bank_account_id: null });
+      else if (choice?.state === "paid" && choice.date && choice.account) costPayments.push({ cost_entry_id: cost.cost_entry_id, paid_on: choice.date, bank_account_id: choice.account });
+      else if (choice?.state === "paid") costRefusal ??= { message: `${cost.label}: Bitte geben Sie das Zahlungsdatum und das Gemeinschaftskonto der Zahlung an.` };
+    }
     const request: WegComputeRequest = {
       reserve_opening_balance: amounts.optional("Rücklagen-Anfangsbestand", opening, null),
       reserve_override_reason: reserveReason,
       paid_advances: paidOwners.map((id) => ({ owner_profile_id: id, paid_total: amounts.optional(paidLabel(id), paidValues[id] ?? "", "") })),
+      ...(costPayments.length > 0 ? { cost_payments: costPayments } : {}),
     };
-    return { request, refusal: amounts.refusal };
+    return { request, refusal: amounts.refusal ?? costRefusal };
   }
   const paidLabel = (id: string) => `Tatsächlich gezahltes Hausgeld · ${ownerName(id)}`;
 
@@ -230,9 +247,28 @@ export function WegSettlementDetailPage() {
       const result = await fn();
       if (pageGeneration.current === current) { setRun(result); setLedgerRefresh(v => v + 1); }
     } catch (err) {
-      if (pageGeneration.current === current) setActionError(err instanceof ApiError ? err.message : String(err));
+      if (pageGeneration.current === current) {
+        setActionError(err instanceof ApiError ? err.message : String(err));
+        if (err instanceof ApiError) noteCostPayments(err);
+      }
     } finally {
       if (pageGeneration.current === current) setBusy(false);
+    }
+  }
+
+  /** A refusal that names costs without a payment opens the declaration for them; one that says a declaration is moot closes it (#903). */
+  function noteCostPayments(err: ApiError) {
+    const named = costPaymentBlockers(err.payload);
+    if (named.length > 0) {
+      setCostBlockers(previous => [...previous.filter(cost => !named.some(item => item.cost_entry_id === cost.cost_entry_id)), ...named]);
+      if (accounts.length === 0 && run) {
+        void listBankAccounts(run.property_id).then(list => setAccounts(list.filter(account => account.account_type !== "KAUTION")), () => undefined);
+      }
+    }
+    const moot = (err.payload as { cost_entry_id?: unknown } | undefined)?.cost_entry_id;
+    if (err.code === "weg_cost_payment_not_declarable" && typeof moot === "string") {
+      setCostBlockers(previous => previous.filter(cost => cost.cost_entry_id !== moot));
+      setCostChoices(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== moot)));
     }
   }
 
@@ -349,6 +385,8 @@ export function WegSettlementDetailPage() {
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
             </label>
           </div>
+      {costBlockers.length > 0 && <WegCostPayments costs={costBlockers} accounts={accounts} choices={costChoices}
+        onChange={(costId, choice) => setCostChoices(previous => ({ ...previous, [costId]: choice }))} />}
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
             <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
@@ -374,8 +412,9 @@ export function WegSettlementDetailPage() {
 
       {run.lines.length === 0 ? (
         <p className="empty-hint">Noch nicht berechnet. Klicken Sie „Berechnen".</p>
-      ) : (
-        ownerIds.map((oid) => (
+      ) : (<>
+        {engineVersionAtLeast(run.engine_version, "m4.15.0") && <p>Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.</p>}
+        {ownerIds.map((oid) => (
           <div className="card" key={oid} style={{ marginBottom: "1rem" }}>
             <h3 style={{ marginTop: 0 }}>{ownerName(oid === "—" ? null : oid)}</h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
@@ -433,8 +472,8 @@ export function WegSettlementDetailPage() {
               </table>
             </div>}
           </div>
-        ))
-      )}
+        ))}
+      </>)}
     </div>
   );
 }

@@ -303,6 +303,12 @@ COST_GROUPS = frozenset(
     {COST_GROUP_UMLAGEFAEHIG, COST_GROUP_GEMISCHT, COST_GROUP_NICHT_UMLAGEFAEHIG}
 )
 
+# How a WEG cost position reaches the statement (#903, engine m4.15.0).
+CHARGE_SERVICE_PERIOD = "SERVICE_PERIOD"
+CHARGE_PAYMENT_YEAR = "PAYMENT_YEAR"
+# The cost categories whose cost follows its consumption period instead of its payment (#903).
+CONSUMPTION_CATEGORY_CODES = frozenset({"HEIZUNG_ZENTRAL", "WARMWASSER_ZENTRAL"})
+
 
 @dataclass(frozen=True)
 class WegCostPositionInput:
@@ -336,6 +342,26 @@ class WegCostPositionInput:
     manual_amounts: tuple[ManualAmountInput, ...] = ()
     # Net evidenced reserve financing of this cost's correction chain.
     reserve_funded_amount: Decimal = Decimal("0.00")
+    # How the position reaches the statement (#903, engine m4.15.0). SERVICE_PERIOD: the day share of the
+    # service period inside the settlement period (heating and hot water; a cost chain that a finalized
+    # statement of an earlier engine charged that way). PAYMENT_YEAR: what was paid inside the settlement
+    # period, whatever the service period; the fields below describe that payment.
+    charge_basis: str = CHARGE_SERVICE_PERIOD
+    # PAYMENT_YEAR: the gross paid inside the period (assigned bank lines plus a declared payment), the part
+    # that is a declaration, the value dates of the bank lines and the declared date inside the period.
+    paid_in_period: Decimal = Decimal("0.00")
+    declared_in_period: Decimal = Decimal("0.00")
+    evidence_dates: tuple[date, ...] = ()
+    declared_date: date | None = None
+    # PAYMENT_YEAR: the gross paid before the period, in a year that a finalized statement already closed, which
+    # that statement did not charge (a bank line assigned after its finalization, or a cost that a statement of
+    # an earlier engine left out because its service period lay elsewhere). It is charged once, here; its
+    # bank-line dates are part of `evidence_dates`.
+    caught_up: Decimal = Decimal("0.00")
+    # PAYMENT_YEAR: the gross and the reserve financing that finalized statements already charged for this
+    # cost chain.
+    charged_before: Decimal = Decimal("0.00")
+    reserve_deducted_before: Decimal = Decimal("0.00")
 
 
 @dataclass(frozen=True)

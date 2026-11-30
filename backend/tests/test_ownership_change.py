@@ -19,6 +19,7 @@ from app.main import app
 from app.models.ownership_history import OwnershipHistory
 from app.repositories.ownership_history_repo import OwnershipHistoryRepository
 from tests.conftest import MIGRATOR_SYNC_URL
+from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture
 
 pytestmark = pytest.mark.asyncio
@@ -68,6 +69,7 @@ def seed_financial_inputs(world):
                 365,'MEA','MEA','NICHT_UMLAGEFAEHIG','confirmed','MANUAL',now(),%(actor)s
             FROM cost_category WHERE code='WEG_VERWALTERKOSTEN' AND plan_version=1""", params)
         assert cur.rowcount == 1
+        pay_cost_sync(cur, world["cost"], date(2026, 6, 3))  # charged in the year it was paid (#903)
 
 
 def ownership_client(world, actor="user_a_admin_id"):
@@ -231,8 +233,9 @@ async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_t
     cost_lines = {line["addressee_owner_profile_id"]: line for line in data["lines"]
                   if line["cost_category_code"] == "WEG_VERWALTERKOSTEN"}
     assert set(cost_lines) == {w["buyer"]}
-    assert cost_lines[w["buyer"]]["time_share_days"] == 365
-    assert cost_lines[w["buyer"]]["time_share_total_days"] == 365
+    # The cost is charged in the year it was paid (#903): no days, the note names the payment.
+    assert cost_lines[w["buyer"]]["time_share_days"] is None
+    assert "gezahlt am 03.06.2026" in cost_lines[w["buyer"]]["note"]
     response = await api.post(f"/api/weg-settlements/{run}/finalize", json=values)
     assert response.status_code == 200, response.text
     frozen = response.json()
