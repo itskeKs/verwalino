@@ -88,3 +88,32 @@ def transfer_offer(offered, hausgeld):
     assert months[lena] == {month: '400.00' for month in range(7, 13)}
     assert months[hausgeld['owners'][0]] == {month: '600.00' for month in range(1, 13)}
     assert not any(row['booked'] for row in offered)
+
+
+@given('a draft Hausgeld payment of 600 euros for Anna Berg for February 2026 exists')
+def february_draft(world, hausgeld):
+    answer = world.act('POST', '/api/payments', json={
+        'bank_account_id': hausgeld['bank'], 'direction': 'IN', 'amount': '600.00', 'value_date': '2026-02-05',
+        'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': hausgeld['owners'][0],
+        'period_year': 2026, 'period_month': 2})
+    assert answer.status_code == 201, world.describe_response()
+    assert answer.json()['status'] == 'draft'
+
+
+@then('February 2026 of Anna Berg is shown as a draft and no other month is')
+def february_is_a_draft(offered, hausgeld):
+    anna = hausgeld['owners'][0]
+    assert {row['period_month'] for row in offered if row['owner_profile_id'] == anna and row['draft']} == {2}
+    assert not any(row['draft'] for row in offered if row['owner_profile_id'] != anna)
+    assert not any(row['booked'] for row in offered)
+
+
+@then('booking February 2026 for Anna Berg is refused and nothing is booked')
+def february_is_refused(world, hausgeld):
+    row = {'owner_profile_id': hausgeld['owners'][0], 'period_year': 2026, 'period_month': 2, 'amount': '600.00',
+           'value_date': '2026-02-01'}
+    answer = world.act('POST', f"/api/economic-plans/{hausgeld['plan']}/hausgeld-booking", json={
+        'bank_account_id': hausgeld['bank'], 'rows': [row]})
+    assert answer.status_code == 409, world.describe_response()
+    assert answer.json()['detail']['code'] == 'HAUSGELD_MONTH_DRAFT'
+    assert booked_of_anna(world, hausgeld) == []

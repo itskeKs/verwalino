@@ -2319,6 +2319,30 @@ link, whatever its engine. The PDF has the same rows.
 | After: the card with the linked resolution | [view](docs/assets/design/weg-statement-resolution/after-beschluss-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-beschluss-360.png) |
 | After: Anna's Spitze „beschlossen am 20.04.2027“ | [view](docs/assets/design/weg-statement-resolution/after-anna-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-anna-360.png) |
 
+### WEG annual statement: the owners on the day of the resolution (#901)
+
+Once a resolution is linked, the Spitze of each unit belongs to the owners of the unit on the day of the resolution
+instead of the owners of the key date, and the cards move with it. The unit block's heading names that day
+(“Einheit N: Eigentümer am TT.MM.JJJJ”, the day of the resolution) and the Spitze rows read “(beschlossen am
+TT.MM.JJJJ)”; the explanation says the Spitze goes to the owners of the unit “am Tag des Beschlusses” (“am Stichtag
+TT.MM.JJJJ” for a statement whose link froze no recipients). An owner of the day who owned no unit in the statement
+period has no line in the statement but gets a card of their own: the unit block and a `weg-owner-balance` section
+“Hausgeld-Abgleich · Name” with only the rows “Abrechnungsspitze erhalten (beschlossen am TT.MM.JJJJ)” and the bold
+“Zahlbetrag”, the direction text and the sentence “Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des
+Abrechnungszeitraums aus, nur die Abrechnungsspitze.”; no Hausgeld row is shown for them (the statement has none), no
+“Eigentümerzuordnung im Abrechnungszeitraum”, no cost table. An owner of the period who is no recipient keeps their
+card, Hausgeld rows and cost table, shows no unit block and no “Abrechnungsspitze erhalten” row, and one sentence per unit
+says “Einheit N: Am TT.MM.JJJJ ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.” with the day
+of the resolution; their Zahlbetrag no longer includes the Spitze. Amounts, direction text and the 360 px rules are
+those of the blocks above, and the PDF has the same blocks, rows and sentences (the recipient's name is the one frozen
+with the link). A statement whose link froze no recipients keeps the key date, the labels and the sentences of #899 and #900.
+
+| WEG Spitze on the day of the resolution (#901) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Bernd (owner of the key date) after the link: still the Spitze, „Eigentümer am 31.12.2026“ | [view](docs/assets/design/weg-spitze-resolution-day/before-bernd-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/before-bernd-360.png) |
+| After: Bernd, no Spitze, his own Hausgeld block | [view](docs/assets/design/weg-spitze-resolution-day/after-bernd-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/after-bernd-360.png) |
+| After: Clara (owner on 20.04.2027), the unit's Spitze „Eigentümer am 20.04.2027“ | [view](docs/assets/design/weg-spitze-resolution-day/after-clara-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/after-clara-360.png) |
+
 ### WEG annual statement: payments by value date (#904)
 
 The source note under the balance block names the basis of the paid amounts. A statement of engine
@@ -3179,14 +3203,19 @@ A finalized plan that no correction has replaced shows a card with the button �
 to writers only (read-only sessions, drafts and replaced plans do not see it). The button opens the
 form below it and then reads “Hausgeld-Buchung schließen” (`aria-expanded`). “Bankkonto” lists the
 active accounts of the plan's property; “Eigentümer” lists the owners of the plan as “Name – n offen”
-or “Name – alle gebucht” (a single owner is preselected, long names wrap in the select).
+or “Name – alle gebucht”; months that wait on a draft are counted apart (“Name – 10 offen, 1 Entwurf”, “Name – 2 Entwürfe”;
+a single owner is preselected, long names wrap in the select).
 For the chosen owner the table lists one row per month of the plan period: a checkbox (every month
 starts unticked, the user ticks what was paid; one explicit button above the table, “Alle offenen
 Monate auswählen” and then “Auswahl aufheben”, ticks or clears all open months of that owner), the month (“Januar 2026”) and, in one cell that wraps at 360 px, “Betrag (EUR) und
 Wertstellung” as an editable amount input in the money-input format (`600,00`; comma and dot are
 accepted, the request carries `600.00`) and a date input prefilled with the plan's due day. A booked
 month shows the badge “gebucht” below its name, a disabled checkbox and no inputs (the plan's values
-are not the booked ones) and is never sent. An amount of zero or less, more than two decimals or a
+are not the booked ones) and is never sent. A month that has a Hausgeld payment of the owner that is
+still a draft shows the badge “Entwurf” (`badge--draft`; with “gebucht” side by side when both are
+true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ buchen oder
+verwerfen”; “Alle offenen Monate auswählen” skips it, and the server refuses it (409,
+`HAUSGELD_MONTH_DRAFT`) if it is sent anyway. An amount of zero or less, more than two decimals or a
 missing date marks the input `aria-invalid` and shows “Bitte geben Sie für jeden ausgewählten
 Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewählte Monate buchen” stays
 disabled until an account and at least one valid month are chosen and shows the count and the
@@ -3212,6 +3241,8 @@ sharing unit 2 around a transfer on 1 July), 1280 and 360 px:
 | After: conflict, a month was booked meanwhile; the offer is reloaded and unticked | [view](docs/assets/design/hausgeld-booking/conflict-1280.png) | [view](docs/assets/design/hausgeld-booking/conflict-360.png) |
 | After: booked (1280 px: Karl Weiß, 360 px: Lena Roth), offer reloaded | [view](docs/assets/design/hausgeld-booking/done-1280.png) | [view](docs/assets/design/hausgeld-booking/done-360.png) |
 | After: buyer's open months from the transfer (Lena Roth, July to December, all ticked) | [view](docs/assets/design/hausgeld-booking/transfer-1280.png) | [view](docs/assets/design/hausgeld-booking/transfer-360.png) |
+| Before (#566): January booked and a draft for February, the draft month is offered like an open one (Anna-Katharina Freifrau von Hohenzollern-Sigmaringen) | [view](docs/assets/design/hausgeld-booking/draft-before-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-before-360.png) |
+| After (#566): the same records, February shown as “Entwurf” without inputs and not tickable | [view](docs/assets/design/hausgeld-booking/draft-after-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-after-360.png) |
 
 ### Personal-design save error placement (#375)
 

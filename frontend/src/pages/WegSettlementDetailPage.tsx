@@ -59,11 +59,13 @@ function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined):
   const spitze: [string, string][] = o.units == null
     ? [[`Abrechnungsspitze (${spitzeStatus(resolvedOn)}, § 28 Abs. 2 WEG)`, o.abrechnungsspitze]]
     : o.units.length > 0 ? [[`Abrechnungsspitze erhalten (${spitzeStatus(resolvedOn)})`, o.abrechnungsspitze]] : [];
+  // An owner of the day of the resolution who owned no unit in the statement period has no Hausgeld figure of it (#901).
+  const hausgeld: [string, string][] = o.plan_soll != null && o.paid != null && o.account_balance != null
+    ? [["Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll], ["Hausgeld gezahlt", o.paid], ["Rückstand / Guthaben aus Hausgeld", o.account_balance]]
+    : [];
   return [
     ...spitze,
-    ["Hausgeld-Soll laut Wirtschaftsplan", o.plan_soll],
-    ["Hausgeld gezahlt", o.paid],
-    ["Rückstand / Guthaben aus Hausgeld", o.account_balance],
+    ...hausgeld,
     ...levy,
     ["Zahlbetrag", o.payment_amount],
   ];
@@ -263,8 +265,12 @@ export function WegSettlementDetailPage() {
   // From engine m4.12.0 the statement counts a payment in the year it was received (Wertstellung), not by its assigned month.
   const byValueDate = engineVersionAtLeast(run.engine_version, "m4.12.0");
 
-  // Group lines by owner.
-  const ownerIds = Array.from(new Set(run.lines.map((l) => l.addressee_owner_profile_id ?? "—")));
+  // Group lines by owner; an owner of the day of the resolution who owned no unit in the period has no line (#901).
+  const ownerIds = Array.from(new Set([...run.lines.map((l) => l.addressee_owner_profile_id ?? "—"),
+    ...(run.owner_results ?? []).map(o => o.owner_profile_id)]));
+  // From the link on, the Spitze of each unit goes to the owners of the day of the resolution (#901): the units name that day.
+  const onTheDay = run.resolution_date != null
+    && (run.owner_results ?? []).some(o => o.units?.some(u => u.key_date === run.resolution_date));
 
   function ownerLines(oid: string): WegLine[] {
     return run!.lines.filter((l) => (l.addressee_owner_profile_id ?? "—") === oid);
@@ -386,13 +392,19 @@ export function WegSettlementDetailPage() {
                 {o.units == null
                   ? <p>{run.resolution_date ? `Nur die Abrechnungsspitze ist am ${formatDate(run.resolution_date)} beschlossen` : "Die Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist"}; Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
                   : <>
-                    <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit am Stichtag {formatDate(run.period_end)} zugerechnet, Miteigentümern nach ihren Anteilen, und ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} beschlossen (§ 28 Abs. 2 WEG).` : "vorläufig, solange kein Beschluss verknüpft ist."} Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
-                    {o.ownership_periods.filter(p => p.valid_to < run.period_end).map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
+                    <p>Die Abrechnungsspitze ist je Einheit ein Betrag: Kosten der Einheit zuzüglich Rücklagen-Soll, abzüglich Hausgeld-Soll und Sonderumlage-Soll der Einheit. Sie wird den Eigentümern der Einheit {onTheDay ? "am Tag des Beschlusses" : `am Stichtag ${formatDate(run.period_end)}`} zugerechnet, Miteigentümern nach ihren Anteilen, und ist {run.resolution_date ? `am ${formatDate(run.resolution_date)} beschlossen (§ 28 Abs. 2 WEG).` : "vorläufig, solange kein Beschluss verknüpft ist."} Frühere Eigentümer der Einheit erhalten sie nicht. Rückstände werden aus dem Wirtschaftsplan geschuldet. Der Zahlbetrag verrechnet die erhaltene Spitze mit Rückstand oder Guthaben aus Hausgeld und begründet keinen neuen Anspruch.</p>
+                    {o.ownership_periods
+                      .filter(p => onTheDay ? !o.units!.some(u => u.unit_number === p.unit_number) : p.valid_to < run.period_end)
+                      .map((p, i) => <p key={i}>Einheit {p.unit_number}: Am {formatDate(onTheDay ? run.resolution_date! : run.period_end)} ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.</p>)}
                   </>}
-                <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>
+                {o.plan_soll == null
+                  ? <p>Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des Abrechnungszeitraums aus, nur die Abrechnungsspitze.</p>
+                  : <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>}
                 {o.levy_soll != null && <p>Sonderumlage: Soll aus den beschlossenen Sonderumlagen, die im Abrechnungszeitraum fällig waren, verteilt auf die Eigentümer am Fälligkeitstag. Sie vermindert die Abrechnungsspitze als zusätzliches Soll; ein Überschuss oder Fehlbetrag erscheint als Guthaben oder Nachschuss. Gezahlt aus gebuchten, nicht stornierten Sonderzahlungen dieses Eigentümers und Objekts {byValueDate && "mit Wertstellung "}im Abrechnungszeitraum. Der Zahlbetrag verrechnet zusätzlich den Rückstand oder das Guthaben aus der Sonderumlage.</p>}
-                <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>
-                {o.ownership_periods.map((p, i) => <p key={i}>Einheit {p.unit_number}: {formatDate(p.valid_from)} bis {formatDate(p.valid_to)}</p>)}
+                {o.plan_soll != null && <>
+                  <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>
+                  {o.ownership_periods.map((p, i) => <p key={i}>Einheit {p.unit_number}: {formatDate(p.valid_from)} bis {formatDate(p.valid_to)}</p>)}
+                </>}
               </section>
               </div>
             ))}

@@ -324,4 +324,28 @@ vorläufig, solange kein Beschluss verknüpft ist". The word was wrong before; t
 is stored. What the amendments above say about finalized statements keeping their PDF bytes holds for payload, digest and
 lines only; the PDF of a statement of an earlier engine without a link changes by exactly those words (a
 test pins the rest of the page to the bytes of the earlier layout). The link changes no amount, line, payload or digest and needs no
-engine change. Moving the Spitze to the owners on the day of the resolution stays #901.
+engine change. Moving the Spitze to the owners on the day of the resolution is #901 (below).
+
+## Amendment 2026-11-29 (#901)
+
+With the link the Abrechnungsspitze of each unit goes to the owners of the unit **on the day of the resolution**, not to
+the owners of the last day of the statement year (owner decisions on #788, 2026-11-22 and 2026-11-23: the Spitze
+concerns the owner at the time of the resolution; while no resolution is linked it falls to the owners of the key date
+and is provisional; and on #901, 2026-11-28: the day is the date of the resolution's Beschluss-Sammlung entry, else of
+its meeting). The statement stays frozen (ADR 0003): the owners of the day are frozen beside the link, in the same
+transaction, in the new table `settlement_run_recipient` (migration 0218), per statement, unit and owner with the
+owner's name on that day and the owner's cent-exact share of the unit's Spitze, computed with the rule of the key date
+(a sole owner the whole of it, co-owners by their shares of that day as ratios, cents by largest remainder, ADR-0005,
+shares adding up to neither 1 nor 100 refused). Example: Anna owns unit 1 until 30.06.2026, Bernd from 01.07.2026 and
+sells to Clara from 01.03.2027; the meeting of 20.04.2027 resolves the statement 2026 with a Spitze of 1.500,00 EUR for
+the unit: Clara receives it, Bernd and Anna do not and keep their own Hausgeld blocks. A unit without an owner on that
+day refuses the link; a buyer who owned the unit on no day of the period becomes a recipient with the Spitze only. Only
+a statement with a Spitze per unit (engine `m4.14.0` or later) freezes recipients; earlier statements and links written
+before migration 0218 keep their layout and digest. Engine and payload do not change, so the engine version stays
+`m4.14.0`: a draft shows the Spitze of its key date as before, because only a finalized statement can be linked. The
+recipients are frozen, so an ownership correction after the link moves none of them, and closed with the link: the
+database refuses a recipient that another transaction than the link's writes (the deferred check compares the writing
+transaction of every recipient with that of the link), so a later transaction adds none; a correction run links its own
+resolution. The recipient table is retained and its persons are bound like the addressees of a dated document (#207).
+The liability of co-owners for each other's share (#785, question 3) and the transfer of the Spitze to the owner's
+current account (#903) are not decided here.
