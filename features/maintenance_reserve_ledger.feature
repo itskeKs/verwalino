@@ -8,7 +8,9 @@ Feature: Maintenance reserve ledger
   An opening import requires the earliest period and no overlapping, different reserve period.
   Unit corrections use the reserve share of booked net Hausgeld (receipts minus
   refunds, net of reversals), less the signed contributions already credited to the unit.
-  Both totals are floored at zero before subtraction; direct reserve payments enter neither.
+  Both totals are floored at zero before subtraction; direct reserve payments enter neither,
+  except that a payer whose separate reserve payment covers her Soll is limited to what the
+  ledger's split-payer correction leaves, so a manual correction cannot count the same euros twice.
   Displayed headroom is at least zero; a negative raw headroom prevents computation and finalization.
   Draft unit corrections can be changed or deleted with a reason and retained counter-entry;
   restoration cannot exceed the original correction or its currently booked backing.
