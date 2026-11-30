@@ -37,8 +37,12 @@ account, and optional payment link to the same organization and the same account
 After booking, this link is also immutable; linked transactions cannot be deleted.
 
 Under „Bankkonten“ (bank accounts), „Umsätze“ (transactions) opens the
-account-specific list with status filter and pagination. „Kontoauszug importieren“
-(import bank statement) takes write roles through file, preview, and explicit
+account-specific list with status filter and pagination. The filter starts on „Neu“, so a
+booked movement leaves the list: when no movement has the chosen status the list says
+„Keine Umsätze mit Status Neu.“ (likewise „Zugeordnet“, „Ignoriert“) and offers „Zugeordnete Umsätze
+anzeigen“ (under „Neu“) and „Alle Umsätze anzeigen“; „Keine Umsätze vorhanden.“ appears only under
+„Alle“.
+„Kontoauszug importieren“ (import bank statement) takes write roles through file, preview, and explicit
 „Übernehmen“ (commit); after a file change, a new preview is required. CSV,
 CAMT-XML, and ZIP can be selected; errors and the actual number of new
 transactions are shown. READ_ONLY can read but not import.
@@ -48,7 +52,8 @@ run with `make test-browser`; parsing and duplicate imports are covered by
 For write roles, the transactions page offers „Vorschlag übernehmen“ (accept
 suggestion), „Aufteilen“ (split), and „Ignorieren“ (ignore). Suggestions that
 require review open the split dialog; unclear amounts must be explicitly split
-completely there.
+completely there. A suggestion shows „Nicht aufgeteilt“ with the amount only while it leaves an
+amount open.
 
 For a debit, “Aufteilen” opens “Bestehende Kostenposition”. Select an active,
 confirmed cost of the bank account's property and choose “Kostenposition zuordnen”.
@@ -201,10 +206,19 @@ have a booked payment of that owner are shown as „gebucht“ and are not offer
 the action cannot book a month twice; a payment entered without a month counts for the month of its
 value date, a reversed (Storno) month is offered again. If a month was booked meanwhile, the refusal
 reloads the form with the real state. After an owner
-change within the year the buyer's rows start with the month of the transfer; a transfer inside a
-month gives both owners that month, split by days. Single payments and the bank statement
+change within the year the owner on a month's due date gets its row in full: the buyer's rows start with the first month whose due date (the plan's due day, moved past a weekend or a holiday) lies on or after the transfer, and a transfer inside a
+month leaves that month to the owner on its due date, nothing is split by days. Single payments and the bank statement
 assignment stay as they are. Details: [M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
 scenarios in [hausgeld_booking.feature](../../features/hausgeld_booking.feature).
+
+## Value date limit
+
+A payment's retention anchor is 31 December of its value date's year plus 8 years, and that has to be a date.
+The latest value date is therefore 31.12.9991. Creating or changing a payment with a later one, and booking a draft
+that already has one, answers 422 with `{code: "PAYMENT_VALUE_DATE_OUT_OF_RANGE", field: "value_date", message}`
+and the German message names the value date („Das Wertstellungsdatum 31.12.9995 ist zu weit entfernt …“). One
+function in the payment service decides it for single payments, the bank statement assignment and the Hausgeld
+booking, which create and book their rows through it. Nothing is created or booked on a refusal.
 
 ## Reversing a booked payment (Stornobuchung)
 
@@ -259,6 +273,13 @@ and creates no draft. The owner, property, plan, accounting scope, period and
 reference date remain selected. Adjust **Stichtag** and submit again
 when the charge is overdue.
 
+A notice for an owner of a WEG or mixed property names its creditor: the PDF shows **Gläubigerin** „Gemeinschaft der
+Wohnungseigentümer“ with the name and address of the property, and „vertreten durch“ your organization.
+Both are saved when the notice is issued, so renaming the property or the organization later does not change
+an issued notice; notices issued before this change, notices to tenants and notices for an owner payment booked
+on a rental or single-owner (SEV) property show no such line. See the
+[creditor of an owner notice](../m6-zahlungen-mietkonto.md#escalation-levels-m7).
+
 Under **Mahnungen → Mahneinstellungen**, an administrator can set the fees for all three
 levels and switch on **Verzugszinsen automatisch berechnen**. Other members see the same
 settings read-only. The starting values are 0.00 / 2.50 / 2.50 EUR with interest off.
@@ -282,6 +303,23 @@ and add the new row in a migration taking the next free revision, citing the sou
 reminders with interest are refused with 409 for the uncovered half-year, and the
 **Mahneinstellungen** card shows administrators a notice from 60 days before the stored
 table ends.
+
+## Issuing a dunning draft
+
+A draft is the notice the manager saw, so issuing counts again how often its items were demanded and refuses a
+draft whose level moved meanwhile: 409 `dunning_level_changed` with a German sentence that names both levels and asks
+to delete the draft and create the notice again. The draft stays a draft and nothing is recomputed: an issued notice
+keeps the level, fee and amounts it was issued with.
+
+The count is the one that made the level (see the [feature status](../feature-status.md)): the issued notices of the
+same lease in every accounting scope for a tenant notice, of the same owner and property for an owner notice. Two
+drafts made for the same items are both level 1; once the first is issued, the second would be level 2 and is
+refused, and the draft made again carries level 2 with its fee. A notice issued for other items, for another lease
+or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The count does
+not depend on whether the property's inputs are classified: a bank account without an accounting scope refuses a new
+draft, but a draft that exists is issued or refused by its level like any other. The amounts of a
+draft are not read again at issue; an owner draft of an accounting scope is also checked for its special levies
+(409 `dunning_levy_moved`).
 
 ## Dunning run with selected drafts
 

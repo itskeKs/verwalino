@@ -17,14 +17,14 @@ of the correction keep a restore of an earlier state exact. A row that is supers
 transaction that creates it is still not checked (0191), and a moved allocation still needs an
 uncorrected row.
 
-Revision ID: 0213
-Revises: 0212
+Revision ID: 0219
+Revises: 0218
 """
 from alembic import op
 from sqlalchemy import text
 
-revision = '0213'
-down_revision = '0212'
+revision = '0219'
+down_revision = '0218'
 branch_labels = None
 depends_on = None
 

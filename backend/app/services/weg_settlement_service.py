@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
 from app.engine.rounding import DistributionError
-from app.engine.reserve_ledger import planned_reserve_per_owner
+from app.engine.reserve_ledger import planned_reserve_per_owner, planned_reserve_per_unit
 from app.engine.snapshot import (
     build_asset_report_payload,
     build_weg_snapshot_payload,
@@ -57,6 +57,7 @@ from app.engine.types import (
     PropertyInput,
     ReserveInput,
     UnitInput,
+    UnitPlanInput,
     VermoegensberichtInput,
     WegCostPositionInput,
     WegResult,
@@ -81,10 +82,10 @@ from app.repositories.settlement_repo import (
 )
 
 from app.services.reserve_ledger_service import ReserveLedgerService
-from app.services.payment_service import dated_plan_soll
+from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.12.0"
+ENGINE_VERSION = "m4.14.0"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -593,6 +594,21 @@ class WegSettlementService:
                      for oid, amount in sorted(planned_reserve_per_owner(rows).items())
                      if amount != Decimal('0.00'))
 
+    def _plan_units(self, shares: dict, rows: list[dict]) -> tuple[UnitPlanInput, ...]:
+        """The Soll per unit the Abrechnungsspitze subtracts (#899).
+
+        The Hausgeld Soll of a unit is its planned amount, the sum of what its owners owe whoever owed
+        which installment (`planned_soll_per_unit`); the planned reserve is the sum of the unit's
+        canonical PLANNED rows, whoever owns it. A unit without either has no entry, as an owner
+        without Soll has none in the plan advances.
+        """
+        advances = planned_soll_per_unit(shares)
+        reserves = {uuid.UUID(unit): amount for unit, amount in planned_reserve_per_unit(rows).items()}
+        return tuple(
+            UnitPlanInput(unit_id=unit, plan_advance_total=advances.get(unit, Decimal('0.00')),
+                          plan_reserve_total=reserves.get(unit, Decimal('0.00')))
+            for unit in sorted(set(advances) | {u for u, amount in reserves.items() if amount != Decimal('0.00')}, key=str))
+
     async def reject_paid_amount(self, run_id: uuid.UUID, owner_id: uuid.UUID, *, missing: bool, capability=ScopeCapability.PREPARE) -> NoReturn:
         """Resolve an input error only within the authorized draft and owner roster."""
         run = await self._get_weg_draft_or_404(run_id)
@@ -626,7 +642,7 @@ class WegSettlementService:
         the engine. Plan owners and owners active within the period both belong
         to the roster, including a successor with no OWNER_ADVANCE plan line.
         These payments affect only account_balance/payment_amount; the Spitze
-        remains actual costs plus planned reserve Soll minus the dated plan advance.
+        remains the unit's costs plus planned reserve Soll minus its plan advance (#899).
         """
         from app.services.payment_service import PaymentService
 
@@ -761,6 +777,7 @@ class WegSettlementService:
             for p in booked
         )
         special_levies, levy_paid = await self._levy_inputs(run, reserves, pay_svc, expected_owners)
+        plan_rows = await reserves.repo.plan_rows(plan)
 
         return WegSettlementInput(
             period_start=run.period_start,
@@ -770,7 +787,8 @@ class WegSettlementService:
             owner_periods=owner_inputs,
             cost_positions=tuple(p for p in position_inputs if not p.reserve_relevant),
             plan_advances=tuple(plan_advances),
-            plan_reserve=self._plan_reserve_per_owner(await reserves.repo.plan_rows(plan)),
+            plan_reserve=self._plan_reserve_per_owner(plan_rows),
+            plan_units=self._plan_units(shares, plan_rows),
             reserve=ReserveInput(
                 opening_balance=Decimal(ledger['opening_balance']),
                 withdrawals_total=Decimal(ledger['withdrawals_total']),
@@ -852,12 +870,13 @@ class WegSettlementService:
             self._session.add(self._line(run, owner.owner_profile_id, "PLAN_ADVANCE",
                                          "Soll-Vorschuesse (Wirtschaftsplan)", owner.plan_advance,
                                          sort, note="beschlossenes Soll")); sort += 1
+            # The Spitze is one amount per unit (#899); this line is the owner's share of the units the owner owns
+            # on the key date, 0.00 for an owner who owns none then.
             self._session.add(self._line(run, owner.owner_profile_id, "ABRECHNUNGSSPITZE",
                                          "Abrechnungsspitze (Nachschuss/Guthaben)" ,
                                          owner.abrechnungsspitze, sort,
-                                         note="Kosten + Ruecklage-Soll - Vorschuss-Soll - Sonderumlage-Soll (WEMoG, beschlussrelevant)"
-                                              if owner.levy_soll else
-                                              "Kosten + Ruecklage-Soll - Vorschuss-Soll (WEMoG, beschlussrelevant)")); sort += 1
+                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Ruecklage-Soll - "
+                                              "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorlaeufig)")); sort += 1
             if owner.subtotal_reserve != Decimal("0.00"):
                 self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_CONTRIBUTION",
                                              "Zufuehrung Erhaltungsruecklage (Ihr Anteil)",

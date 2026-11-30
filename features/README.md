@@ -136,8 +136,11 @@ Its synthetic captures use the existing `VERWALINO_CAPTURE_DESIGN=1` opt-in.
 ## How the step library is organised
 
 - `features/<name>.feature` - the spec.
-- `backend/tests/bdd/test_<name>.py` - one module per feature; it only binds the file
-  (`scenarios(<absolute path>)`). No logic.
+- `backend/tests/bdd/test_<name>.py` - binds a feature (`scenarios(<absolute path>)`, or
+  `@scenario()` for single scenarios); a module may bind several files. No logic. A feature or
+  scenario that no module binds is never run, so `backend/tests/bdd/test_feature_binding.py` fails
+  with `<file>: <scenario>` for each one. It reads what pytest-bdd bound, so the verdict is the
+  same alone, under `-k` and in any shard.
 - `backend/tests/bdd/steps/` - the shared step library, one module per area
   (`common.py`, `organization.py`, `password.py`, `setup.py`, `bank_import.py`, plus `records.py` for
   master data created through the API and `browser_*.py` for browser journeys). Each `Given`/`When`/`Then` phrase is defined once

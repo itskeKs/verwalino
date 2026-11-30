@@ -264,6 +264,36 @@ async def test_commercial_rules_and_finalized_statements_survive_an_archive_roun
     await rent_db.rollback()
 
 
+async def test_import_restores_the_frozen_recipients_of_a_statement_linked_to_its_resolution(
+    rent_world, import_target, rent_db, export_store,
+):
+    # Issue #901: the owners on the day of the resolution are frozen beside the link. A recipient names the link of its
+    # statement by (organization_id, settlement_run_id), a key without an `id`, and must still be written after it.
+    from tests.test_weg_statement_recipients import hand_over, recipients_of, resolve_on, sold_unit
+    from tests.test_weg_statement_resolution import _link
+    async with api_client(rent_world) as api:
+        w = await sold_unit(api, rent_world)
+        await hand_over(api, w)
+        await resolve_on(api, w, '2027-04-20')
+        linked = await _link(api, w['run'], w['accepted'])
+        assert linked.status_code == 200, linked.text
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    frozen = await recipients_of(rent_db, w['run'])
+    assert frozen == [(w['unit'], w['clara'], 'Clara Roth', Decimal('1500.00'))]
+    await rent_db.rollback()
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('weg.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+    rows = await rent_db.execute(text('''SELECT unit_id, owner_profile_id, owner_name, amount FROM settlement_run_recipient
+        WHERE organization_id=:org ORDER BY owner_name'''), import_target)
+    # The same unit, owner, name and amount, with the identities of the target organization.
+    assert [(str(unit), str(owner), name, amount) for unit, owner, name, amount in rows] == [
+        (ids['unit'][unit], ids['owner_profile'][owner], name, amount) for unit, owner, name, amount in frozen]
+    await rent_db.rollback()
+
+
 async def test_import_remaps_collisions_and_preserves_source_identity(rent_world, import_target, rent_db, export_store):
     archive = await exported(rent_world)
     async with api_client(import_target) as api:
@@ -478,22 +508,75 @@ async def test_invalid_organization_metadata_is_a_refusal_and_preserves_target(r
     await rent_db.rollback()
 
 
-async def test_relinked_nonadmin_account_is_inactive_and_requires_a_reset(rent_world, import_target, rent_db, export_store):
-    # A destination account that already holds the archived address is reused
-    # (the address is free of the source organization, for example after its
-    # deletion), deactivated and left without a usable password.
-    email = f"relinked-{uuid.uuid4().hex}@rent-change.invalid"
-    existing_id = uuid.uuid4()
-    await rent_db.execute(text('''INSERT INTO "user"(id,organization_id,email,password_hash,display_name)
-      VALUES (:id,:org,:email,'previous-password','Existing clerk')'''), {**import_target, 'id': existing_id, 'email': email})
-    await rent_db.execute(text("INSERT INTO membership(organization_id,user_id,role) VALUES (:org,:id,'CLERK')"), {**import_target, 'id': existing_id})
-    await rent_db.commit()
-    files = archive_with_user_email(unpack(await exported(rent_world)), rent_world['clerk'], email)
+COLLEAGUE_CODE = 'IMPORT_USER_ADDRESS_HELD'
+
+
+async def add_colleague(db, target, email, *, active=True):
+    """A clerk of the destination with their own password (the clerk Karl Weiß of the user check)."""
+    colleague = uuid.uuid4()
+    await db.execute(text('''INSERT INTO "user"(id,organization_id,email,password_hash,display_name,is_active)
+      VALUES (:id,:org,:email,'previous-password','Karl Weiß',:active)'''),
+        {**target, 'id': colleague, 'email': email, 'active': active})
+    await db.execute(text("INSERT INTO membership(organization_id,user_id,role) VALUES (:org,:id,'CLERK')"), {**target, 'id': colleague})
+    await db.commit()
+    return colleague
+
+
+async def accounts_of(db, organization):
+    return (await db.execute(text('SELECT id,email,display_name,is_active,password_hash FROM "user" '
+                                  'WHERE organization_id=:org ORDER BY id'), {'org': organization})).all()
+
+
+@pytest.mark.parametrize('written,active', [('exact', True), ('with other case and blanks', True), ('exact', False)])
+async def test_import_refuses_an_archive_that_names_a_colleagues_address(
+    rent_world, import_target, rent_db, export_store, written, active,
+):
+    # An account of the destination that is not the importing administrator holds the archived clerk's address. The import
+    # used to map the archived clerk onto that account and deactivate it without a usable password (issue #819): a living
+    # colleague was locked out without a word. Now the whole import is refused, names the address and changes nothing.
+    email = f"karl-{uuid.uuid4().hex}@rent-change.invalid"
+    colleague = await add_colleague(rent_db, import_target, email, active=active)
+    before = await accounts_of(rent_db, import_target['org'])
+    named = email if written == 'exact' else f'  {email.upper()} '
+    files = archive_with_user_email(unpack(await exported(rent_world)), rent_world['clerk'], named)
     async with api_client(import_target) as api:
         answer = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', repack(files))})
-        assert answer.status_code == 200, answer.text
-        assert answer.json()['id_map']['user'][str(rent_world['clerk'])] == str(existing_id)
-    assert (await rent_db.execute(text('SELECT is_active,password_hash FROM "user" WHERE id=:id'), {'id': existing_id})).one() == (False, '!')
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()['detail']
+    # Stable code, the archived account by its archived identity, and a German sentence that names the address as written.
+    assert (detail['code'], detail['entity'], detail['source_ids'], detail['count']) == (
+        COLLEAGUE_CODE, 'user', [str(rent_world['clerk'])], 1)
+    assert named.strip() in detail['message'] and 'Konto' in detail['message'] and 'nichts geändert' in detail['message']
+    # The colleague keeps their password, their status and their name, and the destination holds nothing of the archive.
+    assert await accounts_of(rent_db, import_target['org']) == before
+    assert any(row[0] == colleague and row[3] is active and row[4] == 'previous-password' for row in before)
+    for table in ('property', 'person', 'lease_agreement', 'audit_event'):
+        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0, table
+    assert await rent_db.scalar(text('SELECT count(*) FROM membership WHERE organization_id=:org'), import_target) == 2
+    assert await rent_db.scalar(text('SELECT name FROM organization WHERE id=:org'), import_target) == 'Empty target'
+    assert not list((export_store._root / str(import_target['org'])).rglob('*.bin'))
+    await rent_db.rollback()
+
+
+async def test_import_names_one_address_and_counts_the_others_when_several_colleagues_are_named(
+    rent_world, import_target, rent_db, export_store,
+):
+    # The sentence stays short however many accounts of the destination the archive names: the first address in
+    # alphabetical order, the number of the others, and every archived account in `source_ids`.
+    first, second = f"anna-{uuid.uuid4().hex}@rent-change.invalid", f"zora-{uuid.uuid4().hex}@rent-change.invalid"
+    await add_colleague(rent_db, import_target, second)
+    await add_colleague(rent_db, import_target, first)
+    before = await accounts_of(rent_db, import_target['org'])
+    files = archive_with_user_email(unpack(await exported(rent_world)), rent_world['clerk'], second)
+    files = archive_with_user_email(files, rent_world['admin'], first)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', repack(files))})
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()['detail']
+    assert (detail['code'], detail['entity'], detail['count']) == (COLLEAGUE_CODE, 'user', 2)
+    assert detail['source_ids'] == sorted([str(rent_world['admin']), str(rent_world['clerk'])])
+    assert first in detail['message'] and second not in detail['message'] and 'und 1 weitere' in detail['message']
+    assert await accounts_of(rent_db, import_target['org']) == before
     await rent_db.rollback()
 
 
@@ -530,14 +613,19 @@ async def test_imported_account_with_globally_taken_address_is_inactive_placehol
     # imported placeholder keeps a deterministic synthetic address and cannot
     # sign in.
     email = await rent_db.scalar(text('SELECT email FROM "user" WHERE id=:clerk'), rent_world)
+    source_accounts = await accounts_of(rent_db, rent_world['org'])
     async with api_client(import_target) as api:
         answer = await api.post('/api/organizations/import', files={'file': ('org.tar.gz', await exported(rent_world))})
+        # An address another organization holds is no refusal and no different answer (issue #819): only an account of the
+        # destination itself can make the import refuse, so the answer never tells whether another organization holds an address.
         assert answer.status_code == 200, answer.text
         placeholder_id = answer.json()['id_map']['user'][str(rent_world['clerk'])]
     row = (await rent_db.execute(text('SELECT email,is_active,password_hash FROM "user" WHERE id=:id'),
                                  {'id': uuid.UUID(placeholder_id)})).one()
     assert row == (f"{placeholder_id}-{import_target['org']}@imported.archive.invalid", False, '!')
     assert row[0] != email
+    # The accounts of the other organization are not changed by an import into this one.
+    assert await accounts_of(rent_db, rent_world['org']) == source_accounts
     await rent_db.rollback()
 
 
@@ -1984,3 +2072,24 @@ async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_
         assert statement.status_code == 200, statement.text
         assert in_target_ids(before, mapping) == statement.json()
     await rent_db.rollback()
+
+
+async def test_signed_out_sessions_are_not_exported_and_the_archive_still_imports(rent_world, import_target, rent_db, export_store):
+    """Everyone who ever signed out has a `session_revocation` row (issue #741). The table is credential
+    infrastructure, like the second-factor secrets: the archive does not carry it, so export and restore keep
+    working for every organization that has users who signed out."""
+    for actor in ('admin', 'clerk'):
+        async with api_client(rent_world, actor) as api:
+            assert (await api.post('/api/auth/logout')).status_code == 204
+    revoked = 'SELECT count(*) FROM session_revocation WHERE organization_id=:org'
+    assert (await rent_db.execute(text(revoked), {'org': rent_world['org']})).scalar() == 2
+    files = unpack(await exported(rent_world))
+    assert 'entities/session_revocation.jsonl' not in files
+    assert 'session_revocation' not in json.loads(files['manifest.json'])['row_counts']
+    assert b'session_revocation' not in b''.join(files.values())
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+    assert answer.status_code == 200, answer.text
+    await rent_db.rollback()
+    assert (await rent_db.execute(text(revoked), {'org': import_target['org']})).scalar() == 0

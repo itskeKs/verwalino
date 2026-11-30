@@ -42,6 +42,7 @@ from app.core.logging import configure_logging
 from app.core.request_id import RequestIdMiddleware, http_error, unhandled_error, validation_error
 from app.core.error_tracking import configure_error_tracking, release_id
 from app.core.organization_lifecycle import OrganizationLifecycleMiddleware
+from app.core.database_refusal import DatabaseRefusalMiddleware
 
 configure_logging()
 
@@ -62,6 +63,8 @@ configure_error_tracking(settings, release=release_id())
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 app.add_middleware(RequestBodyLimitMiddleware)
 app.add_middleware(signup.ConfirmationLinkPrivacyMiddleware)
+# Inside the lifecycle middleware, which answers its own database codes first-hand.
+app.add_middleware(DatabaseRefusalMiddleware)
 app.add_middleware(OrganizationLifecycleMiddleware)
 # Starlette prepends middleware: registering last makes request IDs run first.
 app.add_middleware(RequestIdMiddleware)

@@ -115,7 +115,7 @@ it("zeigt Lade-, Fehler- und Leerzustände der Liste", async () => {
   await act(async () => resolve(json({ detail: "Liste nicht verfügbar" }, 503)));
   await screen.findByText("Liste nicht verfügbar");
   fireEvent.click(screen.getByRole("button", { name: "Erneut laden" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
 });
 
 it("lässt READ_ONLY Umsätze sehen, aber auch bei import=1 keinen Import auslösen", async () => {
@@ -137,7 +137,7 @@ it("übernimmt beim Kontowechsel weder alte Liste noch alte Importvorschau", asy
   choose();
   fireEvent.click(screen.getByRole("button", { name: "Vorschau erstellen" }));
   fireEvent.click(screen.getByRole("link", { name: "Anderes Konto" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   await act(async () => { resolveList(json({ items: [transaction], next_offset: null })); resolveImport(json(preview)); });
   expect(screen.queryByText("Heizung")).not.toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Importvorschau" })).not.toBeInTheDocument();
@@ -333,7 +333,7 @@ it("übernimmt Warmmiete über die globale Kontoliste mit exakt 700 KALT und 150
   expect(fetchMock.mock.calls.some(([url]) => url.startsWith("/api/bank-transactions?") && url.includes("bank_account_id=a") && url.includes("status=NEU"))).toBe(true);
   expect(posts(fetchMock)).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(posts(fetchMock)).toHaveLength(1);
   expect(posts(fetchMock)[0][0]).toBe("/api/bank-transactions/tx/assign");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string)).toEqual({ lines: [cold, utilities].map(({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id }) => ({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id })) });
@@ -366,7 +366,7 @@ it("erzwingt bei Teilzahlung 600 die exakte positive Aufteilung und behält Eing
   expect(posts(fetchMock)).toHaveLength(0);
   fireEvent.change(amounts[0], { target: { value: "500,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string).lines.map((line: { amount: string }) => line.amount)).toEqual(["500.00", "100.00"]);
 });
 
@@ -383,7 +383,7 @@ it("ermöglicht manuelle Miet- und Eigentümerziele ohne Vorschlag nur im Bankob
   fireEvent.change(screen.getByLabelText("Eigentümer"), { target: { value: "owner" } });
   fireEvent.change(screen.getAllByLabelText("Betrag (EUR)")[1], { target: { value: "150,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   const lines = JSON.parse(posts(fetchMock)[0][1]!.body as string).lines;
   expect(lines[0]).toMatchObject({ lease_agreement_id: "lease", tenant_profile_id: "tenant", amount: "700.00" });
   expect(lines[1]).toMatchObject({ owner_profile_id: "owner", amount: "150.00" });
@@ -395,7 +395,7 @@ it("zeigt negative Bankumsätze vorzeichenbehaftet, sendet aber positive Splitbe
   const fetchMock = assignmentSetup({ ...warm, amount: "-850.00" });
   await screen.findByText("-850,00 €");
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   const lines = JSON.parse(posts(fetchMock)[0][1]!.body as string).lines;
   expect(lines.map((line: { amount: string }) => line.amount)).toEqual(["700.00", "150.00"]);
   expect(lines[0]).not.toHaveProperty("direction");
@@ -417,7 +417,7 @@ it.each(["ZUGEORDNET", "IGNORIERT"])("bietet für verarbeitete Umsätze (%s) kei
 it("ignoriert ausdrücklich und lädt denselben Statusfilter neu", async () => {
   const fetchMock = assignmentSetup();
   fireEvent.click(await screen.findByRole("button", { name: "Ignorieren" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(posts(fetchMock)[0][0]).toBe("/api/bank-transactions/tx/ignore");
   expect(fetchMock.mock.calls.filter(([url]) => url.includes("status=NEU"))).toHaveLength(2);
 });
@@ -461,7 +461,7 @@ it("verlangt bei mehreren passenden Vorschlägen explizite Auswahl im Dialog", a
   fireEvent.click(screen.getByRole("button", { name: "Vorschlag 1 laden: Anna Muster" }));
   await waitFor(() => expect(screen.getAllByLabelText("Mietvertrag")[0]).toHaveValue("lease"));
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(posts(fetchMock)).toHaveLength(1);
 });
 
@@ -512,7 +512,7 @@ it("entfernt Splitzeilen ohne versteckte Restbuchung und prüft Perioden", async
   expect(posts(fetchMock)).toHaveLength(0);
   fireEvent.change(screen.getByLabelText("Periode Monat"), { target: { value: "2" } });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string).lines).toEqual([{ payment_type: "KALTMIETE", amount: "850.00", period_year: 2026, period_month: 2, lease_agreement_id: "lease", tenant_profile_id: "tenant" }]);
 });
 
@@ -543,7 +543,7 @@ it("übernimmt nach Kontowechsel keine alte Mutationsantwort", async () => {
   }, "OWNER_ADMIN", "/bankkonten/a/umsaetze");
   fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
   fireEvent.click(screen.getByRole("link", { name: "Anderes Konto" }));
-  await screen.findByText("Keine Umsätze vorhanden.");
+  await screen.findByText("Keine Umsätze mit Status Neu.");
   await act(async () => resolve(json({ id: "tx", status: "ZUGEORDNET", payments: [] })));
   expect(screen.queryByText("Umsatz zugeordnet.")).not.toBeInTheDocument();
 });
@@ -663,7 +663,7 @@ it("retains transaction rows during the refresh after a real assignment", async 
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   expect(table).toBeInTheDocument();
   await act(async () => finish(json({ items: [], next_offset: null })));
-  expect(await screen.findByText("Keine Umsätze vorhanden.")).toBeVisible();
+  expect(await screen.findByText("Keine Umsätze mit Status Neu.")).toBeVisible();
 });
 
 
@@ -678,7 +678,7 @@ it.each([403, 500])("handles post-save refresh failure %s without inventing empt
   fireEvent.click(screen.getByRole("button", { name: "Ignorieren" }));
   await screen.findByRole("alert");
   expect(screen.getByRole("status")).toHaveTextContent("Umsatz ignoriert.");
-  expect(screen.queryByText("Keine Umsätze vorhanden.")).not.toBeInTheDocument();
+  expect(screen.queryByText("Keine Umsätze mit Status Neu.")).not.toBeInTheDocument();
   if (status === 403) expect(screen.queryByText("Heizung")).not.toBeInTheDocument();
   else { expect(screen.getByText("Heizung")).toBeVisible(); expect(screen.queryByRole("button", { name: "Ignorieren" })).not.toBeInTheDocument(); }
 });
@@ -734,4 +734,75 @@ it.each([401, 403])("invalidates an outstanding assignment after access loss %s"
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.queryByText('Umsatz zugeordnet.')).not.toBeInTheDocument();
   expect(fetchMock.mock.calls.filter(([, options]) => !options?.method)).toHaveLength(reads);
+});
+
+// An empty list under a Status filter says which filter is active and offers the movements the filter hides.
+function statusFilteredList(booked: unknown = { ...transaction, amount: "850.00", status: "ZUGEORDNET" }) {
+  return setup(async url => {
+    if (!isTransactionList(url)) return fallback(url);
+    const status = new URL(url, "http://test").searchParams.get("status");
+    return json({ items: status === "NEU" ? [] : [booked], next_offset: null });
+  }, "OWNER_ADMIN", "/bankkonten/a/umsaetze");
+}
+const listRequests = (fetchMock: ReturnType<typeof setup>, status: string) =>
+  fetchMock.mock.calls.filter(([url]) => isTransactionList(url) && url.includes(`status=${status}`) && url.includes("offset=0"));
+
+it("names the active Status filter on an empty list and shows the booked movements on request", async () => {
+  const fetchMock = statusFilteredList();
+  expect(await screen.findByText("Keine Umsätze mit Status Neu.")).toBeVisible();
+  expect(screen.queryByText("Keine Umsätze vorhanden.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Alle Umsätze anzeigen" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Zugeordnete Umsätze anzeigen" }));
+  expect(await screen.findByText("Heizung")).toBeVisible();
+  expect(screen.getByLabelText("Status")).toHaveValue("ZUGEORDNET");
+  expect(screen.getByText("Zugeordnet", { selector: "td" })).toBeVisible();
+  expect(listRequests(fetchMock, "ZUGEORDNET")).toHaveLength(1);
+  expect(screen.queryByText(/Keine Umsätze/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Umsätze anzeigen/ })).not.toBeInTheDocument();
+});
+
+it("offers all movements from the empty Neu list and leaves the page on the Alle filter", async () => {
+  const fetchMock = statusFilteredList();
+  await screen.findByText("Keine Umsätze mit Status Neu.");
+  fireEvent.click(screen.getByRole("button", { name: "Alle Umsätze anzeigen" }));
+  expect(await screen.findByText("Heizung")).toBeVisible();
+  expect(screen.getByLabelText("Status")).toHaveValue("");
+  expect(listRequests(fetchMock, "ALL")).toHaveLength(1);
+  expect(screen.queryByText(/Keine Umsätze/)).not.toBeInTheDocument();
+});
+
+it("names the filter for every Status and says nothing about a filter under Alle", async () => {
+  setup(async url => isTransactionList(url) ? json({ items: [], next_offset: null }) : fallback(url), "OWNER_ADMIN", "/bankkonten/a/umsaetze");
+  expect(await screen.findByText("Keine Umsätze mit Status Neu.")).toBeVisible();
+  for (const [value, label] of [["ZUGEORDNET", "Zugeordnet"], ["IGNORIERT", "Ignoriert"]]) {
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value } });
+    expect(await screen.findByText(`Keine Umsätze mit Status ${label}.`)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Alle Umsätze anzeigen" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Zugeordnete Umsätze anzeigen" })).not.toBeInTheDocument();
+  }
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "" } });
+  expect(await screen.findByText("Keine Umsätze vorhanden.")).toBeVisible();
+  expect(screen.queryByText(/Keine Umsätze mit Status/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Umsätze anzeigen/ })).not.toBeInTheDocument();
+});
+
+it("shows Nicht aufgeteilt only for a suggestion that leaves an amount open", async () => {
+  const open = { ...suggestion, lines: [{ ...cold, amount: null }, { ...utilities, amount: null }], requires_review: true, unallocated_amount: "600.00" };
+  setup(async url => isTransactionList(url) ? json({ items: [
+    { ...warm, id: "resolved", purpose: "Vollständig" },
+    { ...warm, id: "open", purpose: "Teilweise", amount: "600.00", suggestions: [open] },
+  ], next_offset: null }) : fallback(url), "OWNER_ADMIN", "/bankkonten/a/umsaetze");
+  const resolved = (await screen.findByText("Vollständig")).closest("tr")!;
+  const unresolved = screen.getByText("Teilweise").closest("tr")!;
+  expect(within(resolved).getByText(/Anna Muster/)).toBeVisible();
+  expect(within(resolved).queryByText(/Nicht aufgeteilt/)).not.toBeInTheDocument();
+  expect(within(unresolved).getByText("Nicht aufgeteilt: 600,00 €")).toBeVisible();
+});
+
+it("leaves the server-side permission check out of the Aufteilen dialog text", async () => {
+  assignmentSetup();
+  fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
+  const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
+  expect(dialog).toHaveAccessibleDescription(/Splitbeträge immer positiv, z\. B\. 700,00\.$/);
+  expect(dialog).not.toHaveTextContent(/serverseitig|Buchungsberechtigung/);
 });

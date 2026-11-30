@@ -63,6 +63,76 @@ can show a payment for December that the statement counts in January. The page a
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
 
+## Hausgeld after a sale: the owner on the due date owes the installment
+
+An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is
+split by days (#898, owner decisions on #788). The owner account, owner dunning, the Fristen monitor, „Hausgeld
+buchen“ and the annual settlement's Hausgeld-Soll read the same dated charges, so they agree. With Hausgeld of
+400,00 € due on the 1st, Karl owner until 15.07.2026 and Lena from 16.07.2026, Karl owes January to July (July is
+due on 01.07.2026) and Lena August to December (August is due on Monday 03.08.2026, the 1st is a Saturday): Karl's
+Soll is 2.800,00 €, Lena's 2.000,00 €. A change on the due date itself gives that month to the buyer, a change
+on the day after it leaves it with the seller.
+
+The due date lies inside the plan's period. A plan that begins after the due day of its first month has its first
+installment due on the plan's first day, moved to the next working day when that is a Saturday, a Sunday or a
+public holiday of the property's state (plan 15.07.–10.09.2026: July is due on 15.07.); a plan that ends before the
+due day of its last month has that installment due on its last day (due day 25, plan ending 10.09.: due on
+10.09.). The owner on that day owes it. The buyer of a unit sold before a plan began owes every installment of it,
+the seller nothing.
+
+A payment stays with the owner who paid: Lena paying 400,00 € for July is a credit on her account, Karl's July
+stays open, and nothing moves between them. A draft owner dunning notice of an accounting scope (its economic plan is
+recorded with it) written before a sale or an ownership correction is refused at issue (409 `dunning_hausgeld_moved`) when the Soll of one of its Hausgeld months
+differs from what the owner is now charged for that month; delete the draft and create the notice again. Issued
+notices stay as they are. The Wirtschaftsplan PDF prints no due dates and does not change; statements finalized
+under engine `m4.12.0` or earlier keep their figures, digest and PDF
+([M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
+[§5.3a](../m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602)).
+
+## The Abrechnungsspitze after a sale: one amount per unit for the owner on the key date
+
+The Abrechnungsspitze of the annual settlement is one amount for each unit: its costs plus its planned reserve
+minus the Hausgeld Soll of the unit (all its owners together) minus its Sonderumlage Soll (#899, owner decisions on
+#788). It goes to the owners of the unit on the **key date**, the last day of the statement year, co-owners by their
+shares on that day; it is not split between seller and buyer by their days. Until a resolution is linked to the
+statement the Spitze is called provisional, and the Einzelabrechnung names the key date: „Einheit 1: Eigentümer am
+31.12.2026“. Example: Anna owns unit 1 until 30.06.2026 and Bernd from 01.07.2026, the plan is 12.000,00 €, each
+paid 6 × 1.000,00 €. With costs of 13.500,00 € Bernd's Einzelabrechnung shows the Spitze of unit 1, +1.500,00 € provisional, and a Zahlbetrag of
+1.500,00 €; Anna's shows no Spitze, a Hausgeld-Soll of 6.000,00 €, 6.000,00 € gezahlt and a Zahlbetrag of 0,00 €, and
+says that on 31.12.2026 another owner owns the unit. Costs of 10.800,00 € give Bernd a Guthaben of −1.200,00 €, costs of
+12.000,00 € nothing (before engine `m4.14.0`: +694,52 € and +805,48 €, −644,38 € and −555,62 €).
+
+Each owner keeps their own Hausgeld block: the Soll of their time, what they paid, arrears or credit, and their
+Sonderumlage block, so a seller's late payment is credited to the seller only. The Zahlbetrag is the Spitzen received
+plus the owner's own arrears or credit plus their own Sonderumlage balance; an owner of several units receives one
+Spitze per unit. A statement finalized by engine `m4.13.0` or earlier keeps its figures, digest and PDF with the
+Spitze split by days; open drafts take the new rule at their next calculation. Engine `m4.14.0` should be
+in use before a statement of a year with a sale is finalized
+([M4 §2.1](../m4-weg-abrechnung.md#21-what-the-settlement-balance-is-legally-post-wemog--28-ii-weg),
+[ADR 0007](../adr/0007-weg-settlement-balance-and-economic-plan.md)).
+
+### The Spitze goes to the owners on the day of the resolution
+
+Finalize the statement first, then link the accepted resolution of the owners' meeting once
+(„Beschluss der Eigentümerversammlung“ on the statement page, „Beschluss zuordnen“; #900). With the link the Spitze of
+each unit goes to the unit's owners **on the day of the resolution** (the date of its Beschluss-Sammlung entry, else of
+its meeting) instead of the owners of the key date, and the Einzelabrechnung says „Einheit 1: Eigentümer am 20.04.2027“
+and „beschlossen am 20.04.2027“ (#901). Example: Anna owns unit 1 until 30.06.2026, Bernd from 01.07.2026, ends his
+ownership on 28.02.2027 („Eigentum beenden“), and Clara Roth owns it from 01.03.2027; the meeting of 20.04.2027 resolves
+the 2026 statement with a Spitze of 1.500,00 € for the unit. Clara's Einzelabrechnung shows the Spitze of unit 1 as
+1.500,00 € and a Zahlbetrag of 1.500,00 €, without Hausgeld figures of 2026 (the statement has none for her); Bernd's and
+Anna's show no Spitze but keep their own Hausgeld blocks, and Bernd's Zahlbetrag no longer includes the Spitze.
+
+Enter the new owner **before** linking: the owners of the day are read from the unit's Eigentumshistorie when the
+link is made and frozen with it. Without an owner who has a name on that day the link is refused („Für Einheit 1 fehlt
+ein Eigentümer mit Namen am 20.04.2027. Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein und
+ordnen Sie den Beschluss danach zu.“) and nothing changes; co-owner shares that add up to neither 1 nor 100 are refused
+with the unit's number. A correction of the ownership history after the link moves nothing; a correction run of the
+statement links its own resolution. Statements finalized by an engine before `m4.14.0`, and links made before migration
+0218, keep the owners of their key date and their layout. The recipients (name and share) are retained with the statement
+like the addressees of a dated document: the person of a recipient cannot be erased while the statement is retained
+([M4 §2.2](../m4-weg-abrechnung.md#22-what-the-annual-settlement-discloses-per-owner)).
+
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction
@@ -112,7 +182,7 @@ positive shares within the unit, and the existing cent-exact remainder distribut
 10,000 EUR on MEA 300/300/400 yields 3,000/3,000/4,000 EUR.
 A levy is allocated to the uncorrected ownership entries of the due date only. The database
 refuses a counting allocation on an entry that was already corrected when the levy was created
-(revision 0213, `Allocation does not match due-date ownership`), whoever inserts it; an allocation
+(revision 0219, `Allocation does not match due-date ownership`), whoever inserts it; an allocation
 that still names the entry it was calculated from, corrected after the levy, stays valid, and an
 archive of that state is restored as it was.
 
@@ -219,6 +289,16 @@ payments of the same month are applied once to the oldest due date.
 with the adopted roof-repair resolution from 15 May under TOP 3. The earlier
 `scripts/acceptance/t33_special_levies_browser.cjs` predates mandatory resolution
 selection; the feature is the current creation-path check.
+
+## Deleting a planned meeting
+
+**Versammlung löschen** on a planned meeting deletes it together with its TOPs and resolutions. The confirmation names
+them („1 TOP und 2 Beschlüsse dieser Versammlung werden mit gelöscht“); each is deleted the way it is on its own and
+leaves its own audit event, and the meeting's event carries the numbers. A meeting stays, with a German reason from
+the API (409), when it has been held (`meeting_held`) or when one of its resolutions is entered into the
+Beschluss-Sammlung (`meeting_has_registered_resolution`): a register entry is immutable and keeps naming its
+resolution, and nothing of the meeting is deleted then. A meeting of another organization answers 404, as an unknown
+one does.
 
 ## Invitation to the owners' meeting
 

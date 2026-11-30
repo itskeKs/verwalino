@@ -775,7 +775,7 @@ async def test_the_supersession_migration_roundtrips_and_refuses_to_discard_a_ma
     from tests.conftest import MIGRATOR_SYNC_URL
     ids = levy_fixture
     migration = importlib.import_module('migrations.versions.0191_levy_allocation_supersession')
-    corrected = importlib.import_module('migrations.versions.0213_levy_allocation_refuses_corrected_ownership')
+    corrected = importlib.import_module('migrations.versions.0219_levy_allocation_refuses_corrected_ownership')
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
@@ -787,7 +787,7 @@ async def test_the_supersession_migration_roundtrips_and_refuses_to_discard_a_ma
                 # Earlier tests of the session left moved levies behind, which the populated downgrade
                 # (tested below) refuses: drop their superseded rows in this rollback-only probe.
                 project_superseded_levy_allocations(db)
-                corrected.downgrade()  # 0213 patches the check that 0191 creates
+                corrected.downgrade()  # 0219 patches the check that 0191 creates
                 migration.downgrade()
                 assert db.scalar(text("SELECT to_regclass('special_levy_allocation_supersession')")) is None
                 assert db.scalar(text("SELECT to_regprocedure('special_levy_unit_allocations(uuid,uuid)')")) is None
@@ -976,7 +976,7 @@ async def test_the_corrected_ownership_migration_roundtrips(levy_db):
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
     from tests.conftest import MIGRATOR_SYNC_URL
-    migration = importlib.import_module('migrations.versions.0213_levy_allocation_refuses_corrected_ownership')
+    migration = importlib.import_module('migrations.versions.0219_levy_allocation_refuses_corrected_ownership')
     total = "SELECT pg_get_functiondef('validate_special_levy_total()'::regprocedure)"
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:

@@ -43,7 +43,7 @@ def split_layout(browser_world, tmp_path):
         assert await dialog.evaluate("e => e.scrollWidth <= e.clientWidth"), "split content overflows horizontally"
         description = page.locator(f'#{await dialog.get_attribute("aria-describedby")}')
         await expect(description).to_have_text(
-            "Anna Beispiel · 800,00 € · Eingang (IN). Splitbeträge immer positiv, z. B. 700,00. Die Buchungsberechtigung wird serverseitig geprüft."
+            "Anna Beispiel · 800,00 € · Eingang (IN). Splitbeträge immer positiv, z. B. 700,00."
         )
         assert await description.evaluate("e => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight")
         for row in await dialog.get_by_role("group", name="Splitzeile").all():
