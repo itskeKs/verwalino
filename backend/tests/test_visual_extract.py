@@ -29,6 +29,7 @@ def test_actual_isolated_extract_keeps_selected_pixels_without_source_objects():
     assert result.source_sha256==digest and result.page_start==result.page_end==1
     assert result.pdf_bytes and hashlib.sha256(result.pdf_bytes).hexdigest()==result.content_sha256
     assert result.content_byte_size==len(result.pdf_bytes) and result.output_page_count==1
+    assert result.renderer_profile['pdf_writer'].startswith('pikepdf ')
     for token in [b'PRIVATE_METADATA',b'PRIVATE_AUTHOR',b'HIDDEN_PRIVATE_TEXT',b'OTHER_PRIVATE_PAGE',b'private.invalid']:
         assert token not in result.pdf_bytes
     with pdfplumber.open(io.BytesIO(result.pdf_bytes)) as pdf:

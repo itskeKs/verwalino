@@ -110,12 +110,13 @@ The setting is a promise of the code, not of a user. A guard that accepts it che
 - Scope grants and attachments still take only the importer's own account; each needs its own guard
   under the checks above.
 - A grant to a colleague who was deactivated in the user list and keeps their password (no placeholder) is refused, and
-  so is a grant to an account of another organization. That is a case of a direct insert, not of an import: before it
-  inserts any row the import sets every account the target organization already holds under an archived address, except
-  the importing administrator's own, inactive with the unusable password `!` (`organization_import_service.py`,
-  `test_relinked_nonadmin_account_is_inactive_and_requires_a_reset`). Such a colleague is a placeholder like any archived
-  member, and the archived grants to them are restored to that account, which keeps its own name and address
-  (`test_a_grant_to_a_colleague_the_target_already_holds_is_restored_to_that_deactivated_account`). Normal writes are as
+  so is a grant to an account of another organization. That is a case of a direct insert, not of an import: an archive
+  that names the sign-in address of an account the target organization already holds, other than the importing
+  administrator's own, is refused before any row is inserted (`IMPORT_USER_ADDRESS_HELD`, `organization_import_service.py`,
+  `test_import_refuses_an_archive_that_names_a_colleagues_address`), so no grant is restored to an account that keeps its
+  password (`test_a_grant_to_a_colleague_the_target_already_holds_is_refused_with_the_whole_import`). The import used to set
+  such an account inactive with the unusable password `!` and restore the grant to it, which locked a living colleague out
+  ([#819](https://github.com/itskeKs/verwalino/issues/819)). Normal writes are as
   strict as before: a new grant needs an active member as grantee, is inserted unrevoked and is stamped with the clock.
 - The restore does not reactivate anybody and writes no password: reactivating a placeholder is an administrator's
   act on the user page ([#851](https://github.com/itskeKs/verwalino/issues/851) leaves it out of scope).

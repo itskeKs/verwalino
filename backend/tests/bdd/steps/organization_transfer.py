@@ -585,6 +585,52 @@ def missing_dependency_refusal(world):
     assert world.run(properties()).json() == []
 
 
+@given('the empty organization has a colleague with their own password')
+def colleague_of_the_empty_organization(world, empty_import_organization):
+    colleague = {'email': f'karl-{uuid.uuid4().hex}@example.invalid', 'password': 'Synthetic-Colleague-123'}
+    async def add():
+        async with api_client(empty_import_organization) as api:
+            return await api.post('/api/users', json={**colleague, 'display_name': 'Karl Weiß', 'role': 'CLERK'})
+    answer = world.run(add())
+    assert answer.status_code == 201, answer.text
+    world.data['colleague'] = colleague
+
+
+@when("the archive names the colleague's address in its user list")
+def archive_names_the_colleague(world):
+    from tests.test_organization_import import archive_with_user_email
+    world.data['export_files'] = archive_with_user_email(
+        world.data['export_files'], world.data['export_source']['clerk'], world.data['colleague']['email'])
+
+
+@when('the administrator of the empty organization imports the archive')
+def import_archive_refused(world, empty_import_organization):
+    from tests.test_organization_import import repack
+    async def restore():
+        async with api_client(empty_import_organization) as target:
+            return await target.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(world.data['export_files']))})
+    world.data['refused_import'] = world.run(restore())
+    world.data['import_target'] = empty_import_organization
+
+
+@then('the import is refused with a sentence that names that address and writes nothing')
+def colleague_refusal(world):
+    answer = world.data['refused_import']
+    assert answer.status_code == 422, answer.text
+    assert world.data['colleague']['email'] in answer.json()['detail']['message']
+    async def properties():
+        async with api_client(world.data['import_target']) as target:
+            return await target.get('/api/properties')
+    assert world.run(properties()).json() == []
+
+
+@then('the colleague signs in with their own password')
+def colleague_signs_in(world):
+    world.anonymous.cookies.clear()
+    answer = world.send(world.anonymous, 'POST', '/api/auth/login', json=world.data['colleague'])
+    assert answer.status_code == 200, answer.text
+
+
 @when('the administrator inspects the import refusal in the browser')
 def browser_import_refusal(world, browser_world, empty_import_organization, tmp_path, confirmed_second_factor):
     import uuid
