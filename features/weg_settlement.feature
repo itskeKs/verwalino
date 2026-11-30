@@ -116,6 +116,33 @@ Feature: WEG settlement and the owner's Hausgeld balance
       | 13500 | 1500   |
       | 10800 | -1200  |
 
+  # Once the resolution is linked, the Abrechnungsspitze goes to the owner of the unit on the day of the resolution, not
+  # to the owner of the last day of the statement year (#901): Clara, who buys on 1 March 2027, receives what Bernd, the
+  # owner of 31 December 2026, no longer does; Bernd and Anna keep their own Hausgeld blocks.
+  Scenario: The Abrechnungsspitze goes to the owner on the day of the resolution
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then Clara's Einzelabrechnung shows no Abrechnungsspitze until the resolution is linked
+    When I link the accepted resolution of the meeting on 20 April 2027 to their statement
+    Then Clara receives the Abrechnungsspitze of unit 1 of 1500 euros on 20.04.2027 and Bernd and Anna receive none
+
+  Scenario: A unit without an owner on the day of the resolution refuses the link
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and no new owner is entered
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then linking the resolution to their statement is refused with a German message and the statement is unchanged
+
+  @browser
+  Scenario: The statement page shows the owner on the day of the resolution at desktop width and on a 360 pixel phone
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then on the statement page I link the resolution and Clara's card shows the Spitze of unit 1 on 20.04.2027 and Bernd's and Anna's none without horizontal scrolling
+
   @browser
   Scenario: The unit's Abrechnungsspitze and the owner's Hausgeld block fit desktop and a 360 pixel phone
     Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
@@ -207,6 +234,29 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And I try to finalize the Wirtschaftsplan of the co-owned units
     Then the Wirtschaftsplan is refused in German, names unit 2 and the sum 80 and points to correcting its shares
     And the Wirtschaftsplan is still a draft
+    And the Wirtschaftsplan shows no amounts, also when it is opened again
+
+  Scenario: A refused calculation leaves no Hausgeld of the earlier calculation and calculates again once the shares are corrected
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with a draft Wirtschaftsplan of 1000 euros
+    When I compute the Wirtschaftsplan of the co-owned units
+    Then Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
+    When I correct Carla's share of unit 2 to 30
+    And I try to compute the Wirtschaftsplan of the co-owned units
+    Then the Wirtschaftsplan is refused in German, names unit 2 and the sum 80 and points to correcting its shares
+    And the Wirtschaftsplan shows no amounts, also when it is opened again
+    And the Wirtschaftsplan still offers its costs for editing
+    When I correct Carla's share of unit 2 to 50
+    And I compute the Wirtschaftsplan of the co-owned units
+    Then Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
+
+  Scenario: A finalized Wirtschaftsplan keeps its Hausgeld whatever happens to the shares afterwards
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with a draft Wirtschaftsplan of 1000 euros
+    When I finalize the Wirtschaftsplan of the co-owned units
+    And I correct Carla's share of unit 2 to 30
+    And I try to compute and to finalize the finalized Wirtschaftsplan
+    Then both are refused because the Wirtschaftsplan is finalized
+    And Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
+    And the finalized Wirtschaftsplan is unchanged
 
   # A special levy is an additional Soll of the owner (#405, ADR-0007 amendment of 2026-11-15).
   # The plan costs 7000 euros (Anna 4200, Berta 2800); the roof repair adds 5000 euros of costs

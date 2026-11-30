@@ -111,6 +111,28 @@ in use before a statement of a year with a sale is finalized
 ([M4 §2.1](../m4-weg-abrechnung.md#21-what-the-settlement-balance-is-legally-post-wemog--28-ii-weg),
 [ADR 0007](../adr/0007-weg-settlement-balance-and-economic-plan.md)).
 
+### The Spitze goes to the owners on the day of the resolution
+
+Finalize the statement first, then link the accepted resolution of the owners' meeting once
+(„Beschluss der Eigentümerversammlung“ on the statement page, „Beschluss zuordnen“; #900). With the link the Spitze of
+each unit goes to the unit's owners **on the day of the resolution** (the date of its Beschluss-Sammlung entry, else of
+its meeting) instead of the owners of the key date, and the Einzelabrechnung says „Einheit 1: Eigentümer am 20.04.2027“
+and „beschlossen am 20.04.2027“ (#901). Example: Anna owns unit 1 until 30.06.2026, Bernd from 01.07.2026, ends his
+ownership on 28.02.2027 („Eigentum beenden“), and Clara Roth owns it from 01.03.2027; the meeting of 20.04.2027 resolves
+the 2026 statement with a Spitze of 1.500,00 € for the unit. Clara's Einzelabrechnung shows the Spitze of unit 1 as
+1.500,00 € and a Zahlbetrag of 1.500,00 €, without Hausgeld figures of 2026 (the statement has none for her); Bernd's and
+Anna's show no Spitze but keep their own Hausgeld blocks, and Bernd's Zahlbetrag no longer includes the Spitze.
+
+Enter the new owner **before** linking: the owners of the day are read from the unit's Eigentumshistorie when the
+link is made and frozen with it. Without an owner who has a name on that day the link is refused („Für Einheit 1 fehlt
+ein Eigentümer mit Namen am 20.04.2027. Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein und
+ordnen Sie den Beschluss danach zu.“) and nothing changes; co-owner shares that add up to neither 1 nor 100 are refused
+with the unit's number. A correction of the ownership history after the link moves nothing; a correction run of the
+statement links its own resolution. Statements finalized by an engine before `m4.14.0`, and links made before migration
+0218, keep the owners of their key date and their layout. The recipients (name and share) are retained with the statement
+like the addressees of a dated document: the person of a recipient cannot be erased while the statement is retained
+([M4 §2.2](../m4-weg-abrechnung.md#22-what-the-annual-settlement-discloses-per-owner)).
+
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction
@@ -158,6 +180,13 @@ incomplete MEA/ownership bases and partial scopes are explicitly rejected.
 The distribution uses the owners on the due date, for co-ownership their
 positive shares within the unit, and the existing cent-exact remainder distribution.
 10,000 EUR on MEA 300/300/400 yields 3,000/3,000/4,000 EUR.
+A levy is allocated to the uncorrected ownership entries of the due date only. The database
+refuses a counting allocation on an entry that was already corrected when the levy was created
+(revision 0219, `Allocation does not match due-date ownership`) for every insert that leaves the
+levy's `created_at` to the database; a direct write that dates the levy before the correction is
+not caught. An allocation
+that still names the entry it was calculated from, corrected after the levy, stays valid, and an
+archive of that state is restored as it was.
 
 Amounts, due dates, scopes and shares remain immutable after creation. Historical
 unlinked levies remain usable in accounts and dunning and show “ohne Beschlussbezug”.
@@ -262,6 +291,16 @@ payments of the same month are applied once to the oldest due date.
 with the adopted roof-repair resolution from 15 May under TOP 3. The earlier
 `scripts/acceptance/t33_special_levies_browser.cjs` predates mandatory resolution
 selection; the feature is the current creation-path check.
+
+## Deleting a planned meeting
+
+**Versammlung löschen** on a planned meeting deletes it together with its TOPs and resolutions. The confirmation names
+them („1 TOP und 2 Beschlüsse dieser Versammlung werden mit gelöscht“); each is deleted the way it is on its own and
+leaves its own audit event, and the meeting's event carries the numbers. A meeting stays, with a German reason from
+the API (409), when it has been held (`meeting_held`) or when one of its resolutions is entered into the
+Beschluss-Sammlung (`meeting_has_registered_resolution`): a register entry is immutable and keeps naming its
+resolution, and nothing of the meeting is deleted then. A meeting of another organization answers 404, as an unknown
+one does.
 
 ## Invitation to the owners' meeting
 

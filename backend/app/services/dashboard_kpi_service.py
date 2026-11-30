@@ -113,7 +113,14 @@ class DashboardKpiService:
             await self._payments.require_computation_context(lease_id=lease.id)
             histories[lease.id] = await history_repo.list_for_lease(lease.id)
 
+        # The arrears of a lease count every booked rent payment of it, whichever accounting scope's account received
+        # it (#805, as the open items of #803): the ones the selected scope cannot read come from the same database
+        # function as there, as amounts only and in one query for all leases, never one per lease.
+        elsewhere = {lease_id: [p for p in rows if p.payment_type in RENT_TYPES]
+                     for lease_id, rows in (await self._payments.list_outside_scope_for_leases(
+                         [lease.id for lease in relevant], [p.id for p in payments])).items()}
         amounts = [p.amount for p in payments]
+        amounts.extend(p.amount for rows in elsewhere.values() for p in rows)
         for lease in leases:
             amounts.extend((lease.base_rent, lease.advance_payment, lease.heating_advance_payment))
             for change in histories[lease.id]:
@@ -123,14 +130,14 @@ class DashboardKpiService:
         with localcontext() as arithmetic:
             arithmetic.prec = max(28, max((len(a.as_tuple().digits) for a in amounts), default=1)
                                   + len(str(len(amounts) + 1)) + 16)
-            result = self._calculate(prop, scope_id, leases, histories, payments, units, start, end)
+            result = self._calculate(prop, scope_id, leases, histories, payments, elsewhere, units, start, end)
         # A grant can expire during loading/calculation. Recheck live complete
         # source admission before returning any part of this aggregate.
         await self._reports.property_period(property_id, start, end, scope_id)
         return result
 
     @staticmethod
-    def _calculate(prop, scope_id, leases, histories, payments, units, start, end) -> DashboardKpis:
+    def _calculate(prop, scope_id, leases, histories, payments, elsewhere, units, start, end) -> DashboardKpis:
         zero = Decimal('0.00')
         expected = received = arrears = unassigned_amount = zero
         arrears_count = unassigned_count = 0
@@ -142,6 +149,12 @@ class DashboardKpiService:
                 continue
             if (payment.period_year, payment.period_month) <= (end.year, end.month):
                 assigned[payment.lease_agreement_id].append(to_payment_input(payment))
+        # Payments of other accounting scopes reduce the cumulative arrears like any payment assigned to a month;
+        # the month's receipts and the unassigned amount stay what the selected scope itself received.
+        other_scopes = {lease_id: [to_payment_input(p) for p in rows
+                                   if p.period_year is not None and p.period_month is not None
+                                   and (p.period_year, p.period_month) <= (end.year, end.month)]
+                        for lease_id, rows in elsewhere.items()}
         for lease in leases:
             lease_input = LeaseChargeInput(
                 lease_agreement_id=lease.id, valid_from=lease.valid_from,
@@ -160,7 +173,7 @@ class DashboardKpiService:
             if lease.valid_from <= end:
                 cumulative = account_statement(
                     tenant_expected_charges(lease_input, lease.valid_from, end, federal_state=prop.federal_state),
-                    [p for p in lease_payments if (p.period_year, p.period_month)
+                    [p for p in lease_payments + other_scopes.get(lease.id, []) if (p.period_year, p.period_month)
                      >= (lease.valid_from.year, lease.valid_from.month)])
                 if cumulative.balance > zero:
                     arrears += cumulative.balance

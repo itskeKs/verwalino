@@ -11,10 +11,12 @@ dataclasses (keeps the engine free of ORM, SDD section 16).
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Sequence
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, text
 
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.cost_category import CostCategory
@@ -27,6 +29,32 @@ from app.models.settlement_line import SettlementLine
 from app.models.settlement_run import SettlementRun
 from app.models.unit import Unit
 from app.repositories.base import TenantRepository
+
+
+@dataclass(frozen=True)
+class FrozenAdvanceBucket:
+    """One assigned year and month a finalized statement credited."""
+
+    year: int
+    month: int | None
+    amount: Decimal
+    combined_amount: Decimal
+    unallocated_amount: Decimal
+
+
+@dataclass(frozen=True)
+class FrozenAdvanceWindow:
+    """The advance a finalized statement of a lease credited: its period and the credit it froze.
+
+    `credits` is None for a snapshot that froze no breakdown (before the statements recorded one); `lease_end` and
+    `total` then hold the last day of the lease and the total it froze. They are None for a snapshot with a breakdown.
+    """
+
+    start: date
+    end: date
+    credits: tuple[FrozenAdvanceBucket, ...] | None
+    lease_end: date | None
+    total: Decimal | None
 
 
 class SettlementRunRepository(TenantRepository[SettlementRun]):
@@ -59,19 +87,31 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         await self._session.flush()
         return entity
 
-    async def finalized_bk_for_advance_years(
-        self, lease_id: uuid.UUID, period_start: date, period_end: date,
-    ) -> Sequence[SettlementRun]:
-        """Other active frozen windows sharing an assigned year with this run."""
-        stmt = (self._base_query().where(
-            SettlementRun.lease_agreement_id == lease_id,
-            SettlementRun.run_type == "BK_MIETER", SettlementRun.status == "finalized",
-            SettlementRun.superseded_by_id.is_(None),
-            or_(SettlementRun.period_end < period_start, SettlementRun.period_start > period_end),
-            SettlementRun.period_end >= date(period_start.year, 1, 1),
-            SettlementRun.period_start <= date(period_end.year, 12, 31),
-        ).order_by(SettlementRun.period_start, SettlementRun.period_end, SettlementRun.created_at.desc()))
-        return (await self._session.execute(stmt)).scalars().all()
+    async def frozen_advance_windows(
+        self, lease_id: uuid.UUID, advance_type: str, period_start: date, period_end: date,
+    ) -> list[FrozenAdvanceWindow]:
+        """What the finalized statements of the lease credited of one advance type, in every accounting scope (#805).
+
+        The active finalized tenant statements whose period shares a calendar year with `period_start`..`period_end`,
+        the ones of the selected scope and of the others alike, from `lease_frozen_advance_credits` (0216): row
+        security shows a session its own scope's runs only, and a credit has to be reconciled with what every
+        statement of the lease froze. Only the frozen credits come back (period, credit per year and month, and for
+        a snapshot without a breakdown its lease end and total), never a run, its scope or anything else of it. One
+        query. A statement of the same bounds counts like any other: whatever it froze is credited already.
+        """
+        rows = await self._session.execute(text(
+            'SELECT window_start, window_end, credits, legacy_lease_end, legacy_total '
+            'FROM lease_frozen_advance_credits(:org, CAST(:leases AS uuid[]), :advance_type, :start, :end)'),
+            {'org': self._org_id, 'leases': [lease_id], 'advance_type': advance_type,
+             'start': period_start, 'end': period_end})
+        return [FrozenAdvanceWindow(
+            start=row.window_start, end=row.window_end,
+            credits=None if row.credits is None else tuple(
+                FrozenAdvanceBucket(year=bucket['year'], month=bucket['month'], amount=Decimal(bucket['amount']),
+                                    combined_amount=Decimal(bucket['combined_amount']),
+                                    unallocated_amount=Decimal(bucket['unallocated_amount']))
+                for bucket in row.credits),
+            lease_end=row.legacy_lease_end, total=row.legacy_total) for row in rows]
 
     async def finalized_persons_key_runs(self, property_id: uuid.UUID) -> Sequence[SettlementRun]:
         """Frozen BK runs of the property whose snapshot holds a PERSONENZAHL position.

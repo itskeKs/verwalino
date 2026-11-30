@@ -148,7 +148,7 @@ it("resets the form when starting a new plan even with a restored draft", async 
   await screen.findByText("Keine Wirtschaftspläne vorhanden.");
   expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("3000.00");
   fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
-  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("0.00");
+  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("0,00");
 });
 
 it("discards the draft when the form is cancelled", async () => {
@@ -195,6 +195,40 @@ it.each([
   await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/economic-plans", expect.objectContaining({
     property_id: "april", period_start: start, period_end: end,
   })));
+});
+
+async function fillNewPlan() {
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/economic-plans") return [] as never;
+    if (path === "/api/properties") return [{ id: "april", name: "Aprilhaus", management_type: "WEG", fiscal_year_start_month: 4 }] as never;
+    if (path.includes("/settlement-periods")) return [{ year: 2025, label: "2025/2026", period_start: "2025-04-01", period_end: "2026-03-31" }] as never;
+    if (path.startsWith("/api/accounting-scopes/page?")) return { items: [], next_cursor: null } as never;
+    throw new Error(path);
+  });
+  const post = vi.spyOn(api, "post").mockResolvedValue({ id: "new-plan" });
+  renderPage();
+  await screen.findByText("Keine Wirtschaftspläne vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neuer Wirtschaftsplan" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "april" } });
+  await waitFor(() => expect(screen.getByLabelText("Zeitraum von *")).toHaveValue("2025-04-01"));
+  return post;
+}
+
+it.each([["6.000,00", "6000.00"], ["0,00", "0.00"], ["1200,00", "1200.00"], ["1200.00", "1200.00"], ["", "0.00"]])(
+  "sends the reserve contribution typed as %j as %s", async (typed, sent) => {
+    const post = await fillNewPlan();
+    fireEvent.change(screen.getByLabelText("Rücklagenzuführung (Jahr)"), { target: { value: typed } });
+    fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/economic-plans", expect.objectContaining({ reserve_contribution_total: sent })));
+  });
+
+it("keeps a reserve contribution that is no amount, names the field in German and sends nothing", async () => {
+  const post = await fillNewPlan();
+  fireEvent.change(screen.getByLabelText("Rücklagenzuführung (Jahr)"), { target: { value: "6.000,0x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  expect(await screen.findByText("Rücklagenzuführung (Jahr): Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.")).toBeVisible();
+  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6.000,0x");
+  expect(post).not.toHaveBeenCalled();
 });
 
 it.each([

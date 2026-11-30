@@ -901,6 +901,21 @@ native mobile PDF gestures and printer output remain untested.
 | Before | [View](docs/assets/design/dunning-destination/before-1280.png) | [View](docs/assets/design/dunning-destination/before-360.png) |
 | After | [View](docs/assets/design/dunning-destination/after-1280.png) | [View](docs/assets/design/dunning-destination/after-360.png) |
 
+A draft whose level moved since it was made (another notice for the same items was issued meanwhile) is
+refused at issue and stays a draft with both buttons usable. The detail page shows the API's sentence in its
+red `Fehler:` banner and scrolls the banner into view, because the buttons end a long page and the banner
+stands above the first card: „Seit dem Anlegen dieses Entwurfs hat sich geändert, wie oft dieselben
+Positionen schon angemahnt wurden: Der Entwurf ist als Mahnstufe 1 angelegt, wäre jetzt aber Mahnstufe 2.
+Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ It wraps within the page width at 360 px.
+
+Synthetic January rent of 700,00 EUR with two drafts for it, the first issued, from the shared test
+database; before the change the second draft was issued as a second `Zahlungserinnerung`:
+
+| Draft whose level moved | 1280 px | 360 px |
+|---|---|---|
+| Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
+| After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
+
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
 the standard responsive form grid, with fees stacked at 360 px. Organization
@@ -1011,6 +1026,22 @@ amount when all are equal and otherwise as one line per run of equal installment
 months in muted small text (`83,34 € (Jan–Apr)`, `83,33 € (Mai–Dez)`, formats in "Number, money,
 date and size formats"). The amounts stay unbroken and the column scrolls with its table at
 360 px. The plan PDF prints the same lines with `EUR` in its `Monatlich (Hausgeld)` column.
+
+The advance column of an owner-advance row is headed `Jahresvorschuss` for a twelve-month plan and
+`Vorschuss im Zeitraum` for a shorter one; the plan PDF heads its plan-amount column `Planbetrag (Jahr)`
+or `Planbetrag (Zeitraum)` and its advance column alike (#751). A year is a period whose last day is
+the day before the next anniversary of its first day (`lib/planPeriod.ts`), so 01.07.–30.06. and
+15.07.–14.07. are years and 15.03.–28.02. is not. The draft editor's `Geplant (Jahr)`,
+`Jahresbetrag` and `Rücklagenzuführung (Jahr)` keep their wording.
+
+Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
+3.000,00 € and zero reserve, finalized; the 360 px views are scrolled to the amounts. Before views
+show main revision `cd8d1737`, after views this change.
+
+| Plan period | 1280 px | 360 px |
+| --- | --- | --- |
+| 01.07.–30.09.2026 | [before](docs/assets/design/economic-plan-period-labels/period-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/period-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-360.png) |
+| 01.01.–31.12.2026 | [before](docs/assets/design/economic-plan-period-labels/year-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/year-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-360.png) |
 
 Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
 1.000,00 € and zero reserve, 1.000,00 € being 4 × 83,34 € + 8 × 83,33 €; the 360 px views are
@@ -1186,10 +1217,10 @@ imports and on a design token nothing reads.
   import has its own status page without a progress bar (see "Declaration import: status page of a
   started import").
 - **Money and date fields.** Date: `<input type="date">` (63 uses), value ISO `YYYY-MM-DD`, the browser
-  shows its locale format. Money: `<input type="text" inputMode="decimal">` (62 uses) with placeholder
-  `0.00`; the user may type a comma, helpers turn it into a dot (`moneyInput` in `SpecialLeviesPage.tsx`,
-  `decimal()` in `lib/heatingInputs.ts`, `normalizePlanAmount` in `api/previousPlan.ts`, `exactCents` in
-  `api/allocationProposals.ts`). The API carries money as decimal strings: no floats.
+  shows its locale format. Money: `<input type="text" inputMode="decimal">` with placeholder `700,00`; the
+  user types `1234,56`, `1.234,56` or `1234.56` and `parseGermanAmount` in `lib/germanAmount.ts` turns it into
+  the decimal string `1234.56` (see "German amounts in the money forms"). The API carries money as decimal
+  strings: no floats.
 
 ## States
 
@@ -1363,7 +1394,8 @@ displayed money, date, datetime, percentage and IBAN value renders through them.
 `frontend/src/lib/format.test.ts` tests the helpers, and
 `frontend/src/lib/callSites.test.ts` fails when a hand-rolled date, a `toLocaleDateString`
 call, an amount followed by `EUR` or a raw date or timestamp field returns to a call site.
-Inputs show and accept what the user types: they are not display call sites.
+Inputs show and accept what the user types: they are not display call sites; see
+"German amounts in the money forms" for them.
 
 | What | Contract | Implemented by |
 |---|---|---|
@@ -1378,7 +1410,74 @@ Inputs show and accept what the user types: they are not display call sites.
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` (kit, newer pages), `-` (older tables), `–` (`BankTransactionsPage.tsx`) | `MandatePage.tsx`, `InvoiceDocumentsPage.tsx`, `BankTransactionsPage.tsx`, respectively |
-| Money input | accept `1234,56` and `1234.56`, send `1234.56` | `moneyInput`, `exactCents`, `normalizePlanAmount` (see above) |
+| Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
+
+### German amounts in the money forms
+
+Every money input reads what the user typed with the one parser `parseGermanAmount` (`lib/germanAmount.ts`) and
+sends the API decimal `1234.56`; the API never sees the text of the field.
+
+- **Accepted:** `1234,56`, `1.234,56`, `1234.56`, a whole number (`600`), a leading minus where the field allows a
+  negative amount (an account balance), at most twelve integer digits and two decimals. `-0,00` is `0.00`.
+- **Refused, never guessed:** a thousands dot without the decimal comma (`1.234`, which could be read two ways),
+  three decimals (`0.001`), `1,234.56`, a euro sign, spaces and any other text. Typing `abc` or `6.000,0x` keeps
+  the text in the field, sends nothing and shows “Rücklagenzuführung (Jahr): Bitte eine Zahl wie 1.234,56 mit
+  höchstens zwei Nachkommastellen eingeben.” with the label of the field in front (“nichtnegative Zahl” for a
+  field that does not take a minus); the invalid input is `aria-invalid` and described by the message where the
+  field has its own message line.
+- **Empty and zero:** a field the user left empty is “nothing entered” (not sent, or the “Unbekannt” of an
+  account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The new
+  tenancy's “Heizkosten-Vorauszahlung (EUR) *” starts empty with the placeholder `0,00` instead of assuming zero.
+- **Stored amounts open in the same notation:** a field filled from a stored amount shows `600,00` or
+  `1.250,50` (`amountInputValue`, no euro sign), never `600.00`; saving it unchanged sends the same decimal, and the
+  edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
+- **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”), the economic plan
+  (create form, positions, “Rücklagenzuführung (Jahr)”), the asset report (reserve opening balance, account
+  balances, receivables and payables), the WEG settlement (opening balance, paid Hausgeld), the settlement's
+  external and manual amounts, a new payment, and the tenancy forms, which `rentAmount` serves through the same
+  parser. The “Datengrundlage bestätigen” card saves the same decimals and refuses while an amount is invalid.
+- **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
+  `replace(",", ".")` of the application: converted (`parsed`), no amount (`other`) or a place of issue #635 that
+  is still open (`open`). A new input fails the test until it is listed; no place is added to `open`.
+  `lib/germanAmount.test.ts` holds the accepted and refused formats.
+
+Synthetic records on the test database, captured by the browser scenarios that reach each form
+(`VERWALINO_CAPTURE_DESIGN=1`; `VERWALINO_CAPTURE_STATE=before` on the previous frontend, `after` otherwise), at 1280 and
+360 px. A page picture shows the page content, a card picture the one form card. What each pair shows:
+
+- **Economic plan, create form** (`economic_plan_reserve.feature`): “Rücklagenzuführung (Jahr)” starts as `0.00` before
+  and as `0,00` after.
+- **Economic plan, calculated** (`german_amount_forms.feature`): before, “Invalid decimal for planned_amount: 4.000,00”
+  under “Datengrundlage speichern”; after, “Hausgeld-Vorschüsse je Eigentümer” with 7.800,00 € and 5.200,00 € for the
+  owners at 600/400 and the planned costs 4.000,00 €, 3.000,00 € and 6.000,00 €. At 360 px the owner table scrolls
+  sideways inside its card, so that picture shows the owners and only the start of the “Jahresvorschuss” column.
+- **Cost item from a receipt** (`german_amount_forms.feature`): before, the form still filled with `238,00` and the
+  refusal “Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen.” above the page, naming no
+  field; after, the saved cost item with “Bruttobetrag” 238,00 €.
+- **Stored tenancy, edit form** (`german_amount_forms.feature`, the form card): “Kaltmiete (EUR) *”,
+  “Betriebskosten-Vorauszahlung (EUR) *” and “Heizkosten-Vorauszahlung (EUR) *” read `700.00`, `150.00` and `0.00`
+  before and `700,00`, `150,00` and `0,00` after.
+- **WEG settlement, card “Berechnung & begründete Rücklagenwerte”** (`weg_settlement.feature`, after “Aus Zahlenstand
+  übernehmen”): the paid Hausgeld reads `7200.00`, `2400.00` and `2400.00` before and `7.200,00`, `2.400,00` and
+  `2.400,00` after; the placeholder of “Rücklagen-Anfangsbestand” is `0.00` before and `700,00` after.
+- **Asset report, card “Vermögenswerte erfassen”** (`maintenance_reserve_ledger.feature`, the empty draft): the
+  placeholder of “Rücklage Anfangsbestand” is `0.00` before and `700,00` after.
+
+The settlement's external and manual amounts and the new payment have no picture: no browser scenario reaches the
+first, and the one that reaches the payment form (`deposits.feature`) runs at the default desktop width only and types
+`900.00`, which both frontends accept. Their changes, the amounts the asset report saves and the refusal messages of
+every form (`abc` in a field) are covered by the component tests only (`SettlementDetailPage.test.tsx`,
+`PaymentsPage.test.tsx`, `AssetReportDetailPage.test.tsx` and the tests of the other pages); no scenario was added just
+for a picture.
+
+| Form | Before 1280 px | After 1280 px | Before 360 px | After 360 px |
+| --- | --- | --- | --- | --- |
+| Economic plan, create form | [View](docs/assets/design/german-amount-forms/plan-create-before-1280.png) | [View](docs/assets/design/german-amount-forms/plan-create-after-1280.png) | [View](docs/assets/design/german-amount-forms/plan-create-before-360.png) | [View](docs/assets/design/german-amount-forms/plan-create-after-360.png) |
+| Economic plan, calculated | [View](docs/assets/design/german-amount-forms/plan-before-1280.png) | [View](docs/assets/design/german-amount-forms/plan-after-1280.png) | [View](docs/assets/design/german-amount-forms/plan-before-360.png) | [View](docs/assets/design/german-amount-forms/plan-after-360.png) |
+| Cost item from a receipt | [View](docs/assets/design/german-amount-forms/receipt-before-1280.png) | [View](docs/assets/design/german-amount-forms/receipt-after-1280.png) | [View](docs/assets/design/german-amount-forms/receipt-before-360.png) | [View](docs/assets/design/german-amount-forms/receipt-after-360.png) |
+| Stored tenancy, edit form | [View](docs/assets/design/german-amount-forms/tenancy-before-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-before-360.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-360.png) |
+| WEG settlement, paid Hausgeld and opening balance | [View](docs/assets/design/german-amount-forms/weg-settlement-before-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-before-360.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-360.png) |
+| Asset report, opening balance | [View](docs/assets/design/german-amount-forms/asset-report-before-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-before-360.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-360.png) |
 
 ### Unit areas, dunning fees and bank split amounts
 
@@ -1412,10 +1511,13 @@ Synthetic data in the portable installation, captured at both viewport widths.
 A new draft without saved input rows pre-fills “Rücklagenzuführung (Jahr)” with
 the amount from “Übersicht”, including zero. A blank or invalid reserve blocks
 “Berechnen” and “Finalisieren” without changing the cost rows. The field shows
-“Bitte geben Sie die Rücklagenzuführung als gültigen EUR-Betrag ein.” underneath,
-with an alert associated through `aria-describedby` and `aria-invalid` on the
-input. Editing the reserve clears the alert. Decimal comma and dot are accepted;
-the request carries an exact decimal string.
+“Rücklagenzuführung (Jahr): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei
+Nachkommastellen eingeben.” underneath, with an alert associated through
+`aria-describedby` and `aria-invalid` on the input. An invalid cost amount shows the same
+message with “<Kategorie> – Jahresbetrag” in front. Editing the reserve or an amount clears
+the alert. Decimal comma, thousands dot and decimal dot are accepted (“6.000,00”, “6000,00”,
+“6000.00”); the editor opens with the stored amounts in German notation (“6.200,20”) and the
+request carries an exact decimal string.
 
 The screenshots use synthetic WEG records on a disposable PostgreSQL installation.
 EUR 7,200.00 in planned costs and zero reserve produce a EUR 600.00 monthly advance.
@@ -1440,6 +1542,29 @@ required. The 360 px after image scrolls the cost table to the annual amount.
 | Before: missing editor row | [Desktop](docs/assets/design/economic-plan-reserve/reopen-before-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-before-360.png) |
 | After: editable 7,200 EUR cost | [Desktop](docs/assets/design/economic-plan-reserve/reopen-after-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-after-360.png) |
 
+### Economic plan refused calculation
+
+When “Berechnen” or “Finalisieren” of a draft is refused by the calculation (for example co-owner
+shares that add up to neither 1 nor 100), the draft shows no result of an earlier calculation: the
+refusal discards the draft's stored lines and addressees, so `Hausgeld-Vorschüsse je Eigentümer`,
+`Geplante Kosten (berechnet)` and the document addressees disappear, and they stay away after
+loading the page again. The cost rows and the reserve of the last calculation stay editable. After a
+refusal the page loads the plan again and replaces what it shows; any other failed request leaves
+the shown plan as the server holds it. The “Fehler:” card is scrolled into view
+(`scrollIntoView({ block: "nearest" })` on the page's scroll area) when its text appears, because the
+buttons that raise it sit below it. A finalized plan is never touched by a refusal.
+
+Synthetic test-database WEG with two units of 500 MEA, Bernd and Carla owning unit 1 with shares of 50
+and 50, 12.000,00 € of planned costs and zero reserve (250,00 € per month each). Carla's share is then
+corrected to 30 and the plan is calculated again. Before views show main revision `cd8d1737`, after
+views this change.
+
+| Refused calculation | 1280 px | 360 px |
+|---|---|---|
+| Right after “Berechnen” | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-360.png) |
+| Same page scrolled to its end | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-360.png) |
+| After loading the page again | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-360.png) |
+
 ### Rent and owner account due-date split
 
 “Mietkonto” retains the full reporting period and adds the labelled date input
@@ -1460,6 +1585,28 @@ never carry an arrears label.
 Owner rows also show “Fällig am DD.MM.YYYY” from the backend, including the
 resolved working-day shift. The full-period balance stays visible as the cutoff changes.
 
+The owner view says which Soll it shows and why a due date moved. The plan option without
+a plan reads “Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)”. A muted note, under the form
+until “Abrufen” loads the account and then directly under “Kontoauszug”, says: “Ohne
+Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“
+bucht Zahlungen, nicht das Soll.” followed by “Als Ist zählen nur die Zahlungen für das
+Objekt des gewählten Abrechnungskreises.” when an Abrechnungskreis is chosen, otherwise by
+“Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis
+nur die seines Objekts.” With a plan chosen, that note is gone and a muted note under the
+form words the plan's due day and the rule as the plan page does: “Fälligkeit: jeweils zum
+N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste
+Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach
+dem Ende des Plans, gilt der letzte Tag des Plans.” A Hausgeld row whose due date is not the
+plan's due day of that month adds the line “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a Sonderumlage row never does.
+Synthetic owner with a unit in two WEGs (Hausgeld 400 EUR and 200 EUR a month, due day 1,
+the March Hausgeld of both paid), no accounting scope, 2026:
+
+| Screen | Before desktop | Before 360 px | After desktop | After 360 px |
+|---|---|---|---|---|
+| Owner without a plan | [View](docs/assets/design/mietkonto-owner-soll/before-owner-without-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-owner-without-plan-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-without-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-without-plan-360.png) |
+| Owner with the plan of one WEG | [View](docs/assets/design/mietkonto-owner-soll/before-owner-with-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-owner-with-plan-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-with-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-with-plan-360.png) |
+| Plan page | [View](docs/assets/design/mietkonto-owner-soll/before-plan-page-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-plan-page-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-plan-page-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-plan-page-360.png) |
+
 Synthetic lease of 600 EUR monthly (500 EUR rent, 100 EUR advance) over 2025, with 100 EUR
 paid into the first rental scope's account and 900 EUR into the second one's in June,
 read in the first scope:
@@ -1470,7 +1617,8 @@ read in the first scope:
 | After: both count, 6.200,00 € open | [Desktop](docs/assets/design/rent-account-other-scopes/after-1280.png) | [Phone](docs/assets/design/rent-account-other-scopes/after-360.png) |
 
 The economic-plan detail displays “Fälligkeit: jeweils zum N. des Monats”
-below its title, using the stored day and showing 1 for historical NULL.
+below its title, using the stored day and showing 1 for historical NULL; a muted line below it
+names the rule that moves a due date, in the words of the owner account above.
 The creation form defaults to 1, accepts days 1–28, and treats an empty entry
 as the default. Historical explicit values remain visible as stored.
 For historical days 29–31 absent from a month, owner rows show the derived
@@ -2171,6 +2319,30 @@ link, whatever its engine. The PDF has the same rows.
 | After: the card with the linked resolution | [view](docs/assets/design/weg-statement-resolution/after-beschluss-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-beschluss-360.png) |
 | After: Anna's Spitze „beschlossen am 20.04.2027“ | [view](docs/assets/design/weg-statement-resolution/after-anna-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-anna-360.png) |
 
+### WEG annual statement: the owners on the day of the resolution (#901)
+
+Once a resolution is linked, the Spitze of each unit belongs to the owners of the unit on the day of the resolution
+instead of the owners of the key date, and the cards move with it. The unit block's heading names that day
+(“Einheit N: Eigentümer am TT.MM.JJJJ”, the day of the resolution) and the Spitze rows read “(beschlossen am
+TT.MM.JJJJ)”; the explanation says the Spitze goes to the owners of the unit “am Tag des Beschlusses” (“am Stichtag
+TT.MM.JJJJ” for a statement whose link froze no recipients). An owner of the day who owned no unit in the statement
+period has no line in the statement but gets a card of their own: the unit block and a `weg-owner-balance` section
+“Hausgeld-Abgleich · Name” with only the rows “Abrechnungsspitze erhalten (beschlossen am TT.MM.JJJJ)” and the bold
+“Zahlbetrag”, the direction text and the sentence “Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des
+Abrechnungszeitraums aus, nur die Abrechnungsspitze.”; no Hausgeld row is shown for them (the statement has none), no
+“Eigentümerzuordnung im Abrechnungszeitraum”, no cost table. An owner of the period who is no recipient keeps their
+card, Hausgeld rows and cost table, shows no unit block and no “Abrechnungsspitze erhalten” row, and one sentence per unit
+says “Einheit N: Am TT.MM.JJJJ ist ein anderer Eigentümer der Einheit; er erhält deren Abrechnungsspitze.” with the day
+of the resolution; their Zahlbetrag no longer includes the Spitze. Amounts, direction text and the 360 px rules are
+those of the blocks above, and the PDF has the same blocks, rows and sentences (the recipient's name is the one frozen
+with the link). A statement whose link froze no recipients keeps the key date, the labels and the sentences of #899 and #900.
+
+| WEG Spitze on the day of the resolution (#901) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Bernd (owner of the key date) after the link: still the Spitze, „Eigentümer am 31.12.2026“ | [view](docs/assets/design/weg-spitze-resolution-day/before-bernd-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/before-bernd-360.png) |
+| After: Bernd, no Spitze, his own Hausgeld block | [view](docs/assets/design/weg-spitze-resolution-day/after-bernd-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/after-bernd-360.png) |
+| After: Clara (owner on 20.04.2027), the unit's Spitze „Eigentümer am 20.04.2027“ | [view](docs/assets/design/weg-spitze-resolution-day/after-clara-1280.png) | [view](docs/assets/design/weg-spitze-resolution-day/after-clara-360.png) |
+
 ### WEG annual statement: payments by value date (#904)
 
 The source note under the balance block names the basis of the paid amounts. A statement of engine
@@ -2375,6 +2547,41 @@ message wraps inside the field's grid cell at 360 px.
 | Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
 | After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
 
+### Property form: the PLZ (#611) and deleting a planned meeting (#529)
+
+In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five digits or empty. A refusal of the
+API (422 with `detail.field: "zip_code"`) is shown under the PLZ field, not above the form: „PLZ ungültig: Eine
+Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.“ as a `role="alert"` paragraph (`error-text`) wired to the
+input with `aria-describedby` and `aria-invalid="true"`; it disappears when the PLZ is edited, and every other entry
+stays in the open form. Any other refusal of the save keeps its place above the form. The captures use synthetic data
+on the test database: Name „Sonnenweg 1280“ and „Sonnenweg 360“, Strasse „Sonnenweg 5“, Stadt „Teststadt“ and the
+PLZ „abc“. Before: the property is saved with the PLZ „abc“ (found in the paged list by its name); after: the form stays open,
+scrolled to its heading, and the refusal sits under „PLZ“. No new component or colour; the message wraps inside the field's grid cell at 360 px.
+
+| Property PLZ | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/property-postal-code/before-1280.png) | [view](docs/assets/design/property-postal-code/before-360.png) |
+| After | [view](docs/assets/design/property-postal-code/after-1280.png) | [view](docs/assets/design/property-postal-code/after-360.png) |
+
+„Versammlung löschen“ on a planned meeting asks „Versammlung löschen? Nur geplante Versammlungen können gelöscht
+werden.“ and, when TOPs or Beschlüsse exist, names them after that sentence („1 TOP und 2 Beschlüsse dieser Versammlung
+werden mit gelöscht.“, „1 TOP … wird mit gelöscht.“ for a single one, „Beschluss“/„Beschlüsse“ and „TOP“/„TOPs“ by
+count) in the browser's confirmation. A refusal (the meeting was held, or a Beschluss is in the Beschluss-Sammlung) is
+the API's German message in the page's red „Fehler:“ box; the page has no text of its own for it. The confirmation is
+the browser's own dialog and cannot be captured; its text is asserted in `MeetingDetailPage.test.tsx` and in the
+browser scenarios of `features/meeting_deletion.feature`, which also take the captures below with synthetic data on the
+test database (Gartenstraße 5, a planned meeting on 20.11.2027 with the TOP „Genehmigung der Jahresabrechnung“, or with
+the Beschluss „Die Jahresabrechnung wird genehmigt.“ already entered into the Beschluss-Sammlung). Before: the
+deletion answered „Internal Server Error (Request-ID: …)“ in the red box; after: the meeting list without the deleted
+meeting (the meeting of the other scenario, which stays, is still listed), or the German reason in the red box.
+
+| Meeting deletion | 1280 px | 360 px |
+| --- | --- | --- |
+| With a TOP, before | [view](docs/assets/design/meeting-deletion/deleted-before-1280.png) | [view](docs/assets/design/meeting-deletion/deleted-before-360.png) |
+| With a TOP, after | [view](docs/assets/design/meeting-deletion/deleted-after-1280.png) | [view](docs/assets/design/meeting-deletion/deleted-after-360.png) |
+| With a registered Beschluss, before | [view](docs/assets/design/meeting-deletion/refused-before-1280.png) | [view](docs/assets/design/meeting-deletion/refused-before-360.png) |
+| With a registered Beschluss, after | [view](docs/assets/design/meeting-deletion/refused-after-1280.png) | [view](docs/assets/design/meeting-deletion/refused-after-360.png) |
+
 ### Bank accounts without an Abrechnungskreis (#671)
 
 The Bankkonten table has a column “Abrechnungskreis”: the scope's label, or the badge
@@ -2400,6 +2607,14 @@ even if it names another account than the earlier one. Failures with different c
 The account label in the dialog description wraps at any character (a 255-character name does not widen
 the dialog at 360 px) and a dialog taller than the screen scrolls inside it.
 
+On the statement draft (`/abrechnungen/:id`) the buttons “Berechnen”, “Vorschau” and “Finalisieren” sit in a
+`role="group"` named “Abrechnung bearbeiten”, and every refusal of an action appears in a `role="alert"` card
+inside that group, directly above the buttons: it is the sentence the server sent (for an unclassified account
+the one above), so a click on “Finalisieren” never fails off screen. When the meter basis cannot be loaded the
+three buttons are disabled and a second alert in the group says “Berechnen, Vorschau und Finalisieren sind
+gesperrt, solange die Zählerbasis nicht geladen ist.” followed by the server's reason and “Zählerbasis erneut
+laden”, whether or not “Strukturierte Eingaben” is open. Both alerts are one card wide at 360 px.
+
 | Account scope | Desktop | 360 px |
 | --- | --- | --- |
 | List before | [Desktop](docs/assets/design/account-scope-list-before-1280.png) | [Phone](docs/assets/design/account-scope-list-before-360.png) |
@@ -2409,6 +2624,10 @@ the dialog at 360 px) and a dialog taller than the screen scrolls inside it.
 | Dialog, 255-character label | | [Phone](docs/assets/design/account-scope-dialog-long-label-360.png) |
 | Levy refusal before | [Desktop](docs/assets/design/account-scope-refusal-before-1280.png) | [Phone](docs/assets/design/account-scope-refusal-before-360.png) |
 | Levy refusal after | [Desktop](docs/assets/design/account-scope-refusal-after-1280.png) | [Phone](docs/assets/design/account-scope-refusal-after-360.png) |
+| Statement finalize refusal before | [Desktop](docs/assets/design/settlement-finalize-refusal-before-1280.png) | [Phone](docs/assets/design/settlement-finalize-refusal-before-360.png) |
+| Statement finalize refusal after | [Desktop](docs/assets/design/settlement-finalize-refusal-after-1280.png) | [Phone](docs/assets/design/settlement-finalize-refusal-after-360.png) |
+| Statement meter basis refusal before | [Desktop](docs/assets/design/settlement-meter-basis-before-1280.png) | [Phone](docs/assets/design/settlement-meter-basis-before-360.png) |
+| Statement meter basis refusal after | [Desktop](docs/assets/design/settlement-meter-basis-after-1280.png) | [Phone](docs/assets/design/settlement-meter-basis-after-360.png) |
 
 
 ### Bank transactions: the empty list under a Status filter (#771)
@@ -2984,14 +3203,19 @@ A finalized plan that no correction has replaced shows a card with the button �
 to writers only (read-only sessions, drafts and replaced plans do not see it). The button opens the
 form below it and then reads “Hausgeld-Buchung schließen” (`aria-expanded`). “Bankkonto” lists the
 active accounts of the plan's property; “Eigentümer” lists the owners of the plan as “Name – n offen”
-or “Name – alle gebucht” (a single owner is preselected, long names wrap in the select).
+or “Name – alle gebucht”; months that wait on a draft are counted apart (“Name – 10 offen, 1 Entwurf”, “Name – 2 Entwürfe”;
+a single owner is preselected, long names wrap in the select).
 For the chosen owner the table lists one row per month of the plan period: a checkbox (every month
 starts unticked, the user ticks what was paid; one explicit button above the table, “Alle offenen
 Monate auswählen” and then “Auswahl aufheben”, ticks or clears all open months of that owner), the month (“Januar 2026”) and, in one cell that wraps at 360 px, “Betrag (EUR) und
 Wertstellung” as an editable amount input in the money-input format (`600,00`; comma and dot are
 accepted, the request carries `600.00`) and a date input prefilled with the plan's due day. A booked
 month shows the badge “gebucht” below its name, a disabled checkbox and no inputs (the plan's values
-are not the booked ones) and is never sent. An amount of zero or less, more than two decimals or a
+are not the booked ones) and is never sent. A month that has a Hausgeld payment of the owner that is
+still a draft shows the badge “Entwurf” (`badge--draft`; with “gebucht” side by side when both are
+true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ buchen oder
+verwerfen”; “Alle offenen Monate auswählen” skips it, and the server refuses it (409,
+`HAUSGELD_MONTH_DRAFT`) if it is sent anyway. An amount of zero or less, more than two decimals or a
 missing date marks the input `aria-invalid` and shows “Bitte geben Sie für jeden ausgewählten
 Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewählte Monate buchen” stays
 disabled until an account and at least one valid month are chosen and shows the count and the
@@ -3017,6 +3241,8 @@ sharing unit 2 around a transfer on 1 July), 1280 and 360 px:
 | After: conflict, a month was booked meanwhile; the offer is reloaded and unticked | [view](docs/assets/design/hausgeld-booking/conflict-1280.png) | [view](docs/assets/design/hausgeld-booking/conflict-360.png) |
 | After: booked (1280 px: Karl Weiß, 360 px: Lena Roth), offer reloaded | [view](docs/assets/design/hausgeld-booking/done-1280.png) | [view](docs/assets/design/hausgeld-booking/done-360.png) |
 | After: buyer's open months from the transfer (Lena Roth, July to December, all ticked) | [view](docs/assets/design/hausgeld-booking/transfer-1280.png) | [view](docs/assets/design/hausgeld-booking/transfer-360.png) |
+| Before (#566): January booked and a draft for February, the draft month is offered like an open one (Anna-Katharina Freifrau von Hohenzollern-Sigmaringen) | [view](docs/assets/design/hausgeld-booking/draft-before-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-before-360.png) |
+| After (#566): the same records, February shown as “Entwurf” without inputs and not tickable | [view](docs/assets/design/hausgeld-booking/draft-after-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-after-360.png) |
 
 ### Personal-design save error placement (#375)
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from datetime import date
 
-from sqlalchemy import Date, ForeignKey, ForeignKeyConstraint
+from sqlalchemy import Date, ForeignKey, ForeignKeyConstraint, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +26,8 @@ class SettlementRunResolution(Base):
     resolution_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     resolution_date: Mapped[date] = mapped_column(Date, nullable=False)
     __table_args__ = (
+        # The recipients frozen with the link (#901) point at the pair.
+        UniqueConstraint("organization_id", "settlement_run_id", name="uq_settlement_run_resolution_organization_run"),
         ForeignKeyConstraint(["organization_id", "settlement_run_id"],
                              ["settlement_run.organization_id", "settlement_run.id"]),
         ForeignKeyConstraint(["organization_id", "resolution_id"], ["resolution.organization_id", "resolution.id"]),

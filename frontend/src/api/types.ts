@@ -1102,7 +1102,7 @@ export interface EconomicPlan {
   } | null;
 }
 
-/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment. */
+/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment, `draft` rows a draft that is not booked or discarded yet. */
 export interface HausgeldBookingRow {
   owner_profile_id: string;
   period_year: number;
@@ -1110,11 +1110,12 @@ export interface HausgeldBookingRow {
   amount: string;
   value_date: string;
   booked: boolean;
+  draft: boolean;
 }
 
 export interface HausgeldBookingRequest {
   bank_account_id: string;
-  rows: Omit<HausgeldBookingRow, "booked">[];
+  rows: Omit<HausgeldBookingRow, "booked" | "draft">[];
 }
 
 export interface EconomicPlanCreate {
@@ -1502,7 +1503,7 @@ export interface WegLine {
 /** The Abrechnungsspitze of one unit and this owner's share of it (#899, engine m4.14.0). */
 export interface WegOwnerUnitSpitze {
   unit_number: string;
-  /** The key date: the last day of the settlement period; the owners of the unit on it receive the Spitze. */
+  /** The key date: the last day of the settlement period, the day of the linked resolution once the link froze the recipients (#901); the owners of the unit on it receive the Spitze. */
   key_date: string;
   cost_total: string;
   plan_reserve_soll: string;
@@ -1517,9 +1518,10 @@ export interface WegOwnerBalance {
   owner_profile_id: string;
   owner_cost_total: string;
   abrechnungsspitze: string;
-  plan_soll: string;
-  paid: string;
-  account_balance: string;
+  /** Null only for an owner of the day of the resolution who owned no unit in the settlement period: the statement has no Hausgeld figure of it for them (#901). */
+  plan_soll: string | null;
+  paid: string | null;
+  account_balance: string | null;
   payment_amount: string;
   /** Special levy block (#405); present only when the run froze levy figures for this owner. */
   levy_soll?: string | null;

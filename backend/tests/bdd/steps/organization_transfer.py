@@ -6,7 +6,7 @@ import tarfile
 import uuid
 
 import pytest
-from pytest_bdd import given, when, then
+from pytest_bdd import given, parsers, when, then
 
 from tests.bdd.browser import browser_world as browser_world
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
@@ -122,6 +122,23 @@ def export_organization_with_clerk_payment(world, rent_world, export_client):
     assert account.status_code == 200, world.describe_response()
     world.data["clerk_account"] = {key: account.json()[key] for key in ("soll_total", "ist_total", "balance")}
     assert world.data["clerk_account"]["ist_total"] == "700.00"
+
+
+@given("a separate organization has a rent payment that a clerk booked on a scope-classified bank account and the administrator reversed for export")
+def export_organization_with_reversed_clerk_payment(world, rent_world, export_client):
+    export_organization_with_clerk_payment(world, rent_world, export_client)
+    original = world.data["clerk_payment"]
+    # The administrator reverses it with „Stornieren (Gegenbuchung)“; the database names the administrator as the
+    # reviewer of the Storno's binding.
+    storno = world.act("POST", f"/api/payments/{original}/reverse")
+    assert storno.status_code == 201, world.describe_response()
+    world.data["payment_original"], world.data["payment_storno"] = original, storno.json()["id"]
+    account = world.act("GET", f"/api/payments/mietkonto/lease/{rent_world['lease']}", params={
+        "accounting_scope_id": world.data["scope"]["id"], "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    assert account.status_code == 200, world.describe_response()
+    world.data["clerk_account"] = {key: account.json()[key] for key in ("soll_total", "ist_total", "balance")}
+    # The 700.00 received and the same 700.00 paid back by the Storno.
+    assert world.data["clerk_account"]["ist_total"] == "0.00"
 
 
 @given("a separate organization has a task on its property and a task without a property from the task form for export")
@@ -544,6 +561,19 @@ def missing_person(world, empty_import_organization):
     world.data['import_target'] = empty_import_organization
 
 
+@when(parsers.parse('the archive lists the Storno {position} the payment it reverses'))
+def archive_lists_the_storno(world, position):
+    # The export orders the rows of an entity by their content, so either order occurs; the import must take both.
+    assert position in {'before', 'after'}
+    original, storno = world.data['payment_original'], world.data['payment_storno']
+    files = world.data['export_files']
+    rows = sorted((json.loads(line) for line in files['entities/payment.jsonl'].splitlines()),
+                  key=lambda row: (row['id'] == storno) == (position == 'after'))
+    listed = [row['id'] for row in rows]
+    assert (listed.index(storno) < listed.index(original)) == (position == 'before')
+    world.data['export_files'] = {**files, 'entities/payment.jsonl': b''.join(json.dumps(row).encode() + b'\n' for row in rows)}
+
+
 @then('the import lists missing dependencies and writes nothing')
 def missing_dependency_refusal(world):
     answer = world.data['missing_import']
@@ -553,6 +583,52 @@ def missing_dependency_refusal(world):
         async with api_client(world.data['import_target']) as target:
             return await target.get('/api/properties')
     assert world.run(properties()).json() == []
+
+
+@given('the empty organization has a colleague with their own password')
+def colleague_of_the_empty_organization(world, empty_import_organization):
+    colleague = {'email': f'karl-{uuid.uuid4().hex}@example.invalid', 'password': 'Synthetic-Colleague-123'}
+    async def add():
+        async with api_client(empty_import_organization) as api:
+            return await api.post('/api/users', json={**colleague, 'display_name': 'Karl Weiß', 'role': 'CLERK'})
+    answer = world.run(add())
+    assert answer.status_code == 201, answer.text
+    world.data['colleague'] = colleague
+
+
+@when("the archive names the colleague's address in its user list")
+def archive_names_the_colleague(world):
+    from tests.test_organization_import import archive_with_user_email
+    world.data['export_files'] = archive_with_user_email(
+        world.data['export_files'], world.data['export_source']['clerk'], world.data['colleague']['email'])
+
+
+@when('the administrator of the empty organization imports the archive')
+def import_archive_refused(world, empty_import_organization):
+    from tests.test_organization_import import repack
+    async def restore():
+        async with api_client(empty_import_organization) as target:
+            return await target.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(world.data['export_files']))})
+    world.data['refused_import'] = world.run(restore())
+    world.data['import_target'] = empty_import_organization
+
+
+@then('the import is refused with a sentence that names that address and writes nothing')
+def colleague_refusal(world):
+    answer = world.data['refused_import']
+    assert answer.status_code == 422, answer.text
+    assert world.data['colleague']['email'] in answer.json()['detail']['message']
+    async def properties():
+        async with api_client(world.data['import_target']) as target:
+            return await target.get('/api/properties')
+    assert world.run(properties()).json() == []
+
+
+@then('the colleague signs in with their own password')
+def colleague_signs_in(world):
+    world.anonymous.cookies.clear()
+    answer = world.send(world.anonymous, 'POST', '/api/auth/login', json=world.data['colleague'])
+    assert answer.status_code == 200, answer.text
 
 
 @when('the administrator inspects the import refusal in the browser')

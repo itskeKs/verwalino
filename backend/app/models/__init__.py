@@ -177,6 +177,7 @@ __all__ = [
     "SpecialLevyAllocation",
     "SpecialLevyAllocationSupersession",
     "SettlementRunResolution",
+    "SettlementRunRecipient",
     "ReserveLedgerEntry",
     "BaseInterestRate",
     "DunningSettings",
@@ -209,6 +210,7 @@ from app.models.intake_original import IntakeOriginal
 
 from app.models.special_levy import SpecialLevy, SpecialLevyAllocation, SpecialLevyAllocationSupersession
 from app.models.settlement_run_resolution import SettlementRunResolution
+from app.models.settlement_run_recipient import SettlementRunRecipient
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
 
 from app.models.dunning_settings import BaseInterestRate, DunningSettings

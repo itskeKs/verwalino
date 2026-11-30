@@ -105,6 +105,15 @@ async def _statement(api, seed_data):
     return w
 
 
+def _key_dates(owner_results):
+    return {unit['key_date'] for owner in owner_results for unit in owner.get('units') or []}
+
+
+def _without_key_dates(owner_results):
+    return [{**owner, 'units': [{**unit, 'key_date': None} for unit in owner['units']]} if owner.get('units') else owner
+            for owner in owner_results]
+
+
 def _link(api, run, resolution):
     return api.put(f'/api/weg-settlements/{run}/resolution', json={'resolution_id': resolution})
 
@@ -135,9 +144,13 @@ async def test_the_accepted_resolution_is_linked_with_its_day_and_the_frozen_sta
     assert (linked['resolution_id'], linked['resolution_date']) == (w['accepted'], '2026-04-20')
     reloaded = (await api.get(f"/api/weg-settlements/{w['run']}")).json()
     assert reloaded == linked
-    # Only the link is new: the frozen statement, its digest and its lines are as finalization left them.
-    assert {k: v for k, v in reloaded.items() if k not in ('resolution_id', 'resolution_date')} == {
-        k: v for k, v in before.items() if k not in ('resolution_id', 'resolution_date')}
+    # Only the link is new: the frozen statement, its digest and its lines are as finalization left them. What the
+    # owners' results show changes in exactly one place: the unit block names the day of the resolution as its key
+    # date, the owners of that day being the recipients (#901).
+    unlinked = ('resolution_id', 'resolution_date', 'owner_results')
+    assert {k: v for k, v in reloaded.items() if k not in unlinked} == {k: v for k, v in before.items() if k not in unlinked}
+    assert _key_dates(before['owner_results']) == {'2025-12-31'} and _key_dates(reloaded['owner_results']) == {'2026-04-20'}
+    assert _without_key_dates(reloaded['owner_results']) == _without_key_dates(before['owner_results'])
     assert await _frozen(migrator_session, w['run']) == frozen
     listed = (await api.get('/api/weg-settlements', params={'property_id': w['property']})).json()
     assert [(r['id'], r['resolution_date']) for r in listed] == [(w['run'], '2026-04-20')]

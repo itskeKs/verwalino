@@ -21,6 +21,16 @@ the application does not infer it. Direct per-unit amounts and internal
 HeizkostenV positions do not offer this combination. After the first affected
 statement is finalized, the shared rule cannot be changed or removed.
 
+## A tenant statement draft that cannot be calculated or finalized
+
+„Berechnen“, „Vorschau“ and „Finalisieren“ of a draft answer a refusal in a red alert
+directly above the three buttons, not at the top of the page. The usual cause is a bank
+account of the property without an Abrechnungskreis: the alert names the account and the way
+out, and the draft stays a draft ([Bank accounts without an Abrechnungskreis](accounting-scope-setup.md#bank-accounts-without-an-abrechnungskreis)).
+When the meter basis cannot be loaded (for example for the same reason), the three buttons are
+disabled and the same alert gives the reason with „Zählerbasis erneut laden“, whether or not
+„Strukturierte Eingaben“ is open. Once the cause is removed the next click goes through.
+
 ## Objection notice in the tenant PDF
 
 The PDF of a finalized operating cost statement for a flat (unit usage “Wohnung”) ends with
