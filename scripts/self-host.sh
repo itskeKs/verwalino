@@ -180,6 +180,28 @@ validate_subnet() {
     (( (number & ((1 << (32-prefix)) - 1)) == 0 )) || return 1
     (( (number >> 24) == 10 || (number >> 20) == 2753 || (number >> 16) == 49320 ))
 }
+# Value of a dotted IPv4 address as an integer; fails on anything else.
+ipv4_number() {
+    local octet number=0 octets
+    [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    IFS=. read -r -a octets <<< "$1"
+    for octet in "${octets[@]}"; do
+        (( 10#$octet <= 255 )) || return 1
+        number=$(( (number << 8) + 10#$octet ))
+    done
+    printf '%s\n' "$number"
+}
+# Two address ranges (CIDR) overlap exactly when they agree on the leading bits of the shorter prefix.
+# Anything that is not an IPv4 range never overlaps: only Docker's IPv4 pools can collide with the proxy subnet.
+subnets_overlap() {
+    local first_address second_address first_prefix="${1#*/}" second_prefix="${2#*/}" prefix mask
+    first_address=$(ipv4_number "${1%/*}") && second_address=$(ipv4_number "${2%/*}") || return 1
+    [[ "$first_prefix" =~ ^[0-9]{1,2}$ && "$second_prefix" =~ ^[0-9]{1,2}$ ]] || return 1
+    (( 10#$first_prefix <= 32 && 10#$second_prefix <= 32 )) || return 1
+    prefix=$(( 10#$first_prefix < 10#$second_prefix ? 10#$first_prefix : 10#$second_prefix ))
+    mask=$(( (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF ))
+    (( (first_address & mask) == (second_address & mask) ))
+}
 validate_settings() {
     local smtp_port="${HV_SMTP_PORT:-587}" smtp_timeout="${HV_SMTP_TIMEOUT_SECONDS:-15}"
     local key
@@ -426,6 +448,36 @@ doctor_port() {
     fi
 }
 
+doctor_proxy_subnet() {
+    local ids rows subnets project network name subnet found=0
+    # One listing and one inspect of all networks, read as "ranges|project|network|name": the name is last because
+    # it is free text. Without a readable list nothing is claimed.
+    if [[ "$config_valid" != 1 || "$daemon_ready" != 1 ]] || ! ids=$(docker network ls -q 2>/dev/null) || [[ -z "$ids" ]] ||
+        ! rows=$(docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.network"}}|{{.Name}}' $ids 2>/dev/null) ||
+        [[ -z "$rows" ]]; then
+        doctor_report WARN Proxy-Subnetz 'Docker-Netzwerke oder Proxy-Subnetz nicht lesbar; Docker-Daemon und VERWALINO_PROXY_SUBNET prüfen, Überschneidungen mit docker network ls und docker network inspect vergleichen, dann doctor erneut ausführen.'
+        return
+    fi
+    while IFS='|' read -r subnets project network name; do
+        # start creates the Compose network "proxy" of project "verwalino" with exactly this subnet, so it never
+        # conflicts with itself. Both Compose labels identify it: any user can create a network named
+        # verwalino_proxy with another range, and that one is a real conflict. The installation's other networks
+        # (backend, egress) get their ranges from Docker's pools and are compared: a changed key can name a range
+        # one of them already holds, and Docker then refuses the proxy network.
+        if [[ "$project" = verwalino && "$network" = proxy ]]; then continue; fi
+        for subnet in $subnets; do
+            if subnets_overlap "$VERWALINO_PROXY_SUBNET" "$subnet"; then
+                found=1
+                doctor_report FEHLER Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit dem Docker-Netzwerk $name ($subnet); VERWALINO_PROXY_SUBNET in der privaten Konfiguration auf einen freien privaten Bereich (/24 bis /28) setzen, bei neuer Installation init --proxy-subnet verwenden. Vorgehen in DEPLOY.md, Abschnitt \"Changing the proxy subnet\", danach doctor erneut ausführen."
+                break
+            fi
+        done
+    done <<< "$rows"
+    if [[ "$found" = 0 ]]; then
+        doctor_report OK Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit keinem anderen Docker-Netzwerk; nach einer Änderung des Bereichs doctor vor start erneut ausführen."
+    fi
+}
+
 doctor_sql() {
     compose exec -T db psql -X --set ON_ERROR_STOP=1 -U app_migrator -d hausverwaltung -Atc "$1" 2>/dev/null
 }
@@ -654,6 +706,7 @@ doctor() {
     doctor_container db
     doctor_container app
     if [[ "$config_parsed" = 1 && "$VERWALINO_MODE" = https ]]; then doctor_container caddy; fi
+    doctor_proxy_subnet
     if [[ "$config_valid" = 1 && "$VERWALINO_MODE" = local ]]; then
         doctor_port "$VERWALINO_PORT" app 8000
     elif [[ "$config_parsed" != 1 ]]; then

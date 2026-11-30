@@ -759,7 +759,9 @@ loopback diagnostic listener remains published, but use the HTTPS URL to log
 in. Uvicorn trusts forwarded headers only from the dedicated private proxy
 subnet (default `172.30.97.0/28`). If it conflicts with a host/VPN/Docker route,
 choose an unused aligned private /24 through /28 at init with
-`--proxy-subnet 192.168.240.0/28`. The script reports certificate provisioning
+`--proxy-subnet 192.168.240.0/28`; `doctor` reports an overlap with an existing
+Docker network before `start`, and an installation that exists already follows
+[Changing the proxy subnet](#changing-the-proxy-subnet). The script reports certificate provisioning
 as pending, not as a successful TLS/Internet reachability check. The stock
 Caddy configuration relies on the persistent application login limiter described
 above; it does not replicate Traefik's separate alpha middleware.
@@ -853,6 +855,53 @@ Configure SPF, DKIM and DMARC for the sender domain with your mail provider;
 SMTP acceptance does not prove delivery. See [document SMTP](#optional-document-smtp-t47-no-deployment-authorization)
 for the application's mail behavior and local synthetic testing limits.
 
+### Changing the proxy subnet
+
+The proxy subnet (`VERWALINO_PROXY_SUBNET`, default `172.30.97.0/28`) is the range of
+the dedicated Docker network `verwalino_proxy`, the only range from which the app trusts
+forwarded headers. Docker refuses to create that network when another network already
+holds an overlapping range, and `start` finds out only after the migration, with
+`Pool overlaps with other one on this address space`. `doctor` compares the range with
+every other Docker network first and reports `FEHLER Proxy-Subnetz` with the name and
+range of the overlapping network.
+
+`init --proxy-subnet` applies only when `init` writes a new configuration, and `init`
+never changes an existing one. Every other command reads the key `VERWALINO_PROXY_SUBNET`
+from the private configuration (`.env.selfhost`), so a new range for an existing
+installation is a one-line edit of that file (keep its mode 0600). Choose an
+aligned private IPv4 /24 through /28 inside `10.0.0.0/8`, `172.16.0.0/12` or
+`192.168.0.0/16` that no Docker network, VPN or route of the host uses, for example
+`192.168.240.0/28`. The ranges Docker holds:
+
+```bash
+docker network ls -q | xargs docker network inspect --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
+
+**The installation has never been started** (Docker has no `verwalino_proxy` network yet):
+
+1. Set `VERWALINO_PROXY_SUBNET` in `.env.selfhost` to the free range.
+2. Run `bash scripts/self-host.sh doctor`; it no longer reports `FEHLER Proxy-Subnetz`.
+3. Run `bash scripts/self-host.sh start`.
+
+<!-- Next case: not yet run on a real host (user check of #881). Correct the steps before this merges. -->
+**The installation has been started before** (the network `verwalino_proxy` exists and
+keeps the range it was created with; `doctor` leaves that network out of the comparison):
+
+1. Run `bash scripts/self-host.sh stop`, so that no container uses the network.
+2. Set `VERWALINO_PROXY_SUBNET` in `.env.selfhost` to the free range.
+3. Run `bash scripts/self-host.sh doctor`. It still compares the range with the
+   installation's other networks (`verwalino_backend`, `verwalino_egress`) and
+   reports one that holds it.
+4. Remove the old network with `docker network rm verwalino_proxy`. Compose does not
+   change the range of a network that exists, so `start` has to create it again.
+5. Run `bash scripts/self-host.sh start`.
+6. `docker network inspect verwalino_proxy --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'`
+   prints the new range and the app answers at the URL `start` printed.
+
+None of these steps touches the database, documents or certificate volumes. The range
+is part of the configuration fingerprint, so restoring a backup made before the change
+asks for the usual confirmation.
+
 ### Portable troubleshooting: start with doctor
 
 Run `bash scripts/self-host.sh doctor` first when installation or startup fails.
@@ -869,6 +918,7 @@ reported explicitly; a warning is not proof that the installation works.
 | Port occupancy | Foreign listener on the configured HTTP port, or on 80/443 in HTTPS mode | Install `ss`, `lsof` or `nc` when inspection is unavailable; identify conflicting services before changing their listeners |
 | Free disk | Less than **2 GiB** available | Less than **10 GiB**: free space before backups/updates. Both thresholds use binary GiB (1,048,576 KiB); exactly 2 GiB warns, exactly 10 GiB passes |
 | Containers (`db`, `app`, HTTPS `caddy`) | Restarting, unhealthy, dead or paused | Missing, exited, starting, missing healthcheck or status unavailable: use the printed `start` and scoped `logs` commands |
+| Proxy subnet | An IPv4 range of another Docker network overlaps `VERWALINO_PROXY_SUBNET`; the installation's own `proxy` network is not compared | Docker's networks or the subnet cannot be read: compare `docker network ls` ranges by hand. A change of range: [Changing the proxy subnet](#changing-the-proxy-subnet) |
 | Migration state | Database revision newer than the configured image's release target | Behind: back up, then `start` migrates. Empty/missing version table: not initialized yet, run `start`. Unknown/ambiguous/query failure or unavailable image target: inspect config/image/logs |
 | First organization | — | Count zero: `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
 | HTTPS domain and DNS | Invalid domain or no A/AAAA records | Missing DNS tools, unknown public host address or any address mismatch: compare A/AAAA and the public destination manually; proxies, NAT/elastic IPs and `/etc/hosts` can explain a mismatch. Check for stale AAAA records |
@@ -883,6 +933,11 @@ Port checks try `ss`, `lsof`, then `nc`. An existing listener is accepted as own
 only when the running service belongs to this checkout's Compose file and
 publishes the expected port. HTTPS checks inspect ports 80/443; HTTP checks
 inspect the configured `VERWALINO_PORT`.
+
+The proxy subnet check reads Docker's networks with one `docker network ls -q` and one
+`docker network inspect` and compares IPv4 ranges. It identifies the installation's own
+network by its Compose labels (project `verwalino`, network `proxy`), not by its name.
+Host routes, VPNs and IPv6 ranges are not compared.
 
 DNS uses `getent` (A/AAAA), `dig`, or `host`, in that availability order. Public
 host addresses come from `ip` or `ifconfig`; private/NAT addresses cannot prove

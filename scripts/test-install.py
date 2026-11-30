@@ -429,9 +429,13 @@ class InstallTests(unittest.TestCase):
             "--user", "10001:10001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--entrypoint", "python", IMAGE, "-c", "from app.deployment import TARGET; print(TARGET)"
         ] for args in probes))
+        # The proxy subnet check reads Docker's networks, which no Compose project owns: only listing and inspecting.
+        networks = [args for args in self.calls("docker") if args[0] == "network"]
+        self.assertTrue(networks)
+        self.assertTrue(all(args[:3] in (["network", "ls", "-q"], ["network", "inspect", "--format"]) for args in networks))
         # Remaining operations use only the installer project and shipped manifest.
         calls = [args for args in self.calls("docker")[2:]
-                 if args[0] not in ("info", "run") and args != ["compose", "version", "--short"]]
+                 if args[0] not in ("info", "run", "network") and args != ["compose", "version", "--short"]]
         self.assertTrue(calls)
         for args in calls:
             self.assertEqual(args[args.index("--project-name") + 1], "verwalino")
