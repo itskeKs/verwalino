@@ -1084,7 +1084,7 @@ class PaymentService:
             if window.credits is None:
                 legacy_windows.append((window.start, window.end, window.lease_end, window.total))
                 continue
-            known_windows.append((window.start, window.end, {(row.year, row.month) for row in window.credits}))
+            known_windows.append((window.start, window.end))
             frozen.extend(AdvanceCredit(row.year, row.month, window.start, window.end, row.amount,
                 row.combined_amount, row.unallocated_amount) for row in window.credits)
 
@@ -1105,10 +1105,8 @@ class PaymentService:
                 raise HTTPException(409, {"code": "advance_credit_history_missing",
                     "message": "Der eingefrorene Vorauszahlungsnachweis fehlt. Bitte die frühere Abrechnung korrigieren."})
 
-        # A recorded breakdown can omit buckets that credited zero at finalization.
-        for start, end, recorded in known_windows:
-            frozen.extend(AdvanceCredit(year, month, start, end, Decimal("0.00"))
-                          for year, month in signed_buckets - recorded if start.year <= year <= end.year)
+        # A recorded breakdown lists the buckets that held an advance at finalization; the others credited zero, and
+        # the engine counts them so (a refund, a reversal or a payment booked after the statement froze its month).
         credits = tuple(credit
             for year in range(period_start.year, period_end.year + 1)
             for credit in derive_advance_credits_for_period(inputs, AdvanceFilter(
@@ -1116,7 +1114,7 @@ class PaymentService:
                 year=year,
                 lease_agreement_id=lease_agreement_id,
             ), period_start, period_end, lease_start=lease.valid_from,
-                lease_end=lease_end, finalized_credits=tuple(frozen)))
+                lease_end=lease_end, finalized_credits=tuple(frozen), finalized_windows=tuple(known_windows)))
         return credits, self._uncredited_nk_total(lease, inputs, period_start, period_end, payment_type)
 
     async def _nk_advance_inputs(self, lease_agreement_id, *, payment_type="NK_VORAUSZAHLUNG", classify=False):

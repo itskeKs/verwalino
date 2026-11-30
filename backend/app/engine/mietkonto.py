@@ -1043,6 +1043,7 @@ def derive_advance_credits_for_period(
     period_end: date,
     *, lease_start: date | None = None, lease_end: date | None = None,
     finalized_credits: tuple[AdvanceCredit, ...] = (),
+    finalized_windows: tuple[tuple[date, date], ...] = (),
 ) -> tuple[AdvanceCredit, ...]:
     """Select stable month shares, substituting already frozen credits after edits.
 
@@ -1056,6 +1057,12 @@ def derive_advance_credits_for_period(
     derived next takes the difference, below zero if need be, and the finalized statements are never recomputed.
     Every other bucket keeps the zero floor.
 
+    `finalized_windows` names the bounds of every finalized statement that froze a breakdown of its credits, which
+    lists a bucket only when the bucket held a booked advance. A bucket such a statement lists no credit for was
+    credited 0.00 by it: an advance booked for that month afterwards is reconciled like one that was reversed, the
+    statement derived next takes the share of the days that statement covered. A window that never overlapped the
+    month, or whose lease days do not include it, shares nothing of it, so such a month behaves as without the window.
+
     A finalized window of the same bounds (another accounting scope's: the
     database allows identical periods across scopes) credited these very days:
     what it froze, summed over all such windows, is credited already, so this
@@ -1065,9 +1072,14 @@ def derive_advance_credits_for_period(
     if not period_start.year <= filt.year <= period_end.year:
         return ()
     active = [p for p in payments if filt.matches(p)]
-    frozen = [credit for credit in finalized_credits if credit.year == filt.year
-              and (credit.period_end < period_start or credit.period_start > period_end
-                   or (credit.period_start, credit.period_end) == (period_start, period_end))]
+
+    def comparable(start, end):
+        return end < period_start or start > period_end or (start, end) == (period_start, period_end)
+
+    frozen = [credit for credit in finalized_credits
+              if credit.year == filt.year and comparable(credit.period_start, credit.period_end)]
+    recorded = {(start, end) for start, end in finalized_windows
+                if start.year <= filt.year <= end.year and comparable(start, end)}
     tenant = bool(filt.types & _TENANT_ADVANCE_TYPES)
     signed_buckets = tenant_refund_buckets(active, frozen) if tenant else set()
     year_start = date(filt.year, 1, 1)
@@ -1111,8 +1123,9 @@ def derive_advance_credits_for_period(
 
         amount = share(total, period_start, period_end)
         combined_amount, unallocated_amount = attributions(period_start, period_end)
-        # What the statements of one window froze for this month, summed: several can share their bounds.
-        windows: dict[tuple[date, date], list[Decimal]] = {}
+        # What the statements of one window froze for this month, summed: several can share their bounds. A window
+        # that lists no credit for the month froze 0.00 of it.
+        windows: dict[tuple[date, date], list[Decimal]] = {bounds: [Decimal("0.00")] * 3 for bounds in recorded}
         for previous in frozen:
             if previous.month == month:
                 sums = windows.setdefault((previous.period_start, previous.period_end), [Decimal("0.00")] * 3)
