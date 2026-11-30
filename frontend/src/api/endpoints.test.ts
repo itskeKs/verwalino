@@ -133,6 +133,7 @@ callCases.push(
   { name: "previewSettlement with body", run: () => endpoints.previewSettlement("s1", BODY), method: "post", args: ["/api/settlements/s1/preview", BODY] },
   { name: "finalizeSettlement without body posts null", run: () => endpoints.finalizeSettlement("s1"), method: "post", args: ["/api/settlements/s1/finalize", null] },
   { name: "createSettlementCorrection", run: () => endpoints.createSettlementCorrection("s1"), method: "post", args: ["/api/settlements/s1/correction"] },
+  { name: "deleteSettlement", run: () => endpoints.deleteSettlement("s1"), method: "delete", args: ["/api/settlements/s1"] },
   { name: "listEconomicPlans filtered by property", run: () => endpoints.listEconomicPlans("p1"), method: "get", args: ["/api/economic-plans?property_id=p1"] },
   { name: "getEconomicPlan", run: () => endpoints.getEconomicPlan("e1"), method: "get", args: ["/api/economic-plans/e1"] },
   { name: "createEconomicPlan", run: () => endpoints.createEconomicPlan(BODY), method: "post", args: ["/api/economic-plans", BODY] },

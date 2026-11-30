@@ -50,6 +50,28 @@ def annual_draft_retained(world):
     assert world.look(world.administrator_of('Verwaltung Alpha'), f'/api/weg-settlements/{run}').status_code == 200
 
 
+@given('a tenant statement draft belongs to Verwaltung Alpha')
+def tenant_statement_draft(world, seed_data):
+    from tests.test_m3_settlement import _seed_m3
+    from tests.test_settlement_draft_discard import draft
+    alpha = world.administrator_of('Verwaltung Alpha')
+    world.data['statement_draft'] = world.run(draft(alpha, _seed_m3(seed_data)))
+
+
+@when('Verwaltung Beta tries to delete the statement draft')
+def foreign_statement_delete(world):
+    beta = world.administrator_of('Verwaltung Beta')
+    world.data['statement_delete'] = world.send(beta, 'DELETE', f"/api/settlements/{world.data['statement_draft']}")
+
+
+@then('the statement draft is not found and remains available to Verwaltung Alpha')
+def statement_draft_retained(world):
+    assert world.data['statement_delete'].status_code == 404
+    run = world.data['statement_draft']
+    answer = world.look(world.administrator_of('Verwaltung Alpha'), f'/api/settlements/{run}')
+    assert (answer.status_code, answer.json()['status']) == (200, 'draft')
+
+
 @given(parsers.parse('the organizations "{first}" and "{second}"'))
 def known_organizations(world, first, second):
     world.administrator_of(first)

@@ -31,6 +31,40 @@ When the meter basis cannot be loaded (for example for the same reason), the thr
 disabled and the same alert gives the reason with „Zählerbasis erneut laden“, whether or not
 „Strukturierte Eingaben“ is open. Once the cause is removed the next click goes through.
 
+## Deleting a tenant statement draft
+
+„Entwurf löschen“ on the detail page of a draft, beside „Finalisieren“, deletes a wrong draft for good
+(#556). A confirmation names the tenant, the unit and the period. The owner decided on 2026-11-13: a
+draft is not booked evidence, so it is deleted outright and leaves nothing but one audit entry
+(`settlement.draft.deleted` with run type, property, lease and period). The statement list opens with
+„Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“ above the table. The period of the
+deleted draft can be started again at once and no other statement changes; advance figures read from
+payments (`DERIVED`) were columns of the draft and go with it, while the payments and the credits a
+finalized statement froze stay as they are. A second delete of the same draft (double click, second
+tab) finds nothing: the API answers 404 like for an unknown id, and the page says that the draft was
+already deleted.
+
+`DELETE /api/settlements/{run_id}` answers an empty 204. Only a draft of this kind can be deleted. The
+detail response of a draft carries `delete_restriction` (absent when nothing stops the deletion) and a
+refused delete answers 409 with the same structured code and German sentence; the page shows it instead
+of the button:
+
+| Code | Draft is … | Why it stays |
+|---|---|---|
+| `SETTLEMENT_DELETE_NOT_DRAFT` | finalized or replaced | a finalized statement changes only by a correction run |
+| `SETTLEMENT_DELETE_CORRECTION` | the draft of a correction run | the finalized statement it replaces points to it |
+| `SETTLEMENT_DELETE_HAS_EVIDENCE` | confirmed („Datengrundlage bestätigen“) or calculated | the confirmation and the receipt of a calculation are append-only retained evidence |
+| `SETTLEMENT_DELETE_SCOPE_DEPENDENCY` | in an Abrechnungskreis | the assignment to the Abrechnungskreis is immutable |
+
+The rule is one function, `SettlementService.discard_restriction`, read by the route and by the detail
+response; the database still refuses a draft that something references (foreign key), which the route
+answers with the `HAS_EVIDENCE` sentence. No immutability trigger changed: a draft that was confirmed or
+calculated, or that belongs to an Abrechnungskreis, therefore cannot be deleted; it is recalculated, or
+finalized and corrected. The right is the one for editing a draft: the role OWNER_ADMIN or CLERK and,
+for a draft in an Abrechnungskreis, the grant `prepare` for it. A run of another organization and a WEG
+run answer 404 on this route. The WEG annual statement and asset report have their own deletion
+([WEG](../m4-weg-abrechnung.md#empty-weg-draft-deletion-199)).
+
 ## Objection notice in the tenant PDF
 
 The PDF of a finalized operating cost statement for a flat (unit usage “Wohnung”) ends with

@@ -818,6 +818,10 @@ export function getSettlement(id: string): Promise<SettlementRun> {
   return api.get<SettlementRun>(`/api/settlements/${id}`);
 }
 
+export function deleteSettlement(id: string): Promise<void> {
+  return api.delete<void>(`/api/settlements/${id}`);
+}
+
 export function getAdvanceProposal(id: string, acceptFrom?: string): Promise<AdvanceProposal> {
   const query = acceptFrom ? `?${new URLSearchParams({ accept_from: acceptFrom })}` : "";
   return api.get<AdvanceProposal>(`/api/settlements/${id}/advance-proposal${query}`);

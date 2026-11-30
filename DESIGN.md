@@ -759,6 +759,33 @@ The `statement-before-clipping-*` captures preserve the checked-in November-peri
 baseline; refreshed `statement-after-*` captures show the selected lease's clipped
 span at 1280 px and 360 px.
 
+### Tenant statement draft: deleting it (#556)
+
+The button group „Abrechnung bearbeiten“ of a draft (`SettlementDetailPage`) ends with „Entwurf löschen“
+(`btn btn--danger`, after „Finalisieren“), for administrators and clerks only. A `window.confirm` names
+what goes: „Entwurf der Betriebskostenabrechnung für <Mieter>, <Einheit>, <Zeitraum> endgültig löschen? Der
+Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. Für diesen Zeitraum kann
+danach eine neue Abrechnung angelegt werden.“ While the request runs the button reads „Wird gelöscht…“ and
+is disabled. The result is reported where the user lands, on the statement list, as a
+`<p role="status">` above the table: „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
+„… war bereits gelöscht.“ when another tab was faster (the API answered 404). The message travels in the
+router state and is dropped from the history entry at once, so a reload shows none.
+
+A draft that cannot be deleted shows the German sentence of the API (`delete_restriction`) as a muted line in
+the same group instead of the button; a refusal at click time shows the red „Fehler:“ banner of the group and
+takes the button away. Finalized and replaced statements show neither.
+
+Synthetic drafts of three tenants of one rental property on the shared test database, the third with a
+confirmed data basis; the page scrolls inside the app shell, so the captures are centred on the button group:
+
+| View | 1280 px | 360 px |
+|---|---|---|
+| Before, draft detail | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-360.png) |
+| After, draft detail | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-360.png) |
+| After, draft with a confirmed data basis | [View](docs/assets/design/settlement-draft-delete/after-detail-reason-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-reason-360.png) |
+| Before, statement list | [View](docs/assets/design/settlement-draft-delete/before-list-1280.png) | [View](docs/assets/design/settlement-draft-delete/before-list-360.png) |
+| After, list with the result of a deletion | [View](docs/assets/design/settlement-draft-delete/after-list-deleted-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-list-deleted-360.png) |
+
 ### Permissions area
 
 `/berechtigungen` has one admin sidebar entry, a kit card overview and wrapping section

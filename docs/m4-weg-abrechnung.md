@@ -1666,7 +1666,8 @@ it from the property's list; a 2025 draft can then import the reserve opening of
 `DELETE /api/weg-settlements/{run_id}` serves both WEG run types;
 `DELETE /api/weg-settlements/asset-reports/{run_id}` serves asset reports only.
 Success returns an empty 204. Foreign/inaccessible runs return 404; read-only
-users cannot delete. BK runs keep their existing lifecycle.
+users cannot delete. Tenant statement (BK) drafts are deleted by `DELETE /api/settlements/{run_id}`
+([statements](operations/statements.md#deleting-a-tenant-statement-draft)); the WEG routes answer 404 for them.
 
 The detail response's `delete_restriction` is either null or a structured code
 and German message, also returned with a 409 refusal. Booked payments in the
