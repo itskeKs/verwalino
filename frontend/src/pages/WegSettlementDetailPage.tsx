@@ -27,6 +27,7 @@ import {
 import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person } from "../api/types";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
@@ -203,8 +204,22 @@ export function WegSettlementDetailPage() {
     return [per.first_name, per.last_name].filter(Boolean).join(" ") || "—";
   }
 
-  function req(): WegComputeRequest {
-    return { reserve_opening_balance: opening || null, reserve_override_reason: reserveReason, paid_advances: paidOwners.map((id) => ({ owner_profile_id: id, paid_total: paidValues[id] ?? "" })) };
+  /** The request of the form and the first amount that is no amount; nothing is sent while there is one. */
+  function build() {
+    const amounts = amountReader();
+    const request: WegComputeRequest = {
+      reserve_opening_balance: amounts.optional("Rücklagen-Anfangsbestand", opening, null),
+      reserve_override_reason: reserveReason,
+      paid_advances: paidOwners.map((id) => ({ owner_profile_id: id, paid_total: amounts.optional(paidLabel(id), paidValues[id] ?? "", "") })),
+    };
+    return { request, refusal: amounts.refusal };
+  }
+  const paidLabel = (id: string) => `Tatsächlich gezahltes Hausgeld · ${ownerName(id)}`;
+
+  function send(call: (runId: string, request: WegComputeRequest) => Promise<WegRun>) {
+    const { request, refusal } = build();
+    if (refusal) setActionError(refusal.message);
+    else if (runId) void run_(() => call(runId, request));
   }
 
   async function run_(fn: () => Promise<WegRun>) {
@@ -221,10 +236,8 @@ export function WegSettlementDetailPage() {
     }
   }
 
-  async function handleFinalize() {
-    if (!runId) return;
-    if (!window.confirm("WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).")) return;
-    await run_(() => finalizeWegRun(runId, req()));
+  function handleFinalize() {
+    if (build().refusal || window.confirm("WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).")) send(finalizeWegRun);
   }
 
   async function handleTakePaidAdvances() {
@@ -234,7 +247,7 @@ export function WegSettlementDetailPage() {
       // Map owner_profile_id -> paid_total as Decimal string
       const newValues: Record<string, string> = {};
       for (const item of result) {
-        newValues[item.owner_profile_id] = item.paid_total;
+        newValues[item.owner_profile_id] = amountInputValue(item.paid_total);
       }
       setPaidValues((prev) => ({ ...prev, ...newValues }));
     } catch (err) {
@@ -247,6 +260,7 @@ export function WegSettlementDetailPage() {
     <p role="alert" className="error-text">{error ?? "WEG-Abrechnung nicht gefunden."}</p>
     <button className="btn" onClick={() => setGeneration(value => value + 1)}>Erneut laden</button>
   </div>;
+  const editor = build();
 
   // From engine m4.12.0 the statement counts a payment in the year it was received (Wertstellung), not by its assigned month.
   const byValueDate = engineVersionAtLeast(run.engine_version, "m4.12.0");
@@ -318,7 +332,7 @@ export function WegSettlementDetailPage() {
           <p>{run.engine_version === "m4.4.0"
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
-          {paidOwners.map((id) => <label key={id}>Tatsächlich gezahltes Hausgeld · {ownerName(id)}
+          {paidOwners.map((id) => <label key={id}>{paidLabel(id)}
             <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
           </label>)}
           <div style={{ marginBottom: "1rem" }}>
@@ -329,15 +343,15 @@ export function WegSettlementDetailPage() {
           <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklagen-Anfangsbestand
-              <input type="text" inputMode="decimal" placeholder="0.00" value={opening} onChange={(e) => setOpening(e.target.value)} />
+              <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />
             </label>
             <label className="form-full-width">Begründung der Rücklagenwerte
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
             </label>
           </div>
-      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={req()} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
+      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={() => runId && run_(() => computeWegRun(runId, req()))}>
+            <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
             <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>

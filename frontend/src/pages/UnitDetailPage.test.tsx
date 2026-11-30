@@ -353,7 +353,7 @@ it("loads dated history with a clear original-contract source", async () => {
 it("posts April 750/150 exactly, keeps original lease money and persists on reload", async () => {
   vi.mocked(endpoints.listLeases).mockResolvedValue([original]);
   const view = show(); await openChange(); date("2026-04-01");
-  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("150.00");
+  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("150,00");
   money("Kaltmiete (EUR)", "750,00"); save();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(posts()).toHaveLength(1);
@@ -369,10 +369,10 @@ it("prefills the full rate at the chosen date, preserving NK on a subsequent cha
   vi.mocked(endpoints.listLeases).mockResolvedValue([original]);
   history = [march, { ...march, id: "later", valid_from: "2026-06-01", base_rent: "800.00", advance_payment: "200.00", heating_advance_payment: "0.00" }];
   show(); await openChange(); date("2026-02-01");
-  expect(screen.getByLabelText("Kaltmiete (EUR)", { exact: true })).toHaveValue("700.00");
+  expect(screen.getByLabelText("Kaltmiete (EUR)", { exact: true })).toHaveValue("700,00");
   date("2026-04-01");
-  expect(screen.getByLabelText("Kaltmiete (EUR)", { exact: true })).toHaveValue("725.00");
-  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("175.00");
+  expect(screen.getByLabelText("Kaltmiete (EUR)", { exact: true })).toHaveValue("725,00");
+  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("175,00");
   money("Kaltmiete (EUR)", "750"); save();
   await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(posts()[0][1].body).advance_payment).toBe("175.00");
@@ -429,7 +429,7 @@ it("locks double submission synchronously until completion", async () => {
 it("couples the selected contract and its history exactly", async () => {
   vi.mocked(endpoints.listLeases).mockResolvedValue([original, { ...original, id: "lease-two", base_rent: "900.00", advance_payment: "250.00", heating_advance_payment: "0.00" }]);
   show(); await openChange(1); date("2026-04-01");
-  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("250.00"); save();
+  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("250,00"); save();
   await waitFor(() => expect(posts()).toHaveLength(1)); expect(posts()[0][0]).toBe("/api/leases/lease-two/rent-changes");
   expect(fetchMock.mock.calls.some(([url]) => url === "/api/leases/lease/rent-changes")).toBe(true);
 });
@@ -458,8 +458,8 @@ it("never prefills another contract's history", async () => {
     return new Response(JSON.stringify(url.includes("lease-two") ? [secondChange] : [march]), { status: 200 });
   });
   show(); await openChange(1); date("2026-04-01");
-  expect(screen.getByLabelText("Kaltmiete (EUR)", { exact: true })).toHaveValue("950.00");
-  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("275.00");
+  expect(screen.getByLabelText("Kaltmiete (EUR)", { exact: true })).toHaveValue("950,00");
+  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR)", { exact: true })).toHaveValue("275,00");
   save(); await waitFor(() => expect(posts()).toHaveLength(1));
   expect(posts()[0][0]).toBe("/api/leases/lease-two/rent-changes");
   expect(JSON.parse(posts()[0][1].body)).toEqual({ valid_from: "2026-04-01", base_rent: "950.00", advance_payment: "275.00", heating_advance_payment: "0.00" });
@@ -952,6 +952,37 @@ it.each(["Kaltmiete (EUR) *", "Betriebskosten-Vorauszahlung (EUR) *", "Heizkoste
   expect(input).toHaveAttribute("aria-invalid", "true");
   expect(endpoints.patchLease).not.toHaveBeenCalled();
   expect(endpoints.createLease).not.toHaveBeenCalled();
+});
+
+it("pre-fills the stored tenancy amounts in German notation and saves them unchanged without sending them", async () => {
+  vi.mocked(endpoints.listLeases).mockResolvedValue([{ ...original, base_rent: "1250.50", heating_advance_payment: "90.00", deposit: "2250.00" }] as never);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  expect(screen.getByLabelText("Kaltmiete (EUR) *")).toHaveValue("1.250,50");
+  expect(screen.getByLabelText("Betriebskosten-Vorauszahlung (EUR) *")).toHaveValue("150,00");
+  expect(screen.getByLabelText("Heizkosten-Vorauszahlung (EUR) *")).toHaveValue("90,00");
+  expect(screen.getByLabelText("Kaution (EUR)")).toHaveValue("2.250,00");
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(endpoints.patchLease).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(endpoints.patchLease).mock.calls[0][1]).toEqual({ valid_to: null, notes: "Notiz" });
+});
+
+it("sends only the amount the user changed when a stored tenancy is edited in German notation", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten / beenden" }));
+  fireEvent.change(screen.getByLabelText("Kaltmiete (EUR) *"), { target: { value: "725,50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(endpoints.patchLease).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(endpoints.patchLease).mock.calls[0][1]).toEqual({ valid_to: null, notes: "Notiz", base_rent: "725.50" });
+});
+
+it("asks for the heating advance of a new tenancy instead of assuming zero", async () => {
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "+ Mietvertrag" }));
+  const heating = screen.getByLabelText("Heizkosten-Vorauszahlung (EUR) *");
+  expect(heating).toHaveValue("");
+  expect(heating).toHaveAttribute("placeholder", "0,00");
+  expect(heating).toBeRequired();
 });
 
 

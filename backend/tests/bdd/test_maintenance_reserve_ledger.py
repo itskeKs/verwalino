@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenarios
 
+from tests.bdd.steps.browser_common import capture_amount_form
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
@@ -432,6 +433,9 @@ def opening_and_release_forms(world, reserve_scenario, browser_world, request):
             assert await page.title()
             current = page.get_by_text('Aktueller Anfangsbestand:', exact=False)
             await expect(current).not_to_contain_text('Wird geladen')
+            if prefix == 'asset':
+                form = page.locator('.card').filter(has=page.get_by_role('heading', name='Vermögenswerte erfassen', exact=True)).last
+                await capture_amount_form(page, 'asset-report', width, form)
             if prefix == 'weg':
                 await page.get_by_label('Tatsächlich gezahltes Hausgeld · Mustereigentümer mit langem Nachnamen', exact=True).fill('6000.00')
             else:

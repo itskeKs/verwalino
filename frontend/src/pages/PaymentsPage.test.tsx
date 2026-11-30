@@ -97,6 +97,27 @@ it.each(["IN", "OUT"])("supports KAUTION %s through the existing payment fields"
 });
 
 
+describe("typed payment amount", () => {
+  const submit = () => fireEvent.submit(screen.getByLabelText("Betrag *", { exact: true }).closest("form")!);
+  it.each([["3.000,00", "3000.00"], ["700,00", "700.00"], ["3000.00", "3000.00"], ["0,50", "0.50"]])("sends the typed amount %s as %s", async (typed, sent) => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({ id: "payment-1" });
+    await openCreate();
+    expect(screen.getByLabelText("Betrag *", { exact: true })).toHaveAttribute("placeholder", "700,00");
+    fireEvent.change(screen.getByLabelText("Betrag *", { exact: true }), { target: { value: typed } });
+    submit();
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/payments", expect.objectContaining({ amount: sent })));
+  });
+  it.each(["abc", "3.000", "3,000.00", ""])("keeps the typed amount %j, names the field in German and sends nothing", async typed => {
+    const post = vi.spyOn(api, "post").mockResolvedValue({ id: "payment-1" });
+    await openCreate();
+    fireEvent.change(screen.getByLabelText("Betrag *", { exact: true }), { target: { value: typed } });
+    submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Betrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+    expect(screen.getByLabelText("Betrag *", { exact: true })).toHaveValue(typed);
+    expect(post).not.toHaveBeenCalled();
+  });
+});
+
 describe("T40 filtered list CSV", () => {
   const route = "/api/payments";
   const outputName = "Listensaldo";

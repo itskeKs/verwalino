@@ -296,7 +296,7 @@ it("uses both coverage owners despite seller-only plan lines and sends two expli
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   fireEvent.change(sellerInput, { target: { value: "0" } });
   expect(buyerInput).toHaveValue("");
-  fireEvent.change(buyerInput, { target: { value: "0" } });
+  fireEvent.change(buyerInput, { target: { value: "0,00" } });
   fireEvent.change(screen.getByRole("textbox", { name: "Rücklagen-Anfangsbestand" }), { target: { value: "0" } });
   fireEvent.change(screen.getByLabelText('Begründung der Rücklagenwerte'), { target: { value: 'Geprüfter Import' } });
   fireEvent.change(screen.getByRole("textbox", { name: "Grundlage der Prüfung" }), { target: { value: "Beide Eigentümer und Kontoauszüge vollständig geprüft" } });
@@ -304,8 +304,8 @@ it("uses both coverage owners despite seller-only plan lines and sends two expli
   fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
   await screen.findByRole("status");
   const coverage = fetchMock.mock.calls.find(([url]) => url === "/api/financial-input-coverage")!;
-  const values = { reserve_opening_balance: "0", reserve_override_reason: 'Geprüfter Import', paid_advances: [
-    { owner_profile_id: seller, paid_total: "0" }, { owner_profile_id: buyer, paid_total: "0" },
+  const values = { reserve_opening_balance: "0.00", reserve_override_reason: 'Geprüfter Import', paid_advances: [
+    { owner_profile_id: seller, paid_total: "0.00" }, { owner_profile_id: buyer, paid_total: "0.00" },
   ] };
   expect(JSON.parse(coverage[1]!.body as string)).toMatchObject({ subject_kind: "settlement", subject_id: runId, values });
   expect(JSON.parse(coverage[1]!.body as string).values).toEqual(values);
@@ -434,8 +434,31 @@ it('prefills every input owner including the buyer absent from the frozen plan',
   const buyerInput = await screen.findByRole('textbox', { name: paymentLabel('Berta Neu') });
   expect(plan.lines.map(line => line.owner_profile_id)).toEqual([seller]);
   fireEvent.click(screen.getByRole('button', { name: 'Aus Zahlenstand übernehmen' }));
-  await waitFor(() => expect(buyerInput).toHaveValue('2400.00'));
-  expect(sellerInput).toHaveValue('2400.00');
+  await waitFor(() => expect(buyerInput).toHaveValue('2.400,00'));
+  expect(sellerInput).toHaveValue('2.400,00');
+});
+
+it("sends the German amounts of the reserve and the paid Hausgeld as decimals, a typed zero as 0.00 and nothing typed as unknown", async () => {
+  const fetchMock = install(); show();
+  fireEvent.change(await screen.findByRole("textbox", { name: paymentLabel("Anna Alt") }), { target: { value: "2.400,00" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Rücklagen-Anfangsbestand" }), { target: { value: "700,00" } });
+  expect(screen.getByRole("textbox", { name: "Rücklagen-Anfangsbestand" })).toHaveAttribute("placeholder", "700,00");
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(true));
+  const compute = fetchMock.mock.calls.find(([url]) => url.endsWith("/compute"))!;
+  expect(JSON.parse(compute[1]!.body as string)).toMatchObject({ reserve_opening_balance: "700.00", paid_advances: [
+    { owner_profile_id: seller, paid_total: "2400.00" }, { owner_profile_id: buyer, paid_total: "" },
+  ] });
+});
+
+it.each([["0,00x"], ["2.400"], ["abc"]])("keeps the paid Hausgeld %j, names the owner in German and sends nothing", async typed => {
+  const fetchMock = install(); show();
+  const input = await screen.findByRole("textbox", { name: paymentLabel("Anna Alt") });
+  fireEvent.change(input, { target: { value: typed } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/Tatsächlich gezahltes Hausgeld · Anna Alt: Bitte eine Zahl wie 1\.234,56/)).toBeVisible();
+  expect(input).toHaveValue(typed);
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(false);
 });
 
 
