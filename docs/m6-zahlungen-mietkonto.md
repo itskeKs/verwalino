@@ -622,7 +622,8 @@ paid total retains assigned-period attribution; the ledger uses in-period cash
 value dates.
 
 An owner without a plan Soll receives no reserve credit, including when `H` is negative; the WEG annual
-statement credits the reserve share in full to a payer who holds no unit in its period (m4 §2.4, #917).
+statement credits the reserve share in full to a payer who holds no unit in its period but owned one at another time
+(m4 §2.4, #917), and the reserve ledger takes that credit out of the reserve.
 Hausgeld overpayments keep their full credit; a negative reserve net adds nothing.
 Assigned years/months use the existing calendar-month and boundary-day allocation;
 yearless payments use their value date. OUT refunds reduce the corresponding net;

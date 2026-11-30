@@ -58,15 +58,20 @@ the year of the payment, and the statement of the year of the sale or of the fir
 arrears as they stood in it. Each Hausgeld and levy payment is therefore credited in exactly one statement and
 consecutive statements of engine `m4.12.0` or later add up to exactly what was received. A separately paid
 reserve share counts only up to the Soll still unpaid by Hausgeld, except for a payer who holds no unit in the
-period (engine `m4.17.0`, owner decision on #917): the seller who pays a reserve share after the year of the sale
-and the buyer who pays one before his first year are credited it in full in the year of the payment, with
-„Hausgeld-Soll laut Wirtschaftsplan“ 0,00, and the PDF source note of that owner says so („Bei einem Eigentümer ohne
-Einheit im Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll …“). Unit sold on 30.06.2025,
-1.000,00 € of reserve share for June 2025 received on 10.01.2026: the 2025 statement keeps the arrears, the 2026
-statement credits her 1.000,00 € („Rückstand / Guthaben aus Hausgeld“ −1.000,00 €), the reserve ledger of 2026 shows the
-1.000,00 € once as a contribution. An owner who holds a unit in the period keeps the cap, also one whose dated Soll is
-0,00 (a buyer after the last due date). After a year finalized by the assigned month (below) a reserve share that
-the finalized year counted above its cover stays in the reserve in both years. Payments stay with the owner who paid.
+period but owned one of the Abrechnungskreis at another time (engine `m4.17.0`, owner decision on #917): the seller
+who pays a reserve share after the year of the sale and the buyer who pays one before his first year are credited it in
+full in the year of the payment, with „Hausgeld-Soll laut Wirtschaftsplan“ 0,00, and the PDF source note of that owner
+says so („Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll …“).
+The credited amount leaves the reserve, so the payment counts once: unit sold on 30.06.2025, 1.000,00 € of reserve share
+for June 2025 received on 10.01.2026: the 2025 statement keeps the arrears, the 2026 statement credits her 1.000,00 €
+(„Rückstand / Guthaben aus Hausgeld“ −1.000,00 €), and the Rücklagenbuch of 2026 shows her payment of 1.000,00 € and its
+correction of −1.000,00 € („Rücklagenanteil in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben“): „Zuführung“
+0,00 € and an unchanged balance, the 1.000,00 € of the bank statement once. An owner who holds a unit in the period keeps
+the cap, also one whose dated Soll is 0,00 (a buyer after the last due date), and a person who never owned a unit of the
+Abrechnungskreis is credited nothing: his reserve payment stays in the reserve and his line carries the notice „Bitte
+prüfen Sie die Eigentümerzuordnung“. A unit of another Abrechnungskreis of the property makes nobody a unit holder here.
+After a year finalized by the assigned month (below) a reserve share that the finalized year counted above its cover
+is credited by neither year and stays in the reserve. Payments stay with the owner who paid.
 The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a

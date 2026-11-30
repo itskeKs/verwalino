@@ -2412,17 +2412,26 @@ received).
 
 ### WEG annual statement: reserve share of a payer without a unit (#917)
 
-From engine `m4.17.0` a separately paid reserve share of an owner who holds no unit in the statement's period (a seller
-paying after the year of the sale, a buyer paying before his first year) counts in full in „Hausgeld gezahlt“, with
-„Hausgeld-Soll laut Wirtschaftsplan“ 0,00 €, so the row „Rückstand / Guthaben aus Hausgeld“ shows the amount as a credit.
-The balance block, its rows and the page need no new component, row or colour: only the figures of that owner change,
-and the page's own source note is not touched. The PDF source note of such an owner replaces the sentence of the cover
-(„Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen
-gedeckt ist; ein Überschuss bleibt in der Rücklage.“) by one sentence at the same place, before „Offene oder ungebuchte
-Zahlungen zählen nicht.“: „Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte
-Rücklagenzahlungen voll; kein Hausgeld-Soll begrenzt sie.“ It is chosen by the frozen engine version (`m4.17.0` or later)
-and by the owner having no ownership period in the frozen payload, so a statement of an earlier engine and every owner
-who holds a unit keep their PDF bytes. No capture: the layout does not change.
+From engine `m4.17.0` a separately paid reserve share of an owner who holds no unit in the statement's period but owned one
+of the accounting scope at another time (a seller paying after the year of the sale, a buyer paying before his first year)
+counts in full in „Hausgeld gezahlt“, with „Hausgeld-Soll laut Wirtschaftsplan“ 0,00 €, so the row „Rückstand / Guthaben
+aus Hausgeld“ shows the amount as a credit. The credited amount leaves the reserve: the Rücklagenbuch shows the payment and,
+dated the last day of the period, one correction row of the same amount with the opposite sign, reason „Rücklagenanteil
+in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben“ (the table and its rows are those of the other
+corrections, no new component), so „Zuführung“ and the balance do not grow by it. The owner has no line „Zuführung
+Erhaltungsrücklage (Ihr Anteil)“ and no notice „Bitte prüfen Sie die Eigentümerzuordnung“; a person who never owned a unit
+keeps both and is credited nothing. The balance block, its rows and the page need no new component, row or colour: only
+the figures of that owner change, and the page's own source note is not touched. The PDF source note of such an owner
+replaces the sentence of the cover („Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht
+bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage.“) by one sentence at the same place,
+before „Offene oder ungebuchte Zahlungen zählen nicht.“: „Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen
+gesondert gebuchte Rücklagenzahlungen voll; kein Hausgeld-Soll begrenzt sie.“, and in the statement that follows a year
+counted by the assigned month „Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte
+Rücklagenzahlungen voll, soweit die Abrechnung des vorherigen Zeitraums sie nicht bereits berücksichtigt hat; kein
+Hausgeld-Soll begrenzt sie.“ It is chosen by the frozen engine version (`m4.17.0` or later) and by the owner's frozen
+facts: an ownership period at another time in the payload, none in the statement's period and a plan Soll of 0,00. A
+statement of an earlier engine, every owner who holds a unit and a person who never owned one keep their PDF bytes. No
+capture: the layout does not change.
 
 ### WEG annual statement: special levy (#405)
 

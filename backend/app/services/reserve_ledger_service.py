@@ -1,4 +1,5 @@
 """Reserve funding is cash; budgets and administrator adjustments stay explicit."""
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 
@@ -6,7 +7,9 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
 from app.core.rbac import ScopeCapability
-from app.engine.reserve_ledger import money, planned_reserve_per_owner, reserve_contribution_correction, reserve_totals
+from app.engine.reserve_ledger import (
+    money, planned_reserve_per_owner, reserve_contribution_correction, reserve_credited_in_full, reserve_totals,
+)
 from app.models.audit_event import AuditEvent
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
 from app.repositories.audit_repo import AuditRepository
@@ -17,6 +20,8 @@ from app.services.financial_scope_service import FinancialScopeService
 
 ZERO = Decimal('0.00')
 SPLIT_RESERVE_CORRECTION_REASON = 'Rücklagenanteil bereits im Hausgeld-Soll enthalten'
+# The same marker for a payer without a unit in the period, whose reserve share the statement credits in full (#917).
+FORMER_OWNER_CORRECTION_REASON = 'Rücklagenanteil in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben'
 # Structured marker of split-payer correction rows; readers never match the display text.
 SPLIT_RESERVE_CORRECTION = 'SPLIT_RESERVE'
 OPENING_IMPORT_ONLY = {'code': 'RESERVE_OPENING_IMPORT_ONLY', 'message': 'Ein Import des Anfangsbestands ist nur im ersten Rücklagenjahr vor der Finalisierung zulässig und nur, wenn kein anderer, abweichender Rücklagenzeitraum besteht.'}
@@ -76,6 +81,30 @@ class ReserveLedgerService:
         pay_svc = PaymentService(self.session, self.org_id, self.user_id)
         shares = await pay_svc.owner_plan_charge_totals(plan, period_start, period_end)
         return {str(owner): amount for owner, amount in dated_plan_soll(shares).items()}
+
+    async def _reserve_credited_in_full(self, run, scope_id, owners):
+        """What the statement credits in full of the reserve shares of each payer without a unit and without Soll (#917).
+
+        `owners` are the payers of the period without a dated Soll. The decision is the one the paid Hausgeld of the
+        statement takes (`reserve_credited_in_full`, per accounting scope), and so is the amount
+        (`PaymentService.derive_reserve_credited_in_full`, also after a year counted by the assigned month), so that
+        the reserve loses exactly what the statement credits, no more and no less. Amount signed: a refund is a credit
+        taken back.
+        """
+        if not owners:
+            return {}
+        from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+        from app.services.payment_service import PaymentService
+        held = await CoverageDeclarationRepository(self.session, self.org_id).unit_owners(run)
+        owners = [owner for owner in owners if reserve_credited_in_full(
+            holds_unit=held.get(owner, False), ever_owned=owner in held, plan_soll=ZERO)]
+        if not owners:
+            return {}
+        pay_svc = PaymentService(self.session, self.org_id, self.user_id)
+        previous = await pay_svc.previous_assigned_month_statement(run.property_id, scope_id, run.period_start)
+        return {owner: await pay_svc.derive_reserve_credited_in_full(
+            uuid.UUID(owner), run.period_start, run.period_end, property_id=run.property_id, previous=previous)
+            for owner in owners}
 
     async def read(self, run):
         if run.status == 'finalized':
@@ -211,16 +240,23 @@ class ReserveLedgerService:
         if plan and reserve_cash:
             soll = await self._dated_plan_soll(plan, run.period_start, run.period_end)
             planned = planned_reserve_per_owner(rows)
+            credited_in_full = await self._reserve_credited_in_full(
+                run, current_id, [owner for owner in reserve_cash if owner not in soll])
             for owner, reserve in sorted(reserve_cash.items()):
-                if owner not in soll:
+                if owner in credited_in_full:
+                    # The statement credits this payer's reserve shares in full (#917): that money leaves the reserve.
+                    correction, reason = credited_in_full[owner], FORMER_OWNER_CORRECTION_REASON
+                elif owner in soll:
+                    correction = reserve_contribution_correction(hausgeld_cash.get(owner, ZERO), reserve, soll[owner],
+                        hausgeld_contributions.get(owner, ZERO), planned.get(owner, ZERO))
+                    reason = SPLIT_RESERVE_CORRECTION_REASON
+                else:
                     continue
-                correction = reserve_contribution_correction(hausgeld_cash.get(owner, ZERO), reserve, soll[owner],
-                    hausgeld_contributions.get(owner, ZERO), planned.get(owner, ZERO))
-                if correction > ZERO:
+                if correction != ZERO:
                     contributions -= correction
                     rows.append({'kind': 'CONTRIBUTION', 'date': str(run.period_end),
                                  'amount': format(-correction, '.2f'), 'owner_profile_id': owner,
-                                 'reason': SPLIT_RESERVE_CORRECTION_REASON, 'correction': SPLIT_RESERVE_CORRECTION})
+                                 'reason': reason, 'correction': SPLIT_RESERVE_CORRECTION})
         late_shares = {row['payment_id']: Decimal(row['amount']) for row in rows
                        if row['kind'] == 'LATE_CASH' and row.get('component') == 'CONTRIBUTION'}
         correction_history = {}

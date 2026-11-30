@@ -395,9 +395,13 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   `RUECKLAGENANTEIL`, and `Soll` the owner's summed `OWNER_ADVANCE` amounts over all
   units. New annual settlements use `paid = H + min(max(R, 0), max(Soll − H, 0))`.
   An owner without plan Soll receives no reserve credit, even with negative `H`, **unless the owner holds no
-  unit in the period at all** (engine `m4.17.0`, #917): a payer outside the period's owners has no Soll to cap the
-  cover by, and `paid = H + R` in full, with the sign of each, so `R` counts also when it is negative.
-  Hausgeld overpayments keep their full credit; negative net reserve adds nothing to an owner who holds a unit.
+  unit of the accounting scope in the period but owns or owned one of it at another time** (a seller after the
+  sale, a buyer before the first day; engine `m4.17.0`, #917): such a payer has no Soll to cap the cover by, and
+  `paid = H + R` in full, with the sign of each, so `R` counts also when it is negative. A person who never owned a
+  unit of the scope stays as before, with no reserve credit. Hausgeld overpayments keep their full credit; negative
+  net reserve adds nothing to an owner who holds a unit. Who holds a unit, and who owned one at another time, is read
+  per accounting scope, the scope the payments and the Soll are read for: a unit of a sibling scope makes nobody a
+  holder here.
   Excess reserve stays in the reserve ledger and cannot offset higher actual
   costs. Both net sums use the same owner, property and signed IN/OUT/Storno rules. Other Hausgeld derivations
   keep their existing payment-type selection. **Since engine `m4.12.0` (#904) the statement
@@ -425,9 +429,20 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   (before `m4.17.0` 0,00 € in both years); with 400,00 € on 20.12.2025 and 600,00 € on 10.01.2026 the two years credit
   400,00 € (she owned the unit, the cover credits it against her unpaid Soll) and 600,00 €. A payer who holds a unit
   in the period keeps the cover above, also one whose dated Soll is 0,00 (a buyer of 20.12.2025, after the last due
-  date, is credited no reserve share of that year). The reserve ledger counts the payment once as a contribution of the
-  year of its value date and corrects it for no payer without a Soll (it has no planned share to measure it by), so
-  the reserve development of the year counts the payment once. The one year
+  date, is credited no reserve share of that year). **The credited amount leaves the reserve:** the reserve ledger books
+  the payment as a contribution of the year of its value date and takes exactly the credited amount out again with
+  the split-payer correction (marker `SPLIT_RESERVE`, reason „Rücklagenanteil in der Abrechnung dem Eigentümer ohne
+  Einheit gutgeschrieben“, dated the last day of the period, with the sign of the credit, so a refund is given back),
+  so the payment and its correction net to 0,00: in the example the Rücklagenbuch of 2026 shows the payment of
+  1.000,00 € and its correction of −1.000,00 €, „Zuführung“ 0,00 € and an unchanged balance, and the statement credits
+  her 1.000,00 €, together the 1.000,00 € of the bank, once. The correction is the credited amount itself, read with
+  the same function as the paid Hausgeld (`PaymentService`), so it includes what the transition rule below leaves out
+  (a reserve share the finalized year already counted is not credited again and so not taken out again, it stays in
+  the reserve); the statement's lines, the house totals, the Vermögensbericht of the period and the balance
+  carried to the next year read the corrected rows. The line „Zuführung Erhaltungsrücklage (Ihr Anteil)“ of such an
+  owner is then 0,00 and is not written, and the notice „Bitte prüfen Sie die Eigentümerzuordnung“ is not frozen for an
+  owner whose contribution nets to 0,00; it stays for a person without any ownership, whose payment is a contribution
+  of the reserve and who is credited nothing. The one year
   end between a year finalized by `m4.11.0` or earlier and the first statement computed by value date after it
   follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
@@ -479,12 +494,26 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   December 2025 −600,00 € with the new booking left out); 600,00 € for November 2025 received on 20.11.2025 and booked
   only after *Y* was finalized, *Y* credited 0,00 € and *P* 600,00 €, and the statement after *P* 0,00 €. Every other payment is counted as without the rule, and the year
   after *P* has the statement *P* of `m4.16.0` before it, which counted by value date, so nothing is carried over twice.
-  A payer who holds no unit in *P* is credited the reserve shares *P* counts in full (`m4.17.0`, #917), whatever the
-  cover of *Y* did: *Y* froze what its cover credited, and what *P* leaves out is the share *Y* could count by the
-  assigned month, so a reserve share *Y* counted above the Soll its Hausgeld had left unpaid stays in the reserve in
-  both years (a seller who paid her Soll of 6.000,00 € in full and 1.000,00 € of reserve share on 10.01.2026 for June
-  2025, booked before *Y* was finalized: *Y* credited 6.000,00 €, *P* 0,00 €, the bank received 7.000,00 €); one booked
-  after *Y*'s finalization, which *Y* never saw, is credited in full by *P* (1.000,00 € for 0,00 € of *Y*).
+  A payer who holds no unit in *P* but owned one at another time is credited the reserve shares *P* counts in full
+  (`m4.17.0`, #917), whatever the cover of *Y* did: *Y* froze what its cover credited, and what *P* leaves out is the share
+  *Y* could count by the assigned month, so a reserve share *Y* counted above the Soll its Hausgeld had left unpaid is
+  credited by neither year and stays in the reserve in both (a seller who paid her Soll of 6.000,00 € in full and
+  1.000,00 € of reserve share on 10.01.2026 for June 2025, booked before *Y* was finalized: *Y* credited 6.000,00 €, *P*
+  0,00 €, the reserve keeps the 1.000,00 €, together the 7.000,00 € the bank received); one booked after *Y*'s
+  finalization, which *Y* never saw, is credited in full by *P* (1.000,00 € for 0,00 € of *Y*) and taken out of the
+  reserve by the correction of §2.4 (1.000,00 € credited, 0,00 € kept). The reserve ledger takes out what *P* credits,
+  not what the payer paid: the correction is read through the same function as the paid Hausgeld, after the transition.
+  Where *Y* credited a reserve share by its cover and the payment was received in *P*'s period (1.000,00 € on 10.01.2026
+  for June 2025, Soll 6.000,00 € unpaid), *Y* credited it, *P* credits nothing, and the ledger of *P* keeps the payment
+  as a contribution: a year finalized by the assigned month cannot take a payment of the next year out of its own ledger
+  (recorded on the findings inbox, #651, the same before #917).
+  Limits of the rule: a reserve share whose value date lies in a year that was already finalized when it was booked is
+  credited by no statement, as for Hausgeld (#1002), and the ledger of the next year lists it as late cash; the
+  late-cash correction of the reserve ledger knows the owners of the frozen Soll only, so a refund or Storno booked into
+  a finalized year in which a statement credited a payer without a unit in full is late cash without a recomputed
+  correction; a payer who holds another unit of the same accounting scope keeps the cap for the reserve share of the unit
+  he sold; a buyer of 20.12.2025 (a dated Soll of 0,00, holding the unit) is credited no reserve share paid in that year,
+  while one of 01.01.2026 who pays on 28.12.2025 is credited in full, a step at the first day of ownership.
   The payer of a payment is on the roster of *P* whether or not the payer holds a unit in it (Soll 0,00) as long as a
   payment of the payer survives the transition: a payment *Y* credited and *P* leaves out, a payer whose only payment
   it is has nothing to settle and is not named (a seller who paid December's Hausgeld on 05.01.2026 is not on the statement
@@ -505,16 +534,22 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   of a predecessor's arrears. Manual coverage entries cannot create paid amounts.
   A successor with only booked payments is included even with no cost or plan lines:
   costs, plan Soll and Spitze remain zero, while net Hausgeld remains their own credit;
-  separate reserve payments without plan Soll do not create a credit. A payer
-  outside the period's owners is credited more: the engine lists the owner with plan Soll 0,00, Abrechnungsspitze
-  0,00 and the net Hausgeld plus the net separately paid reserve shares as `paid` (`m4.17.0`, #917; before it the
-  Hausgeld alone), so `account_balance = −paid` (page and PDF: „Hausgeld-Soll
+  separate reserve payments without plan Soll do not create a credit, except for the payer below. A payer
+  outside the period's owners who owned a unit at another time is credited more: the engine lists the owner with plan
+  Soll 0,00, Abrechnungsspitze 0,00 and the net Hausgeld plus the net separately paid reserve shares as `paid`
+  (`m4.17.0`, #917; before it the Hausgeld alone), so `account_balance = −paid` (page and PDF: „Hausgeld-Soll
   laut Wirtschaftsplan“ 0,00, „Hausgeld gezahlt“ the amount, „Rückstand / Guthaben aus Hausgeld“ its
-  negative), with no cost share and no ownership dates; the reserve payment itself is the owner's line „Zuführung
-  Erhaltungsrücklage (Ihr Anteil)“ with its note about the owner assignment, and a levy payment shows as „Sonderumlage
-  gezahlt“ against a levy Soll of 0,00. The PDF source note of such an owner says: „Bei einem Eigentümer ohne Einheit im
-  Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll; kein Hausgeld-Soll begrenzt sie.“ instead of the
-  sentence of the cover (from `m4.17.0`; a statement of an earlier engine keeps its PDF).
+  negative), with no cost share and no ownership dates, and no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“ for the
+  reserve payment (the ledger's correction nets it to 0,00); a levy payment shows as „Sonderumlage
+  gezahlt“ against a levy Soll of 0,00. A person who never owned a unit of the scope is listed with Soll 0,00 and the net
+  Hausgeld, credited no reserve share: his reserve payment is the owner's line „Zuführung Erhaltungsrücklage (Ihr
+  Anteil)“ with the notice „Bitte prüfen Sie die Eigentümerzuordnung“ (an assignment to check, not a credit). The PDF
+  source note of an owner who owned a unit at another time, holds none in the period and has no plan Soll says: „Bei einem
+  Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll; kein Hausgeld-Soll
+  begrenzt sie.“ instead of the sentence of the cover, and after a year counted by the assigned month „… voll, soweit die
+  Abrechnung des vorherigen Zeitraums sie nicht bereits berücksichtigt hat; kein Hausgeld-Soll begrenzt sie.“ (from
+  `m4.17.0`, decided from the frozen payload with the same function as the paid Hausgeld; a statement of an earlier
+  engine, an owner who holds a unit and a person who never owned one keep the sentence of the cover and their PDF bytes).
 - **Displayed account balance:** `account_balance = plan_soll − paid` (positive arrears,
   negative credit). `payment_amount = abrechnungsspitze + account_balance + levy_balance`, so what
   an owner still owes of a levy joins the payment and an unused levy credit leaves it. Since `m4.14.0` the
@@ -653,12 +688,16 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   digest of every other statement is built as before. Page and PDF of such a statement carry one sentence in the source note. A statement finalized by
   an earlier engine keeps figures, digest and PDF bytes, a draft takes the rule at its next computation. No migration.
 - Engine `m4.17.0` credits a separately paid reserve share in full to a payer who holds no unit in the statement's
-  period (#917, owner decision, option (a) of the issue): a seller after the year of the sale, a buyer before his first
-  year, with Soll 0,00 and in the year of the value date (§2.4). A payer who holds a unit keeps the cover. No key or shape
-  of the payload changes, only `inputs.paid_advances` and the owner results that follow it (`paid`, `account_balance`,
-  `payment_amount`) of such a payer; the PDF source note of such an owner has one different sentence. The digest of a
-  statement without a reserve share of such a payer is built as before, apart from the engine version. A statement of
-  `m4.16.0` or earlier keeps figures, digest and PDF bytes, a draft takes the rule at its next computation. No migration.
+  period but owned one of the accounting scope at another time (#917, owner decision, option (a) of the issue): a seller
+  after the year of the sale, a buyer before his first year, with Soll 0,00 and in the year of the value date (§2.4); the
+  reserve ledger takes the credited amount out of the reserve (a correction row, the payment and its correction net to
+  0,00). A payer who holds a unit keeps the cover, a person who never owned one is credited nothing. No key or shape of
+  the payload changes, only `inputs.paid_advances`, the owner results that follow it (`paid`, `account_balance`,
+  `payment_amount`), the frozen reserve ledger (`reserve_ledger.entries`, `contributions_total`, `closing_balance`) and the
+  notice `reserve_notice` (not frozen for an owner whose contribution nets to 0,00) of such a payer; the PDF source note of
+  such an owner has one different sentence. The digest of a statement without a reserve share of such a payer is built as
+  before, apart from the engine version. A statement of `m4.16.0` or earlier keeps figures, digest and PDF bytes, a draft
+  takes the rule at its next computation. No migration.
 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
@@ -1688,7 +1727,9 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   share. `R_c`, Soll and planned reserve are those of the ledger's rule above (net cash by
   value date in the run's period, the Soll of the plan's owner lines, no correction for a run
   without a plan of exactly its period, for an owner without Soll or with `R_c = 0`), so a
-  Storno or refund of the reserve payment gives the Hausgeld-only headroom back. A unit that
+  Storno or refund of the reserve payment gives the Hausgeld-only headroom back. The correction of a payer without a unit
+  and without Soll (§2.4, #917) has no unit and no `R_c` in the run's plan, so it enters neither aggregate: the headroom
+  of a unit is what it was. A unit that
   changed hands inside the period is not dated here (#492). Frozen plan cells and the cash ratio use the same SQL helpers for automatic
   contributions, displayed headroom and the definer ledger guard. Plan selection is
   shared too: use the exact current plan or, for a partial-period asset report,

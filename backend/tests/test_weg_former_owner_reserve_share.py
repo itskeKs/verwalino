@@ -3,13 +3,16 @@
 The WEG Jahresabrechnung counts an owner's payment in the year it was received (#904). A separately paid reserve share
 (`RUECKLAGENANTEIL`) counts as paid Hausgeld only up to the Soll Hausgeld left unpaid (`covered_reserve`), and a payer
 without a Soll in the period has none: a seller paying after the year of the sale, and a buyer paying before his first
-year, were credited nothing in any statement. Owner decision on #917, option (a): such a payer is credited the reserve
-share in full, with its sign, in the statement whose period contains its value date, with Soll 0,00 (the Hausgeld rule of
-#904). A payer who holds a unit in the period keeps the cap.
+year, were credited nothing in any statement. Owner decision on #917, option (a): such a payer, who holds no unit of the
+accounting scope in the period but owns or owned one of it at another time, is credited the reserve share in full, with
+its sign, in the statement whose period contains its value date, with Soll 0,00 (the Hausgeld rule of #904), and the
+credited amount leaves the reserve by the split-payer correction of the reserve ledger, so the payment counts once. A
+payer who holds a unit in the period keeps the cap, and a person who never owned a unit is credited nothing.
 
 Every expected figure is worked out by hand from the bank statement (what was received, with value date and sign), never
 from the code. The sale of the examples is on 30.06.2025: Anna owns Jan to Jun of the plan year 2025 (Soll 6.000,00 of
-12.000,00), Bernd Jul to Dec; the plan of 2026 (12.000,00) names Bernd.
+12.000,00), Bernd Jul to Dec; the plan of 2026 (12.000,00) names Bernd. Over every statement and the reserve ledger the
+money credited to the payers and the money the reserve keeps add up to the bank statement, once.
 """
 from __future__ import annotations
 
@@ -20,14 +23,16 @@ from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
+import psycopg2
 import pytest
+from sqlalchemy import text
 
 from tests.test_m4_weg import (
-    HV, RN, _compute_statement, _derived, _draft_run, _figures, _finalize_statement, _has_no_cost_share,
-    _next_statement_run, _owner_payment, _roster, _sell_unit, _single_unit_weg,
+    HV, RN, SYNC_URL, _book_payment, _compute_statement, _derived, _draft_run, _figures, _finalize_statement,
+    _has_no_cost_share, _next_statement_run, _owner_payment, _roster, _sell_unit, _single_unit_weg,
 )
 from tests.test_weg_payment_transition import (
-    AFTER, BEFORE, OWNER, _finalized_2025, _frozen, _frozen_paid, _received, _row, _service, _storno,
+    AFTER, OWNER, _finalized_2025, _frozen, _frozen_paid, _received, _row, _rows, _service, _storno,
 )
 
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
@@ -51,9 +56,14 @@ def _book(payments):
     return rows
 
 
-def _credit(rows, *, holds_unit, plan_soll=None, previous=None, period=YEAR_2026):
+def _credit(rows, *, reserve_in_full, plan_soll=None, previous=None, period=YEAR_2026):
     return asyncio.run(_service(rows).derive_hausgeld_total_for_period(
-        OWNER, *period, plan_soll=plan_soll, previous=previous, holds_unit=holds_unit))
+        OWNER, *period, plan_soll=plan_soll, previous=previous, reserve_in_full=reserve_in_full))
+
+
+def _ledger_credit(rows, *, previous=None, period=YEAR_2026):
+    """What the reserve ledger takes out of the reserve for the payer (`derive_reserve_credited_in_full`)."""
+    return asyncio.run(_service(rows).derive_reserve_credited_in_full(OWNER, *period, property_id=uuid.uuid4(), previous=previous))
 
 
 # (payments, what the payer without a unit is credited, what a payer with a unit but without a Soll is credited): by hand.
@@ -81,14 +91,14 @@ CASES = {
 @pytest.mark.parametrize('case', list(CASES))
 def test_a_payer_without_a_unit_is_credited_every_reserve_share_of_the_period_with_its_sign(case):
     payments, credited, _ = CASES[case]
-    assert _credit(_book(payments), holds_unit=False) == Decimal(credited)
+    assert _credit(_book(payments), reserve_in_full=True) == Decimal(credited)
 
 
 @pytest.mark.no_db
 @pytest.mark.parametrize('case', list(CASES))
 def test_a_payer_with_a_unit_but_without_a_soll_still_gets_no_reserve_credit(case):
     payments, _, hausgeld_only = CASES[case]
-    assert _credit(_book(payments), holds_unit=True, plan_soll=None) == Decimal(hausgeld_only)
+    assert _credit(_book(payments), reserve_in_full=False, plan_soll=None) == Decimal(hausgeld_only)
 
 
 @pytest.mark.no_db
@@ -100,7 +110,7 @@ def test_a_payer_with_a_unit_but_without_a_soll_still_gets_no_reserve_credit(cas
     ([('300.00', RN, 'OUT', '2026-02-20', None, False)], '12000.00', '0.00'),
 ], ids=['unpaid-soll', 'soll-paid-by-hausgeld', 'soll-nearly-paid', 'refund-of-part', 'negative-net-adds-nothing'])
 def test_a_payer_with_a_unit_keeps_the_cap_of_the_cover(payments, soll, credited):
-    assert _credit(_book(payments), holds_unit=True, plan_soll=Decimal(soll)) == Decimal(credited)
+    assert _credit(_book(payments), reserve_in_full=False, plan_soll=Decimal(soll)) == Decimal(credited)
 
 
 @pytest.mark.no_db
@@ -117,49 +127,197 @@ def test_the_statements_of_consecutive_years_credit_a_payer_without_a_unit_what_
             payments.append((f'{chance.randrange(100, 200000) / 100:.2f}', chance.choice([HV, RN, RN]),
                              'OUT' if chance.random() < 0.15 else 'IN', value_date.isoformat(), assigned, chance.random() < 0.2))
         rows = _book(payments)
-        credited = sum((_credit(rows, holds_unit=False, period=period) for period in years), Decimal('0.00'))
+        credited = sum((_credit(rows, reserve_in_full=True, period=period) for period in years), Decimal('0.00'))
         assert credited == _received(rows, years[0][0], years[-1][1]), seed
         # The property is not vacuous: reserve shares are among the payments, and the cap would have dropped them.
         assert any(row.payment_type == RN for row in rows)
-        assert sum((_credit(rows, holds_unit=True, plan_soll=None, period=period) for period in years),
+        assert sum((_credit(rows, reserve_in_full=False, plan_soll=None, period=period) for period in years),
                    Decimal('0.00')) != credited, seed
 
 
 @pytest.mark.no_db
-@pytest.mark.parametrize('late,frozen_paid,expected', [
-    (False, '1000.00', '0.00'),   # the finalized year (by assigned month) credited it: not credited again
-    (True, '0.00', '1000.00'),    # booked after its finalization, which never saw it: credited here, in full
+@pytest.mark.parametrize('holds_unit,ever_owned,plan_soll,in_full', [
+    (False, True, '0.00', True),     # a seller after the sale, a buyer before his first day
+    (True, True, '0.00', False),     # a unit in the period: the cap holds, also with a dated Soll of 0,00
+    (True, True, '6000.00', False),  # a unit and a Soll
+    (False, True, '6000.00', False),  # no unit but a Soll to cap by (a unit whose dated charges are all zero keeps its line)
+    (False, False, '0.00', False),   # a person who never owned a unit of the scope: capped, credited nothing
 ])
-def test_the_transition_of_a_year_counted_by_the_assigned_month_leaves_a_payer_without_a_unit_each_payment_once(
-        late, frozen_paid, expected):
+def test_only_a_payer_without_a_unit_and_without_a_soll_who_owned_one_at_another_time_is_credited_in_full(
+        holds_unit, ever_owned, plan_soll, in_full):
+    from app.engine.reserve_ledger import reserve_credited_in_full
+
+    assert reserve_credited_in_full(holds_unit=holds_unit, ever_owned=ever_owned, plan_soll=Decimal(plan_soll)) is in_full
+
+
+# (payments, the finalized year's frozen paid figure, booked before its finalization), by hand.
+TRANSITIONS = {
     # Y = 2025, finalized 01.02.2026 by m4.11.0 with Anna's Soll of 6.000,00; 1.000,00 of reserve share received on
-    # 10.01.2026 for June 2025. By hand: Y credited 1.000,00 when it could read the payment, else 0,00, and 2026 the rest.
-    rows = [_row(RN, '1000.00', '2026-01-10', (2025, 6), booked_at=AFTER if late else BEFORE)]
+    # 10.01.2026 for June 2025 and booked before it: Y credited the 1.000,00 against her unpaid Soll, 2026 leaves them out.
+    'credited-by-the-finalized-year': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '1000.00', '0.00'),
+    # Booked after the finalization, which never saw it: 2026 credits it in full.
+    'booked-after-the-finalization': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), True)], '0.00', '1000.00'),
+    # The Soll of 6.000,00 was paid in full by Hausgeld, so Y's cover credited the reserve share nothing, but Y counted it by
+    # the assigned month, and that is what 2026 leaves out: 2026 credits nothing, so the ledger keeps the 1.000,00.
+    'above-the-cap-of-the-finalized-year': ([('6000.00', HV, 'IN', '2025-06-05', (2025, 6), False),
+                                             ('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '6000.00', '0.00'),
+}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('case', list(TRANSITIONS))
+def test_the_transition_of_a_year_counted_by_the_assigned_month_leaves_a_payer_without_a_unit_each_payment_once(case):
+    payments, frozen_paid, expected = TRANSITIONS[case]
+    rows = _rows(payments)
     previous = _frozen(frozen_paid, plan_soll='6000.00')
-    assert _credit(rows, holds_unit=False, previous=previous) == Decimal(expected)
-    assert Decimal(frozen_paid) + Decimal(expected) == Decimal('1000.00')
+    assert _credit(rows, reserve_in_full=True, previous=previous) - _credit(rows, reserve_in_full=False, previous=previous) \
+        == Decimal(expected)
+    # The reserve ledger takes out of the reserve what the statement credits of the reserve shares, whatever the transition
+    # left out: one computation, so the two cannot drift.
+    assert _ledger_credit(rows, previous=previous) == Decimal(expected)
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('case', list(CASES))
+def test_the_ledger_takes_out_of_the_reserve_what_the_statement_credits_of_the_reserve_shares(case):
+    payments, _, _ = CASES[case]
+    rows = _book(payments)
+    assert _credit(rows, reserve_in_full=True) - _credit(rows, reserve_in_full=False) == _ledger_credit(rows)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The reserve ledger of the period, without a database: the payment and its correction
+# ---------------------------------------------------------------------------------------------------------------
+async def _ledger_of(monkeypatch, payments, *, held, previous=None, soll=None, statement_rows=None):
+    """`ReserveLedgerService.read` of a draft statement 2026 for Anna and Bernd, whose owners and payments are given.
+
+    `payments` are the ledger's booked payments of the period (the repository's rows), `held` is what the ownership
+    history says (owner id -> holds a unit in the period; an owner missing from it never owned one), `soll` the dated Soll of
+    the plan (Bernd owes 12.000,00 by default), `statement_rows` the payments of the owner as the statement reads them.
+    """
+    from unittest.mock import AsyncMock
+
+    from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+    from app.repositories.payment_repo import PaymentRepository
+    from app.services.payment_service import PaymentService
+    from app.services.reserve_ledger_service import ReserveLedgerService
+
+    anna, bernd, unit = OWNER, uuid.UUID(int=8), uuid.UUID(int=100)
+    plan = SimpleNamespace(id='plan', reserve_contribution_total=Decimal('0'), snapshot_sha256='plan-hash')
+    run = SimpleNamespace(id='run', status='draft', property_id=uuid.UUID(int=5), period_start=YEAR_2026[0], period_end=YEAR_2026[1],
+                          economic_plan_id=None, management_mandate_id=None)
+    shares = {(unit, bernd): (Decimal('12000.00'), Decimal('12000.00'))} if soll is None else soll
+    for payment in payments:
+        payment.bank_account_id, payment.created_at = 'bank', None
+    service = ReserveLedgerService(None, 'org', 'actor')
+    service.repo = SimpleNamespace(finalized=AsyncMock(return_value=[]), current_scope=AsyncMock(return_value=None),
+        plans=AsyncMock(return_value=[plan]), plan_rows=AsyncMock(return_value=[]), entries=AsyncMock(return_value=[]),
+        payments=AsyncMock(return_value=payments), owner_units=AsyncMock(return_value={}), cash_plan=AsyncMock(return_value=plan))
+
+    async def list_for_owner(self, owner, *, property_id=None):
+        return statement_rows if statement_rows is not None else payments
+    monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', AsyncMock(return_value=shares))
+    monkeypatch.setattr(PaymentService, 'previous_assigned_month_statement', AsyncMock(return_value=previous))
+    monkeypatch.setattr(PaymentRepository, 'list_for_owner', list_for_owner)
+    monkeypatch.setattr(CoverageDeclarationRepository, 'unit_owners', AsyncMock(return_value={str(k): v for k, v in held.items()}))
+    return await service.read(run)
+
+
+def _corrections(ledger):
+    return [(row['amount'], row['owner_profile_id'], row['reason']) for row in ledger['entries'] if row.get('correction')]
+
+
+SELLER = {OWNER: False, uuid.UUID(int=8): True}   # Anna sold, Bernd holds the unit
+FORMER_OWNER_REASON = 'Rücklagenanteil in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben'
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('payments,correction,held', [
+    # Bank 1.000,00 on 10.01.2026: the statement credits Anna 1.000,00, the reserve contribution of the payment is taken out.
+    ([('1000.00', RN, 'IN', '2026-01-10')], '-1000.00', SELLER),
+    # 1.000,00 received and 300,00 refunded: she is credited the net 700,00, and the ledger corrects the net.
+    ([('1000.00', RN, 'IN', '2026-01-10'), ('300.00', RN, 'OUT', '2026-02-20')], '-700.00', SELLER),
+    # A refund alone is a credit taken back of -300,00: the ledger gives back what the refund took out of the reserve.
+    ([('300.00', RN, 'OUT', '2026-02-20')], '300.00', SELLER),
+], ids=['one-payment', 'refund-of-part', 'refund-alone'])
+async def test_the_reserve_ledger_shows_the_payment_of_a_payer_without_a_unit_and_its_correction_netting_to_zero(
+        monkeypatch, payments, correction, held):
+    rows = [_row(RN, amount, value_date, (2025, 6), direction=direction) for amount, _, direction, value_date in payments]
+    ledger = await _ledger_of(monkeypatch, rows, held=held)
+    assert _corrections(ledger) == [(correction, str(OWNER), FORMER_OWNER_REASON)]
+    kept = sum((Decimal(row['amount']) for row in ledger['entries'] if row['kind'] == 'CONTRIBUTION'), Decimal('0.00'))
+    # The payment and its correction net to 0,00: the reserve grows by none of the money the statement credits.
+    assert (kept, ledger['contributions_total'], ledger['closing_balance']) == (Decimal('0.00'), '0.00', '0.00')
+    assert sum(1 for row in ledger['entries'] if row.get('payment_id')) == len(payments)
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('held,contributions,why', [
+    ({OWNER: True, uuid.UUID(int=8): True}, '1000.00', 'holds the unit without a dated Soll: the cap holds, no credit, no correction'),
+    ({uuid.UUID(int=8): True}, '1000.00', 'never owned a unit: listed with the notice, credited nothing, no correction'),
+])
+async def test_the_reserve_ledger_corrects_nothing_for_a_payer_the_statement_does_not_credit_in_full(
+        monkeypatch, held, contributions, why):
+    ledger = await _ledger_of(monkeypatch, [_row(RN, '1000.00', '2026-01-10', (2025, 6))], held=held)
+    assert _corrections(ledger) == [], why
+    assert (ledger['contributions_total'], ledger['closing_balance']) == (contributions, contributions)
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', list(TRANSITIONS))
+async def test_the_reserve_ledger_after_a_year_counted_by_the_assigned_month_corrects_what_the_statement_credits(monkeypatch, case):
+    # 2026 credits Anna what the transition leaves of her reserve share, and the reserve keeps the rest, once.
+    payments, frozen_paid, credited = TRANSITIONS[case]
+    rows = _rows(payments)
+    reserve = [row for row in rows if row.payment_type == RN]
+    ledger = await _ledger_of(monkeypatch, reserve, held=SELLER, previous=_frozen(frozen_paid, plan_soll='6000.00'),
+                              statement_rows=rows)
+    assert [amount for amount, _, _ in _corrections(ledger)] == ([f'-{credited}'] if Decimal(credited) else [])
+    assert ledger['contributions_total'] == format(Decimal('1000.00') - Decimal(credited), '.2f')
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_a_payer_with_a_dated_soll_keeps_the_split_payer_correction_of_the_cover(monkeypatch):
+    # Bernd owes 12.000,00 and paid 1.000,00 of reserve share: the cover credits it against his unpaid Soll (by hand
+    # 1.000,00), the ledger corrects the covered 1.000,00 (no planned reserve to keep), with the reason of the cover.
+    bernd = uuid.UUID(int=8)
+    row = _row(RN, '1000.00', '2026-03-05', (2026, 3))
+    row.owner_profile_id = bernd
+    ledger = await _ledger_of(monkeypatch, [row], held={OWNER: False, bernd: True})
+    assert _corrections(ledger) == [('-1000.00', str(bernd), 'Rücklagenanteil bereits im Hausgeld-Soll enthalten')]
+    assert ledger['contributions_total'] == '0.00'
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # The PDF says it
 # ---------------------------------------------------------------------------------------------------------------
-def _frozen_statement(version, owners):
-    """A frozen statement with one result per owner, (number, holds a unit in the period), and one line each."""
+def _frozen_statement(version, owners, *, transition=False):
+    """A frozen statement with one result per owner, (number, kind, Soll), and one line each.
+
+    The kind is what the ownership history of the payload says: `holds` a unit in the period, `former` (owned it up to
+    31.12.2024) or `never`.
+    """
     unit_id = uuid.UUID(int=100)
-    owner_ids = {number: uuid.UUID(int=number) for number, _ in owners}
-    periods = [{'owner_profile_id': str(owner_ids[number]), 'unit_id': str(unit_id), 'from': '2025-01-01', 'to': None}
-               for number, holds_a_unit in owners if holds_a_unit]
+    owner_ids = {number: uuid.UUID(int=number) for number, _, _ in owners}
+    periods = [{'owner_profile_id': str(owner_ids[number]), 'unit_id': str(unit_id),
+                'from': '2025-01-01' if kind == 'holds' else '2020-01-01', 'to': None if kind == 'holds' else '2024-12-31'}
+               for number, kind, _ in owners if kind != 'never']
     payload = {'run_type': 'WEG_JAHRESABRECHNUNG', 'engine_version': version,
         'period': {'start': '2025-01-01', 'end': '2025-12-31'},
-        'inputs': {'units': [{'id': str(unit_id), 'number': '1'}], 'owner_periods': periods},
+        'inputs': {'units': [{'id': str(unit_id), 'number': '1'}], 'owner_periods': periods,
+                   **({'payment_transition': {'previous_period': {'start': '2024-01-01', 'end': '2024-12-31'}}} if transition else {})},
         'result': {'owners': [{'owner_profile_id': str(owner_ids[number]), 'owner_cost_total': '0.00',
-            'abrechnungsspitze': '0.00', 'plan_soll': '0.00', 'paid': '1000.00', 'account_balance': '-1000.00',
-            'payment_amount': '-1000.00'} for number, _ in owners]}}
+            'abrechnungsspitze': '0.00', 'plan_soll': soll, 'paid': '1000.00', 'account_balance': '-1000.00',
+            'payment_amount': '-1000.00'} for number, _, soll in owners]}}
     run = SimpleNamespace(snapshot_payload=payload, snapshot_sha256=None, engine_version=version,
                           period_start=date(2025, 1, 1), period_end=date(2025, 12, 31))
     lines = [SimpleNamespace(addressee_owner_profile_id=owner_ids[number], line_type='OWNER_COST_TOTAL',
                              label='Summe anteilige Kosten (Ist)', amount=Decimal('0.00'), sort_order=number)
-             for number, _ in owners]
+             for number, _, _ in owners]
     return run, lines
 
 
@@ -168,22 +326,31 @@ def _squash(text):
     return ''.join(text.split())
 
 
+SENTENCE_AFTER_A_TRANSITION = (
+    'Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll, soweit die '
+    'Abrechnung des vorherigen Zeitraums sie nicht bereits berücksichtigt hat; kein Hausgeld-Soll begrenzt sie.')
+
+
 @pytest.mark.no_db
-@pytest.mark.parametrize('version,owns_a_unit,names_the_exception', [
-    ('m4.16.0', False, False),   # finalized before the rule: its PDF stays as it was
-    ('m4.17.0', False, True),
-    ('m4.17.0', True, False),    # a unit in the period: the cap, and its sentence, hold
-    ('m4.18.0', False, True),
-    ('m4.12.0', False, False),
+@pytest.mark.parametrize('version,kind,soll,transition,sentence', [
+    ('m4.16.0', 'former', '0.00', False, SENTENCE_OF_THE_COVER),   # finalized before the rule: its PDF stays as it was
+    ('m4.17.0', 'former', '0.00', False, SENTENCE_OF_A_PAYER_WITHOUT_UNIT),
+    ('m4.18.0', 'former', '0.00', False, SENTENCE_OF_A_PAYER_WITHOUT_UNIT),
+    ('m4.12.0', 'former', '0.00', False, SENTENCE_OF_THE_COVER),
+    ('m4.17.0', 'holds', '0.00', False, SENTENCE_OF_THE_COVER),    # a unit in the period: the cap, and its sentence, hold
+    ('m4.17.0', 'never', '0.00', False, SENTENCE_OF_THE_COVER),    # never owned a unit: capped, credited nothing
+    ('m4.17.0', 'former', '6000.00', False, SENTENCE_OF_THE_COVER),  # a Soll to cap by
+    # After a year counted by the assigned month that year's credit stays out: the sentence says so.
+    ('m4.17.0', 'former', '0.00', True, SENTENCE_AFTER_A_TRANSITION),
+    ('m4.17.0', 'holds', '0.00', True, SENTENCE_OF_THE_COVER),
 ])
-def test_the_pdf_of_a_payer_without_a_unit_says_that_reserve_shares_count_in_full_from_m4_17_0(
-        version, owns_a_unit, names_the_exception):
+def test_the_pdf_says_that_reserve_shares_count_in_full_only_where_they_do(version, kind, soll, transition, sentence):
     from app.services.weg_jahresabrechnung_pdf import build_weg_jahresabrechnung_html
 
-    html = _squash(build_weg_jahresabrechnung_html(*_frozen_statement(version, [(1, owns_a_unit)])))
-    assert (_squash(SENTENCE_OF_A_PAYER_WITHOUT_UNIT) in html) is names_the_exception
-    # The generic sentence of the cover is replaced by it, not repeated beside it.
-    assert (_squash(SENTENCE_OF_THE_COVER) in html) is not names_the_exception
+    html = _squash(build_weg_jahresabrechnung_html(*_frozen_statement(version, [(1, kind, soll)], transition=transition)))
+    sentences = (SENTENCE_OF_THE_COVER, SENTENCE_OF_A_PAYER_WITHOUT_UNIT, SENTENCE_AFTER_A_TRANSITION)
+    # Exactly one of the three, replaced and not repeated beside another.
+    assert [_squash(candidate) in html for candidate in sentences] == [candidate == sentence for candidate in sentences]
 
 
 @pytest.mark.no_db
@@ -191,11 +358,13 @@ def test_the_rendered_pdf_gives_each_owner_the_sentence_of_the_rule_that_applies
     from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
     from tests.test_reserve_ledger import pdf_text
 
-    # Owner 1 holds no unit, owner 3 holds the unit: one note of each kind, and the page's lines still read as before.
-    text = pdf_text(render_weg_jahresabrechnung_pdf(*_frozen_statement('m4.17.0', [(1, False), (3, True)])))
+    # Owner 1 owned the unit before, owner 2 never, owner 3 holds it: one note of each kind, and the page's lines still read
+    # as before.
+    text = pdf_text(render_weg_jahresabrechnung_pdf(*_frozen_statement(
+        'm4.17.0', [(1, 'former', '0.00'), (2, 'never', '0.00'), (3, 'holds', '0.00')])))
     assert _squash(text).count(_squash(SENTENCE_OF_A_PAYER_WITHOUT_UNIT)) == 1
-    assert _squash(text).count(_squash(SENTENCE_OF_THE_COVER)) == 1
-    assert text.count('Hausgeld gezahlt 1.000,00 EUR') == 2
+    assert _squash(text).count(_squash(SENTENCE_OF_THE_COVER)) == 2
+    assert text.count('Hausgeld gezahlt 1.000,00 EUR') == 3
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -211,22 +380,47 @@ def _cash_rows(ledger, payment):
     return [(row['kind'], row['amount'], row['owner_profile_id']) for row in ledger['entries'] if row.get('payment_id') == payment]
 
 
-@pytest.mark.asyncio
-async def test_a_reserve_share_paid_by_the_seller_after_the_year_of_the_sale_is_credited_once_in_the_year_it_was_received(
-        client_a_admin, seed_data):
-    from tests.test_reserve_ledger import pdf_text
+def _correction_rows(ledger):
+    """The split-payer corrections of the ledger: (amount, owner, reason)."""
+    return [(row['amount'], row['owner_profile_id'], row['reason']) for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE']
 
-    # Anna sold on 30.06.2025 and paid 1.000,00 of reserve share for June 2025 on 10.01.2026; Bernd paid 3.000,00 of Hausgeld
-    # on 05.03.2026. By hand: 2025 credits Anna nothing (6.000,00 owed, as it stood on 31.12.), 2026 credits her the 1.000,00
-    # received in it (Soll 0,00, a credit of 1.000,00), together the 1.000,00 of the bank; Bernd's figures are those of his
-    # Hausgeld alone, and the reserve ledger of 2026 counts the 1.000,00 once, as the bank shows it.
-    api = client_a_admin
+
+def _kept(ledger, owner):
+    """What the reserve keeps of the owner's cash: his contribution rows of the period, the payments and their corrections."""
+    return sum((Decimal(row['amount']) for row in ledger['entries']
+                if row['kind'] == 'CONTRIBUTION' and row.get('owner_profile_id') == owner), Decimal('0.00'))
+
+
+def _frozen_owner(run, owner):
+    """The owner's result as the finalized payload froze it."""
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT snapshot_payload->'result'->'owners' FROM settlement_run WHERE id=%s", (run,))
+        return next(row for row in cursor.fetchone()[0] if row['owner_profile_id'] == owner)
+
+
+async def _issue_example(api, seed_data):
+    """The example of the issue: Anna sold on 30.06.2025 and paid 1.000,00 of reserve share for June 2025 on 10.01.2026.
+
+    Bernd, the buyer, paid 3.000,00 of Hausgeld on 05.03.2026. The bank received 4.000,00. By hand: 2025 credits Anna
+    nothing (6.000,00 owed, as it stood on 31.12.), 2026 credits her the 1.000,00 received in it (Soll 0,00, a credit of
+    1.000,00) and Bernd his 3.000,00; the reserve ledger of 2026 shows her payment of 1.000,00 and its correction of
+    -1.000,00, so the reserve grows by none of the money she is credited: credited 1.000,00 + reserve 0,00 = the 1.000,00
+    of the bank, once.
+    """
     w = await _single_unit_weg(api, seed_data)
     anna = w['anna']
     bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
     payment = await _owner_payment(api, w, anna, '1000.00', RN, '2026-01-10', assigned=(2025, 6))
     await _owner_payment(api, w, bernd, '3000.00', HV, '2026-03-05', assigned=(2026, 3))
     run_2025, run_2026 = await _draft_run(api, w, w['plan'], 2025), await _next_statement_run(api, w)
+    return w, anna, bernd, payment, run_2025, run_2026
+
+
+@pytest.mark.asyncio
+async def test_a_reserve_share_paid_by_the_seller_after_the_year_of_the_sale_is_credited_once_in_the_year_it_was_received(
+        client_a_admin, seed_data):
+    api = client_a_admin
+    w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     assert await _roster(api, run_2025) == await _roster(api, run_2026) == sorted([anna, bernd])
     assert await _derived(api, run_2025) == {anna: '0.00', bernd: '0.00'}
     assert await _derived(api, run_2026) == {anna: '1000.00', bernd: '3000.00'}
@@ -238,43 +432,83 @@ async def test_a_reserve_share_paid_by_the_seller_after_the_year_of_the_sale_is_
     assert _has_no_cost_share(second, anna)
     assert _figures(second, bernd) == ('12000.00', '3000.00', '9000.00')
     assert Decimal(first[anna]['paid']) + Decimal(second[anna]['paid']) == Decimal('1000.00')
-    # The reserve ledger books the payment once, in the year of its value date, and corrects it for no payer without Soll.
+
+
+@pytest.mark.asyncio
+async def test_the_reserve_ledger_shows_the_sellers_payment_and_its_correction_so_the_reserve_grows_by_none_of_it(
+        client_a_admin, seed_data):
+    api = client_a_admin
+    w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
+    credited = Decimal((await _compute_statement(api, run_2025))[anna]['paid']) + Decimal(
+        (await _compute_statement(api, run_2026))[anna]['paid'])
     ledger_2026, ledger_2025 = await _ledger(api, run_2026), await _ledger(api, run_2025)
+    # The payment in the year of its value date and the correction that takes it out again.
     assert _cash_rows(ledger_2026, payment) == [('CONTRIBUTION', '1000.00', anna)]
-    assert (ledger_2026['contributions_total'], ledger_2026['closing_balance']) == ('1000.00', '1000.00')
-    assert not [row for row in ledger_2026['entries'] if row.get('correction')]
+    assert _correction_rows(ledger_2026) == [('-1000.00', anna, FORMER_OWNER_REASON)]
+    assert (ledger_2026['contributions_total'], ledger_2026['closing_balance']) == ('0.00', '0.00')
     assert (ledger_2025['contributions_total'], _cash_rows(ledger_2025, payment)) == ('0.00', [])
-    # The finalized statement lists her with the credit, and the reserve development shows the one contribution.
+    # What the statements credit Anna and what the reserve keeps of her cash is the one payment of the bank, once.
+    assert credited + _kept(ledger_2025, anna) + _kept(ledger_2026, anna) == Decimal('1000.00')
+    # The asset report of the period counts it once, too: its ledger is the same computation.
+    report = await api.post('/api/weg-settlements/asset-reports', json={
+        'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
+    assert report.status_code == 201, report.text
+    ledger_report = await _ledger(api, report.json()['id'])
+    assert (ledger_report['contributions_total'], ledger_report['closing_balance']) == ('0.00', '0.00')
+    assert _correction_rows(ledger_report) == _correction_rows(ledger_2026)
+
+
+@pytest.mark.asyncio
+async def test_the_finalized_statement_of_the_seller_has_her_credit_no_contribution_line_and_no_notice_and_says_why(
+        client_a_admin, seed_data):
+    from tests.test_reserve_ledger import pdf_text
+
+    api = client_a_admin
+    w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     finalized = await _finalize_statement(api, run_2026)
     assert finalized['engine_version'] == 'm4.17.0'
     owners = {row['owner_profile_id']: row for row in finalized['owner_results']}
     assert _figures(owners, anna) == ('0.00', '1000.00', '-1000.00') and _figures(owners, bernd) == ('12000.00', '3000.00', '9000.00')
+    # The reserve development shows no contribution of 2026, she has no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“, and
+    # the frozen result carries no notice about the owner assignment for her.
     reserve = [(line['addressee_owner_profile_id'], line['amount']) for line in finalized['lines']
                if line['line_type'] == 'RESERVE_CONTRIBUTION']
-    assert sorted(reserve, key=str) == sorted([(None, '1000.00'), (anna, '1000.00')], key=str)
-    pdf = (await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content
-    text = pdf_text(pdf)
+    assert reserve == [(None, '0.00')]
+    assert 'reserve_notice' not in _frozen_owner(run_2026, anna)
+    frozen_ledger = await _ledger(api, run_2026)
+    assert (frozen_ledger['frozen'], frozen_ledger['contributions_total'], _correction_rows(frozen_ledger)) == (
+        True, '0.00', [('-1000.00', anna, FORMER_OWNER_REASON)])
+    text = pdf_text((await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content)
     assert ('Hausgeld-Soll laut Wirtschaftsplan 0,00 EUR\nHausgeld gezahlt 1.000,00 EUR\n'
             'Rückstand / Guthaben aus Hausgeld -1.000,00 EUR') in text[text.index('Anna Alt'):]
     # Her block says why the cap does not apply to her; Bernd's block keeps the sentence of the cover.
     assert _squash(text).count(_squash(SENTENCE_OF_A_PAYER_WITHOUT_UNIT)) == 1
     assert _squash(text).count(_squash(SENTENCE_OF_THE_COVER)) == 1
-    # GoBD: a booking after the finalization leaves payload, digest and PDF as they were.
+
+
+@pytest.mark.asyncio
+async def test_a_booking_after_the_finalization_leaves_the_statement_of_the_seller_as_it_was(client_a_admin, seed_data):
+    # GoBD: payload, digest and PDF stay as they were.
+    api = client_a_admin
+    w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
+    finalized = await _finalize_statement(api, run_2026)
+    pdf = (await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content
     await _owner_payment(api, w, bernd, '400.00', HV, '2026-04-01', assigned=(2026, 4))
     reloaded = (await api.get(f'/api/weg-settlements/{run_2026}')).json()
     assert reloaded['owner_results'] == finalized['owner_results'] and reloaded['snapshot_sha256'] == finalized['snapshot_sha256']
     assert (await api.get(f'/api/weg-settlements/{run_2026}/pdf')).content == pdf
 
 
-# (payments of Anna, paid in 2025, paid in 2026, on the roster of 2026, contributions of the reserve ledger of 2026), by hand.
+# (payments of Anna, paid in 2025, paid in 2026, what the reserve ledgers of 2025 and of 2026 keep of her cash), by hand.
 SELLER_CASES = {
-    # 1.000,00 received, 300,00 refunded: the net 700,00 is credited, and the ledger shows the net.
+    # 1.000,00 received, 300,00 refunded: the net 700,00 is credited, and the ledger corrects the net: it keeps nothing.
     'refund-of-part': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6)), ('300.00', RN, 'OUT', '2026-02-20', (2025, 6))],
-                       '0.00', '700.00', True, '700.00'),
-    # 400,00 on 20.12.2025 (she owned the unit in 2025: the cover credits it against her unpaid 6.000,00) and 600,00 on
-    # 10.01.2026 (no unit, no Soll): 1.000,00 together, each in the year it was received.
+                       '0.00', '700.00', '0.00', '0.00'),
+    # 400,00 on 20.12.2025 (she owned the unit in 2025: the cover credits it against her unpaid 6.000,00, and the ledger of
+    # 2025 takes the covered 400,00 out) and 600,00 on 10.01.2026 (no unit, no Soll: credited in full, and taken out): the
+    # 1.000,00 of the bank are credited, each in the year it was received, and the reserve keeps none of them.
     'paid-in-both-years': ([('400.00', RN, 'IN', '2025-12-20', (2025, 6)), ('600.00', RN, 'IN', '2026-01-10', (2025, 6))],
-                           '400.00', '600.00', True, '600.00'),
+                           '400.00', '600.00', '0.00', '0.00'),
 }
 
 
@@ -283,7 +517,7 @@ SELLER_CASES = {
 async def test_the_statements_of_both_years_credit_a_sellers_reserve_shares_what_the_bank_received(
         client_a_admin, seed_data, case):
     api = client_a_admin
-    payments, paid_2025, paid_2026, listed, ledger_2026 = SELLER_CASES[case]
+    payments, paid_2025, paid_2026, kept_2025, kept_2026 = SELLER_CASES[case]
     w = await _single_unit_weg(api, seed_data)
     anna = w['anna']
     bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
@@ -294,9 +528,11 @@ async def test_the_statements_of_both_years_credit_a_sellers_reserve_shares_what
     assert first[anna]['paid'] == paid_2025
     assert sorted(second) == sorted([anna, bernd])
     assert second[anna]['paid'] == paid_2026 and _figures(second, bernd) == ('12000.00', '0.00', '12000.00')
-    assert Decimal(first[anna]['paid']) + Decimal(second[anna]['paid']) == _received(
-        _book([(a, t, d, v, s, False) for a, t, d, v, s in payments]), date(2025, 1, 1), date(2026, 12, 31))
-    assert (await _ledger(api, run_2026))['contributions_total'] == ledger_2026
+    ledger_2025, ledger_2026 = await _ledger(api, run_2025), await _ledger(api, run_2026)
+    assert (ledger_2025['contributions_total'], ledger_2026['contributions_total']) == (kept_2025, kept_2026)
+    # The bank statement: what the statements credit her and what the reserve keeps of her cash is what she paid, once.
+    bank = _received(_book([(a, t, d, v, s, False) for a, t, d, v, s in payments]), date(2025, 1, 1), date(2026, 12, 31))
+    assert Decimal(first[anna]['paid']) + Decimal(second[anna]['paid']) + _kept(ledger_2025, anna) + _kept(ledger_2026, anna) == bank
 
 
 @pytest.mark.asyncio
@@ -335,6 +571,11 @@ async def test_a_buyer_who_pays_a_reserve_share_before_his_first_year_is_credite
     assert first[bernd]['ownership_periods'] == [] and _has_no_cost_share(first, bernd)
     assert _figures(second, bernd) == ('12000.00', '0.00', '12000.00')
     assert Decimal(first[bernd]['paid']) + Decimal(second[bernd]['paid']) == Decimal('1000.00')
+    # His payment is a contribution of 2025 that the 2025 statement credits to him: the ledger takes it out, so the reserve
+    # keeps none of the 1.000,00 and 2026 has nothing of it.
+    ledger_2025, ledger_2026 = await _ledger(api, run_2025), await _ledger(api, run_2026)
+    assert _correction_rows(ledger_2025) == [('-1000.00', bernd, FORMER_OWNER_REASON)]
+    assert (ledger_2025['contributions_total'], ledger_2026['contributions_total']) == ('0.00', '0.00')
 
 
 @pytest.mark.asyncio
@@ -353,6 +594,10 @@ async def test_each_former_co_owner_is_credited_the_reserve_share_that_owner_pai
     assert _figures(statement, anna) == ('0.00', '400.00', '-400.00')
     assert _figures(statement, carla) == ('0.00', '600.00', '-600.00')
     assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
+    # Each payer's own credit leaves the reserve: two corrections, the reserve keeps nothing of the 1.000,00.
+    ledger = await _ledger(api, run_2026)
+    assert sorted(row[:2] for row in _correction_rows(ledger)) == sorted([('-400.00', anna), ('-600.00', carla)])
+    assert ledger['contributions_total'] == '0.00'
 
 
 @pytest.mark.asyncio
@@ -372,6 +617,11 @@ async def test_the_buyer_who_holds_the_unit_keeps_the_cap_while_the_seller_is_cr
     statement = await _compute_statement(api, run_2026)
     assert _figures(statement, bernd) == ('12000.00', '12000.00', '0.00')
     assert _figures(statement, anna) == ('0.00', '1000.00', '-1000.00')
+    # The bank received 14.000,00: 13.000,00 are credited (12.000,00 to Bernd, 1.000,00 to Anna); Bernd's reserve share is
+    # above the cover and stays in the reserve, Anna's leaves it with her credit: the reserve keeps 1.000,00.
+    ledger = await _ledger(api, run_2026)
+    assert [(amount, owner) for amount, owner, _ in _correction_rows(ledger)] == [('-1000.00', anna)]
+    assert ledger['contributions_total'] == '1000.00'
 
 
 @pytest.mark.asyncio
@@ -389,6 +639,9 @@ async def test_an_owner_who_holds_the_unit_without_a_dated_soll_still_gets_no_re
     assert await _derived(api, run_2025) == {anna: '0.00', bernd: '0.00'}
     statement = await _compute_statement(api, run_2025)
     assert statement[bernd]['plan_soll'] == '0.00' and statement[bernd]['ownership_periods'] != []
+    # Nothing is credited to him, so the reserve keeps his 500,00 and the ledger corrects nothing.
+    ledger = await _ledger(api, run_2025)
+    assert (_correction_rows(ledger), ledger['contributions_total']) == ([], '500.00')
 
 
 @pytest.mark.asyncio
@@ -441,18 +694,23 @@ async def test_a_former_owners_reserve_share_stays_with_its_own_property_and_org
 # ---------------------------------------------------------------------------------------------------------------
 # The year end after a statement that counted by the assigned month (#907): the reserve share of a payer without a unit
 # ---------------------------------------------------------------------------------------------------------------
-# (payments booked by Anna, what 2025 credited by the old rule, on the roster of 2026, paid in 2026, what stays in the
-# reserve), by hand. 2025 is finalized by m4.11.0 with Anna's Soll of 6.000,00 (sale on 30.06.2025); the two years credit
-# what the bank received, less what stays in the reserve.
+# (payments booked by Anna, what 2025 credited by the old rule, on the roster of 2026, paid in 2026, what the reserve ledger of
+# 2026 keeps of her cash, whether credits and reserve add up to the bank), by hand. 2025 is finalized by m4.11.0 with Anna's
+# Soll of 6.000,00 (sale on 30.06.2025). The reserve ledger takes out of the reserve what 2026 credits, no more.
 TRANSITION_CASES = {
-    # Received 10.01.2026 for June 2025 and booked before the finalization: 2025 credited the 1.000,00, 2026 leaves them out.
-    'credited-by-the-finalized-year': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '1000.00', False, None, '0.00'),
-    # Booked after it: 2025 never saw it, 2026 credits it in full (Soll 0,00, a credit of 1.000,00).
-    'booked-after-the-finalization': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), True)], '0.00', True, '1000.00', '0.00'),
+    # Received 10.01.2026 for June 2025 and booked before the finalization: 2025 credited the 1.000,00 against her unpaid
+    # Soll, 2026 leaves them out and credits nothing, so the ledger keeps the payment. The year 2025 took the same money as a
+    # credit, which its own ledger (a payment of 2026) cannot take out: recorded on the inbox, the same on main (a year
+    # finalized by the assigned month and a payment received in the next year), and no sum over the bank is claimed here.
+    'credited-by-the-finalized-year': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '1000.00', False, None, '1000.00', False),
+    # Booked after it: 2025 never saw it, 2026 credits it in full (Soll 0,00, a credit of 1.000,00) and the ledger takes it
+    # out: credited 1.000,00 + reserve 0,00 = the 1.000,00 of the bank.
+    'booked-after-the-finalization': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), True)], '0.00', True, '1000.00', '0.00', True),
     # 6.000,00 of Hausgeld paid the Soll in full, so the cover of 2025 credited the 1.000,00 of reserve share nothing: that
-    # is how 2025 froze it, and 2026 leaves what 2025 counted out. The 1.000,00 stay in the reserve, as before #917 (limit).
+    # is how 2025 froze it, and 2026 leaves what 2025 counted out and credits nothing. The ledger keeps the 1.000,00:
+    # 6.000,00 credited + 1.000,00 in the reserve = the 7.000,00 of the bank.
     'above-the-cap-of-the-finalized-year': ([('6000.00', HV, 'IN', '2025-06-05', (2025, 6), False),
-                                             ('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '6000.00', False, None, '1000.00'),
+                                             ('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '6000.00', False, None, '1000.00', True),
 }
 
 
@@ -461,7 +719,7 @@ TRANSITION_CASES = {
 async def test_the_statement_after_a_year_counted_by_the_assigned_month_credits_a_sellers_reserve_share_once(
         client_a_admin, seed_data, case):
     api = client_a_admin
-    payments, credited, listed, paid_2026, in_the_reserve = TRANSITION_CASES[case]
+    payments, credited, listed, paid_2026, in_the_reserve, adds_up = TRANSITION_CASES[case]
     w = await _single_unit_weg(api, seed_data)
     anna = w['anna']
     bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
@@ -474,5 +732,85 @@ async def test_the_statement_after_a_year_counted_by_the_assigned_month_credits_
         assert _figures(statement, anna) == ('0.00', paid_2026, f'-{paid_2026}')
     frozen = _frozen_paid((await api.get(f'/api/weg-settlements/{run_2025}')).json(), anna)
     assert frozen == Decimal(credited)
-    bank = _received(_book([(a, t, d, v, s, False) for a, t, d, v, s, _ in payments]), date(2025, 1, 1), date(2026, 12, 31))
-    assert frozen + Decimal(paid_2026 or '0.00') + Decimal(in_the_reserve) == bank
+    # The reserve ledger is read, not assumed: it keeps what 2026 does not credit of her reserve share.
+    kept = _kept(await _ledger(api, run_2026), anna)
+    assert kept == Decimal(in_the_reserve)
+    if adds_up:
+        bank = _received(_book([(a, t, d, v, s, False) for a, t, d, v, s, _ in payments]), date(2025, 1, 1), date(2026, 12, 31))
+        assert frozen + Decimal(paid_2026 or '0.00') + kept == bank
+
+
+@pytest.mark.asyncio
+async def test_a_hausgeld_refund_and_a_reserve_share_of_a_seller_in_the_year_after_the_sale_are_credited_together(
+        client_a_admin, seed_data):
+    # Anna sold on 31.12.2024; on 05.01.2025 she is refunded 100,00 of Hausgeld and pays 500,00 of reserve share (before the
+    # decision on #917 the cap credited her -100,00: `test_zero_dated_soll_is_no_soll_for_the_reserve_ledger` held that
+    # scenario, now it holds a payer who keeps the unit). By hand: the bank's net is 500,00 - 100,00 = 400,00. The 2025
+    # statement credits her -100,00 + 500,00 = 400,00 with Soll 0,00, and the reserve ledger shows her payment of 500,00 and
+    # its correction of -500,00, net 0,00: credited 400,00 + reserve 0,00 = the 400,00 of the bank.
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data)
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2024-12-31', '2025-01-01')
+    await _book_payment(api, w, anna, '100.00', HV, '2025-01-05', direction='OUT')
+    await _book_payment(api, w, anna, '500.00', RN, '2025-01-05')
+    run = await _draft_run(api, w, w['plan'], 2025)
+    assert await _derived(api, run) == {anna: '400.00', bernd: '0.00'}
+    ledger = await _ledger(api, run)
+    assert _correction_rows(ledger) == [('-500.00', anna, FORMER_OWNER_REASON)]
+    assert (ledger['contributions_total'], _kept(ledger, anna)) == ('0.00', Decimal('0.00'))
+
+
+@pytest.mark.asyncio
+async def test_who_holds_a_unit_is_decided_per_accounting_scope_of_one_weg(client_a_admin, seed_data, app_rw_session):
+    # Two Abrechnungskreise of one WEG: unit 1 (sold by Anna on 30.06.2025 to Bernd) is in the first, unit 2 (Anna still holds
+    # it) in the second. The statement of the first scope has no Soll for Anna in 2026 and no unit of hers: her late reserve
+    # share of unit 1 is credited there. In the second scope she holds a unit and keeps the cap; the sibling's unit does not
+    # make her a holder of the first (the policy of the database limits `unit` and `ownership_history` to the scope's units).
+    from app.engine.reserve_ledger import reserve_credited_in_full
+    from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+    from tests.test_weg_cost_payment import read_as_app
+
+    api = client_a_admin
+    prop = await api.post('/api/properties', json={'name': 'WEG Zwei Kreise', 'management_type': 'WEG', 'mea_denominator': 1000})
+    assert prop.status_code == 201, prop.text
+    property_id = prop.json()['id']
+    units = []
+    for number in ('1', '2'):
+        unit = await api.post('/api/units', json={'property_id': property_id, 'number': number,
+                                                  'usage_type': 'WOHNUNG', 'mea': '500', 'area': '50'})
+        assert unit.status_code == 201, unit.text
+        units.append(unit.json()['id'])
+    person = await api.post('/api/persons', json={'first_name': 'Anna', 'last_name': 'Zweikreis'})
+    assert person.status_code == 201, person.text
+    owner = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+    assert owner.status_code == 201, owner.text
+    anna = owner.json()['id']
+    for unit in units:
+        response = await api.post('/api/ownership', json={'unit_id': unit, 'owner_profile_id': anna, 'valid_from': '2020-01-01'})
+        assert response.status_code == 201, response.text
+    bernd = await _sell_unit(api, units[0], '2025-06-30', '2025-07-01')
+    scopes = {'one': str(uuid.uuid4()), 'two': str(uuid.uuid4())}
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        for key, unit in (('one', units[0]), ('two', units[1])):
+            cursor.execute(
+                "INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by) "
+                "VALUES (%s,%s,%s,'WEG',%s,'2025-01-01',false,'REVIEWED',%s)",
+                (scopes[key], str(seed_data['org_a_id']), property_id, f'Abrechnungskreis {key}', str(seed_data['user_a_admin_id'])))
+            cursor.execute("INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id) VALUES (%s,%s,%s,%s)",
+                           (str(seed_data['org_a_id']), scopes[key], property_id, unit))
+    await read_as_app(app_rw_session, seed_data)
+    repository = CoverageDeclarationRepository(app_rw_session, seed_data['org_a_id'])
+    year_2026 = SimpleNamespace(property_id=uuid.UUID(property_id), period_start=YEAR_2026[0], period_end=YEAR_2026[1])
+
+    async def decided(scope):
+        """Who holds a unit of the scope in 2026, and whom the statement of the scope credits in full."""
+        await app_rw_session.execute(text("SELECT set_config('app.current_scope_id', :scope, true)"), {'scope': scope})
+        owners = await repository.unit_owners(year_2026)
+        return owners, {who for who, holds in owners.items() if reserve_credited_in_full(
+            holds_unit=holds, ever_owned=True, plan_soll=Decimal('0.00'))}
+
+    assert await decided(scopes['one']) == ({anna: False, bernd: True}, {anna})
+    assert await decided(scopes['two']) == ({anna: True}, set())
+    # Without a selected scope the property is one: she holds unit 2, so nobody is credited in full.
+    assert await decided('') == ({anna: True, bernd: True}, set())

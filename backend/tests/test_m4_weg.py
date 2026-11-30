@@ -2037,16 +2037,21 @@ async def test_late_cash_of_a_finalized_year_survives_a_later_history_edit(clien
 async def test_zero_dated_soll_is_no_soll_for_the_reserve_ledger(client_a_admin, seed_data):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
-    bernd = await _sell_unit(api, w['unit'], '2024-12-31', '2025-01-01')
-    # Anna's 100.00 Hausgeld refund and her 500.00 reserve in 2025.
-    await _book_payment(api, w, w['anna'], '100.00', 'HAUSGELD_VORSCHUSS', '2025-01-05', direction='OUT')
-    await _book_payment(api, w, w['anna'], '500.00', 'RUECKLAGENANTEIL', '2025-01-05')
+    # Bernd buys on 20.12.2025, after the last due date of the plan: he holds the unit in 2025 with a dated Soll of 0.00 (no
+    # entry). Before #917 this scenario was Anna's, who sold on 31.12.2024 and held no unit in 2025: she is a former owner,
+    # whose reserve share the statement credits in full (test_weg_former_owner_reserve_share.py), so it moved to a holder.
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2025-12-19', '2025-12-20')
+    # Bernd's 100.00 Hausgeld refund and his 500.00 reserve in 2025.
+    await _book_payment(api, w, bernd, '100.00', 'HAUSGELD_VORSCHUSS', '2025-12-22', direction='OUT')
+    await _book_payment(api, w, bernd, '500.00', 'RUECKLAGENANTEIL', '2025-12-22')
     response = await api.post('/api/weg-settlements', json={'property_id': w['property'],
         'economic_plan_id': w['plan'], 'period_start': w['period_start'], 'period_end': w['period_end']})
     assert response.status_code == 201, response.text
     run = response.json()['id']
     derived = (await api.post(f'/api/weg-settlements/{run}/paid-advances-derived')).json()
-    assert next(r['paid_total'] for r in derived if r['owner_profile_id'] == w['anna']) == '-100.00'
+    assert {r['owner_profile_id'] for r in derived} == {anna, bernd}
+    assert next(r['paid_total'] for r in derived if r['owner_profile_id'] == bernd) == '-100.00'
     # Without a Soll the reserve cannot cover negative Hausgeld: no correction, the 500.00 stays.
     ledger = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
     assert [row for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE'] == []
