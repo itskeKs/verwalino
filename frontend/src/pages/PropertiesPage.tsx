@@ -49,6 +49,7 @@ export function PropertiesPage() {
   const reload = page.reload;
   const loading = page.loading;
   const [error, setError] = useState<string | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [showMasterImport, setShowMasterImport] = useState(false);
   const [masterImportOpened, setMasterImportOpened] = useState(false);
@@ -67,6 +68,7 @@ export function PropertiesPage() {
   function openCreate() {
     if (busyRef.current) return;
     setError(null);
+    setZipError(null);
     setCreationKey(crypto.randomUUID());
     setWithAudience(false);
     setAudienceReason("");
@@ -78,6 +80,7 @@ export function PropertiesPage() {
   function openEdit(p: Property) {
     if (busyRef.current) return;
     setError(null);
+    setZipError(null);
     originalBuilding.current = { construction_year: p.construction_year ?? null, total_area: p.total_area ?? null };
     setEditId(p.id);
     setForm({
@@ -107,6 +110,7 @@ export function PropertiesPage() {
     const version = generation.current;
     setSaving(true);
     setError(null);
+    setZipError(null);
     try {
       if (editId) {
         const { construction_year, total_area, ...otherFields } = form;
@@ -128,7 +132,9 @@ export function PropertiesPage() {
       reload();
     } catch (err) {
       if (version !== generation.current) return;
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && (err.payload as { field?: string } | undefined)?.field === "zip_code") {
+        setZipError(err.message);
+      } else if (err instanceof ApiError) {
         setError(err.message);
       } else {
         setError(String(err));
@@ -193,14 +199,22 @@ export function PropertiesPage() {
                 onChange={(e) => setForm({ ...form, street: e.target.value })}
               />
             </label>
-            <label>
-              PLZ
-              <input
-                type="text"
-                value={form.zip_code ?? ""}
-                onChange={(e) => setForm({ ...form, zip_code: e.target.value })}
-              />
-            </label>
+            <div>
+              <label>
+                PLZ
+                <input
+                  type="text"
+                  aria-invalid={zipError !== null}
+                  aria-describedby={zipError ? "property-zip-code-error" : undefined}
+                  value={form.zip_code ?? ""}
+                  onChange={(e) => {
+                    setZipError(null);
+                    setForm({ ...form, zip_code: e.target.value });
+                  }}
+                />
+              </label>
+              {zipError && <p id="property-zip-code-error" role="alert" className="error-text mt-1">{zipError}</p>}
+            </div>
             <label>
               Stadt
               <input
