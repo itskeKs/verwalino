@@ -17,7 +17,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +36,7 @@ from app.services.financial_scope_service import FinancialScopeService
 from app.services.hausgeld_booking_service import MAX_ROWS, HausgeldBookingService, RequestedRow
 from app.services.economic_plan_service import (
     EconomicPlanService,
+    PlanCalculationRefused,
     PlanInputs,
     PlannedCostEntry,
 )
@@ -184,6 +186,11 @@ def _to_inputs(body: PlanComputeRequest | None) -> PlanInputs:
     )
 
 
+def _committed_refusal(refused: PlanCalculationRefused) -> JSONResponse:
+    """The refusal as the usual error body, returned so that the request commits the discarded result (#683)."""
+    return JSONResponse(status_code=refused.status_code, content={"detail": jsonable_encoder(refused.detail)})
+
+
 def _line_out(ln: EconomicPlanLine) -> PlanLineOut:
     return PlanLineOut(
         id=str(ln.id),
@@ -206,9 +213,9 @@ def _line_out(ln: EconomicPlanLine) -> PlanLineOut:
 def _plan_out(plan: EconomicPlan, lines: list[EconomicPlanLine]) -> EconomicPlanOut:
     snapshot = plan.snapshot_payload or {}
     draft_inputs = snapshot.get("draft_inputs")
-    if plan.status == "draft" and lines:
-        # Compare and reopen against the attested inputs used for this calculation.
-        # The adopted snapshot's two-decimal values may have lost input precision.
+    if plan.status == "draft":
+        # Compare and reopen against the attested inputs used for the last calculation, also when a refusal
+        # discarded its lines (#683). The adopted snapshot's two-decimal values may have lost input precision.
         draft_inputs = snapshot.get("financial_input_coverage", {}).get("values", draft_inputs)
     return EconomicPlanOut(
         addressees=snapshot.get("addressees", []),
@@ -317,7 +324,10 @@ async def compute_plan(
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     svc = EconomicPlanService(db, auth.organization_id, auth.user_id, session_version=auth.session_version)
-    plan, _result = await svc.compute(plan_id, _to_inputs(body))
+    try:
+        plan, _result = await svc.compute(plan_id, _to_inputs(body))
+    except PlanCalculationRefused as refused:
+        return _committed_refusal(refused)
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)
     return _plan_out(plan, list(lines))
@@ -332,7 +342,10 @@ async def finalize_plan(
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     svc = EconomicPlanService(db, auth.organization_id, auth.user_id, session_version=auth.session_version)
-    plan = await svc.finalize(plan_id, _to_inputs(body))
+    try:
+        plan = await svc.finalize(plan_id, _to_inputs(body))
+    except PlanCalculationRefused as refused:
+        return _committed_refusal(refused)
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)
     return _plan_out(plan, list(lines))

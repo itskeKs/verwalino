@@ -901,6 +901,21 @@ native mobile PDF gestures and printer output remain untested.
 | Before | [View](docs/assets/design/dunning-destination/before-1280.png) | [View](docs/assets/design/dunning-destination/before-360.png) |
 | After | [View](docs/assets/design/dunning-destination/after-1280.png) | [View](docs/assets/design/dunning-destination/after-360.png) |
 
+A draft whose level moved since it was made (another notice for the same items was issued meanwhile) is
+refused at issue and stays a draft with both buttons usable. The detail page shows the API's sentence in its
+red `Fehler:` banner and scrolls the banner into view, because the buttons end a long page and the banner
+stands above the first card: „Seit dem Anlegen dieses Entwurfs hat sich geändert, wie oft dieselben
+Positionen schon angemahnt wurden: Der Entwurf ist als Mahnstufe 1 angelegt, wäre jetzt aber Mahnstufe 2.
+Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ It wraps within the page width at 360 px.
+
+Synthetic January rent of 700,00 EUR with two drafts for it, the first issued, from the shared test
+database; before the change the second draft was issued as a second `Zahlungserinnerung`:
+
+| Draft whose level moved | 1280 px | 360 px |
+|---|---|---|
+| Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
+| After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
+
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
 the standard responsive form grid, with fees stacked at 360 px. Organization
@@ -1011,6 +1026,22 @@ amount when all are equal and otherwise as one line per run of equal installment
 months in muted small text (`83,34 € (Jan–Apr)`, `83,33 € (Mai–Dez)`, formats in "Number, money,
 date and size formats"). The amounts stay unbroken and the column scrolls with its table at
 360 px. The plan PDF prints the same lines with `EUR` in its `Monatlich (Hausgeld)` column.
+
+The advance column of an owner-advance row is headed `Jahresvorschuss` for a twelve-month plan and
+`Vorschuss im Zeitraum` for a shorter one; the plan PDF heads its plan-amount column `Planbetrag (Jahr)`
+or `Planbetrag (Zeitraum)` and its advance column alike (#751). A year is a period whose last day is
+the day before the next anniversary of its first day (`lib/planPeriod.ts`), so 01.07.–30.06. and
+15.07.–14.07. are years and 15.03.–28.02. is not. The draft editor's `Geplant (Jahr)`,
+`Jahresbetrag` and `Rücklagenzuführung (Jahr)` keep their wording.
+
+Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
+3.000,00 € and zero reserve, finalized; the 360 px views are scrolled to the amounts. Before views
+show main revision `cd8d1737`, after views this change.
+
+| Plan period | 1280 px | 360 px |
+| --- | --- | --- |
+| 01.07.–30.09.2026 | [before](docs/assets/design/economic-plan-period-labels/period-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/period-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/period-after-360.png) |
+| 01.01.–31.12.2026 | [before](docs/assets/design/economic-plan-period-labels/year-before-1280.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-1280.png) | [before](docs/assets/design/economic-plan-period-labels/year-before-360.png) · [after](docs/assets/design/economic-plan-period-labels/year-after-360.png) |
 
 Synthetic test-database plan with one owner and one unit (1000/1000 MEA), planned costs of
 1.000,00 € and zero reserve, 1.000,00 € being 4 × 83,34 € + 8 × 83,33 €; the 360 px views are
@@ -1205,6 +1236,10 @@ do not assert tax completeness. A real CSV link uses the same displayed selectio
 and reports export errors inline. Loading and retry belong to the panel, leaving
 the overview visible; changing property, year or scope removes the old panel and
 suppresses late responses/downloads. The existing year-overview CSV stays separate.
+The section belongs to MIET and MISCH properties: Anlage V is the form of an owner who lets a unit,
+not of the community, so the overview of a WEG property shows its tables and CSV and no Anlage V
+section. The page decides that from the property's management type (`offersAnlageV` in
+`lib/anlageV.ts`), as the API does (`offers_anlage_v`).
 The income table labels deposits "Kaution (durchlaufend)", reserve payouts
 "Rücklagenentnahme (durchlaufend)" and tenant backpayments "Nachzahlung (Mieter)".
 The server's income total excludes trust deposits and reserve payouts while
@@ -1436,6 +1471,29 @@ required. The 360 px after image scrolls the cost table to the annual amount.
 | Before: missing editor row | [Desktop](docs/assets/design/economic-plan-reserve/reopen-before-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-before-360.png) |
 | After: editable 7,200 EUR cost | [Desktop](docs/assets/design/economic-plan-reserve/reopen-after-1280.png) | [Phone](docs/assets/design/economic-plan-reserve/reopen-after-360.png) |
 
+### Economic plan refused calculation
+
+When “Berechnen” or “Finalisieren” of a draft is refused by the calculation (for example co-owner
+shares that add up to neither 1 nor 100), the draft shows no result of an earlier calculation: the
+refusal discards the draft's stored lines and addressees, so `Hausgeld-Vorschüsse je Eigentümer`,
+`Geplante Kosten (berechnet)` and the document addressees disappear, and they stay away after
+loading the page again. The cost rows and the reserve of the last calculation stay editable. After a
+refusal the page loads the plan again and replaces what it shows; any other failed request leaves
+the shown plan as the server holds it. The “Fehler:” card is scrolled into view
+(`scrollIntoView({ block: "nearest" })` on the page's scroll area) when its text appears, because the
+buttons that raise it sit below it. A finalized plan is never touched by a refusal.
+
+Synthetic test-database WEG with two units of 500 MEA, Bernd and Carla owning unit 1 with shares of 50
+and 50, 12.000,00 € of planned costs and zero reserve (250,00 € per month each). Carla's share is then
+corrected to 30 and the plan is calculated again. Before views show main revision `cd8d1737`, after
+views this change.
+
+| Refused calculation | 1280 px | 360 px |
+|---|---|---|
+| Right after “Berechnen” | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-after-360.png) |
+| Same page scrolled to its end | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/refused-below-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/refused-below-after-360.png) |
+| After loading the page again | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-1280.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-1280.png) | [before](docs/assets/design/economic-plan-refused-calculation/reloaded-before-360.png) · [after](docs/assets/design/economic-plan-refused-calculation/reloaded-after-360.png) |
+
 ### Rent and owner account due-date split
 
 “Mietkonto” retains the full reporting period and adds the labelled date input
@@ -1456,6 +1514,28 @@ never carry an arrears label.
 Owner rows also show “Fällig am DD.MM.YYYY” from the backend, including the
 resolved working-day shift. The full-period balance stays visible as the cutoff changes.
 
+The owner view says which Soll it shows and why a due date moved. The plan option without
+a plan reads “Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)”. A muted note, under the form
+until “Abrufen” loads the account and then directly under “Kontoauszug”, says: “Ohne
+Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“
+bucht Zahlungen, nicht das Soll.” followed by “Als Ist zählen nur die Zahlungen für das
+Objekt des gewählten Abrechnungskreises.” when an Abrechnungskreis is chosen, otherwise by
+“Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis
+nur die seines Objekts.” With a plan chosen, that note is gone and a muted note under the
+form words the plan's due day and the rule as the plan page does: “Fälligkeit: jeweils zum
+N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste
+Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach
+dem Ende des Plans, gilt der letzte Tag des Plans.” A Hausgeld row whose due date is not the
+plan's due day of that month adds the line “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a Sonderumlage row never does.
+Synthetic owner with a unit in two WEGs (Hausgeld 400 EUR and 200 EUR a month, due day 1,
+the March Hausgeld of both paid), no accounting scope, 2026:
+
+| Screen | Before desktop | Before 360 px | After desktop | After 360 px |
+|---|---|---|---|---|
+| Owner without a plan | [View](docs/assets/design/mietkonto-owner-soll/before-owner-without-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-owner-without-plan-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-without-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-without-plan-360.png) |
+| Owner with the plan of one WEG | [View](docs/assets/design/mietkonto-owner-soll/before-owner-with-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-owner-with-plan-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-with-plan-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-owner-with-plan-360.png) |
+| Plan page | [View](docs/assets/design/mietkonto-owner-soll/before-plan-page-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/before-plan-page-360.png) | [View](docs/assets/design/mietkonto-owner-soll/after-plan-page-1280.png) | [View](docs/assets/design/mietkonto-owner-soll/after-plan-page-360.png) |
+
 Synthetic lease of 600 EUR monthly (500 EUR rent, 100 EUR advance) over 2025, with 100 EUR
 paid into the first rental scope's account and 900 EUR into the second one's in June,
 read in the first scope:
@@ -1466,7 +1546,8 @@ read in the first scope:
 | After: both count, 6.200,00 € open | [Desktop](docs/assets/design/rent-account-other-scopes/after-1280.png) | [Phone](docs/assets/design/rent-account-other-scopes/after-360.png) |
 
 The economic-plan detail displays “Fälligkeit: jeweils zum N. des Monats”
-below its title, using the stored day and showing 1 for historical NULL.
+below its title, using the stored day and showing 1 for historical NULL; a muted line below it
+names the rule that moves a due date, in the words of the owner account above.
 The creation form defaults to 1, accepts days 1–28, and treats an empty entry
 as the default. Historical explicit values remain visible as stored.
 For historical days 29–31 absent from a month, owner rows show the derived
@@ -2098,7 +2179,8 @@ its backing Hausgeld was reversed, on both pages and at both viewport widths.
 The owner table shows “Rücklagenzuführung laut Wirtschaftsplan (Soll)” as a separate
 summary row between the actual cost sum and plan advances when nonzero (#401).
 Each owner block starts with its actual cost share and a wrapping definition list:
-“Abrechnungsspitze (beschlossen, § 28 Abs. 2 WEG)”, “Hausgeld-Soll laut Wirtschaftsplan”,
+“Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)” (“beschlossen am TT.MM.JJJJ” once a resolution is linked, #900),
+“Hausgeld-Soll laut Wirtschaftsplan”,
 “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld” and the bold “Zahlbetrag”.
 Use German EUR formatting, explicit payment/credit direction and tabular numerals.
 Labels wrap above amounts when needed at 360 px; the five amounts require no horizontal
@@ -2113,6 +2195,58 @@ identifiers and keep the existing detail tables within the phone viewport.
 | --- | --- | --- |
 | Before | [view](docs/assets/design/weg-owner-balance/before-1280.png) | [view](docs/assets/design/weg-owner-balance/before-360.png) |
 | After | [view](docs/assets/design/weg-owner-balance/after-1280.png) | [view](docs/assets/design/weg-owner-balance/after-360.png) |
+
+### WEG annual statement: the Spitze of a unit (#899)
+
+From engine `m4.14.0` the Abrechnungsspitze is one amount per unit and belongs to the owners of the unit on the
+key date, the last day of the statement year. An owner block therefore starts, for each unit whose Spitze the
+owner receives, with a unit block above the Hausgeld block: a `weg-owner-balance` section labelled
+“Abrechnungsspitze Einheit N” with the heading “Einheit N: Eigentümer am TT.MM.JJJJ” and the same wrapping
+definition list: “Kosten der Einheit (Ist)”, “zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)” and
+“abzüglich Sonderumlage-Soll der Einheit” (both only when not zero), “abzüglich Hausgeld-Soll der Einheit laut
+Wirtschaftsplan”, the Spitze as “Abrechnungsspitze der Einheit (vorläufig)” and, for a co-owner whose share
+differs from it, the bold “Ihr Anteil an der Abrechnungsspitze (vorläufig)”. “vorläufig” stays until a
+resolution is linked to the statement (#900, below). The Hausgeld block below it keeps the owner's own figures (“Hausgeld-Soll
+laut Wirtschaftsplan”, “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld”, the levy rows, the bold
+“Zahlbetrag”) and shows “Abrechnungsspitze erhalten (vorläufig)”, the sum of the shares, only for an owner who
+receives one; the line “Kostenanteil (Ist)” is dropped, the unit block and the cost table show the costs. A former
+owner has no Spitze row, no unit block and no cost table, and one sentence per unit says that on the key date
+another owner owns it and receives its Spitze.
+Amounts, direction text and the 360 px rules are those of the block above; the unit block needs no horizontal
+scrolling either. Statements of earlier engines keep the old rows (“Abrechnungsspitze (vorläufig, § 28 Abs. 2
+WEG)”, #900); the PDF has the same blocks and rows.
+
+| WEG unit Spitze (#899) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Bernd (owner on the key date), the Spitze split by days | [view](docs/assets/design/weg-unit-spitze/before-bernd-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-bernd-360.png) |
+| After: Bernd, the unit's Spitze and his Hausgeld block | [view](docs/assets/design/weg-unit-spitze/after-bernd-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-bernd-360.png) |
+| Before: Anna (seller) | [view](docs/assets/design/weg-unit-spitze/before-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-anna-360.png) |
+| After: Anna, no Spitze | [view](docs/assets/design/weg-unit-spitze/after-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-anna-360.png) |
+
+### WEG annual statement: the resolution of the owners' meeting (#900)
+
+A finalized statement shows the card “Beschluss der Eigentümerversammlung” (a `card` section with that label, below
+“PDF herunterladen”). Without a link it says “Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.”
+and offers the one-time choice of the special levy page: the full-width select “Beschluss einmalig zuordnen” with the
+placeholder “-- Angenommenen Beschluss wählen --” and one option per accepted resolution of the property
+(“TT.MM.JJJJ · TOP n · Wortlaut”, “ohne TOP” without an agenda item; the date is that of the Beschluss-Sammlung entry,
+else of the meeting; only accepted resolutions that are entered in the Beschluss-Sammlung or belong to a held meeting
+are offered), the muted hint “Der Beschlussbezug wird einmalig festgeschrieben. Beträge, Positionen und
+Prüfsumme der Abrechnung bleiben unverändert.” and the button “Beschluss zuordnen”, disabled until a resolution is
+chosen. A refusal appears in the page's error card with the server's German message. With a link the card says “Die
+Abrechnungsspitze ist am TT.MM.JJJJ beschlossen.” and offers nothing, and the Spitze rows of the unit and Hausgeld
+blocks read “(beschlossen am TT.MM.JJJJ)” instead of “(vorläufig)”; the explanation reads “… und ist am TT.MM.JJJJ
+beschlossen (§ 28 Abs. 2 WEG).” A linked statement of an earlier engine reads “Abrechnungsspitze (beschlossen am
+TT.MM.JJJJ, § 28 Abs. 2 WEG)”, and without a link “Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)” and “Die
+Abrechnungsspitze ist vorläufig, solange kein Beschluss verknüpft ist; …”: no statement says “beschlossen” without a
+link, whatever its engine. The PDF has the same rows.
+
+| WEG statement resolution (#900) | 1280 px | 360 px |
+| --- | --- | --- |
+| Before: Anna's card, „(vorläufig)“, no resolution card (desktop: the #899 capture of the same card) | [view](docs/assets/design/weg-owner-balance/after-1280.png) | [view](docs/assets/design/weg-statement-resolution/before-anna-360.png) |
+| After: the card before the link, the choice among the accepted resolutions | [view](docs/assets/design/weg-statement-resolution/choice-beschluss-1280.png) | [view](docs/assets/design/weg-statement-resolution/choice-beschluss-360.png) |
+| After: the card with the linked resolution | [view](docs/assets/design/weg-statement-resolution/after-beschluss-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-beschluss-360.png) |
+| After: Anna's Spitze „beschlossen am 20.04.2027“ | [view](docs/assets/design/weg-statement-resolution/after-anna-1280.png) | [view](docs/assets/design/weg-statement-resolution/after-anna-360.png) |
 
 ### WEG annual statement: payments by value date (#904)
 
@@ -2272,6 +2406,30 @@ at 360 px. Register access alone grants no financial disclosure.
 | Register before | [Desktop](docs/assets/design/levy-register-before-1280.png) | [Phone](docs/assets/design/levy-register-before-360.png) |
 | Register after | [Desktop](docs/assets/design/levy-register-after-1280.png) | [Phone](docs/assets/design/levy-register-after-360.png) |
 
+### Special-levy save feedback (#763)
+
+The Sonderumlagen page has two Abrechnungskreis selects. The one in the filter card above the list
+keeps the label “Abrechnungskreis” (read scope); the one in the creation form is labelled
+“Abrechnungskreis der Sonderumlage” (prepare scope). `AccountingScopeSelector` takes an optional
+`label` for this, every other page keeps “Abrechnungskreis”. “Bitte WEG-Objekt und Abrechnungskreis
+wählen.” below the form is the hint of the filter.
+
+“Sonderumlage anlegen” is enabled while the form has no Abrechnungskreis. Pressing it then shows
+“Bitte den Abrechnungskreis der Sonderumlage wählen.” as a `role="alert"` paragraph (`error-text`)
+directly under that select, sends no request and keeps the inputs. The alert goes away when an
+Abrechnungskreis is chosen or the property changes.
+
+A save that the server confirms shows “Sonderumlage gespeichert.” (`role="status"`, below the
+button), lists the new levy and empties “Betrag (EUR) *”; the resolution and the due date stay. A
+refused save shows no confirmation and keeps all inputs. The confirmation disappears when a form field
+changes, when the next save or “Beschluss zuordnen” starts and when the property changes.
+
+| Save feedback | Desktop | 360 px |
+| --- | --- | --- |
+| Saved, before | [Desktop](docs/assets/design/levy-saved-before-1280.png) | [Phone](docs/assets/design/levy-saved-before-360.png) |
+| Saved, after | [Desktop](docs/assets/design/levy-saved-after-1280.png) | [Phone](docs/assets/design/levy-saved-after-360.png) |
+| Missing Abrechnungskreis | [Desktop](docs/assets/design/levy-missing-scope-after-1280.png) | [Phone](docs/assets/design/levy-missing-scope-after-360.png) |
+
 
 ### Bank account form: the IBAN of a Laufendes Konto (#618)
 
@@ -2319,6 +2477,14 @@ even if it names another account than the earlier one. Failures with different c
 The account label in the dialog description wraps at any character (a 255-character name does not widen
 the dialog at 360 px) and a dialog taller than the screen scrolls inside it.
 
+On the statement draft (`/abrechnungen/:id`) the buttons “Berechnen”, “Vorschau” and “Finalisieren” sit in a
+`role="group"` named “Abrechnung bearbeiten”, and every refusal of an action appears in a `role="alert"` card
+inside that group, directly above the buttons: it is the sentence the server sent (for an unclassified account
+the one above), so a click on “Finalisieren” never fails off screen. When the meter basis cannot be loaded the
+three buttons are disabled and a second alert in the group says “Berechnen, Vorschau und Finalisieren sind
+gesperrt, solange die Zählerbasis nicht geladen ist.” followed by the server's reason and “Zählerbasis erneut
+laden”, whether or not “Strukturierte Eingaben” is open. Both alerts are one card wide at 360 px.
+
 | Account scope | Desktop | 360 px |
 | --- | --- | --- |
 | List before | [Desktop](docs/assets/design/account-scope-list-before-1280.png) | [Phone](docs/assets/design/account-scope-list-before-360.png) |
@@ -2328,7 +2494,38 @@ the dialog at 360 px) and a dialog taller than the screen scrolls inside it.
 | Dialog, 255-character label | | [Phone](docs/assets/design/account-scope-dialog-long-label-360.png) |
 | Levy refusal before | [Desktop](docs/assets/design/account-scope-refusal-before-1280.png) | [Phone](docs/assets/design/account-scope-refusal-before-360.png) |
 | Levy refusal after | [Desktop](docs/assets/design/account-scope-refusal-after-1280.png) | [Phone](docs/assets/design/account-scope-refusal-after-360.png) |
+| Statement finalize refusal before | [Desktop](docs/assets/design/settlement-finalize-refusal-before-1280.png) | [Phone](docs/assets/design/settlement-finalize-refusal-before-360.png) |
+| Statement finalize refusal after | [Desktop](docs/assets/design/settlement-finalize-refusal-after-1280.png) | [Phone](docs/assets/design/settlement-finalize-refusal-after-360.png) |
+| Statement meter basis refusal before | [Desktop](docs/assets/design/settlement-meter-basis-before-1280.png) | [Phone](docs/assets/design/settlement-meter-basis-before-360.png) |
+| Statement meter basis refusal after | [Desktop](docs/assets/design/settlement-meter-basis-after-1280.png) | [Phone](docs/assets/design/settlement-meter-basis-after-360.png) |
 
+
+### Bank transactions: the empty list under a Status filter (#771)
+
+The Umsätze list of a bank account starts on the Status filter „Neu“. When that filter leaves no
+movement, the list no longer reads „Keine Umsätze vorhanden.“ (which is only true under „Alle“) but
+names the filter: a `div.empty-hint` holds the line „Keine Umsätze mit Status Neu.“ (likewise
+„Zugeordnet“, „Ignoriert“) and below it a wrapping row of `link-button`s that set the filter without
+touching the select by hand: „Zugeordnete Umsätze anzeigen“ (only while the filter is „Neu“, so a booked
+movement is one click away) and „Alle Umsätze anzeigen“; at 360 px they stand one under the other. A
+click resets the list to its first page and moves the focus to the Status select. Under „Alle“ the list
+says „Keine Umsätze vorhanden.“ and offers nothing. A movement card shows „Nicht aufgeteilt: {Betrag}“ only while a suggestion leaves an amount open
+(several open components, a partial payment); a suggestion that covers the whole movement shows no
+„Nicht aufgeteilt: 0,00 €“. The „Umsatz aufteilen“ dialog's description ends with „Splitbeträge immer
+positiv, z. B. 700,00.“; the sentence about the server-side booking permission is gone. The captures use
+synthetic data on the test database: a rental account with a full rent receipt (January), a partial
+receipt (February, which keeps „Nicht aufgeteilt: 600,00 €“) and an unrelated receipt, shown before
+anything is booked and after all three are booked.
+
+| Bank transactions | Desktop | 360 px |
+| --- | --- | --- |
+| Fully covered suggestion (Januar) before | [Desktop](docs/assets/design/bank-status-filter/before-cards-1280.png) | [Phone](docs/assets/design/bank-status-filter/before-cards-360.png) |
+| Fully covered suggestion (Januar) after | [Desktop](docs/assets/design/bank-status-filter/after-cards-1280.png) | [Phone](docs/assets/design/bank-status-filter/after-cards-360.png) |
+| Split dialog before | [Desktop](docs/assets/design/bank-status-filter/before-dialog-1280.png) | [Phone](docs/assets/design/bank-status-filter/before-dialog-360.png) |
+| Split dialog after | [Desktop](docs/assets/design/bank-status-filter/after-dialog-1280.png) | [Phone](docs/assets/design/bank-status-filter/after-dialog-360.png) |
+| Empty list before | [Desktop](docs/assets/design/bank-status-filter/before-empty-1280.png) | [Phone](docs/assets/design/bank-status-filter/before-empty-360.png) |
+| Empty list after | [Desktop](docs/assets/design/bank-status-filter/after-empty-1280.png) | [Phone](docs/assets/design/bank-status-filter/after-empty-360.png) |
+| After „Zugeordnete Umsätze anzeigen“ | | [Phone](docs/assets/design/bank-status-filter/after-offer-zugeordnet-360.png) |
 
 ### Commercial preallocation in tenant drafts (#202)
 

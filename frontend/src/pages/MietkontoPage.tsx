@@ -33,8 +33,10 @@ import type {
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { ApiError } from "../api/client";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
+import { HAUSGELD_DUE_DATE_RULE, hausgeldDueDayLabel, regularHausgeldDueDate } from "../lib/hausgeldDueDate";
 
 type ViewMode = "lease" | "owner";
+type StatementItem = (OwnerMietkontoResult | TenantMietkontoResult)["open_items"][number];
 
 export function MietkontoPage() {
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
@@ -56,6 +58,7 @@ export function MietkontoPage() {
   const scopePropertyId = viewMode === "lease"
     ? units.find(unit => unit.id === leases.find(lease => lease.id === selectedLeaseId)?.unit_id)?.property_id
     : economicPlans.find(plan => plan.id === selectedPlanId)?.property_id;
+  const selectedPlan = viewMode === "owner" ? economicPlans.find(plan => plan.id === selectedPlanId) : undefined;
   const currentYear = new Date().getFullYear();
   const [periodStart, setPeriodStart] = useState(`${currentYear}-01-01`);
   const [periodEnd, setPeriodEnd] = useState(`${currentYear}-12-31`);
@@ -173,6 +176,28 @@ export function MietkontoPage() {
     return undefined;
   }
 
+  // The line under a Hausgeld row whose due date moved off the plan's due day (a levy has a date of its own).
+  function movedNote(item: StatementItem) {
+    if (!selectedPlan || !("due_date" in item) || !item.due_date) return null;
+    if (item.payment_type !== "HAUSGELD_VORSCHUSS" || !item.period_year || !item.period_month) return null;
+    const regular = regularHausgeldDueDate(item.period_year, item.period_month, selectedPlan.monthly_due_day);
+    return regular === item.due_date ? null : (
+      <span className="block text-xs text-muted-foreground">
+        Verschoben vom {formatDate(regular)}
+      </span>
+    );
+  }
+
+  // What an owner account without a plan shows: no Hausgeld-Soll, and the payments of the chosen property only.
+  const noPlanNote = viewMode === "owner" && !selectedPlanId && (
+    <p className="muted col-span-full">
+      Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“ bucht Zahlungen, nicht das Soll.{" "}
+      {scopeId
+        ? "Als Ist zählen nur die Zahlungen für das Objekt des gewählten Abrechnungskreises."
+        : "Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis nur die seines Objekts."}
+    </p>
+  );
+
   if (loading) return <p>Lade...</p>;
 
   return (
@@ -242,7 +267,7 @@ export function MietkontoPage() {
                   value={selectedPlanId}
                   onChange={(e) => { setSelectedPlanId(e.target.value); setScopeId(null); }}
                 >
-                  <option value="">(kein -- Sonderumlagen und Ist)</option>
+                  <option value="">Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)</option>
                   {economicPlans
                     .filter((ep) => ep.status === "finalized")
                     .map((ep) => {
@@ -262,6 +287,8 @@ export function MietkontoPage() {
             propertyId={scopePropertyId} kind={viewMode === "lease" ? "MIET" : "WEG"}
             capability="read" value={scopeId} onChange={setScopeId} />
           {viewMode === "owner" && selectedPlanId && <p className="muted">Ohne Auswahl wird der Abrechnungskreis des Wirtschaftsplans verwendet.</p>}
+          {selectedPlan && <p className="muted col-span-full">{hausgeldDueDayLabel(selectedPlan.monthly_due_day)}. {HAUSGELD_DUE_DATE_RULE}</p>}
+          {!result && noPlanNote}
           <label>
             Zeitraum von *
             <input
@@ -302,6 +329,7 @@ export function MietkontoPage() {
       {result && (
         <div className="card">
           <h2>Kontoauszug</h2>
+          {noPlanNote && <div className="mb-3">{noPlanNote}</div>}
 
           {/* Summary */}
           <table className="info-table" style={{ marginBottom: "1.25rem" }}>
@@ -389,6 +417,7 @@ export function MietkontoPage() {
                         {"due_date" in item && item.due_date && <span className="block text-xs text-muted-foreground">
                           Fällig am {formatDate(item.due_date)}
                         </span>}
+                        {movedNote(item)}
                       </td>
                       <td>
                         {"combined_advance" in item && item.combined_advance

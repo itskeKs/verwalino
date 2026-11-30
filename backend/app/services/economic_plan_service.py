@@ -72,6 +72,13 @@ from app.repositories.settlement_repo import SettlementRunRepository
 ENGINE_VERSION = "m4.2.0"
 
 
+class PlanCalculationRefused(HTTPException):
+    """The engine refused a draft's calculation (HTTP 422) and the draft's earlier result is gone (#683).
+
+    The request has to commit that removal, so its endpoint answers with this error instead of raising it.
+    """
+
+
 def _share_sum_refusal(exc: WegShareSumError) -> dict:
     """The structured 422 of a plan whose unit's co-owner shares add up to neither 1 nor 100 (#678).
 
@@ -551,10 +558,18 @@ class EconomicPlanService:
         try:
             result = compute_wirtschaftsplan(inp)
         except WegShareSumError as exc:
-            raise HTTPException(status_code=422, detail=_share_sum_refusal(exc)) from exc
+            raise await self._discard_result(plan, _share_sum_refusal(exc)) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise HTTPException(status_code=422, detail=f"Plan-Berechnung nicht moeglich: {exc}")
+            raise await self._discard_result(plan, f"Plan-Berechnung nicht moeglich: {exc}") from exc
         return inp, result
+
+    async def _discard_result(self, plan: EconomicPlan, detail: str | dict) -> PlanCalculationRefused:
+        """A draft whose last calculation was refused shows no result: its lines and addressees go, its inputs stay."""
+        await self._lines.delete_for_plan(plan.id)
+        if plan.snapshot_payload and "addressees" in plan.snapshot_payload:
+            plan.snapshot_payload = {k: v for k, v in plan.snapshot_payload.items() if k != "addressees"}
+            await self._plans.update(plan)
+        return PlanCalculationRefused(status_code=422, detail=detail)
 
     async def _load_engine_input(
         self, plan: EconomicPlan, inputs: PlanInputs

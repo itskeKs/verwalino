@@ -234,6 +234,7 @@ callCases.push(
   { name: "listSpecialLevies encodes both filters", run: () => endpoints.listSpecialLevies("s 1", "p 1"), method: "get", args: ["/api/special-levies?accounting_scope_id=s%201&property_id=p%201"] },
   { name: "createSpecialLevy keeps only the input fields", run: () => endpoints.createSpecialLevy({ property_id: "p1", accounting_scope_id: "s1", amount: "100.00", due_date: "2026-02-01", frozen: true } as never), method: "post", args: ["/api/special-levies", { property_id: "p1", accounting_scope_id: "s1", amount: "100.00", due_date: "2026-02-01" }] },
   { name: "linkSpecialLevyResolution", run: () => endpoints.linkSpecialLevyResolution("sl1", "r1"), method: "put", args: ["/api/special-levies/sl1/resolution", { resolution_id: "r1" }] },
+  { name: "linkWegRunResolution", run: () => endpoints.linkWegRunResolution("w1", "r1"), method: "put", args: ["/api/weg-settlements/w1/resolution", { resolution_id: "r1" }] },
   { name: "listAttachments keeps the filter order", run: () => endpoints.listAttachments({ property_id: "p1", include_archived: true, offset: 5, limit: 10 } as never), method: "get", args: ["/api/attachments?property_id=p1&include_archived=true&offset=5&limit=10"] },
   { name: "getAttachment encodes the id", run: () => endpoints.getAttachment("a/1"), method: "get", args: ["/api/attachments/a%2F1"] },
   { name: "archiveAttachment", run: () => endpoints.archiveAttachment("a1", "Falschablage"), method: "post", args: ["/api/attachments/a1/archive", { reason: "Falschablage" }] },
