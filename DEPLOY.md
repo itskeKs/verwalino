@@ -454,15 +454,16 @@ An account that is also locked by failed attempts additionally needs
 ## Install in one command
 
 For a **new** Linux server or macOS/Linux laptop with Bash, OpenSSL, Docker
-Engine/Desktop, Compose **v2 >= 2.24**, `curl` or `wget`, and `sha256sum` or
+Engine/Desktop, Compose **>= 2.24**, `curl` or `wget`, and `sha256sum` or
 `shasum`. Docker must already be running and accessible to your user. The
 script does not use sudo or install system packages. Choose a Docker context
 without an existing Verwalino installation; only one installation per context
 is supported. Do not run this on an existing production host.
 
-**Release preparation:** these commands work once the maintainer publishes the
-first stable tag with installer assets and enables anonymous repository/release
-and GHCR access. No published version or fresh-VM success is claimed here.
+**Release status:** this command is the intended way to self-host. Published releases
+carry the installer assets, and the image on GHCR can be pulled without a login. The clean-host acceptance of this path, started
+from `install.sh` on a fresh VM and carried through browser setup, sign-in and
+restart, is not claimed here (#6).
 
 On a laptop, open Docker Desktop first, then run:
 
@@ -530,7 +531,11 @@ bash scripts/self-host.sh stop   # Keeps all data.
 ### Release assets and manual verification
 
 Each stable GitHub Release carries flat assets; the installer arranges them
-into the directory layout the unchanged helper and Compose file require:
+into the directory layout the helper and Compose file require. The helper reads
+nothing else from the installation directory except what it creates itself (the
+private configuration and `backups/`); `backup`, `update` and `restore` run their
+archive code from the app image. The helper of v0.1.0 to v0.5.0 did not: see
+[Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
 | Release asset | Installed path | Verification |
 | --- | --- | --- |
@@ -579,9 +584,9 @@ cosign runs. The online path lets cosign obtain its trust roots online.
 asset or registry-discovery requests from the wrapper. The subsequent `start`
 still uses Compose's pull and needs registry access, including GHCR for the
 app and the PostgreSQL/optional Caddy image sources. The unchanged helper does
-not provide fully air-gapped image provisioning. The first
-release publication, anonymous downloads/pulls, fresh-VM setup/login/restart,
-and real domain/TLS run remain maintainer acceptance steps.
+not provide fully air-gapped image provisioning. The fresh-VM
+setup/login/restart run from `install.sh` and the real domain/TLS run remain
+maintainer acceptance steps (#6).
 
 ## Install matrix
 
@@ -653,7 +658,7 @@ artifacts with run URL/OS provenance in a separately authorized issue-writing
 context. No issue-filing step is active yet.
 
 To reproduce locally, use a **new disposable Linux VM**, with Bash 5, Python 3,
-OpenSSL, curl, netcat-openbsd, Docker and Compose v2 >= 2.24. Never use the
+OpenSSL, curl, netcat-openbsd, Docker and Compose >= 2.24. Never use the
 production host or this project's test database. In the VM console, check out
 the revision to test and execute the workflow's native image build and
 runner-local TLS registry steps (substitute a private temporary directory for
@@ -697,10 +702,9 @@ bash scripts/self-host.sh start
 No host Python, Node, uv, API key, external proxy network or SMTP account is
 required. By default, `start` builds the checked-out Dockerfile (including its
 frontend checks). The release workflow publishes to `ghcr.io/itskeks/verwalino`
-for `linux/amd64` and `linux/arm64`; the first published release and native arm64
-installation still need maintainer acceptance. Once a release is available,
-[find and verify its digest](#published-image-verification) before selecting it
-on first init:
+for `linux/amd64` and `linux/arm64`; the native arm64 installation still needs
+maintainer acceptance. [Find and verify a release's digest](#published-image-verification)
+before selecting it on first init:
 
 ```bash
 bash scripts/self-host.sh init --image 'ghcr.io/itskeks/verwalino@sha256:<64-hex-digest>'
@@ -909,6 +913,9 @@ bash scripts/self-host.sh restore /private/backups/verwalino-backup-20261030T120
 bash scripts/self-host.sh start
 ```
 
+An installation made by `install.sh` from a release up to v0.5.0 needs its script or a workaround
+first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
+
 `backup` works with the app and database running. It writes one private (0600)
 `verwalino-backup-YYYYMMDDTHHMMSSZ.tar`, prints its absolute path and size in
 bytes, and never overwrites a same-named archive. Its three members are:
@@ -916,8 +923,9 @@ bytes, and never overwrites a same-named archive. Its three members are:
 - `db.dump`: a consistent PostgreSQL custom-format snapshot (`pg_dump -Fc`),
   executed inside this installation's `db` container as `app_migrator`.
 - `documents.tar.gz`: the documents volume copied **after** the database dump.
-  A one-shot app-image helper overrides the web entrypoint, starts no dependent
-  services, and uses the existing project-owned documents volume. Concurrent
+  A one-shot app-image helper (`python -m app.selfhost_backup`, run from the image,
+  not from a file of the installation directory) overrides the web entrypoint,
+  starts no dependent services, and uses the existing project-owned documents volume. Concurrent
   uploads can add later files; deletions between the dump and the documents copy
   can leave restored database rows pointing at missing files. Run backup when no
   one uploads or deletes documents. For a cold backup, stop the app first, then
@@ -933,10 +941,10 @@ bytes, and never overwrites a same-named archive. Its three members are:
 The helper runs as root with only `CHOWN` and `DAC_OVERRIDE` added to the app's
 otherwise dropped capabilities, so it can access the private staging bind and
 restore app-owned files (UID/GID 10001). It uses the app image's Python; host
-Python is not required. An image without the document helpers fails with an
-update instruction. If rootless Docker or user-namespace remapping prevents host
-ownership changes, the helper warns; publication copies the archive privately
-if hard-linking is refused. The archive contains application data, including account
+Python is not required. An image without the archive module or the document
+helpers fails with `image predates backup support; update the image first`. If
+rootless Docker or user-namespace remapping prevents host ownership changes, the
+helper warns; publication copies the archive privately if hard-linking is refused. The archive contains application data, including account
 and session data; protect it accordingly. Installation passwords, session signing
 secret and the private configuration file are **not** included. Neither are
 PostgreSQL roles/passwords, container images, Caddy state/certificates or external
@@ -1027,7 +1035,7 @@ The portable stack starts the declaration worker with no configured AI credentia
 ([invoice processing in the portable stack](#invoice-processing-in-the-portable-stack)), and runs the reading and extraction stage of
 the inbox. The optional [inbox worker](#inbox-worker) inspects
 intake documents locally and requires scanner signatures; it reaches no provider and reads no document with a model. The T10 worker is configured in the local production Compose file. The
-first tag publication and native arm64 image installation,
+native arm64 image installation,
 complete clean-host setup/login/restart and real domain/TLS acceptance still
 need operator checks; do not treat the mock installer tests as
 proof of those behaviors. Run the portable tests without Docker using
@@ -1035,6 +1043,47 @@ proof of those behaviors. Run the portable tests without Docker using
 runs these before pytest. Real Caddyfile validation and the complete portable
 stack smoke test require a separately authorized clean Docker host. Unattended update
 automation remains outstanding; this is not yet a general production release.
+
+#### Installations made with a release up to v0.5.0
+
+In an installation made by the `install.sh` of any release from v0.1.0 to v0.5.0,
+`backup`, `update` and `restore` do not work. The `scripts/self-host.sh` of these
+releases reads `backend/app/selfhost_backup.py` from the installation directory, and
+no release ships that file. `backup` ends with `Could not copy backup for publication.`
+and writes no archive; `restore` ends with `Cannot read the image release target.`
+before it changes anything; `update` stops the app and then fails at its automatic
+backup, leaving configuration and data unchanged and the app stopped until
+`bash scripts/self-host.sh start`. Do not run `update` before the script is replaced
+or the workaround below is in place. Later releases run `python -m app.selfhost_backup`
+from the app image instead, so the archive code always matches the image; the image
+of every release up to v0.5.0 already contains that module, so no image change is
+needed.
+
+`update` does not replace `scripts/self-host.sh` itself. What to do depends on the
+release the installation was made from:
+
+- **v0.4.0 and v0.5.0:** their Compose file defines every service the fixed script
+  addresses. Take `self-host.sh`, `SHA256SUMS` and `SHA256SUMS.sigstore.json` from a
+  release whose notes say it carries the fix, verify the signature of `SHA256SUMS` as in
+  [Release assets and manual verification](#release-assets-and-manual-verification),
+  check the script against it, and replace the installed copy:
+
+  ```bash
+  # On macOS, replace sha256sum -c with shasum -a 256 -c.
+  grep '  self-host.sh$' SHA256SUMS | sha256sum -c - &&
+  install -m 755 self-host.sh /path/to/verwalino/scripts/self-host.sh
+  ```
+
+- **v0.1.0 to v0.3.0:** do not replace the script alone. The Compose file of these
+  releases has no `declaration-worker` service, which the fixed script names in
+  `start`, `restore` and `update`, so those commands would fail. Use the workaround
+  below. Replacing the Compose file as well is not covered here: it also sets the
+  environment of the running app, which differs between releases.
+
+The workaround, for every installation of these releases until the script is replaced:
+copy `/app/app/selfhost_backup.py` out of the image the installation runs to
+`backend/app/selfhost_backup.py` in the installation directory. The script of these
+releases then works.
 
 ### Portable update and recovery
 
@@ -1044,6 +1093,8 @@ certificate identity and OIDC issuer. Digest pinning in the installer does not
 verify signatures or publisher identity. Pause external writers before confirming
 the update and keep them paused until the final diagnostics are accepted.
 The installer stops app writes and uploads before taking its backup.
+An installation made by `install.sh` from a release up to v0.5.0 must not run `update`
+first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
 ```bash
 bash scripts/self-host.sh update --image registry.example.org/verwalino@sha256:<64-hex-digest>
@@ -1267,7 +1318,7 @@ in the PR. A local cross-platform build alone does not prove installation.
    `IMAGE_DIGEST`, `SHA256SUMS` and `SHA256SUMS.sigstore.json`. Compare `IMAGE_DIGEST`
    and the release notes with the image job's index digest. Verify the checksum
    signature and all seven payload checksums as above; test anonymous asset
-   downloads after the repository/release is made public by the maintainer.
+   downloads.
 6. On a fresh VM, run the one-line command through browser setup, sign-in and
    stop/start persistence. Repeat with a real domain for DNS/TLS acceptance.
    Record the tag, digest, host and result in the PR; fake-Docker contracts do
@@ -1275,9 +1326,8 @@ in the PR. A local cross-platform build alone does not prove installation.
 7. Copy the successful release tag and index digest into the examples in this
    section.
 
-The **first tag with installer assets, fresh-VM run and arm64 installation
-check remain acceptance steps for the maintainer**. This preparation does not
-close #7 or #12. Full `make test`
+The **fresh-VM run from `install.sh` and the arm64 installation check remain
+acceptance steps for the maintainer** (#6). Full `make test`
 remains a pre-merge gate; the local workflow/installer checks need no database.
 
 ## Diagnostics and reporting a problem
@@ -1759,11 +1809,11 @@ run `docker compose down -v` or delete the volumes.
 A deploy workflow that was disabled by hand during a release is re-enabled in the same release,
 before that release is declared done.
 
-## Migration compatibility: 0029–0212
+## Migration compatibility: 0029–0222
 
 | Revisions | Effect on existing data and runtime compatibility |
 | --- | --- |
-| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0212 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
+| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0222 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
 | 0123 | Adds nullable replacement evidence and changes exception-completion functions/outcomes. Existing rows retain their old disposition; old clients cannot interpret new replacement outcomes. Downgrade refuses retained evidence. |
 | 0124–0125 | Adds bank transactions and a nullable payment link, then enforces tenant/account coherence and immutable booked links. A 0122 database has no pre-existing links; inconsistent intermediate data is not silently repaired. |
 | 0126–0127 | Adds append-only rent history and frozen special levies; replaces financial/source/report adapters. No old financial rows are rewritten. Older runtimes do not understand the new obligations/history. Their downgrades can drop populated new tables; they are not a safe recovery path. |
@@ -1842,13 +1892,23 @@ before that release is declared done.
 | 0209 (accepted source; parent 0208) | The original of a booked Storno is no Storno itself (issue #912). Revision 0208 required of a booked payment that names an original (`reverses_id`) that the original is a booked, other payment of the same organization with the opposite direction and the same value in every copied column, but not that the original is not a Storno itself: as the runtime role, a booked payment O, a mirrored booked Storno S linked through `reversed_by_id`, then a booked SS that mirrors S (so it has O's direction and O's amount) with `S.reversed_by_id = SS` were all accepted, and the books showed O as reversed while the three rows summed to O's amount, a wrong amount. The application cannot write it (`reverse_payment` answers 409 for a Storno, the organization import requires an original without `reverses_id`); it takes raw SQL. The function `trg_payment_immutability()` (replaced with `CREATE OR REPLACE`; owner, definer rights, `search_path`, `row_security = off` and the ACL stay) now also requires that the original of a row that is booked after the statement has `reverses_id` NULL, at the two moments 0208 checks the mirror (INSERT as booked and the UPDATE of a draft to booked) and with the same refusal, SQLSTATE `P0001` (`GoBD: a booked Storno must mirror the payment it reverses`); a draft Storno of a Storno may exist and is refused when it is booked. The rest of the function is the text of 0208. No trigger, index, table or column is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. The upgrade refuses, naming only the number of rows (the error's hint carries the query that lists them), when existing booked payments name a booked original that itself names an original (`Cannot upgrade 0209`): booked rows cannot be edited or deleted, so they are not repaired by the revision; the application never wrote them, so the operator runs the hint query, decides with the owner of the data what the books say, and re-runs the upgrade; existing rows that do not mirror their original are not re-checked. It locks `payment` `ACCESS EXCLUSIVE ... NOWAIT` first like the revisions that change a table (contention aborts the upgrade). `downgrade()` restores the function of 0208 exactly; the 0208 runtime does not depend on the rule. 0208 stays as an accepted source. |
 | 0210 (accepted source; parent 0209) | A booked payment keeps its id (issue #910). The function `trg_payment_immutability()` compared a fixed list of columns between `OLD` and `NEW` for a booked payment, and `id` was not in it: as the runtime role, `UPDATE payment SET id = gen_random_uuid() WHERE id = <booked>` was accepted for a booked payment that no other row references (the foreign keys to `payment` stop the change only for a referenced row), so the audit trail, exports and documents that name the old id no longer found the payment, and two statements, one that moved a row to a free value and one that moved another row onto the first id, moved a recorded id to another payment's content. The application cannot write it (the organization import inserts payments with the archive's ids and later updates only `reversed_by_id`); it takes raw SQL. The function (replaced with `CREATE OR REPLACE`; owner, definer rights, `search_path`, `row_security = off` and the ACL stay) now refuses the UPDATE of a booked payment that changes `id`, first in the booked UPDATE branch, with the wording of every other frozen column, SQLSTATE `P0001` (`GoBD: Cannot change id on booked payment`); a referenced booked payment, which the foreign keys refused with `23503`, is now refused by the function. A draft's `id` is not checked, nor is the UPDATE that books a draft. The rest of the function is the text of 0209. The rule constrains future updates only, so existing rows are not changed or re-checked and the upgrade needs no preflight. No trigger, index, table or column is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. It locks `payment` `ACCESS EXCLUSIVE ... NOWAIT` first like the revisions that change a table (contention aborts the upgrade). `downgrade()` restores the function of 0209 exactly; the 0209 runtime does not depend on the rule. 0209 stays as an accepted source. |
 | 0211 (accepted source; parent 0210) | No role but the owner executes a `SECURITY DEFINER` trigger function (issue #719). Three trigger functions that run with their owner's rights and row security off could be executed by the runtime role: `guard_reserve_ledger()` and `guard_reserve_payment_evidence()` (0149) kept the default ACL, EXECUTE for PUBLIC, and `sepa_identity_guard()` (0133) was granted to `app_rw` by name together with the access helpers of the SEPA policies. A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege bought only a probe: as the runtime role of organization B, a temporary table with the columns the function reads, the function attached as a trigger and rows that name organization A's ids got an answer that depended on A's rows (a draft settlement run, a new bank movement and a tenant of A were each accepted when real and refused when guessed; one bit per guess). The revision revokes EXECUTE on the three functions from PUBLIC and `app_rw`; creating such a trigger is now refused with SQLSTATE `42501` for a real row and a guess alike. No function, trigger, table, column, index or row changes, so no DELETE trigger changes and the retention catalog of 0147 sees the same tables; the functions keep their owner, definer rights, `search_path` and `row_security = off`, and their triggers keep firing for the runtime role. `downgrade()` grants EXECUTE again to PUBLIC (the two reserve guards) and to `app_rw` (the SEPA guard); Postgres stores a granted default as an explicit ACL equal to the default instead of NULL, so the stored `proacl` of the two reserve guards differs in form, not in grantees. The catalog tests in `backend/tests/test_definer_function_acl.py` fail for any later revision that leaves a definer function executable by PUBLIC or a definer trigger function executable by a runtime role (a `DROP` and `CREATE` resets an ACL, `CREATE OR REPLACE` keeps it). The 0210 runtime does not depend on the revoke; 0210 stays as an accepted source. |
-| 0212 (head; parent 0211) | The attempts of an invoice are numbered without end (issue #860). The CHECK `invoice_attempt_budget` (`attempt_no BETWEEN 1 AND 3`, 0030; named `ck_invoice_processing_attempt_invoice_attempt_budget` by the naming convention) held an original to three attempt rows, so an attempt that sent no request (the provider was unreachable, the AI was not set up, a confirmation, model or key was missing) used one of the three attempts and „Verarbeitung erneut starten“ ended after three such starts. The limit bounds paid work, so the service now counts the attempts of an original that sent a request to a provider or whose worker was lost (`InvoiceProcessingRepository.attempts_used`, the rule the inbox got in 0198) and refuses the restart and the takeover of a lost worker at three. The revision replaces the CHECK by `ck_invoice_processing_attempt_positive_attempt_no` (`attempt_no >= 1`); a row stays unique per organization, document and number (`uq_invoice_processing_attempt`) and immutable (0035). The upgrade finds the old check by its definition and aborts when none exists. Existing rows satisfy the new condition: nothing is read, rewritten or sent because of the upgrade, and no function, trigger, index or column is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. It locks `invoice_processing_attempt` `ACCESS EXCLUSIVE ... NOWAIT` first (contention aborts the upgrade). `downgrade()` locks the same way and refuses, naming only the number of rows (`Cannot downgrade 0212: invoice processing attempts numbered beyond the third exist (count: N); ...`), while a row is numbered beyond the third, because the older release numbers its attempts from one to three and counts every row against the limit; otherwise it restores the CHECK `attempt_no BETWEEN 1 AND 3` as `ck_invoice_processing_attempt_invoice_attempt_budget`. The 0211 runtime does not depend on the new schema: it writes attempt numbers one to three at most and refuses the restart of an original that holds three rows; 0211 stays as an accepted source. |
+| 0212 (accepted source; parent 0211) | The attempts of an invoice are numbered without end (issue #860). The CHECK `invoice_attempt_budget` (`attempt_no BETWEEN 1 AND 3`, 0030; named `ck_invoice_processing_attempt_invoice_attempt_budget` by the naming convention) held an original to three attempt rows, so an attempt that sent no request (the provider was unreachable, the AI was not set up, a confirmation, model or key was missing) used one of the three attempts and „Verarbeitung erneut starten“ ended after three such starts. The limit bounds paid work, so the service now counts the attempts of an original that sent a request to a provider or whose worker was lost (`InvoiceProcessingRepository.attempts_used`, the rule the inbox got in 0198) and refuses the restart and the takeover of a lost worker at three. The revision replaces the CHECK by `ck_invoice_processing_attempt_positive_attempt_no` (`attempt_no >= 1`); a row stays unique per organization, document and number (`uq_invoice_processing_attempt`) and immutable (0035). The upgrade finds the old check by its definition and aborts when none exists. Existing rows satisfy the new condition: nothing is read, rewritten or sent because of the upgrade, and no function, trigger, index or column is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. It locks `invoice_processing_attempt` `ACCESS EXCLUSIVE ... NOWAIT` first (contention aborts the upgrade). `downgrade()` locks the same way and refuses, naming only the number of rows (`Cannot downgrade 0212: invoice processing attempts numbered beyond the third exist (count: N); ...`), while a row is numbered beyond the third, because the older release numbers its attempts from one to three and counts every row against the limit; otherwise it restores the CHECK `attempt_no BETWEEN 1 AND 3` as `ck_invoice_processing_attempt_invoice_attempt_budget`. The 0211 runtime does not depend on the new schema: it writes attempt numbers one to three at most and refuses the restart of an original that holds three rows; 0211 stays as an accepted source. |
+| 0213 (accepted source; parent 0212) | The sign-up assent trigger records assent only for the delete that provisioning names (issue #744). 0185's `record_signup_assent()` took a `signup_request` DELETE for the provisioning one when a user with the request's address had `created_at >= transaction_timestamp()`; since `user.created_at` is the inserting transaction's `now()`, a same-address user that another transaction committed after the expiry cleanup's transaction began, and before its delete of an old request, received assent rows with that request's versions. `provision_organization()` (0144) now sets the transaction-local setting `app.signup_provisioning` to `<request id>:<organization id>` right before its delete and clears it right after; the trigger records TERMS and AV only when the setting names the request being deleted, for the user with the request's address in the named organization, and refuses ("Signup refused") if that user is missing. Every other delete (expiry cleanup, rehearsals) passes without a row. The runtime roles can set the setting but cannot learn a request id (no privilege on `signup_request`, no definer returns one). Both bodies are patched in place from `pg_get_functiondef`, so owner, definer rights, `search_path`, `row_security = off` and ACL stay; no trigger, table or row changes, so the retention catalog of 0147 sees the same tables. `downgrade()` restores both previous bodies exactly and refuses nothing, because it discards no state. 0220 stays as an accepted source. |
+| 0214 (accepted source; parent 0213) | A finalized WEG annual statement links the accepted resolution of the owners' meeting that resolved its Abrechnungsspitze (issue #900). A finalized `settlement_run` is frozen by `trg_settlement_run_immutability`, so the link is the new organization-scoped table `settlement_run_resolution`: one row per statement (`settlement_run_id` is the key), composite foreign keys to `settlement_run` and to `resolution` (which gains `UNIQUE(organization_id,id)`), row-level security (a link is visible with its statement; writing one needs an administrator or clerk with the `approve` capability of the statement's scope who may read the resolution, checked through the invoker function `settlement_run_resolution_readable()`, whose body calls 0066's `property_meeting_access()` so that the policy does not depend on it and 0066's downgrade can still drop it) and the guard `guard_settlement_run_resolution()` (definer, EXECUTE revoked from PUBLIC). The guard accepts only a row of the signed-in organization that names a finalized `WEG_JAHRESABRECHNUNG` and an adopted (`ANGENOMMEN`) resolution of a meeting of the same property whose day is settled (the meeting was held, or the resolution is entered in the Beschluss-Sammlung; the date of a planned meeting can still change, so a resolution of a planned meeting without an entry is refused with the same error), sets `resolution_date` to the date of the resolution's Beschluss-Sammlung entry or, without one, of its meeting, and refuses every UPDATE and DELETE with the same error. Because it refuses DELETE, the retention catalog of 0147 classifies the new table as `retain`; no existing table gains a trigger, and the table has no text column. No existing row changes. `downgrade()` refuses while a link exists and otherwise drops the table, its two functions and the unique constraint. The 0213 runtime does not read the table; 0213 stays as an accepted source. |
+| 0215 (accepted source; parent 0214) | Signing out ends the presented session on the server (issue #741). A session cookie is a signed token that stayed valid until its maximum age after the browser dropped it, so a copy of it kept its access. Adds the tenant-scoped `session_revocation` table: one row per signed-out session with the SHA-256 digest of the token's random id (never the token), the user, and the moment the token stops verifying anyway plus a fixed five-minute clock margin; primary key `(organization_id, token_digest)`, composite key to the user (the rows go with the user), row-level security (the runtime role reads the organization's rows, inserts a row only for the current user and deletes only expired rows, so no request path can sign a revoked token back in) and the lifecycle guard trigger. The 0147 lifecycle guard body is replaced, not edited: while the deletion is in `cooling_off` the writes of this table pass, so a user can still sign out and the revocation is recorded; after the erasure it is refused like every table (the application then writes nothing: those sessions are unusable). The 0147 import admission ignores the table (everyone who ever signed out has a row), the retention catalog classifies it `delete` so organization erasure removes the rows, and the organization export leaves it out (it is on the exclusion list of `inventory()` with the other credential tables, so an archive never names it and its import is never refused for it). Session cookies issued from this release carry a random token id; cookies issued before carry none, stay valid until they expire (at most the session maximum age, 7200 s by default; nobody is signed out by the upgrade) and are revoked by the digest of their signed part (payload and timestamp), the same for every text of the cookie that verifies as that token (extra `=` padding and the other values of the signature's last character included). `get_current_user` refuses a revoked session in the statement that already reads the deletion state and the second factor (one primary-key lookup, no round trip); the user's `session_version` is not touched, so the user's other sessions, password-change and deactivation behaviour and the cooling-off rules are unchanged. `downgrade()` refuses while a revocation is live (`0215 downgrade would resurrect signed-out sessions`, since dropping the table would make the signed-out token valid again), discards only expired rows with the table and restores the 0147-owned guard and import-admission bodies exactly. The 0214 runtime does not read the table; 0214 stays as an accepted source. |
+| 0216 (accepted source; parent 0215) | The advance credit of a Nebenkosten statement is reconciled with what the lease's finalized statements froze in every accounting scope (issue #805): adds the function `lease_frozen_advance_credits(org, leases, advance_type, from_day, to_day)`. Since #805 a statement credits the advances of its lease whichever scope's account received them, so the statements of two scopes share each advance; row security shows a session the finalized statements of the selected scope only, so a refund after the other scope finalized, a lease end shortened after it and two statements of identical bounds in two scopes (0182 allows them) credited the same advance twice. For each of the given leases that the statement is admitted for, the function returns one row per active (not superseded) finalized tenant statement of the organization whose period shares a calendar year with `from_day` to `to_day` and whose advance of `advance_type` (`NK_VORAUSZAHLUNG` or `HK_VORAUSZAHLUNG`) was derived: its period and the credit it froze per assigned year and month (year, month, amount, combined and unallocated amount), and for a snapshot that recorded no breakdown the lease end and the total it froze. It returns no statement id, scope, result, cost position, tenant or text, so a caller without a grant for the other scope learns the credit figures it has to reconcile with and nothing else. It answers only where the statement itself is admitted: for the caller's organization and, per lease, where `payment_computation_context_valid` (0036) accepts the lease, so an unknown id, a lease of another organization, a lease outside the selected scope and a caller without a grant get no rows. The function has definer rights, `search_path=pg_catalog,pg_temp`, row security off, `EXECUTE` revoked from PUBLIC and granted to `app_rw`. No row is read or rewritten by the migration and no data can be lost: downgrade drops the function and needs no data check; a statement then reconciles with the statements of its own scope only again. Existing statements, credits and snapshots are unchanged. The 0215 runtime does not call the function; 0215 stays as an accepted source. |
+| 0217 (accepted source; parent 0216) | The count of earlier demands of a lease does not depend on whether the inputs of its property are classified (issue #755). `lease_item_demand_count(org, lease, item_vars)` (0203) returned 0 whenever `payment_computation_context_valid` (0036) refused the lease, and that function refuses as soon as one bank account, payment, cost entry, settlement run or plan of the lease's property has no accounting scope. Creating a draft refuses that state before it counts, but issuing a draft does not, and since the issue of a draft counts again the 0 was read as "nobody demanded these items before": a stale draft of a tenant's accounting scope was issued at level 1 without its fee, and a correct level-2 draft was refused with a wrong sentence. The revision replaces the function (`CREATE OR REPLACE`) and removes that one condition: the number now reads the issued, not cancelled notices of the lease in every accounting scope and nothing else. What stays: the argument organization must be the organization of the session (otherwise 0, so organization B gets 0 for organization A's lease ids), an `item_vars` that is no array gets 0, the match of an item, each notice counted once, and one integer as the only answer. What goes with the condition is the second admission of 0203 (the caller's live `read` grant for the selected scope, a lease the selected scope covers, an unscoped session only for a property without scopes) and the two advisory locks the context function took: the two callers that pass a lease and a scope, creating a draft and issuing one, enter the scope and hold the organization's `financial-inputs` lock themselves. Signature, language, `VOLATILE`, definer rights, `search_path=pg_catalog,pg_temp`, `row_security=off`, owner and grants (`EXECUTE` revoked from PUBLIC, granted to `app_rw`) are those of 0203. No row is read or rewritten by the migration and no data can be lost: `downgrade()` replaces the function with the body of 0203 again, and the count of a state with an unclassified input is then 0 once more. 0216 stays as an accepted source. |
+| 0218 (accepted source; parent 0217) | The owners of a unit on the day of the resolution receive its Abrechnungsspitze, frozen beside the link of 0214 (issue #901). From the link on, the Spitze of each unit of a finalized WEG annual statement belongs to the owners of the unit on the day of the resolution instead of the owners of the statement's key date; they are frozen in the same transaction as the link in the new organization-scoped table `settlement_run_recipient`: one row per statement, unit and owner with the owner's name on that day and the owner's cent-exact share (`amount`) of the unit's Spitze. Composite foreign keys point to the link of 0214 (which gains `UNIQUE(organization_id, settlement_run_id)` for it), `unit` and `owner_profile`. The guard `guard_settlement_run_recipient()` (definer, EXECUTE revoked from PUBLIC) accepts only an INSERT of the signed-in organization that names a unit of the linked, finalized `WEG_JAHRESABRECHNUNG` (a unit of its frozen `result.units`) and an owner who owns that unit on the day of the resolution (an uncorrected `ownership_history` row, `valid_to` exclusive), and refuses every UPDATE and DELETE with the same error. The deferred constraint trigger `settlement_run_recipients_complete` (on the recipients and on the link, `check_settlement_run_recipients()`, definer, EXECUTE revoked from PUBLIC) fails the transaction unless every unit of a linked statement with a Spitze per unit has recipients whose shares add up to the unit's frozen Abrechnungsspitze, so a link of such a statement cannot be committed without its recipients, and unless every recipient was written by the same transaction as its link (the same `xmin`), so the recipients are closed once the link exists and a later transaction adds none; a statement of an engine before `m4.14.0` has no `result.units` and freezes none. Row-level security: recipients are visible with their statement, and writing one needs the roles and the `approve` capability of the statement's scope that the link needs, and the link. The retention catalog of 0147 classifies the table as `retain` (the guard refuses DELETE; no existing table gains a trigger), and the recipients are bound like the addressees of a dated document (0162): `person_retention_categories()` gains a second `FINALIZED_OWNERSHIP` row for `settlement_run` whose recipient join is the new table with the statement's source deadline (the previous body is kept privately as `person_retention_categories_before0215()`, EXECUTE revoked from every runtime role), and `organization_retention_plan()` gains an edge that carries each recipient's owner profile with the statement's deadline. The table holds a text column (the frozen name). No existing row changes and links written by 0214 get no recipients. `downgrade()` refuses while a recipient exists and otherwise drops the table, its two functions, the trigger on the link and the unique constraint of the link, and restores both retention function bodies. The 0214 runtime does not read the table; 0214 stays as an accepted source. |
+| 0219 (accepted source; parent 0218) | A special levy is not allocated to an ownership row that was corrected before it (issue #765). An ownership row that is corrected (0190) stays in the history beside its replacement and every calculation reads the uncorrected rows; the levy service allocates from the uncorrected rows of the due date only, and a moved allocation (0191) must name an uncorrected row, but the deferred check `validate_special_levy_total()` accepted a counting allocation on a corrected row in the transaction that creates the levy, so only the service stopped one. The check now accepts a corrected row only when its correction came at or after the creation of the levy (`ownership_history.corrected_at >= special_levy.created_at`), which is the row a restored levy was calculated from; a counting row on a row that was already corrected when the levy was created is refused at commit with SQLSTATE `23514` (`Allocation does not match due-date ownership`). The function is replaced with `CREATE OR REPLACE` from its stored definition, one expression changed (the upgrade and the downgrade abort when the stored text is not the one of 0191); owner, definer rights, `search_path` and `row_security = off` stay. The rule applies to the rows a transaction writes from now on, so no existing row is read, rewritten or re-checked and the upgrade needs no preflight; an archive of an earlier state restores as before, because it carries the time of the levy and of the correction. No table, column, index, trigger or policy is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same tables. `downgrade()` restores the expression of 0191 and refuses nothing. The 0218 runtime does not depend on the new rule: its service already allocates from uncorrected rows only; 0218 stays as an accepted source. |
+| 0220 (accepted source; parent 0219) | A scope binding cannot give overlapping statements of one lease to two accounting scopes (issue #546). 0182 refuses a new or moved lease statement that overlaps an active statement of another scope, but an administrator could still classify two existing, unclassified statements of one lease into two different scopes afterwards (`POST /api/accounting-scopes/{scope_id}/bindings` with `resource_type` `settlement_run`), because the binding table had no period check. The trigger `guard_binding_settlement_period_overlap` on `accounting_scope_binding` (after each insert of a binding of a settlement run; `SECURITY DEFINER`, row security off, EXECUTE revoked from PUBLIC) refuses a binding when another active (non-superseded) statement of the same lease and run type overlaps the bound statement's period without identical bounds and is bound to a different scope: SQLSTATE `23P01`, constraint `settlement_run_active_period`, no row data; the binding endpoint answers 409 `settlement_period_conflict` with the German message of 0182. It takes the advisory lock of 0182 for the lease and run type, so concurrent classifications and creations serialize. A statement without a binding does not count, so unclassified statements can still be classified one after the other and an archive restore stays independent of row order (the import inserts every statement before its bindings); a new statement is bound before its row exists and stays with 0182; superseded statements, identical bounds, statements without a lease (WEG annual statements) and other leases or run types are not compared. An archive that already holds overlapping statements of one lease in two scopes is therefore refused at its second binding (`IMPORT_INTEGRITY_REFUSAL`). Existing rows are neither read nor rewritten, so an overlap that already exists stays readable and usable; no column, index or table changes and no DELETE trigger is added, so the retention catalog of 0147 sees the same tables. It locks `accounting_scope_binding` first like the revisions that change a table (contention aborts the upgrade). `downgrade()` drops the trigger and the function and needs no data check. The 0219 runtime does not depend on the guard; 0219 stays as an accepted source. |
+| 0221 (accepted source; parent 0220) | A receipt version can move past a confirmed correction (issue #947). `guard_invoice_custody()` (0082, re-read by 0109) let a new version of a receipt change its cost item only to the direct correction of the previous version's cost item. A correction of a confirmed cost item needs no receipt to be confirmed, so it can be confirmed while the receipt still hangs on the original and be corrected again; the open end of that chain was then two or more steps away, and every attempt failed with `Invoice successor must retain cost or its correction`, so the receipt could not be attached to any cost item. The revision replaces the function in place (`CREATE OR REPLACE`: owner, definer rights, `search_path`, `row_security = off` and the ACL that 0211 closed stay) and widens that one condition: the cost item of the new version must be the previous version's cost item or a later item of the chain that starts at it (`superseded_by_id` followed inside the organization, a cycle ends the walk). An unrelated item, an earlier item of the chain and another organization's item are refused as before; the status of an item is not looked at, as before. No table is read or changed and nothing can be lost; the trigger checks a successor only when it is inserted, so `downgrade()` restores the previous body and leaves every stored version where it is. The 0220 runtime keeps working on 0221 (it only ever asked for the direct correction); 0220 stays as an accepted source. |
+| 0222 (head; parent 0221) | A split payer's manual reserve contribution is capped by what the ledger correction leaves (issue #463). `reserve_contribution_headroom` (0149) bounds the manual `CONTRIBUTION` entries of a unit in the service and in the definer ledger guard. It measured only the reserve share of the unit's Hausgeld against what was credited to the unit, so for a payer whose separate `RUECKLAGENANTEIL` covers her Hausgeld-Soll (#447) a payment assigned by hand below its plan share, even to zero, still left room for a manual entry that counted the same euros twice. The revision replaces the two aggregates of the stored function text (the technique of 0190) and limits the reserve share per payer and unit to the credited share plus the room that the planned reserve leaves after the covered reserve payment, `max(0, planned reserve - R_c - credited shares)`, distributed to her units by the plan cells. A payer without plan Soll, without reserve cash or with `R_c = 0`, and a run without a plan of exactly its period, keep the previous headroom. No table, column, index, trigger, privilege or row changes, so no retained data is rewritten, no DELETE trigger changes and the retention catalog of 0147 sees the same tables; the function keeps its owner, privileges, signature and volatility. A draft correction entered before the revision that exceeds the new headroom is reported as unsupported (computation and finalization of that draft refuse until it is reduced or deleted); finalized periods keep their frozen figures. `downgrade()` restores the body of 0149 as patched by 0190 and refuses to run when the stored text is not the one this chain produced; the function holds no data. The 0221 runtime keeps working on a 0222 database (the guard only refuses more); 0221 stays an accepted source. |
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
 and ACL locks with NOWAIT table locks. Contention or unexpected data/function
 definitions must abort, not trigger repair/deletion. A rollback-only synthetic
-0028→0212 rehearsal compares every old table column/row and retained RLS flags;
-the 0122→0212, 0139→0212 and accepted-source 0140→0212, 0141→0212 and
-0142→0212, 0143→0212, 0144→0212, 0145→0212, 0146→0212, 0147→0212, 0148→0212, 0149→0212, 0150→0212, 0151→0212, 0152→0212, 0153→0212, 0154→0212, 0155→0212, 0159→0212, 0160→0212, 0161→0212, 0162→0212, 0163→0212, 0164→0212, 0165→0212, 0166→0212, 0167→0212, 0168→0212, 0169→0212, 0170→0212, 0171→0212, 0172→0212, 0173→0212, 0174→0212, 0175→0212, 0176→0212, 0177→0212, 0178→0212, 0179→0212, 0180→0212, 0181→0212 and 0182→0212 (accepted sources), 0183→0212, 0184→0212 and 0185→0212 rehearsals, and the 0187→0188 rehearsal of the new tables, also
+0028→0222 rehearsal compares every old table column/row and retained RLS flags;
+the 0122→0222, 0139→0222 and accepted-source 0140→0222, 0141→0222 and
+0142→0222, 0143→0222, 0144→0222, 0145→0222, 0146→0222, 0147→0222, 0148→0222, 0149→0222, 0150→0222, 0151→0222, 0152→0222, 0153→0222, 0154→0222, 0155→0222, 0159→0222, 0160→0222, 0161→0222, 0162→0222, 0163→0222, 0164→0222, 0165→0222, 0166→0222, 0167→0222, 0168→0222, 0169→0222, 0170→0222, 0171→0222, 0172→0222, 0173→0222, 0174→0222, 0175→0222, 0176→0222, 0177→0222, 0178→0222, 0179→0222, 0180→0222, 0181→0222 and 0182→0222 (accepted sources), 0183→0222, 0184→0222 and 0185→0222 rehearsals, and the 0187→0188 rehearsal of the new tables, also
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
@@ -1924,10 +1984,10 @@ When adding a migration, update these together in the same release:
 
 ## Deployment boundary and accepted head
 
-The reviewed code targets **0212**. `backend/app/deployment.py` retains `TARGET`,
+The reviewed code targets **0222**. `backend/app/deployment.py` retains `TARGET`,
 `SUPPORTED`, `release_head()` and the read-only schema/role/runtime checks used
-by the migration rehearsals. Those checks accept measured **0028 → 0212**,
-**0122 → 0212**, **0139 → 0212**, **0140 → 0212**, **0141 → 0212**, **0142 → 0212**, **0143 → 0212**, **0144 → 0212**, **0145 → 0212**, **0146 → 0212**, **0147 → 0212**, **0148 → 0212**, **0149 → 0212**, **0150 → 0212**, **0151 → 0212**, **0152 → 0212**, **0153 → 0212**, **0154 → 0212**, **0155 → 0212**, **0159 → 0212**, **0160 → 0212**, **0161 → 0212**, **0162 → 0212**, **0163 → 0212**, **0164 → 0212**, **0165 → 0212**, **0166 → 0212** (accepted sources), **0167 → 0212** (accepted source), **0168 → 0212** (accepted source), **0169 → 0212** (accepted source), **0170 → 0212** (accepted source), **0171 → 0212** (accepted source), **0172 → 0212** (accepted source), **0173 → 0212** (accepted source), **0174 → 0212** (accepted source), **0175 → 0212** (accepted source), **0176 → 0212** (accepted source), **0177 → 0212**, **0178 → 0212**, **0179 → 0212**, **0180 → 0212**, **0181 → 0212**, **0182 → 0212**, **0183 → 0212**, **0184 → 0212**, **0185 → 0212** or **0186 → 0212**; unknown,
+by the migration rehearsals. Those checks accept measured **0028 → 0222**,
+**0122 → 0222**, **0139 → 0222**, **0140 → 0222**, **0141 → 0222**, **0142 → 0222**, **0143 → 0222**, **0144 → 0222**, **0145 → 0222**, **0146 → 0222**, **0147 → 0222**, **0148 → 0222**, **0149 → 0222**, **0150 → 0222**, **0151 → 0222**, **0152 → 0222**, **0153 → 0222**, **0154 → 0222**, **0155 → 0222**, **0159 → 0222**, **0160 → 0222**, **0161 → 0222**, **0162 → 0222**, **0163 → 0222**, **0164 → 0222**, **0165 → 0222**, **0166 → 0222** (accepted sources), **0167 → 0222** (accepted source), **0168 → 0222** (accepted source), **0169 → 0222** (accepted source), **0170 → 0222** (accepted source), **0171 → 0222** (accepted source), **0172 → 0222** (accepted source), **0173 → 0222** (accepted source), **0174 → 0222** (accepted source), **0175 → 0222** (accepted source), **0176 → 0222** (accepted source), **0177 → 0222**, **0178 → 0222**, **0179 → 0222**, **0180 → 0222**, **0181 → 0222**, **0182 → 0222**, **0183 → 0222**, **0184 → 0222**, **0185 → 0222** or **0186 → 0222**; unknown,
 missing, multiple or intermediate revisions are rejected. These are code and
 rehearsal boundaries, not a measurement of a running installation.
 
@@ -2766,7 +2826,7 @@ a numeric ledger placeholder is never displayed as free usage.
 Migration 0179 preserves existing encrypted settings and adds the optional compatible
 endpoint and provider constraint. Downgrade refuses configured non-OpenAI destinations
 rather than silently losing their configuration. Existing rows keep their OpenAI
-origin and credentials. 0180 is an accepted source for upgrades to 0212 alongside the
+origin and credentials. 0180 is an accepted source for upgrades to 0222 alongside the
 previous sources; production moves only through a reviewed release.
 
 ### Document reading and extraction models (0196)

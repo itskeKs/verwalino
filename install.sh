@@ -10,7 +10,7 @@ usage() {
 Usage: bash install.sh [--version vX.Y.Z] [--dir DIR] [--https DOMAIN] [--port PORT]
                        [--offline-bundle DIR] [--force]
 Default: latest stable release, ./verwalino, HTTP on 127.0.0.1:18080.
-Requires Bash, Docker/Compose v2 >= 2.24 with a reachable daemon, OpenSSL,
+Requires Bash, Docker/Compose >= 2.24 with a reachable daemon, OpenSSL,
 curl or wget, and sha256sum or shasum. Cosign is optional for signature checks.
 --offline-bundle reads flat release assets locally and requires --version.
   No download/registry lookup is made by this wrapper; start still pulls images
@@ -70,10 +70,12 @@ if [[ -d "$directory" && ! -e "$VERWALINO_CONFIG" && "$force" != 1 ]]; then
     done
 fi
 
-command -v docker >/dev/null || fail 'Docker with Compose v2 is required.'
-compose_version=$(docker compose version --short 2>/dev/null) || fail 'Docker Compose v2 >= 2.24 is required.'
-[[ "$compose_version" =~ ^v?2\.([0-9]+)\. ]] && (( 10#${BASH_REMATCH[1]} >= 24 )) \
-    || fail 'Docker Compose v2 >= 2.24 is required.'
+command -v docker >/dev/null || fail 'Docker with Compose >= 2.24 is required.'
+compose_version=$(docker compose version --short 2>/dev/null) || fail 'Docker Compose >= 2.24 is required.'
+# Same rule as doctor_version_at_least in scripts/self-host.sh, which is not downloaded yet.
+[[ "$compose_version" =~ ^v?([0-9]+)\.([0-9]+)(\.|$) ]] \
+    && (( 10#${BASH_REMATCH[1]} > 2 || (10#${BASH_REMATCH[1]} == 2 && 10#${BASH_REMATCH[2]} >= 24) )) \
+    || fail 'Docker Compose >= 2.24 is required.'
 docker info >/dev/null 2>&1 || fail 'Docker daemon is unreachable; start Docker and check your access.'
 command -v openssl >/dev/null || fail 'OpenSSL is required to generate installation secrets.'
 if command -v curl >/dev/null; then downloader=curl

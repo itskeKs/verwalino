@@ -12,6 +12,18 @@ def covered_reserve(hausgeld: Decimal, reserve: Decimal, plan_soll: Decimal) -> 
     return min(max(reserve, Decimal('0.00')), max(plan_soll - hausgeld, Decimal('0.00')))
 
 
+def reserve_credited_in_full(*, holds_unit: bool, ever_owned: bool, plan_soll: Decimal) -> bool:
+    """Whether a payer's separately paid reserve shares count in full in the statement of the period (#917, m4.17.0).
+
+    A payer who holds no unit of the accounting scope in the period but owns or owned one of it at another time (a
+    seller after the sale, a buyer before the first day) has no Soll to cap the cover by: his reserve shares are credited
+    in full, with their sign, and leave the reserve. A payer who holds a unit keeps the cap of `covered_reserve`, also
+    with a dated Soll of 0,00, and a person who never owned a unit is capped and credited nothing. One decision for the
+    paid Hausgeld, the reserve ledger and the PDF of the statement.
+    """
+    return ever_owned and not holds_unit and plan_soll == Decimal('0.00')
+
+
 def reserve_contribution_correction(hausgeld: Decimal, reserve: Decimal, plan_soll: Decimal,
                                     hausgeld_share: Decimal, planned_reserve: Decimal) -> Decimal:
     """Remove covered reserve and Hausgeld shares above planned reserve."""
@@ -28,6 +40,16 @@ def planned_reserve_per_owner(rows: list[dict]) -> dict[str, Decimal]:
         if row.get('kind') == 'PLANNED' and row.get('owner_profile_id'):
             owner = row['owner_profile_id']
             totals[owner] = totals.get(owner, Decimal('0.00')) + Decimal(row['amount'])
+    return totals
+
+
+def planned_reserve_per_unit(rows: list[dict]) -> dict[str, Decimal]:
+    """Sum the canonical PLANNED rows of each unit, whoever owns it (#899)."""
+    totals = {}
+    for row in rows:
+        if row.get('kind') == 'PLANNED' and row.get('unit_id'):
+            unit = row['unit_id']
+            totals[unit] = totals.get(unit, Decimal('0.00')) + Decimal(row['amount'])
     return totals
 
 

@@ -299,11 +299,29 @@ config_fingerprint() {
 }
 
 archive_tool() {
-    # Override the server entrypoint. Root is needed for the private host bind
-    # and app-owned files. Only CHOWN/DAC_OVERRIDE are added to the dropped caps.
+    local status=0 probe=0
+    # Run the archive module of the selected image: a release ships no backend/,
+    # and the module then always matches the image. Override the server
+    # entrypoint. Root is needed for the private host bind and app-owned files.
+    # Only CHOWN/DAC_OVERRIDE are added to the dropped caps.
     compose run --rm --no-deps -T --user 0:0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint python \
-        --env "BACKUP_OWNER=$(id -u):$(id -g)" --volume "$TMP_DIR:/backup" app -c "$(cat "$ROOT/backend/app/selfhost_backup.py")" \
-        "$@" /backup /data/documents < /dev/null
+        --env "BACKUP_OWNER=$(id -u):$(id -g)" --volume "$TMP_DIR:/backup" app -m app.selfhost_backup \
+        "$@" /backup /data/documents < /dev/null || status=$?
+    if [[ "$status" != 0 ]]; then
+        # Python exits 1 for a missing module, as the module does for its own
+        # refusals, so ask the image instead of reading Python's message.
+        image_archive_module || probe=$?
+        [[ "$probe" != 3 ]] || printf 'image predates backup support; update the image first\n' >&2
+    fi
+    return "$status"
+}
+
+# Exit status 0: the image has the archive module; 3: it has none; else unknown.
+image_archive_module() {
+    docker run --rm --pull never --network none --read-only --user 10001:10001 \
+        --cap-drop ALL --security-opt no-new-privileges --entrypoint python "$VERWALINO_IMAGE" \
+        -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("app.selfhost_backup") else 3)' \
+        < /dev/null 2>/dev/null
 }
 
 image_target() {

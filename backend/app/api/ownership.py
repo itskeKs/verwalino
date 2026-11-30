@@ -20,6 +20,7 @@ from app.core.tenant import (
     get_current_user,
     require_write_dep,
 )
+from app.core.database_refusal import violates
 from app.core.live_principal import get_live_member_db, get_live_writer_db
 from app.services.history_source_access import require_history_prepare
 from app.core.temporal import (
@@ -33,6 +34,8 @@ from app.models.ownership_history import OwnershipHistory
 from app.models.user import User
 
 router = APIRouter(prefix="/api/ownership", tags=["ownership"])
+
+OVERLAP_CONSTRAINT = "excl_ownership_no_overlap"
 
 
 class OwnershipOut(BaseModel):
@@ -80,8 +83,6 @@ async def create_ownership(
     auth: AuthContext = Depends(require_write_dep),
     db: AsyncSession = Depends(get_live_writer_db),
 ):
-    from decimal import Decimal
-
     # Match financial computations and T23: ACL/input locks precede parent locks.
     await FinancialScopeService(db, auth.organization_id, auth.user_id).lock_inputs()
     repo = OwnershipHistoryRepository(db, auth.organization_id)
@@ -101,19 +102,12 @@ async def create_ownership(
         owner_profile_id=owner_profile_id,
         valid_from=body.valid_from,
         valid_to=inclusive_last_day_to_db_exclusive(body.valid_to),
-        mea_share=Decimal(body.mea_share) if body.mea_share else None,
+        mea_share=_corrected_share(body.mea_share, "ownership_share"),
     )
     await require_history_prepare(db, auth.organization_id, "ownership_history", oh)
-    try:
-        oh = await repo.create(oh)
-    except Exception as e:
-        # EXCLUDE constraint violation surfaces as IntegrityError
-        if "excl_ownership_no_overlap" in str(e):
-            raise HTTPException(
-                status_code=409,
-                detail="Overlapping ownership period for this unit/owner combination",
-            )
-        raise
+    # An overlapping period is refused by the database (EXCLUDE constraint) and answered 409
+    # by the central mapping (app/core/database_refusal.py).
+    oh = await repo.create(oh)
     await SpecialLevyService(db, auth.organization_id, auth.user_id).follow_ownership(unit_id)
     return _to_out(oh)
 
@@ -158,14 +152,7 @@ async def end_ownership(
     exclusive_end = inclusive_last_day_to_db_exclusive(body.valid_to)
     if existing.valid_to != exclusive_end:
         existing.valid_to = exclusive_end
-        try:
-            await db.flush()
-        except IntegrityError as exc:
-            if "excl_ownership_no_overlap" in str(exc):
-                raise HTTPException(
-                    409, "Overlapping ownership period for this unit/owner combination"
-                ) from exc
-            raise
+        await db.flush()
     await SpecialLevyService(db, auth.organization_id, auth.user_id).follow_ownership(existing.unit_id)
     return _to_out(existing)
 
@@ -182,8 +169,9 @@ class OwnershipCorrection(BaseModel):
 SHARE_STEP = Decimal("0.000001")  # NUMERIC(12,6): the stored share is rounded to six decimals
 
 
-def _corrected_share(value: str | None) -> Decimal | None:
+def _corrected_share(value: str | None, code: str = "ownership_correction_share") -> Decimal | None:
     """The share as the database will store it; blank means none. Positive and within NUMERIC(12,6).
+    The decimal comma is read as typed in the form; `code` names the refusal of the route that asks.
 
     The checks run on the rounded value: 999999,9999999 would store as 1000000, 0,0000001 as 0, and
     50,0000001 on a row of 50 changes nothing.
@@ -196,7 +184,7 @@ def _corrected_share(value: str | None) -> Decimal | None:
     except InvalidOperation:
         share = None
     if share is None or share <= 0 or share >= Decimal(10) ** 6:
-        raise _correction_refusal(422, "ownership_correction_share",
+        raise _correction_refusal(422, code,
             "Der MEA-Anteil muss eine positive Zahl sein, zum Beispiel 50 oder 0,5.")
     return share
 
@@ -243,7 +231,7 @@ async def correct_ownership(
         await db.flush()
         replacement = await repo.create(replacement)
     except IntegrityError as exc:
-        if "excl_ownership_no_overlap" in str(exc):
+        if violates(exc, OVERLAP_CONSTRAINT):
             raise _correction_refusal(409, "ownership_correction_overlap",
                 "Die Korrektur überschneidet sich mit einem anderen Eintrag derselben Person in dieser "
                 "Einheit. Bitte wählen Sie einen anderen Beginn oder beenden Sie den anderen Eintrag zuerst.",

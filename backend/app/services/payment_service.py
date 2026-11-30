@@ -28,6 +28,7 @@ from calendar import monthrange
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from typing import NamedTuple
 
 from fastapi import HTTPException
 from app.core.rbac import ScopeCapability
@@ -36,6 +37,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.types import OwnerPeriodInput
+from app.engine.payment_transition import (
+    HAUSGELD, LEVY, RESERVE, credited_before, net_received_in_period as transition_net_received, own_cash_credited,
+)
 from app.engine.reserve_ledger import covered_reserve
 from app.engine.rounding import distribute_amount
 from app.engine.mietkonto import (
@@ -77,6 +81,7 @@ from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
 from app.repositories.payment_repo import PaymentRepository
 from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
+from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.settlement_repo import SettlementRunRepository
@@ -119,6 +124,24 @@ def validate_payment_counterparty(
         raise payment_counterparty_error(payment_type)
 
 
+RETENTION_YEARS = 8
+LAST_VALUE_DATE = date(date.max.year - RETENTION_YEARS, 12, 31)
+
+
+def require_representable_value_date(value_date: date) -> None:
+    """Refuse a value date whose retention anchor (value date + 8 years) would not be a date any more.
+
+    The one place for single payments and the Hausgeld booking, which books its rows through them.
+    """
+    if value_date > LAST_VALUE_DATE:
+        raise HTTPException(422, {
+            "code": "PAYMENT_VALUE_DATE_OUT_OF_RANGE", "field": "value_date",
+            "message": (f"Das Wertstellungsdatum {value_date.day:02d}.{value_date.month:02d}.{value_date.year} "
+                        f"ist zu weit entfernt. Bitte wählen Sie ein Datum bis zum "
+                        f"{LAST_VALUE_DATE.day:02d}.{LAST_VALUE_DATE.month:02d}.{LAST_VALUE_DATE.year}."),
+        })
+
+
 def _compute_retention_until(value_date: date) -> date:
     """Aufbewahrungs-Anker for a booking record (m6 section 5; ADR-0003 #3).
 
@@ -126,8 +149,9 @@ def _compute_retention_until(value_date: date) -> date:
     provisional rule as cost_entry_service / invoice_document, O-1). The correct
     legal start per record type is to be confirmed by tax advisor before M9.
     """
+    require_representable_value_date(value_date)
     year_end = date(value_date.year, 12, 31)
-    return year_end.replace(year=year_end.year + 8)
+    return year_end.replace(year=year_end.year + RETENTION_YEARS)
 
 
 def to_payment_input(
@@ -183,6 +207,28 @@ def dated_plan_soll(
             for owner_id, line_amount, _ in rows:
                 per_owner[owner_id] = per_owner.get(owner_id, Decimal('0.00')) + line_amount
     return {owner: amount for owner, amount in per_owner.items() if amount != Decimal('0.00')}
+
+
+def planned_soll_per_unit(
+    shares: dict[tuple[uuid.UUID, uuid.UUID], tuple[Decimal, Decimal]],
+) -> dict[uuid.UUID, Decimal]:
+    """Per-unit plan Soll: the unit's planned amount, whoever owed which installment (#899).
+
+    The owners' dated Soll of a unit adds up to the unit's OWNER_ADVANCE planned amount to the cent
+    (`dated_plan_soll`), so the unit's Soll is the sum of the frozen line amounts of its owners. A unit
+    whose planned amount is 0.00 has no entry.
+    """
+    per_unit: dict[uuid.UUID, Decimal] = {}
+    for (unit_id, _owner_id), (line_amount, _dated) in shares.items():
+        per_unit[unit_id] = per_unit.get(unit_id, Decimal('0.00')) + line_amount
+    return {unit: amount for unit, amount in per_unit.items() if amount != Decimal('0.00')}
+
+
+class HausgeldMonths(NamedTuple):
+    """The (owner, year, month) keys of a plan period that Hausgeld payments already cover (#566)."""
+
+    booked: set[tuple[uuid.UUID, int, int]]
+    draft: set[tuple[uuid.UUID, int, int]]
 
 
 class PaymentService:
@@ -294,6 +340,7 @@ class PaymentService:
         (ADR-0010) -- never client-chosen. A draft is freely editable; the
         bewusste `book` step freezes it.
         """
+        require_representable_value_date(value_date)
         context = FinancialScopeService(self._session, self._org_id, self._user_id)
         await context.lock_inputs()
         parents = await self._resolve_parents({
@@ -359,6 +406,8 @@ class PaymentService:
 
     async def update_draft(self, payment_id: uuid.UUID, updates: dict) -> Payment:
         """Update a draft payment. Booked payments cannot be edited (ADR-0009)."""
+        if updates.get("value_date") is not None:
+            require_representable_value_date(updates["value_date"])
         await FinancialScopeService(self._session, self._org_id, self._user_id).lock_inputs()
         payment = await self._repo.get_by_id(payment_id)
         if payment is None:
@@ -848,33 +897,40 @@ class PaymentService:
                     sum((c.amount for c in charges), Decimal('0.00')))
         return totals
 
-    async def booked_hausgeld_months(
-        self, plan: EconomicPlan, owner_profile_ids,
-    ) -> set[tuple[uuid.UUID, int, int]]:
-        """(owner, year, month) of the plan period that a booked Hausgeld payment already covers.
+    async def hausgeld_months(self, plan: EconomicPlan, owner_profile_ids) -> HausgeldMonths:
+        """(owner, year, month) of the plan period that Hausgeld payments already cover, booked or as a draft.
 
         The payments are the ones the owner statement counts as Ist: the owner's payments of the
         plan's property (`list_for_owner`), kept by `_scope_payments_to_period` over the plan
-        period, and only booked, not reversed, non-Storno rows (the engine's own Ist filter). The
-        month assignment is this action's own rule, the statement never files a payment without a
-        month under a month: a Hausgeld payment received (IN) covers the month it names; one
-        without year and month, or without one of them, covers the month of its value date. A
-        payment that names the plan year but no month and whose value date lies outside that year
-        therefore covers no month of the plan although the statement counts it (issue #566).
+        period. A Hausgeld payment received (IN) is `booked` when it is booked, not reversed and no
+        Storno row (the engine's own Ist filter), and `draft` when it is a draft that nobody
+        discarded (`cancelled_at` empty): a draft counts for no Ist, but booking the month a second
+        time would book it twice once the draft is booked. A refund (OUT), another payment type, a
+        reversed booking and a discarded draft mark nothing. The month assignment is this action's
+        own rule, the statement never files a payment without a month under a month, and it is the
+        same for both sets: a payment covers the month it names; one without year and month, or
+        without one of them, covers the month of its value date. A payment that names the plan year
+        but no month and whose value date lies outside that year therefore covers no month of the
+        plan although the statement counts it (issue #566).
         """
-        covered: set[tuple[uuid.UUID, int, int]] = set()
+        months = HausgeldMonths(booked=set(), draft=set())
         for owner_profile_id in owner_profile_ids:
             payments = await self._repo.list_for_owner(owner_profile_id, property_id=plan.property_id)
             for p in self._scope_payments_to_period(payments, plan.period_start, plan.period_end):
+                if p.payment_type != "HAUSGELD_VORSCHUSS" or p.direction != "IN":
+                    continue
                 ist = to_payment_input(p)
-                if (p.payment_type != "HAUSGELD_VORSCHUSS" or p.direction != "IN"
-                        or not ist.is_booked or ist.is_reversed or ist.is_reversal):
+                if ist.is_booked and not ist.is_reversed and not ist.is_reversal:
+                    marked = months.booked
+                elif p.status == "draft" and p.cancelled_at is None:
+                    marked = months.draft
+                else:
                     continue
                 if p.period_year is not None and p.period_month is not None:
-                    covered.add((owner_profile_id, p.period_year, p.period_month))
+                    marked.add((owner_profile_id, p.period_year, p.period_month))
                 else:
-                    covered.add((owner_profile_id, p.value_date.year, p.value_date.month))
-        return covered
+                    marked.add((owner_profile_id, p.value_date.year, p.value_date.month))
+        return months
 
     async def account_statement_for_owner(
         self,
@@ -916,15 +972,13 @@ class PaymentService:
             if plan.status == "finalized":
                 charges = await self.owner_plan_charges(plan, owner_profile_id, period_start, period_end)
 
-        if sphere is not None and property_id is not None and sphere.property_id != property_id:
-            raise HTTPException(422, 'Property differs from accounting scope')
+        read_property = self.owner_payments_property(sphere, plan, property_id)
         allocations = await SpecialLevyService(self._session, self._org_id, self._user_id).owner_allocations(
             owner_profile_id, period_start, period_end, sphere.id if sphere is not None else None, property_id)
         charges.extend(special_levy_expected_charges(
             [(due, allocation.amount) for allocation, due in allocations], owner_profile_id, period_start, period_end))
 
-        payments = await self._repo.list_for_owner(
-            owner_profile_id, property_id=self.owner_payments_property(sphere, plan, property_id))
+        payments = await self._repo.list_for_owner(owner_profile_id, property_id=read_property)
         scoped = self._scope_payments_to_period(payments, period_start, period_end)
         return account_statement(charges, [to_payment_input(p) for p in scoped], as_of=as_of or date.today())
 
@@ -934,9 +988,14 @@ class PaymentService:
 
         The property asked for, otherwise the one of the selected accounting scope, otherwise the one
         of the economic plan: a payment booked for another WEG never reduces what one WEG shows as
-        open. Without any of them the account is the owner's over every property.
+        open. Without any of them the account is the owner's over every property. A property asked
+        for that differs from the scope's or the plan's is refused (422), never read over them (#753).
         """
         if property_id is not None:
+            if sphere is not None and sphere.property_id != property_id:
+                raise HTTPException(422, 'Property differs from accounting scope')
+            if plan is not None and plan.property_id != property_id:
+                raise HTTPException(422, 'Property differs from economic plan')
             return property_id
         if sphere is not None:
             return sphere.property_id
@@ -997,18 +1056,6 @@ class PaymentService:
                 return True
         return False
 
-    async def derive_nk_advance_total(
-        self, lease_agreement_id: uuid.UUID, period_year: int
-    ) -> Decimal:
-        """DERIVED NK-Vorauszahlung sum for the BK abrechnung (§6.2)."""
-        rows = await self._repo.derived_for_nk(lease_agreement_id, period_year)
-        filt = AdvanceFilter(
-            types=frozenset({"NK_VORAUSZAHLUNG"}),
-            year=period_year,
-            lease_agreement_id=lease_agreement_id,
-        )
-        return derive_advance_total([to_payment_input(p) for p in rows], filt)
-
     async def derive_nk_advance_total_for_period(
         self, lease_agreement_id: uuid.UUID, period_start: date, period_end: date,
         *, payment_type: str = "NK_VORAUSZAHLUNG",
@@ -1027,33 +1074,19 @@ class PaymentService:
         lease, inputs = await self._nk_advance_inputs(
             lease_agreement_id, payment_type=payment_type, classify=True)
         lease_end = db_exclusive_to_engine_inclusive(lease.valid_to)
-        finalized = await SettlementRunRepository(self._session, self._org_id).finalized_bk_for_advance_years(
-            lease_agreement_id, period_start, period_end)
-        prefix = "heating_" if payment_type == "HK_VORAUSZAHLUNG" else ""
-        frozen, known_windows, legacy_windows, seen = [], [], [], set()
-        for run in finalized:
-            payload = run.snapshot_payload or {}
-            period = payload.get("period", {})
-            bounds = (period.get("start"), period.get("end"))
-            if bounds in seen:
+        # What every finalized statement of the lease credited, whichever accounting scope it belongs to (#805): the
+        # advances of a lease are shared by the statements of all its scopes, so the credit of this one is right
+        # only against what those froze. One reader for the runs the scope shows and the ones it does not.
+        windows = await SettlementRunRepository(self._session, self._org_id).frozen_advance_windows(
+            lease_agreement_id, payment_type, period_start, period_end)
+        frozen, known_windows, legacy_windows = [], [], []
+        for window in windows:
+            if window.credits is None:
+                legacy_windows.append((window.start, window.end, window.lease_end, window.total))
                 continue
-            seen.add(bounds)
-            data = payload.get("inputs", {})
-            if data.get(prefix + "advance_payments_source") != "DERIVED":
-                continue
-            start, end = map(date.fromisoformat, bounds)
-            buckets = data.get(prefix + "advance_payment_credits")
-            if buckets is None:
-                old_lease = next((row for row in data.get("lease_periods", [])
-                    if row["lease_agreement_id"] == str(lease_agreement_id)), {})
-                old_end = date.fromisoformat(old_lease["to"]) if old_lease.get("to") else None
-                old_total = Decimal(payload.get("result", {}).get(prefix + "advance_payments_total", "0.00"))
-                legacy_windows.append((start, end, old_end, old_total))
-                continue
-            known_windows.append((start, end, {(row["year"], row["month"]) for row in buckets}))
-            frozen.extend(AdvanceCredit(row["year"], row["month"], start, end, Decimal(row["amount"]),
-                Decimal(row.get("combined_amount", "0.00")), Decimal(row.get("unallocated_amount", "0.00")))
-                          for row in buckets)
+            known_windows.append((window.start, window.end))
+            frozen.extend(AdvanceCredit(row.year, row.month, window.start, window.end, row.amount,
+                row.combined_amount, row.unallocated_amount) for row in window.credits)
 
         signed_buckets = {(year, month) for year, month in tenant_refund_buckets(inputs, frozen)
                           if period_start.year <= year <= period_end.year}
@@ -1063,17 +1096,17 @@ class PaymentService:
                 and (year, month or 1) <= (end.year, end.month)
                 for year, month in signed_buckets
             )
-            if affected_by_refund or (
+            # A statement of these very days that froze no breakdown credited them in a way this one cannot be
+            # reconciled with.
+            if affected_by_refund or (old_total and (start, end) == (period_start, period_end)) or (
                 old_end != lease_end and old_total
                 and self._nk_credit_buckets_change(lease, inputs, start, end, old_end, lease_end, payment_type)
             ):
                 raise HTTPException(409, {"code": "advance_credit_history_missing",
                     "message": "Der eingefrorene Vorauszahlungsnachweis fehlt. Bitte die frühere Abrechnung korrigieren."})
 
-        # A recorded breakdown can omit buckets that credited zero at finalization.
-        for start, end, recorded in known_windows:
-            frozen.extend(AdvanceCredit(year, month, start, end, Decimal("0.00"))
-                          for year, month in signed_buckets - recorded if start.year <= year <= end.year)
+        # A recorded breakdown lists the buckets that held an advance at finalization; the others credited zero, and
+        # the engine counts them so (a refund, a reversal or a payment booked after the statement froze its month).
         credits = tuple(credit
             for year in range(period_start.year, period_end.year + 1)
             for credit in derive_advance_credits_for_period(inputs, AdvanceFilter(
@@ -1081,7 +1114,7 @@ class PaymentService:
                 year=year,
                 lease_agreement_id=lease_agreement_id,
             ), period_start, period_end, lease_start=lease.valid_from,
-                lease_end=lease_end, finalized_credits=tuple(frozen)))
+                lease_end=lease_end, finalized_credits=tuple(frozen), finalized_windows=tuple(known_windows)))
         return credits, self._uncredited_nk_total(lease, inputs, period_start, period_end, payment_type)
 
     async def _nk_advance_inputs(self, lease_agreement_id, *, payment_type="NK_VORAUSZAHLUNG", classify=False):
@@ -1089,6 +1122,11 @@ class PaymentService:
         if lease is None:
             raise HTTPException(404, "Lease agreement not found")
         rows = await self._repo.derived_for_nk_for_lease(lease_agreement_id, payment_type=payment_type)
+        # The advances of a lease credit its statement whichever accounting scope's account received them (#805, as
+        # the debt of #803): the ones the selected scope cannot read come as amounts only, selected like the ones it
+        # reads (the type and an assigned year), and are credited by the month they are assigned to.
+        elsewhere = await self._repo.list_outside_scope_for_lease(lease.id, [p.id for p in rows])
+        rows = [*rows, *(p for p in elsewhere if p.payment_type == payment_type and p.period_year is not None)]
         if not classify or not rows or payment_type != "NK_VORAUSZAHLUNG":
             return lease, [to_payment_input(p) for p in rows]
         history = await LeaseRentChangeRepository(self._session, self._org_id).list_for_lease(lease.id)
@@ -1156,7 +1194,10 @@ class PaymentService:
         return derive_advance_total([to_payment_input(p) for p in rows], filt)
 
     @staticmethod
-    def net_received_in_period(payments, payment_type: str, period_start: date, period_end: date) -> Decimal:
+    def net_received_in_period(
+        payments, payment_type: str, period_start: date, period_end: date, previous: PreviousStatement | None = None,
+        *, listed: bool = True, credited_in_full: bool = False, cover_soll: Decimal | None = None,
+    ) -> Decimal:
         """Net booked amount of one payment type received in the period, by value date.
 
         The WEG Jahresabrechnung counts receipts and payments in the year they were made (owner
@@ -1164,14 +1205,50 @@ class PaymentService:
         and month it is assigned to, and counts once, so consecutive periods add up to what was
         received. The sum is the account statement's Ist: booked, not reversed, not a reversal,
         OUT reducing it. The owner account keeps `_scope_payments_to_period` (the assigned month).
+
+        `previous` is the finalized statement that closes the day before the period and counted its payments by
+        the assigned month (engine m4.11.0 or earlier, #907): at that one year end the arithmetic of
+        `app.engine.payment_transition` leaves out what it credited and catches up what it could not count.
         """
-        return account_statement([], [
-            to_payment_input(p) for p in payments
-            if p.payment_type == payment_type and period_start <= p.value_date <= period_end]).ist_total
+        return transition_net_received(payments, payment_type, period_start, period_end, previous, listed=listed,
+                                       credited_in_full=credited_in_full, cover_soll=cover_soll)
+
+    @staticmethod
+    def _require_previous_year_reproduced(owner_profile_id: uuid.UUID, rows, previous: PreviousStatement, field: str) -> None:
+        """Refuse when what the previous statement froze for the owner is not what its payments make (#907).
+
+        What it credited is derived from the immutable payments as they were at its finalization. When that differs
+        from the figure it froze (a statement of an engine that counted differently than the rule modelled, such as an
+        m4.4.0 statement before separate reserve shares were credited), carrying a figure over would be a guess, so the
+        calculation is refused and the previous statement has to be corrected first. `field` is `paid_advances`
+        (the Hausgeld including the covered reserve share) or `levy_paid`.
+        """
+        if previous.paid is None or owner_profile_id not in previous.paid:
+            return
+        if field == 'paid_advances':
+            hausgeld = credited_before(rows, HAUSGELD, previous)
+            reserve = credited_before(rows, RESERVE, previous)
+            soll = (previous.plan_soll or {}).get(owner_profile_id)
+            derived = hausgeld if soll is None else hausgeld + covered_reserve(hausgeld, reserve, soll)
+            frozen, what = previous.paid[owner_profile_id], 'das gezahlte Hausgeld'
+        else:
+            derived, frozen, what = (credited_before(rows, LEVY, previous),
+                                     (previous.levy_paid or {}).get(owner_profile_id, Decimal('0.00')), 'die gezahlten Sonderzahlungen')
+        if derived != frozen:
+            raise HTTPException(422, {
+                'code': 'weg_previous_year_payments_mismatch', 'field': field,
+                'owner_profile_id': str(owner_profile_id),
+                'previous_period_start': previous.period_start.isoformat(),
+                'previous_period_end': previous.period_end.isoformat(),
+                'message': (f'Die Abrechnung {previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y} lässt sich '
+                            f'aus den gebuchten Zahlungen nicht nachvollziehen: {what} eines Eigentümers weicht von dem ab, '
+                            'was die Zahlungen zum Zeitpunkt ihrer Fertigstellung ergeben. Welche Zahlungen sie bereits '
+                            'berücksichtigt hat, lässt sich deshalb nicht bestimmen. Bitte korrigieren Sie diese Abrechnung '
+                            'und berechnen Sie die Abrechnung dieses Zeitraums danach erneut.')})
 
     async def derive_special_levy_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
-        *, property_id: uuid.UUID | None = None,
+        *, property_id: uuid.UUID | None = None, previous: PreviousStatement | None = None,
     ) -> Decimal:
         """Net booked SONDERZAHLUNG of the owner received in the period (value date, see `net_received_in_period`).
 
@@ -1179,11 +1256,64 @@ class PaymentService:
         Soll as a whole (#405).
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        return self.net_received_in_period(rows, 'SONDERZAHLUNG', period_start, period_end)
+        if previous is not None:
+            self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'levy_paid')
+        return self.net_received_in_period(
+            rows, LEVY, period_start, period_end, previous, listed=previous is None or previous.lists(owner_profile_id))
+
+    async def previous_assigned_month_statement(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
+    ) -> PreviousStatement | None:
+        """The statement that closes the day before `start` if it counted owner payments by their assigned month (#907).
+
+        A statement counted by value date (engine m4.12.0 and later) or no statement at all leaves the period as it is.
+        Which payments a statement of an engine before m4.4.0 credited cannot be told (its paid Hausgeld could be
+        typed in), so the calculation is refused rather than guessed.
+        """
+        previous = await WegPaymentYearRepository(self._session, self._org_id).previous_statement(
+            property_id, scope_id, start)
+        if previous is None or previous.by_value_date:
+            return None
+        if not previous.by_assigned_month:
+            raise HTTPException(422, {
+                'code': 'weg_previous_year_payments_unknown',
+                'previous_period_start': previous.period_start.isoformat(),
+                'previous_period_end': previous.period_end.isoformat(),
+                'message': (f'Die Abrechnung {previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y} wurde mit einer '
+                            'älteren Version erstellt, deren Zahlungsstand sich nicht aus den gebuchten Zahlungen herleiten '
+                            'lässt. Bitte korrigieren Sie diese Abrechnung und berechnen Sie die Abrechnung dieses '
+                            'Zeitraums danach erneut.')})
+        return previous
+
+    @staticmethod
+    def _previous_reading(previous: PreviousStatement | None, owner_profile_id: uuid.UUID) -> tuple[bool, Decimal | None]:
+        """Whether the previous statement listed the owner, and the Soll it froze for him (which capped its cover)."""
+        if previous is None:
+            return True, None
+        return previous.lists(owner_profile_id), previous.soll_of(owner_profile_id)
+
+    @classmethod
+    def _hausgeld_and_reserve_in_period(
+        cls, rows, owner_profile_id: uuid.UUID, period_start: date, period_end: date, previous: PreviousStatement | None,
+        *, reserve_in_full: bool = False,
+    ) -> tuple[Decimal, Decimal]:
+        """The net Hausgeld and the net separately paid reserve shares the statement counts for the owner in the period.
+
+        The one place that sums them, so that the paid Hausgeld of a statement and the reserve ledger that takes the
+        credited reserve shares out of the reserve (#917) cannot differ. For a payer credited in full
+        (`reserve_in_full`) the previous statement credited of a share what its cover took of it, which is what a share
+        reversed after its finalization takes back (`app.engine.payment_transition.net_received_in_period`); the roster
+        of the statement reads the same figure (`has_payments_to_settle`).
+        """
+        listed, soll = cls._previous_reading(previous, owner_profile_id)
+        return (cls.net_received_in_period(rows, HAUSGELD, period_start, period_end, previous, listed=listed),
+                cls.net_received_in_period(rows, RESERVE, period_start, period_end, previous, listed=listed,
+                                           credited_in_full=reserve_in_full, cover_soll=soll))
 
     async def derive_hausgeld_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID | None = None, plan_soll: Decimal | None = None,
+        previous: PreviousStatement | None = None, reserve_in_full: bool = False,
     ) -> Decimal:
         """Read net Hausgeld received in the period; separate WEG reserve covers only unpaid plan Soll.
 
@@ -1198,10 +1328,40 @@ class PaymentService:
         a positive correction adds one negative contribution row at period end.
         Excess R-Rc stays in full. Frozen ledgers keep their stored amounts;
         late cash books the difference to the correction stored for that period.
+
+        A payer who holds no unit in the period but owns or owned one at another time (`reserve_in_full`, decided by
+        `reserve_credited_in_full`: a seller paying after the year of the sale, a buyer paying before his first year)
+        has no Soll to cap the cover by, and his reserve shares are credited in full, with their sign, in the year of
+        their value date, as his Hausgeld is (owner decision on #917). The reserve ledger takes exactly that credit out
+        of the reserve with the split-payer correction (`derive_reserve_credited_in_full`).
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
-        hausgeld = self.net_received_in_period(rows, 'HAUSGELD_VORSCHUSS', period_start, period_end)
+        if previous is not None:
+            self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'paid_advances')
+        hausgeld, reserve = self._hausgeld_and_reserve_in_period(
+            rows, owner_profile_id, period_start, period_end, previous, reserve_in_full=reserve_in_full)
+        if reserve_in_full:
+            return hausgeld + reserve
         if plan_soll is None:
             return hausgeld
-        reserve = self.net_received_in_period(rows, 'RUECKLAGENANTEIL', period_start, period_end)
         return hausgeld + covered_reserve(hausgeld, reserve, plan_soll)
+
+    async def derive_reserve_credited_in_full(
+        self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
+        *, property_id: uuid.UUID, previous: PreviousStatement | None = None,
+    ) -> tuple[Decimal, Decimal]:
+        """The separately paid reserve shares the statement credits in full to a payer without a unit (#917), and the part
+        of them that is her own cash of the period.
+
+        The reserve part of `derive_hausgeld_total_for_period(..., reserve_in_full=True)`, read the same way, also
+        after a year counted by the assigned month (#907): the reserve ledger corrects its contributions by this amount.
+        The second figure is the part the shares received in the period itself carry (`own_cash_credited`), which the
+        contribution rows take out of the reserve whatever the rest nets against it; what the credit holds beyond it
+        is what the transition caught up from that year, which the ledger takes out of the frozen ledger of that year,
+        or a credit of that year taken back, which the Storno and the recomputed cover of the ledger already book.
+        """
+        rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
+        credited = self._hausgeld_and_reserve_in_period(
+            rows, owner_profile_id, period_start, period_end, previous, reserve_in_full=True)[1]
+        listed, soll = self._previous_reading(previous, owner_profile_id)
+        return credited, own_cash_credited(rows, period_start, period_end, previous, listed=listed, cover_soll=soll)

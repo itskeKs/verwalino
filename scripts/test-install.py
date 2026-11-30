@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from installer_test_process import install_interrupt_handlers, run, unittest_main
+from installer_test_process import RELEASE_ASSETS as ASSETS, install_interrupt_handlers, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "install.sh"
@@ -26,15 +26,6 @@ IMAGE = "ghcr.io/itskeks/verwalino@" + DIGEST
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
-ASSETS = {
-    "install.sh": "install.sh",
-    "self-host.sh": "scripts/self-host.sh",
-    "docker-compose.yml": "infra/docker-compose.yml",
-    "Caddyfile": "infra/Caddyfile",
-    "prod-init.sh": "infra/db/prod-init.sh",
-    "env.example": "env.example",
-    "IMAGE_DIGEST": "IMAGE_DIGEST",
-}
 
 FAKE_TOOL = r'''
 import json, os, pathlib, shutil, sys
@@ -216,6 +207,22 @@ class InstallTests(unittest.TestCase):
         self.env["COMPOSE_VERSION"] = "v2.24.1"
         self.env["DAEMON_FAIL"] = "1"
         self.assert_aborted(self.run_install(offline=False), "daemon")
+        self.assertEqual(self.calls("curl") + self.calls("wget"), [])
+
+    def test_compose_2_24_and_every_later_major_version_is_accepted(self):
+        # 2.024.0: a leading zero is decimal 24, not octal 20.
+        for number, version in enumerate(("2.24.0", "2.40.0", "2.024.0", "3.0.0", "5.8.0", "v5.8.0", "5.8")):
+            with self.subTest(version=version):
+                self.env["COMPOSE_VERSION"] = version
+                self.dest = self.base / f"installation-{number}"
+                result = self.run_install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_compose_below_2_24_is_refused_with_the_minimum_named(self):
+        for version in ("2.23.0", "1.29.2", "2.09.0"):
+            with self.subTest(version=version):
+                self.env["COMPOSE_VERSION"] = version
+                self.assert_aborted(self.run_install(offline=False), "2.24")
         self.assertEqual(self.calls("curl") + self.calls("wget"), [])
 
     def test_latest_api_tag_selects_release_assets_when_piped_to_bash(self):

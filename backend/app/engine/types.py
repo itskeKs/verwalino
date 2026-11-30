@@ -303,6 +303,12 @@ COST_GROUPS = frozenset(
     {COST_GROUP_UMLAGEFAEHIG, COST_GROUP_GEMISCHT, COST_GROUP_NICHT_UMLAGEFAEHIG}
 )
 
+# How a WEG cost position reaches the statement (#903, engine m4.15.0).
+CHARGE_SERVICE_PERIOD = "SERVICE_PERIOD"
+CHARGE_PAYMENT_YEAR = "PAYMENT_YEAR"
+# The cost categories whose cost follows its consumption period instead of its payment (#903).
+CONSUMPTION_CATEGORY_CODES = frozenset({"HEIZUNG_ZENTRAL", "WARMWASSER_ZENTRAL"})
+
 
 @dataclass(frozen=True)
 class WegCostPositionInput:
@@ -336,6 +342,26 @@ class WegCostPositionInput:
     manual_amounts: tuple[ManualAmountInput, ...] = ()
     # Net evidenced reserve financing of this cost's correction chain.
     reserve_funded_amount: Decimal = Decimal("0.00")
+    # How the position reaches the statement (#903, engine m4.15.0). SERVICE_PERIOD: the day share of the
+    # service period inside the settlement period (heating and hot water; a cost chain that a finalized
+    # statement of an earlier engine charged that way). PAYMENT_YEAR: what was paid inside the settlement
+    # period, whatever the service period; the fields below describe that payment.
+    charge_basis: str = CHARGE_SERVICE_PERIOD
+    # PAYMENT_YEAR: the gross paid inside the period (assigned bank lines plus a declared payment), the part
+    # that is a declaration, the value dates of the bank lines and the declared date inside the period.
+    paid_in_period: Decimal = Decimal("0.00")
+    declared_in_period: Decimal = Decimal("0.00")
+    evidence_dates: tuple[date, ...] = ()
+    declared_date: date | None = None
+    # PAYMENT_YEAR: the gross paid before the period, in a year that a finalized statement already closed, which
+    # that statement did not charge (a bank line assigned after its finalization, or a cost that a statement of
+    # an earlier engine left out because its service period lay elsewhere). It is charged once, here; its
+    # bank-line dates are part of `evidence_dates`.
+    caught_up: Decimal = Decimal("0.00")
+    # PAYMENT_YEAR: the gross and the reserve financing that finalized statements already charged for this
+    # cost chain.
+    charged_before: Decimal = Decimal("0.00")
+    reserve_deducted_before: Decimal = Decimal("0.00")
 
 
 @dataclass(frozen=True)
@@ -366,6 +392,21 @@ class OwnerLevyInput:
     unit_id: uuid.UUID
     due_date: date
     amount: Decimal
+
+
+@dataclass(frozen=True)
+class UnitPlanInput:
+    """One unit's Soll of the economic plan for the settlement period (#899).
+
+    The Abrechnungsspitze is computed per unit, so the Soll it subtracts is the unit's, whoever
+    owed which installment: `plan_advance_total` is the Hausgeld Soll of all owners of the unit
+    together (the unit's planned amount), `plan_reserve_total` the planned reserve of the unit.
+    A unit without either has no entry.
+    """
+
+    unit_id: uuid.UUID
+    plan_advance_total: Decimal
+    plan_reserve_total: Decimal = Decimal("0.00")
 
 
 @dataclass(frozen=True)
@@ -417,6 +458,13 @@ class WegSettlementInput:
     # `paid_advances`); an owner without an entry has paid nothing.
     special_levies: tuple[OwnerLevyInput, ...] = ()
     levy_paid: tuple[OwnerAdvanceInput, ...] = ()
+    # The Soll per unit the Abrechnungsspitze subtracts (#899): Hausgeld Soll and planned reserve of
+    # each unit, from engine m4.14.0.
+    plan_units: tuple[UnitPlanInput, ...] = ()
+    # The period of the statement that closes the day before this one and counted owner payments by their
+    # assigned month (#907, engine m4.16.0): paid_advances and levy_paid were counted against it, so that each payment
+    # around their year end counts once. Set whether or not a payment was carried over; None for every other statement.
+    previous_period: tuple[date, date] | None = None
 
 
 @dataclass(frozen=True)
@@ -550,10 +598,13 @@ class OwnerResult:
     subtotal_reserve: Decimal
     # OWNER_COST_TOTAL = umlagefaehig + nicht umlagefaehig (NOT reserve).
     owner_cost_total: Decimal
-    # PLAN_ADVANCE (Soll) of this owner from the Wirtschaftsplan.
+    # PLAN_ADVANCE (Soll) of this owner from the Wirtschaftsplan: the Hausgeld Soll of the owner's
+    # own time (the due date decides, #898). It is the owner's own block, not the Spitze's subtrahend.
     plan_advance: Decimal
-    # ABRECHNUNGSSPITZE = owner_cost_total + plan_reserve_soll - plan_advance - levy_soll
-    # (ADR-0007).
+    # ABRECHNUNGSSPITZE = Σ over the units the owner owns on the key date of the owner's share of the unit's
+    # Spitze (UnitResult: unit costs + planned reserve Soll - the unit's Hausgeld Soll - the unit's levy
+    # Soll, ADR-0007, #899); 0.00 for an owner who owns no unit on that day. Until engine m4.13.0 it was
+    # owner_cost_total + plan_reserve_soll - plan_advance - levy_soll, split by ownership days.
     abrechnungsspitze: Decimal
     # (nachrichtlich) actually-paid advances of this owner -- separate from the
     # Spitze (m4 section 2.1). None if not supplied.
@@ -561,7 +612,8 @@ class OwnerResult:
     reserve_notice: str | None = None
     account_balance: Decimal | None = None
     payment_amount: Decimal | None = None
-    # Planned reserve is owner Soll, separate from actual costs and cash contributions.
+    # Planned reserve Soll of the units the owner owns on the key date, the owner's share of it (#899);
+    # separate from actual costs and cash contributions.
     plan_reserve_soll: Decimal = Decimal("0.00")
     # Special levies due in the period: owner Soll (a resolved advance, #405), the net booked
     # SONDERZAHLUNG, and what is still owed (>0) or overpaid (<0) of it.
@@ -586,6 +638,35 @@ class ReserveDevelopment:
 
 
 @dataclass(frozen=True)
+class UnitRecipient:
+    """One owner's share of a unit's Abrechnungsspitze (#899), cent-exact."""
+
+    owner_profile_id: uuid.UUID
+    amount: Decimal
+
+
+@dataclass(frozen=True)
+class UnitResult:
+    """The Abrechnungsspitze of ONE unit and who receives it (#899).
+
+    abrechnungsspitze = cost_total + plan_reserve_soll - plan_advance - levy_soll, one amount per
+    unit. It goes to the owners of the unit on `key_date` (the last day of the settlement period),
+    co-owners by their shares, cent-exact; the owners before that day receive nothing of it.
+    """
+
+    unit_id: uuid.UUID
+    unit_number: str
+    key_date: date
+    # umlagefaehig + nicht umlagefaehig costs of the unit (NOT reserve contributions).
+    cost_total: Decimal
+    plan_reserve_soll: Decimal
+    plan_advance: Decimal
+    levy_soll: Decimal
+    abrechnungsspitze: Decimal
+    recipients: tuple[UnitRecipient, ...]
+
+
+@dataclass(frozen=True)
 class WegResult:
     """The pure computation result for one objektweite WEG-Jahresabrechnung."""
 
@@ -597,8 +678,10 @@ class WegResult:
     cost_total: Decimal
     reserve_contributions_total: Decimal
     plan_advances_total: Decimal
-    # Σ owner Spitzen: cost_total + Σ plan_reserve_soll - plan_advances_total - Σ levy_soll.
+    # Σ owner Spitzen = Σ unit Spitzen: cost_total + Σ plan_reserve_soll - plan_advances_total - Σ levy_soll.
     abrechnungsspitze_total: Decimal
+    # One entry per unit with costs, Soll or levies (#899), ordered by unit number.
+    units: tuple[UnitResult, ...] = ()
 
 
 @dataclass(frozen=True)

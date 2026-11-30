@@ -3,7 +3,7 @@ import { CommercialPreallocationInputs } from "../components/CommercialPrealloca
 import { commercialRulesPayload } from "../lib/commercialPreallocation";
 import { heatingPayload, useHeatingCandidates } from "../lib/heatingInputs";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
-import { parseGermanAmount } from "../lib/germanAmount";
+import { amountInputValue, amountReader, parseGermanAmount, type AmountReader } from "../lib/germanAmount";
 /**
  * Settlement detail page -- view, compute, preview, finalize, PDF download, correction.
  *
@@ -307,7 +307,10 @@ export function SettlementDetailPage() {
         unit_id: unitId,
         tenant_amount: "",
       }));
-    setExternalAmounts(externals.map(row => r.extra_inputs?.external_amounts?.find(saved => saved.cost_entry_id === row.cost_entry_id && saved.unit_id === row.unit_id) ?? row));
+    setExternalAmounts(externals.map(row => {
+      const saved = r.extra_inputs?.external_amounts?.find(item => item.cost_entry_id === row.cost_entry_id && item.unit_id === row.unit_id);
+      return saved ? { ...saved, tenant_amount: amountInputValue(saved.tenant_amount) } : row;
+    }));
 
     // Manual amounts: one entry per cost_entry that uses MANUAL key
     const manuals: ManualAmountIn[] = entries
@@ -317,7 +320,10 @@ export function SettlementDetailPage() {
         unit_id: unitId,
         amount: "",
       }));
-    setManualAmounts(manuals.map(row => r.extra_inputs?.manual_amounts?.find(saved => saved.cost_entry_id === row.cost_entry_id && saved.unit_id === row.unit_id) ?? row));
+    setManualAmounts(manuals.map(row => {
+      const saved = r.extra_inputs?.manual_amounts?.find(item => item.cost_entry_id === row.cost_entry_id && item.unit_id === row.unit_id);
+      return saved ? { ...saved, amount: amountInputValue(saved.amount) } : row;
+    }));
 
     // New persons calculations use the unit history; retain old frozen extras for display.
     const hasConsumption = needsConsumption(entries);
@@ -453,13 +459,23 @@ export function SettlementDetailPage() {
     return cat ? `${cat.code} ${cat.label}` : id.slice(0, 8);
   }
 
-  function buildComputeRequest(): ComputeRequest {
+  /** The external and manual amounts that were entered, as decimals; `amounts.refusal` names the first one that is no amount. */
+  function readExtraAmounts(amounts: AmountReader) {
+    const entered = (id: string) => !heatingConfigs.some(config => config.cost_entry_id === id);
+    return {
+      external_amounts: externalAmounts.filter((e) => e.tenant_amount !== "" && entered(e.cost_entry_id))
+        .map(e => ({ ...e, tenant_amount: amounts.required(getCostEntryLabel(e.cost_entry_id), e.tenant_amount) })),
+      manual_amounts: manualAmounts.filter((m) => m.amount !== "" && entered(m.cost_entry_id))
+        .map(m => ({ ...m, amount: amounts.required(getCostEntryLabel(m.cost_entry_id), m.amount) })),
+    };
+  }
+
+  function buildComputeRequest(amounts: AmountReader): ComputeRequest {
     setCommercialAttempted(true);
     return {
       ...(commercialCommands.length ? { commercial_preallocations: commercialRulesPayload(commercialCommands) } : {}),
       heating_inputs: heatingPayload(heatingConfigs),
-      external_amounts: externalAmounts.filter((e) => e.tenant_amount !== "" && !heatingConfigs.some(config => config.cost_entry_id === e.cost_entry_id)),
-      manual_amounts: manualAmounts.filter((m) => m.amount !== "" && !heatingConfigs.some(config => config.cost_entry_id === m.cost_entry_id)),
+      ...readExtraAmounts(amounts),
       unit_metrics: unitMetrics
         .filter((u) => needsConsumption(genericEntries) && manualConsumptionIds.has(u.unit_id) && u.consumption)
         .map((u) => ({
@@ -532,7 +548,10 @@ export function SettlementDetailPage() {
     setActionError(null);
     setShowPreview(false);
     try {
-      const result = await computeSettlement(runId, buildComputeRequest());
+      const amounts = amountReader();
+      const request = buildComputeRequest(amounts);
+      if (amounts.refusal) { setActionError(amounts.refusal.message); return; }
+      const result = await computeSettlement(runId, request);
       setRun(result);
       setCommercialRules(result.extra_inputs?.commercial_preallocations ?? []);
       setCommercialCommands([]);
@@ -553,7 +572,10 @@ export function SettlementDetailPage() {
     setActionLoading(true);
     setActionError(null);
     try {
-      const result = await previewSettlement(runId, buildComputeRequest());
+      const amounts = amountReader();
+      const request = buildComputeRequest(amounts);
+      if (amounts.refusal) { setActionError(amounts.refusal.message); return; }
+      const result = await previewSettlement(runId, request);
       setPreviewRun(result);
       setShowPreview(true);
     } catch (err) {
@@ -569,6 +591,9 @@ export function SettlementDetailPage() {
 
   async function handleFinalize() {
     if (!runId || consumptionBlocked || heatingBlocked) return;
+    const checked = amountReader();
+    readExtraAmounts(checked);
+    if (checked.refusal) { setActionError(checked.refusal.message); return; }
     const confirmed = window.confirm(
       "Abrechnung finalisieren? Nach der Finalisierung ist die Abrechnung " +
         "unveränderbar (GoBD). Änderungen sind nur als Korrekturabrechnung möglich.",
@@ -577,7 +602,7 @@ export function SettlementDetailPage() {
     setActionLoading(true);
     setActionError(null);
     try {
-      const result = await finalizeSettlement(runId, buildComputeRequest());
+      const result = await finalizeSettlement(runId, buildComputeRequest(amountReader()));
       setRun(result);
       setCommercialRules(result.extra_inputs?.commercial_preallocations ?? []);
       setCommercialCommands([]);
@@ -770,8 +795,6 @@ export function SettlementDetailPage() {
           </li>)}</ul>
         </>}
         {needsConsumption(genericEntries) && consumptionLoading && <p>Zählerbasis wird geladen …</p>}
-        {needsConsumption(genericEntries) && consumptionError && <p role="alert">{consumptionError} <button type="button" className="btn"
-          onClick={handleConsumptionRetry}>Zählerbasis erneut laden</button></p>}
         <p
           style={{
             fontSize: "0.85rem",
@@ -796,7 +819,7 @@ export function SettlementDetailPage() {
                   <input
                     type="text"
                     inputMode="decimal"
-                    placeholder="0.00"
+                    placeholder="700,00"
                     value={ext.tenant_amount}
                     onChange={(e) => {
                       setExternalAmounts(previous => previous.map(row => row === ext ? { ...row, tenant_amount: e.target.value } : row));
@@ -820,7 +843,7 @@ export function SettlementDetailPage() {
                   <input
                     type="text"
                     inputMode="decimal"
-                    placeholder="0.00"
+                    placeholder="700,00"
                     value={man.amount}
                     onChange={(e) => {
                       const next = [...manualAmounts];
@@ -953,38 +976,6 @@ export function SettlementDetailPage() {
           </span>
         </h1>
       </div>
-
-      {actionError && (
-        <div
-          role="alert"
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#ffebee",
-            borderColor: "#ef9a9a",
-          }}
-        >
-          <strong>Fehler:</strong> {actionError}
-          {actionError.includes("missing") ||
-          actionError.includes("Missing") ||
-          actionError.includes("required") ||
-          actionError.includes("Required") ||
-          actionError.includes("fehlt") ||
-          actionError.includes("Fehlend") ? (
-            <p
-              style={{
-                fontSize: "0.85rem",
-                marginTop: "0.5rem",
-                marginBottom: 0,
-              }}
-            >
-              Bitte tragen Sie die fehlenden Werte im Abschnitt
-              &quot;Strukturierte Eingaben&quot; nach und versuchen Sie es
-              erneut.
-            </p>
-          ) : null}
-        </div>
-      )}
 
       {isFinalized && run.id === runId && <MailDispatch kind="settlement" documentId={run.id} />}
 
@@ -1236,8 +1227,10 @@ export function SettlementDetailPage() {
       )}
 
         {run.status === "draft" && <FinancialCoverageReview kind="settlement" subjectId={run.id} values={{ advance_payments_total: run.advance_payments_total, advance_payments_source: run.advance_payments_source, heating_advance_payments_total: run.heating_advance_payments_total, heating_advance_payments_source: run.heating_advance_payments_source }} />}
-      {/* Action buttons */}
+      {/* Action buttons; a refusal shows up here, where the click was made, not at the top of a long page. */}
       <div
+        role="group"
+        aria-label="Abrechnung bearbeiten"
         style={{
           display: "flex",
           gap: "0.5rem",
@@ -1245,6 +1238,44 @@ export function SettlementDetailPage() {
           flexWrap: "wrap",
         }}
       >
+        {actionError && (
+          <div
+            role="alert"
+            className="card"
+            style={{
+              flexBasis: "100%",
+              background: "#ffebee",
+              borderColor: "#ef9a9a",
+            }}
+          >
+            <strong>Fehler:</strong> {actionError}
+            {actionError.includes("missing") ||
+            actionError.includes("Missing") ||
+            actionError.includes("required") ||
+            actionError.includes("Required") ||
+            actionError.includes("fehlt") ||
+            actionError.includes("Fehlend") ? (
+              <p
+                style={{
+                  fontSize: "0.85rem",
+                  marginTop: "0.5rem",
+                  marginBottom: 0,
+                }}
+              >
+                Bitte tragen Sie die fehlenden Werte im Abschnitt
+                &quot;Strukturierte Eingaben&quot; nach und versuchen Sie es
+                erneut.
+              </p>
+            ) : null}
+          </div>
+        )}
+        {consumptionBlocked && consumptionError && (
+          <div role="alert" className="card" style={{ flexBasis: "100%", background: "#ffebee", borderColor: "#ef9a9a" }}>
+            <strong>Berechnen, Vorschau und Finalisieren sind gesperrt, solange die Zählerbasis nicht geladen ist.</strong>{" "}
+            {consumptionError}{" "}
+            <button type="button" className="btn" onClick={handleConsumptionRetry}>Zählerbasis erneut laden</button>
+          </div>
+        )}
         {isDraft && (
           <>
             <button

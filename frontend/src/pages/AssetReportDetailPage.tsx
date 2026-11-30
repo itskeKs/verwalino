@@ -21,9 +21,12 @@ import {
 import type { WegRun, AssetItemIn, AssetReportComputeRequest, Property, BankAccount } from "../api/types";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { amountReader } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
+
+const itemLabel = (title: string, item: AssetItemIn, idx: number) => `${title} · ${item.label || `Position ${idx + 1}`}`;
 
 const RESERVE_LABELS: Record<string, string> = {
   RESERVE_OPENING: "Anfangsbestand",
@@ -79,14 +82,24 @@ export function AssetReportDetailPage() {
     return properties.find((p) => p.id === id)?.name ?? id.slice(0, 8);
   }
 
-  function req(): AssetReportComputeRequest {
-    return {
-      reserve_opening_balance: opening || null,
+  /** The request of the form and the first amount that is no amount; nothing is sent while there is one. */
+  function build() {
+    const amounts = amountReader();
+    const items = (title: string, list: AssetItemIn[]) => list.map((it, idx) => ({ ...it, amount: amounts.required(itemLabel(title, it, idx), it.amount) }));
+    const request: AssetReportComputeRequest = {
+      reserve_opening_balance: amounts.optional("Rücklage Anfangsbestand", opening, null),
       reserve_override_reason: reserveReason,
-      bank_balances: accounts.map((account) => ({ bank_account_id: account.id, label: account.label, account_type: account.account_type, balance: balances[account.id] ?? "" })),
-      receivables: receivables,
-      payables: payables,
+      bank_balances: accounts.map((account) => ({ bank_account_id: account.id, label: account.label, account_type: account.account_type, balance: amounts.optional(`Kontostand · ${account.label}`, balances[account.id] ?? "", "") })),
+      receivables: items("Forderungen", receivables),
+      payables: items("Verbindlichkeiten", payables),
     };
+    return { request, refusal: amounts.refusal };
+  }
+
+  function send(call: (runId: string, request: AssetReportComputeRequest) => Promise<WegRun>) {
+    const { request, refusal } = build();
+    if (refusal) setActionError(refusal.message);
+    else if (runId) void run_(() => call(runId, request));
   }
 
   async function run_(fn: () => Promise<WegRun>) {
@@ -103,10 +116,8 @@ export function AssetReportDetailPage() {
     }
   }
 
-  async function handleFinalize() {
-    if (!runId) return;
-    if (!window.confirm("Vermögensbericht finalisieren? Danach unveränderbar (GoBD).")) return;
-    await run_(() => finalizeAssetReport(runId, req()));
+  function handleFinalize() {
+    if (build().refusal || window.confirm("Vermögensbericht finalisieren? Danach unveränderbar (GoBD).")) send(finalizeAssetReport);
   }
 
   function itemEditor(items: AssetItemIn[], set: (v: AssetItemIn[]) => void, title: string) {
@@ -117,7 +128,7 @@ export function AssetReportDetailPage() {
           <div key={idx} style={{ display: "flex", gap: "0.5rem", marginBottom: "0.4rem", flexWrap: "wrap" }}>
             <input type="text" placeholder="Bezeichnung" value={it.label}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, label: e.target.value }; set(n); }} />
-            <input type="text" inputMode="decimal" placeholder="0.00" value={it.amount} style={{ maxWidth: "140px" }}
+            <input type="text" inputMode="decimal" placeholder="700,00" aria-label={itemLabel(title, it, idx)} value={it.amount} style={{ maxWidth: "140px" }}
               onChange={(e) => { const n = [...items]; n[idx] = { ...it, amount: e.target.value }; set(n); }} />
             <button className="btn btn--small" onClick={() => set(items.filter((_, i) => i !== idx))}>×</button>
           </div>
@@ -129,6 +140,7 @@ export function AssetReportDetailPage() {
 
   if (loading) return <p>Lade...</p>;
   if (!run) return <p className="error-text">{error ?? "Vermögensbericht nicht gefunden."}</p>;
+  const editor = build();
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
 
   return (
@@ -181,7 +193,7 @@ export function AssetReportDetailPage() {
           <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklage Anfangsbestand
-              <input type="text" inputMode="decimal" placeholder="0.00" value={opening} onChange={(e) => setOpening(e.target.value)} />
+              <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />
             </label>
             <label className="form-full-width">Begründung der Rücklagenwerte
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
@@ -192,9 +204,9 @@ export function AssetReportDetailPage() {
           </label>)}
           {itemEditor(receivables, setReceivables, "Forderungen")}
           {itemEditor(payables, setPayables, "Verbindlichkeiten")}
-      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={req()} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
+      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={() => runId && run_(() => computeAssetReport(runId, req()))}>
+            <button className="btn btn--primary" disabled={busy} onClick={() => send(computeAssetReport)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
             <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>

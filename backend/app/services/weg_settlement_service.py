@@ -20,7 +20,7 @@ the M3 BK path.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
 from app.engine.rounding import DistributionError
-from app.engine.reserve_ledger import planned_reserve_per_owner
+from app.engine.reserve_ledger import planned_reserve_per_owner, planned_reserve_per_unit, reserve_credited_in_full
 from app.engine.snapshot import (
     build_asset_report_payload,
     build_weg_snapshot_payload,
@@ -48,6 +48,8 @@ from app.services.render_names import (
     resolve_weg_values,
 )
 from app.engine.types import (
+    CHARGE_PAYMENT_YEAR,
+    CONSUMPTION_CATEGORY_CODES,
     AssetItemInput,
     BankBalanceInput,
     OwnerAdvanceInput,
@@ -57,13 +59,16 @@ from app.engine.types import (
     PropertyInput,
     ReserveInput,
     UnitInput,
+    UnitPlanInput,
     VermoegensberichtInput,
     WegCostPositionInput,
     WegResult,
     WegSettlementInput,
 )
 from app.engine.vermoegensbericht import AssetReportResult, build_vermoegensbericht
-from app.engine.weg import WegLevyOwnerError, WegShareSumError, WegValidationError, compute_weg_jahresabrechnung
+from app.engine.weg import (
+    WegCostCapError, WegLevyOwnerError, WegShareSumError, WegValidationError, compute_weg_jahresabrechnung,
+)
 from app.models.audit_event import AuditEvent
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.financial_computation_service import begin_computation, record_computation
@@ -74,6 +79,8 @@ from app.repositories.audit_repo import AuditRepository
 from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
+from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
+from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.repositories.settlement_repo import (
     SettlementLineRepository,
@@ -81,10 +88,10 @@ from app.repositories.settlement_repo import (
 )
 
 from app.services.reserve_ledger_service import ReserveLedgerService
-from app.services.payment_service import dated_plan_soll
+from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.12.0"
+ENGINE_VERSION = "m4.17.0"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -129,12 +136,76 @@ def _levy_owner_refusal(exc: WegLevyOwnerError) -> dict:
     }
 
 
+def _german_amount(amount: Decimal) -> str:
+    return f'{amount:,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')
+
+
+def _cost_cap_refusal(exc: WegCostCapError) -> dict:
+    """The structured 422 of a cost that would be charged more than finalized statements left of it (#903)."""
+    return {
+        'code': 'weg_cost_payment_exceeds_cost',
+        'cost_entry_id': str(exc.cost_entry_id), 'category_code': exc.category_code,
+        'gross_amount': str(exc.gross_amount), 'charged': str(exc.charged),
+        'charged_before': str(exc.charged_before),
+        'message': (
+            f'Die Kostenposition „{exc.label}“ über {_german_amount(exc.gross_amount)} € soll in diesem '
+            f'Abrechnungszeitraum mit {_german_amount(exc.charged)} € umgelegt werden, und frühere finalisierte '
+            f'Abrechnungen haben bereits {_german_amount(exc.charged_before)} € davon umgelegt. Zusammen wäre mehr '
+            f'als der Rechnungsbetrag umgelegt. Bitte prüfen Sie die Bankzuordnungen und Zahlungserklärungen der '
+            f'Position.'),
+    }
+
+
+def _payment_unknown_refusal(costs: list[dict], debits: list) -> HTTPException:
+    """The 422 of a statement whose payments are not all known: unknown is not zero (#903).
+
+    Names the first invoices and both ways out: assign a bank line, or declare the payment on the draft.
+    """
+    blockers = [{**cost, 'code': 'cost_payment_missing', 'component': 'cost_payments'} for cost in costs]
+    if debits:
+        blockers.append({'code': 'bank_transaction_unassigned', 'component': 'bank_transactions',
+                         'count': len(debits), 'value_date': debits[0].value_date.isoformat(),
+                         'amount': str(debits[0].amount)})
+    parts = []
+    if debits:
+        first = debits[0]
+        more = f' und {len(debits) - 1} weitere' if len(debits) > 1 else ''
+        parts.append(
+            f'Auf einem Gemeinschaftskonto ist der ausgehende Bankumsatz vom {first.value_date:%d.%m.%Y} über '
+            f'{_german_amount(first.amount)} €{more} noch „Neu“. Bitte ordnen Sie ihn einer Kostenposition zu oder '
+            f'markieren Sie ihn als ignoriert.')
+    if costs:
+        named = ', '.join(
+            f'„{cost["label"]}“ ({"Rechnung " + cost["document_number"] + " " if cost["document_number"] else "Rechnung "}'
+            f'vom {date.fromisoformat(cost["invoice_date"]):%d.%m.%Y} über {_german_amount(Decimal(cost["remainder"]))} €)'
+            for cost in costs[:3])
+        more = f' und {len(costs) - 3} weitere' if len(costs) > 3 else ''
+        parts.append(
+            f'Für {named}{more} liegt keine Zahlung vor. Bitte ordnen Sie einen ausgehenden Bankumsatz zu oder erklären '
+            f'Sie die Zahlung mit Datum und Gemeinschaftskonto, oder dass sie im Jahr nicht gezahlt wurde.')
+    return HTTPException(422, {
+        'code': 'financial_inputs_incomplete', 'message': ' '.join(parts), 'blockers': blockers})
+
+
 @dataclass
 class ManualOwnerAdvance:
     """A manually-captured actually-paid advance of one owner (nachrichtlich)."""
 
     owner_profile_id: uuid.UUID
     paid_total: Decimal
+
+
+@dataclass
+class CostPaymentDeclaration:
+    """The manager's declaration of when a cost without a bank line was paid (#903).
+
+    It covers the whole remainder of the cost that no assigned bank line evidences: `paid_on` and the
+    community account `bank_account_id` it was paid from, or neither for „im Jahr nicht gezahlt“.
+    """
+
+    cost_entry_id: uuid.UUID
+    paid_on: date | None = None
+    bank_account_id: uuid.UUID | None = None
 
 
 @dataclass
@@ -145,6 +216,8 @@ class WegComputeExtras:
     reserve_withdrawals_total: Decimal | None = None
     paid_advances: list[ManualOwnerAdvance] | None = None
     reserve_override_reason: str = ""
+    # Declared payments of costs that no bank line evidences (#903): part of the attested coverage.
+    cost_payments: list[CostPaymentDeclaration] = field(default_factory=list)
 
 
 @dataclass
@@ -578,6 +651,8 @@ class WegSettlementService:
             raise HTTPException(status_code=422, detail=_share_sum_refusal(exc)) from exc
         except WegLevyOwnerError as exc:
             raise HTTPException(status_code=422, detail=_levy_owner_refusal(exc)) from exc
+        except WegCostCapError as exc:
+            raise HTTPException(status_code=422, detail=_cost_cap_refusal(exc)) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
             raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht moeglich: {exc}")
         return inp, result
@@ -592,6 +667,21 @@ class WegSettlementService:
         return tuple(OwnerAdvanceInput(owner_profile_id=uuid.UUID(oid), plan_advance_total=amount)
                      for oid, amount in sorted(planned_reserve_per_owner(rows).items())
                      if amount != Decimal('0.00'))
+
+    def _plan_units(self, shares: dict, rows: list[dict]) -> tuple[UnitPlanInput, ...]:
+        """The Soll per unit the Abrechnungsspitze subtracts (#899).
+
+        The Hausgeld Soll of a unit is its planned amount, the sum of what its owners owe whoever owed
+        which installment (`planned_soll_per_unit`); the planned reserve is the sum of the unit's
+        canonical PLANNED rows, whoever owns it. A unit without either has no entry, as an owner
+        without Soll has none in the plan advances.
+        """
+        advances = planned_soll_per_unit(shares)
+        reserves = {uuid.UUID(unit): amount for unit, amount in planned_reserve_per_unit(rows).items()}
+        return tuple(
+            UnitPlanInput(unit_id=unit, plan_advance_total=advances.get(unit, Decimal('0.00')),
+                          plan_reserve_total=reserves.get(unit, Decimal('0.00')))
+            for unit in sorted(set(advances) | {u for u, amount in reserves.items() if amount != Decimal('0.00')}, key=str))
 
     async def reject_paid_amount(self, run_id: uuid.UUID, owner_id: uuid.UUID, *, missing: bool, capability=ScopeCapability.PREPARE) -> NoReturn:
         """Resolve an input error only within the authorized draft and owner roster."""
@@ -616,6 +706,15 @@ class WegSettlementService:
             detail['blockers'] = [{'code': 'owner_payment_coverage_missing', 'component': 'paid_advances'}]
         raise HTTPException(422, detail)
 
+    async def _previous_assigned_month_statement(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
+    ) -> PreviousStatement | None:
+        """The statement that closes the day before `start` if it counted owner payments by their assigned month (#907)."""
+        from app.services.payment_service import PaymentService
+
+        return await PaymentService(self._session, self._org_id, self._user_id).previous_assigned_month_statement(
+            property_id, scope_id, start)
+
     async def derive_paid_advances(
         self, economic_plan_id: uuid.UUID, period_year: int,
         period_start: date | None = None, period_end: date | None = None,
@@ -626,22 +725,27 @@ class WegSettlementService:
         the engine. Plan owners and owners active within the period both belong
         to the roster, including a successor with no OWNER_ADVANCE plan line.
         These payments affect only account_balance/payment_amount; the Spitze
-        remains actual costs plus planned reserve Soll minus the dated plan advance.
+        remains the unit's costs plus planned reserve Soll minus its plan advance (#899).
         """
         from app.services.payment_service import PaymentService
 
         plan = await self._plans.get_by_id(economic_plan_id)
         if plan is None:
             raise HTTPException(404, "Economic plan not found")
-        await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, computation=True)
+        scope_id = await FinancialScopeService(self._session, self._org_id, self._user_id).enter(plan, computation=True)
         start = period_start if period_start is not None else plan.period_start
         end = period_end if period_end is not None else plan.period_end
         if not start.year <= period_year <= end.year:
             raise HTTPException(422, "Reference year must belong to the settlement period")
         pay_svc = PaymentService(self._session, self._org_id, self._user_id)
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
-                                  economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG')
-        owner_ids = await CoverageDeclarationRepository(self._session, self._org_id).owner_ids(subject)
+                                  economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id)
+        previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
+        coverage = CoverageDeclarationRepository(self._session, self._org_id)
+        owner_ids = await coverage.owner_ids(subject)
+        # An owner on the roster who holds no unit in the period but owned one at another time has no Soll: his
+        # reserve shares count in full (#917). The reserve ledger decides it the same way.
+        unit_owners = await coverage.unit_owners(subject)
         # Decision 1(b) caps reserve coverage with the same dated Soll the settlement shows.
         shares = await pay_svc.owner_plan_charge_totals(plan, start, end)
         plan_soll = dated_plan_soll(shares)
@@ -649,7 +753,10 @@ class WegSettlementService:
         for owner_id in sorted(owner_ids, key=str):
             total = await pay_svc.derive_hausgeld_total_for_period(
                 uuid.UUID(owner_id), start, end, property_id=plan.property_id,
-                plan_soll=plan_soll.get(uuid.UUID(owner_id)))
+                plan_soll=plan_soll.get(uuid.UUID(owner_id)), previous=previous,
+                reserve_in_full=reserve_credited_in_full(
+                    holds_unit=unit_owners.get(owner_id, False), ever_owned=owner_id in unit_owners,
+                    plan_soll=plan_soll.get(uuid.UUID(owner_id), Decimal('0.00'))))
             result.append(
                 ManualOwnerAdvance(owner_profile_id=uuid.UUID(owner_id), paid_total=total)
             )
@@ -674,9 +781,7 @@ class WegSettlementService:
 
         units = await self._runs.units_for_property(run.property_id)
         ownership = await self._runs.ownership_for_property(run.property_id)
-        entries = await self._runs.active_cost_entries_for_period(
-            run.property_id, run.period_start, run.period_end
-        )
+        position_inputs = await self._cost_positions(run, extras)
 
         unit_inputs = tuple(
             UnitInput(
@@ -695,35 +800,6 @@ class WegSettlementService:
             )
             for o in ownership
         )
-
-        funded = await ReserveLedgerRepository(self._session, self._org_id).funded_amounts(
-            [entry.id for entry, category in entries if category is not None and not category.reserve_relevant]
-        )
-        position_inputs = []
-        for entry, category in entries:
-            if category is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Cost entry {entry.id} has no cost_category; cannot derive "
-                           f"owner cost_group for the WEG run (escalate).",
-                )
-            # The owner sphere reads owner_distribution_key (m4 section 4.2).
-            owner_key = entry.owner_distribution_key or category.owner_distribution_key_default
-            position_inputs.append(
-                WegCostPositionInput(
-                    cost_entry_id=entry.id,
-                    category_id=entry.cost_category_id,
-                    category_code=category.code,
-                    label=category.label,
-                    gross_amount=entry.gross_amount,
-                    service_period_from=entry.service_period_from,
-                    service_period_to=entry.service_period_to,
-                    owner_distribution_key=owner_key,
-                    cost_group=category.cost_group,
-                    reserve_relevant=category.reserve_relevant,
-                    reserve_funded_amount=funded.get(entry.id, Decimal('0.00')),
-                )
-            )
 
         plan = await self._plans.get_by_id(run.economic_plan_id)
         if plan is None:
@@ -761,6 +837,10 @@ class WegSettlementService:
             for p in booked
         )
         special_levies, levy_paid = await self._levy_inputs(run, reserves, pay_svc, expected_owners)
+        plan_rows = await reserves.repo.plan_rows(plan)
+        scope = await reserves.repo.current_scope(run)
+        previous = await self._previous_assigned_month_statement(
+            run.property_id, scope.id if scope is not None else None, run.period_start)
 
         return WegSettlementInput(
             period_start=run.period_start,
@@ -768,9 +848,11 @@ class WegSettlementService:
             property=PropertyInput(id=prop.id, name=prop.name, management_type=prop.management_type),
             units=unit_inputs,
             owner_periods=owner_inputs,
-            cost_positions=tuple(p for p in position_inputs if not p.reserve_relevant),
+            cost_positions=tuple(position_inputs),
             plan_advances=tuple(plan_advances),
-            plan_reserve=self._plan_reserve_per_owner(await reserves.repo.plan_rows(plan)),
+            plan_reserve=self._plan_reserve_per_owner(plan_rows),
+            plan_units=self._plan_units(shares, plan_rows),
+            previous_period=(previous.period_start, previous.period_end) if previous else None,
             reserve=ReserveInput(
                 opening_balance=Decimal(ledger['opening_balance']),
                 withdrawals_total=Decimal(ledger['withdrawals_total']),
@@ -787,6 +869,114 @@ class WegSettlementService:
             economic_plan_id=run.economic_plan_id,
             engine_version=ENGINE_VERSION,
         )
+
+    async def _cost_positions(self, run: SettlementRun, extras: WegComputeExtras) -> list[WegCostPositionInput]:
+        """The cost positions of the statement, each by the rule that decides its year (#903, engine m4.15.0).
+
+        A cost belongs to the year in which it was paid: its evidence is the assigned outgoing bank lines
+        of the period on the community accounts of the run's scope (amount = minus the bank amount),
+        following the cost's correction chain, plus a payment the manager declared for the remainder no
+        bank line evidences. Heating and hot water follow their consumption period, and so does a cost
+        chain that a finalized statement of an earlier engine charged by its service period. Unknown is
+        not zero: an outgoing bank line of the period that is still „Neu“, or a cost invoiced up to the
+        period end whose remainder has neither bank line nor declaration, refuses the calculation.
+        """
+        zero = Decimal('0.00')
+        payments = WegCostPaymentRepository(self._session, self._org_id)
+        scope = await ReserveLedgerRepository(self._session, self._org_id).current_scope(run)
+        scope_id = scope.id if scope is not None else None
+        start, end = run.period_start, run.period_end
+        accounts = await payments.community_accounts(run.property_id, scope_id)
+        current_cost_of = await payments.current_cost_of(run.property_id)
+        evidence: dict[uuid.UUID, list] = {}
+        for line in await payments.assigned_evidence(list(accounts)):
+            cost = current_cost_of(line.cost_entry_id)
+            if cost is not None:
+                evidence.setdefault(cost, []).append(line)
+        frozen = await payments.frozen_charges(run.property_id, scope_id, start, end, current_cost_of)
+        entries = await self._runs.weg_cost_entries(run.property_id, start, end, [
+            cost for cost, lines in evidence.items() if any(line.value_date <= end for line in lines)])
+        declarations = {declaration.cost_entry_id: declaration for declaration in extras.cost_payments}
+
+        positions: list[WegCostPositionInput] = []
+        unknown: list[dict] = []
+        declarable: set[uuid.UUID] = set()
+        for entry, category in entries:
+            if category is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Cost entry {entry.id} has no cost_category; cannot derive "
+                           f"owner cost_group for the WEG run (escalate).",
+                )
+            if category.reserve_relevant:
+                continue  # a reserve contribution stays outside the costs
+            charge = frozen.of(entry.id)
+            base = dict(
+                cost_entry_id=entry.id, category_id=entry.cost_category_id, category_code=category.code,
+                label=category.label, gross_amount=entry.gross_amount,
+                service_period_from=entry.service_period_from, service_period_to=entry.service_period_to,
+                # The owner sphere reads owner_distribution_key (m4 section 4.2).
+                owner_distribution_key=entry.owner_distribution_key or category.owner_distribution_key_default,
+                cost_group=category.cost_group, reserve_relevant=False,
+            )
+            if category.code in CONSUMPTION_CATEGORY_CODES or charge.legacy:
+                if entry.service_period_from <= end and entry.service_period_to >= start:
+                    positions.append(WegCostPositionInput(**base))
+                continue
+            lines = evidence.get(entry.id, [])
+            in_period = [line for line in lines if start <= line.value_date <= end]
+            paid = sum((line.amount for line in in_period), zero)
+            caught_up, caught_dates = frozen.caught_up(entry.id, lines, start)
+            remainder = entry.gross_amount - sum((line.amount for line in lines), zero) - charge.declared
+            declared_in, declared_on = zero, None
+            # Something is open only on the side of the gross amount; a cost already covered above it is not
+            # an unknown payment but the cap's to refuse (below, in the engine).
+            if remainder * entry.gross_amount > 0:
+                declarable.add(entry.id)
+                declaration = declarations.get(entry.id)
+                if declaration is None:
+                    if entry.invoice_date <= end:
+                        unknown.append({
+                            'cost_entry_id': str(entry.id), 'category_code': category.code, 'label': category.label,
+                            'document_number': entry.document_number, 'invoice_date': entry.invoice_date.isoformat(),
+                            'gross_amount': str(entry.gross_amount), 'remainder': str(abs(remainder))})
+                elif declaration.paid_on is not None and start <= declaration.paid_on <= end:
+                    declared_in, declared_on = remainder, declaration.paid_on
+                    paid += remainder
+            if paid + caught_up == 0:
+                continue
+            positions.append(WegCostPositionInput(
+                **base, charge_basis=CHARGE_PAYMENT_YEAR, paid_in_period=paid, declared_in_period=declared_in,
+                caught_up=caught_up, declared_date=declared_on,
+                evidence_dates=tuple(sorted({line.value_date for line in in_period} | set(caught_dates))),
+                charged_before=charge.charged, reserve_deducted_before=charge.reserve_deducted))
+
+        for declaration in extras.cost_payments:
+            if declaration.cost_entry_id not in declarable:
+                raise HTTPException(422, {
+                    'code': 'weg_cost_payment_not_declarable', 'cost_entry_id': str(declaration.cost_entry_id),
+                    'message': 'Die Zahlungserklärung gehört zu keiner Kostenposition, deren Zahlung noch offen ist. '
+                               'Bitte entfernen Sie die Erklärung und prüfen Sie die Bankzuordnungen.'})
+            if declaration.paid_on is not None and declaration.paid_on < start:
+                raise HTTPException(422, {
+                    'code': 'weg_cost_payment_before_period', 'cost_entry_id': str(declaration.cost_entry_id),
+                    'message': f'Die Zahlung kann nicht mit einem Datum vor dem Abrechnungszeitraum erklärt werden: '
+                               f'{declaration.paid_on:%d.%m.%Y} liegt vor dem {start:%d.%m.%Y}. Eine früher gezahlte '
+                               f'Position gehört in die Abrechnung des Jahres der Zahlung; bitte ordnen Sie einen '
+                               f'Bankumsatz zu oder erklären Sie ein Datum im Abrechnungszeitraum.'})
+            if declaration.bank_account_id is not None and declaration.bank_account_id not in accounts:
+                raise HTTPException(422, {
+                    'code': 'weg_cost_payment_account', 'cost_entry_id': str(declaration.cost_entry_id),
+                    'message': 'Die Zahlung kann nur von einem Gemeinschaftskonto (Girokonto oder Rücklagenkonto) '
+                               'dieses Abrechnungskreises erklärt werden.'})
+        debits = await payments.unassigned_debits(list(accounts), start, end)
+        if unknown or debits:
+            raise _payment_unknown_refusal(unknown, debits)
+
+        funded = await ReserveLedgerRepository(self._session, self._org_id).funded_amounts(
+            [position.cost_entry_id for position in positions])
+        return [replace(position, reserve_funded_amount=funded.get(position.cost_entry_id, zero))
+                for position in positions]
 
     async def _levy_inputs(
         self, run: SettlementRun, reserves: ReserveLedgerService, pay_svc, roster: set[str],
@@ -809,10 +999,11 @@ class WegSettlementService:
             OwnerLevyInput(owner_profile_id=allocation.owner_profile_id, special_levy_id=allocation.special_levy_id,
                            unit_id=allocation.unit_id, due_date=due, amount=allocation.amount)
             for allocation, due in allocations)
+        previous = await self._previous_assigned_month_statement(run.property_id, scope_id, run.period_start)
         paid = []
         for owner_id in sorted(roster | {str(levy.owner_profile_id) for levy in levies}):
             total = await pay_svc.derive_special_levy_total_for_period(
-                uuid.UUID(owner_id), run.period_start, run.period_end, property_id=run.property_id)
+                uuid.UUID(owner_id), run.period_start, run.period_end, property_id=run.property_id, previous=previous)
             if total:
                 paid.append(OwnerAdvanceInput(owner_profile_id=uuid.UUID(owner_id), plan_advance_total=total))
         return levies, tuple(paid)
@@ -852,12 +1043,13 @@ class WegSettlementService:
             self._session.add(self._line(run, owner.owner_profile_id, "PLAN_ADVANCE",
                                          "Soll-Vorschuesse (Wirtschaftsplan)", owner.plan_advance,
                                          sort, note="beschlossenes Soll")); sort += 1
+            # The Spitze is one amount per unit (#899); this line is the owner's share of the units the owner owns
+            # on the key date, 0.00 for an owner who owns none then.
             self._session.add(self._line(run, owner.owner_profile_id, "ABRECHNUNGSSPITZE",
                                          "Abrechnungsspitze (Nachschuss/Guthaben)" ,
                                          owner.abrechnungsspitze, sort,
-                                         note="Kosten + Ruecklage-Soll - Vorschuss-Soll - Sonderumlage-Soll (WEMoG, beschlussrelevant)"
-                                              if owner.levy_soll else
-                                              "Kosten + Ruecklage-Soll - Vorschuss-Soll (WEMoG, beschlussrelevant)")); sort += 1
+                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Ruecklage-Soll - "
+                                              "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorlaeufig)")); sort += 1
             if owner.subtotal_reserve != Decimal("0.00"):
                 self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_CONTRIBUTION",
                                              "Zufuehrung Erhaltungsruecklage (Ihr Anteil)",

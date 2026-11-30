@@ -15,6 +15,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from app.engine.types import (
+    CHARGE_PAYMENT_YEAR,
     AssetReportResult,
     EngineResult,
     PlanResult,
@@ -24,6 +25,8 @@ from app.engine.types import (
     WegSettlementInput,
     WirtschaftsplanInput,
 )
+
+from app.engine.weg import payment_year_charge
 
 MONEY = Decimal("0.01")
 QUOTA = Decimal("0.000001")
@@ -353,6 +356,20 @@ def build_weg_snapshot_payload(
                     "owner_distribution_key": p.owner_distribution_key,
                     "cost_group": p.cost_group,
                     "reserve_relevant": p.reserve_relevant,
+                    # A position charged by its payment (#903, engine m4.15.0) freezes what later statements need:
+                    # what was paid in the period, the declared part, what it caught up from closed years, the
+                    # reserve financing deducted and what the statements before had charged. A position charged by its service period has none.
+                    **({
+                        "charge_basis": p.charge_basis,
+                        "paid_in_period": _m(p.paid_in_period),
+                        "declared_in_period": _m(p.declared_in_period),
+                        "caught_up": _m(p.caught_up),
+                        "reserve_deducted": _m(payment_year_charge(p)[1]),
+                        "evidence_dates": [d.isoformat() for d in p.evidence_dates],
+                        "declared_date": p.declared_date.isoformat() if p.declared_date else None,
+                        "charged_before": _m(p.charged_before),
+                        "reserve_deducted_before": _m(p.reserve_deducted_before),
+                    } if p.charge_basis == CHARGE_PAYMENT_YEAR else {}),
                     "external_amounts": [
                         {
                             "unit_id": str(e.unit_id),
@@ -392,6 +409,16 @@ def build_weg_snapshot_payload(
                 }
                 for a in plan_reserve
             ],
+            # The Soll the Abrechnungsspitze subtracts, per UNIT (#899): the Hausgeld Soll of all owners of
+            # the unit and its planned reserve. Always present from engine m4.14.0, absent in older payloads.
+            "plan_units": [
+                {
+                    "unit_id": str(u.unit_id),
+                    "plan_advance_total": _m(u.plan_advance_total),
+                    "plan_reserve_total": _m(u.plan_reserve_total),
+                }
+                for u in sorted(inp.plan_units, key=lambda u: str(u.unit_id))
+            ],
             "paid_advances": [
                 {
                     "owner_profile_id": str(a.owner_profile_id),
@@ -419,6 +446,12 @@ def build_weg_snapshot_payload(
                 }
                 for a in sorted(inp.levy_paid, key=lambda a: str(a.owner_profile_id))
             ]} if inp.levy_paid else {}),
+            # The year before counted owner payments by the assigned month (#907, engine m4.16.0): its period. The key
+            # joins the payload of every statement that follows such a year, whether or not a payment was carried over
+            # from it, and of no other statement, so no other digest moves.
+            **({"payment_transition": {
+                "previous_period": {"start": inp.previous_period[0].isoformat(), "end": inp.previous_period[1].isoformat()},
+            }} if inp.previous_period else {}),
             "reserve": {
                 "opening_balance": _m(inp.reserve.opening_balance),
                 "withdrawals_total": _m(inp.reserve.withdrawals_total),
@@ -505,6 +538,25 @@ def build_weg_snapshot_payload(
                 "overrides_total": _m(result.reserve.overrides_total),
                 "late_cash_total": _m(result.reserve.late_cash_total),
             },
+            # The Abrechnungsspitze per unit and its recipients on the key date (#899), present from engine
+            # m4.14.0; an older payload has none and keeps its per-owner Spitzen.
+            "units": [
+                {
+                    "unit_id": str(u.unit_id),
+                    "unit_number": u.unit_number,
+                    "key_date": u.key_date.isoformat(),
+                    "cost_total": _m(u.cost_total),
+                    "plan_reserve_soll": _m(u.plan_reserve_soll),
+                    "plan_advance": _m(u.plan_advance),
+                    "levy_soll": _m(u.levy_soll),
+                    "abrechnungsspitze": _m(u.abrechnungsspitze),
+                    "recipients": [
+                        {"owner_profile_id": str(r.owner_profile_id), "amount": _m(r.amount)}
+                        for r in u.recipients
+                    ],
+                }
+                for u in sorted(result.units, key=lambda u: (u.unit_number, str(u.unit_id)))
+            ],
             "cost_total": _m(result.cost_total),
             "reserve_contributions_total": _m(result.reserve_contributions_total),
             "plan_advances_total": _m(result.plan_advances_total),
