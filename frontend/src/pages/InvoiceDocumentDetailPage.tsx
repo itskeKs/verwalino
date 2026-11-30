@@ -36,6 +36,7 @@ import { InvoiceProcessingExplanation, InvoiceProcessingStatus } from "../compon
 import { INVOICE_RETRY_FAILED, INVOICE_RETRY_REFUSED } from "../lib/invoiceProcessing";
 import { Badge } from "../components/ui/badge";
 import { formatDate, formatDateTime, formatDecimalMoney, formatIban, formatPercent, shown } from "../lib/format";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 /** Human-readable short label for source_format values from the e-invoice parser. */
 const FORMAT_LABELS: Record<string, string> = {
@@ -87,6 +88,7 @@ export function InvoiceDocumentDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   // Verify state
@@ -227,9 +229,9 @@ export function InvoiceDocumentDetailPage() {
       invoice_date: ext?.invoice_date ?? "",
       service_period_from: ext?.service_period_from ?? "",
       service_period_to: ext?.service_period_to ?? "",
-      gross_amount: ext?.gross_amount ?? "",
-      vat_amount: ext?.vat_amount ?? null,
-      vat_rate: ext?.vat_rate ?? null,
+      gross_amount: amountInputValue(ext?.gross_amount),
+      vat_amount: amountInputValue(ext?.vat_amount) || null,
+      vat_rate: amountInputValue(ext?.vat_rate) || null,
       document_number: ext?.document_number ?? null,
       owner_distribution_key: cat?.owner_distribution_key_default ?? null,
       tenant_distribution_key: cat?.tenant_distribution_key_default ?? null,
@@ -240,14 +242,23 @@ export function InvoiceDocumentDetailPage() {
     });
     setShowCostForm(true);
     setActionError(null);
+    setAmountError(null);
   }
 
   async function handleCostSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const amounts = amountReader();
+    const body = {
+      ...costForm, source_document_id: docId,
+      gross_amount: amounts.required("Bruttobetrag", costForm.gross_amount),
+      vat_amount: amounts.optional("USt-Betrag", costForm.vat_amount ?? "", null),
+      vat_rate: amounts.optional("USt-Satz", costForm.vat_rate ?? "", null),
+    };
+    setAmountError(amounts.refusal?.message ?? null);
+    if (amounts.refusal) return;
     setActionLoading(true);
     setActionError(null);
     try {
-      const body = { ...costForm, source_document_id: docId };
       const payload = JSON.stringify(body);
       if (costAttempt.current?.payload !== payload) {
         costAttempt.current = { payload, key: crypto.randomUUID() };
@@ -704,6 +715,7 @@ export function InvoiceDocumentDetailPage() {
                 type="text"
                 required
                 inputMode="decimal"
+                placeholder="700,00"
                 value={costForm.gross_amount}
                 onChange={(e) =>
                   setCostForm({ ...costForm, gross_amount: e.target.value })
@@ -770,6 +782,7 @@ export function InvoiceDocumentDetailPage() {
               </select>
             </label>
             <AccountingScopeSelector key={costForm.property_id} propertyId={costForm.property_id} value={costForm.accounting_scope_id} onChange={id => setCostForm({ ...costForm, accounting_scope_id: id })} />
+            {amountError && <p role="alert" className="error-text form-full-width">{amountError}</p>}
             <div className="form-actions">
               <button
                 type="submit"

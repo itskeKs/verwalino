@@ -22,8 +22,8 @@ nothing is stored or changed in a table. The trigger checks a successor only whe
 restores the previous body without touching any row: versions that were attached past a confirmed correction stay
 where they are.
 
-Revision ID: 0213
-Revises: 0212
+Revision ID: 0221
+Revises: 0220
 Create Date: 2026-11-29
 """
 from typing import Sequence, Union
@@ -31,8 +31,8 @@ from typing import Sequence, Union
 from alembic import op
 from sqlalchemy import text
 
-revision: str = "0213"
-down_revision: Union[str, None] = "0212"
+revision: str = "0221"
+down_revision: Union[str, None] = "0220"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

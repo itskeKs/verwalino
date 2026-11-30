@@ -189,6 +189,33 @@ it.each([
   });
 });
 
+it.each([
+  ["238,00", "19", "238.00", "19.00"], ["1.238,00", "19,5", "1238.00", "19.50"], ["238.00", "", "238.00", null],
+])("sends the receipt's typed gross %s and rate %s as %s and %s", async (gross, rate, sentGross, sentRate) => {
+  const create = await openInvoiceCostForPayload();
+  expect(screen.getByLabelText("Bruttobetrag *", { exact: true })).toHaveValue("100,00");
+  await fillInvoiceCostForm();
+  fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: gross } });
+  fireEvent.change(screen.getByLabelText("USt-Satz (%)"), { target: { value: rate } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
+  await screen.findByText("Saved invoice cost");
+  expect(create.mock.calls[0][0]).toMatchObject({ gross_amount: sentGross, vat_rate: sentRate, vat_amount: null });
+});
+
+it("keeps an invalid receipt amount, names its field in German and sends nothing", async () => {
+  const create = await openInvoiceCostForPayload();
+  await fillInvoiceCostForm();
+  fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: "23x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bruttobetrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(screen.getByLabelText("Bruttobetrag *", { exact: true })).toHaveValue("23x");
+  expect(create).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Bruttobetrag *", { exact: true }), { target: { value: "238,00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf erstellen" }));
+  await screen.findByText("Saved invoice cost");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 
 // ---- what the screen says when the model-assisted processing did not produce a proposal (issue #500) ----
 

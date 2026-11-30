@@ -44,7 +44,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from app.engine.fristen import FederalState, owner_due_date, public_holidays, third_working_day
+from app.engine.fristen import FederalState, owner_installment_due_date, public_holidays, third_working_day
 
 from app.engine.periods import (
     PLAN_MAX_INSTALMENTS, build_owner_cover, day_count, owner_at, plan_instalment_count,
@@ -52,7 +52,7 @@ from app.engine.periods import (
 from app.engine.types import OwnerPeriodInput
 from app.engine.rounding import (
     CENT, advance_attributions_through, annual_advance_share_for_period,
-    distribute_amount, monthly_advance_share_for_period,
+    distribute_amount, monthly_advance_share_for_period, round_money as _money,
 )
 
 AdvanceMode = Literal["COMBINED", "SEPARATE"]
@@ -81,10 +81,6 @@ PT_RUECKLAGENANTEIL = "RUECKLAGENANTEIL"
 PT_SONDERZAHLUNG = "SONDERZAHLUNG"
 PT_NACHZAHLUNG = "NACHZAHLUNG"
 PT_KAUTION = "KAUTION"
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT)
 
 
 def _months_in_period(period_start: date, period_end: date) -> list[tuple[int, int]]:
@@ -421,17 +417,19 @@ def owner_expected_charges(
     Wirtschaftsplan engine splits into as well, so a short plan charges its whole
     amount, #602). Without plan_end the plan period is unknown, not short: the
     twelve installments of a full year apply. The volume stays with its unit.
-    Dated ownership assigns each month's installment
-    to that month's owners, splitting a transfer month by inclusive owner-days
-    and concurrent successors by positive mea_share. A month the plan starts or ends
-    in is shared by the days of that month INSIDE the plan period only (#662): an owner
-    who sold before the plan started, or buys after it ended, owes nothing of it, and a
-    transfer inside such a month splits by the plan days. Continuing co-owners retain
-    their frozen cents; only departed owners' rates pass to successors. Ambiguous
-    transfers fail instead of moving other shares. Each holder carries one rate
-    per installment, so one walk from the plan's beginning applies every
-    transfer to all installments and month k uses installment k.
-    Largest-remainder rounding preserves the unit total.
+
+    An installment is owed in full by whoever owns the unit on its due date (#898): the
+    regular due date of its month (`owner_due_date`), moved to the plan's first working
+    day when it lies before the plan and to the plan's last day when it lies after it
+    (`owner_installment_due_date`). That date is also the `due_date` of the charge.
+    Nothing is split by days; an owner who sold before the date owes nothing of the
+    installment, one who sold after it owes all of it. Concurrent co-owners owe what
+    their own frozen advance and the shares passed to them make. Continuing co-owners
+    retain their frozen cents; only departed owners' rates pass to successors. Ambiguous
+    transfers fail instead of moving other shares, and so does a unit without an owner on
+    a day of the plan months, whether a due date falls on it or not. Each holder carries
+    one rate per installment, so one walk from the plan's beginning applies every
+    transfer to all installments and installment k is read at the due date of month k.
     Without history, retain each frozen owner's own installments.
 
     [F6-5] no finalized plan => caller passes no advance_lines => empty Soll
@@ -443,6 +441,8 @@ def owner_expected_charges(
     count = PLAN_MAX_INSTALMENTS if plan_end is None else plan_instalment_count(first_month, plan_end)
     installments = [(ln, distribute_amount(ln.annual_amount, [Decimal(1)] * count)) for ln in advance_lines]
     months = _months_in_period(first_month, period_end)[:count]
+    due_dates = [owner_installment_due_date(year, month, monthly_due_day, plan_start=plan_start, plan_end=plan_end,
+                                            federal_state=federal_state) for year, month in months]
     monthly_totals = [Decimal("0.00")] * len(months)
     if owner_periods is None:
         for k in range(len(months)):
@@ -456,64 +456,64 @@ def owner_expected_charges(
                 raise ValueError("Hausgeld plan line has no unit")
             unit_lines.setdefault(ln.unit_id, []).append((ln.owner_profile_id, amounts))
         for unit, lines_here in sorted(unit_lines.items(), key=lambda pair: str(pair[0])):
-            unit_totals = [sum((amounts[k] for _, amounts in lines_here), Decimal(0)) for k in range(len(months))]
-            nonzero = [k for k, total in enumerate(unit_totals) if total]
+            nonzero = [k for k in range(len(months)) if any(amounts[k] for _, amounts in lines_here)]
             if not nonzero:
                 continue
-            # Each holder carries one rate per installment index, so one walk
-            # from the plan start applies every transfer to all installments.
+            last = nonzero[-1]
+            # The days of the plan months up to the last installment need an owner (the unit is never
+            # owner-less); the plan days only, and a due date a weekend pushed into the next month too.
+            first_day = _month_bounds(*months[0])[0]
+            last_day = _month_bounds(*months[last])[1]
+            if plan_start is not None:
+                first_day = max(first_day, plan_start)
+            if plan_end is not None:
+                last_day = min(last_day, plan_end)
+            last_day = max(last_day, *due_dates[:last + 1])
+            cover = build_owner_cover(unit, first_day, last_day, owner_periods)
+            boundaries = sorted({first_day, *(p.start for p in cover),
+                *(date.fromordinal(p.end.toordinal() + 1) for p in cover if p.end < last_day)})
+            # Each holder carries one rate per installment index, so one walk from the plan
+            # start applies every transfer to all installments.
             previous = {oid: list(amounts) for oid, amounts in lines_here}
-            for k, (year, month) in enumerate(months[:nonzero[-1] + 1]):
-                m_first, m_last = _month_bounds(year, month)
-                # Only the plan days of the month are shared; the plan period is unknown
-                # (and the month whole) when the caller names no plan start or end.
-                if plan_start is not None:
-                    m_first = max(m_first, plan_start)
-                if plan_end is not None:
-                    m_last = min(m_last, plan_end)
-                cover = build_owner_cover(unit, m_first, m_last, owner_periods)
-                boundaries = sorted({m_first, *(p.start for p in cover),
-                    *(date.fromordinal(p.end.toordinal() + 1) for p in cover if p.end < m_last)})
-                weights: dict[uuid.UUID, Decimal] = {}
-                for i, start in enumerate(boundaries):
-                    end = boundaries[i + 1].toordinal() - 1 if i + 1 < len(boundaries) else m_last.toordinal()
-                    owners = owner_at(owner_periods, unit, start)
-                    if len(owners) > 1 and any(o.mea_share is None or o.mea_share <= 0 for o in owners):
-                        raise ValueError("Co-ownership requires positive shares for Hausgeld")
-                    active = {o.owner_profile_id for o in owners}
-                    rates = {oid: vector for oid, vector in previous.items() if oid in active}
-                    departed = set(previous) - active
-                    successors = [o for o in owners if o.owner_profile_id not in previous]
-                    # A sole remaining co-owner is an unambiguous full buyer.
-                    if departed and not successors and len(owners) == 1:
-                        successors = owners
-                    if bool(departed) != bool(successors):
-                        raise ValueError("Ownership does not identify successors of the frozen advances")
-                    if len(departed) > 1 and len(successors) > 1:
-                        raise ValueError("Several concurrent transfers do not identify individual successors")
-                    if successors:
-                        shares = [o.mea_share if len(successors) > 1 else Decimal(1) for o in successors]
-                        received = {o.owner_profile_id: list(rates.get(o.owner_profile_id, [Decimal(0)] * count))
-                            for o in successors}
-                        for c in range(count):
-                            transferred = sum((previous[oid][c] for oid in departed), Decimal(0))
-                            for op, amount in zip(successors, distribute_amount(transferred, shares)):
-                                received[op.owner_profile_id][c] += amount
-                        rates.update(received)
-                    previous = rates
-                    for oid, vector in rates.items():
-                        weights[oid] = weights.get(oid, Decimal(0)) + vector[k] * (end - start.toordinal() + 1)
-                if unit_totals[k]:
-                    ids = sorted(weights, key=str)
-                    amounts = distribute_amount(unit_totals[k], [weights[oid] for oid in ids])
-                    monthly_totals[k] += dict(zip(ids, amounts)).get(owner_profile_id, Decimal(0))
-    for (year, month), monthly_total in zip(months, monthly_totals):
+            held: list[tuple[date, dict[uuid.UUID, list[Decimal]]]] = []
+            for start in boundaries:
+                owners = owner_at(owner_periods, unit, start)
+                if len(owners) > 1 and any(o.mea_share is None or o.mea_share <= 0 for o in owners):
+                    raise ValueError("Co-ownership requires positive shares for Hausgeld")
+                active = {o.owner_profile_id for o in owners}
+                rates = {oid: vector for oid, vector in previous.items() if oid in active}
+                departed = set(previous) - active
+                successors = [o for o in owners if o.owner_profile_id not in previous]
+                # A sole remaining co-owner is an unambiguous full buyer.
+                if departed and not successors and len(owners) == 1:
+                    successors = owners
+                if bool(departed) != bool(successors):
+                    raise ValueError("Ownership does not identify successors of the frozen advances")
+                if len(departed) > 1 and len(successors) > 1:
+                    raise ValueError("Several concurrent transfers do not identify individual successors")
+                if successors:
+                    shares = [o.mea_share if len(successors) > 1 else Decimal(1) for o in successors]
+                    received = {o.owner_profile_id: list(rates.get(o.owner_profile_id, [Decimal(0)] * count))
+                        for o in successors}
+                    for c in range(count):
+                        transferred = sum((previous[oid][c] for oid in departed), Decimal(0))
+                        for op, amount in zip(successors, distribute_amount(transferred, shares)):
+                            received[op.owner_profile_id][c] += amount
+                    rates.update(received)
+                previous = rates
+                held.append((start, rates))
+            for k in range(last + 1):
+                # The holders on the due date of installment k, each with the rate of installment k.
+                rates = next((holders for since, holders in reversed(held) if since <= due_dates[k]), held[0][1])
+                if owner_profile_id in rates:
+                    monthly_totals[k] += rates[owner_profile_id][k]
+    for (year, month), monthly_total, due in zip(months, monthly_totals, due_dates):
         days_in_month = day_count(*_month_bounds(year, month))
         if monthly_total and (year, month) >= (period_start.year, period_start.month):
             charges.append(ExpectedCharge(period_year=year, period_month=month,
                 payment_type=PT_HAUSGELD_VORSCHUSS, amount=monthly_total,
                 owner_profile_id=owner_profile_id, days_occupied=days_in_month, days_in_month=days_in_month,
-                due_date=owner_due_date(year, month, monthly_due_day, federal_state=federal_state)))
+                due_date=due))
     return charges
 
 
@@ -1050,12 +1050,19 @@ def derive_advance_credits_for_period(
     their snapshots actually credited. Open drafts may share an outstanding
     adjustment until one finalizes; the final window receives the remainder.
     With fixed lease dates and payments each substitution is zero.
+
+    A finalized window of the same bounds (another accounting scope's: the
+    database allows identical periods across scopes) credited these very days:
+    what it froze, summed over all such windows, is credited already, so this
+    statement credits the share of its days less that, and the credits of
+    all statements of one lease add up to what was paid.
     """
     if not period_start.year <= filt.year <= period_end.year:
         return ()
     active = [p for p in payments if filt.matches(p)]
     frozen = [credit for credit in finalized_credits if credit.year == filt.year
-              and (credit.period_end < period_start or credit.period_start > period_end)]
+              and (credit.period_end < period_start or credit.period_start > period_end
+                   or (credit.period_start, credit.period_end) == (period_start, period_end))]
     signed_buckets = tenant_refund_buckets(active, frozen) if filt.types & _TENANT_ADVANCE_TYPES else set()
     year_start = date(filt.year, 1, 1)
     credits = []
@@ -1095,12 +1102,21 @@ def derive_advance_credits_for_period(
 
         amount = share(total, period_start, period_end)
         combined_amount, unallocated_amount = attributions(period_start, period_end)
+        # What the statements of one window froze for this month, summed: several can share their bounds.
+        windows: dict[tuple[date, date], list[Decimal]] = {}
         for previous in frozen:
             if previous.month == month:
-                amount += share(total, previous.period_start, previous.period_end) - previous.amount
-                prior_combined, prior_unallocated = attributions(previous.period_start, previous.period_end)
-                combined_amount += prior_combined - previous.combined_amount
-                unallocated_amount += prior_unallocated - previous.unallocated_amount
+                sums = windows.setdefault((previous.period_start, previous.period_end), [Decimal("0.00")] * 3)
+                sums[0] += previous.amount
+                sums[1] += previous.combined_amount
+                sums[2] += previous.unallocated_amount
+        for (start, end), (credited, credited_combined, credited_unallocated) in windows.items():
+            # The share of this statement's own days is the one above: only what is credited is taken from it.
+            own = (start, end) == (period_start, period_end)
+            prior_combined, prior_unallocated = (Decimal("0.00"),) * 2 if own else attributions(start, end)
+            amount += (Decimal("0.00") if own else share(total, start, end)) - credited
+            combined_amount += prior_combined - credited_combined
+            unallocated_amount += prior_unallocated - credited_unallocated
         # Freeze even a zero refund credit so a later reversal can reconcile it.
         if not signed:
             amount = max(Decimal("0.00"), amount)

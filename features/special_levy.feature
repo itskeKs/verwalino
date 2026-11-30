@@ -79,9 +79,21 @@ Feature: Special levy
       | 360   |
 
   @browser
+  Scenario Outline: A missing accounting scope is named by the levy form at <width> pixels
+    When the manager clicks create without an accounting scope in the browser at <width> pixels
+    Then the browser names the Abrechnungskreis of the levy form and retains the inputs
+    And no special levy has been created
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  @browser
   Scenario Outline: The manager creates and follows the resolution levy at <width> pixels
     When the manager creates the roof repair levy in the browser at <width> pixels
-    Then the levy links to the meeting of 15 May and TOP 3
+    Then the browser confirms the saved levy and empties the amount
+    And the levy links to the meeting of 15 May and TOP 3
     And the register links back to the levy due on 1 July
 
     Examples:

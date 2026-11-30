@@ -19,6 +19,9 @@ from tests.test_scoped_dunning import grant
 
 pytestmark = pytest.mark.asyncio
 ANLAGE_V = '/api/reports/property-year/anlage-v'
+WEG_ANLAGE_V_REFUSAL = {'detail': (
+    'Die Anlage V ist das Steuerformular eines Eigentümers, der seine Einheit vermietet, '
+    'nicht der Gemeinschaft. Für ein WEG-Objekt wird sie nicht angeboten.')}
 
 
 async def fixture(session, seed, *, bound=True, management_type='MISCH', whole=True,
@@ -489,15 +492,9 @@ async def test_booked_reserve_payout_finances_the_repair_without_reducing_year_i
     rows = list(csv.reader(io.StringIO(response.content.decode('utf-8-sig')), delimiter=';'))
     payout = next(row for row in rows if row[3] == 'RUECKLAGENENTNAHME')
     assert (payout[2], payout[-1]) == ('Durchlaufend', '-8000,00')
+    # The community's Anlage V is not offered: it is the form of an owner who lets a unit.
     response = await api.get(ANLAGE_V, params=params)
-    assert response.status_code == 200, response.text
-    summary = response.json()
-    payout = next(row for row in summary['unmapped'] if row['code'] == 'RUECKLAGENENTNAHME')
-    assert (payout['section'], payout['amount']) == ('Einnahmen', '-8000.00')
-    assert payout['note'].startswith('[§/fachlich] Durchlaufend:')
-    assert [(row['unmapped_total'], row['report_total'], row['difference'])
-            for row in summary['reconciliation']] == [
-                ('24000.00', '24000.00', '0.00'), ('0.00', '8000.00', '0.00')]
+    assert (response.status_code, response.json()) == (422, WEG_ANLAGE_V_REFUSAL)
 
 
 async def test_anlage_v_summary_foreign_unknown_and_unauthenticated_requests_keep_report_guards(migrator_session, scope_seed, seed_data):
@@ -513,6 +510,42 @@ async def test_anlage_v_summary_foreign_unknown_and_unauthenticated_requests_kee
         assert (await api.get(ANLAGE_V, params=query(ids, year=0))).status_code == 422
         assert (await api.get(ANLAGE_V, params=query(ids, accounting_scope_id=str(uuid.uuid4())))).status_code == 404
         assert (await api.get(ANLAGE_V, params={'property_id': str(ids['property']), 'year': 2026})).status_code == 409
+
+
+@pytest.mark.parametrize('management_type,scope_type', [('MIET', 'MIET'), ('MISCH', 'MIET'), ('WEG', 'WEG')])
+async def test_anlage_v_is_refused_only_for_a_weg_property(migrator_session, scope_seed, management_type, scope_type):
+    ids = await fixture(migrator_session, scope_seed, management_type=management_type, scope_type=scope_type)
+    await payment(migrator_session, ids, '10.01', kind='HAUSGELD_VORSCHUSS' if management_type == 'WEG' else 'KALTMIETE')
+    await ready(migrator_session, ids)
+    await grant(ids, ['read', 'export'])
+    async with client(ids) as api:
+        # The community's year overview stays available whatever the management type.
+        assert (await report(api, ids)).status_code == 200
+        assert (await api.get('/api/reports/property-year.csv', params=query(ids))).status_code == 200
+        for path in (ANLAGE_V, ANLAGE_V + '.csv'):
+            response = await api.get(path, params=query(ids))
+            if management_type == 'WEG':
+                assert (response.status_code, response.json()) == (422, WEG_ANLAGE_V_REFUSAL), path
+            else:
+                assert response.status_code == 200, (path, response.text)
+
+
+async def test_the_weg_refusal_of_anlage_v_discloses_nothing_to_other_callers(migrator_session, scope_seed, seed_data):
+    ids = await fixture(migrator_session, scope_seed, management_type='WEG', scope_type='WEG')
+    await ready(migrator_session, ids)
+    await grant(ids, ['read', 'export'])
+    foreign = {'org': seed_data['org_b_id'], 'clerk': seed_data['user_b_admin_id']}
+    async with client(foreign) as api:
+        for path in (ANLAGE_V, ANLAGE_V + '.csv'):
+            assert (await api.get(path, params=query(ids))).status_code == 404, path
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as api:
+        for path in (ANLAGE_V, ANLAGE_V + '.csv'):
+            assert (await api.get(path, params=query(ids))).status_code == 401, path
+    async with client(ids) as api:
+        # An unknown scope and a missing scope are answered as for any property before the management type is looked at.
+        for path in (ANLAGE_V, ANLAGE_V + '.csv'):
+            assert (await api.get(path, params=query(ids, accounting_scope_id=str(uuid.uuid4())))).status_code == 404, path
+            assert (await api.get(path, params={'property_id': str(ids['property']), 'year': 2026})).status_code == 409, path
 
 
 async def test_read_access_is_enough_for_anlage_v_summary(migrator_session, scope_seed):
@@ -540,9 +573,10 @@ async def test_anlage_v_summary_reuses_live_authority_and_complete_sources(migra
 
 
 @pytest.mark.parametrize('management_type,expected,unassigned', [
-    ('MIET', '160.00', '0.00'), ('MISCH', '160.00', '0.00'), ('WEG', '625.00', '465.00'),
+    ('MIET', '160.00', '0.00'), ('MISCH', '160.00', '0.00'),
+    ('WEG', '625.00', None),  # no Anlage V for a WEG property: only the overview and its CSV
 ])
-async def test_owner_receipts_and_refunds_count_only_for_weg_in_reports_and_both_csvs(
+async def test_owner_receipts_and_refunds_count_only_for_weg_in_the_overview_and_its_csv(
     migrator_session, scope_seed, management_type, expected, unassigned,
 ):
     import csv
@@ -567,14 +601,21 @@ async def test_owner_receipts_and_refunds_count_only_for_weg_in_reports_and_both
         body = response.json()
         assert body['income_total'] == body['balance'] == expected
         assert next(row['amount'] for row in body['income'] if row['payment_type'] == 'KAUTION') == '2000.00'
-        response = await api.get(ANLAGE_V, params=query(ids))
-        assert response.status_code == 200, response.text
-        summary = response.json()
-        assert [(row['mapped_total'], row['unmapped_total'], row['report_total'], row['difference'])
-                for row in summary['reconciliation']][0] == ('160.00', unassigned, expected, '0.00')
-        assert next(row['amount'] for row in summary['lines'] if row['key'] == 'levies') == '60.00'
-        for path, column, total_label in [('/api/reports/property-year.csv', 2, 'Einnahmen gesamt'),
-                                          (ANLAGE_V + '.csv', 4, 'Jahresübersicht gesamt')]:
+        if unassigned is None:
+            for path in (ANLAGE_V, ANLAGE_V + '.csv'):
+                response = await api.get(path, params=query(ids))
+                assert (response.status_code, response.json()) == (422, WEG_ANLAGE_V_REFUSAL), path
+        else:
+            response = await api.get(ANLAGE_V, params=query(ids))
+            assert response.status_code == 200, response.text
+            summary = response.json()
+            assert [(row['mapped_total'], row['unmapped_total'], row['report_total'], row['difference'])
+                    for row in summary['reconciliation']][0] == ('160.00', unassigned, expected, '0.00')
+            assert next(row['amount'] for row in summary['lines'] if row['key'] == 'levies') == '60.00'
+        csv_exports = [('/api/reports/property-year.csv', 2, 'Einnahmen gesamt')]
+        if unassigned is not None:
+            csv_exports.append((ANLAGE_V + '.csv', 4, 'Jahresübersicht gesamt'))
+        for path, column, total_label in csv_exports:
             response = await api.get(path, params=query(ids))
             assert response.status_code == 200, response.text
             rows = list(csv.reader(io.StringIO(response.content.decode('utf-8-sig')), delimiter=';'))

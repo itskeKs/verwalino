@@ -1867,7 +1867,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0213"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0221"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:
@@ -3333,11 +3333,34 @@ def test_the_property_an_owner_account_reads_payments_for_comes_from_the_request
 
     asked, scope, plan = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     read = PaymentService.owner_payments_property
-    assert read(SimpleNamespace(property_id=scope), SimpleNamespace(property_id=plan), asked) == asked
+    # A property asked for is read when the scope and the plan name the same one, or when they name none.
+    assert read(SimpleNamespace(property_id=asked), SimpleNamespace(property_id=asked), asked) == asked
+    assert read(SimpleNamespace(property_id=asked), None, asked) == asked
+    assert read(None, SimpleNamespace(property_id=asked), asked) == asked
+    assert read(None, None, asked) == asked
     assert read(SimpleNamespace(property_id=scope), SimpleNamespace(property_id=plan)) == scope
     assert read(None, SimpleNamespace(property_id=plan)) == plan
     # Without a property, a scope and a plan the account is the owner's over every property.
     assert read(None, None) is None
+
+
+@pytest.mark.no_db
+def test_an_owner_account_refuses_a_property_that_differs_from_its_scope_or_its_plan():
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    from app.services.payment_service import PaymentService
+
+    asked, other = uuid.uuid4(), uuid.uuid4()
+    read = PaymentService.owner_payments_property
+    for sphere, plan, detail in (
+        (SimpleNamespace(property_id=other), None, "Property differs from accounting scope"),
+        (SimpleNamespace(property_id=other), SimpleNamespace(property_id=asked), "Property differs from accounting scope"),
+        (None, SimpleNamespace(property_id=other), "Property differs from economic plan"),
+        (SimpleNamespace(property_id=asked), SimpleNamespace(property_id=other), "Property differs from economic plan"),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            read(sphere, plan, asked)
+        assert (refused.value.status_code, refused.value.detail) == (422, detail)
 
 
 @pytest.mark.no_db
@@ -3366,3 +3389,158 @@ def test_an_owner_notice_takes_the_property_its_payments_were_read_for_or_else_t
         with pytest.raises(HTTPException) as refused:
             owned(None, march, payments)
         assert refused.value.status_code == 422
+
+
+# ===========================================================================
+# An owner notice names its creditor and the administrator who writes for it (#799)
+# ===========================================================================
+async def _owner_creditor_letter(api, levy_db, ids):
+    """An issued owner notice of the levy fixture's WEG in Gartenstraße 5 (owner Erika Meier) and its PDF text."""
+    from tests.test_special_levy import create
+
+    await levy_db.execute(text("UPDATE property SET name='Gartenstraße 5', street='Gartenstraße 5', "
+                               "zip_code='10115', city='Berlin' WHERE id=:property"), ids)
+    await levy_db.execute(text("UPDATE person SET first_name='Erika', last_name='Meier' "
+                               "WHERE id=(SELECT person_id FROM owner_profile WHERE id=:owner)"),
+                          {"owner": ids["owners"][0]})
+    await levy_db.commit()
+    await create(api, ids, due_date="2026-06-15")
+    notice = await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"))
+    pdf = await api.get(f"/api/dunning/{notice['id']}/pdf")
+    assert pdf.status_code == 200, pdf.text
+    return notice, " ".join(_pdf_text(pdf.content).split())
+
+
+@pytest.mark.asyncio
+async def test_an_issued_owner_notice_names_the_community_and_the_organization_that_represents_it(levy_db, levy_fixture):
+    from tests.test_special_levy import client
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    organization = await levy_db.scalar(text("SELECT name FROM organization WHERE id=:org"), ids)
+    assert organization
+    async with client(ids, "actor") as api:
+        notice, letter = await _owner_creditor_letter(api, levy_db, ids)
+    # The community is the property; the administrator who writes for it is the organization that issued.
+    assert "Gemeinschaft der Wohnungseigentümer Gartenstraße 5, 10115 Berlin" in letter
+    assert f"vertreten durch {organization}" in letter
+    assert "Erika Meier" in letter
+
+
+@pytest.mark.asyncio
+async def test_an_issued_owner_notice_keeps_its_creditor_when_the_property_or_the_organization_is_renamed(
+        levy_db, levy_fixture):
+    from tests.test_special_levy import client
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    organization = await levy_db.scalar(text("SELECT name FROM organization WHERE id=:org"), ids)
+    try:
+        async with client(ids, "actor") as api:
+            notice, letter = await _owner_creditor_letter(api, levy_db, ids)
+            assert "Gemeinschaft der Wohnungseigentümer Gartenstraße 5, 10115 Berlin" in letter
+            assert f"vertreten durch {organization}" in letter
+            await levy_db.execute(text("UPDATE property SET name='Birkenweg 1', street='Birkenweg 1', "
+                                       "zip_code='80331', city='München' WHERE id=:property"), ids)
+            await levy_db.execute(text("UPDATE organization SET name='Neue Verwaltung KG' WHERE id=:org"), ids)
+            await levy_db.commit()
+            again = await api.get(f"/api/dunning/{notice['id']}/pdf")
+        assert " ".join(_pdf_text(again.content).split()) == letter
+        assert "Birkenweg" not in letter and "Neue Verwaltung" not in letter
+    finally:
+        await levy_db.execute(text("UPDATE organization SET name=:name WHERE id=:org"), {**ids, "name": organization})
+        await levy_db.commit()
+
+
+@pytest.mark.asyncio
+async def test_an_issued_tenant_notice_names_neither_a_community_nor_a_representative(client_a_admin, m7_seed, rent_db):
+    created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+    assert created.status_code == 201, created.text
+    notice_id = created.json()["id"]
+    assert (await client_a_admin.post(f"/api/dunning/{notice_id}/issue")).status_code == 200
+
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    values = await rent_db.scalar(
+        text("SELECT frozen_display_names->'values' FROM dunning_notice WHERE id=:id"), {"id": uuid.UUID(notice_id)})
+    assert not values.get("weg_property") and not values.get("organization_name")
+    letter = " ".join(_pdf_text((await client_a_admin.get(f"/api/dunning/{notice_id}/pdf")).content).split())
+    assert "Gemeinschaft der Wohnungseigentümer" not in letter and "vertreten durch" not in letter
+    assert "auf das folgende Konto" in letter and M7_IBAN in letter
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("management_type,has_community", [
+    ("WEG", True), ("MISCH", True), ("SEV", False), ("MIET", False)])
+async def test_an_owner_notice_names_a_community_only_for_a_property_managed_as_one(
+        ownership_world, management_type, has_community):
+    """Owner payments can be booked on any property, so an owner notice can belong to a rental or a single-owner
+    (SEV) property: only a WEG or a mixed property has a community of owners to name as creditor."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+            cur.execute("UPDATE property SET management_type=%s, name='Haus Birke', street='Gartenstraße 5', "
+                        "zip_code='10115', city='Berlin' WHERE id=%s", (management_type, w["property"]))
+        _insert_owner_refund(w, w["property"], IBAN_A)
+        created = await api.post("/api/dunning/owner", json={"owner_profile_id": w["seller"], **MARCH_NOTICE})
+        assert created.status_code == 201, created.text
+        notice = created.json()
+        assert _stored_property(notice) == w["property"]
+        assert (await api.post(f"/api/dunning/{notice['id']}/issue")).status_code == 200
+        pdf = await api.get(f"/api/dunning/{notice['id']}/pdf")
+    assert pdf.status_code == 200, pdf.text
+    letter = " ".join(_pdf_text(pdf.content).split())
+    assert "seller T26 synthetic" in letter and "100,00" in letter
+    if has_community:
+        assert "Gemeinschaft der Wohnungseigentümer Haus Birke, Gartenstraße 5, 10115 Berlin" in letter
+        assert "vertreten durch T26 synthetic" in letter
+    else:
+        assert "Gemeinschaft der Wohnungseigentümer" not in letter
+        assert "vertreten durch" not in letter and "Gläubiger" not in letter
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frozen", [
+    # Issued before the creditor was frozen: the block holds the addressee only.
+    {"schema_version": 1, "values": {"person_name": "Erika Meier", "person_address": "", "organization_name": ""}},
+    # Issued before names were frozen at all: they are read live, and the live values never name a creditor.
+    None,
+])
+async def test_an_owner_notice_issued_before_the_creditor_was_frozen_renders_without_one(frozen):
+    from types import SimpleNamespace
+    from app.services.dunning_service import DunningService
+
+    service = DunningService(None, uuid.uuid4(), uuid.uuid4())
+
+    async def name(notice):
+        return "Erika Meier"
+
+    async def address(notice):
+        return ""
+
+    service.resolve_person_name, service.resolve_person_address = name, address
+    names = await service.render_display_names(SimpleNamespace(status="issued", frozen_display_names=frozen))
+    assert (names.person_name, names.weg_property, names.organization_name) == ("Erika Meier", "", "")
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("name,street,zip_code,city,expected", [
+    ("Birkenhof", "Gartenstraße 5", "10115", "Berlin", "Birkenhof, Gartenstraße 5, 10115 Berlin"),
+    # A property named after its street is not said twice.
+    ("Gartenstraße 5", "Gartenstraße 5", "10115", "Berlin", "Gartenstraße 5, 10115 Berlin"),
+    ("Gartenstraße 5", "Gartenstraße 5", "", "", "Gartenstraße 5"),
+    # A name that only begins like the street keeps its place: it names the property, not the street.
+    ("Garten", "Gartenstraße 5", "10115", "Berlin", "Garten, Gartenstraße 5, 10115 Berlin"),
+    ("Gartenstraße", "Gartenstraße 5", "", "", "Gartenstraße, Gartenstraße 5"),
+    ("Birkenhof", "", "10115", "Berlin", "Birkenhof, 10115 Berlin"),
+    ("Birkenhof", "", "", "", "Birkenhof"),
+])
+def test_the_community_is_designated_by_the_name_and_the_address_of_its_property(name, street, zip_code, city, expected):
+    from types import SimpleNamespace
+    from app.services.dunning_service import DunningService
+
+    prop = SimpleNamespace(name=name, street=street, zip_code=zip_code, city=city)
+    assert DunningService._weg_designation(prop) == expected

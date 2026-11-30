@@ -7,9 +7,11 @@ rows through the ordinary single-payment path (`PaymentService.create_draft` and
 transaction: one refused row books nothing.
 
 A month counts as booked when the owner statement would assign a booked, not reversed Hausgeld
-payment of that owner on the plan's property to it (`PaymentService.booked_hausgeld_months`: the
+payment of that owner on the plan's property to it (`PaymentService.hausgeld_months`: the
 statement's own payment load and period scoping; a payment without a month counts by its value
-date); it is neither offered nor bookable again. `book` takes the
+date); it is neither offered nor bookable again. A month that has a Hausgeld payment still in draft
+is offered as a draft and refused until that draft is booked or discarded, so booking the draft
+later cannot book the month twice. `book` takes the
 organization-wide financial input lock before it reads that state, so two identical requests at
 the same moment book once and the second one is refused.
 """
@@ -48,6 +50,7 @@ class HausgeldRow:
     amount: Decimal
     value_date: date
     booked: bool
+    draft: bool
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,12 @@ class HausgeldBookingService:
             if offer[key].booked:
                 raise _error(409, "HAUSGELD_MONTH_BOOKED",
                              f"Für diesen Eigentümer ist der Monat {key[2]:02d}/{key[1]} bereits gebucht.")
+        for key in keys:
+            if offer[key].draft:
+                raise _error(409, "HAUSGELD_MONTH_DRAFT",
+                             f"Für diesen Eigentümer gibt es zum Monat {key[2]:02d}/{key[1]} bereits einen "
+                             "Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, "
+                             "bevor Sie den Monat hier buchen.")
 
         payments = PaymentService(self._session, self._org_id, self._user_id)
         booked: list[Payment] = []
@@ -144,7 +153,7 @@ class HausgeldBookingService:
     async def _rows(self, plan: EconomicPlan) -> list[HausgeldRow]:
         payments = PaymentService(self._session, self._org_id, self._user_id)
         charges = await payments.plan_hausgeld_charges(plan)
-        booked = await payments.booked_hausgeld_months(plan, {charge.owner_profile_id for charge in charges})
+        months = await payments.hausgeld_months(plan, {charge.owner_profile_id for charge in charges})
         due_day = plan.monthly_due_day or 1
         return sorted((
             HausgeldRow(
@@ -153,6 +162,7 @@ class HausgeldBookingService:
                 # The plan's due day of the month, clamped to its last day; the user may change it per row.
                 value_date=date(charge.period_year, charge.period_month,
                                 min(due_day, monthrange(charge.period_year, charge.period_month)[1])),
-                booked=(charge.owner_profile_id, charge.period_year, charge.period_month) in booked)
+                booked=(charge.owner_profile_id, charge.period_year, charge.period_month) in months.booked,
+                draft=(charge.owner_profile_id, charge.period_year, charge.period_month) in months.draft)
             for charge in charges
         ), key=lambda row: (row.period_year, row.period_month, str(row.owner_profile_id)))

@@ -27,6 +27,7 @@ interface Failure { message: string; code?: string }
 const failure = (error: unknown): Failure => ({ message: errorText(error), code: error instanceof ApiError ? error.code : undefined });
 const sameCause = (code: string | undefined, other: Failure | null) => code !== undefined && other?.code === code;
 const missingResolutionMessage = "Eine Sonderumlage braucht einen Beschluss.";
+const prepareScopeLabel = "Abrechnungskreis der Sonderumlage";
 
 export default function SpecialLeviesPage() {
   const [searchParams] = useSearchParams();
@@ -52,6 +53,8 @@ export default function SpecialLeviesPage() {
   const [rows, setRows] = useState<SpecialLevy[]>([]);
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [scopeMissing, setScopeMissing] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const [listError, setListError] = useState<Failure | null>(null);
   const [revision, setRevision] = useState(0);
@@ -122,6 +125,7 @@ export default function SpecialLeviesPage() {
     setResolutionId(""); setResolutions([]); setResolutionError(null); setLinkChoices({});
     setPropertyId(id); setReadScope(null); setPrepareScope(null); setRows([]);
     setReadValid(true); setPrepareValid(true); setLoading(false); setError(null); setListError(null);
+    setSaved(false); setScopeMissing(false);
   }
   function changeReadScope(id: string | null) {
     generation.current++; listGeneration.current++;
@@ -129,12 +133,13 @@ export default function SpecialLeviesPage() {
   }
   async function create(event: React.FormEvent) {
     event.preventDefault();
-    if (saving.current || !canWrite || !propertyId || !prepareScope || !prepareValid) return;
+    if (saving.current || !canWrite || !propertyId || !prepareValid) return;
+    if (!prepareScope) { setError(null); setScopeMissing(true); return; }
     const normalized = moneyInput(amount);
     if (!normalized) { setError({ message: "Betrag muss positiv sein, mit höchstens 12 Vorkomma- und 2 Nachkommastellen." }); return; }
     if (!validDate(dueDate)) { setError({ message: "Bitte ein gültiges Fälligkeitsdatum angeben." }); return; }
     if (!resolutionId) { setError({ message: missingResolutionMessage }); return; }
-    saving.current = true; setPending(true); setError(null);
+    saving.current = true; setPending(true); setError(null); setSaved(false);
     const request = generation.current;
     // A list started before this mutation must not remove its newly persisted result.
     listGeneration.current++;
@@ -143,6 +148,7 @@ export default function SpecialLeviesPage() {
       const created = await createSpecialLevy({ property_id: propertyId, accounting_scope_id: prepareScope, amount: normalized, due_date: dueDate, resolution_id: resolutionId });
       if (!alive.current || request !== generation.current) return;
       listGeneration.current++;
+      setAmount(""); setSaved(true);
       createdRows.current = [created, ...createdRows.current.filter(item => item.id !== created.id)];
       if (readScope === prepareScope) setRows(items => [created, ...items.filter(item => item.id !== created.id)]);
       else { setRows([created]); setReadScope(prepareScope); }
@@ -160,7 +166,7 @@ export default function SpecialLeviesPage() {
   async function linkResolution(row: SpecialLevy) {
     const reference = linkChoices[row.id];
     if (saving.current || !reference || !canWrite || prepareScope !== row.accounting_scope_id || !prepareValid) return;
-    saving.current = true; setPending(true); setError(null);
+    saving.current = true; setPending(true); setError(null); setSaved(false);
     const request = generation.current;
     listGeneration.current++;
     setLoading(false);
@@ -220,16 +226,18 @@ export default function SpecialLeviesPage() {
       <button className="btn" disabled={!propertyId || !readScope || !readValid || loading || pending} onClick={() => { setLoading(true); setListError(null); setRevision(v => v + 1); }}>Aktualisieren</button>
     </div>
     {resolutionError && <p role="alert" className="error-text">{resolutionError} <button className="btn" onClick={() => setResolutionRevision(value => value + 1)}>Beschlüsse erneut laden</button></p>}
-    {canWrite && propertyId && <form className="card mb-4" onSubmit={create}>
+    {canWrite && propertyId && <form className="card mb-4" onSubmit={create} onChange={() => setSaved(false)}>
       <h2>Sonderumlage anlegen</h2>
-      <AccountingScopeSelector key={`prepare-${propertyId}`} propertyId={propertyId} kind="WEG" capability="prepare" value={prepareScope} onChange={id => { generation.current++; setPrepareScope(id); }} onValidityChange={setPrepareValid} />
+      <AccountingScopeSelector key={`prepare-${propertyId}`} propertyId={propertyId} kind="WEG" capability="prepare" value={prepareScope} label={prepareScopeLabel} onChange={id => { generation.current++; setPrepareScope(id); setScopeMissing(false); }} onValidityChange={setPrepareValid} />
+      {scopeMissing && <p role="alert" className="error-text">Bitte den {prepareScopeLabel} wählen.</p>}
       <label>Beschluss *<select aria-label="Beschluss *" className="w-full min-w-0" required value={resolutionId} disabled={pending || !!resolutionError}
         onInvalid={event => { event.preventDefault(); setError({ message: missingResolutionMessage }); }}
         onChange={event => setResolutionId(event.target.value)}>{resolutionOptions()}</select></label>
       <label>Betrag (EUR) *<input aria-label="Betrag (EUR) *" type="text" inputMode="decimal" required value={amount} onChange={e => setAmount(e.target.value)} /></label>
       <label>Fällig am *<input aria-label="Fällig am *" type="date" required value={dueDate} onChange={e => setDueDate(e.target.value)} /></label>
-      <button className="btn btn--primary" type="submit" disabled={pending || !prepareScope || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
+      <button className="btn btn--primary" type="submit" disabled={pending || !prepareValid || !context || !!resolutionError}>Sonderumlage anlegen</button>
       {pending && <p role="status">Sonderumlage wird angelegt…</p>}
+      {saved && <p role="status">Sonderumlage gespeichert.</p>}
     </form>}
     {error && <p role="alert" className="error-text">{error.message}</p>}
     {listError && <p role="alert" className="error-text">{listError.message}</p>}

@@ -1419,7 +1419,7 @@ class TestUploadFirstAtomic:
         """The database refuses what the service never asks for: the chain of ``superseded_by_id`` decides, as far as it goes."""
         import importlib
 
-        migration = importlib.import_module("migrations.versions.0213_receipt_successor_follows_correction_chain")
+        migration = importlib.import_module("migrations.versions.0221_receipt_successor_follows_correction_chain")
         doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
         first = await self.correct(client_a_admin, original["id"], "110.00", confirm=True)
         second = await self.correct(client_a_admin, first["id"], "120.00", confirm=True)

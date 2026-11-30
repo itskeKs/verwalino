@@ -9,10 +9,10 @@ const plan = { id: "plan-1", property_id: "prop-1", plan_year: 2026, status: "fi
 const NAMES: Record<string, string> = { anna: "Anna Berg", karl: "Karl Weiß", lena: "Lena Roth" };
 const ownerLabel = (id: string) => NAMES[id] ?? id;
 
-function months(owner: string, from: number, to: number, amount: string, booked = false): HausgeldBookingRow[] {
+function months(owner: string, from: number, to: number, amount: string, booked = false, draft = false): HausgeldBookingRow[] {
   return Array.from({ length: to - from + 1 }, (_, index) => ({
     owner_profile_id: owner, period_year: 2026, period_month: from + index, amount,
-    value_date: `2026-${String(from + index).padStart(2, "0")}-01`, booked,
+    value_date: `2026-${String(from + index).padStart(2, "0")}-01`, booked, draft,
   }));
 }
 
@@ -120,6 +120,40 @@ it("shows a booked month as booked and never submits it", async () => {
   expect(within(rows[2]).getByLabelText(/Betrag/)).toBeVisible();
   expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue("Anna Berg – 10 offen");
   expect(post).not.toHaveBeenCalled();
+});
+
+it("shows a month with a draft as a draft, offers no inputs for it and never submits it", async () => {
+  mocks([...months("anna", 1, 1, "600.00"), ...months("anna", 2, 2, "600.00", false, true), ...months("anna", 3, 12, "600.00")]);
+  const post = vi.spyOn(api, "post").mockResolvedValue([]); show(); await openFor("anna");
+  const rows = () => screen.getAllByRole("row").slice(1);
+  expect(within(rows()[1]).getByText("Entwurf")).toBeVisible();
+  expect(within(rows()[1]).queryByText("gebucht")).not.toBeInTheDocument();
+  expect(within(rows()[1]).getByRole("checkbox")).toBeDisabled();
+  expect(within(rows()[1]).queryByLabelText(/Betrag/)).not.toBeInTheDocument();
+  expect(within(rows()[1]).getByText(/Entwurf unter „Zahlungen“ buchen oder verwerfen/)).toBeVisible();
+  expect(within(rows()[0]).queryByText("Entwurf")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue("Anna Berg – 11 offen, 1 Entwurf");
+  selectAll();
+  expect(within(rows()[1]).getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByText("11 Zahlungen · 6.600,00 €")).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("names a month that is both booked and a draft as booked and as a draft", async () => {
+  mocks([...months("anna", 1, 1, "600.00", true, true), ...months("anna", 2, 12, "600.00")]); show(); await openFor("anna");
+  const row = screen.getAllByRole("row")[1];
+  expect(within(row).getByText("gebucht")).toBeVisible();
+  expect(within(row).getByText("Entwurf")).toBeVisible();
+  expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue("Anna Berg – 11 offen, 1 Entwurf");
+});
+
+it("counts drafts in the owner list and keeps the booked-only wording for an owner without any", async () => {
+  mocks([...months("anna", 1, 12, "600.00", true), ...months("karl", 1, 4, "400.00", true), ...months("karl", 5, 6, "400.00", false, true),
+    ...months("lena", 7, 7, "400.00", false, true), ...months("lena", 8, 12, "400.00")]);
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
+  const owners = within(await screen.findByLabelText("Eigentümer")).getAllByRole("option").map(o => o.textContent);
+  expect(owners).toEqual(["-- Eigentümer wählen --", "Anna Berg – alle gebucht", "Karl Weiß – 2 Entwürfe", "Lena Roth – 5 offen, 1 Entwurf"]);
 });
 
 it("books the ticked months in one confirmed request with the edited amount and value date", async () => {
