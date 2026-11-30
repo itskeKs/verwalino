@@ -460,9 +460,10 @@ script does not use sudo or install system packages. Choose a Docker context
 without an existing Verwalino installation; only one installation per context
 is supported. Do not run this on an existing production host.
 
-**Release preparation:** these commands work once the maintainer publishes the
-first stable tag with installer assets and enables anonymous repository/release
-and GHCR access. No published version or fresh-VM success is claimed here.
+**Release status:** published releases carry the installer assets, and the image on
+GHCR can be pulled without a login. The clean-host acceptance of this path, started
+from `install.sh` on a fresh VM and carried through browser setup, sign-in and
+restart, is not claimed here (#6).
 
 On a laptop, open Docker Desktop first, then run:
 
@@ -579,9 +580,9 @@ cosign runs. The online path lets cosign obtain its trust roots online.
 asset or registry-discovery requests from the wrapper. The subsequent `start`
 still uses Compose's pull and needs registry access, including GHCR for the
 app and the PostgreSQL/optional Caddy image sources. The unchanged helper does
-not provide fully air-gapped image provisioning. The first
-release publication, anonymous downloads/pulls, fresh-VM setup/login/restart,
-and real domain/TLS run remain maintainer acceptance steps.
+not provide fully air-gapped image provisioning. The fresh-VM
+setup/login/restart run from `install.sh` and the real domain/TLS run remain
+maintainer acceptance steps (#6).
 
 ## Install matrix
 
@@ -697,10 +698,9 @@ bash scripts/self-host.sh start
 No host Python, Node, uv, API key, external proxy network or SMTP account is
 required. By default, `start` builds the checked-out Dockerfile (including its
 frontend checks). The release workflow publishes to `ghcr.io/itskeks/verwalino`
-for `linux/amd64` and `linux/arm64`; the first published release and native arm64
-installation still need maintainer acceptance. Once a release is available,
-[find and verify its digest](#published-image-verification) before selecting it
-on first init:
+for `linux/amd64` and `linux/arm64`; the native arm64 installation still needs
+maintainer acceptance. [Find and verify a release's digest](#published-image-verification)
+before selecting it on first init:
 
 ```bash
 bash scripts/self-host.sh init --image 'ghcr.io/itskeks/verwalino@sha256:<64-hex-digest>'
@@ -1027,7 +1027,7 @@ The portable stack starts the declaration worker with no configured AI credentia
 ([invoice processing in the portable stack](#invoice-processing-in-the-portable-stack)), and runs the reading and extraction stage of
 the inbox. The optional [inbox worker](#inbox-worker) inspects
 intake documents locally and requires scanner signatures; it reaches no provider and reads no document with a model. The T10 worker is configured in the local production Compose file. The
-first tag publication and native arm64 image installation,
+native arm64 image installation,
 complete clean-host setup/login/restart and real domain/TLS acceptance still
 need operator checks; do not treat the mock installer tests as
 proof of those behaviors. Run the portable tests without Docker using
@@ -1275,9 +1275,8 @@ in the PR. A local cross-platform build alone does not prove installation.
 7. Copy the successful release tag and index digest into the examples in this
    section.
 
-The **first tag with installer assets, fresh-VM run and arm64 installation
-check remain acceptance steps for the maintainer**. This preparation does not
-close #7 or #12. Full `make test`
+The **fresh-VM run from `install.sh` and the arm64 installation check remain
+acceptance steps for the maintainer** (#6). Full `make test`
 remains a pre-merge gate; the local workflow/installer checks need no database.
 
 ## Diagnostics and reporting a problem
