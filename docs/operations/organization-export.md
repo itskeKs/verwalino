@@ -335,6 +335,22 @@ administrator's live `prepare` grant on the scope (restored from the archive bef
 binding) and the origin `REVIEWED` are still required, and a binding stays immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 
+**Payments on a classified bank account.** A payment keeps the binding the archive
+holds for it, and a payment that has none (booked before its account was classified)
+gets none. The database binds every payment that is inserted while its bank account
+has a binding (trigger `bind_new_payment_to_account`, with the importing administrator
+as reviewer), so the import restores a bank account's binding only after every payment
+on that account, whichever order the archive lists the rows in and however long a
+payment waits for its own references: the account of the clerk who booked it, the
+original that a Storno reverses, or a settlement run. A Storno is linked to its
+original before either of them is bound, which the payment immutability trigger allows
+once (setting `reversed_by_id`); amounts, directions, dates, booking users and the
+reversal link equal the source. Two kinds of payment are still restored after the
+account's binding, because the database needs it first: a released reserve draft
+(its own binding comes first, and the trigger keeps it) and a payment of a bank
+movement whose classified cost match waits for the account's binding. No trigger,
+policy or grant is changed for this.
+
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
 administrator's act, and the archived actor stays the actor. The restored domain
@@ -467,7 +483,11 @@ before its notice) are still required, and a context stays immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 
 Rows are inserted in dependency order in one transaction under ordinary runtime
-RLS and integrity guards. Original registration reuses its native validated
+RLS and integrity guards. The frozen recipients of a statement's Abrechnungsspitze
+(`settlement_run_recipient`, #901) name the resolution link of their statement
+(`settlement_run_resolution`) by a key without an `id`, so the importer orders each after
+its link explicitly; the link and its recipients are written by this one transaction, which
+the database's rule that recipients are written once, with the link, requires. Original registration reuses its native validated
 trigger; a transaction-local registration map supplies the chosen reference ID
 while kind/hash/size and the new registration timestamp still come from the
 native original/registration path. Registration time is local import provenance,
@@ -914,6 +934,7 @@ not an immutable field; a separate minimization policy remains an owner decision
 | `scope_payment_reconciliation_item` | `source_digest` | Retained source, scope or review evidence and its technical provenance. |
 | `settlement_line` | `cost_category_code`, `distribution_key`, `label`, `line_type`, `note` | Frozen voucher content, accounting classifications and computation provenance. |
 | `settlement_run` | `advance_payments_source`, `heating_advance_payments_source`, `engine_version`, `run_type`, `snapshot_payload`, `snapshot_sha256`, `status` | Frozen voucher content, accounting classifications and computation provenance. |
+| `settlement_run_recipient` | `owner_name` | The owner's name frozen on the day of the resolution as a recipient of a statement's Abrechnungsspitze (#901), retained with the statement like the addressee of a dated document (migration 0218) and never rewritten; the person of a recipient is bound for as long as the statement is retained. |
 | `source_partition_revision` | `content_sha256`, `reason`, `request_digest` | Retained source, scope or review evidence and its technical provenance. |
 | `source_security_authorization` | `previous_mode`, `target_mode` | Retained source, scope or review evidence and its technical provenance. |
 | `source_security_transition` | `assessment_digest`, `manifest_digest`, `previous_mode`, `reason`, `request_digest`, `target_mode` | Retained source, scope or review evidence and its technical provenance. |
