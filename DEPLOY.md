@@ -883,20 +883,25 @@ docker network ls -q | xargs docker network inspect --format '{{.Name}} {{range 
 2. Run `bash scripts/self-host.sh doctor`; it no longer reports `FEHLER Proxy-Subnetz`.
 3. Run `bash scripts/self-host.sh start`.
 
-<!-- Next case: not yet run on a real host (user check of #881). Correct the steps before this merges. -->
-**The installation has been started before** (the network `verwalino_proxy` exists and
-keeps the range it was created with; `doctor` leaves that network out of the comparison):
+**The installation has been started before** (the network `verwalino_proxy` exists with
+the range it was created with; `doctor` leaves that network out of the comparison, so it
+does not notice that the key and the existing network differ):
 
 1. Run `bash scripts/self-host.sh stop`, so that no container uses the network.
 2. Set `VERWALINO_PROXY_SUBNET` in `.env.selfhost` to the free range.
 3. Run `bash scripts/self-host.sh doctor`. It still compares the range with the
    installation's other networks (`verwalino_backend`, `verwalino_egress`) and
    reports one that holds it.
-4. Remove the old network with `docker network rm verwalino_proxy`. Compose does not
-   change the range of a network that exists, so `start` has to create it again.
+4. Remove the old network with `docker network rm verwalino_proxy`, so that `start`
+   creates it with the new range. Compose 5.5.0 also replaces a network whose range
+   changed by itself; older releases down to the supported 2.24 were not tested for that,
+   and removing the network first works either way.
 5. Run `bash scripts/self-host.sh start`.
 6. `docker network inspect verwalino_proxy --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'`
    prints the new range and the app answers at the URL `start` printed.
+
+These steps were run in local mode with Docker 29.8.2 and Compose 5.5.0; `start`
+recreated the app container on the new network. They were not run in HTTPS mode.
 
 None of these steps touches the database, documents or certificate volumes. The range
 is part of the configuration fingerprint, so restoring a backup made before the change

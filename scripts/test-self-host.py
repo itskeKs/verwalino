@@ -731,8 +731,10 @@ elif name == "openssl":
                                                 fake_network("shop_default", "172.30.0.0/16")])
         result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
         finding, = self.proxy_findings(result)
-        for part in ("172.30.97.0/28", "shop_default", "(172.30.0.0/16)", "VERWALINO_PROXY_SUBNET", "init --proxy-subnet", "DEPLOY.md"):
+        for part in ("172.30.97.0/28", "shop_default", "(172.30.0.0/16)", "VERWALINO_PROXY_SUBNET", "DEPLOY.md"):
             self.assertIn(part, finding)
+        # init refuses an existing configuration, so the finding must not send the operator there.
+        self.assertNotIn("init", finding)
         self.assertEqual(result.stdout.count("FEHLER "), 1)
         self.config.write_text(self.config.read_text().replace("VERWALINO_PROXY_SUBNET=172.30.97.0/28",
                                                                "VERWALINO_PROXY_SUBNET=192.168.240.0/28"))
@@ -802,9 +804,11 @@ elif name == "openssl":
         self.env["FAKE_NETWORKS"] = json.dumps([
             fake_network("host"), fake_network("none"), fake_network("v6_only", "fd00:dead:beef::/48", "::/0"),
             fake_network("dual", "fd00::/8", "172.30.0.0/16"), fake_network("odd|name with|bars", "172.30.97.0/30"),
-            fake_network("garbage", "300.1.1.0/24", "172.30.97.0/33", "172.30.97.0", "")])
+            fake_network("garbage", "300.1.1.0/24", "172.30.97.0/33", "172.30.97.0", ""),
+            fake_network("two_ranges", "10.9.0.0/16", "172.30.97.8/29")])
         result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
-        self.assertEqual(self.overlapping_networks(result), {"dual", "odd|name with|bars"})
+        self.assertEqual(self.overlapping_networks(result), {"dual", "odd|name with|bars", "two_ranges"})
+        self.assertIn("Docker-Netzwerk two_ranges (172.30.97.8/29);", result.stdout)
         self.assertIn("Docker-Netzwerk dual (172.30.0.0/16);", result.stdout)
         self.assertIn("Docker-Netzwerk odd|name with|bars (172.30.97.0/30);", result.stdout)
 

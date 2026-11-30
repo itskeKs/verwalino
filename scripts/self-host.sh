@@ -468,7 +468,7 @@ doctor_proxy_subnet() {
         for subnet in $subnets; do
             if subnets_overlap "$VERWALINO_PROXY_SUBNET" "$subnet"; then
                 found=1
-                doctor_report FEHLER Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit dem Docker-Netzwerk $name ($subnet); VERWALINO_PROXY_SUBNET in der privaten Konfiguration auf einen freien privaten Bereich (/24 bis /28) setzen, bei neuer Installation init --proxy-subnet verwenden. Vorgehen in DEPLOY.md, Abschnitt \"Changing the proxy subnet\", danach doctor erneut ausführen."
+                doctor_report FEHLER Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit dem Docker-Netzwerk $name ($subnet); VERWALINO_PROXY_SUBNET in der privaten Konfiguration auf einen freien privaten Bereich (/24 bis /28) setzen. Vorgehen in DEPLOY.md, Abschnitt \"Changing the proxy subnet\", danach doctor erneut ausführen."
                 break
             fi
         done
