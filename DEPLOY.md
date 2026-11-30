@@ -460,8 +460,8 @@ script does not use sudo or install system packages. Choose a Docker context
 without an existing Verwalino installation; only one installation per context
 is supported. Do not run this on an existing production host.
 
-**Release status:** published releases carry the installer assets, and the image on
-GHCR can be pulled without a login. The clean-host acceptance of this path, started
+**Release status:** this command is the intended way to self-host. Published releases
+carry the installer assets, and the image on GHCR can be pulled without a login. The clean-host acceptance of this path, started
 from `install.sh` on a fresh VM and carried through browser setup, sign-in and
 restart, is not claimed here (#6).
 
