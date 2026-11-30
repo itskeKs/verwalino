@@ -2396,7 +2396,7 @@ Zahlungen zählen nicht.”: “Die Abrechnung für den vorherigen Zeitraum 01.0
 zugeordneten Monat: Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für
 spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.” The dates are the period of that
 year. The sentence is shown for every such statement, whether or not a payment was carried over, and holds in each case: it
-promises nothing about a payment booked after the finalization of that year. The page reads the run's
+promises nothing about a payment booked after the finalization of that year (the statement catches those up as well, whatever month they are assigned to, and the sentence does not list them). The page reads the run's
 `payment_transition` (the frozen `inputs.payment_transition`), the PDF the frozen payload; every other statement shows no such
 sentence. No new component, row or colour: the sentence wraps inside the existing paragraph and needs no horizontal scrolling at
 360 px. The captures use synthetic data on the test database: Anna Alt with a plan Soll of 12.000,00 € in 2026; Hausgeld of

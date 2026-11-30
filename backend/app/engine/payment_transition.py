@@ -8,7 +8,8 @@ the finalized year Y that closes the day before it, so that both years together 
 What Y credited is what its engine credited of the payments that existed at its `finalized_at`: a payment booked later,
 or reversed later, is no part of it, and a month cut by a year end was rounded once for all the payments of that month.
 P then counts, of the payments received in its own period, what the bank statement shows, less what Y credited of them,
-and catches up what Y could not count of a payment received in Y's period for a month after it. What Y credited of a
+and catches up what Y could not count of a payment received in Y's period: the part for a month after it, and the whole
+of a payment booked after its finalization, which Y never saw, whatever month it is assigned to. What Y credited of a
 payment received in either period that was reversed after its finalization is taken back. Pure arithmetic over rows
 with the attributes of a payment (`id`, `payment_type`, `direction`, `amount`, `period_year`, `period_month`,
 `value_date`, `status`, `booked_at`, `reversed_by_id`, `reverses_id`); the repository and the service load them.
@@ -126,7 +127,9 @@ def net_received_in_period(
       in the period of `previous` that `previous` credited and that was reversed after it was finalized, whether or not
       a new booking replaces it;
     - of every payment received in the period of `previous` whose assigned month lies after it, what `previous` did not
-      credit is caught up, whichever month of whichever later period it is assigned to.
+      credit is caught up, whichever month of whichever later period it is assigned to; and every payment received
+      in the period of `previous` that was booked after its finalization is caught up whole, whatever month it is
+      assigned to, because `previous` never saw it.
 
     The credit of `previous` of the touched payments is the difference of two bucket sums (`credited_by_assigned_month`
     of all and of the untouched payments), so a month cut by the year end is rounded once. `listed` is False for an
@@ -137,13 +140,19 @@ def net_received_in_period(
     if previous is None:
         return received
 
+    def received_before(p):
+        return previous.period_start <= p.value_date <= previous.period_end
+
     def carried(p):
-        return previous.period_start <= p.value_date <= previous.period_end and _reaches_past(
-            p, payment_type, previous.period_end)
+        return received_before(p) and _reaches_past(p, payment_type, previous.period_end)
+
+    def unseen(p):
+        # Booked after the finalization: `previous` credited nothing of it, whatever month it is assigned to.
+        return p.booked_at is not None and p.booked_at > previous.finalized_at
 
     def withdrawn(p):
         # Held at the finalization and reversed after it (`held_at`), received in the period `previous` counted.
-        return p.reversed_by_id is not None and previous.period_start <= p.value_date <= previous.period_end
+        return p.reversed_by_id is not None and received_before(p)
 
     held = held_at(mine, previous.finalized_at) if listed and (payment_type != LEVY or previous.credited_levy_payments) else []
     touched = {p.id for p in held if start <= p.value_date <= end or carried(p) or withdrawn(p)}
@@ -151,7 +160,7 @@ def net_received_in_period(
         credited_by_assigned_month(held, payment_type, previous.period_start, previous.period_end)
         - credited_by_assigned_month([p for p in held if p.id not in touched], payment_type,
                                      previous.period_start, previous.period_end))
-    caught_up = account_statement([], [_item(p) for p in mine if carried(p)]).ist_total
+    caught_up = account_statement([], [_item(p) for p in mine if carried(p) or (received_before(p) and unseen(p))]).ist_total
     return received + caught_up - left_out
 
 

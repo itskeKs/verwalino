@@ -81,12 +81,15 @@ The rule needs the previous year finalized, not superseded and of the same accou
 the result could only be guessed: a statement of an engine before `m4.4.0` or without an engine version
 (`weg_previous_year_payments_unknown`), and a statement whose frozen paid Hausgeld or levy payments of an owner differ
 from what the booked payments make of them at its finalization (`weg_previous_year_payments_mismatch`, with the period named
-and the German message); correct that statement and calculate again. Known limits: a payment received before the finalized
-year is not touched; a payment of that year's months booked after its finalization is counted by no statement (#1002
-asks whether the new year catches it up; it includes the booking that replaces a reversed payment for a month of the
-finalized year); correct the new year too if the previous year is corrected after the new year is finalized. A payment the
-finalized year credited and that is reversed after its finalization is taken back in the new year (a negative paid
-Hausgeld of 600,00 € when it is not booked again, 0,00 € when it is booked again for a later month). Nothing is needed on an installation without a finalized
+and the German message); correct that statement and calculate again. A payment received in the finalized year that
+the finalized year could not count, because it was booked only after its finalization, is credited in the new year whatever
+month it is assigned to (Hausgeld of November 2025 received on 20.11.2025 and booked on 01.03.2026 is credited 600,00 € in
+2026), and a payment the finalized year credited and that is reversed after its finalization is taken back in the new year
+(a negative paid Hausgeld of 600,00 € when it is not booked again, 0,00 € when it is booked again, for any month).
+Known limits: a payment received before the finalized year is not touched, whether it is booked late or reversed after the
+finalization; correct the new year too if the previous year is corrected after the new year is finalized. The years after the
+new year count by value date alone, where a payment booked after the finalization of its year is credited by no statement
+(#1002 asks what happens then). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment

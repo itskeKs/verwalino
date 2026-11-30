@@ -124,7 +124,8 @@ class WegPaymentYearRepository:
         A payer with a payment received in the previous period or in the run's belongs to the run without a unit in it
         (#904) unless the transition leaves nothing of his payments: his payments the previous statement credited
         are left out, and a person with nothing to settle is not named. A payment reversed after that statement
-        was finalized stays in the reading, because its credit is taken back from the payer.
+        was finalized stays in the reading, because its credit is taken back from the payer, and so does a payment
+        received in the previous period and booked after that statement was finalized, which is caught up.
         """
         rows = await self._session.execute(text(
             "SELECT DISTINCT p.owner_profile_id FROM payment p WHERE p.organization_id=:org "

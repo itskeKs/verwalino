@@ -376,8 +376,8 @@ were finalized (ADR 0003). The owner decided on #907 (2026-11-28, option „tran
 date after such a year, **the payments the finalized year already counted are left out and the payments it did not count are
 caught up once, so both years together match the bank statement.** At that one year end the statement leaves out of a
 payment received in its own period what the finalized year credited of it, and catches up of a payment received in the
-finalized year what that year did not credit of it when the payment is assigned to a month after that year, whichever month of
-whichever later period. What the finalized year credited is what the assigned-month rule of its engine credited of the
+finalized year what that year did not credit of it: the part for a month after that year, whichever month of whichever later
+period, and the whole of a payment booked after its finalization, which it never saw, whatever month it is assigned to. What the finalized year credited is what the assigned-month rule of its engine credited of the
 payments that existed at its `finalized_at`: a payment booked later is no part of it and a Storno booked later does not undo
 it, and a month cut by a year end was rounded once for all its payments, so both years add up to the cent. Hausgeld,
 separately paid reserve shares (before the reserve cover is formed) and special levy payments follow the same rule; the payer
@@ -388,7 +388,8 @@ finalized by `m4.11.0`, Hausgeld 600,00 € for December 2025 received on 05.01.
 December 2025 received on 05.01.2026, reversed after 2025 was finalized and booked again for January 2026, is 600,00 € in 2025
 and 0,00 € in 2026; the same payment received on 15.12.2025, reversed after 2025 was finalized and booked again for January
 or August 2026 with the same value date, is 600,00 € in 2025 and 0,00 € in 2026 (the credit of the reversed payment is taken
-back, the new booking caught up), and −600,00 € in 2026 when it is not booked again.
+back, the new booking caught up), and −600,00 € in 2026 when it is not booked again; Hausgeld of 600,00 € for November 2025
+received on 20.11.2025 and booked after 2025 was finalized is 0,00 € in 2025 and 600,00 € in 2026, and 0,00 € in 2027.
 
 The evidence of what the finalized year counted is not in its payload per payment. It is what the immutable payments tell
 (assigned year and month, amount, value date, `booked_at`, and the `booked_at` of a Storno; ADR 0003) and the period,
@@ -400,7 +401,8 @@ The evidence of what the finalized year counted is not in its payload per paymen
 out. Only the statement of the same property and accounting scope that ends the day before counts, and a superseded one does
 not. The statement freezes the period of that year as `inputs.payment_transition.previous_period`, whether or not a payment was
 carried over, and page and PDF say so in one sentence; the year after it has a statement of `m4.12.0` or later before it and
-carries nothing over. Limits: a payment received before the finalized year is not touched; a payment of that year's months
-booked after its finalization is counted by no statement (#1002 asks whether the statement after it catches it up; this
-includes the booking that replaces a reversed payment for a month of that year). Engine `m4.16.0`; finalized statements keep payload, digest and PDF, drafts follow the rule
+carries nothing over. Limits: a payment received before the finalized year is not touched (booked late or reversed after the
+finalization, no credit of that year is taken back and no booking is caught up). The years after the transition count by value
+date alone, where a payment booked after the finalization of its year is credited by no statement: the open question of #1002.
+Engine `m4.16.0`; finalized statements keep payload, digest and PDF, drafts follow the rule
 at their next computation. No migration. Details and examples: [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4.

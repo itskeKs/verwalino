@@ -427,16 +427,17 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   let *Y* have been finalized by an engine from `m4.4.0` to `m4.11.0`, which credited a payment by its assigned
   month. At that one year end *P* counts every payment once together with *Y*, so that both years add up to what
   the bank statement shows, to the cent. *P* credits, per owner and payment type, what was received in its period by value date, **less
-  what *Y* credited of those payments**, **plus what *Y* did not credit of the payments received in *Y*'s period whose
-  assigned month lies after it**, whichever month of whichever later period that is (the statements by value date that
-  follow never see a payment received in *Y*'s period).
+  what *Y* credited of those payments**, **plus what *Y* did not credit of the payments received in *Y*'s period**: the
+  part for a month after *Y*, whichever month of whichever later period that is, and the whole of a payment booked after
+  *Y*'s finalization, which *Y* never saw, whatever month it is assigned to, even a month of *Y* (the statements by value
+  date that follow never see a payment received in *Y*'s period).
   What *Y* credited is what its engine credited of **the payments that existed at its `finalized_at`**: a payment booked
   later is no part of it, a Storno booked later does not undo it (a payment that is reversed afterwards and booked again
   is therefore left out once, as *Y* credited it, and the new booking counts: 600,00 € received once are 600,00 € in
   both years together), and a payment reversed before it never counted. A payment that *Y* credited and that is reversed
   afterwards, received in *P*'s period or in *Y*'s, is taken back by *P*: *P* leaves its credit out as a negative paid
   amount, and a payment booked again replaces it as any other payment (counted in *P* when received in *P*'s period,
-  caught up when received in *Y*'s period for a month after *Y*), so that both years show what the bank shows: the
+  caught up whole when received in *Y*'s period, whatever its month), so that both years show what the bank shows: the
   amount once when it is booked again, nothing when it is not. The credit of *Y* is the old rule: the share of the months a payment names that lie in *Y*'s
   period for Hausgeld and reserve shares (a payment of a year without a month spread over the months of that year, a month
   cut by a period boundary split by its days; **rounded once for all payments of an assigned year, month and direction**, as
@@ -460,8 +461,10 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   both for December 2025, *Y* credited 600,00 € and *P* 0,00 €; a refund of 100,00 € assigned to December 2025 and received
   on 10.01.2026, *Y* credited −100,00 € and *P* 0,00 €; 600,00 € for December 2025 received on 15.12.2025 and booked
   before *Y* was finalized (*Y* credited 600,00 €) and reversed afterwards: *P* −600,00 €, and when it is booked again
-  with the same value date for January 2026 or for August 2026, *P* 0,00 € (the new booking is caught up and the credit
-  of the reversed one taken back; without the rule 600,00 €, 1.200,00 € for 600,00 € received). Every other payment is counted as without the rule, and the year
+  with the same value date for January 2026, August 2026 or December 2025 again, *P* 0,00 € (the new booking is caught
+  up and the credit of the reversed one taken back; without the rule 600,00 €, 1.200,00 € for 600,00 € received, or for
+  December 2025 −600,00 € with the new booking left out); 600,00 € for November 2025 received on 20.11.2025 and booked
+  only after *Y* was finalized, *Y* credited 0,00 € and *P* 600,00 €, and the statement after *P* 0,00 €. Every other payment is counted as without the rule, and the year
   after *P* has the statement *P* of `m4.16.0` before it, which counted by value date, so nothing is carried over twice.
   The payer of a payment is on the roster of *P* whether or not the payer holds a unit in it (Soll 0,00) as long as a
   payment of the payer survives the transition: a payment *Y* credited and *P* leaves out, a payer whose only payment
@@ -472,12 +475,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   scope or property is computed exactly as before. Unknown is not zero: a previous statement of an engine before
   `m4.4.0` (its paid Hausgeld could be typed in) or without an engine version refuses the calculation with 422
   `weg_previous_year_payments_unknown` naming its period; correcting it and calculating again is the way out. Limits: a
-  payment received before *Y* is not touched; a payment booked after *Y*'s finalization that was received in *Y* for a
-  month of *Y* is counted by no statement (as for two consecutive statements by value date; whether *P* catches it up is
-  the open question of #1002; one assigned to a later month is caught up), and so is the booking that replaces a payment
-  of *Y* that was reversed after the finalization when it is assigned to a month of *Y* (*P* takes the credit of the
-  reversed payment back, so that the amount is then missing once until #1002 is decided); correcting *Y* later by
-  the current engine also asks for a correction of *P*. The payload of *P* freezes the period of *Y* as `inputs.payment_transition.previous_period`
+  payment received before *Y* is not touched, whether it is booked late or reversed after *Y*'s finalization (a credit of *Y*
+  for it is not taken back, and no replacing booking is caught up); correcting *Y* later by the current engine also
+  asks for a correction of *P*. The same payment booked after the finalization of a year that was itself computed by
+  value date is counted by no statement: that is the open question of #1002, and *P* does not decide it for the years
+  after the transition. The payload of *P* freezes the period of *Y* as `inputs.payment_transition.previous_period`
   for **every** statement that follows such a *Y*, whether or not a payment was carried over, and the page and the PDF
   name it in one sentence in the source note; *Y* keeps payload, digest and PDF (ADR-0003). No migration.
   Payments stay with their assigned owner after an ownership change; there is no transfer
