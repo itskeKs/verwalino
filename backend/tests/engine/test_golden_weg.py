@@ -78,6 +78,29 @@ def test_owner_payment_amount_keeps_the_resolved_spitze(cost, plan, paid, spitze
         'plan_soll': plan, 'paid': paid, 'account_balance': balance, 'payment_amount': payment}
 
 
+@pytest.mark.parametrize('plan,paid,plan_rounded,paid_rounded,spitze,balance,payment', [
+    # 7200.125 -> 7200.13 and 6600.125 -> 6600.13 (half-even: .12). Spitze 6400.00 - 7200.13 = -800.13,
+    # account balance 7200.13 - 6600.13 = 600.00, payment -800.13 + 600.00 = -200.13.
+    ('7200.125', '6600.125', '7200.13', '6600.13', '-800.13', '600.00', '-200.13'),
+    # A net refund: paid -0.125 -> -0.13 (the tie goes to the larger magnitude). Balance 7200.13 + 0.13 = 7200.26,
+    # payment -800.13 + 7200.26 = 6400.13: the 6400.00 of costs and the 0.13 refunded.
+    ('7200.125', '-0.125', '7200.13', '-0.13', '-800.13', '7200.26', '6400.13'),
+])
+def test_owner_figures_round_half_cents_commercially(plan, paid, plan_rounded, paid_rounded, spitze, balance, payment):
+    inp = TestGolden2Abrechnungsspitze()._scenario()
+    inp = replace(inp, units=(inp.units[0],), owner_periods=(inp.owner_periods[0],),
+        cost_positions=(replace(inp.cost_positions[0], gross_amount=Decimal('6400.00')),),
+        plan_advances=(OwnerAdvanceInput(_U(21), Decimal(plan)),),
+        paid_advances=(OwnerAdvanceInput(_U(21), Decimal(paid)),))
+    owner = compute_weg_jahresabrechnung(inp).owners[0]
+    assert owner.abrechnungsspitze == Decimal(spitze)
+    assert owner.account_balance == Decimal(balance)
+    assert owner.payment_amount == Decimal(payment)
+    assert owner.paid_advances == Decimal(paid_rounded)
+    assert owner.account_balance == Decimal(plan_rounded) - owner.paid_advances
+    assert owner.payment_amount == owner.abrechnungsspitze + owner.account_balance + owner.levy_balance
+
+
 @pytest.mark.parametrize('reserve,shares,advances', [
     ('6000.00', ('3600.00', '2400.00'), ('7800.00', '5200.00')),
     ('6000.01', ('3600.01', '2400.00'), ('7800.01', '5200.00')),
@@ -670,6 +693,22 @@ class TestGolden4ReserveDevelopment:
         assert dev.closing_balance == (
             dev.opening_balance + dev.contributions_total - dev.withdrawals_total
         )
+
+    @pytest.mark.parametrize("opening,withdrawal,opening_rounded,withdrawal_rounded,closing", [
+        # 20000.125 -> 20000.13 (half-even: .12); closing 20000.13 + 6000.00 - 8000.00 = 18000.13.
+        ("20000.125", "8000.00", "20000.13", "8000.00", "18000.13"),
+        # 8000.125 -> 8000.13; closing 20000.00 + 6000.00 - 8000.13 = 17999.87.
+        ("20000.00", "8000.125", "20000.00", "8000.13", "17999.87"),
+        # A deficit: -20000.125 -> -20000.13 (the tie goes to the larger magnitude); closing -22000.13.
+        ("-20000.125", "8000.00", "-20000.13", "8000.00", "-22000.13"),
+    ])
+    def test_half_cent_balances_round_commercially(self, opening, withdrawal, opening_rounded, withdrawal_rounded, closing):
+        dev = compute_weg_jahresabrechnung(
+            self._scenario(Decimal(opening), Decimal(withdrawal), Decimal("6000.00"))
+        ).reserve
+        assert (dev.opening_balance, dev.withdrawals_total, dev.closing_balance) == (
+            Decimal(opening_rounded), Decimal(withdrawal_rounded), Decimal(closing))
+        assert dev.closing_balance == dev.opening_balance + dev.contributions_total - dev.withdrawals_total
 
 
 # ===========================================================================

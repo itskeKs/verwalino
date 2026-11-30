@@ -123,6 +123,13 @@ class SettlementPeriodConflict(HTTPException):
 HIDDEN_PERIOD_OVERLAP = "Für diesen Mietvertrag existiert bereits eine Abrechnung mit überschneidendem Zeitraum."
 
 
+def refused_period_overlap(error: DBAPIError) -> bool:
+    """The guards of the database (0182 on a run, 0220 on a binding) refused an overlap, by sqlstate and constraint."""
+    cause = getattr(error.orig, "__cause__", None)
+    return (getattr(error.orig, "sqlstate", None), getattr(cause, "constraint_name", None)) == (
+        "23P01", "settlement_run_active_period")
+
+
 @dataclass
 class ExternalAmountEntry:
     """A per-(cost_entry, unit, occupancy period) external tenant amount."""
@@ -469,9 +476,7 @@ class SettlementService:
             async with self._session.begin_nested():
                 return await self._runs.create(run)
         except DBAPIError as error:
-            cause = getattr(error.orig, "__cause__", None)
-            if (getattr(error.orig, "sqlstate", None), getattr(cause, "constraint_name", None)) == (
-                    "23P01", "settlement_run_active_period"):
+            if refused_period_overlap(error):
                 raise SettlementPeriodConflict(HIDDEN_PERIOD_OVERLAP) from None
             raise
 

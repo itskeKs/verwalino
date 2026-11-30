@@ -52,7 +52,7 @@ from app.engine.periods import (
 from app.engine.types import OwnerPeriodInput
 from app.engine.rounding import (
     CENT, advance_attributions_through, annual_advance_share_for_period,
-    distribute_amount, monthly_advance_share_for_period,
+    distribute_amount, monthly_advance_share_for_period, round_money as _money,
 )
 
 AdvanceMode = Literal["COMBINED", "SEPARATE"]
@@ -81,10 +81,6 @@ PT_RUECKLAGENANTEIL = "RUECKLAGENANTEIL"
 PT_SONDERZAHLUNG = "SONDERZAHLUNG"
 PT_NACHZAHLUNG = "NACHZAHLUNG"
 PT_KAUTION = "KAUTION"
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT)
 
 
 def _months_in_period(period_start: date, period_end: date) -> list[tuple[int, int]]:
