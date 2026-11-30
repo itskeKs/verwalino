@@ -116,7 +116,8 @@ it("shows the sentence of a draft that is refused because its level moved, not t
     expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
     expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
     // The buttons end a long page and the sentence stands above them: it is brought into view.
-    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    // The scroll is issued by an effect that flushes after the sentence is on screen.
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
   } finally {
     Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   }

@@ -60,7 +60,8 @@ it("sendet nur Vorschau bis zur expliziten Übernahme und meldet wiederholte Imp
   expect(screen.getByText(/Vorschau.*gekürzt/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Übernehmen" }));
   await screen.findByText("3 neue Umsätze importiert.");
-  expect(fetchMock.mock.calls.filter(([url]) => isTransactionList(url)).length).toBeGreaterThan(1);
+  // The banner and the revision bump commit together; the list reload is issued by the load effect, which flushes after the banner.
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => isTransactionList(url)).length).toBeGreaterThan(1));
   fireEvent.click(screen.getByRole("button", { name: "Vorschau erstellen" }));
   await screen.findByRole("heading", { name: "Importvorschau" });
   fireEvent.click(screen.getByRole("button", { name: "Übernehmen" }));
