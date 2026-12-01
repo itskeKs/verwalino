@@ -3,17 +3,28 @@
 import uuid
 from typing import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.models.unit import Unit
+from app.models.unit import UNIT_NUMBER_MAX_LENGTH, Unit
 from app.repositories.base import TenantRepository
+
+
+def unit_number_order():
+    """ORDER BY key of `Unit.number` that compares digit runs by value: 1, 2, 10, G1, `WE 2` before `WE 10`.
+
+    Each digit run is left-padded to the longest a number can hold, so the order holds under any
+    collation and needs no ICU collation or migration.
+    """
+    padded = func.regexp_replace(Unit.number, r'(\d+)', '0' * UNIT_NUMBER_MAX_LENGTH + r'\1', 'g')
+    return func.regexp_replace(padded, rf'\d*(\d{{{UNIT_NUMBER_MAX_LENGTH}}})(?!\d)', r'\1', 'g')
 
 
 class UnitRepository(TenantRepository[Unit]):
     model = Unit
 
     async def list_by_property(self, property_id: uuid.UUID) -> Sequence[Unit]:
-        stmt = self._base_query().where(Unit.property_id == property_id)
+        """The property's units by number in natural order; the id ends the order."""
+        stmt = self._base_query().where(Unit.property_id == property_id).order_by(unit_number_order(), Unit.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
 

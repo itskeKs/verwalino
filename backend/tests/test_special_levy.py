@@ -133,7 +133,8 @@ async def test_exact_cent_tie_and_no_mutation_endpoints(levy_db, levy_fixture):
     await levy_db.commit()
     async with client(ids) as api:
         levy = await create(api, ids, amount="0.02")
-        assert [a["amount"] for a in levy["allocations"]] == ["0.01", "0.01", "0.00"]
+        # The spare cents go to the first units in id order; the answer lists the shares by unit number.
+        assert [a["amount"] for a in sorted(levy["allocations"], key=lambda a: a["unit_id"])] == ["0.01", "0.01", "0.00"]
         assert sum(Decimal(a["amount"]) for a in levy["allocations"]) == Decimal("0.02")
         assert (await api.patch("/api/special-levies/" + levy["id"], json={})).status_code in (404, 405)
         assert (await api.delete("/api/special-levies/" + levy["id"])).status_code in (404, 405)

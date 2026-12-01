@@ -19,7 +19,7 @@ class OwnershipHistoryRepository(TenantRepository[OwnershipHistory]):
         """The unit's whole history, corrected rows included (they stay visible, #668)."""
         stmt = self._base_query().where(
             OwnershipHistory.unit_id == unit_id
-        ).order_by(OwnershipHistory.valid_from)
+        ).order_by(OwnershipHistory.valid_from, OwnershipHistory.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
 

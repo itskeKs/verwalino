@@ -265,6 +265,10 @@ incomplete MEA/ownership bases and partial scopes are explicitly rejected.
 The distribution uses the owners on the due date, for co-ownership their
 positive shares within the unit, and the existing cent-exact remainder distribution.
 10,000 EUR on MEA 300/300/400 yields 3,000/3,000/4,000 EUR.
+The shares of a levy come out by unit number in natural order (1, 2, 10, G1) in the answers of `POST` and
+`PUT`, in `GET /api/special-levies` and on the page Sonderumlagen, so the order is the same after an export
+and an import, which give every row a new id. Co-owners of one unit tie on the number and end in the order
+of their owner ids.
 A levy is allocated to the uncorrected ownership entries of the due date only. The database
 refuses a counting allocation on an entry that was already corrected when the levy was created
 (revision 0219, `Allocation does not match due-date ownership`) for every insert that leaves the

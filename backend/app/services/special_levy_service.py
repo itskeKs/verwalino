@@ -91,7 +91,8 @@ class SpecialLevyService:
             entity_id=levy.id, action="special_levy.created", payload_diff={"amount": str(amount),
                 "due_date": due_date.isoformat(), "property_id": str(property_id), "accounting_scope_id": str(accounting_scope_id)}))
         await self.db.flush()
-        return levy, allocations
+        # The answer lists the shares in the order every later read does; the cents were handed out in unit id order above.
+        return levy, await self.repo.allocations(levy.id)
 
     async def _due_date_owners(self, unit_ids, due_date, *, lock=False):
         """The uncorrected ownership rows holding the units on the due date, by unit then owner."""
@@ -240,11 +241,7 @@ class SpecialLevyService:
             rows = (await self.db.scalars(select(SpecialLevy).where(SpecialLevy.organization_id == self.org,
                 SpecialLevy.accounting_scope_id == scope_id).order_by(SpecialLevy.due_date, SpecialLevy.id))).all()
             for row in rows:
-                allocations = list((await self.db.scalars(select(SpecialLevyAllocation).where(
-                    SpecialLevyAllocation.organization_id == self.org, SpecialLevyAllocation.special_levy_id == row.id,
-                    counting_allocation(),
-                ).order_by(SpecialLevyAllocation.unit_id, SpecialLevyAllocation.owner_profile_id))).all())
-                result.append((row, allocations))
+                result.append((row, await self.repo.allocations(row.id)))
         return sorted(result, key=lambda item: (item[0].due_date, item[0].id))
 
     def _allocations_due(self, start: date, end: date, scope_id, property_id):

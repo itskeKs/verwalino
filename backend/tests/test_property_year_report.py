@@ -66,8 +66,8 @@ async def payment(session, ids, amount, *, kind='KALTMIETE', direction='IN', day
     return key
 
 
-async def cost(session, ids, amount, *, code='GRUNDSTEUER', apportion='UMLAGEFAEHIG', day='2026-06-01', status='confirmed'):
-    key = uuid.uuid4()
+async def cost(session, ids, amount, *, code='GRUNDSTEUER', apportion='UMLAGEFAEHIG', day='2026-06-01', status='confirmed', key=None):
+    key = key or uuid.uuid4()
     category = (await session.execute(text('SELECT id,code,label FROM cost_category WHERE code=:code AND plan_version=1'), {'code': code})).one()
     await session.execute(text("""INSERT INTO cost_entry(id,organization_id,property_id,cost_category_id,cost_category_plan_version,invoice_date,service_period_from,service_period_to,gross_amount,tenant_apportionable,status,source,confirmed_at,confirmed_by)
         VALUES (:id,:org,:property,:category,1,CAST(:day AS date),'2025-01-01','2025-12-31',:amount,:apportion,:status,'MANUAL',CASE WHEN CAST(:status AS varchar)='confirmed' THEN now() END,CASE WHEN CAST(:status AS varchar)='confirmed' THEN CAST(:actor AS uuid) END)"""),

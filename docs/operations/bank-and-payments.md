@@ -244,6 +244,10 @@ is the project's provisional one (see [ADR-0012](../adr/0012-gdpr-erasure-vs-gob
 Both lists offer **CSV herunterladen** (download CSV) with the same active filters as the
 display. Payments support account, lease, tenant, owner,
 payment type, period year, and status server-side; costs combine status **and** property.
+Both lists, and so their files, come out in a fixed order: two reads of unchanged data list the rows alike.
+Payments run newest value date first, then newest booking first; a Storno stands directly below the payment
+it reverses, which keeps the pair together. Costs run newest entry first, and newest invoice date first when
+only a property is chosen. Rows that tie on every one of these keys end in the order of their ids.
 `/api/payments/export.csv` and `/api/cost-entries/export.csv` additionally check
 export permissions on all selected sources and scopes, again just before
 output. A single non-exportable row prevents the entire file; permitted

@@ -11,6 +11,7 @@ Tests the additively created endpoints:
 from __future__ import annotations
 
 import asyncio
+import uuid
 
 import pytest
 from tests.test_master_import import apply, body, inventory, preview
@@ -164,6 +165,31 @@ async def _post_unit(client, property_id, number):
     return await client.post("/api/units", json={
         "property_id": property_id, "number": number, "usage_type": "WOHNUNG",
     })
+
+
+@pytest.mark.asyncio
+async def test_a_propertys_units_are_listed_by_number_in_natural_order_on_every_read(client_a_admin):
+    property_id = await _new_unit_property(client_a_admin)
+    for number in ("WE 10", "G1", "2", "WE 2", "1", "10"):
+        assert (await _post_unit(client_a_admin, property_id, number)).status_code == 201
+    for _ in range(2):
+        listed = await client_a_admin.get("/api/units", params={"property_id": property_id})
+        assert listed.status_code == 200, listed.text
+        assert [unit["number"] for unit in listed.json()] == ["1", "2", "10", "G1", "WE 2", "WE 10"]
+
+
+@pytest.mark.asyncio
+async def test_units_with_the_same_number_come_back_by_ascending_id(rent_world, rent_db):
+    from sqlalchemy import text
+    from app.repositories.unit_repo import UnitRepository
+    keys = sorted((uuid.uuid4(), uuid.uuid4()), reverse=True)  # inserted largest first
+    for key in keys:
+        await rent_db.execute(text("""INSERT INTO unit(id,organization_id,property_id,number,usage_type)
+            VALUES (:id,:org,:property,'WE 3','WOHNUNG')"""), {"id": key, "org": rent_world["org"], "property": rent_world["property"]})
+    await rent_db.commit()
+    listed = await UnitRepository(rent_db, rent_world["org"]).list_by_property(rent_world["property"])
+    assert [unit.id for unit in listed if unit.number == "WE 3"] == sorted(keys)
+    assert listed[0].number == "1"
 
 
 def _assert_unit_number_conflict(response):
