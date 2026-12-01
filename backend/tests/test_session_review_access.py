@@ -489,10 +489,11 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     connection.execute(text('ALTER TABLE public.settlement_line DISABLE TRIGGER USER'))
                     connection.execute(text("DELETE FROM public.settlement_line WHERE line_type='RESERVE_SOLL'"))
                     connection.execute(text('ALTER TABLE public.settlement_line ENABLE TRIGGER USER'))
+                    # Nor can schemas before 0191 mark a superseded levy allocation. They go first: a levy that
+                    # moved after a correction (#681) keeps its superseded rows on the mistaken ownership row.
+                    project_superseded_levy_allocations(connection)
                     # Schemas before 0190 cannot represent a corrected row, and its mistaken values would count again.
                     connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))
-                    # Nor can schemas before 0191 mark a superseded levy allocation.
-                    project_superseded_levy_allocations(connection)
 
                 with pytest.raises(DBAPIError, match='Retain explicit tenant advance modes'):
                     with connection.begin_nested():
@@ -662,6 +663,10 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 for table in cleanup_tables:
                     connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
                 connection.execute(text('DELETE FROM public.reserve_ledger_entry'))
+                # A run of an earlier scenario may point at a split-engine run through its forward pointer (#547); the
+                # pointer is cleared only in this rollback-only projection, so the runs below can go.
+                connection.execute(text('UPDATE public.settlement_run SET superseded_by_id=NULL '
+                                        'WHERE superseded_by_id=ANY(:runs) AND id<>ALL(:runs)'), {'runs': split_runs})
                 connection.execute(text("""DELETE FROM public.scope_payment_reconciliation_item
                     WHERE binding_id IN (SELECT b.id FROM public.accounting_scope_binding b
                       JOIN public.payment p ON p.organization_id=b.organization_id AND p.id=b.payment_id

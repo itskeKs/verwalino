@@ -254,14 +254,34 @@ def sepa_collection_without_scope(world):
     assert file.headers['content-type'].startswith('application/xml') and b'700.00' in file.content
 
 
+def discard_corrected_ownership(world):
+    """Remove the mistaken ownership row a correction leaves behind (#668).
+
+    The 0190 downgrade refuses to discard a corrected row, so the whole-chain downgrade rehearsals that run later
+    in the same session would fail on it. The row is synthetic and this scenario made it: it goes with the scenario.
+    No levy was created before the correction, so no allocation names the row."""
+    from tests.bdd.world import target_url
+
+    if target_url():
+        return
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL, require_disposable_rehearsal_cursor
+
+    units = [unit['id'] for unit in world.data['levy_units']]
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        require_disposable_rehearsal_cursor(cursor)
+        cursor.execute('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL AND unit_id=ANY(%s::uuid[])', (units,))
+
+
 @when("Berta's ownership entry is corrected to start on 1 August 2026")
-def correct_berta_start(world):
+def correct_berta_start(world, request):
     berta = world.data['levy_owners'][1]['id']
     rows = world.act('GET', '/api/ownership').json()
     entry = next(row for row in rows if row['owner_profile_id'] == berta)
     answer = world.act('POST', f"/api/ownership/{entry['id']}/correction",
                        json={'valid_from': '2026-08-01', 'mea_share': entry['mea_share']})
     assert answer.status_code == 201, world.describe_response()
+    request.addfinalizer(lambda: discard_corrected_ownership(world))
 
 
 @when('the manager requests the roof repair levy due on 1 July 2026')
