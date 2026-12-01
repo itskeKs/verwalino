@@ -26,7 +26,7 @@ class CostCategoryRepository:
             select(CostCategory)
             .where(CostCategory.plan_version == plan_version)
             .where(CostCategory.is_active.is_(True))
-            .order_by(CostCategory.sort_order)
+            .order_by(CostCategory.sort_order, CostCategory.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

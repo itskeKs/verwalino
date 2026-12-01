@@ -110,7 +110,7 @@ class WegPaymentYearRepository:
             "AND r.period_end=CAST(:start AS date)-1 "
             "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
             "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
-            "ORDER BY r.period_start, r.finalized_at LIMIT 1"),
+            "ORDER BY r.period_start, r.finalized_at, r.id LIMIT 1"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).first()
         if row is None:
             return None

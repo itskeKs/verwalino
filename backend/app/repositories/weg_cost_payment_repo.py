@@ -217,7 +217,7 @@ class WegCostPaymentRepository:
             "AND NOT (r.period_start<=:end AND r.period_end>=:start) "
             "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
             "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
-            "ORDER BY r.period_start"),
+            "ORDER BY r.period_start, r.id"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start, "end": end})
         return fold_statements(
             ((row.period_start, row.period_end, json.loads(row.positions) if isinstance(row.positions, str) else row.positions)

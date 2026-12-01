@@ -20,7 +20,7 @@ class ResolutionRepository(TenantRepository[Resolution]):
         stmt = (
             self._base_query()
             .where(Resolution.meeting_id == meeting_id)
-            .order_by(Resolution.created_at)
+            .order_by(Resolution.created_at, Resolution.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

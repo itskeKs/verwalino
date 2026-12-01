@@ -195,6 +195,36 @@ async def test_units_with_the_same_number_come_back_by_ascending_id(rent_world, 
     assert listed[0].number == "1"
 
 
+@pytest.mark.asyncio
+async def test_units_with_the_same_number_hand_the_spare_cents_to_the_smallest_ids_on_every_call(rent_world, rent_db):
+    """Ties come back by ascending id, so `distribute_amount` (spare cents by input order, ADR-0005) is repeatable.
+
+    The settlement, plan and addressee computations take the units of `SettlementRunRepository.units_for_property`
+    in the order it returns them. This reads the repository order together with `distribute_amount`: a caller test
+    would need a whole settlement fixture. The API refuses a second unit with a number (409); legacy rows can
+    still hold one, inserted here directly.
+    """
+    from decimal import Decimal
+    from sqlalchemy import text
+    from app.engine.rounding import distribute_amount
+    from app.repositories.settlement_repo import SettlementRunRepository
+    from tests.test_csv_exports import tied_scan
+    keys = sorted((uuid.uuid4() for _ in range(3)), reverse=True)  # inserted largest first
+    for key in keys:
+        await rent_db.execute(text("""INSERT INTO unit(id,organization_id,property_id,number,usage_type)
+            VALUES (:id,:org,:property,'0','WOHNUNG')"""), {"id": key, "org": rent_world["org"], "property": rent_world["property"]})
+    await tied_scan(rent_db)
+    repository = SettlementRunRepository(rent_db, rent_world["org"])
+    for _ in range(3):
+        units = await repository.units_for_property(rent_world["property"])
+        # The three legacy duplicates tie on the number and come first, by ascending id; the unit "1" follows.
+        assert [unit.id for unit in units[:3]] == sorted(keys)
+        assert units[3].id == rent_world["unit"]
+        # 0,02 over four equal weights leaves two spare cents: they go to the first two units in the list.
+        cents = distribute_amount(Decimal("0.02"), [Decimal(1)] * len(units))
+        assert {unit.id for unit, cent in zip(units, cents) if cent} == set(sorted(keys)[:2])
+
+
 def _assert_unit_number_conflict(response):
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == UNIT_NUMBER_CONFLICT

@@ -21,7 +21,7 @@ class LeaseAgreementRepository(TenantRepository[LeaseAgreement]):
     async def list_by_unit(self, unit_id: uuid.UUID) -> Sequence[LeaseAgreement]:
         stmt = self._base_query().where(
             LeaseAgreement.unit_id == unit_id
-        ).order_by(LeaseAgreement.valid_from)
+        ).order_by(LeaseAgreement.valid_from, LeaseAgreement.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
 

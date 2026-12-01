@@ -20,14 +20,14 @@ class OwnersMeetingRepository(TenantRepository[OwnersMeeting]):
         stmt = (
             self._base_query()
             .where(OwnersMeeting.property_id == property_id)
-            .order_by(OwnersMeeting.meeting_date.desc(), OwnersMeeting.created_at.desc())
+            .order_by(OwnersMeeting.meeting_date.desc(), OwnersMeeting.created_at.desc(), OwnersMeeting.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
     async def list_all_ordered(self) -> Sequence[OwnersMeeting]:
         stmt = self._base_query().order_by(
-            OwnersMeeting.meeting_date.desc(), OwnersMeeting.created_at.desc()
+            OwnersMeeting.meeting_date.desc(), OwnersMeeting.created_at.desc(), OwnersMeeting.id
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
