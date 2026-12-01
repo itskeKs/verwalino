@@ -6,7 +6,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.db import get_tenant_session
 from tests.test_m8_meetings import m8_seed as m8_seed
 from tests.test_derived_source_access import actor_session
-from tests.test_property_source_access import grant
+from tests.test_property_source_access import grant,short_grant
 from tests.test_property_source_enforcement import synthetic_enforcement,change_mode
 from tests.test_financial_source_disclosure import clear_disclosure_grants
 
@@ -149,24 +149,20 @@ async def test_raw_meeting_writes_reject_foreign_agenda_and_reparenting(client_a
 
 
 async def test_export_expiry_during_register_discovery_refuses_partial_pdf(client_a_admin,m8_seed,monkeypatch):
-    from datetime import datetime,timedelta,timezone
     from app.repositories.register_entry_repo import RegisterEntryRepository
     rows=await meeting_graph(client_a_admin,m8_seed['prop_m8'])
     try:
         domain,receipt=await grant(client_a_admin,m8_seed,m8_seed['prop_m8'],caps=['read','export'])
         assert (await client_a_admin.post(f'/api/property-data-domains/{domain}/grants/{receipt}/revoke')).status_code==204
-        response=await client_a_admin.post(f'/api/property-data-domains/{domain}/grants',headers={'Idempotency-Key':str(uuid.uuid4())},
-            json={'user_id':str(m8_seed['user_a_admin_id']),'capabilities':['read','export'],'reason':'Short PDF access',
-                'expires_at':(datetime.now(timezone.utc)+timedelta(seconds=2)).isoformat()})
-        assert response.status_code==201,response.text
         original=RegisterEntryRepository.list_for_property
         async def expire(repo,property):
-            await repo._session.execute(text('SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM expires_at-clock_timestamp()))+0.02) FROM property_data_grant WHERE id=:id'),{'id':uuid.UUID(response.json()['id'])})
+            await repo._session.execute(text('SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM expires_at-clock_timestamp()))+0.02) FROM property_data_grant WHERE id=:id'),{'id':short})
             return await original(repo,property)
         monkeypatch.setattr(RegisterEntryRepository,'list_for_property',expire)
         def forbidden(*args,**kwargs): raise AssertionError('Expired register graph reached renderer')
         monkeypatch.setattr('app.api.meetings.render_register_pdf',forbidden)
         async with synthetic_enforcement(m8_seed):
+            short=await short_grant(m8_seed,domain,['read','export'],'Short PDF access')
             assert (await client_a_admin.get(f"/api/meetings/register/{m8_seed['prop_m8']}/pdf")).status_code==404
     finally: await clear_disclosure_grants()
 
