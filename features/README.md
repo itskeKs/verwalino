@@ -365,6 +365,19 @@ coverage through `make test-backend`.
 The response-start race scenario in `weg_settlement.feature` also requires the
 in-process ASGI app and an independent test DB connection; external targets skip
 only that scenario. The save-and-open browser scenario runs against either target.
+Four more scenarios skip on their own, through a `skipif` on the target URL at their binding
+(`tests/bdd/test_meeting_deletion.py`, `tests/bdd/test_meeting_invitation_missing_address.py`),
+while their siblings run: the three `meeting_deletion.feature` scenarios about a resolution in the
+Beschluss-Sammlung write the register entry of a still planned meeting, older data that only a direct
+database connection produces, and the sending scenario of `meeting_invitation_missing_address.feature`
+needs a mail server (the installer takes only STARTTLS or TLS, the app takes plain SMTP only on its own
+loopback, so the installation cannot reach the workflow's Mailpit; #580). `test_scenario_target.py` pins
+these four skips.
+The nightly installation holds every earlier scenario's records and cannot delete them, and a list shows
+fifty rows a page, ordered by name. A scenario that looks up a record it just created in the Objekte or
+Personen list therefore loads further pages first, with `list_until_visible` in
+`tests/bdd/steps/browser_common.py`; it dispatches the click, so keyboard focus stays where the
+scenario left it.
 `make test-bdd`, `make test-browser` and `make test-scenarios-report` explicitly
 select the local stack even if target variables are inherited; use direct pytest
 for external targets.

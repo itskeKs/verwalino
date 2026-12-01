@@ -152,6 +152,37 @@ def test_external_features_use_api_and_skip_local_only_scenarios(pytester, monke
     assert outcomes["passed"] + outcomes["skipped"] == len(rows)
 
 
+def test_external_target_skips_only_the_meeting_scenarios_that_need_the_database_or_a_mail_server(pytester, monkeypatch):
+    """Scenario-level skips of #647: the three that write the register directly, the one that sends mail."""
+    backend = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("PYTHONPATH", str(backend))
+    for name in (
+        "HV_DATABASE_URL", "HV_DATABASE_URL_MIGRATOR", "HV_DATABASE_URL_SYNC", "HV_DATABASE_URL_REVIEW",
+        "VERWALINO_MAILPIT_API",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("VERWALINO_TARGET_ADMIN_EMAIL", "nightly@example.test")
+    monkeypatch.setenv("VERWALINO_TARGET_ADMIN_PASSWORD", "bootstrap-password")
+    destination = pytester.path / "report"
+    with synthetic_target() as (url, _, calls):
+        monkeypatch.setenv("VERWALINO_TARGET_URL", url)
+        result = pytester.runpytest_subprocess(
+            str(backend / "tests/bdd/test_meeting_deletion.py"),
+            str(backend / "tests/bdd/test_meeting_invitation_missing_address.py"),
+            # Only the scenarios that must skip: their siblings would run against the synthetic target.
+            "-k", "beschlusssammlung or sending_attempt",
+            "--run-browser", "--scenario-report", str(destination), "-q", "--tb=short",
+        )
+        result.assert_outcomes(skipped=4, passed=0, failed=0, errors=0)
+        assert calls == ["/api/auth/login", "/api/properties"]
+    rows = json.loads((destination / "scenarios.json").read_text())["scenarios"]
+    skipped = [(row["scenario"], row["error"]["message"]) for row in rows if row["outcome"] == "skipped"]
+    assert len(skipped) == 4
+    for scenario, reason in skipped:
+        expected = "direct database" if "Beschluss-Sammlung" in scenario else "mail server"
+        assert expected in reason, (scenario, reason)
+
+
 @pytest.mark.parametrize("properties", [[{"id": "existing-property"}], {"unexpected": "response"}])
 def test_external_session_refuses_non_fresh_targets_before_scenario_writes(pytester, monkeypatch, properties):
     backend = Path(__file__).resolve().parents[1]
