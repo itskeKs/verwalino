@@ -47,14 +47,12 @@ def discard_invitations_when_the_module_ends():
 
     The 0184 downgrade refuses to discard a retained invitation, so the whole-chain downgrade
     rehearsals that run later in the same session (``test_m7_dunning.py``,
-    ``test_session_review_access.py``) would fail on them."""
-    yield
-    import psycopg2
-    from tests.conftest import MIGRATOR_SYNC_URL, require_disposable_rehearsal_cursor
+    ``test_session_review_access.py``) would fail on them. Only the rows committed while this module runs go: one
+    that was there before it started belongs to someone else (#425)."""
+    from tests.conftest import discarding_new_user_invitations
 
-    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
-        require_disposable_rehearsal_cursor(cursor)
-        cursor.execute("TRUNCATE public.user_invitation")
+    with discarding_new_user_invitations():
+        yield
 
 
 @pytest.mark.asyncio

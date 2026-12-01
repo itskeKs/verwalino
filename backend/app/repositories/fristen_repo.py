@@ -46,7 +46,7 @@ class FristenRepository:
         stmt = (
             select(Property)
             .where(Property.organization_id == self._org_id)
-            .order_by(Property.name)
+            .order_by(Property.name, Property.id)
         )
         if property_id is not None:
             stmt = stmt.where(Property.id == property_id)
@@ -103,7 +103,7 @@ class FristenRepository:
             .join(Unit, Unit.id == LeaseAgreement.unit_id)
             .where(LeaseAgreement.organization_id == self._org_id)
             .where(Unit.property_id == property_id)
-            .order_by(LeaseAgreement.valid_from)
+            .order_by(LeaseAgreement.valid_from, LeaseAgreement.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

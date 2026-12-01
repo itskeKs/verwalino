@@ -32,7 +32,7 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
         stmt = (
             self._base_query()
             .where(EconomicPlan.superseded_by_id.is_(None))
-            .order_by(EconomicPlan.created_at.desc())
+            .order_by(EconomicPlan.created_at.desc(), EconomicPlan.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -41,7 +41,7 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
         stmt = (
             self._base_query()
             .where(EconomicPlan.property_id == property_id)
-            .order_by(EconomicPlan.created_at.desc())
+            .order_by(EconomicPlan.created_at.desc(), EconomicPlan.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -121,7 +121,7 @@ class EconomicPlanLineRepository(TenantRepository[EconomicPlanLine]):
         stmt = (
             self._base_query()
             .where(EconomicPlanLine.economic_plan_id == economic_plan_id)
-            .order_by(EconomicPlanLine.sort_order)
+            .order_by(EconomicPlanLine.sort_order, EconomicPlanLine.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

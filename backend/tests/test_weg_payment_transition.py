@@ -24,6 +24,7 @@ import psycopg2
 import pytest
 from fastapi import HTTPException
 from psycopg2.extras import Json
+from sqlalchemy import text
 
 from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.services.payment_service import PaymentService
@@ -31,6 +32,7 @@ from tests.test_m4_weg import (
     HV, RN, SYNC_URL, _compute_statement, _derived, _draft_run, _figures, _finalize_statement, _next_statement_run,
     _owner_payment, _roster, _sell_unit, _single_unit_weg, _statement_values,
 )
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world  # noqa: F401
 
 LEVY = 'SONDERZAHLUNG'
 FINALIZED = datetime(2026, 2, 1, 10, 0, tzinfo=timezone.utc)
@@ -827,6 +829,32 @@ async def test_a_statement_of_another_accounting_scope_is_no_predecessor(client_
     # Only a statement that closes the day before counts.
     assert await years.previous_statement(uuid.UUID(w['property']), None, date(2026, 1, 2)) is None
     assert await years.previous_statement(uuid.UUID(w['property']), None, date(2025, 1, 1)) is None
+
+
+@pytest.mark.asyncio
+async def test_finalized_statements_of_one_period_resolve_to_the_smallest_id_as_the_previous_statement(rent_world, rent_db):
+    """The previous statement is the first row of `ORDER BY period_start, finalized_at LIMIT 1`: ties go by id.
+
+    No database rule keeps two non-superseded WEG statements of one period and scope apart (the overlap guard of
+    0182 and 0220 covers statements of a lease only), so a legacy pair is inserted directly, in one transaction:
+    one `finalized_at`. Each row carries its own id as the engine version, which names the one that was read.
+    """
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+    from tests.test_csv_exports import tied_rows_world, tied_scan
+    ids = await tied_rows_world(rent_db, rent_world)
+    keys = sorted((uuid.uuid4() for _ in range(3)), reverse=True)  # inserted largest first
+    await rent_db.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true)"),
+                          {'org': str(ids['org']), 'actor': str(ids['actor'])})
+    for key in keys:
+        await rent_db.execute(text("""INSERT INTO settlement_run(id,organization_id,property_id,run_type,period_start,period_end,status,
+            engine_version,snapshot_payload,snapshot_sha256,finalized_at,finalized_by)
+            VALUES (:id,:org,:property,'WEG_JAHRESABRECHNUNG','2025-01-01','2025-12-31','finalized','test',
+            jsonb_build_object('engine_version',CAST(:label AS text)),:digest,now(),:actor)"""),
+            {**ids, 'id': key, 'label': str(key), 'digest': 'a' * 64})
+    await tied_scan(rent_db)
+    for _ in range(3):
+        found = await WegPaymentYearRepository(rent_db, ids['org']).previous_statement(ids['property'], None, date(2026, 1, 1))
+        assert found.engine_version == str(min(keys))
 
 
 @pytest.mark.asyncio

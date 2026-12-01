@@ -53,7 +53,7 @@ class CostEntryRepository(TenantRepository[CostEntry]):
             self._base_query()
             .where(CostEntry.status == "confirmed")
             .where(CostEntry.superseded_by_id.is_(None))
-            .order_by(CostEntry.invoice_date.desc())
+            .order_by(CostEntry.invoice_date.desc(), CostEntry.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -62,7 +62,7 @@ class CostEntryRepository(TenantRepository[CostEntry]):
         stmt = (
             self._base_query()
             .where(CostEntry.status == status)
-            .order_by(CostEntry.created_at.desc())
+            .order_by(CostEntry.created_at.desc(), CostEntry.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -71,7 +71,7 @@ class CostEntryRepository(TenantRepository[CostEntry]):
         stmt = (
             self._base_query()
             .where(CostEntry.property_id == property_id)
-            .order_by(CostEntry.invoice_date.desc())
+            .order_by(CostEntry.invoice_date.desc(), CostEntry.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

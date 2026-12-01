@@ -12,7 +12,7 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
     async def latest(self, subject_id, kind):
         column = CoverageDeclaration.economic_plan_id if kind == "economic_plan" else CoverageDeclaration.settlement_run_id
         result = await self._session.execute(self._base_query().where(column == subject_id)
-            .order_by(CoverageDeclaration.revision.desc()).limit(1))
+            .order_by(CoverageDeclaration.revision.desc(), CoverageDeclaration.id).limit(1))
         return result.scalar_one_or_none()
 
     async def lock_sources(self):

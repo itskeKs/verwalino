@@ -69,7 +69,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         stmt = (
             self._base_query()
             .where(SettlementRun.superseded_by_id.is_(None))
-            .order_by(SettlementRun.created_at.desc())
+            .order_by(SettlementRun.created_at.desc(), SettlementRun.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -78,7 +78,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         stmt = (
             self._base_query()
             .where(SettlementRun.property_id == property_id)
-            .order_by(SettlementRun.created_at.desc())
+            .order_by(SettlementRun.created_at.desc(), SettlementRun.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -131,7 +131,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
                 SettlementRun.snapshot_payload['inputs']['property_periods'].contains(
                     [{'inputs': {'cost_positions': persons_key}}]),
             ),
-        ).order_by(SettlementRun.period_start))
+        ).order_by(SettlementRun.period_start, SettlementRun.id))
         return (await self._session.execute(stmt)).scalars().all()
 
     async def delete(self, entity: SettlementRun) -> None:
@@ -169,7 +169,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
             # overlap: service_period_from <= period_end AND service_period_to >= period_start
             .where(CostEntry.service_period_from <= period_end)
             .where(CostEntry.service_period_to >= period_start)
-            .order_by(CostEntry.service_period_from)
+            .order_by(CostEntry.service_period_from, CostEntry.id)
         )
         result = await self._session.execute(stmt)
         return [(row[0], row[1]) for row in result.all()]
@@ -211,7 +211,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         stmt = (
             self._base_query_for(Unit)
             .where(Unit.property_id == property_id)
-            .order_by(Unit.number)
+            .order_by(Unit.number, Unit.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -222,7 +222,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
             .join(Unit, Unit.id == LeaseAgreement.unit_id)
             .where(LeaseAgreement.organization_id == self._org_id)
             .where(Unit.property_id == property_id)
-            .order_by(LeaseAgreement.valid_from)
+            .order_by(LeaseAgreement.valid_from, LeaseAgreement.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -295,7 +295,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
             .where(OwnershipHistory.organization_id == self._org_id)
             .where(OwnershipHistory.corrected_at.is_(None))
             .where(Unit.property_id == property_id)
-            .order_by(OwnershipHistory.valid_from)
+            .order_by(OwnershipHistory.valid_from, OwnershipHistory.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -334,7 +334,7 @@ class SettlementLineRepository(TenantRepository[SettlementLine]):
         stmt = (
             self._base_query()
             .where(SettlementLine.settlement_run_id == settlement_run_id)
-            .order_by(SettlementLine.sort_order)
+            .order_by(SettlementLine.sort_order, SettlementLine.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

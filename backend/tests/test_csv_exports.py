@@ -498,6 +498,19 @@ async def test_a_storno_comes_out_below_the_payment_it_reverses_on_every_read(le
         assert [p.id for p in await repository.list_by_filters(**filters) if p.id in expected] == expected
 
 
+async def test_confirmed_cost_entries_that_tie_come_back_by_ascending_id_in_the_newest_first_lists(rent_world, rent_db):
+    from app.repositories.cost_entry_repo import CostEntryRepository
+    ids = await tied_rows_world(rent_db, rent_world)
+    keys = sorted((uuid.uuid4() for _ in range(3)), reverse=True)
+    for key in keys:  # one day, one transaction: the invoice date and `created_at` tie
+        await cost(rent_db, ids, '10', key=key)
+    await tied_scan(rent_db)
+    repository = CostEntryRepository(rent_db, ids['org'])
+    assert [e.id for e in await repository.list_by_status('confirmed')] == sorted(keys)  # created_at desc
+    assert [e.id for e in await repository.list_by_property(ids['property'])] == sorted(keys)  # invoice_date desc
+    assert [e.id for e in await repository.list_active()] == sorted(keys)  # invoice_date desc
+
+
 async def test_cost_entries_that_tie_on_every_sort_key_come_back_by_ascending_id_in_all_three_lists(rent_world, rent_db):
     from app.repositories.cost_entry_repo import CostEntryRepository
     ids = await tied_rows_world(rent_db, rent_world)

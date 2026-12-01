@@ -51,7 +51,7 @@ class AuditRepository:
             .where(AuditEvent.organization_id == self._org_id)
             .where(AuditEvent.entity_type == entity_type)
             .where(AuditEvent.entity_id == entity_id)
-            .order_by(AuditEvent.occurred_at)
+            .order_by(AuditEvent.occurred_at, AuditEvent.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

@@ -50,7 +50,7 @@ class InvoiceDocumentRepository(TenantRepository[InvoiceDocument]):
         stmt = (
             self._base_query()
             .where(cost_source_predicate(self._org_id, cost_entry_id))
-            .order_by(InvoiceDocument.version)
+            .order_by(InvoiceDocument.version, InvoiceDocument.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
