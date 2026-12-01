@@ -543,7 +543,13 @@ New screens follow these page structures and use a German noun as their `h1`.
   corrected row is muted, shows the `badge--superseded` badge “Korrigiert” with “am <Datum Uhrzeit> von
   <Name>” under the owner, and has no actions. “Korrigieren” (beside “Eigentum beenden”, also on an
   ended row) opens the dialog “Eintrag korrigieren” with “Eigentum ab” and “MEA-Anteil”; a refusal
-  stays in the open dialog as `role="alert"` with the entered values kept.
+  stays in the open dialog as `role="alert"` with the entered values kept. The dialog pre-fills the stored
+  share in the form's notation, with a decimal comma and without trailing zeros (“12,125”, “30”, “0,5”), so that
+  saving it never sends a dot followed by three digits. A share typed that way (“1.000”, “12.500”) is refused in
+  the new-ownership form and in the correction with “Der MEA-Anteil „1.000“ ist nicht eindeutig: Der Punkt könnte
+  ein Tausenderpunkt oder ein Dezimalpunkt sein. Bitte schreiben Sie den Anteil ohne Tausenderpunkt, zum Beispiel
+  1000, und Nachkommastellen mit Dezimalkomma, zum Beispiel 0,5.”; the typed text stays in the field and
+  nothing is saved (screenshots below).
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
@@ -691,6 +697,21 @@ shared test database at 1280 × 900 and 360 × 900:
 | Form opened from the person page | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-360.png) |
 | Form opened from the unit list | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-360.png) |
 | Person page with the saved assignment | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-360.png) |
+
+### A MEA share typed with a thousands dot
+
+A share like “1.000” is one thousand in German writing and 1 as a decimal, so the API refuses it with the
+sentence quoted under the unit page's “Eigentuemer-Historie” instead of storing 1. The refusal is the
+`.error-text` line above the form (the correction shows it as `role="alert"` in the dialog); the form keeps what
+was typed. The dialog “Eintrag korrigieren” opens a stored 12.125000 as “12,125”.
+
+Synthetic owner of the unit “1” of the WEG object “Sonnenhof” on the shared test database at 1280 × 900 and
+360 × 900; before is the old code (it saves 1.000000 and the dialog shows “12.125”):
+
+| Screen | Desktop before / after | 360 px before / after |
+| --- | --- | --- |
+| “1.000” in “Neues Eigentum anlegen” | [before](docs/assets/design/ownership-share-notation/before-refusal-1280.png) · [after](docs/assets/design/ownership-share-notation/after-refusal-1280.png) | [before](docs/assets/design/ownership-share-notation/before-refusal-360.png) · [after](docs/assets/design/ownership-share-notation/after-refusal-360.png) |
+| “Eintrag korrigieren” of a stored 12.125000 | [before](docs/assets/design/ownership-share-notation/before-correction-1280.png) · [after](docs/assets/design/ownership-share-notation/after-correction-1280.png) | [before](docs/assets/design/ownership-share-notation/before-correction-360.png) · [after](docs/assets/design/ownership-share-notation/after-correction-360.png) |
 
 ### Tenant advance modes
 
