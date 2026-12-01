@@ -364,18 +364,37 @@ async def test_import_restores_originals_and_cleans_files_after_late_failure(ren
     key = make_storage_key(str(import_target['org']), hashlib.sha256(content).hexdigest())
     if preexisting:
         export_store.put(key, content, content_type='application/pdf')
+    import fcntl
+    import os
     import psycopg2
     from contextlib import closing
+    from app.core.quotas import get_quota_plan
+    from app.core.storage import open_storage_lock
     from tests.conftest import MIGRATOR_SYNC_URL
     locks_during_cleanup = []
     discard = export_store.discard_uncommitted
-    def discard_with_admission_held(key):
+    def admission_is_free():
         with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection.cursor() as cursor:
             cursor.execute('SELECT pg_try_advisory_xact_lock_shared(hashtextextended(%s,0))',
                            (f"scope-acl:{import_target['org']}",))
-            locks_during_cleanup.append(cursor.fetchone()[0])
+            return cursor.fetchone()[0]
+    def storage_lock_is_free():
+        handle = open_storage_lock(export_store, import_target['org'])
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(handle)
+    def discard_with_lock_held(key):
+        # Without a quota plan the connection-rollback hook runs while the exclusive import admission is
+        # still held. With the FREE plan no hook is registered: PostgreSQL releases its locks before the
+        # session's rollback callbacks, so the organization's storage lock, which put_document keeps
+        # until they ran, is what keeps a concurrent upload of the same bytes out until the files are gone.
+        locks_during_cleanup.append(admission_is_free() if get_quota_plan().name == 'unlimited' else storage_lock_is_free())
         discard(key)
-    monkeypatch.setattr(export_store, 'discard_uncommitted', discard_with_admission_held)
+    monkeypatch.setattr(export_store, 'discard_uncommitted', discard_with_lock_held)
     original = service.put_document
     async def write_then_fail(*args, **kwargs):
         await original(*args, **kwargs)

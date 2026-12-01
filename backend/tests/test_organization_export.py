@@ -12,10 +12,11 @@ import pytest
 import pytest_asyncio
 import psycopg2
 
+from app.core.config import settings
 from app.core.storage import LocalFsDocumentStore, get_store, set_store
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
-from tests.conftest import MIGRATOR_SYNC_URL, clear_disposable_source_context
+from tests.conftest import MIGRATOR_SYNC_URL, clear_disposable_source_context, release_second_factors
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
 from tests.payment_reversal_support import book_then_reverse, payment_clock as payment_clock  # noqa: F401
 
@@ -305,6 +306,10 @@ async def test_export_omits_second_factor_credentials(rent_world, export_store):
     import struct as _st
 
     w = rent_world
+    if settings.deployment_mode == "hosted":
+        # rent_world gave the administrator a confirmed factor (issue #208); this test enrols its own through
+        # the API, as an account without one does, so the archive has a secret and recovery codes to omit.
+        release_second_factors([(str(w["org"]), str(w["admin"]))])
     clock = int(__import__("time").time() // 30)
     async with api_client(w) as api:
         start = await api.post("/api/auth/second-factor/enrolment")
