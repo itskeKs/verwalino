@@ -182,11 +182,14 @@ async def test_a_propertys_units_are_listed_by_number_in_natural_order_on_every_
 async def test_units_with_the_same_number_come_back_by_ascending_id(rent_world, rent_db):
     from sqlalchemy import text
     from app.repositories.unit_repo import UnitRepository
-    keys = sorted((uuid.uuid4(), uuid.uuid4()), reverse=True)  # inserted largest first
+    from tests.test_csv_exports import tied_scan
+    keys = sorted((uuid.uuid4() for _ in range(3)), reverse=True)  # inserted largest first
     for key in keys:
         await rent_db.execute(text("""INSERT INTO unit(id,organization_id,property_id,number,usage_type)
             VALUES (:id,:org,:property,'WE 3','WOHNUNG')"""), {"id": key, "org": rent_world["org"], "property": rent_world["property"]})
-    await rent_db.commit()
+    # Rows come back in the order they were written, as a read without a unique last key may return them on any plan:
+    # with the primary key index the unordered read happens to hand back tied rows by id and would pass too.
+    await tied_scan(rent_db)
     listed = await UnitRepository(rent_db, rent_world["org"]).list_by_property(rent_world["property"])
     assert [unit.id for unit in listed if unit.number == "WE 3"] == sorted(keys)
     assert listed[0].number == "1"

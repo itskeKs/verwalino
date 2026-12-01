@@ -930,11 +930,40 @@ def discard_invitations_when_the_module_ends():
     """The invitations these tests commit are synthetic and leave with the module (#425).
 
     The 0184 downgrade refuses to discard an invitation, so the whole-chain downgrade rehearsals that run later in
-    the same session (``test_m7_dunning.py``, ``test_session_review_access.py``) would fail on them."""
-    yield
-    from tests.conftest import discard_user_invitations
+    the same session (``test_m7_dunning.py``, ``test_session_review_access.py``) would fail on them. Only the rows
+    committed while this module runs go: one that was there before it started belongs to someone else."""
+    from tests.conftest import discarding_new_user_invitations
 
-    discard_user_invitations()
+    with discarding_new_user_invitations():
+        yield
+
+
+def test_a_module_cleanup_discards_only_the_invitations_committed_while_it_ran(seed_data):
+    from tests.conftest import MIGRATOR_SYNC_URL, discard_user_invitations, discarding_new_user_invitations
+
+    earlier, later = (f"{name}-{uuid.uuid4().hex[:8]}@example.test" for name in ("earlier", "later"))
+
+    def commit(address):
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO user_invitation(organization_id,email,role,invited_by,token_hash,expires_at) "
+                "VALUES (%s,%s,'CLERK',%s,sha256(convert_to(%s,'UTF8')),now()+interval '72 hours')",
+                (str(seed_data["org_a_id"]), address, str(seed_data["user_a_admin_id"]), address),
+            )
+
+    def present():
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT email FROM user_invitation WHERE email=ANY(%s)", ([earlier, later],))
+            return {row[0] for row in cursor}
+
+    commit(earlier)
+    try:
+        with discarding_new_user_invitations():
+            commit(later)
+            assert present() == {earlier, later}
+        assert present() == {earlier}
+    finally:
+        discard_user_invitations(earlier, later)
 
 
 def _in_mode(monkeypatch, confirmed_second_factor, seed_data, mode):
