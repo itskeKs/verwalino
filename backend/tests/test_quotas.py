@@ -1057,6 +1057,7 @@ async def test_concurrent_knowledge_calls_share_the_organization_monthly_cap(
     from app.api.property_knowledge import get_knowledge_provider
     from app.declarations.fake_knowledge_provider import FakeKnowledgeProvider
     from app.main import app
+    from tests.test_scoped_account_statements import mutate
     monkeypatch.setattr(settings, "deployment_mode", "hosted")
     confirmed_second_factor(seed_data["org_a_id"], seed_data["user_a_admin_id"])
     from app.core.db import get_tenant_session
@@ -1106,6 +1107,10 @@ async def test_concurrent_knowledge_calls_share_the_organization_monthly_cap(
             await asyncio.gather(*(task for task in (first, entered) if task is not None), return_exceptions=True)
         finally:
             app.dependency_overrides.pop(get_knowledge_provider, None)
+            # The finalized query stays in the organization's short budget window and would refuse
+            # the budget tests that run after this module in the same session.
+            await mutate(text("DELETE FROM property_knowledge_query_run WHERE property_id=:property"),
+                         {"property": approved_knowledge_graph.property_id})
 
 
 @pytest.mark.asyncio

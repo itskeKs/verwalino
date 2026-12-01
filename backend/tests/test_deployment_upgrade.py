@@ -10,6 +10,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+import pytest_asyncio
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
@@ -1145,9 +1146,24 @@ def test_property_state_migration_preserves_rows_and_refuses_lossy_downgrade(run
         engine.dispose()
 
 
+@pytest_asyncio.fixture
+async def discard_extraction_runs(migrator_session):
+    """Collects the ids of extraction runs a test commits as the owner and deletes them when it ends.
+
+    Committed RUNNING runs stay in the shared organization and count against the monthly AI allowance of
+    every budget test that runs later in the same session."""
+    from tests.test_scoped_account_statements import mutate
+
+    run_ids: list[uuid.UUID] = []
+    yield run_ids
+    # Runs a failed test flushed but never committed are not kept either; after a commit this does nothing.
+    await migrator_session.rollback()
+    await mutate(text('DELETE FROM public.declaration_extraction_run WHERE id=ANY(CAST(:ids AS uuid[]))'), {'ids': run_ids})
+
+
 @pytest.mark.asyncio
 async def test_provider_upgrade_monthly_usage_executes_origin_scoped_reservations(
-    run_migrations, client_a_admin, seed_data, migrator_session,
+    run_migrations, client_a_admin, seed_data, migrator_session, discard_extraction_runs,
 ):
     from app.models.declaration_import import DeclarationExtractionRun
     assert run_migrations['upgrade_0178_to_0222_tables'] > 50
@@ -1163,7 +1179,9 @@ async def test_provider_upgrade_monthly_usage_executes_origin_scoped_reservation
     prior_usage = await migrator_session.scalar(text("SELECT organization_ai_monthly_usage(:org,ARRAY['gpt-5.6-luna']::text[])"),{'org':org})
     custom_run_id = uuid.uuid4()
     for provider,model in [('OpenAiDeclarationProvider','gpt-5.6-luna'),('AnthropicDeclarationProvider','claude-haiku-4-5'),('CompatibleDeclarationProvider','gpt-5.6-luna')]:
-        migrator_session.add(DeclarationExtractionRun(id=custom_run_id if provider=='CompatibleDeclarationProvider' else uuid.uuid4(), organization_id=org,import_id=uuid.UUID(created.json()['id']),
+        run_id = custom_run_id if provider=='CompatibleDeclarationProvider' else uuid.uuid4()
+        discard_extraction_runs.append(run_id)
+        migrator_session.add(DeclarationExtractionRun(id=run_id, organization_id=org,import_id=uuid.UUID(created.json()['id']),
             status='RUNNING',provider=provider,model_name=model,prompt_version='test',schema_version='1',harness_version='test',estimated_cost_usd=Decimal('0')))
     await migrator_session.flush()
     used = await migrator_session.scalar(text("SELECT organization_ai_monthly_usage(:org,ARRAY['gpt-5.6-luna']::text[])"),{'org':org})
