@@ -378,7 +378,10 @@ The nightly installation holds every earlier scenario's records and cannot delet
 fifty rows a page, ordered by name. A scenario that looks up a record it just created in the Objekte or
 Personen list therefore loads further pages first, with `list_until_visible` in
 `tests/bdd/steps/browser_common.py`; it dispatches the click, so keyboard focus stays where the
-scenario left it.
+scenario left it. A scope picker searches the label and offers fifty matches a page, ordered by label
+and then by a random id, so a scenario's scope carries a label of its own (`rental()` in
+`tests/bdd/steps/browser_setup.py` appends the scenario's suffix, as it does to the property and the
+people); a label shared with earlier scenarios leaves the scope beyond the first page by chance.
 `make test-bdd`, `make test-browser` and `make test-scenarios-report` explicitly
 select the local stack even if target variables are inherited; use direct pytest
 for external targets.

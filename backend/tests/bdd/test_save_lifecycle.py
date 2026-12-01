@@ -238,8 +238,11 @@ def followup_editors(browser_world, width, request):
         page = b.page
         await page.set_viewport_size({'width': width, 'height': 900})
         await b.visit('/personen')
-        row = page.get_by_role('row').filter(has=page.locator(f"a[href='/personen/{d['people'][0].id}']"))
+        first = page.locator(f"a[href='/personen/{d['people'][0].id}']")
+        row = page.get_by_role('row').filter(has=first)
         other = page.get_by_role('row').filter(has=page.locator(f"a[href='/personen/{d['private_followup']['id']}']"))
+        # Contacts are listed by name, fifty to a page; the first contact's name ranks by its hash among earlier scenarios'.
+        await list_until_visible(page, first)
         await expect(row).to_be_visible()
         # Earlier scenarios retain contacts, so the follow-up contact may be on a later page.
         rows = page.locator('tbody tr')

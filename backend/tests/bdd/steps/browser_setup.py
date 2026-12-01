@@ -42,7 +42,10 @@ def rental(world, seed_data, *, count=1, advance="150.00", deposit=None):
         world.data["people"].append(person)
         world.data["tenants"].append(tenant)
         world.data["leases"].append(lease)
-    scope = create_scope(world, user_id, "Mietkreis Sonnenhof")
+    # The scope pickers search a label and list fifty matches a page, ordered by label and then by random id.
+    # A label shared by every scenario (the nightly's installation keeps them all) leaves the scenario's own
+    # scope on a later page, so it carries the scenario's suffix like its property and people.
+    scope = create_scope(world, user_id, f"Mietkreis Sonnenhof {suffix}")
     world.data.update(scope=scope, user_id=user_id)
     return home
 
