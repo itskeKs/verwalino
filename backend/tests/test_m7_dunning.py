@@ -1853,6 +1853,9 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                     connection.execute(text("DELETE FROM public.settlement_line WHERE line_type='RESERVE_SOLL'"))
                     connection.execute(text('ALTER TABLE public.settlement_line ENABLE TRIGGER USER'))
                     project_superseded_levy_allocations(connection)
+                    # Schemas before 0190 cannot represent a corrected ownership row (#668). Earlier tests of the session
+                    # leave some (frozen evidence); they go after the levy allocations that name them.
+                    connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))
                     command.downgrade(cfg, "0176")
                     connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
                     project_legacy_advance_modes(connection)

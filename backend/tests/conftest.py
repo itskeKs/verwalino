@@ -845,6 +845,53 @@ def discard_inbox_model_data():
         discard_now()
 
 
+def discard_user_invitations(*emails):
+    """Delete the invitations a test committed, as the owner: those sent to ``emails``, or all of them.
+
+    The 0184 downgrade refuses to discard an invitation, and the whole-chain downgrade rehearsals of later modules
+    (``test_m7_dunning.py``, ``test_session_review_access.py``) run on a database that earlier modules have used."""
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+        with connection, connection.cursor() as cursor:
+            require_disposable_rehearsal_cursor(cursor)
+            if emails:
+                cursor.execute('DELETE FROM public.user_invitation WHERE email=ANY(%s)', (list(emails),))
+            else:
+                cursor.execute('DELETE FROM public.user_invitation')
+
+
+# Tables in which a module leaves no row of its own behind (#425): a whole-chain downgrade rehearsal of a later
+# module refuses to discard the row, and the CI shards hide that order dependence. A module that commits such
+# rows removes them in its own teardown. Not listed: evidence the rehearsals project away themselves (levy
+# allocations, supersession markers, corrected ownership rows) and tables whose rows only count where they sit
+# in the shared organizations' budget window (AI runs); a table-wide check cannot tell a leftover from them.
+LEAVE_NO_ROWS_IN = ('user_invitation',)
+
+
+def _row_ids(table):
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT to_regclass(%s)', (f'public.{table}',))
+        if cursor.fetchone()[0] is None:
+            return set()
+        cursor.execute(f'SELECT id FROM public.{table}')
+        return {row[0] for row in cursor}
+
+
+@pytest.fixture(scope='module', autouse=True)
+def modules_leave_no_rows_that_break_later_modules(request):
+    """Fail at the end of the module that committed a row of ``LEAVE_NO_ROWS_IN`` and did not remove it."""
+    if target_url() or not _session_needs_database:
+        yield
+        return
+    before = {table: _row_ids(table) for table in LEAVE_NO_ROWS_IN}
+    yield
+    left = {table: len(_row_ids(table) - before[table]) for table in LEAVE_NO_ROWS_IN}
+    left = {table: count for table, count in left.items() if count}
+    if left:
+        pytest.fail(
+            f'{request.module.__name__} left committed rows behind ({left}); a later whole-chain downgrade rehearsal '
+            'refuses them. Remove them in the module\'s own teardown (#425).', pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def declaration_pages_with_text_use_the_text_layer():
     """Since #499 a page whose text layer has fewer than ``declaration_text_min_chars`` characters goes to the

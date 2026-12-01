@@ -922,9 +922,21 @@ async def _invited_addresses(client):
     return [item["email"] for item in (await client.get("/api/users/invitations")).json()]
 
 
-# Successful invitations stay pending in the organization for the whole test session and
+# Successful invitations stay pending in the organization until the module ends and
 # test_user_invitation.py expects organization B to have none: the tests that invite
 # successfully act as the administrator of organization A and probe with addresses of B.
+@pytest.fixture(scope="module", autouse=True)
+def discard_invitations_when_the_module_ends():
+    """The invitations these tests commit are synthetic and leave with the module (#425).
+
+    The 0184 downgrade refuses to discard an invitation, so the whole-chain downgrade rehearsals that run later in
+    the same session (``test_m7_dunning.py``, ``test_session_review_access.py``) would fail on them."""
+    yield
+    from tests.conftest import discard_user_invitations
+
+    discard_user_invitations()
+
+
 def _in_mode(monkeypatch, confirmed_second_factor, seed_data, mode):
     monkeypatch.setattr(settings, "deployment_mode", mode)
     confirmed_second_factor(seed_data["org_a_id"], seed_data["user_a_admin_id"])

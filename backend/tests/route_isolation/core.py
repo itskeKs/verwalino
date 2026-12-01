@@ -77,13 +77,14 @@ async def core_seeded(isolated_batch_seed, rent_world, attachment_store, attachm
 
     # Invitation probes need one pending invitation of another organization;
     # mail is not configured in the sweep, so the row is seeded directly.
+    foreign_invitation = f'sweep-foreign-{uuid.uuid4().hex}@example.invalid'
     async with sweep.engine.begin() as connection:
         await connection.execute(text('''INSERT INTO user_invitation(organization_id,email,role,invited_by,token_hash,expires_at)
             SELECT u.organization_id,:email,'CLERK',u.id,
                    decode(replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''),'hex'),
                    now() + interval '72 hours'
             FROM "user" u WHERE u.organization_id IS DISTINCT FROM :b ORDER BY u.id LIMIT 1'''),
-            {'email': f'sweep-foreign-{uuid.uuid4().hex}@example.invalid', 'b': sweep.b})
+            {'email': foreign_invitation, 'b': sweep.b})
 
     weg = await created(api, "/api/properties", json={"name": "WEG Isolationstest", "management_type": "WEG"})
     meeting = await created(api, "/api/meetings", json={
@@ -104,9 +105,11 @@ async def core_seeded(isolated_batch_seed, rent_world, attachment_store, attachm
         yield
     finally:
         # This sweep owns a throwaway B organization. Its successful own-org
-        # deletion probe must not leave a decision for later migration rehearsals.
+        # deletion probe must not leave a decision for later migration rehearsals,
+        # nor the seeded invitation (the 0184 downgrade refuses to discard one, #425).
         async with sweep.engine.begin() as connection:
             await connection.execute(text('DELETE FROM organization_deletion WHERE organization_id=:b'), {'b': sweep.b})
+            await connection.execute(text('DELETE FROM user_invitation WHERE email=:email'), {'email': foreign_invitation})
 
 
 # Raw SQL for probes whose ids must come from one organization (the sweep only guarantees "not B").
