@@ -33,6 +33,27 @@ def browser_step(function):
     return run
 
 
+async def list_until_visible(page, link):
+    """Load further pages of a paged list until the link is on the page.
+
+    A list shows fifty rows a page, and an installation shared by many scenarios (the nightly's) holds more, so
+    a record a scenario has just created can be on a later page. The click is dispatched instead of performed:
+    the navigation scenarios assert where keyboard focus is, and a real click would move it to the button.
+    The caller's own assertion on the link stays the check; if the last page does not hold it either, this
+    returns and that assertion reports the missing record.
+    """
+    rows = page.locator("tbody tr")
+    await expect(rows.first).to_be_attached()  # the first page has arrived
+    more = page.get_by_role("button", name="Weitere laden", exact=True)
+    for _ in range(40):
+        if await link.is_visible() or not await more.is_visible():
+            return
+        loaded = await rows.count()
+        await more.dispatch_event("click")
+        # A further page holds at least one more row, and the same render ends the loading.
+        await expect(rows.nth(loaded)).to_be_attached()
+
+
 def user_identity(email):
     """The (organization id, user id) of a user of the disposable database."""
     import psycopg2

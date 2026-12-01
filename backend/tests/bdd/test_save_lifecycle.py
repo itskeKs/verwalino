@@ -8,7 +8,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bank_browser_trace import PATH as BANK_LIST_PATH
-from tests.bdd.steps.browser_common import button, field, german_date
+from tests.bdd.steps.browser_common import button, field, german_date, list_until_visible
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.report import artifact_directory, attach_artifact
 
@@ -111,7 +111,10 @@ def save_named_pages(browser_world, width, request):
         await capture('property')
 
         await b.visit('/personen')
-        row = page.get_by_role('row').filter(has=page.get_by_role('link', name=d['people'][0].name, exact=True))
+        link = page.get_by_role('link', name=d['people'][0].name, exact=True)
+        # Contacts are listed by name, fifty to a page, and earlier scenarios of a shared installation retain many.
+        await list_until_visible(page, link)
+        row = page.get_by_role('row').filter(has=link)
         await button(row, 'Bearbeiten').click()
         await field(page, 'Telefon').fill('030 123456789')
         await save(button(page, 'Speichern'), '/api/persons/page', 'Person gespeichert.', page.get_by_role('table', include_hidden=True))

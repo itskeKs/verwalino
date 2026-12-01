@@ -5,7 +5,18 @@ from pathlib import Path
 from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
+from tests.bdd.steps.browser_common import list_until_visible
 from tests.bdd.steps.browser_setup import create
+
+LONG_NAME = "Mietobjekt am langen Sonnenhof mit Vorderhaus und Seitenflügel"
+
+
+async def expect_long_named_property(page):
+    """The scenario's own property is in the Objekte list, which is paged by name and may hold others before it."""
+    link = page.get_by_role("link", name=LONG_NAME, exact=True).first
+    await list_until_visible(page, link)
+    await expect(link).to_be_visible()
+
 
 async def capture(browser, tmp_path, name):
     await browser.page.screenshot(path=str(tmp_path / f"{name}.png"), full_page=True)
@@ -35,7 +46,7 @@ def dashboard(browser_world, seed_data, width, tmp_path):
     world.actor = world.administrator_of("Verwaltung Alpha")
     world.actor_organization = "Verwaltung Alpha"
     create(world, "/api/properties", {
-        "name": "Mietobjekt am langen Sonnenhof mit Vorderhaus und Seitenflügel",
+        "name": LONG_NAME,
         "management_type": "MIET", "street": "Sonnenweg 5", "zip_code": "12345", "city": "Teststadt",
         "data_audience": {"label": "Navigation check", "reason": "Synthetic navigation check", "grants": [{
             "user_id": str(seed_data["user_a_admin_id"]), "capabilities": ["read", "prepare", "approve", "export"],
@@ -46,7 +57,7 @@ def dashboard(browser_world, seed_data, width, tmp_path):
     async def run():
         await b.page.set_viewport_size({"width": width, "height": 900})
         await b.visit("/objekte")
-        await expect(b.page.get_by_role("link", name="Mietobjekt am langen Sonnenhof mit Vorderhaus und Seitenflügel", exact=True).first).to_be_visible()
+        await expect_long_named_property(b.page)
         await capture(b, tmp_path, f"list-objekte-{'360' if width == 360 else 'desktop'}")
         await b.visit("/")
         await expect(b.page.get_by_role("heading", level=1)).to_be_visible()
@@ -125,7 +136,7 @@ def phone_controls(browser_world, tmp_path):
         await page.keyboard.press("Enter")
         await expect(page).to_have_url("/objekte")
         await expect(page.get_by_role("heading", name="Objekte", exact=True)).to_be_visible()
-        await expect(page.get_by_role("link", name="Mietobjekt am langen Sonnenhof mit Vorderhaus und Seitenflügel", exact=True).first).to_be_visible()
+        await expect_long_named_property(page)
         await expect(toggle).to_be_focused()
         await capture(b, tmp_path, "list-objekte-360")
         await toggle.press("Enter")
@@ -150,7 +161,7 @@ def resizing(browser_world, tmp_path):
         await page.keyboard.press("Enter")
         await expect(page).to_have_url("/objekte")
         await expect(page.get_by_role("heading", name="Objekte", exact=True)).to_be_visible()
-        await expect(page.get_by_role("link", name="Mietobjekt am langen Sonnenhof mit Vorderhaus und Seitenflügel", exact=True).first).to_be_visible()
+        await expect_long_named_property(page)
 
     async def run():
         page = b.page
