@@ -88,8 +88,9 @@ In a local hosted run the `world` fixture also clears the domain records scenari
 (properties and everything below them) once before the first scenario of each feature;
 organizations, users, memberships and mandates stay. Features therefore do not add up to
 the free-plan cap of 20 properties. A feature whose scenarios together create more than the
-allowance (`weg_settlement.feature`, `maintenance_reserve_ledger.feature`) requests the
-`period_data_cleanup` fixture, which releases the same records after every scenario. A feature whose
+allowance (`weg_settlement.feature`, `maintenance_reserve_ledger.feature`, `special_levy.feature`
+with its browser scenarios) requests the `period_data_cleanup` fixture, which releases the same
+records after every scenario. A feature whose
 scenarios reuse one set of records (organization isolation) must not.
 At the end of a local hosted run, a guard requires at least two free property
 slots in each shared organization. It reports both final counts and peak counts
