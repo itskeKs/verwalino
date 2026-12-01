@@ -16,7 +16,7 @@ import json
 import os
 import sys
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date
 from functools import cache, wraps
 from pathlib import Path
@@ -846,17 +846,30 @@ def discard_inbox_model_data():
 
 
 def discard_user_invitations(*emails):
-    """Delete the invitations a test committed, as the owner: those sent to ``emails``, or all of them.
+    """Delete the invitations a test committed to ``emails``, as the owner.
 
     The 0184 downgrade refuses to discard an invitation, and the whole-chain downgrade rehearsals of later modules
     (``test_m7_dunning.py``, ``test_session_review_access.py``) run on a database that earlier modules have used."""
     with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
         with connection, connection.cursor() as cursor:
             require_disposable_rehearsal_cursor(cursor)
-            if emails:
-                cursor.execute('DELETE FROM public.user_invitation WHERE email=ANY(%s)', (list(emails),))
-            else:
-                cursor.execute('DELETE FROM public.user_invitation')
+            cursor.execute('DELETE FROM public.user_invitation WHERE email=ANY(%s)', (list(emails),))
+
+
+@contextmanager
+def discarding_new_user_invitations():
+    """Delete, as the owner, the invitations that were committed while the block ran, and only those (#425).
+
+    For a module that cannot name its addresses. A row that exists when the block starts belongs to someone else and
+    stays, so the cleanup of one module never takes another module's rows with it."""
+    before = [str(row) for row in _row_ids('user_invitation')]
+    try:
+        yield
+    finally:
+        with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+            with connection, connection.cursor() as cursor:
+                require_disposable_rehearsal_cursor(cursor)
+                cursor.execute('DELETE FROM public.user_invitation WHERE NOT (id = ANY(%s::uuid[]))', (before,))
 
 
 # Tables in which a module leaves no row of its own behind (#425): a whole-chain downgrade rehearsal of a later

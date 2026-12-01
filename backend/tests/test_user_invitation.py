@@ -306,6 +306,15 @@ async def test_recipient_window_refuses_the_fourth_send(client_a_admin, signup_m
 async def test_invite_revoke_and_resend_are_audit_logged(
     client_a_admin, signup_mail, migrator_session, seed_data
 ):
+    # Count before acting: earlier modules may have committed an invitation audit event in Beta, and audit
+    # events cannot be removed. What counts is what this test's own actions write there.
+    foreign_events = text(
+        "SELECT count(*) FROM audit_event WHERE entity_type='user_invitation' "
+        "AND organization_id=:org"
+    )
+    foreign_before = (
+        await migrator_session.execute(foreign_events, {"org": seed_data["org_b_id"]})
+    ).scalar()
     invitation = await invite(client_a_admin, unique("audit@example.test"))
     await client_a_admin.post(f"/api/users/invitations/{invitation['id']}/resend")
     await client_a_admin.delete(f"/api/users/invitations/{invitation['id']}")
@@ -319,16 +328,10 @@ async def test_invite_revoke_and_resend_are_audit_logged(
         )
     ).all()
     assert [row.action for row in rows] == ["INVITE", "RESEND", "REVOKE"]
-    foreign = (
-        await migrator_session.execute(
-            text(
-                "SELECT count(*) FROM audit_event WHERE entity_type='user_invitation' "
-                "AND organization_id=:org"
-            ),
-            {"org": seed_data["org_b_id"]},
-        )
+    foreign_after = (
+        await migrator_session.execute(foreign_events, {"org": seed_data["org_b_id"]})
     ).scalar()
-    assert foreign == 0
+    assert foreign_after == foreign_before
 
 
 @pytest.mark.asyncio
