@@ -41,6 +41,22 @@ async def invite(client, email, role="CLERK"):
     return answer.json()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def discard_invitations_when_the_module_ends():
+    """The invitations these tests commit through the API are synthetic and leave with the module.
+
+    The 0184 downgrade refuses to discard a retained invitation, so the whole-chain downgrade
+    rehearsals that run later in the same session (``test_m7_dunning.py``,
+    ``test_session_review_access.py``) would fail on them."""
+    yield
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL, require_disposable_rehearsal_cursor
+
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        require_disposable_rehearsal_cursor(cursor)
+        cursor.execute("TRUNCATE public.user_invitation")
+
+
 @pytest.mark.asyncio
 async def test_definer_has_fixed_metadata_and_only_runtime_execute(app_rw_session):
     row = (

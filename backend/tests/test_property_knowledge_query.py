@@ -1362,12 +1362,14 @@ async def _set_query_actor(session, actor):
 
 
 async def test_organization_monthly_limit_stops_known_qa_but_unpriced_model_remains_usable(
-    approved_knowledge_graph, client_a_admin, configured_ai,
+    approved_knowledge_graph, client_a_admin, configured_ai, migrator_session,
 ):
     from app.api.property_knowledge import get_knowledge_provider
     from app.declarations.fake_knowledge_provider import FakeKnowledgeProvider
     from app.declarations.provider import ProviderUsage
     from app.main import app
+    from app.models.property_knowledge_query_run import PropertyKnowledgeQueryRun
+    from sqlalchemy import delete
     route=f'/api/properties/{approved_knowledge_graph.property_id}/knowledge/query'
     provider=FakeKnowledgeProvider()
     app.dependency_overrides[get_knowledge_provider]=lambda:provider
@@ -1385,3 +1387,8 @@ async def test_organization_monthly_limit_stops_known_qa_but_unpriced_model_rema
         assert len(provider.calls)==1
     finally:
         app.dependency_overrides.pop(get_knowledge_provider,None)
+        await migrator_session.execute(
+            delete(PropertyKnowledgeQueryRun).where(
+                PropertyKnowledgeQueryRun.property_id == approved_knowledge_graph.property_id,
+            )
+        )
