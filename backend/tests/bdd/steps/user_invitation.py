@@ -17,12 +17,28 @@ def invitation_mailbox(mailpit, monkeypatch):
     monkeypatch.setattr(settings, "public_host", "signup.example.test")
 
 
+def discard_invitation(email):
+    """Remove the invitation a scenario committed (#425).
+
+    The 0184 downgrade refuses to discard an invitation, so the whole-chain downgrade rehearsals that run later in the
+    same session would fail on it, whether the invitation is pending, revoked (that only marks it) or accepted. The row
+    is synthetic and this scenario made it: it goes with the scenario. The accepted colleague stays, like before."""
+    from tests.bdd.world import target_url
+
+    if target_url():
+        return
+    from tests.conftest import discard_user_invitations
+
+    discard_user_invitations(email)
+
+
 @when(parsers.parse('the administrator invites "{email}" as "{role}"'))
-def invite_user(world, email, role):
+def invite_user(world, request, email, role):
     # Accepted colleagues persist for the whole BDD session: the address must
     # be unique per scenario even though the feature text stays stable.
     local, domain = email.rsplit("@", 1)
     email = f"{local}-{uuid.uuid4().hex[:8]}@{domain}"
+    request.addfinalizer(lambda: discard_invitation(email))
     world.data["email"] = email
     world.data["invitee_role"] = role
     answer = world.send(

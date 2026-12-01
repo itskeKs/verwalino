@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 from pytest_bdd import parsers, then, when
 
+from tests.bdd.steps.user_invitation import discard_invitation
+
 SIGNIN_ADDRESS_TAKEN = {"detail": "Diese E-Mail-Adresse kann nicht verwendet werden."}
 # The documented wait after 20 refusals, the same for creating and inviting: ten minutes.
 WAIT_MINUTES = 10
@@ -66,8 +68,10 @@ def administrator_creates_user(world, organization):
 
 
 @then(parsers.parse('the administrator of "{organization}" can invite a free address'))
-def administrator_invites(world, organization):
-    answer = invite_user(world, world.administrator_of(organization), f"free-{uuid.uuid4().hex[:10]}@example.test")
+def administrator_invites(world, request, organization):
+    email = f"free-{uuid.uuid4().hex[:10]}@example.test"
+    request.addfinalizer(lambda: discard_invitation(email))
+    answer = invite_user(world, world.administrator_of(organization), email)
     assert answer.status_code == 201, world.describe_response()
 
 
