@@ -754,7 +754,8 @@ async def test_a_row_can_be_corrected_twice_through_its_replacement(client_a_adm
     ({"valid_from": "2026-07-01"}, 422, "ownership_correction_period"),
     ({"valid_from": "2027-01-01"}, 422, "ownership_correction_period"),
     *[({"mea_share": share}, 422, "ownership_correction_share")
-      for share in ("abc", "0", "-5", "1000000", "NaN", "Infinity", "1,2,3", "999999,9999999", "0,0000001")],
+      for share in ("abc", "0", "-5", "1000000", "NaN", "Infinity", "1,2,3", "999999,9999999", "0,0000001",
+                    "1.000", "12.500", "999.999")],  # #1037: a dot that can be a thousands dot
 ])
 async def test_a_refused_correction_names_its_reason_and_changes_nothing(
     client_a_admin, ownership_world, changes, status, code,
@@ -777,6 +778,19 @@ async def test_a_share_that_rounds_to_the_stored_one_is_unchanged_not_a_new_row(
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["code"] == "ownership_correction_unchanged"
     assert await history(api, w) == before
+
+
+async def test_a_share_as_the_api_returns_it_is_accepted_back_in_a_correction(client_a_admin, ownership_world):
+    """The six decimals the API returns ("12.125000", "300.000000") stay decimals, so a client may send them back (#1037)."""
+    w, api = ownership_world, client_a_admin
+    row = await create_owner(api, w, "buyer", mea_share="12,125")
+    assert row["mea_share"] == "12.125000"
+    again = await correct(api, row, mea_share=row["mea_share"], valid_from="2026-02-01")
+    assert again.status_code == 201, again.text
+    assert again.json()["mea_share"] == "12.125000"
+    big = await correct(api, again.json(), mea_share="300.000000", valid_from="2026-03-01")
+    assert big.status_code == 201, big.text
+    assert big.json()["mea_share"] == "300.000000"
 
 
 async def test_a_blank_share_and_a_decimal_comma_are_accepted(client_a_admin, ownership_world):

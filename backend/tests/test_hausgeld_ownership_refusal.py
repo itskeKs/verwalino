@@ -113,3 +113,39 @@ def test_a_share_that_rounds_out_of_range_is_refused_with_its_code(typed, code):
                                           ("999999,9999994", "999999.999999"), ("0,5", "0.500000")])
 def test_a_share_is_rounded_to_six_decimals_before_it_is_used(typed, stored):
     assert str(_corrected_share(typed)) == stored
+
+
+# #1037: "1.000" typed by a German user is one thousand, and as a decimal it would be stored as 1.
+# A dot with one to three digits before it (the first not a zero) and exactly three after it, and no comma, can be
+# either, so it is refused with a sentence that names the comma; every other dot keeps its decimal meaning.
+THOUSANDS_DOT = ["1.000", "12.500", "999.999", "100.000", "5.001", " 1.000 ", "\t12.500\n"]
+
+
+@pytest.mark.parametrize("code", ["ownership_share", "ownership_correction_share"])
+@pytest.mark.parametrize("typed", THOUSANDS_DOT)
+def test_a_dot_that_can_be_a_thousands_dot_is_refused_and_names_the_decimal_comma(typed, code):
+    with pytest.raises(HTTPException) as refused:
+        _corrected_share(typed, code)
+    assert refused.value.status_code == 422 and refused.value.detail["code"] == code
+    message = refused.value.detail["message"]
+    assert message.endswith(".") and "Tausenderpunkt" in message and "Dezimalkomma" in message
+    assert f"„{typed.strip()}“" in message and typed.strip().replace(".", "") in message
+
+
+@pytest.mark.parametrize("typed,stored", [
+    ("30.0", "30.000000"), ("0.333", "0.333000"), ("0,5", "0.500000"), ("1000", "1000.000000"),
+    ("300.000000", "300.000000"), ("12.125000", "12.125000"), ("12,125", "12.125000"),  # what the API returns, and the prefill
+    ("1,000", "1.000000"),  # a comma followed by three digits stays a German decimal
+    ("0.500", "0.500000"), ("33.33", "33.330000"), ("1.5", "1.500000"), ("1.0000", "1.000000"), ("1234.567", "1234.567000"),
+    ("  50  ", "50.000000"), (".5", "0.500000"),
+])
+def test_a_dot_that_is_no_thousands_dot_keeps_its_decimal_meaning(typed, stored):
+    assert str(_corrected_share(typed)) == stored
+
+
+@pytest.mark.parametrize("typed", ["1.000,5", "1.000.000", "1.000,000", "-1.000", "0.000", "1.000 000"])
+def test_a_dotted_text_that_is_no_positive_number_is_still_refused_with_the_general_sentence(typed):
+    with pytest.raises(HTTPException) as refused:
+        _corrected_share(typed)
+    assert refused.value.status_code == 422
+    assert refused.value.detail["message"] == "Der MEA-Anteil muss eine positive Zahl sein, zum Beispiel 50 oder 0,5."

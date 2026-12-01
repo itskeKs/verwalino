@@ -823,6 +823,18 @@ creates a new row. The write role, existing prepare/source permissions, and the
 financial-input lock apply; co-ownership is not banned across the board. Historical master
 data and booked payments are not overwritten, finalized settlements remain frozen.
 
+**Typing a share (#1037).** `POST /api/ownership` and the correction read the typed „MEA-Anteil“ in the
+form's German notation: a decimal comma (`0,5`, `12,125`) or the decimal dot of the API (`30.0`,
+`0.333`, `300.000000`), at most six decimals once rounded. A dot that can be a German thousands dot is
+**refused, never guessed**: one to three digits before it (the first not a zero), exactly three after it and no
+comma, so `1.000`, `12.500` and `999.999` answer 422 with a German sentence that names the decimal comma
+(`ownership_share` when an owner is assigned, `ownership_correction_share` when an entry is corrected;
+nothing is stored), because `1.000` read as a decimal would store 1 instead of one thousand. The six
+decimals the API returns (`12.125000`) are no thousands dot and still round-trip. `1,000` (a comma, then three
+digits) stays a decimal comma and means 1. The dialog „Eintrag korrigieren“ pre-fills the stored share with the
+decimal comma (`12,125`, never `12.125`), so its own pre-fill is not refused. Shares stored before this
+change are not rewritten.
+
 **Correcting a mistaken row (#668).** A „MEA-Anteil“ or start date typed wrongly cannot be
 repaired by ending the row, so „Korrigieren“ replaces it: `POST /api/ownership/{id}/correction`
 takes the corrected `valid_from` and `mea_share` (both in full; a blank share clears it) and
@@ -838,7 +850,7 @@ later calculations, and a draft recomputed afterwards needs its input confirmati
 any change of the sources. A corrected row cannot be corrected or ended again (409
 `ownership_already_corrected` / `ownership_corrected`); its replacement can be. A correction is
 refused with a German `message` and a `code` when nothing changes (422 `ownership_correction_unchanged`),
-the share is not a positive number (422 `ownership_correction_share`), the new start is not before the
+the share is not a positive number or has a dot that can be a thousands dot (422 `ownership_correction_share`), the new start is not before the
 end of the row (422 `ownership_correction_period`) or the replacement would overlap another uncorrected
 row of the same person and unit (409 `ownership_correction_overlap`); a refusal changes nothing. The
 no-overlap constraint is partial over uncorrected rows (migration 0190). The annual settlement's refusal

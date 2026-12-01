@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -167,6 +168,10 @@ class OwnershipCorrection(BaseModel):
 
 
 SHARE_STEP = Decimal("0.000001")  # NUMERIC(12,6): the stored share is rounded to six decimals
+# "1.000" is one thousand in German writing and 1 as a decimal, so a dot that can be a thousands dot is refused instead of
+# guessed (#1037): one to three digits before it, the first not a zero, exactly three after it, and no comma in the text.
+# Any other dot stays a decimal point, so the six decimals the API returns ("300.000000", "12.125000") still round-trip.
+THOUSANDS_DOT = re.compile(r"[1-9]\d{0,2}\.\d{3}")
 
 
 def _corrected_share(value: str | None, code: str = "ownership_correction_share") -> Decimal | None:
@@ -174,12 +179,18 @@ def _corrected_share(value: str | None, code: str = "ownership_correction_share"
     The decimal comma is read as typed in the form; `code` names the refusal of the route that asks.
 
     The checks run on the rounded value: 999999,9999999 would store as 1000000, 0,0000001 as 0, and
-    50,0000001 on a row of 50 changes nothing.
+    50,0000001 on a row of 50 changes nothing. A dot that can be a thousands dot ("1.000") is refused.
     """
     if value is None or not value.strip():
         return None
+    typed = value.strip()
+    if THOUSANDS_DOT.fullmatch(typed):
+        raise _correction_refusal(422, code,
+            f"Der MEA-Anteil „{typed}“ ist nicht eindeutig: Der Punkt könnte ein Tausenderpunkt oder ein Dezimalpunkt sein. "
+            f"Bitte schreiben Sie den Anteil ohne Tausenderpunkt, zum Beispiel {typed.replace('.', '')}, "
+            "und Nachkommastellen mit Dezimalkomma, zum Beispiel 0,5.")
     try:
-        share = Decimal(value.strip().replace(",", "."))
+        share = Decimal(typed.replace(",", "."))
         share = share.quantize(SHARE_STEP, rounding=ROUND_HALF_UP) if share.is_finite() and share.adjusted() < 7 else None
     except InvalidOperation:
         share = None
