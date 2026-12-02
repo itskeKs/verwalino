@@ -81,12 +81,12 @@ it.each<ManagementType>(["WEG", "MISCH", "SEV"])("shows German MEA confirmation 
   expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toBeVisible();
 });
 
-it.each(["250.000000", "0.000000"])("keeps MEA confirmation and existing MIET share %s editable", async share => {
+it.each([["250.000000", "250"], ["0.000000", "0"]])("keeps MEA confirmation and existing MIET share %s editable as %s", async (share, whole) => {
   renderMeaProperty("MIET", [null, share]);
   expect(await screen.findByRole("heading", { name: "MEA-Skala bestätigen" })).toBeVisible();
   expect(screen.getByText(`${share} (Zähler/Skala unbestätigt)`)).toBeVisible();
   fireEvent.click(screen.getAllByRole("button", { name: "Bearbeiten" })[1]);
-  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue(share);
+  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue(whole); // the form takes a whole number (#1058)
 });
 
 it("keeps confirmed MIET shares editable without asking to confirm again", async () => {
@@ -95,7 +95,7 @@ it("keeps confirmed MIET shares editable without asking to confirm again", async
   expect(screen.queryByRole("heading", { name: "MEA-Skala bestätigen" })).not.toBeInTheDocument();
   expect(screen.getByText("250.000000 / 1.000")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
-  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue("250.000000");
+  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue("250");
 });
 
 it("confirms the WEG scale through the existing action and refreshes the prompt", async () => {
@@ -236,6 +236,71 @@ it.each([
   expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
   expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ [field]: "75,50" }));
 });
+
+// #1058: "1.000" typed for one thousand is refused by the API, which answers with the sentence; the form shows it at the field.
+it("shows a refused MEA of a new unit at its field and saves the number written without the dot", async () => {
+  renderMeaProperty("WEG", [], "CONFIRMED");
+  const message = "Der MEA-Anteil „1.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl ohne Punkt: 1000.";
+  const create = vi.spyOn(endpoints, "createUnit")
+    .mockRejectedValueOnce(new ApiError(422, message, "unit_mea_thousands_dot"))
+    .mockResolvedValueOnce({ id: "new-unit" } as Unit);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Nummer *" }), { target: { value: "1" } });
+  const input = screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" });
+  fireEvent.change(input, { target: { value: "1.000" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getAllByText(message)).toHaveLength(1); // at the field, not again in the line above the page
+  expect(input).toHaveAccessibleDescription(message);
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveValue("1.000");
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ mea: "1.000" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+  fireEvent.change(input, { target: { value: "1000" } });
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  expect(input).toHaveAttribute("aria-invalid", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ mea: "1000" }));
+});
+
+it("shows a refused MEA of an existing unit at its field", async () => {
+  renderMeaProperty("WEG", ["250.000000"], "CONFIRMED");
+  const message = "Der MEA-Anteil „10.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl ohne Punkt: 10000.";
+  const update = vi.spyOn(endpoints, "updateUnit")
+    .mockRejectedValueOnce(new ApiError(422, message, "unit_mea_thousands_dot"))
+    .mockResolvedValueOnce({ id: "unit-0" } as Unit);
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  const input = screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" });
+  fireEvent.change(input, { target: { value: "10.000" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getAllByText(message)).toHaveLength(1);
+  expect(input).toHaveAccessibleDescription(message);
+  expect(input).toHaveValue("10.000");
+  expect(screen.getByRole("heading", { name: "Einheit bearbeiten" })).toBeVisible();
+
+  fireEvent.change(input, { target: { value: "300" } });
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+  expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ mea: "300" }));
+});
+
+// The API lists a stored MEA with six decimals, which it no longer reads back as a typed MEA: the form opens a whole number.
+it.each([["250.000000", "250"], ["1000.000000", "1000"], ["0.000000", "0"], ["250", "250"]])(
+  "opens the stored MEA %s as %s and saves another field with that whole number", async (stored, shown) => {
+    renderMeaProperty("WEG", [stored], "CONFIRMED");
+    const update = vi.spyOn(endpoints, "updateUnit").mockResolvedValue({ id: "unit-0" } as Unit);
+    fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    expect(screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" })).toHaveValue(shown);
+    fireEvent.change(screen.getByRole("textbox", { name: "Lage" }), { target: { value: "Vorderhaus" } });
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+    expect(update).toHaveBeenCalledWith("unit-0", expect.objectContaining({ location: "Vorderhaus", mea: shown }));
+  },
+);
 
 it.each([["OWNER_ADMIN", true], ["CLERK", true], ["READ_ONLY", false], ["UNKNOWN", false]] as const)(
   "binds the property meter panel without a unit and with role %s", async (role, canWrite) => {

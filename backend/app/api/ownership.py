@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -22,6 +21,7 @@ from app.core.tenant import (
     require_write_dep,
 )
 from app.core.database_refusal import violates
+from app.core.mea_notation import THOUSANDS_DOT
 from app.core.live_principal import get_live_member_db, get_live_writer_db
 from app.services.history_source_access import require_history_prepare
 from app.core.temporal import (
@@ -168,10 +168,6 @@ class OwnershipCorrection(BaseModel):
 
 
 SHARE_STEP = Decimal("0.000001")  # NUMERIC(12,6): the stored share is rounded to six decimals
-# "1.000" is one thousand in German writing and 1 as a decimal, so a dot that can be a thousands dot is refused instead of
-# guessed (#1037): one to three digits before it, the first not a zero, exactly three after it, and no comma in the text.
-# Any other dot stays a decimal point, so the six decimals the API returns ("300.000000", "12.125000") still round-trip.
-THOUSANDS_DOT = re.compile(r"[1-9]\d{0,2}\.\d{3}")
 
 
 def _corrected_share(value: str | None, code: str = "ownership_correction_share") -> Decimal | None:

@@ -837,6 +837,18 @@ digits) stays a decimal comma and means 1. The dialog „Eintrag korrigieren“ 
 decimal comma (`12,125`, never `12.125`), so its own pre-fill is not refused. Shares stored before this
 change are not rewritten.
 
+**Typing a unit's MEA (#1058).** `POST /api/units` and `PUT /api/units/{id}` read the typed MEA as a whole number
+written in ASCII digits; surrounding spaces are trimmed. A text that looks like a German thousands notation (one to
+three digits, the first not a zero, then one or more groups of a dot and exactly three digits: `1.000`, `10.000`,
+`1.000.000`) is **refused, never guessed**: 422 `unit_mea_thousands_dot` with a German sentence that names the number
+without dots („Der MEA-Anteil „1.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl ohne Punkt: 1000.“), because
+`1.000` read as a decimal would store 1 instead of one thousand. Every other text that is not plain digits (a comma,
+any other dot, a sign, an exponent, an underscore, other digits, an inner space, an empty text) answers 422
+`MEA_MUST_BE_INTEGER`. The pattern is the one the ownership share above reads (`app/core/mea_notation.py`); only the
+wording differs, because a whole number has no decimal reading to offer. The API lists a stored MEA with six decimals
+(`250.000000`), which is no typed MEA any more, so the unit form opens it as the whole number (`250`). The CSV master
+import has no MEA column, so no import row carries a MEA. MEA values stored before this change are not rewritten.
+
 **Correcting a mistaken row (#668).** A „MEA-Anteil“ or start date typed wrongly cannot be
 repaired by ending the row, so „Korrigieren“ replaces it: `POST /api/ownership/{id}/correction`
 takes the corrected `valid_from` and `mea_share` (both in full; a blank share clears it) and

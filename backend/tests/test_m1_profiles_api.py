@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from decimal import Decimal
 
 import pytest
 from tests.test_master_import import apply, body, inventory, preview
@@ -71,13 +72,13 @@ async def test_unit_update(client_a_admin):
     resp = await client_a_admin.put(f"/api/units/{unit_id}", json={
         "number": "EG-99a",
         "area": "80.00",
-        "mea": "250.000000",
+        "mea": "250",  # a whole number; "250.000000" is no longer read (#1058)
     })
     assert resp.status_code == 200
     data = resp.json()
     assert data["number"] == "EG-99a"
     assert data["area"] == "80.00"
-    assert data["mea"] == "250.000000"
+    assert Decimal(data["mea"]) == 250
 
 
 @pytest.mark.asyncio
