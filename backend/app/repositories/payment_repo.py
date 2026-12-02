@@ -40,6 +40,17 @@ class PaymentRepository(TenantRepository[Payment]):
         if not allowed:
             raise HTTPException(409, SCOPE_REQUIRED_MESSAGE)
 
+    async def require_owners_computation_context(self, owner_ids) -> None:
+        """`require_computation_context` for many owners in one statement (the owners of one statement's roster)."""
+        owners = sorted({str(owner) for owner in owner_ids})
+        if not owners:
+            return
+        allowed = await self._session.scalar(text(
+            'SELECT COALESCE(bool_and(payment_computation_context_valid(:org, NULL, CAST(o AS uuid))), true) '
+            'FROM unnest(CAST(:owners AS text[])) AS o'), {'org': self._org_id, 'owners': owners})
+        if not allowed:
+            raise HTTPException(409, SCOPE_REQUIRED_MESSAGE)
+
     # ------------------------------------------------------------------
     # General queries
     # ------------------------------------------------------------------

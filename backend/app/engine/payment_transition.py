@@ -101,6 +101,26 @@ def credited_before(payments, payment_type: str, previous) -> Decimal:
         payment_type, previous.period_start, previous.period_end)
 
 
+def received_before(payment, previous) -> bool:
+    """The value date lies in the period `previous` counted."""
+    return previous.period_start <= payment.value_date <= previous.period_end
+
+
+def carried(payment, payment_type: str, previous) -> bool:
+    """Received in the period `previous` counted, for a month (or year) that reaches past its last day."""
+    return received_before(payment, previous) and _reaches_past(payment, payment_type, previous.period_end)
+
+
+def unseen(payment, previous) -> bool:
+    """Booked after the finalization of `previous`: it credited nothing of the payment, whatever month it is assigned to."""
+    return payment.booked_at is not None and payment.booked_at > previous.finalized_at
+
+
+def withdrawn(payment, previous) -> bool:
+    """Held at the finalization of `previous` and reversed after it (`held_at`), received in the period it counted."""
+    return payment.reversed_by_id is not None and received_before(payment, previous)
+
+
 def _reaches_past(payment, payment_type: str, end: date) -> bool:
     """The assigned month of the payment lies, wholly or in part, after `end`, the last day of the previous statement."""
     if payment.period_year is None:
@@ -148,22 +168,9 @@ def net_received_in_period(
     if previous is None:
         return received
 
-    def received_before(p):
-        return previous.period_start <= p.value_date <= previous.period_end
-
-    def carried(p):
-        return received_before(p) and _reaches_past(p, payment_type, previous.period_end)
-
-    def unseen(p):
-        # Booked after the finalization: `previous` credited nothing of it, whatever month it is assigned to.
-        return p.booked_at is not None and p.booked_at > previous.finalized_at
-
-    def withdrawn(p):
-        # Held at the finalization and reversed after it (`held_at`), received in the period `previous` counted.
-        return p.reversed_by_id is not None and received_before(p)
-
     held = held_at(mine, previous.finalized_at) if listed and (payment_type != LEVY or previous.credited_levy_payments) else []
-    touched = {p.id for p in held if start <= p.value_date <= end or carried(p) or withdrawn(p)}
+    touched = {p.id for p in held
+               if start <= p.value_date <= end or carried(p, payment_type, previous) or withdrawn(p, previous)}
 
     def credit(selection):
         return credited_by_assigned_month(selection, payment_type, previous.period_start, previous.period_end)
@@ -181,7 +188,8 @@ def net_received_in_period(
             return Decimal("0.00") if cover_soll is None else covered_reserve(hausgeld, reserve, cover_soll)
 
         left_out += (cover(credit(held)) - cover(credit(remaining))) - (credit(held) - credit(remaining))
-    caught_up = account_statement([], [_item(p) for p in mine if carried(p) or (received_before(p) and unseen(p))]).ist_total
+    caught_up = account_statement([], [_item(p) for p in mine if carried(p, payment_type, previous)
+                                       or (received_before(p, previous) and unseen(p, previous))]).ist_total
     return received + caught_up - left_out
 
 
@@ -199,24 +207,3 @@ def own_cash_credited(
     own = [p for p in payments if start <= p.value_date <= end and p.reversed_by_id is None and p.reverses_id is None]
     return net_received_in_period(own, RESERVE, start, end, previous, listed=listed, credited_in_full=True,
                                   cover_soll=cover_soll)
-
-
-def has_payments_to_settle(
-    payments, start: date, end: date, previous, *, listed: bool = True, credited_in_full: bool = False,
-    cover_soll: Decimal | None = None,
-) -> bool:
-    """Whether a payer outside the period's owners still has a payment to settle after the transition (#907).
-
-    A payer whose only payments `previous` already credited has nothing to settle and is not named; a credit that is
-    taken back, or a payment `previous` never saw, keeps the payer on the statement. The figure that decides is the one
-    the statement credits (`net_received_in_period` with the same `listed`, `credited_in_full` and `cover_soll`, #917),
-    so a payer the statement credits is always on it. For a payer credited in full the reading by the assigned month
-    names her beside it: a share reversed after the finalization keeps her on the statement, with 0,00 where its cover
-    credited nothing of it, as it did before.
-    """
-    def net(payment_type: str, in_full: bool) -> Decimal:
-        return net_received_in_period(payments, payment_type, start, end, previous, listed=listed,
-                                      credited_in_full=in_full, cover_soll=cover_soll)
-
-    return any(net(payment_type, credited_in_full) for payment_type in TYPES) or (
-        credited_in_full and net(RESERVE, False) != 0)

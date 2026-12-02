@@ -1571,16 +1571,18 @@ class TestGolden13SpecialLevy:
         payload = build_weg_snapshot_payload(inp, result)
         assert "special_levies" not in payload["inputs"] and "levy_paid" not in payload["inputs"]
         assert all("levy_soll" not in o for o in payload["result"]["owners"])
-        # The planned reserve input (#449) and the Soll per unit with the units' Spitzen (#899) are the
-        # only keys the payload has gained since: without them the digest is the one pinned for #405.
+        # The planned reserve input (#449), the Soll per unit with the units' Spitzen (#899) and the payment record
+        # (#1062) are the only keys the payload has gained since: without them the digest is the one pinned for #405.
         assert payload["inputs"]["plan_reserve"] == [
             {"owner_profile_id": str(_U(21)), "plan_reserve_total": "100.00"}]
         legacy = {**payload,
-                  "inputs": {k: v for k, v in payload["inputs"].items() if k not in ("plan_reserve", "plan_units")},
+                  "inputs": {k: v for k, v in payload["inputs"].items()
+                             if k not in ("plan_reserve", "plan_units", "payment_record")},
                   "result": {k: v for k, v in payload["result"].items() if k != "units"}}
         assert canonical_sha256(legacy) == "6ad5676f5720d1d7c6cea5008ac5b8ed9a36f8b1f2c6cb875cdf764a92ef2a13"
         # Without the per-unit keys, as #449 shaped the payload.
-        shaped = {**payload, "inputs": {k: v for k, v in payload["inputs"].items() if k != "plan_units"},
+        shaped = {**payload, "inputs": {k: v for k, v in payload["inputs"].items()
+                                        if k not in ("plan_units", "payment_record")},
                   "result": {k: v for k, v in payload["result"].items() if k != "units"}}
         assert canonical_sha256(shaped) == "218cf2e999873337da598b7cebb82a50df175ce2764b0dfa2f8192956036fd1b"
         assert all(o.levy_soll == o.levy_paid == o.levy_balance == Decimal("0.00") for o in result.owners)

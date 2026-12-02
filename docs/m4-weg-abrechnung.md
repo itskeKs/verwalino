@@ -2,7 +2,7 @@
 
 Status as of: 2026-06-02 · Version 0.1 (design, before implementation)
 Reference: [sdd-property-management-mvp.md](sdd-property-management-mvp.md) v0.2 §6.3, §6.9, §7.3, §8, §10, §11, §13, §14, §16, §17, §18 · [archived roadmap](archive/roadmap.md) M4 · [architecture.md](architecture.md) §3 (immutability), §5.1 (conventions), §5.3/§5.4 (entities) · [m3-abrechnungs-engine.md](m3-abrechnungs-engine.md) (engine, `run_type`, snapshot, golden tests)
-ADRs for this document: [adr/0003-…](adr/0003-gobd-immutability-mechanism.md) (reused) · [adr/0004-pro-rata-daily-allocation.md](adr/0004-pro-rata-daily-allocation.md) (reused, M4 resolves the plan basis left open there) · [adr/0005-rounding-largest-remainder.md](adr/0005-rounding-largest-remainder.md) (reused) · **[adr/0007-weg-settlement-balance-and-economic-plan.md](adr/0007-weg-settlement-balance-and-economic-plan.md) (new)** · **[adr/0008-asset-report-mvp-scope.md](adr/0008-asset-report-mvp-scope.md) (new)**
+ADRs for this document: [adr/0018-frozen-payment-record.md](adr/0018-frozen-payment-record.md) (the payment record of a statement, `m4.18.0`) · [adr/0003-…](adr/0003-gobd-immutability-mechanism.md) (reused) · [adr/0004-pro-rata-daily-allocation.md](adr/0004-pro-rata-daily-allocation.md) (reused, M4 resolves the plan basis left open there) · [adr/0005-rounding-largest-remainder.md](adr/0005-rounding-largest-remainder.md) (reused) · **[adr/0007-weg-settlement-balance-and-economic-plan.md](adr/0007-weg-settlement-balance-and-economic-plan.md) (new)** · **[adr/0008-asset-report-mvp-scope.md](adr/0008-asset-report-mvp-scope.md) (new)**
 Status: **Draft for confirmation by the human — no application code, no migration, no commit**
 
 > This document specifies the **WEG outputs** (M4): the **economic plan** (forward-looking Hausgeld advance payments; Hausgeld = monthly owner contribution), the **Hausgeld/annual settlement with settlement balance (WEMoG, § 28 II WEG)**, and the **asset report (§ 28 IV WEG)**. M4 is the **owner side** of the settlement core; M3 (operating cost statement for tenants, 227 tests, verified live including PDF) is the tenant side. **M4 does not reinvent the distribution engine — it extends it with an owner mode.**
@@ -383,7 +383,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   owner's own: the seller keeps the levy that fell due in the seller's time and pays it, the Spitze of the unit
   goes to the owner on the key date.
 - **Special levy payments:** `levy_paid` is the owner's net booked `SONDERZAHLUNG` received in the
-  period (`PaymentService.derive_special_levy_total_for_period`: every payment of the owner and
+  period (the `levy` parts of the payment record below: every payment of the owner and
   property whose value date lies in the period, whatever month it is assigned to; booked, not
   reversed, not a reversal, OUT reducing it). From engine `m4.12.0` (#904) this is no longer the
   owner account's rule (assigned month, else value date), which the account and dunning keep, and
@@ -560,7 +560,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   it is has nothing to settle and is not named (a seller who paid December's Hausgeld on 05.01.2026 is not on the statement
   of 2026), a caught-up payment, a payment *Y* never saw and a credit that is taken back keep the payer on it. The
   roster reads the figure the statement credits, with the same decision (`reserve_credited_in_full`) and the same Soll
-  of *Y* that capped its cover (`has_payments_to_settle`), so a payer the statement credits is always on it; a payer
+  of *Y* that capped its cover (the payers of the payment record), so a payer the statement credits is always on it; a payer
   credited in full whose reserve share was reversed after *Y*'s finalization stays on it, with 0,00 where its cover
   credited nothing of it. By hand, Anna with Hausgeld 6.000,00 €, the share of 1.000,00 € of 10.06.2025 reversed after
   the finalization and a new share of 1.000,00 € on 15.01.2026: nothing is taken back (the cover took nothing), *P*
@@ -648,6 +648,40 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   paid the repair twice). A levy of 6,000.00 (3,600.00 / 2,400.00) on the same repair gives
   −600.00 / −400.00. A levy due on 15.01. of the following year is not part of this settlement.
   Engine `m4.10.0` introduced the rule; finalized runs keep their stored figures, digest and PDF.
+
+- **Payment record (`m4.18.0`, #1062, [ADR 0018](adr/0018-frozen-payment-record.md)).** Every draft and finalized
+  statement freezes which payments and Stornos it counted as `snapshot_payload.inputs.payment_record`, inside the
+  digest: per owner one entry per movement (a payment of the types Hausgeld, Rücklagenanteil or Sonderzahlung, or its
+  Storno row) with `owner_profile_id`, `movement_id` (the payment row), `type`, `role`, `cash` (the signed amount counted
+  here) and the parts `paid` (into `paid_advances`) and `levy` (into `levy_paid`; the rest of a reserve share is its
+  reserve part). An entry with a cash of zero is not stored, an owner without movements has no entry, and a statement
+  without any stores `[]`. The figures are sums of it, exactly, to the cent: `paid_advances[owner] = Σ paid`,
+  `levy_paid[owner] = Σ levy`. One function (`app.engine.payment_record.build_payment_record`) says which payments a
+  statement counts, fed by one read of the booked owner payments of the property
+  (`WegPaymentYearRepository.payment_record`, a constant number of statements however many owners and payments there
+  are); the paid Hausgeld of the statement and of `/paid-advances-derived`, the levy figures, the statement roster
+  (`input-owners`, with the owners it names because they paid) and the coverage check that compares the roster with the
+  figures read its output, and `backend/tests/test_weg_payment_record_guard.py` fails when one of them derives payments on
+  its own again. `m4.18.0` changes no amount, roster or ledger row: it records today's counting, and the reserve ledger
+  keeps its own reading. Roles, with one entry by hand each (Hausgeld 600,00 € unless named):
+  `received` (value date in the period: 05.03.2026, cash 600,00, paid 600,00; after a year counted by the assigned
+  month what that year left of the payment), `carried` (28.12.2025 for January 2026, which the assigned-month year 2025
+  could not count: cash 600,00, paid 600,00), `taken_back` (the Storno row of a payment that year had credited 600,00 and
+  that was reversed after its finalization: cash −600,00, paid −600,00; with a reserve share credited in full only what
+  its cover took of it), `netted` (a payment and its Storno that the statement would count: two entries, +600,00 and
+  −600,00, whenever the Storno was booked, so a pair reversed after the period is `netted` as it nets to nothing today,
+  outside the cover of a reserve share) and `rounding` (no movement, `movement_id` null: the cent a month cut by a year
+  end leaves when its payments are rounded once for all, −0,01 for two payments of 100,01 € for a month cut after 14 of 31
+  days, one entry per owner and type). A separately paid reserve share is `paid` only as far as the Hausgeld left the Soll
+  unpaid, distributed over the positive shares in the order value date, booking time, id, each at most its cash:
+  Hausgeld 11.500,00 € against a Soll of 12.000,00 € and shares of 600,00 € (10.03.) and 400,00 € (10.09.) give `paid`
+  500,00 € and 0,00 € (`paid_advances` 12.000,00 €); for a payer credited in full every share is its own `paid`, with its
+  sign. The roster keeps today's rule: without a year counted by the assigned month an owner with a payment that counts
+  (not `netted`) belongs to the statement; after it an owner whose payments net to nothing has nothing to settle and a
+  payer credited in full whose reserve share was reversed after that year's finalization stays on it even where its cover
+  credited nothing of it (no entry, `paid` 0,00). The refusals are unchanged (`weg_previous_year_payments_unknown`,
+  `weg_previous_year_payments_mismatch`, now decided by the record function for the owners of the roster). The payload of a
+  statement of an older engine has no record and is never rewritten.
 
 ### 2.4a Booking the monthly Hausgeld from the finalized plan (#186)
 

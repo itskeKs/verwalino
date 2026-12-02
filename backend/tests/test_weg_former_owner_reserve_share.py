@@ -27,13 +27,14 @@ import psycopg2
 import pytest
 from sqlalchemy import text
 
+from app.engine.payment_record import build_payment_record
 from tests.test_m4_weg import (
     HV, RN, SYNC_URL, _book_payment, _compute_statement, _derived, _draft_run, _figures, _finalize_statement,
     _has_no_cost_share, _next_statement_run, _owner_payment, _roster, _sell_unit, _single_unit_weg,
 )
 from tests.test_weg_payment_transition import (
     AFTER, BEFORE, OWNER, Y, _finalized_2025, _frozen, _frozen_paid, _received, _row, _rows, _service, _storno,
-    freeze_as_assigned_month_engine,
+    freeze_as_assigned_month_engine, has_payments_to_settle,
 )
 
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
@@ -44,7 +45,7 @@ SENTENCE_OF_THE_COVER = ('Gesondert gebuchte Rücklagenzahlungen zählen nur, so
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# The arithmetic of one owner's paid Hausgeld (`PaymentService.derive_hausgeld_total_for_period`), no database
+# The arithmetic of one owner's paid Hausgeld (the sum of her payment record, `app.engine.payment_record`), no database
 # ---------------------------------------------------------------------------------------------------------------
 def _book(payments):
     """Payment rows as the repository returns them; a payment is (amount, type, direction, value date, assigned, reversed)."""
@@ -58,8 +59,9 @@ def _book(payments):
 
 
 def _credit(rows, *, reserve_in_full, plan_soll=None, previous=None, period=YEAR_2026):
-    return asyncio.run(_service(rows).derive_hausgeld_total_for_period(
-        OWNER, *period, plan_soll=plan_soll, previous=previous, reserve_in_full=reserve_in_full))
+    """What the statement credits the owner: the paid Hausgeld of her payment record (`holds a unit` unless in full)."""
+    return build_payment_record(rows, *period, previous=previous, plan_soll={} if plan_soll is None else {OWNER: plan_soll},
+                                unit_owners={OWNER: not reserve_in_full}).paid(OWNER)
 
 
 def _ledger_credit(rows, *, previous=None, period=YEAR_2026):
@@ -587,7 +589,7 @@ async def test_the_finalized_statement_of_the_seller_has_her_credit_no_contribut
     api = client_a_admin
     w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == 'm4.17.0'
+    assert finalized['engine_version'] == 'm4.18.0'
     owners = {row['owner_profile_id']: row for row in finalized['owner_results']}
     assert _figures(owners, anna) == ('0.00', '1000.00', '-1000.00') and _figures(owners, bernd) == ('12000.00', '3000.00', '9000.00')
     # The reserve development shows no contribution of 2026, she has no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“, and
@@ -1241,7 +1243,7 @@ def _walk_rows(walk):
 
 async def _credit_of(rows, previous):
     """What the statement 2026 credits her (Hausgeld and reserve shares), as `_credit` does, inside a running loop."""
-    return await _service(rows).derive_hausgeld_total_for_period(OWNER, *YEAR_2026, previous=previous, reserve_in_full=True)
+    return _credit(rows, reserve_in_full=True, previous=previous)
 
 
 def _frozen_year_2025(walk, rows):
@@ -1264,15 +1266,13 @@ def _frozen_year_2025(walk, rows):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', [name for name, walk in WALK.items() if 'reserve' not in walk])
 async def test_the_statement_the_roster_and_the_ledger_read_the_same_credit_of_a_former_owners_reserve_shares(monkeypatch, case):
-    from app.engine.payment_transition import has_payments_to_settle
-
     walk = WALK[case]
     rows = _walk_rows(walk)
     previous = _frozen(walk['credit_2025'], plan_soll='6000.00')
     credit = await _credit_of(rows, previous)
     assert credit == Decimal(walk['credit_2026'])
     # The roster names her whenever the statement credits her something (the arguments are the ones the repository derives).
-    assert has_payments_to_settle(rows, *YEAR_2026, previous, credited_in_full=True, cover_soll=Decimal('6000.00')) or not credit
+    assert has_payments_to_settle(rows, *YEAR_2026, previous, in_full=True) or not credit
     ledger = await _ledger_of(monkeypatch, rows, held=SELLER, previous=previous, statement_rows=rows,
                               year=_frozen_year_2025(walk, rows))
     assert (ledger['contributions_total'], ledger['closing_balance']) == ('0.00', walk['closing'])
