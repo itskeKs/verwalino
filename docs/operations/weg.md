@@ -136,15 +136,22 @@ of the same year gives back what that credit had taken out of the reserve, so th
 once. A settlement that took a credit back is read by the year after it with its own take-backs added, so a returned payment
 in each of three years is taken back once in each (7.200,00 €, 6.600,00 € and 600,00 € for 1.200,00 € received: 14.400,00 € of
 15.600,00 € received less 1.200,00 € returned). When the year of the credited settlement is corrected afterwards, the correction
-still credits the payment, because the Storno counts on its booking day in the settlement of that day: 7.200,00 € credited,
+still credits the payment when the Storno was booked after that year ended, because the Storno counts on its booking day in
+the settlement of that day: 7.200,00 € credited,
 returned on 10.02.2026, 2026 shows 600,00 €, then 2025 is corrected: the correction credits 7.200,00 € and 2026 keeps 600,00 €,
 together the 7.800,00 € the bank kept; a correction made before 2026 is calculated credits the same and 2026 takes the 600,00 €
-back from it. „Berechnen“ is refused (`weg_previous_year_payments_mismatch`, with the period named) only when a finalized
+back from it. A payer without a unit in that year (a buyer who paid before his first year) whose returned payment the correction
+carries is listed on it and credited with it, so the settlements in force add up to what the bank kept. „Berechnen“ is refused (`weg_previous_year_payments_mismatch`, with the period named) only when a finalized
 settlement that has a returned payment froze a figure that its payments do not make: because the ownership was edited after its
 finalization so that a payer without a unit is read differently (correct the settlement named and calculate again), or because
 it carried payments over from a year counted by the assigned month (correct that older year first, then the settlement named,
 then calculate again). A Storno booked in a year whose settlement is already finalized stays with that finalized settlement
-(#1002); a year counted by the assigned month (`m4.4.0` to `m4.11.0`) is covered by the year-end rule above.
+(#1002): no later settlement takes it back, also not when it is booked in the year of the payment itself, after a settlement that
+was finalized before the year ended (2025 finalized on 20.12.2025 with 7.200,00 €, the December payment returned on 28.12.2025). To take such a
+Storno into account correct that settlement: the correction nets the pair (6.600,00 €), and with what 2026 receives that is what the
+bank kept. The day that counts is the calendar day in Berlin: a Storno booked on 01.01.2026 at 00:10 belongs to 2026, which takes the
+credit back, and the correction of 2025 still credits 7.200,00 €. A year counted by the assigned month (`m4.4.0` to `m4.11.0`) is
+covered by the year-end rule above.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 

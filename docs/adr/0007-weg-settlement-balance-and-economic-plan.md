@@ -253,11 +253,15 @@ its booking date** (the Europe/Berlin calendar day of `booked_at`), **when its o
 statement**, that is, held by the finalized, not superseded statement of the same property and accounting scope (counted by
 value date, `m4.12.0` or later) whose period contains the original's value date, and reversed after its `finalized_at`. A pair
 inside one open year, a payment reversed before the finalization and a payment booked after it (#1002) net to zero as before.
-The Storno is taken back exactly once, in the statement of its booking year; the statements that follow never take it again
+The Storno is taken back once, in the statement of its booking year that is calculated after it was booked (a statement of that
+year finalized before the Storno was booked keeps its figures: #1002); the statements that follow never take it again
 and neither does a correction of the year it credited: a superseded statement that held the payment counts as a statement that
-credited it, so the correction counts the payment as received and leaves the Storno to the statement of its booking day, whether
-that one is finalized yet or not (2025: 7.200,00 €, returned 10.02.2026, 2026: 600,00 €; the correction of 2025 credits
-7.200,00 €, together 7.800,00 €). The finalized year keeps payload, digest and PDF bytes (ADR-0003); the figure it froze includes
+credited it when the Storno was booked after that year ended (its Europe/Berlin booking day lies after the last day of the
+period), so the correction counts the payment as received, lists its payer even without a unit in the year, and leaves the Storno to the
+statement of its booking day, whether that one is finalized yet or not (2025: 7.200,00 €, returned 10.02.2026, 2026: 600,00 €;
+the correction of 2025 credits 7.200,00 €, together 7.800,00 €). A Storno booked inside the year, after an early finalization
+(2025 finalized on 20.12.2025, returned on 28.12.2025), is a pair of that year: no later statement takes it back and the
+correction nets it (6.600,00 €), which is the remedy of #1002 for that case. The finalized year keeps payload, digest and PDF bytes (ADR-0003); the figure it froze includes
 the credits it took back itself (`payment_takebacks`), which the next year reads it less. What that year credited is read again from the immutable payments it could see, with the rule of its engine:
 Hausgeld and levy payments one by one, a separately paid reserve share by what the cover of that year took of it (or in full
 for the payer of #917), pieces in the order the Stornos were booked, so that they add up to the change of that year's credit.

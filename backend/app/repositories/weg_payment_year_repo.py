@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.payment_takeback import CreditingStatement, PreviousYearNotReproduced, TakeBack, takebacks
+from app.engine.payment_takeback import CreditingStatement, PreviousYearNotReproduced, TakeBack, carried_ids, takebacks
 from app.engine.payment_transition import TYPES, has_payments_to_settle
 from app.engine.reserve_ledger import reserve_credited_in_full
 
@@ -212,6 +212,32 @@ class WegPaymentYearRepository:
             "ORDER BY r.finalized_at, r.id"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start, "end": end})).all()
         return tuple(row.finalized_at for row in rows if (_version(row.engine_version) or (0,)) >= _BY_VALUE_DATE_FROM)
+
+    async def carried_payers(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date,
+    ) -> set[uuid.UUID]:
+        """The owners whose payment a correction of [start, end] counts as received though it was reversed (#916).
+
+        A payment that an earlier statement of exactly this period and scope held and whose Storno was booked after the
+        period ended is credited by the correction (`app.engine.payment_takeback.carried_ids`, the one place that decides
+        it, read here and by the paid amounts), so its payer belongs to the correction even without a unit in the period
+        and with no payment of the period that is not reversed. One read of the reversed payments of the property of the
+        period and their Stornos, whatever the number of owners; nothing is read when no statement of the period was
+        finalized before.
+        """
+        finalizations = await self.earlier_finalizations(property_id, scope_id, start, end)
+        if not finalizations:
+            return set()
+        rows = (await self._session.execute(text(
+            "SELECT p.id, p.owner_profile_id, p.payment_type, p.value_date, p.status, p.booked_at, p.reversed_by_id, "
+            "p.reverses_id FROM payment p WHERE p.organization_id=:org AND p.property_id=:property "
+            "AND p.owner_profile_id IS NOT NULL AND p.payment_type = ANY(:types) AND "
+            "((p.reversed_by_id IS NOT NULL AND p.value_date BETWEEN :start AND :end) OR p.reverses_id IN ("
+            "SELECT o.id FROM payment o WHERE o.organization_id=:org AND o.property_id=:property "
+            "AND o.reversed_by_id IS NOT NULL AND o.value_date BETWEEN :start AND :end))"),
+            {"org": self._org_id, "property": property_id, "types": list(TYPES), "start": start, "end": end})).all()
+        carried = carried_ids(rows, start, end, finalizations)
+        return {row.owner_profile_id for row in rows if row.id in carried}
 
     async def takebacks(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date, unit_owners,

@@ -457,3 +457,177 @@ async def test_a_storno_in_a_sibling_property_of_the_organization_changes_nothin
     assert statement[w['anna']].get('takebacks') is None
     # The sibling property takes its own Storno back: 1.200,00 - 600,00.
     assert (await _compute_statement(api, run_theirs))[sibling['anna']]['paid'] == '600.00'
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Round 2: the roster of a correction, and a Storno booked inside the crediting year after an early finalization
+# ---------------------------------------------------------------------------------------------------------------
+def _paid_or_zero(statement, owner):
+    """What a statement credits the owner; 0,00 when he is not on it."""
+    return next((row['paid'] for row in statement['owner_results'] if row['owner_profile_id'] == owner), '0.00')
+
+
+async def _bernd_paid_before_his_year_and_returned_after_it(api, seed_data):
+    """Anna sells, Bernd owns from 01.01.2026. Bernd pays 600,00 with value date 20.12.2025, 2025 is finalized on 01.02.2026
+    and credits him 600,00; the payment is returned by a Storno booked on 10.02.2026."""
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    bernd = await _sell_unit(api, w['unit'], '2025-12-31', '2026-01-01')
+    payment = await _owner_payment(api, w, bernd, '600.00', HV, '2025-12-20', assigned=(2025, 12))
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    finalized_2025 = await _finalize_statement(api, run_2025)
+    assert _paid_of(finalized_2025, bernd) == '600.00'
+    _write_times(finalized={run_2025: FINALIZED}, booked={payment: BOOKED_BEFORE})
+    storno = await _reverse(api, payment)
+    _write_times(booked={storno: FEBRUARY})
+    return w, bernd, run_2025
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('order', ['corrected-after-the-year-of-the-storno', 'corrected-before-the-year-of-the-storno'])
+async def test_a_correction_of_the_crediting_year_lists_and_credits_a_payer_without_a_unit_whose_returned_payment_it_carries(
+        client_a_admin, seed_data, order):
+    api = client_a_admin
+    w, bernd, run_2025 = await _bernd_paid_before_his_year_and_returned_after_it(api, seed_data)
+    frozen_2025 = await _frozen(api, run_2025)
+    if order == 'corrected-after-the-year-of-the-storno':
+        run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+        finalized_2026 = await _finalize_statement(api, run_2026)
+        correction = await _correction_of(api, run_2025)
+        roster = await _roster(api, correction)
+        corrected = await _finalize_statement(api, correction)
+    else:
+        correction = await _correction_of(api, run_2025)
+        roster = await _roster(api, correction)
+        corrected = await _finalize_statement(api, correction)
+        _write_times(finalized={correction: CORRECTION})
+        run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+        finalized_2026 = await _finalize_statement(api, run_2026)
+    # By hand: Bernd paid 600,00 and got 600,00 back, so the bank kept 0,00 of it. 2026 takes the 600,00 back (it was credited
+    # by 2025), and the statements in force credit him 600,00 - 600,00 = 0,00 together (before: -600,00, the correction of
+    # 2025 did not list him and credited him nothing).
+    assert _paid_of(finalized_2026, bernd) == '-600.00'
+    assert D(_paid_or_zero(corrected, bernd)) + D(_paid_of(finalized_2026, bernd)) == D('0.00')
+    assert roster == sorted([w['anna'], bernd])
+    assert (_paid_of(corrected, bernd), _paid_of(corrected, w['anna'])) == ('600.00', '0.00')
+    assert _row_of(corrected, bernd).get('takebacks') is None
+    assert _row_of(finalized_2026, bernd)['takebacks'] == [_takeback(HV, '2025-12-20', '2026-02-10', 2025, '-600.00')]
+    # The finalized statement of 2025 keeps payload, digest and PDF bytes.
+    assert await _frozen(api, run_2025) == frozen_2025
+
+
+@pytest.mark.asyncio
+async def test_a_correction_does_not_list_a_payer_whose_returned_payment_no_finalized_statement_held(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    bernd = await _sell_unit(api, w['unit'], '2025-12-31', '2026-01-01')
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    await _finalize_statement(api, run_2025)
+    _write_times(finalized={run_2025: FINALIZED})
+    # Bernd's payment of 20.12.2025 is booked on 01.03.2026, after the finalization, which never saw it (#1002), and returned
+    # on 01.04.2026: nobody credited it, so a correction of 2025 does not list him and credits nothing for it.
+    payment = await _owner_payment(api, w, bernd, '600.00', HV, '2025-12-20', assigned=(2025, 12))
+    _write_times(booked={payment: datetime(2026, 3, 1, 9, 0, tzinfo=UTC)})
+    storno = await _reverse(api, payment)
+    _write_times(booked={storno: datetime(2026, 4, 1, 9, 0, tzinfo=UTC)})
+    correction = await _correction_of(api, run_2025)
+    assert await _roster(api, correction) == [w['anna']]
+    assert list(await _compute_statement(api, correction)) == [w['anna']]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('order', ['corrected-after-the-year-of-the-storno', 'corrected-before-the-year-of-the-storno'])
+async def test_a_correction_of_the_crediting_year_credits_the_reserve_share_of_a_seller_in_full_and_the_reserve_loses_it_once(
+        client_a_admin, seed_data, order):
+    api = client_a_admin
+    # Anna sold on 30.06.2025, before the plans of 2026 and 2027 were made, so she is no plan owner: in 2026 she holds no unit
+    # and has no Soll, and 2026 credits her share of 1.000,00 in full. Only her payment brings her onto the statement.
+    w = await _single_unit_weg(api, seed_data)
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
+    share = await _owner_payment(api, w, anna, '1000.00', RN, '2026-03-10', assigned=(2026, 3))
+    run_2026 = await _next_statement_run(api, w, 2026, amount='12000.00')
+    assert _paid_of(await _finalize_statement(api, run_2026), anna) == '1000.00'
+    _write_times(finalized={run_2026: datetime(2027, 2, 1, 10, 0, tzinfo=UTC)}, booked={share: datetime(2027, 1, 10, 9, 0, tzinfo=UTC)})
+    storno = await _reverse(api, share)
+    _write_times(booked={storno: datetime(2027, 2, 10, 9, 0, tzinfo=UTC)})
+    frozen_2026 = await _frozen(api, run_2026)
+    if order == 'corrected-after-the-year-of-the-storno':
+        run_2027 = await _next_statement_run(api, w, 2027, amount='12000.00')
+        finalized_2027 = await _finalize_statement(api, run_2027)
+        correction = await _correction_of(api, run_2026)
+        roster = await _roster(api, correction)
+        ledger_of_the_correction = (await api.get(f'/api/weg-settlements/{correction}/reserve-ledger')).json()
+        corrected = await _finalize_statement(api, correction)
+    else:
+        correction = await _correction_of(api, run_2026)
+        roster = await _roster(api, correction)
+        ledger_of_the_correction = (await api.get(f'/api/weg-settlements/{correction}/reserve-ledger')).json()
+        corrected = await _finalize_statement(api, correction)
+        _write_times(finalized={correction: datetime(2027, 2, 20, 10, 0, tzinfo=UTC)})
+        run_2027 = await _next_statement_run(api, w, 2027, amount='12000.00')
+        finalized_2027 = await _finalize_statement(api, run_2027)
+    # By hand: 1.000,00 received and 1.000,00 returned, the bank kept 0,00 of the share. 2027 takes the credit back (-1.000,00)
+    # and the statements in force credit Anna 1.000,00 - 1.000,00 = 0,00 together (before: -1.000,00, the correction of 2026 did
+    # not list her).
+    assert _paid_or_zero(finalized_2027, anna) == '-1000.00'
+    assert D(_paid_or_zero(corrected, anna)) + D(_paid_or_zero(finalized_2027, anna)) == D('0.00')
+    assert roster == sorted([anna, bernd]) and (_paid_of(corrected, anna), _paid_of(corrected, bernd)) == ('1000.00', '0.00')
+    # The reserve loses the share once: whichever year's ledger is read, Anna's rows add up to 0,00 and it closes at 0,00 (a
+    # second take-out for the carried credit would show -1.000,00).
+    ledger_of_2027 = (await api.get(f'/api/weg-settlements/{run_2027}/reserve-ledger')).json()
+    for ledger in (ledger_of_the_correction, ledger_of_2027):
+        assert ledger['closing_balance'] == '0.00'
+        assert sum((D(row['amount']) for row in ledger['entries']
+                    if row.get('owner_profile_id') == anna and row['kind'] != 'PLANNED'), D('0.00')) == D('0.00')
+    assert await _frozen(api, run_2026) == frozen_2026
+
+
+# A Storno booked inside the crediting year after an early finalization is a pair of that year (nobody takes it back), and
+# one booked on the first day of the next year in Berlin is taken back there. By hand, twelve payments of 600,00 in 2025,
+# 2026 receives 600,00 in January and February: 1.200,00. The Berlin clock: 31.12.2025 23:30 is 22:30 UTC, 23:50 is 22:50 UTC,
+# 01.01.2026 00:10 is 23:10 UTC on 31.12.
+EARLY_CASES = {
+    # finalized 20.12.2025, Storno 28.12.2025: the correction credits 11 x 600,00 = 6.600,00, 2026 takes nothing back.
+    'storno-eight-days-after-the-finalization-inside-the-year': (
+        datetime(2025, 12, 20, 10, 0, tzinfo=UTC), datetime(2025, 12, 28, 9, 0, tzinfo=UTC), '6600.00', '1200.00'),
+    # finalized 31.12. 23:30 in Berlin, Storno 31.12. 23:50 in Berlin: the last day of the year, the same.
+    'storno-twenty-minutes-later-on-the-last-day-in-berlin': (
+        datetime(2025, 12, 31, 22, 30, tzinfo=UTC), datetime(2025, 12, 31, 22, 50, tzinfo=UTC), '6600.00', '1200.00'),
+    # Storno 01.01. 00:10 in Berlin: booked in 2026, so 2026 takes the 600,00 back and the correction still credits 7.200,00.
+    'storno-forty-minutes-later-on-the-first-day-in-berlin': (
+        datetime(2025, 12, 31, 22, 30, tzinfo=UTC), datetime(2025, 12, 31, 23, 10, tzinfo=UTC), '7200.00', '600.00'),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', list(EARLY_CASES))
+async def test_a_storno_booked_after_an_early_finalization_is_taken_back_only_when_it_is_booked_after_the_period(
+        client_a_admin, seed_data, case):
+    finalized_at, storno_at, credited, paid_2026 = EARLY_CASES[case]
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    anna = w['anna']
+    payments = await _payments_of_2025(api, w)
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    assert _paid_of(await _finalize_statement(api, run_2025), anna) == '7200.00'
+    _write_times(finalized={run_2025: finalized_at}, booked={payment: datetime(2025, 12, 6, 9, 0, tzinfo=UTC) for payment in payments})
+    storno = await _reverse(api, payments[11])
+    _write_times(booked={storno: storno_at})
+    for month in (1, 2):
+        await _owner_payment(api, w, anna, '600.00', HV, f'2026-{month:02d}-05', assigned=(2026, month))
+    run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+    frozen_2025 = await _frozen(api, run_2025)
+    # The statement of 2026 before any correction: it takes the 600,00 back only when the Storno was booked in 2026.
+    assert await _derived(api, run_2026) == {anna: paid_2026}
+    # The correction credits 11 x 600,00 when the Storno is a pair of 2025, and carries the payment when it is booked after.
+    correction = await _correction_of(api, run_2025)
+    assert await _paid(api, correction, anna) == credited
+    corrected = await _finalize_statement(api, correction)
+    assert _paid_of(corrected, anna) == credited
+    # 2026 reads the correction the same way: it reproduces the figure the correction froze and takes back what is left.
+    assert await _derived(api, run_2026) == {anna: paid_2026}
+    finalized_2026 = await _finalize_statement(api, run_2026)
+    # By hand, the bank: 7.200,00 + 1.200,00 received, 600,00 returned = 7.800,00, once.
+    assert D(_paid_of(corrected, anna)) + D(_paid_of(finalized_2026, anna)) == D('7800.00')
+    assert (_row_of(finalized_2026, anna).get('takebacks') is None) == (paid_2026 == '1200.00')
+    assert await _frozen(api, run_2025) == frozen_2025

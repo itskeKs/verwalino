@@ -98,6 +98,11 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
                 payers = {str(i) for i in await years.payers_to_settle(
                     subject.property_id, previous, subject.period_start, subject.period_end, known=owners,
                     ever_owned=set(unit_owners))}
+            else:
+                # A correction of the period counts a payment that an earlier statement of it credited and whose Storno
+                # was booked after the period ended (#916): the payer belongs to it though that payment is reversed now.
+                payers.update(str(i) for i in await years.carried_payers(
+                    subject.property_id, scope_id, subject.period_start, subject.period_end))
             owners.update(payers)
             # A Storno booked in the period takes back what a finalized statement credited of the payment it reverses
             # (#916): the owner has a negative payment in this statement, though he holds no unit in it and made no

@@ -10,8 +10,9 @@ statement credited, #1002) net to zero as before.
 
 What the finalized statement credited is read again from the payments it could see, with the rule of its engine:
 `statement_credit`. A statement of a period that corrects an earlier one (`m4.18.0`) credits what that one credited of
-a payment reversed after its finalization too, because the Storno counts on its booking day whichever statement of the
-period is read (`carried_payments`); the payments it could see are therefore those of every finalization of the period.
+a payment reversed by a Storno booked after the period ended too, because that Storno counts on its booking day whichever
+statement of the period is read (`carried_ids`, `carried_payments`); a Storno booked inside the period, even after an early
+finalization, is a pair of that period and nets there.
 The credit a Storno takes back is the credit of the statement without the payments reversed so far, less its credit
 without the payments reversed before them, in the order the Stornos were booked, so that over all statements the pieces
 add up to the change of the credit, each Storno is taken back in exactly one statement, and the reserve cover of that
@@ -46,7 +47,8 @@ class CreditingStatement:
     that it took back itself (`payment_takebacks`, engine m4.18.0): `takeback_paid` and `takeback_levy` are their sums for
     the owner, signed, which the payments of its own period do not make. `earlier` are the finalization times of the
     statements of the same period that it corrects (engine m4.18.0, otherwise none): a payment any of them held and that
-    was reversed afterwards stays credited by this one, and so is read as credited.
+    was reversed by a Storno booked after the period ended stays credited by this one, and so is read as credited
+    (`carried_ids`).
     """
 
     period_start: date
@@ -115,8 +117,10 @@ def statement_credit(held, credit: CreditingStatement, excluded=frozenset()) -> 
 
 
 def _held_by(payments, credit: CreditingStatement) -> list:
+    """The payments of the period that the statement counted: those it could see and those it carried (`carried_ids`)."""
     typed = [p for p in payments if p.payment_type in TYPES]
-    seen = {p.id for at in (credit.finalized_at, *credit.earlier) for p in held_at(typed, at)}
+    seen = {p.id for p in held_at(typed, credit.finalized_at)} | carried_ids(
+        typed, credit.period_start, credit.period_end, credit.earlier)
     return [p for p in typed if p.id in seen and credit.period_start <= p.value_date <= credit.period_end]
 
 
@@ -132,19 +136,41 @@ class _Credited:
         return getattr(self._payment, name)
 
 
+def _booking_day(storno) -> date:
+    return storno.booked_at.astimezone(BERLIN).date()
+
+
+def carried_ids(payments, start: date, end: date, finalizations) -> frozenset:
+    """The ids of the payments of [start, end] that a statement of that period counts as received though they were reversed (#916).
+
+    One of the earlier statements of the period (`finalizations`, superseded ones included) held the payment, so it
+    credited it, and its Storno was booked **after the period ended** (the Europe/Berlin calendar day of `booked_at` lies
+    after `end`): that Storno counts in the statement of its booking day (`takebacks`), so this statement leaves it out and
+    counts the payment. A Storno booked inside the period, after an early finalization, is part of the period and nets
+    with its payment there: no later statement takes it back, and the correction is the way to take it into account.
+    The one place that decides "carried", read by the statement's paid amounts (`carried_payments`), by the figure a
+    correction froze (`_held_by`) and by the roster of a correction (`WegPaymentYearRepository.carried_payers`).
+    """
+    typed = [p for p in payments if p.payment_type in TYPES]
+    stornos = {p.reverses_id: p for p in typed if p.reverses_id is not None and p.status == "booked"}
+    return frozenset(
+        p.id for at in finalizations for p in held_at(typed, at)
+        if p.reversed_by_id is not None and start <= p.value_date <= end and p.id in stornos
+        and _booking_day(stornos[p.id]) > end)
+
+
 def carried_payments(payments, start: date, end: date, finalizations) -> list:
     """The payments a statement of [start, end] counts, when earlier statements of that period were finalized (#916).
 
-    A payment of the period that one of them held and that was reversed after its finalization stays credited: its Storno
-    counts on its booking day, in the statement of that day (`takebacks`), so this statement counts the payment as received
-    and leaves the Storno out. Otherwise a correction of the period would net the pair and credit the amount a second
-    time to the owner (once less by the statement that took it back). `finalizations` are the finalization times of the
-    earlier statements, superseded ones included; a pair that none of them held (reversed before the first finalization,
-    booked after it) nets to zero as before. Returns `payments` itself when nothing is carried.
+    A payment of the period that one of them held and that was reversed by a Storno booked after the period ended stays
+    credited (`carried_ids`): its Storno counts on its booking day, in the statement of that day (`takebacks`), so this
+    statement counts the payment as received and leaves the Storno out. Otherwise a correction of the period would net the
+    pair and credit the amount a second time to the owner (once less by the statement that took it back).
+    `finalizations` are the finalization times of the earlier statements, superseded ones included; a pair that none of
+    them held (reversed before the first finalization, booked after it) or whose Storno was booked inside the period nets to
+    zero as before. Returns `payments` itself when nothing is carried.
     """
-    typed = [p for p in payments if p.payment_type in TYPES]
-    credited = {p.id for at in finalizations for p in held_at(typed, at)
-                if p.reversed_by_id is not None and start <= p.value_date <= end}
+    credited = carried_ids(payments, start, end, finalizations)
     if not credited:
         return payments
     return [_Credited(p) if p.id in credited else p for p in payments if p.reverses_id not in credited]

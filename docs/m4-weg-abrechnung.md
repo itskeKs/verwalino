@@ -609,10 +609,11 @@ original takes that credit back in the statement of its booking year (below, eng
   original's value date, and which could see the original (booked by its `finalized_at`) but not its Storno (booked after it).
   A pair inside one open year, a payment reversed before the finalization (the year never credited it) and a payment booked after
   the finalization of its year (no statement credited it, #1002) net to zero as before; a Storno booked in a year whose
-  statement is already finalized is the late booking of #1002 and stays out of scope. The Storno is taken back **exactly once**:
-  in the statement of its booking year, never again by the statements that follow and not again by a correction of the year it
-  credited (below). The finalized statement keeps payload, digest and PDF bytes (ADR-0003); only the statement of the booking
-  year changes. By hand, the user check: Hausgeld 600,00 € a month, twelve payments of
+  statement is already finalized is the late booking of #1002 and stays out of scope: that finalized statement keeps its
+  figures, and until it is corrected nobody takes the credit back. The Storno is taken back **once**: in the statement of its
+  booking year that is calculated after it was booked, never again by the statements that follow and not again by a correction
+  of the year it credited (below). The finalized statement keeps payload, digest and PDF bytes (ADR-0003); only the statement of
+  the booking year changes. By hand, the user check: Hausgeld 600,00 € a month, twelve payments of
   2025 booked and 2025 finalized on 01.02.2026 (paid 7.200,00 €); in 2026 the payments of January and February
   (1.200,00 €) and a Storno of the December 2025 payment booked on 10.02.2026: the 2026 statement shows paid Hausgeld of
   1.200,00 € − 600,00 € = 600,00 €, and 7.200,00 € + 600,00 € = 7.800,00 € is what the bank statement shows (8.400,00 €
@@ -674,8 +675,19 @@ original takes that credit back in the statement of its booking year (below, eng
   (the years after it read it, so 2026 calculated in that time takes the 600,00 € back from it and the correction, finalized
   later, credits the same 7.200,00 €). A statement that corrects it (a new run of the same period, engine `m4.18.0`)
   therefore counts a payment that an earlier statement of the period held and that was reversed after that one's
-  finalization as received and leaves its Storno out: the Storno counts on its booking day, in the statement of that day, whether
-  that one is already finalized or not. By hand: 2025 finalized with 7.200,00 €, the December payment returned on 10.02.2026,
+  finalization **by a Storno booked after the period ended** (the Europe/Berlin day of `booked_at` lies after the last day of the
+  period) as received and leaves its Storno out: that Storno counts on its booking day, in the statement of that day, whether
+  that one is already finalized or not. The payer of such a payment belongs to the correction even without a unit in the period
+  and with no other payment (Bernd, whose ownership starts on 01.01.2026, pays 600,00 € on 20.12.2025, 2025 credits him 600,00 €,
+  the payment is returned on 10.02.2026 and 2026 takes it back, −600,00 €: the correction of 2025 lists him and credits him
+  600,00 €, so the statements in force add up to the 0,00 € of the bank, whichever of the two is calculated first; a seller whose
+  reserve share a finalized year credited in full is carried the same way, and the reserve takes the share out once). One
+  function decides which payments are carried (`app.engine.payment_takeback.carried_ids`); the paid amounts, the figure a
+  correction froze and the roster all read it. A Storno booked **inside** the period, after an early finalization, is a pair of
+  that period: 2025 finalized on 20.12.2025 with 7.200,00 €, the December payment returned on 28.12.2025, no statement takes it
+  back (it is the late booking of #1002) and the correction nets it, 11 × 600,00 € = 6.600,00 €, so that 6.600,00 € plus what 2026
+  receives is what the bank shows; the boundary is the Berlin calendar day: finalized on 31.12.2025 at 23:30, a Storno at 23:50 is a pair
+  of 2025 (6.600,00 €), one at 00:10 on 01.01.2026 is taken back by 2026 and the correction credits 7.200,00 €. By hand: 2025 finalized with 7.200,00 €, the December payment returned on 10.02.2026,
   2026 finalized with 1.200,00 € − 600,00 € = 600,00 €; then 2025 is corrected: the correction credits 7.200,00 € (before:
   6.600,00 €, so 7.200,00 € credited for the 7.800,00 € the bank kept) and 2026 keeps 600,00 €: 7.800,00 €. If 2025 is
   corrected before 2026 is calculated the correction credits the same 7.200,00 € and 2026 takes the 600,00 € back from the
