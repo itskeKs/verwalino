@@ -21,6 +21,7 @@ from sqlalchemy import and_, func, or_, select, text
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
+from app.repositories.cost_chain import countable
 from app.models.lease_agreement import LeaseAgreement
 from app.models.owner_profile import OwnerProfile
 from app.models.ownership_history import OwnershipHistory
@@ -148,10 +149,10 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         period_start: date,
         period_end: date,
     ) -> Sequence[tuple[CostEntry, CostCategory | None]]:
-        """Active + confirmed cost entries of a property overlapping the period.
+        """Countable cost entries of a property overlapping the period.
 
-        Active chain = status='confirmed' AND superseded_by_id IS NULL
-        (m2 section 3.4). Overlap = service_period intersects the settlement
+        Countable = the last confirmed item of a correction chain (m2 section 3.4,
+        `repositories/cost_chain.py`). Overlap = service_period intersects the settlement
         period. Joined to cost_category (for the prueffest code/label).
         """
         stmt = (
@@ -164,8 +165,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
             )
             .where(CostEntry.organization_id == self._org_id)
             .where(CostEntry.property_id == property_id)
-            .where(CostEntry.status == "confirmed")
-            .where(CostEntry.superseded_by_id.is_(None))
+            .where(countable())
             # overlap: service_period_from <= period_end AND service_period_to >= period_start
             .where(CostEntry.service_period_from <= period_end)
             .where(CostEntry.service_period_to >= period_start)
@@ -181,7 +181,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         period_end: date,
         evidenced_ids: Sequence[uuid.UUID],
     ) -> Sequence[tuple[CostEntry, CostCategory | None]]:
-        """Active + confirmed costs of a property that a WEG statement of the period may charge (#903).
+        """Countable costs of a property that a WEG statement of the period may charge (#903).
 
         A WEG cost belongs to the year it was paid, so the candidates are not those whose service
         period overlaps the year (`active_cost_entries_for_period` stays the tenant side's read): every
@@ -195,8 +195,7 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
             .outerjoin(CostCategory, CostCategory.id == CostEntry.cost_category_id)
             .where(CostEntry.organization_id == self._org_id)
             .where(CostEntry.property_id == property_id)
-            .where(CostEntry.status == "confirmed")
-            .where(CostEntry.superseded_by_id.is_(None))
+            .where(countable())
             .where(or_(
                 CostEntry.invoice_date <= period_end,
                 and_(CostEntry.service_period_from <= period_end, CostEntry.service_period_to >= period_start),

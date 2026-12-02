@@ -19,6 +19,7 @@ from sqlalchemy import select, or_
 
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
+from app.repositories.cost_chain import countable
 from app.models.economic_plan import EconomicPlan
 from app.models.economic_plan_line import EconomicPlanLine
 from app.repositories.base import TenantRepository
@@ -90,8 +91,7 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
             .outerjoin(CostCategory, CostCategory.id == CostEntry.cost_category_id)
             .where(CostEntry.organization_id == self._org_id)
             .where(CostEntry.property_id == property_id)
-            .where(CostEntry.status == "confirmed")
-            .where(CostEntry.superseded_by_id.is_(None))
+            .where(countable())
             .where(CostEntry.service_period_from <= period_end)
             .where(CostEntry.service_period_to >= period_start)
             .order_by(CostEntry.id)

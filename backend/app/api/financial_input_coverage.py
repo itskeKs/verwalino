@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from app.core.tenant import AuthContext, get_db, require_write_dep
+from app.repositories.cost_chain import countable_sql
 from app.repositories.settlement_repo import SettlementRunRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.services.financial_input_policy import FinancialInputPolicy, normalize_values, rental_values, reject_derived_reserve_totals
@@ -35,7 +36,7 @@ async def source_options(subject_kind:Literal['settlement','economic_plan'],subj
     await FinancialScopeService(db,auth.organization_id,auth.user_id).enter(subject,capability=ScopeCapability.CONFIRM,computation=True)
     rows=(await db.execute(text('''SELECT d.id,d.original_filename,d.version,c.document_number FROM invoice_document d
       JOIN cost_entry c ON c.organization_id=d.organization_id AND c.id=d.cost_entry_id
-      WHERE d.organization_id=:org AND c.property_id=:property AND c.superseded_by_id IS NULL
+      WHERE d.organization_id=:org AND c.property_id=:property AND ''' + countable_sql('c') + '''
         AND d.status='active' AND d.released_at IS NOT NULL AND (CAST(:after AS uuid) IS NULL OR d.id>CAST(:after AS uuid))
       ORDER BY d.id LIMIT 26'''),{'org':auth.organization_id,'property':subject.property_id,'after':after})).mappings().all()
     return {'items':[dict(row) for row in rows[:25]],'next_cursor':str(rows[24]['id']) if len(rows)>25 else None}

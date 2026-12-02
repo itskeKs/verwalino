@@ -1357,6 +1357,34 @@ class TestUploadFirstAtomic:
         assert await self.receipts_of(client_a_admin, second["id"]) == []
 
     @pytest.mark.asyncio
+    async def test_new_version_is_refused_in_german_while_the_last_correction_is_rejected(self, client_a_admin, m2_seed, tmp_store):
+        """A rejected correction is no cost item: the chain has no open end, and the receipt keeps its version (issue #991)."""
+        doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
+        rejected = await self.correct(client_a_admin, original["id"], "110.00", confirm=False)
+        assert (await client_a_admin.post(f"/api/cost-entries/{rejected['id']}/reject")).status_code == 200
+        for target in (None, original["id"], rejected["id"]):
+            refused = await self.new_version(client_a_admin, doc["id"], target)
+            assert refused.status_code == 409, refused.text
+            detail = refused.json()["detail"]
+            assert detail["code"] == "cost_correction_rejected"
+            assert "verworfen" in detail["message"] and "neue Korrektur" in detail["message"]
+        assert await self.receipts_of(client_a_admin, original["id"]) == [(1, "active")]
+        assert await self.receipts_of(client_a_admin, rejected["id"]) == []
+
+    @pytest.mark.asyncio
+    async def test_after_a_rejected_correction_the_new_version_goes_to_the_next_correction(self, client_a_admin, m2_seed, tmp_store):
+        doc, original = await self.confirmed_cost_with_receipt(client_a_admin, m2_seed)
+        rejected = await self.correct(client_a_admin, original["id"], "110.00", confirm=False)
+        assert (await client_a_admin.post(f"/api/cost-entries/{rejected['id']}/reject")).status_code == 200
+        again = await self.correct(client_a_admin, rejected["id"], "120.00", confirm=False)
+        answer = await self.new_version(client_a_admin, doc["id"], again["id"])
+        assert answer.status_code == 201, answer.text
+        assert (answer.json()["cost_entry_id"], answer.json()["version"]) == (again["id"], 2)
+        assert await self.receipts_of(client_a_admin, again["id"]) == [(2, "active")]
+        assert await self.receipts_of(client_a_admin, original["id"]) == [(1, "superseded")]
+        assert await self.receipts_of(client_a_admin, rejected["id"]) == []
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("corrections", [0, 1, 2], ids=["no correction", "one open correction", "a confirmed and an open correction"])
     async def test_new_version_for_a_foreign_or_unknown_cost_is_a_404_whatever_the_chain_is(
         self, client_a_admin, client_b_admin, m2_seed, tmp_store, corrections,
