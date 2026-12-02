@@ -3,7 +3,7 @@ import hashlib
 from sqlalchemy import text
 from app.models.coverage_declaration import CoverageDeclaration
 from app.repositories.base import TenantRepository
-from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+from app.repositories.weg_payment_year_repo import WegPaymentYearRepository, carries_credit
 
 
 class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
@@ -85,20 +85,31 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
                 {"org": self._org_id, "property": subject.property_id,
                  "start": subject.period_start, "end": subject.period_end})
             payers = {str(i) for i in result.scalars()}
-            # After a year counted by the assigned month (#907) the transition decides who has a payment to settle:
-            # a payer whose payments that year credited is left out of it, one with a payment caught up from that
-            # year belongs to the statement as well, for the same reason.
             scope_id = (await self._session.scalar(text(
                 "SELECT scope_id FROM accounting_scope_binding WHERE organization_id=:org AND settlement_run_id=:run"),
                 {"org": self._org_id, "run": subject.id}) if getattr(subject, '__tablename__', None) == 'settlement_run'
                 else subject.scope_id)
             years = WegPaymentYearRepository(self._session, self._org_id)
             previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
-            if previous is not None and previous.by_assigned_month:
+            if carries_credit(previous):
+                # A correction of the period counts a payment that an earlier statement of it credited and whose Storno
+                # was booked after the period ended (#916): the payer belongs to it though that payment is reversed now.
+                payers.update(str(i) for i in await years.carried_payers(
+                    subject.property_id, scope_id, subject.period_start, subject.period_end))
+            else:
+                # After a year counted by the assigned month (#907) the transition decides who has a payment to settle:
+                # a payer whose payments that year credited is left out of it, one with a payment caught up from that
+                # year belongs to the statement as well, for the same reason.
                 payers = {str(i) for i in await years.payers_to_settle(
                     subject.property_id, previous, subject.period_start, subject.period_end, known=owners,
                     ever_owned=set(unit_owners))}
             owners.update(payers)
+            # A Storno booked in the period takes back what a finalized statement credited of the payment it reverses
+            # (#916): the owner has a negative payment in this statement, though he holds no unit in it and made no
+            # other payment. An owner whose finalized year cannot be reproduced is listed too, the calculation refuses.
+            takebacks, refused = await years.takebacks(
+                subject.property_id, scope_id, subject.period_start, subject.period_end, self.unit_owners)
+            owners.update(str(i) for i in (*takebacks, *refused))
         return owners
 
     async def bank_accounts(self, property_id):

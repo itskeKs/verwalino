@@ -143,10 +143,34 @@ def net_received_in_period(
     share, and the rest stayed in its reserve. A share that was reversed after the finalization is taken back by exactly
     that credit, not by the share: otherwise the payer is charged what `previous` never credited her.
     """
+    cash, taken_back = _received_in_period(
+        payments, payment_type, start, end, previous, listed=listed,
+        by_cover=credited_in_full and payment_type == RESERVE, cover_soll=cover_soll)
+    return cash + taken_back
+
+
+def reserve_received_in_period(
+    payments, start: date, end: date, previous=None, *, listed: bool = True, cover_soll: Decimal | None = None,
+) -> tuple[Decimal, Decimal]:
+    """The separately paid reserve shares of the period, after the year before: (cash, credit taken back) (#916).
+
+    The sum is `net_received_in_period` of a payer credited in full. The credit of `previous` of a share reversed after
+    its finalization is taken back by what its cover took of it, for every payer, and is kept apart from the cash of the
+    period: the cap of the cover (`covered_reserve`) floors a negative net reserve to nothing, and a credit that was
+    given must not be floored away.
+    """
+    return _received_in_period(payments, RESERVE, start, end, previous, listed=listed, by_cover=True, cover_soll=cover_soll)
+
+
+def _received_in_period(
+    payments, payment_type: str, start: date, end: date, previous, *, listed: bool, by_cover: bool,
+    cover_soll: Decimal | None,
+) -> tuple[Decimal, Decimal]:
+    """`net_received_in_period` as (cash, credit of `previous` taken back); the second part is only set `by_cover`."""
     mine = [p for p in payments if p.payment_type == payment_type]
     received = account_statement([], [_item(p) for p in mine if start <= p.value_date <= end]).ist_total
     if previous is None:
-        return received
+        return received, Decimal("0.00")
 
     def received_before(p):
         return previous.period_start <= p.value_date <= previous.period_end
@@ -169,8 +193,8 @@ def net_received_in_period(
         return credited_by_assigned_month(selection, payment_type, previous.period_start, previous.period_end)
 
     left_out = credit(held) - credit([p for p in held if p.id not in touched])
-    reversed_shares = credited_in_full and payment_type == RESERVE
-    taken_back = {p.id for p in held if p.id in touched and p.reversed_by_id is not None} if reversed_shares else set()
+    taken_back = {p.id for p in held if p.id in touched and p.reversed_by_id is not None} if by_cover else set()
+    taken = Decimal("0.00")
     if taken_back:
         # The credit of `previous` of the reversed shares is what its cover took of them, with the Hausgeld it credited
         # (`credited_before`), not their value by the assigned month: the other touched shares keep the arithmetic above.
@@ -180,9 +204,10 @@ def net_received_in_period(
         def cover(reserve):
             return Decimal("0.00") if cover_soll is None else covered_reserve(hausgeld, reserve, cover_soll)
 
-        left_out += (cover(credit(held)) - cover(credit(remaining))) - (credit(held) - credit(remaining))
+        left_out -= credit(held) - credit(remaining)
+        taken = cover(credit(remaining)) - cover(credit(held))
     caught_up = account_statement([], [_item(p) for p in mine if carried(p) or (received_before(p) and unseen(p))]).ist_total
-    return received + caught_up - left_out
+    return received + caught_up - left_out, taken
 
 
 def own_cash_credited(

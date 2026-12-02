@@ -98,6 +98,23 @@ def _date(value: str) -> str:
     return '.'.join(reversed(value.split('-')))
 
 
+_TAKEBACK_TYPES = {'HAUSGELD_VORSCHUSS': 'Hausgeld', 'RUECKLAGENANTEIL': 'Rücklagenanteil', 'SONDERZAHLUNG': 'Sonderumlage'}
+
+
+def _takeback_html(takebacks: list[dict] | None) -> str:
+    """The credits of finalized statements that a Storno of this period takes back, named with the year they were credited in (#916)."""
+    if not takebacks:
+        return ''
+    items = ''.join(
+        f"<li>{_TAKEBACK_TYPES.get(t['payment_type'], '')}, Zahlung vom {_date(t['value_date'])}: gutgeschrieben in der "
+        f"Abrechnung {_date(t['credited_start'])} bis {_date(t['credited_end'])}, storniert am {_date(t['reversed_on'])}, "
+        f"zurückgenommen {_eur(Decimal(t['amount']))}</li>" for t in takebacks)
+    return ('<p>Zurückgenommene Gutschriften: Eine Zahlung, die eine abgeschlossene Abrechnung gutgeschrieben hat und die '
+            'danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno gebucht wurde '
+            '(Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.</p>'
+            f'<ul>{items}</ul>')
+
+
 def _spitze_status(resolution_date: date | None) -> str:
     """„beschlossen am <Tag des Beschlusses>“ only with a linked resolution (#900), otherwise provisional."""
     return f"beschlossen am {resolution_date.strftime('%d.%m.%Y')}" if resolution_date else 'vorläufig'
@@ -249,6 +266,7 @@ def build_weg_jahresabrechnung_html(
                     'Rücklagenzahlungen voll'
                     + (', soweit die Abrechnung des vorherigen Zeitraums sie nicht bereits berücksichtigt hat' if transition else '')
                     + '; kein Hausgeld-Soll begrenzt sie. ')
+            takeback_block = _takeback_html(balance.get('takebacks'))
             levy_block = 'levy_soll' in balance
             transition_note = (
                 f"Die Abrechnung für den vorherigen Zeitraum {_date(transition['previous_period']['start'])} bis "
@@ -326,6 +344,7 @@ def build_weg_jahresabrechnung_html(
                     f'{transition_note}'
                     'Offene oder ungebuchte Zahlungen zählen nicht. '
                     'Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>'
+                    f'{takeback_block}'
                     f'{levy_source}'
                     f'<p>Eigentümerzuordnung im Abrechnungszeitraum:<br>{ownership}</p>'
                     if own_figures else
