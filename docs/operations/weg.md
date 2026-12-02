@@ -51,7 +51,7 @@ ADR-0007 amendment of 2026-11-22). Hausgeld of December 2026 that arrives on 05.
 no payment of the 2026 statement („Hausgeld gezahlt“ 0,00 €, the arrears are the whole Soll) and counts in
 the 2027 statement; Hausgeld of December 2025 that arrives on 05.01.2026 counts in 2026. A refund to the
 owner reduces the payments of the year of its value date, a reversed payment and its Storno count in no
-year. An owner who paid in the period belongs to its statement even without a unit in it: a seller who
+year unless a finalized year credited the payment (below, #916). An owner who paid in the period belongs to its statement even without a unit in it: a seller who
 pays an arrear after the year of the sale is credited in the year of the payment („Hausgeld-Soll laut
 Wirtschaftsplan“ 0,00, „Hausgeld gezahlt“ the amount), a buyer who pays before his first year is credited in
 the year of the payment, and the statement of the year of the sale or of the first year of ownership shows the
@@ -116,6 +116,27 @@ finalization; correct the new year too if the previous year is corrected after t
 new year count by value date alone, where a payment booked after the finalization of its year is credited by no statement
 (#1002 asks what happens then). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
+
+### A returned payment (Storno) after the year was finalized (#916)
+
+A Storno of a payment copies the payment's value date, so it belongs to the year of the original. When that year's
+annual settlement was already finalized and credited the payment, the finalized settlement stays as it is (GoBD) and
+**the settlement of the year in which the Storno was booked takes the credit back** (engine `m4.18.0`, owner decision on
+#916, option (A)): the Storno counts as a negative payment in „Hausgeld gezahlt“ (or „Sonderumlage gezahlt“) of that
+settlement, by the booking date (the Europe/Berlin calendar day), once. Example: twelve Hausgeld payments of 600,00 € for
+2025, settlement 2025 finalized (7.200,00 €); in 2026 the payments of January and February (1.200,00 €) and a Storno of the
+December 2025 payment booked on 10.02.2026: the settlement 2026 shows „Hausgeld gezahlt“ 600,00 € (1.200,00 € − 600,00 €),
+together 7.800,00 €, the money the bank kept. The page and the PDF of that settlement name the credits taken back under
+„Zurückgenommene Gutschriften“, each with the payment date, the period of the settlement that credited it, the day of the
+Storno and the amount. A payment that the finalized settlement never saw (booked after its finalization), a payment reversed
+before the finalization and a pair inside one open year change nothing. A seller whose payment of the sale year is returned
+is listed in the settlement of the Storno's year with Hausgeld-Soll 0,00 and the negative payment (Rückstand = the returned
+amount). A separately paid reserve share is taken back by what the cover of the finalized year took of it, and the Rücklagenbuch
+of the same year gives back what that credit had taken out of the reserve, so the reserve and the credits add up to the bank
+once. If the payments no longer reproduce what a finalized settlement froze, „Berechnen“ is refused
+(`weg_previous_year_payments_mismatch`, with the period named): correct that settlement and calculate again. A Storno booked in a
+year whose settlement is already finalized stays with that finalized settlement (#1002); a year counted by the assigned month
+(`m4.4.0` to `m4.11.0`) is covered by the year-end rule above.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 

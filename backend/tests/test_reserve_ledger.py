@@ -969,8 +969,11 @@ async def test_split_reserve_late_cash_corrects_a_legacy_frozen_overcount(
     basis = {'plan_advances': [{'owner_profile_id': str(owner), 'plan_advance_total': '7800.00'}]}
     historical = S(id='history', status='finalized', period_start=plan.period_start, period_end=plan.period_end,
         snapshot_payload={'reserve_ledger': deepcopy(frozen), 'inputs': basis}, snapshot_sha256='retained-hash')
-    run = S(id='current', status='draft', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
+    run = S(id='current', status='draft', property_id='property', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
         economic_plan_id=None, management_mandate_id=None)
+    # A Storno of a reserve share asks which finalized year it takes back (#916); this ledger has no such Storno to take back.
+    from app.services.payment_service import PaymentService
+    monkeypatch.setattr(PaymentService, 'derive_takebacks', AsyncMock(return_value={}))
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = S(finalized=AsyncMock(return_value=[(historical, None)]),
         current_scope=AsyncMock(return_value=None), plans=AsyncMock(return_value=[]),
@@ -1019,8 +1022,11 @@ async def test_split_reserve_late_cash_counts_the_same_periods_annual_and_asset_
         period_start=plan.period_start, period_end=plan.period_end,
         snapshot_payload={'reserve_ledger': deepcopy(frozen), 'inputs': basis}, snapshot_sha256=kind + '-hash')
         for kind in ('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT')]
-    run = S(id='current', status='draft', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
+    run = S(id='current', status='draft', property_id='property', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
         economic_plan_id=None, management_mandate_id=None)
+    # A Storno of a reserve share asks which finalized year it takes back (#916); this ledger has no such Storno to take back.
+    from app.services.payment_service import PaymentService
+    monkeypatch.setattr(PaymentService, 'derive_takebacks', AsyncMock(return_value={}))
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = S(finalized=AsyncMock(return_value=[(historical, None) for historical in history]),
         current_scope=AsyncMock(return_value=None), plans=AsyncMock(return_value=[]),

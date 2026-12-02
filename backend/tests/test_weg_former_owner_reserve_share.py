@@ -190,15 +190,18 @@ def test_the_ledger_takes_out_of_the_reserve_what_the_statement_credits_of_the_r
 # ---------------------------------------------------------------------------------------------------------------
 # The reserve ledger of the period, without a database: the payment and its correction
 # ---------------------------------------------------------------------------------------------------------------
-async def _ledger_of(monkeypatch, payments, *, held, previous=None, soll=None, statement_rows=None, year=None, engine=None):
+async def _ledger_of(monkeypatch, payments, *, held, previous=None, soll=None, statement_rows=None, year=None, engine=None,
+                     takebacks=None):
     """`ReserveLedgerService.read` of a draft statement 2026 for Anna and Bernd, whose owners and payments are given.
 
     `payments` are the ledger's booked payments, as the repository returns them (the period's own, and with `year` those of
     the finalized year before), `held` is what the ownership history says (owner id -> holds a unit in the period; an owner
     missing from it never owned one), `soll` the dated Soll of the plan (Bernd owes 12.000,00 by default), `statement_rows`
     the payments of the owner as the statement reads them. `year` is the finalized year 2025 the ledger opens from: its
-    frozen ledger (`entries`, `closing`) and the Soll 2025 froze for Anna (`soll`). `engine` is the engine of that year as the
-    statement reads it from the repository, which the statement's own decision then reads (`previous` stands in for it).
+    frozen ledger (`entries`, `closing`) and the Soll 2025 froze for Anna (`soll`, None: none). `takebacks` are what Stornos
+    booked in the period take back of finalized years (`PaymentService.derive_takebacks`, owner -> items; none by default).
+    `engine` is the engine of that year as the statement reads it from the repository, which the statement's own decision
+    then reads (`previous` stands in for it).
     """
     from unittest.mock import AsyncMock
 
@@ -220,7 +223,8 @@ async def _ledger_of(monkeypatch, payments, *, held, previous=None, soll=None, s
         frozen = {'closing_balance': year['closing'], 'entries': year['entries'], 'economic_plan_id': 'plan-2025'}
         history = [(SimpleNamespace(id='y', status='finalized', period_start=Y.period_start, period_end=Y.period_end,
             finalized_at=Y.finalized_at, management_mandate_id=None, snapshot_payload={'reserve_ledger': frozen,
-                'inputs': {'plan_advances': [{'owner_profile_id': str(anna), 'plan_advance_total': year['soll']}]}}), None)]
+                'inputs': {'plan_advances': [] if year['soll'] is None else [
+                    {'owner_profile_id': str(anna), 'plan_advance_total': year['soll']}]}}), None)]
         cash_plans = [SimpleNamespace(id='plan-2025')]
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = SimpleNamespace(finalized=AsyncMock(return_value=history), current_scope=AsyncMock(return_value=None),
@@ -231,6 +235,7 @@ async def _ledger_of(monkeypatch, payments, *, held, previous=None, soll=None, s
     async def list_for_owner(self, owner, *, property_id=None):
         return statement_rows if statement_rows is not None else payments
     monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', AsyncMock(return_value=shares))
+    monkeypatch.setattr(PaymentService, 'derive_takebacks', AsyncMock(return_value=takebacks or {}))
     if engine is None:
         monkeypatch.setattr(PaymentService, 'previous_assigned_month_statement', AsyncMock(return_value=previous))
     else:
@@ -587,7 +592,7 @@ async def test_the_finalized_statement_of_the_seller_has_her_credit_no_contribut
     api = client_a_admin
     w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == 'm4.17.0'
+    assert finalized['engine_version'] == 'm4.18.0'
     owners = {row['owner_profile_id']: row for row in finalized['owner_results']}
     assert _figures(owners, anna) == ('0.00', '1000.00', '-1000.00') and _figures(owners, bernd) == ('12000.00', '3000.00', '9000.00')
     # The reserve development shows no contribution of 2026, she has no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“, and

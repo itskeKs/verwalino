@@ -1529,7 +1529,19 @@ export interface WegOwnerBalance {
   levy_balance?: string | null;
   /** The units whose Spitze this owner receives as owner on the key date; absent before engine m4.14.0, where the Spitze is the owner's own. */
   units?: WegOwnerUnitSpitze[] | null;
+  /** Credits of finalized statements that a Storno booked in this period takes back (#916, engine m4.18.0); absent when none. */
+  takebacks?: WegOwnerTakeBack[] | null;
   ownership_periods: { unit_number: string; valid_from: string; valid_to: string }[];
+}
+
+export interface WegOwnerTakeBack {
+  payment_type: "HAUSGELD_VORSCHUSS" | "RUECKLAGENANTEIL" | "SONDERZAHLUNG";
+  value_date: string;
+  reversed_on: string;
+  credited_start: string;
+  credited_end: string;
+  /** Signed change of the paid Hausgeld (or of the paid levy payments for a Sonderzahlung); a credit taken back is negative. */
+  amount: string;
 }
 
 export interface WegRun {

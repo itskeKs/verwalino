@@ -15,10 +15,12 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.payment_takeback import CreditingStatement, PreviousYearNotReproduced, TakeBack, takebacks
 from app.engine.payment_transition import TYPES, has_payments_to_settle
 from app.engine.reserve_ledger import reserve_credited_in_full
 
@@ -30,6 +32,8 @@ _BY_VALUE_DATE_FROM = (4, 12, 0)
 _BY_ASSIGNED_MONTH_FROM = (4, 4, 0)
 # The first engine whose statement credits special levy payments (#405): an earlier statement had no levy block.
 _LEVY_PAYMENTS_FROM = (4, 10, 0)
+# The first engine whose statement credits a separately paid reserve share in full to an owner without a unit (#917).
+_RESERVE_IN_FULL_FROM = (4, 17, 0)
 
 
 def _version(text_: str | None) -> tuple[int, ...] | None:
@@ -43,6 +47,15 @@ def _version(text_: str | None) -> tuple[int, ...] | None:
 
 def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
     return {uuid.UUID(row["owner_profile_id"]): Decimal(row[key]) for row in rows or []}
+
+
+def _statement(row) -> "PreviousStatement":
+    inputs = json.loads(row.inputs) if row.inputs else {}
+    return PreviousStatement(
+        row.period_start, row.period_end, row.finalized_at, row.engine_version,
+        paid=_by_owner(inputs["paid_advances"], "paid_total") if "paid_advances" in inputs else None,
+        plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
+        levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"))
 
 
 @dataclass(frozen=True)
@@ -84,6 +97,12 @@ class PreviousStatement:
 
 
     @property
+    def credits_reserve_in_full(self) -> bool:
+        """It may have credited a separately paid reserve share in full to an owner without a unit (#917)."""
+        parts = _version(self.engine_version)
+        return parts is not None and parts >= _RESERVE_IN_FULL_FROM
+
+    @property
     def credited_levy_payments(self) -> bool:
         """It had a levy block, so it credited the levy payments of its period by their assigned month."""
         parts = _version(self.engine_version)
@@ -112,14 +131,92 @@ class WegPaymentYearRepository:
             "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
             "ORDER BY r.period_start, r.finalized_at, r.id LIMIT 1"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).first()
-        if row is None:
-            return None
-        inputs = json.loads(row.inputs) if row.inputs else {}
-        return PreviousStatement(
-            row.period_start, row.period_end, row.finalized_at, row.engine_version,
-            paid=_by_owner(inputs["paid_advances"], "paid_total") if "paid_advances" in inputs else None,
-            plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
-            levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"))
+        return None if row is None else _statement(row)
+
+    async def credited_statements(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
+    ) -> list[PreviousStatement]:
+        """The finalized, non-superseded WEG statements of the scope that ended before `start` and counted by value date.
+
+        These are the statements whose credits a Storno booked from `start` on can take back (#916); a statement
+        superseded by a correction credits nothing, and one of the engines that counted by the assigned month is
+        taken back by the transition rule (#907) instead. One statement per period: the smallest id decides, as for
+        `previous_statement`.
+        """
+        rows = (await self._session.execute(text(
+            "SELECT r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
+            "CAST(r.snapshot_payload->'inputs' AS text) AS inputs "
+            "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
+            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' AND r.superseded_by_id IS NULL "
+            "AND r.period_end<CAST(:start AS date) "
+            "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
+            "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
+            "ORDER BY r.period_start, r.period_end, r.finalized_at, r.id"),
+            {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).all()
+        statements: dict[tuple[date, date], PreviousStatement] = {}
+        for row in rows:
+            statement = _statement(row)
+            if statement.by_value_date:
+                statements.setdefault((statement.period_start, statement.period_end), statement)
+        return list(statements.values())
+
+    async def takebacks(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date, unit_owners,
+    ) -> tuple[dict[uuid.UUID, list[TakeBack]], dict[uuid.UUID, PreviousYearNotReproduced]]:
+        """What Stornos booked in [start, end] take back of finalized statements, per owner (#916, engine m4.18.0).
+
+        An owner is read when a Storno of his, of one of the three payment types, was booked in the period (the
+        Europe/Berlin day of `booked_at`). The second answer names the owners whose
+        finalized year cannot be reproduced from the payments (`PreviousYearNotReproduced`): they have no figure, the
+        statement refuses. `unit_owners(subject)` says who holds a unit in a period and who ever owned one
+        (`CoverageDeclarationRepository.unit_owners`), which decides how a finalized year credited a reserve share.
+        """
+        statements = await self.credited_statements(property_id, scope_id, start)
+        if not statements:
+            return {}, {}
+        rows = await self._session.execute(text(
+            "SELECT DISTINCT s.owner_profile_id FROM payment s WHERE s.organization_id=:org AND s.property_id=:property "
+            "AND s.owner_profile_id IS NOT NULL AND s.status='booked' AND s.reverses_id IS NOT NULL "
+            "AND s.payment_type = ANY(:types) AND CAST(s.booked_at AT TIME ZONE 'Europe/Berlin' AS date) BETWEEN :start AND :end"),
+            {"org": self._org_id, "property": property_id, "types": list(TYPES), "start": start, "end": end})
+        candidates = sorted((row.owner_profile_id for row in rows), key=str)
+        found: dict[uuid.UUID, list[TakeBack]] = {}
+        refused: dict[uuid.UUID, PreviousYearNotReproduced] = {}
+        holders: dict[tuple[date, date], dict[str, bool]] = {}
+        for owner_id in candidates:
+            payments = (await self._session.execute(text(
+                "SELECT p.id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, p.value_date, "
+                "p.status, p.booked_at, p.reversed_by_id, p.reverses_id, p.owner_profile_id FROM payment p "
+                "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id=:owner "
+                "AND p.payment_type = ANY(:types)"),
+                {"org": self._org_id, "property": property_id, "owner": owner_id, "types": list(TYPES)})).all()
+            credits = []
+            for statement in statements:
+                if not statement.lists(owner_id):
+                    continue
+                period = (statement.period_start, statement.period_end)
+                soll = statement.soll_of(owner_id)
+                in_full = False
+                if statement.credits_reserve_in_full and any(
+                        p.payment_type == "RUECKLAGENANTEIL" for p in payments if period[0] <= p.value_date <= period[1]):
+                    if period not in holders:
+                        holders[period] = await unit_owners(SimpleNamespace(
+                            property_id=property_id, period_start=period[0], period_end=period[1]))
+                    in_full = reserve_credited_in_full(
+                        holds_unit=holders[period].get(str(owner_id), False), ever_owned=str(owner_id) in holders[period],
+                        plan_soll=soll or Decimal("0.00"))
+                credits.append(CreditingStatement(
+                    statement.period_start, statement.period_end, statement.finalized_at, soll, in_full,
+                    None if statement.paid is None else statement.paid[owner_id],
+                    (statement.levy_paid or {}).get(owner_id, Decimal("0.00"))))
+            try:
+                items = takebacks(payments, start, end, credits)
+            except PreviousYearNotReproduced as exc:
+                refused[owner_id] = exc
+                continue
+            if items:
+                found[owner_id] = items
+        return found, refused
 
     async def payers_to_settle(
         self, property_id: uuid.UUID, previous: PreviousStatement, start: date, end: date, *, known: set[str],

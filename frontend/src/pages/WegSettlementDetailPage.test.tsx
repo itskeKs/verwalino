@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
-import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegRun } from "../api/types";
+import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerTakeBack, WegRun } from "../api/types";
 import { WegSettlementDetailPage } from "./WegSettlementDetailPage";
 
 const seller = "00000000-0000-0000-0000-000000000001";
@@ -225,6 +225,35 @@ it.each([[{ previous_period_start: '2025-01-01', previous_period_end: '2025-12-3
       + 'Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.';
     if (shown) expect(section).toHaveTextContent(sentence); else expect(section.textContent).not.toContain('zugeordneten Monat');
   });
+
+it.each([
+  [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-05', reversed_on: '2026-02-10', credited_start: '2025-01-01', credited_end: '2025-12-31', amount: '-600.00' }],
+    ['Hausgeld, Zahlung vom 05.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026, zurückgenommen -600,00 €']],
+  [[{ payment_type: 'RUECKLAGENANTEIL', value_date: '2025-07-05', reversed_on: '2026-02-10', credited_start: '2025-01-01', credited_end: '2025-12-31', amount: '0.00' },
+    { payment_type: 'SONDERZAHLUNG', value_date: '2025-03-15', reversed_on: '2026-03-01', credited_start: '2025-01-01', credited_end: '2025-12-31', amount: '-800.00' }],
+    ['Rücklagenanteil, Zahlung vom 05.07.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026, zurückgenommen 0,00 €',
+      'Sonderumlage, Zahlung vom 15.03.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 01.03.2026, zurückgenommen -800,00 €']],
+])('names every credit a Storno took back of a finalized statement and the year it was credited in: %#  (#916)', async (takebacks, lines) => {
+  install([{ ...draft(), status: 'finalized' as const, engine_version: 'm4.18.0',
+    lines: [frozenLine('seller', seller, '7200.00')],
+    owner_results: [{ owner_profile_id: seller, owner_cost_total: '7200.00', plan_soll: '7200.00', paid: '600.00',
+      abrechnungsspitze: '0.00', account_balance: '6600.00', payment_amount: '6600.00', ownership_periods: [], takebacks: takebacks as WegOwnerTakeBack[] }] }]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section).toHaveTextContent('Zurückgenommene Gutschriften: Eine Zahlung, die eine abgeschlossene Abrechnung gutgeschrieben hat und die danach storniert wurde, '
+    + 'mindert die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.');
+  for (const line of lines) expect(section).toHaveTextContent(line);
+});
+
+it('names no credit taken back where no Storno took one back (#916)', async () => {
+  install([{ ...draft(), status: 'finalized' as const, engine_version: 'm4.18.0',
+    lines: [frozenLine('seller', seller, '7200.00')],
+    owner_results: [{ owner_profile_id: seller, owner_cost_total: '7200.00', plan_soll: '7200.00', paid: '7200.00',
+      abrechnungsspitze: '0.00', account_balance: '0.00', payment_amount: '0.00', ownership_periods: [] }] }]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section.textContent).not.toContain('Zurückgenommene Gutschriften');
+});
 
 it('shows the current opening beside the corrected balance input and reason', async () => {
   install(); show();

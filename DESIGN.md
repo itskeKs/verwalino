@@ -2472,6 +2472,29 @@ facts: an ownership period at another time in the payload, none in the statement
 statement of an earlier engine, every owner who holds a unit and a person who never owned one keep their PDF bytes. No
 capture: the layout does not change.
 
+### WEG annual statement: credit taken back by a Storno of a later year (#916)
+
+From engine `m4.18.0` the statement of the year in which a Storno was booked takes back what a finalized statement credited
+of the payment it reverses (a returned direct debit). The owner's „Hausgeld-Abgleich“ section names each credit that was taken
+back, after the source note („Quelle: …“) and before the special levy note, as one paragraph and one list of the existing
+paragraph and list styles: „Zurückgenommene Gutschriften: Eine Zahlung, die eine abgeschlossene Abrechnung gutgeschrieben hat
+und die danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die
+abgeschlossene Abrechnung bleibt unverändert.“ and per credit one line „Hausgeld, Zahlung vom 05.12.2025: gutgeschrieben in
+der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026, zurückgenommen -600,00 €“ (the type is „Hausgeld“,
+„Rücklagenanteil“ or „Sonderumlage“; the amount is the signed change of „Hausgeld gezahlt“ or „Sonderumlage gezahlt“). The
+paragraph is shown only for an owner who has a take-back, so no other statement changes; the figures of the balance block are
+the ones the existing rows show (the take-back is part of „Hausgeld gezahlt“). The PDF carries the same paragraph and list in
+its source note, with the amount as „-600,00 EUR“. No new component, row or colour: the lines wrap inside the section and need no
+horizontal scrolling at 360 px. The captures use synthetic data on the test database: Anna Berg with a plan Soll of 7.200,00 €
+in both years, twelve payments of 600,00 € for the last year (finalized), 1.200,00 € received at the start of this year and the
+December payment returned by a Storno of this year. Before: „Hausgeld gezahlt“ 1.200,00 € and no paragraph (the credit of
+7.200,00 € stays and the owner is credited 8.400,00 € for 7.800,00 € kept); after: 600,00 € and the paragraph.
+
+| WEG: a Storno takes back the credit of a finalized year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
+| After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of

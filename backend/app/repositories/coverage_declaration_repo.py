@@ -99,6 +99,12 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
                     subject.property_id, previous, subject.period_start, subject.period_end, known=owners,
                     ever_owned=set(unit_owners))}
             owners.update(payers)
+            # A Storno booked in the period takes back what a finalized statement credited of the payment it reverses
+            # (#916): the owner has a negative payment in this statement, though he holds no unit in it and made no
+            # other payment. An owner whose finalized year cannot be reproduced is listed too, the calculation refuses.
+            takebacks, refused = await years.takebacks(
+                subject.property_id, scope_id, subject.period_start, subject.period_end, self.unit_owners)
+            owners.update(str(i) for i in (*takebacks, *refused))
         return owners
 
     async def bank_accounts(self, property_id):

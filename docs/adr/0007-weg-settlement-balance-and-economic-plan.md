@@ -243,6 +243,32 @@ not part of the statement and keep the assigned month; the reserve ledger alread
 date. Engine `m4.12.0` carries the rule, page and PDF name the basis „Wertstellung" only for a
 statement of that version, and finalized statements keep payload, digest and PDF bytes (ADR-0003). The change needs no migration.
 
+## Amendment 2026-12-02 (#916)
+
+A Storno copies the value date of the payment it reverses, so a payment credited by a finalized year and reversed in a
+later year left that year's credit standing and reduced no later statement: the pair counted 0,00 in both years and the
+owner kept money the association never kept. The owner decided on #916 (2026-11-30, option (A), replacing „the year of its
+own value date“ of 2026-11-28, which a Storno cannot have): **a Storno counts as a negative payment in the statement year of
+its booking date** (the Europe/Berlin calendar day of `booked_at`), **when its original was credited by a finalized
+statement**, that is, held by the finalized, not superseded statement of the same property and accounting scope (counted by
+value date, `m4.12.0` or later) whose period contains the original's value date, and reversed after its `finalized_at`. A pair
+inside one open year, a payment reversed before the finalization and a payment booked after it (#1002) net to zero as before.
+The Storno is taken back exactly once, in the statement of its booking year; a correction of that statement takes it again
+because it replaces it, the statements that follow never do, and the finalized year keeps payload, digest and PDF bytes
+(ADR-0003). What that year credited is read again from the immutable payments it could see, with the rule of its engine:
+Hausgeld and levy payments one by one, a separately paid reserve share by what the cover of that year took of it (or in full
+for the payer of #917), pieces in the order the Stornos were booked, so that they add up to the change of that year's credit.
+The take-back is outside the cap of the cover of the new year, which fixes the line recorded on #1001 (a taken-back credit of
+−1.000,00 € was floored to 0,00 € by `covered_reserve`; the same holds for the credit a share reversed after a year counted
+by the assigned month takes back, #907). The frozen figures must reproduce from the payments, otherwise the calculation is
+refused (422 `weg_previous_year_payments_mismatch`): nothing is guessed. The reserve ledger of the period already books the
+Storno as late cash and recomputes the cover of the finalized year; where the year credited the share in full it gives the
+credit back with one correction row, so the credit taken from the payer is not taken from the reserve a second time. Engine
+`m4.18.0` freezes each take-back as `inputs.payment_takebacks` (only when there is one) for the page and the PDF; no migration.
+By hand: twelve payments of 600,00 € for 2025 (7.200,00 € credited), 1.200,00 € received in January and February 2026 and the
+December payment returned by a Storno booked on 10.02.2026: 2026 credits 1.200,00 € − 600,00 € = 600,00 €, together the
+7.800,00 € the bank kept. Details and limits: [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4.
+
 ## Amendment 2026-11-28 (#898)
 
 The owner decided on #788 („Fälligkeit entscheidet", 2026-11-22) that the day split of a transfer month goes:

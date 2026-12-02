@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from app.engine.payment_takeback import TakeBack
 
 
 # ---------------------------------------------------------------------------
@@ -465,6 +468,9 @@ class WegSettlementInput:
     # assigned month (#907, engine m4.16.0): paid_advances and levy_paid were counted against it, so that each payment
     # around their year end counts once. Set whether or not a payment was carried over; None for every other statement.
     previous_period: tuple[date, date] | None = None
+    # What Stornos booked in the period take back of finalized statements (#916, engine m4.18.0): the credits that
+    # `paid_advances` and `levy_paid` already lost, frozen as evidence for the page and the PDF.
+    payment_takebacks: tuple[TakeBack, ...] = ()
 
 
 @dataclass(frozen=True)

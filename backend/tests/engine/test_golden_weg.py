@@ -302,6 +302,34 @@ def test_the_snapshot_freezes_the_previous_period_of_a_year_counted_by_the_assig
     assert canonical_sha256(payload) != canonical_sha256(plain)
 
 
+def test_the_snapshot_freezes_the_payment_takebacks_only_when_there_are_some():
+    # #916, engine m4.18.0: what Stornos booked in the period take back of finalized statements is frozen per reversed payment,
+    # with the statement period that credited it, the booking day of the Storno and the signed change of the owner's paid
+    # Hausgeld and levy payments; a statement without one has no key, so no other digest moves.
+    from app.engine.payment_takeback import TakeBack
+
+    inp = TestGolden2Abrechnungsspitze()._scenario()
+    plain = build_weg_snapshot_payload(inp, compute_weg_jahresabrechnung(inp))
+    assert 'payment_takebacks' not in plain['inputs']
+    owner = _U(21)
+    takebacks = (
+        TakeBack(owner, _U(31), _U(32), 'SONDERZAHLUNG', date(2025, 3, 15), date(2026, 3, 1), date(2025, 1, 1), date(2025, 12, 31),
+                 Decimal('0.00'), Decimal('-800.00')),
+        TakeBack(owner, _U(33), _U(34), 'HAUSGELD_VORSCHUSS', date(2025, 12, 5), date(2026, 2, 10), date(2025, 1, 1), date(2025, 12, 31),
+                 Decimal('-600.00'), Decimal('0.00')))
+    taken = replace(inp, payment_takebacks=takebacks)
+    payload = build_weg_snapshot_payload(taken, compute_weg_jahresabrechnung(taken))
+    assert payload['inputs']['payment_takebacks'] == [
+        {'owner_profile_id': str(owner), 'payment_id': str(_U(33)), 'storno_id': str(_U(34)), 'payment_type': 'HAUSGELD_VORSCHUSS',
+         'value_date': '2025-12-05', 'reversed_on': '2026-02-10', 'credited_period': {'start': '2025-01-01', 'end': '2025-12-31'},
+         'paid': '-600.00', 'levy': '0.00'},
+        {'owner_profile_id': str(owner), 'payment_id': str(_U(31)), 'storno_id': str(_U(32)), 'payment_type': 'SONDERZAHLUNG',
+         'value_date': '2025-03-15', 'reversed_on': '2026-03-01', 'credited_period': {'start': '2025-01-01', 'end': '2025-12-31'},
+         'paid': '0.00', 'levy': '-800.00'}]
+    assert {key: value for key, value in payload['inputs'].items() if key != 'payment_takebacks'} == plain['inputs']
+    assert canonical_sha256(payload) != canonical_sha256(plain)
+
+
 def test_the_snapshot_writes_the_engine_inputs_entries_and_an_empty_input_as_an_empty_list():
     # This pins the writer only: one entry per entry of the engine input it is given, and `[]` for an
     # empty input. Which owners have an entry (none for an owner without planned reserve, none at all

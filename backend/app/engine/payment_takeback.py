@@ -1,0 +1,148 @@
+"""A Storno booked after a statement was finalized takes back what that statement credited (#916, engine m4.18.0).
+
+The WEG Jahresabrechnung counts an owner's payment in the year of its value date (#904). A Storno copies the value date
+of the payment it reverses, so a payment credited by a finalized year and reversed afterwards left that year's credit
+standing and reduced no later statement. Owner decision on #916, option (A): the Storno counts as a negative payment in
+the statement year of its booking date (the Europe/Berlin calendar day of `booked_at`) when the original was credited
+by a finalized statement, that is, held at its finalization (`app.engine.payment_transition.held_at`) and reversed
+after it. A pair inside one open year, a payment reversed before the finalization and a payment booked after it (which no
+statement credited, #1002) net to zero as before.
+
+What the finalized statement credited is read again from the payments it could see, with the rule of its engine:
+`statement_credit`. The credit a Storno takes back is the credit of the statement without the payments reversed so far,
+less its credit without the payments reversed before them, in the order the Stornos were booked, so that over all
+statements the pieces add up to the change of the credit, each Storno is taken back in exactly one statement, and the
+reserve cover of that year (`covered_reserve`: a reserve share counts only up to the Soll the Hausgeld left unpaid) is
+undone as it was applied. Pure arithmetic over rows with the attributes of a payment (`id`, `payment_type`, `direction`,
+`amount`, `value_date`, `status`, `booked_at`, `reversed_by_id`, `reverses_id`); the repository loads them.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from app.engine.payment_transition import HAUSGELD, LEVY, RESERVE, TYPES, held_at
+from app.engine.reserve_ledger import covered_reserve
+
+BERLIN = ZoneInfo("Europe/Berlin")
+ZERO = Decimal("0.00")
+
+
+@dataclass(frozen=True)
+class CreditingStatement:
+    """One finalized statement that counted payments by value date, read for one owner.
+
+    `soll` is the Hausgeld Soll it froze for the owner, which capped the cover of his reserve shares (None: he had
+    none, so no reserve share was credited), `reserve_in_full` that it credited them in full instead (engine m4.17.0,
+    an owner without a unit and without a Soll), `paid` and `levy_paid` what it froze as his paid Hausgeld and paid levy
+    payments (None: it froze no figure to compare with).
+    """
+
+    period_start: date
+    period_end: date
+    finalized_at: datetime
+    soll: Decimal | None = None
+    reserve_in_full: bool = False
+    paid: Decimal | None = None
+    levy_paid: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class TakeBack:
+    """What a Storno takes back of one finalized statement's credit, in the statement of its booking date.
+
+    `paid` changes the paid Hausgeld (Hausgeld and the reserve shares that covered it), `levy` the paid levy payments;
+    both are signed, a credit taken back is negative. A payment reversed that the statement credited at 0,00 (a reserve
+    share the Hausgeld had already covered) is a take-back of 0,00. `reserve_in_full` says that the statement credited
+    the owner's reserve shares in full, so a reserve share taken back left the reserve with that credit and the reserve
+    ledger gives it back.
+    """
+
+    owner_profile_id: uuid.UUID
+    payment_id: uuid.UUID
+    storno_id: uuid.UUID
+    payment_type: str
+    value_date: date
+    reversed_on: date
+    credited_start: date
+    credited_end: date
+    paid: Decimal
+    levy: Decimal
+    reserve_in_full: bool = False
+
+
+class PreviousYearNotReproduced(Exception):
+    """The payments a finalized statement could see do not make the figure it froze, so what it credited is unknown."""
+
+    def __init__(self, credit: CreditingStatement, field: str):
+        super().__init__(field)
+        self.credit, self.field = credit, field
+
+
+def _signed(payment) -> Decimal:
+    return payment.amount if payment.direction == "IN" else -payment.amount
+
+
+def statement_credit(held, credit: CreditingStatement, excluded=frozenset()) -> tuple[Decimal, Decimal]:
+    """What the statement credited of the held payments without `excluded`: (paid Hausgeld, paid levy payments).
+
+    The rule of the engines from m4.12.0: the net of each type received in the period, the reserve shares up to the Soll
+    the Hausgeld left unpaid (`covered_reserve`, none without a Soll) or, from m4.17.0 for an owner without a unit and
+    without a Soll, in full.
+    """
+    kept = [p for p in held if p.id not in excluded]
+    hausgeld, reserve, levy = (
+        sum((_signed(p) for p in kept if p.payment_type == payment_type), ZERO) for payment_type in (HAUSGELD, RESERVE, LEVY))
+    if credit.reserve_in_full:
+        return hausgeld + reserve, levy
+    if credit.soll is None:
+        return hausgeld, levy
+    return hausgeld + covered_reserve(hausgeld, reserve, credit.soll), levy
+
+
+def _held_by(payments, credit: CreditingStatement) -> list:
+    return [p for p in held_at([p for p in payments if p.payment_type in TYPES], credit.finalized_at)
+            if credit.period_start <= p.value_date <= credit.period_end]
+
+
+def takebacks(payments, start: date, end: date, credits) -> list[TakeBack]:
+    """The credits of finalized statements that Stornos booked in the period [start, end] take back.
+
+    `credits` are the owner's finalized, not superseded statements that counted by value date and ended before `start`.
+    A Storno counts when the Europe/Berlin day of its booking lies in the period, its original was held by a statement
+    at the finalization and reversed after it. Raises `PreviousYearNotReproduced` when the payments a statement could see
+    do not make what it froze for the owner: nothing is guessed.
+    """
+    stornos = {p.reverses_id: p for p in payments if p.reverses_id is not None and p.status == "booked"}
+    found = []
+    for credit in sorted((c for c in credits if c.period_end < start), key=lambda c: (c.period_start, c.finalized_at)):
+        held = _held_by(payments, credit)
+        reversed_later = sorted(
+            ((stornos[p.id], p) for p in held if p.reversed_by_id is not None and p.id in stornos),
+            key=lambda pair: (pair[0].booked_at, str(pair[0].id)))
+        if not reversed_later:
+            continue
+        before = statement_credit(held, credit)
+        if credit.paid is not None and before[0] != credit.paid:
+            raise PreviousYearNotReproduced(credit, "paid_advances")
+        if credit.levy_paid is not None and before[1] != credit.levy_paid:
+            raise PreviousYearNotReproduced(credit, "levy_paid")
+        excluded: set = set()
+        for storno, original in reversed_later:
+            day = storno.booked_at.astimezone(BERLIN).date()
+            if day > end:
+                break
+            excluded.add(original.id)
+            after = statement_credit(held, credit, frozenset(excluded))
+            if day >= start:
+                found.append(TakeBack(
+                    owner_profile_id=original.owner_profile_id, payment_id=original.id, storno_id=storno.id, payment_type=original.payment_type,
+                    value_date=original.value_date, reversed_on=day, credited_start=credit.period_start,
+                    credited_end=credit.period_end, paid=after[0] - before[0], levy=after[1] - before[1],
+                    reserve_in_full=credit.reserve_in_full))
+            before = after
+    return found

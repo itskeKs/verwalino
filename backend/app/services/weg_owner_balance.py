@@ -81,6 +81,15 @@ def _frozen_results(payload: dict | None) -> list[dict]:
                 for unit in payload['result']['units'] for recipient in unit['recipients']
                 if recipient['owner_profile_id'] == owner['owner_profile_id']
             ]
+        # The credits of finalized statements that Stornos booked in the period take back from this owner (#916, engine
+        # m4.18.0): the key exists only for an owner who has some, so no other statement changes its output.
+        takebacks = [t for t in inputs.get('payment_takebacks', []) if t['owner_profile_id'] == owner['owner_profile_id']]
+        if takebacks:
+            result['takebacks'] = [
+                {'payment_type': t['payment_type'], 'value_date': t['value_date'], 'reversed_on': t['reversed_on'],
+                 'credited_start': t['credited_period']['start'], 'credited_end': t['credited_period']['end'],
+                 'amount': t['levy'] if t['payment_type'] == 'SONDERZAHLUNG' else t['paid']}
+                for t in takebacks]
         result['ownership_periods'] = [
             {'unit_number': units[p['unit_id']],
              'valid_from': max(p['from'], period['start']),

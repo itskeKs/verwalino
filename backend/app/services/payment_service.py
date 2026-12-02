@@ -28,6 +28,7 @@ from calendar import monthrange
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from fastapi import HTTPException
@@ -37,8 +38,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.types import OwnerPeriodInput
+from app.engine.payment_takeback import TakeBack
 from app.engine.payment_transition import (
     HAUSGELD, LEVY, RESERVE, credited_before, net_received_in_period as transition_net_received, own_cash_credited,
+    reserve_received_in_period,
 )
 from app.engine.reserve_ledger import covered_reserve
 from app.engine.rounding import distribute_amount
@@ -81,6 +84,7 @@ from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
 from app.repositories.payment_repo import PaymentRepository
 from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
+from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
 from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
@@ -1230,36 +1234,66 @@ class PaymentService:
             reserve = credited_before(rows, RESERVE, previous)
             soll = (previous.plan_soll or {}).get(owner_profile_id)
             derived = hausgeld if soll is None else hausgeld + covered_reserve(hausgeld, reserve, soll)
-            frozen, what = previous.paid[owner_profile_id], 'das gezahlte Hausgeld'
+            frozen = previous.paid[owner_profile_id]
         else:
-            derived, frozen, what = (credited_before(rows, LEVY, previous),
-                                     (previous.levy_paid or {}).get(owner_profile_id, Decimal('0.00')), 'die gezahlten Sonderzahlungen')
+            derived, frozen = (credited_before(rows, LEVY, previous),
+                               (previous.levy_paid or {}).get(owner_profile_id, Decimal('0.00')))
         if derived != frozen:
-            raise HTTPException(422, {
-                'code': 'weg_previous_year_payments_mismatch', 'field': field,
-                'owner_profile_id': str(owner_profile_id),
-                'previous_period_start': previous.period_start.isoformat(),
-                'previous_period_end': previous.period_end.isoformat(),
-                'message': (f'Die Abrechnung {previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y} lässt sich '
-                            f'aus den gebuchten Zahlungen nicht nachvollziehen: {what} eines Eigentümers weicht von dem ab, '
-                            'was die Zahlungen zum Zeitpunkt ihrer Fertigstellung ergeben. Welche Zahlungen sie bereits '
-                            'berücksichtigt hat, lässt sich deshalb nicht bestimmen. Bitte korrigieren Sie diese Abrechnung '
-                            'und berechnen Sie die Abrechnung dieses Zeitraums danach erneut.')})
+            raise HTTPException(422, PaymentService._previous_year_mismatch(
+                owner_profile_id, previous.period_start, previous.period_end, field))
+
+    @staticmethod
+    def _previous_year_mismatch(owner_profile_id: uuid.UUID, start: date, end: date, field: str) -> dict:
+        """The structured 422 of a finalized year whose payments do not make the figure it froze (#907, #916)."""
+        what = 'das gezahlte Hausgeld' if field == 'paid_advances' else 'die gezahlten Sonderzahlungen'
+        return {
+            'code': 'weg_previous_year_payments_mismatch', 'field': field,
+            'owner_profile_id': str(owner_profile_id),
+            'previous_period_start': start.isoformat(),
+            'previous_period_end': end.isoformat(),
+            'message': (f'Die Abrechnung {start:%d.%m.%Y} bis {end:%d.%m.%Y} lässt sich '
+                        f'aus den gebuchten Zahlungen nicht nachvollziehen: {what} eines Eigentümers weicht von dem ab, '
+                        'was die Zahlungen zum Zeitpunkt ihrer Fertigstellung ergeben. Welche Zahlungen sie bereits '
+                        'berücksichtigt hat, lässt sich deshalb nicht bestimmen. Bitte korrigieren Sie diese Abrechnung '
+                        'und berechnen Sie die Abrechnung dieses Zeitraums danach erneut.')}
 
     async def derive_special_levy_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID | None = None, previous: PreviousStatement | None = None,
+        takebacks: Sequence[TakeBack] = (),
     ) -> Decimal:
         """Net booked SONDERZAHLUNG of the owner received in the period (value date, see `net_received_in_period`).
 
         A levy payment names a month, not a levy, so the total is compared with the owner's levy
-        Soll as a whole (#405).
+        Soll as a whole (#405). `takebacks` are the credits of finalized years that Stornos booked in the period take
+        back (`derive_takebacks`, engine m4.18.0, #916); they are negative payments of the period.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'levy_paid')
         return self.net_received_in_period(
-            rows, LEVY, period_start, period_end, previous, listed=previous is None or previous.lists(owner_profile_id))
+            rows, LEVY, period_start, period_end, previous, listed=previous is None or previous.lists(owner_profile_id),
+        ) + sum((item.levy for item in takebacks), Decimal('0.00'))
+
+    async def derive_takebacks(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, period_start: date, period_end: date,
+    ) -> dict[uuid.UUID, list[TakeBack]]:
+        """What Stornos booked in the period take back of the finalized statements of the scope, per owner (#916).
+
+        A payment credited by a finalized statement and reversed after its finalization is a negative payment of the
+        statement whose period contains the booking day of the Storno (Europe/Berlin); see
+        `app.engine.payment_takeback`. A finalized year whose figures the payments no longer reproduce refuses the
+        calculation (422 `weg_previous_year_payments_mismatch`): what it credited cannot be told, and nothing is guessed.
+        """
+        found, refused = await WegPaymentYearRepository(self._session, self._org_id).takebacks(
+            property_id, scope_id, period_start, period_end,
+            CoverageDeclarationRepository(self._session, self._org_id).unit_owners)
+        if refused:
+            owner_id = min(refused, key=str)
+            credit = refused[owner_id].credit
+            raise HTTPException(422, self._previous_year_mismatch(
+                owner_id, credit.period_start, credit.period_end, refused[owner_id].field))
+        return found
 
     async def previous_assigned_month_statement(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
@@ -1313,7 +1347,7 @@ class PaymentService:
     async def derive_hausgeld_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID | None = None, plan_soll: Decimal | None = None,
-        previous: PreviousStatement | None = None, reserve_in_full: bool = False,
+        previous: PreviousStatement | None = None, reserve_in_full: bool = False, takebacks: Sequence[TakeBack] = (),
     ) -> Decimal:
         """Read net Hausgeld received in the period; separate WEG reserve covers only unpaid plan Soll.
 
@@ -1334,17 +1368,24 @@ class PaymentService:
         has no Soll to cap the cover by, and his reserve shares are credited in full, with their sign, in the year of
         their value date, as his Hausgeld is (owner decision on #917). The reserve ledger takes exactly that credit out
         of the reserve with the split-payer correction (`derive_reserve_credited_in_full`).
+
+        What Stornos booked in the period take back of finalized years (`takebacks`, #916) and the credit of the year
+        before that a reserve share reversed after its finalization takes back (#907) are negative payments of the
+        period outside the cap: a credit that was given is taken back whatever the cover of this period is.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'paid_advances')
+        taken_back = sum((item.paid for item in takebacks), Decimal('0.00'))
         hausgeld, reserve = self._hausgeld_and_reserve_in_period(
             rows, owner_profile_id, period_start, period_end, previous, reserve_in_full=reserve_in_full)
         if reserve_in_full:
-            return hausgeld + reserve
-        if plan_soll is None:
-            return hausgeld
-        return hausgeld + covered_reserve(hausgeld, reserve, plan_soll)
+            return hausgeld + reserve + taken_back
+        listed, soll = self._previous_reading(previous, owner_profile_id)
+        reserve, reserve_taken_back = reserve_received_in_period(
+            rows, period_start, period_end, previous, listed=listed, cover_soll=soll)
+        credited = hausgeld if plan_soll is None else hausgeld + covered_reserve(hausgeld, reserve, plan_soll)
+        return credited + reserve_taken_back + taken_back
 
     async def derive_reserve_credited_in_full(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,

@@ -182,6 +182,17 @@ class OwnerUnitSpitzeOut(BaseModel):
     amount: str
 
 
+class OwnerTakeBackOut(BaseModel):
+    """A credit of a finalized statement that a Storno booked in this statement's period takes back (#916, engine m4.18.0)."""
+
+    payment_type: str
+    value_date: date
+    reversed_on: date
+    credited_start: date
+    credited_end: date
+    amount: str
+
+
 class OwnerBalanceOut(BaseModel):
     owner_profile_id: str
     owner_cost_total: str
@@ -198,6 +209,8 @@ class OwnerBalanceOut(BaseModel):
     # The units whose Abrechnungsspitze the owner receives as owner on the key date; absent in statements of
     # engines before m4.14.0, whose Spitze is the owner's own.
     units: list[OwnerUnitSpitzeOut] | None = None
+    # The credits of finalized statements taken back in this period; absent when no Storno took one back.
+    takebacks: list[OwnerTakeBackOut] | None = None
     ownership_periods: list[OwnerBalancePeriodOut]
 
 

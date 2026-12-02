@@ -118,6 +118,25 @@ class ReserveLedgerService:
             for owner in owners}
         return {owner: amount for owner, amount in amounts.items() if any(amount)}
 
+    async def _reserve_shares_taken_back_in_full(self, run, scope_id):
+        """Owner -> what the statement takes back, in the period, of reserve shares a finalized year credited in full (#916).
+
+        The amounts are positive: the credit the statement takes from the payer is what the reserve gets back. A finalized
+        year that cannot be reproduced from the payments gives none (the statement refuses, the ledger shows what it
+        showed before the rule).
+        """
+        from app.services.payment_service import PaymentService
+        try:
+            found = await PaymentService(self.session, self.org_id, self.user_id).derive_takebacks(
+                run.property_id, scope_id, run.period_start, run.period_end)
+        except HTTPException as exc:
+            if exc.detail.get('code') != 'weg_previous_year_payments_mismatch':
+                raise
+            return {}
+        amounts = {str(owner): -sum((item.paid for item in items if item.reserve_in_full and item.payment_type == 'RUECKLAGENANTEIL'), ZERO)
+                   for owner, items in found.items()}
+        return {owner: amount for owner, amount in amounts.items() if amount}
+
     async def read(self, run):
         if run.status == 'finalized':
             ledger = (run.snapshot_payload or {}).get('reserve_ledger')
@@ -359,6 +378,17 @@ class ReserveLedgerService:
                     rows.append({'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': str(run.period_end),
                                  'amount': format(-carried, '.2f'), 'owner_profile_id': owner,
                                  'reason': FORMER_OWNER_CORRECTION_REASON, 'correction': SPLIT_RESERVE_CORRECTION})
+        late_share_stornos = any(p.reverses_id is not None and p.payment_type == 'RUECKLAGENANTEIL'
+                                 and p.value_date < run.period_start for p in payments)
+        for owner, amount in sorted((await self._reserve_shares_taken_back_in_full(run, current_id)).items() if late_share_stornos else ()):
+            # A reserve share that a finalized year credited in full left the reserve with that credit (the contribution
+            # row and its correction of that year net to 0,00), and a Storno booked afterwards is late cash that takes
+            # it out of the reserve a second time. This statement takes the credit back from the payer (#916), so the
+            # reserve gets back what the credit had taken out of it.
+            late_cash += amount
+            rows.append({'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': str(run.period_end),
+                         'amount': format(amount, '.2f'), 'owner_profile_id': owner,
+                         'reason': FORMER_OWNER_CORRECTION_REASON, 'correction': SPLIT_RESERVE_CORRECTION})
         reversed_amounts = {}
         for entry in entries:
             if entry.reverses_entry_id:

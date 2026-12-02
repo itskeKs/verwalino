@@ -452,6 +452,25 @@ def build_weg_snapshot_payload(
             **({"payment_transition": {
                 "previous_period": {"start": inp.previous_period[0].isoformat(), "end": inp.previous_period[1].isoformat()},
             }} if inp.previous_period else {}),
+            # What Stornos booked in the period take back of finalized statements (#916, engine m4.18.0): one entry per
+            # reversed payment, with the statement period that credited it and the signed change of the owner's paid
+            # Hausgeld (`paid`) or paid levy payments (`levy`) it caused. The key joins the payload only when there is
+            # one, so no other digest moves.
+            **({"payment_takebacks": [
+                {
+                    "owner_profile_id": str(t.owner_profile_id),
+                    "payment_id": str(t.payment_id),
+                    "storno_id": str(t.storno_id),
+                    "payment_type": t.payment_type,
+                    "value_date": t.value_date.isoformat(),
+                    "reversed_on": t.reversed_on.isoformat(),
+                    "credited_period": {"start": t.credited_start.isoformat(), "end": t.credited_end.isoformat()},
+                    "paid": _m(t.paid),
+                    "levy": _m(t.levy),
+                }
+                for t in sorted(inp.payment_takebacks, key=lambda t: (
+                    str(t.owner_profile_id), t.reversed_on.isoformat(), str(t.storno_id)))
+            ]} if inp.payment_takebacks else {}),
             "reserve": {
                 "opening_balance": _m(inp.reserve.opening_balance),
                 "withdrawals_total": _m(inp.reserve.withdrawals_total),
