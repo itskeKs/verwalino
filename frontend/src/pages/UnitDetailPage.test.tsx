@@ -1103,6 +1103,25 @@ it("#668 corrects a share and a start date with one request and shows the histor
   expect(rows[1]).toHaveTextContent("01.02.2026");
 });
 
+it.each([
+  ["12.125000", "12,125"], ["30.000000", "30"], ["0.500000", "0,5"], ["1000.000000", "1000"], ["300.000000", "300"],
+  ["0.333333", "0,333333"],
+])("#1037 opens the correction of the stored share %s with a decimal comma as %s", async (stored, shown) => {
+  ownershipSetup([{ ...originalOwner, mea_share: stored }]);
+  show(); const dialog = await openCorrection();
+  expect(within(dialog).getByLabelText("MEA-Anteil", { exact: true })).toHaveValue(shown);
+});
+
+it("#1037 saves the pre-filled share as it is shown, so the API never receives a thousands dot", async () => {
+  ownershipSetup([{ ...originalOwner, mea_share: "12.125000" }]);
+  answerCorrection(body => new Response(JSON.stringify({ ...originalOwner, id: "ownership-new", valid_from: body.valid_from, mea_share: "12.125000" }), { status: 201 }));
+  show(); const dialog = await openCorrection();
+  fireEvent.change(within(dialog).getByLabelText("Eigentum ab", { exact: true }), { target: { value: "2026-02-01" } });
+  saveCorrection();
+  await waitFor(() => expect(correctionPosts()).toHaveLength(1));
+  expect(JSON.parse(correctionPosts()[0][1].body)).toEqual({ valid_from: "2026-02-01", mea_share: "12,125" });
+});
+
 it("#668 sends a cleared share as null and a decimal comma as typed", async () => {
   ownershipSetup([{ ...originalOwner, mea_share: "30.000000" }]);
   answerCorrection(() => new Response(JSON.stringify({ ...originalOwner, id: "ownership-new" }), { status: 201 }));

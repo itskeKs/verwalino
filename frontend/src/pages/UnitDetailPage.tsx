@@ -787,8 +787,9 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
 }
 
 function sharePrefill(value: string | null): string {
-  // The API returns the stored six decimals ("30.000000"); show what a person would type.
-  return value !== null && value.includes(".") ? value.replace(/\.?0+$/, "") : (value ?? "");
+  // The API returns the stored six decimals ("30.000000"); show what a person would type, with the form's decimal comma:
+  // the API refuses a dot followed by three digits ("12.125") as a possible thousands dot (#1037).
+  return value !== null && value.includes(".") ? value.replace(/\.?0+$/, "").replace(".", ",") : (value ?? "");
 }
 
 function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }: {
