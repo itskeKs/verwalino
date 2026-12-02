@@ -51,6 +51,11 @@ function formatLegalMea(mea: string | null, property: Property): string {
   return `${mea} / ${new Intl.NumberFormat("de-DE").format(property.mea_denominator)}`;
 }
 
+/** The API returns a unit's MEA with six decimals ("250.000000"); the form takes a whole number, so the pre-fill drops them. */
+function meaPrefill(mea: string | null): string {
+  return (mea ?? "").replace(/\.0+$/, "");
+}
+
 export function PropertyDetailPage() {
   const { propertyId } = useParams<{ propertyId: string }>();
   return <PropertyDetailPageContent key={propertyId} propertyId={propertyId} />;
@@ -71,6 +76,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   const [unitForm, setUnitForm] = useState<UnitFormData>(EMPTY_UNIT_FORM);
   const [unitNumberError, setUnitNumberError] = useState<string | null>(null);
   const [unitAreaError, setUnitAreaError] = useState<{ field: "area" | "heated_area"; message: string } | null>(null);
+  const [unitMeaError, setUnitMeaError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [knowledge, setKnowledge] = useState<PropertyKnowledgeOverview | null>(null);
@@ -140,6 +146,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   function openCreateUnit() {
     setUnitNumberError(null);
     setUnitAreaError(null);
+    setUnitMeaError(null);
     setEditingUnit(null);
     setUnitForm(EMPTY_UNIT_FORM);
     setShowUnitForm(true);
@@ -148,6 +155,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   function openEditUnit(u: Unit) {
     setUnitNumberError(null);
     setUnitAreaError(null);
+    setUnitMeaError(null);
     setEditingUnit(u);
     setUnitForm({
       number: u.number,
@@ -155,7 +163,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       area: u.area ?? "",
       heated_area: u.heated_area ?? "",
       usage_type: u.usage_type,
-      mea: u.mea ?? "",
+      mea: meaPrefill(u.mea),
       building_part: u.building_part ?? "",
     });
     setShowUnitForm(true);
@@ -169,6 +177,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     setError(null);
     setUnitNumberError(null);
     setUnitAreaError(null);
+    setUnitMeaError(null);
     try {
       if (editingUnit) {
         const body: UnitUpdate = {
@@ -208,6 +217,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         err.code === "invalid_unit_area" || err.code === "invalid_unit_heated_area"
       )) {
         setUnitAreaError({ field: err.code === "invalid_unit_area" ? "area" : "heated_area", message: err.message });
+      } else if (err instanceof ApiError && err.status === 422 && err.code === "unit_mea_thousands_dot") {
+        setUnitMeaError(err.message);
       } else if (err instanceof ApiError) {
         setError(err.message);
       } else {
@@ -370,15 +381,23 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 </div>
               );
             })}
-            {showMea && <label>
-              MEA (Miteigentumsanteil)
-              <input
-                type="text"
-                inputMode="decimal"
-                value={unitForm.mea}
-                onChange={(e) => setUnitForm({ ...unitForm, mea: e.target.value })}
-              />
-            </label>}
+            {showMea && <div>
+              <label>
+                MEA (Miteigentumsanteil)
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={unitMeaError !== null}
+                  aria-describedby={unitMeaError ? "unit-mea-error" : undefined}
+                  value={unitForm.mea}
+                  onChange={(e) => {
+                    if (unitMeaError) setUnitMeaError(null);
+                    setUnitForm({ ...unitForm, mea: e.target.value });
+                  }}
+                />
+              </label>
+              {unitMeaError && <p id="unit-mea-error" role="alert" className="error-text mt-1">{unitMeaError}</p>}
+            </div>}
             <label>
               Gebäudeteil
               <input
