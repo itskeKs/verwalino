@@ -80,7 +80,7 @@ export function CostEntryDetailPage() {
   const [categories, setCategories] = useState<CostCategory[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [documents, setDocuments] = useState<InvoiceDocument[]>([]);
-  // The item that counts when it is not this one: the confirmed version before an open or rejected correction.
+  // The item that counts when it is not this one: the confirmed version before an open or rejected correction, or the last confirmed correction after a replaced item.
   const [counted, setCounted] = useState<CostEntry | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -318,11 +318,11 @@ export function CostEntryDetailPage() {
       )}
 
       {/* Which version of the correction chain counts: the last confirmed one (settlements, exports, reports) */}
-      {entry.status === "confirmed" && entry.superseded_by_id && !countsItself && (
+      {entry.status === "confirmed" && entry.superseded_by_id && countedElsewhere && (
         <div className="card" style={chainNoticeStyle}>
-          Diese Position wurde ersetzt durch{" "}
-          <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
-            Korrekturversion
+          Diese Position wurde ersetzt. Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
+          <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
+            Zur bestätigten Version
           </Link>
           .
         </div>

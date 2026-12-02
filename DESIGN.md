@@ -3096,8 +3096,11 @@ and the reports (the last confirmed one; `counted_entry_id` of `GET /api/cost-en
 - an **open** correction (`needs_review`): „Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. Gezählt wird die
   bestätigte Version über 100,00 €: Zur bestätigten Version.“ beside „Bestaetigen“ and „Verwerfen“;
 - the **confirmed** item whose later correction is not confirmed: „Diese Version gilt weiterhin und wird in Abrechnungen, Exporten
-  und Berichten gezählt. Die spätere Korrekturversion ist nicht bestätigt.“ with a link to the correction (instead of „Diese
-  Position wurde ersetzt durch Korrekturversion.“, which stays for an item that a confirmed correction replaced);
+  und Berichten gezählt. Die spätere Korrekturversion ist nicht bestätigt.“ with a link to the correction;
+- a **confirmed** item that a confirmed correction replaced: „Diese Position wurde ersetzt. Gezählt wird die bestätigte Version über
+  90,00 €: Zur bestätigten Version.“ The link goes to the version that counts (`counted_entry_id`, the last confirmed one of the chain),
+  never to the item's own forward pointer, which stays on the first correction of the chain and may be a rejected one (a confirmed
+  row is never rewritten); without the amount, when that version cannot be read, the sentence names the version and the link only;
 - an entry that was never confirmed names no chain and offers no correction.
 
 Screenshots come from the real-browser scenario `features/rejected_correction_counts.feature` on the test database with synthetic data

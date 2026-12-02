@@ -117,11 +117,34 @@ it("tells the confirmed item whose later correction is not confirmed that it sti
   expect(screen.queryByText(/wurde ersetzt durch/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Korrektur erstellen/ })).not.toBeInTheDocument();
 });
-it("keeps saying that an older version was replaced once a later one is confirmed (#991)", async () => {
-  chain({ ...confirmed, counted_entry_id: "later" }, { ...rejected, counted_entry_id: "later" });
-  showAt("confirmed");
-  expect(await screen.findByText(/Diese Position wurde ersetzt durch/)).toBeInTheDocument();
+// A confirmed item that a later correction replaced names the version that counts, never the raw forward pointer: that one
+// stays on the first correction of the chain, which may be rejected (GoBD: a confirmed row is never rewritten).
+const version = (id: string, status: CostEntry["status"], amount: string, next: string | null, counts: string | null): CostEntry =>
+  ({ ...entry, id, status, gross_amount: amount, superseded_by_id: next, counted_entry_id: counts });
+it.each([
+  ["a → b confirmed: the page of a", "a", "b", "80,00 €", [version("a", "confirmed", "100.00", "b", "b"), version("b", "confirmed", "80.00", null, "b")]],
+  ["a → b rejected → c confirmed: the page of a", "a", "c", "90,00 €", [version("a", "confirmed", "100.00", "b", "c"), version("b", "rejected", "80.00", "c", "c"), version("c", "confirmed", "90.00", null, "c")]],
+  ["a → b confirmed → c confirmed: the page of a", "a", "c", "90,00 €", [version("a", "confirmed", "100.00", "b", "c"), version("b", "confirmed", "80.00", "c", "c"), version("c", "confirmed", "90.00", null, "c")]],
+  ["a → b confirmed → c confirmed: the page of b", "b", "c", "90,00 €", [version("a", "confirmed", "100.00", "b", "c"), version("b", "confirmed", "80.00", "c", "c"), version("c", "confirmed", "90.00", null, "c")]],
+  ["a → b rejected → c rejected → d confirmed: the page of a", "a", "d", "95,00 €", [version("a", "confirmed", "100.00", "b", "d"), version("b", "rejected", "80.00", "c", "d"), version("c", "rejected", "70.00", "d", "d"), version("d", "confirmed", "95.00", null, "d")]],
+])("links a replaced confirmed item to the version that counts, %s (#991)", async (_shape, page, counts, amount, items) => {
+  chain(...items);
+  showAt(page);
+  expect(await screen.findByText(new RegExp(`Diese Position wurde ersetzt\\. Gezählt wird die bestätigte Version über ${amount}`))).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Zur bestätigten Version" })).toHaveAttribute("href", `/kosten/${counts}`);
+  expect(screen.queryByRole("link", { name: "Korrekturversion" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/wurde ersetzt durch/)).not.toBeInTheDocument();
   expect(screen.queryByText(/gilt weiterhin/)).not.toBeInTheDocument();
+});
+it("names the version that replaced a confirmed item without an amount when it cannot be read (#991)", async () => {
+  vi.mocked(api.getCostEntry).mockImplementation(async id => {
+    if (id === "c") throw new ApiError(404, "gone");
+    return structuredClone(version("a", "confirmed", "100.00", "b", "c"));
+  });
+  showAt("a");
+  expect(await screen.findByText(/Diese Position wurde ersetzt\. Gezählt wird die bestätigte Version:/)).toBeInTheDocument();
+  expect(screen.queryByText(/über/)).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Zur bestätigten Version" })).toHaveAttribute("href", "/kosten/c");
 });
 it("says that an open correction does not count yet and what counts instead (#991)", async () => {
   const open: CostEntry = { ...rejected, status: "needs_review" };
