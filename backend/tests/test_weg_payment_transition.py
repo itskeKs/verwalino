@@ -648,6 +648,8 @@ def freeze_as_assigned_month_engine(run_id, credited, version='m4.11.0'):
             payload.pop('engine_version')
         else:
             payload['engine_version'] = version
+        # An engine before m4.18.0 froze no payment record: the statement after it must read this one as it always did.
+        payload['inputs'].pop('payment_record', None)
         for row in payload['inputs']['paid_advances']:
             row['paid_total'] = credited.get(row['owner_profile_id'], row['paid_total'])
         for row in payload['result']['owners']:

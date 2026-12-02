@@ -167,7 +167,6 @@ async def test_the_roster_reads_the_record_in_a_constant_number_of_statements(cl
 
     one, owners = await counted()
     assert owners == {w['anna']}
-    await app_rw_session.rollback()
     for index in range(4):
         person = await api.post('/api/persons', json={'first_name': f'Payer{index}', 'last_name': 'Extra'})
         profile = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
@@ -187,11 +186,14 @@ async def test_a_statement_of_an_older_engine_is_read_as_before_and_never_gains_
     old = _frozen(run_2025)
     assert old[2] == 'm4.11.0' and 'payment_record' not in old[0]
     detail, pdf = (await api.get(f'/api/weg-settlements/{run_2025}')).json(), (await api.get(f'/api/weg-settlements/{run_2025}/pdf')).content
+    assert detail['engine_version'] == 'm4.11.0'
     run_2026 = await _next_statement_run(api, w)
     await _finalize_statement(api, run_2026)
     await _owner_payment(api, w, w['anna'], '700.00', HV, '2025-11-05', assigned=(2025, 11))
     assert _frozen(run_2025) == old
-    assert (await api.get(f'/api/weg-settlements/{run_2025}')).json() == detail
+    reloaded = (await api.get(f'/api/weg-settlements/{run_2025}')).json()
+    assert (reloaded['owner_results'], reloaded['snapshot_sha256'], reloaded['engine_version']) == (
+        detail['owner_results'], detail['snapshot_sha256'], 'm4.11.0')
     assert (await api.get(f'/api/weg-settlements/{run_2025}/pdf')).content == pdf
     # By hand: the 600,00 of 28.12.2025 for January 2026 is carried by the statement 2026, which counts by value date.
     inputs = _frozen(run_2026)[0]

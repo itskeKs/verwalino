@@ -316,6 +316,20 @@ def _today(rows, previous, period, plan_soll, in_full):
     return (hausgeld if plan_soll is None else hausgeld + covered_reserve(hausgeld, reserve, plan_soll)), levy
 
 
+def _roster_today(rows, previous, period, in_full):
+    """Whether the roster of a statement named the owner as a payer before the record: after a year counted by the
+    assigned month by what her payments net to (`has_payments_to_settle`), otherwise because one of them counts."""
+    if previous is None:
+        return any(p.status == 'booked' and p.reversed_by_id is None and p.reverses_id is None
+                   and period[0] <= p.value_date <= period[1] for p in rows)
+
+    def net(payment_type, full):
+        return net_received_in_period(rows, payment_type, *period, previous, listed=previous.lists(OWNER),
+                                      credited_in_full=full, cover_soll=previous.soll_of(OWNER))
+
+    return any(net(t, in_full) != 0 for t in (HV, RN, LEVY)) or (in_full and net(RN, False) != 0)
+
+
 @pytest.mark.parametrize('base', list(BASES))
 @pytest.mark.parametrize('with_previous', [False, True])
 @pytest.mark.parametrize('mode', ['holds-with-soll', 'holds-without-soll', 'in-full'])
@@ -337,4 +351,4 @@ def test_the_sums_of_the_record_are_the_figures_the_derivation_gave_over_random_
         # Each payment of a bucket loses at most half a cent when it is rounded on its own instead of once with the rest.
         assert all(abs(e.cash) <= D('0.005') * sum(1 for r in rows if r.payment_type == e.type) for e in rounding), (mode, seed)
         assert len({(e.owner_profile_id, e.type) for e in rounding}) == len(rounding)
-        assert (OWNER in record.payers) == any(e.role != NETTED for e in record.entries) or previous is not None
+        assert (OWNER in record.payers) == _roster_today(rows, previous, period, mode == 'in-full'), (mode, seed)
