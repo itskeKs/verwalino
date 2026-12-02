@@ -844,13 +844,13 @@ class _Session:
 
 
 def _statement_row(paid='7200.00', *, version='m4.17.0', soll='7200.00', owners=(OWNER,), period=YEAR_2025, finalized=FINALIZED,
-                   takebacks=None, current=True):
+                   takebacks=None, superseded_at=None):
     inputs = {'paid_advances': [{'owner_profile_id': str(owner), 'paid_total': paid} for owner in owners],
               'plan_advances': [] if soll is None else [{'owner_profile_id': str(owner), 'plan_advance_total': soll} for owner in owners]}
     if takebacks is not None:
         inputs['payment_takebacks'] = takebacks
     return SimpleNamespace(period_start=period[0], period_end=period[1], finalized_at=finalized, engine_version=version,
-                           inputs=json.dumps(inputs), current=current)
+                           inputs=json.dumps(inputs), superseded_at=superseded_at)
 
 
 async def _holders(subject):
@@ -878,7 +878,7 @@ def test_the_repository_reads_the_statements_and_stornos_of_the_property_of_the_
         assert params['org'] == org and params['property'] == property_id, sql
         assert 'organization_id=:org' in sql and 'property_id=:property' in sql, sql
     assert "AT TIME ZONE 'Europe/Berlin'" in session.asked[1][0] and session.asked[1][1]['start'] == YEAR_2026[0]
-    assert 'superseded_by_id IS NULL AS current' in session.asked[0][0] and "status='finalized'" in session.asked[0][0]
+    assert 'AS superseded_at' in session.asked[0][0] and "status='finalized'" in session.asked[0][0]
 
 
 @pytest.mark.no_db
@@ -904,7 +904,8 @@ def test_the_repository_reads_what_a_statement_took_back_itself_so_that_the_next
 def test_a_correction_of_m4_18_0_credits_what_the_statement_it_replaces_credited_and_an_older_one_netted_the_pair():
     rows = _hausgeld_2025()
     storno = _storno(rows[11], booked_at=FEBRUARY)
-    replaced = _statement_row('7200.00', version='m4.18.0', current=False)  # superseded by the correction, finalized 01.02.2026
+    # Finalized 01.02.2026 and superseded when the correction was created (15.02.2026).
+    replaced = _statement_row('7200.00', version='m4.18.0', superseded_at=datetime(2026, 2, 15, tzinfo=timezone.utc))
     correction = _statement_row('7200.00', version='m4.18.0', finalized=CORRECTION)
     found, refused, _, _, _ = _read([replaced, correction], rows + [storno])
     assert refused == {} and [(item.storno_id, item.paid) for item in found[OWNER]] == [(storno.id, D('-600.00'))]
@@ -1087,7 +1088,8 @@ def _hausgeld_2026_with_its_december_returned():
 
 def _statements_of_2026(corrected_paid, year_before=()):
     """The year before (as given), 2026 finalized 01.02.2027 (superseded) and its correction finalized 20.02.2027 (in force)."""
-    original = _statement_row('7200.00', version='m4.18.0', period=YEAR_2026, finalized=FINALIZED_2027, current=False)
+    original = _statement_row('7200.00', version='m4.18.0', period=YEAR_2026, finalized=FINALIZED_2027,
+                              superseded_at=datetime(2027, 2, 12, tzinfo=timezone.utc))  # its correction was created on 12.02.2027
     correction = _statement_row(corrected_paid, version='m4.18.0', period=YEAR_2026, finalized=CORRECTION_2027)
     return [*year_before, original, correction]
 
@@ -1137,19 +1139,20 @@ def test_without_a_year_counted_by_the_assigned_month_before_it_a_correction_tha
 def test_whether_a_correction_carried_is_read_from_the_year_before_as_it_was_in_force_when_the_correction_was_finalized():
     rows, storno = _hausgeld_2026_with_its_december_returned()
     everything = rows + [storno]
-    counted_by_the_assigned_month = _statement_row('0.00', version='m4.11.0', period=YEAR_2025, finalized=FINALIZED_2025, current=False)
 
-    def corrected_2025(finalized):
-        return _statement_row('0.00', version='m4.18.0', period=YEAR_2025, finalized=finalized)
+    def year_2025(corrected_on):
+        """The statement of 2025 counted by the assigned month, replaced when its correction was created and finalized."""
+        replaced = _statement_row('0.00', version='m4.11.0', period=YEAR_2025, finalized=FINALIZED_2025, superseded_at=corrected_on)
+        return [replaced, _statement_row('0.00', version='m4.18.0', period=YEAR_2025, finalized=corrected_on)]
 
     # 2025 is corrected (by value date) on 01.03.2027, after the correction of 2026 (20.02.2027) was finalized: that one followed
     # a year counted by the assigned month and carried nothing, 6.600,00. It is still reproduced, and takes nothing back.
-    after = [counted_by_the_assigned_month, corrected_2025(datetime(2027, 3, 1, 10, 0, tzinfo=timezone.utc))]
+    after = year_2025(datetime(2027, 3, 1, 10, 0, tzinfo=timezone.utc))
     found, refused, _, _, _ = _read(_statements_of_2026('6600.00', after), everything, period=YEAR_2027)
     assert (found, refused) == ({}, {})
     # 2025 is corrected on 05.02.2027, before the correction of 2026: that one followed a year counted by value date, carried the
     # payment and froze 7.200,00, which 2027 takes the 600,00 back from.
-    before = [counted_by_the_assigned_month, corrected_2025(datetime(2027, 2, 5, 10, 0, tzinfo=timezone.utc))]
+    before = year_2025(datetime(2027, 2, 5, 10, 0, tzinfo=timezone.utc))
     found, refused, _, _, _ = _read(_statements_of_2026('7200.00', before), everything, period=YEAR_2027)
     assert refused == {} and [(item.storno_id, item.paid) for item in found[OWNER]] == [(storno.id, D('-600.00'))]
 
@@ -1164,3 +1167,105 @@ def test_a_correction_carries_unless_the_year_before_it_was_counted_by_the_assig
     assert carries_credit(None) is True
     assert [carries_credit(year_before(version)) for version in ('m4.4.0', 'm4.11.0', 'm4.11')] == [False, False, False]
     assert [carries_credit(year_before(version)) for version in ('m4.12.0', 'm4.16.0', 'm4.18.0')] == [True, True, True]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The year before a correction was calculated from: one reading for the calculation and for its reproduction
+# ---------------------------------------------------------------------------------------------------------------
+def _on(month, day, year=2027):
+    return datetime(year, month, day, 10, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.no_db
+def test_a_statement_is_in_force_from_its_finalization_until_a_correction_of_it_is_created_not_until_it_is_finalized():
+    from app.repositories.weg_payment_year_repo import PreviousStatement, statement_in_force
+
+    day = YEAR_2025[1]
+    # 2025 finalized on 20.01.2026 (A); its correction B is created on 05.02.2027 and finalized on 01.03.2027; B is corrected
+    # by C, created on 10.03.2027 and finalized on 01.04.2027.
+    a = PreviousStatement(*YEAR_2025, FINALIZED_2025, 'm4.11.0', superseded_at=_on(2, 5))
+    b = PreviousStatement(*YEAR_2025, _on(3, 1), 'm4.18.0', superseded_at=_on(3, 10))
+    c = PreviousStatement(*YEAR_2025, _on(4, 1), 'm4.18.0')
+    chain = [a, b, c]
+    assert [statement_in_force(chain, day, at) for at in (
+        _on(1, 1, 2026), FINALIZED_2025, _on(2, 4), _on(2, 5), _on(2, 20), _on(3, 1), _on(3, 9), _on(3, 10), _on(3, 25),
+        _on(4, 1), _on(6, 1))] == [None, a, a, None, None, b, b, None, None, c, c]
+    # Now is the instant after every event: the statement no correction replaced, none while its correction is a draft.
+    assert statement_in_force(chain, day) is c
+    assert statement_in_force([a, b], day) is None and statement_in_force([a], day) is None
+    assert statement_in_force([PreviousStatement(*YEAR_2025, FINALIZED_2025, 'm4.18.0')], day) is not None
+    # Only the statement that closed on the day asked for, and the first of the read order among several in force.
+    assert statement_in_force(chain, date(2026, 12, 31), _on(6, 1)) is None
+    short = PreviousStatement(date(2025, 7, 1), YEAR_2025[1], FINALIZED_2025, 'm4.18.0')
+    assert statement_in_force([c, short], day) is c and statement_in_force([short, c], day) is short
+
+
+@pytest.mark.no_db
+def test_the_calculation_and_the_reproduction_read_the_year_before_through_the_same_function(monkeypatch):
+    from app.repositories import weg_payment_year_repo as repo
+
+    asked = []
+    real = repo.statement_in_force
+
+    def recording(statements, day, at=None):
+        asked.append((day, at))
+        return real(statements, day, at)
+
+    monkeypatch.setattr(repo, 'statement_in_force', recording)
+    org, property_id = uuid.uuid4(), uuid.uuid4()
+    year_before = _statement_row('0.00', version='m4.18.0', period=YEAR_2025, finalized=FINALIZED_2025)
+    original = _statement_row('7200.00', version='m4.18.0', period=YEAR_2026, finalized=FINALIZED_2027, superseded_at=_on(2, 12))
+    correction = _statement_row('7200.00', version='m4.18.0', period=YEAR_2026, finalized=CORRECTION_2027)
+    # The calculation of a statement of 2026 reads the year before now.
+    session = _Session([year_before], (), [])
+    found = asyncio.run(repo.WegPaymentYearRepository(session, org).previous_statement(property_id, None, YEAR_2026[0]))
+    assert found is not None and found.finalized_at == FINALIZED_2025 and asked == [(date(2025, 12, 31), None)]
+    # The reproduction of each statement reads its year before at the instant that statement was finalized: the statement of 2025
+    # (20.01.2026) and the correction of 2026 (20.02.2027).
+    asked.clear()
+    session = _Session([year_before, original, correction], (), [])
+    asyncio.run(repo.WegPaymentYearRepository(session, org).credited_statements(property_id, None, YEAR_2027[0]))
+    assert asked == [(date(2024, 12, 31), FINALIZED_2025), (date(2025, 12, 31), CORRECTION_2027)]
+
+
+# When the correction of 2025 (the year before) was created and finalized against the finalization of the correction of 2026
+# (20.02.2027), and which statement of 2025 the calculation of that correction saw then: A, the original, until its correction is
+# created; none while the correction is a draft; B, the correction, once it is finalized. The correction of 2026 freezes 7.200,00
+# unless it saw A and A was counted by the assigned month. By hand: 2026 received 12 x 600,00 = 7.200,00 and had 600,00 returned
+# on 10.02.2027, 2027 receives 600,00: the bank kept 7.200,00.
+YEAR_BEFORE_ORDERS = {
+    'never-corrected': ('A', None),
+    'finalized-before': ('B', (_on(2, 5), _on(2, 6))),
+    'created-before-never-finalized': (None, (_on(2, 5), None)),
+    'created-before-finalized-after': (None, (_on(2, 5), _on(3, 1))),
+    'created-after': ('A', (_on(2, 25), _on(3, 1))),
+}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('how, order', [('none', 'never-corrected')] + [
+    (how, order) for how in ('assigned-month', 'value-date') for order in YEAR_BEFORE_ORDERS])
+def test_the_correction_of_2026_and_2027_add_up_to_the_bank_in_every_order_of_the_correction_of_the_year_before(how, order):
+    seen, correction_2025 = YEAR_BEFORE_ORDERS[order]
+    if how == 'none':
+        seen = None
+    rows, storno = _hausgeld_2026_with_its_december_returned()
+    everything = rows + [storno]
+    version = 'm4.11.0' if how == 'assigned-month' else 'm4.18.0'
+    created, finalized = correction_2025 or (None, None)
+    year_before = [] if how == 'none' else [
+        _statement_row('0.00', version=version, period=YEAR_2025, finalized=FINALIZED_2025, superseded_at=created)]
+    if finalized is not None:
+        year_before.append(_statement_row('0.00', version='m4.18.0', period=YEAR_2025, finalized=finalized))
+    # The calculation of the correction of 2026 on 20.02.2027 saw `seen`: only a year counted by the assigned month stops it
+    # carrying the returned payment, and it stops the transition to apply only when that year is in force.
+    previous = _frozen('0.00', plan_soll='7200.00') if (how == 'assigned-month' and seen == 'A') else None
+    frozen = _credited(everything, period=YEAR_2026, plan_soll='7200.00', finalizations=(FINALIZED_2027,), previous=previous)
+    assert frozen == (D('6600.00') if previous is not None else D('7200.00'))
+    # 2027 reproduces what the correction froze: no refusal, a take-back exactly when it carried.
+    found, refused, _, _, _ = _read(_statements_of_2026(str(frozen), year_before), everything, period=YEAR_2027)
+    assert refused == {}
+    taken_back = [item.paid for item in found.get(OWNER, [])]
+    assert taken_back == ([D('-600.00')] if frozen == D('7200.00') else [])
+    # The correction of 2026 and 2027 (600,00 received less what it takes back) are what the bank kept.
+    assert frozen + D('600.00') + sum(taken_back, D('0.00')) == D('7200.00')

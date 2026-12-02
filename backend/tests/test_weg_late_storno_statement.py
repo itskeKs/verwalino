@@ -36,13 +36,18 @@ CORRECTION = datetime(2026, 2, 20, 10, 0, tzinfo=UTC)
 D = Decimal
 
 
-def _write_times(*, finalized=None, booked=None):
-    """Set `finalized_at` of statements and `booked_at` of payments: {id: datetime} each (the clock of the test is today's)."""
+def _write_times(*, finalized=None, booked=None, created=None):
+    """Set `finalized_at` and `created_at` of statements and `booked_at` of payments: {id: datetime} each (the clock of the
+    test is today's). A correction is created when its original is superseded, so `created_at` of a correction is the instant
+    its original stopped being the statement in force."""
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute("ALTER TABLE settlement_run DISABLE TRIGGER USER")
         cursor.execute("ALTER TABLE payment DISABLE TRIGGER USER")
         for run, at in (finalized or {}).items():
             cursor.execute("UPDATE settlement_run SET finalized_at=%s WHERE id=%s", (at, run))
+            assert cursor.rowcount == 1
+        for run, at in (created or {}).items():
+            cursor.execute("UPDATE settlement_run SET created_at=%s WHERE id=%s", (at, run))
             assert cursor.rowcount == 1
         for payment, at in (booked or {}).items():
             cursor.execute("UPDATE payment SET booked_at=%s WHERE id=%s", (at, payment))
@@ -687,3 +692,114 @@ async def test_the_year_after_a_correction_of_a_returned_payment_is_calculated_a
     assert statement[anna]['paid'] == credited_2027
     assert [item['amount'] for item in statement[anna].get('takebacks') or []] == ([] if taken_back is None else [taken_back])
     assert D(corrected) + D(statement[anna]['paid']) == D('7200.00')
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The year before a corrected year is read as the calculation saw it, whatever happened to its own correction since
+# ---------------------------------------------------------------------------------------------------------------
+# The story of every case, by hand from the bank statement: Anna pays 600,00 in each month of 2026 (12 x 600,00 = 7.200,00)
+# and the statement of 2026 is finalized with 7.200,00 on 01.02.2027; the December payment is returned by a Storno booked on
+# 10.02.2027; 2026 is corrected and the correction is finalized on 20.02.2027; 2027 receives 600,00 in January. The bank
+# kept 7.200,00 + 600,00 - 600,00 = 7.200,00, which the statements in force (the correction of 2026 and 2027) must add up to.
+FIN_2025 = datetime(2026, 1, 31, 10, 0, tzinfo=UTC)
+CORRECTION_2027_CREATED = datetime(2027, 2, 12, 10, 0, tzinfo=UTC)
+# The correction of the year before (2025) is created and finalized before or after the correction of 2026 is finalized.
+CREATED_BEFORE, FINALIZED_BEFORE = datetime(2027, 2, 5, 10, 0, tzinfo=UTC), datetime(2027, 2, 6, 10, 0, tzinfo=UTC)
+CREATED_AFTER, FINALIZED_AFTER = datetime(2027, 2, 25, 10, 0, tzinfo=UTC), datetime(2027, 3, 1, 10, 0, tzinfo=UTC)
+ORDERS = {  # (when the correction of 2025 is created, when it is finalized) against the finalization of the correction of 2026
+    'never-corrected': (None, None),
+    'finalized-before': ('before', 'before'),
+    'created-before-never-finalized': ('before', None),
+    'created-before-finalized-after': ('before', 'after'),
+    'created-after': ('after', 'after'),
+}
+
+
+async def _returned_december_of_2026(api, seed_data, year_before, order):
+    """Run the story above after `year_before` (None, 'value-date' or 'assigned-month': how the statement of 2025 was
+    counted) and with the correction of 2025 in `order`. Returns Anna, what the correction of 2026 froze and her row of the
+    statement of 2027 calculated afterwards. Every call asserts its status, so a refusal anywhere fails the test.
+
+    The test database finalizes with the real clock, so the instants that decide are written into the rows afterwards, in
+    the order the events happened.
+    """
+    created, finalized = order
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    anna = w['anna']
+    run_2025 = None
+    if year_before is not None:
+        run_2025 = await _draft_run(api, w, w['plan'], 2025)
+        assert _paid_of(await _finalize_statement(api, run_2025), anna) == '0.00'
+        if year_before == 'assigned-month':
+            freeze_as_assigned_month_engine(run_2025, {anna: '0.00'})
+    payments = await _payments_of_year(api, w, 2026)
+    run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+    assert _paid_of(await _finalize_statement(api, run_2026), anna) == '7200.00'
+    _write_times(finalized={run_2026: FINALIZED_2027, **({} if run_2025 is None else {run_2025: FIN_2025})},
+                 booked={payment: BOOKED_JANUARY_2027 for payment in payments})
+    storno = await _reverse(api, payments[11])
+    _write_times(booked={storno: FEBRUARY_2027})
+    corrected_2025 = None
+    if created == 'before':
+        corrected_2025 = await _correction_of(api, run_2025)
+        if finalized == 'before':
+            await _finalize_statement(api, corrected_2025)
+    correction = await _correction_of(api, run_2026)
+    frozen = _paid_of(await _finalize_statement(api, correction), anna)
+    if created == 'after':
+        corrected_2025 = await _correction_of(api, run_2025)
+    if finalized == 'after':
+        await _finalize_statement(api, corrected_2025)
+    when = {'before': (CREATED_BEFORE, FINALIZED_BEFORE), 'after': (CREATED_AFTER, FINALIZED_AFTER)}
+    _write_times(finalized={correction: CORRECTION_2027, **({} if finalized is None else {corrected_2025: when[finalized][1]})},
+                 created={correction: CORRECTION_2027_CREATED, **({} if created is None else {corrected_2025: when[created][0]})})
+    run_2027 = await _next_statement_run(api, w, 2027, amount='7200.00')
+    await _owner_payment(api, w, anna, '600.00', HV, '2027-01-05', assigned=(2027, 1))
+    return anna, frozen, (await _compute_statement(api, run_2027))[anna]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('variant', ['draft-left-open', 'draft-finalized-on-01-03-2027'])
+async def test_a_returned_payment_is_taken_back_in_2027_when_the_year_before_had_a_draft_correction_while_2026_was_corrected(
+        client_a_admin, seed_data, variant):
+    # 2025 was counted by the assigned month. Its correction is created (the statement of 2025 is superseded at once) and is
+    # a draft while 2026 is corrected, so the calculation of the correction of 2026 sees no statement of 2025 and carries the
+    # December payment: 7.200,00. Whatever happens to the draft afterwards (left open, or finalized on 01.03.2027) 2027 reads
+    # the year before as the calculation did: it takes the 600,00 back and credits 600,00 - 600,00 = 0,00 (before: no
+    # take-back, 600,00 credited: 7.200,00 + 600,00 = 7.800,00 for the 7.200,00 the bank kept).
+    order = ORDERS['created-before-never-finalized' if variant == 'draft-left-open' else 'created-before-finalized-after']
+    anna, corrected_2026, row_2027 = await _returned_december_of_2026(client_a_admin, seed_data, 'assigned-month', order)
+    assert corrected_2026 == '7200.00'
+    assert row_2027['paid'] == '0.00'
+    assert [item['amount'] for item in row_2027.get('takebacks') or []] == ['-600.00']
+    assert D(corrected_2026) + D(row_2027['paid']) == D('7200.00')
+
+
+# By hand, the figure the correction of 2026 freezes: it carries the returned December payment (11 + 1 payments of 600,00 =
+# 7.200,00) unless the statement of 2025 that the calculation sees was counted by the assigned month: then the transition
+# decides, the pair nets and 11 x 600,00 = 6.600,00 is frozen. The calculation sees the original of 2025 until its
+# correction is created, no statement while that correction is a draft, and the correction once it is finalized.
+GUARD_CASES = {('none', 'never-corrected'): '7200.00'}
+GUARD_CASES.update({('value-date', order): '7200.00' for order in ORDERS})
+GUARD_CASES.update({('assigned-month', 'never-corrected'): '6600.00', ('assigned-month', 'finalized-before'): '7200.00',
+                    ('assigned-month', 'created-before-never-finalized'): '7200.00',
+                    ('assigned-month', 'created-before-finalized-after'): '7200.00', ('assigned-month', 'created-after'): '6600.00'})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('year_before, order', list(GUARD_CASES), ids=[f'{year}-{order}' for year, order in GUARD_CASES])
+async def test_the_statements_in_force_add_up_to_what_the_bank_kept_in_every_order_of_the_correction_of_the_year_before(
+        client_a_admin, seed_data, year_before, order):
+    """The class: whether a correction carries a returned payment is decided from the year before as the calculation sees
+    it, and the year after reproduces that decision afterwards. Whatever the order of the events, nothing refuses and the
+    correction of 2026 plus 2027 give the 7.200,00 the bank kept, with the take-back exactly when the correction carried."""
+    frozen_expected = GUARD_CASES[(year_before, order)]
+    anna, frozen, row_2027 = await _returned_december_of_2026(
+        client_a_admin, seed_data, None if year_before == 'none' else year_before, ORDERS[order])
+    assert frozen == frozen_expected
+    taken_back = [item['amount'] for item in row_2027.get('takebacks') or []]
+    if frozen == '7200.00':
+        assert (row_2027['paid'], taken_back) == ('0.00', ['-600.00'])
+    else:
+        assert (row_2027['paid'], taken_back) == ('600.00', [])
+    assert D(frozen) + D(row_2027['paid']) == D('7200.00')

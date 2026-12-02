@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -37,6 +38,12 @@ _BY_ASSIGNED_MONTH_FROM = (4, 4, 0)
 _LEVY_PAYMENTS_FROM = (4, 10, 0)
 # The first engine whose statement credits a separately paid reserve share in full to an owner without a unit (#917).
 _RESERVE_IN_FULL_FROM = (4, 17, 0)
+# When a correction replaced the statement `r`: the creation of the correction run, which sets `r.superseded_by_id` in the same
+# transaction (`SettlementService.create_correction_run`). A draft correction cannot be deleted and `created_at` is written once,
+# so the instant never moves. A successor that cannot be read counts as replaced from the start, as `superseded_by_id` says.
+_SUPERSEDED_AT = (
+    "CASE WHEN r.superseded_by_id IS NULL THEN NULL ELSE COALESCE((SELECT s.created_at FROM settlement_run s "
+    "WHERE s.organization_id=r.organization_id AND s.id=r.superseded_by_id), CAST('epoch' AS timestamptz)) END AS superseded_at")
 
 
 def _version(text_: str | None) -> tuple[int, ...] | None:
@@ -50,14 +57,16 @@ def _version(text_: str | None) -> tuple[int, ...] | None:
 
 def carries_credit(year_before: "PreviousStatement | None") -> bool:
     """Whether a statement of a corrected period credits what an earlier statement of it credited (#916), given the
-    statement that closes the day before its period (None: there is none).
+    statement that closes the day before its period and was in force when it was calculated (`statement_in_force`; None:
+    there is none).
 
     A payment that an earlier statement of the period held and that a Storno reversed after the period ended stays
     credited by the correction (`app.engine.payment_takeback.carried_ids`), unless the year before was counted by the
     assigned month: then the transition rule decides which payments the statement counts (#907) and nothing is carried.
     The one place that decides it, read by the paid amounts (`PaymentService`), by the roster of a correction
     (`CoverageDeclarationRepository.owner_ids`) and by the figure a correction froze, so that the year after it is
-    reproduced (`WegPaymentYearRepository.credited_statements`, `app.engine.payment_takeback`).
+    reproduced (`WegPaymentYearRepository.credited_statements`, `app.engine.payment_takeback`). All three get the year
+    before from `statement_in_force`, now for the calculation and at the finalization of the correction for the figure.
     """
     return year_before is None or not year_before.by_assigned_month
 
@@ -83,7 +92,7 @@ def _statement(row) -> "PreviousStatement":
         paid=_by_owner(inputs["paid_advances"], "paid_total") if "paid_advances" in inputs else None,
         plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
         levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"),
-        taken_back=_taken_back(inputs.get("payment_takebacks")))
+        taken_back=_taken_back(inputs.get("payment_takebacks")), superseded_at=row.superseded_at)
 
 
 @dataclass(frozen=True)
@@ -96,6 +105,8 @@ class PreviousStatement:
     `taken_back` is what the statement took back itself of earlier statements per owner (`payment_takebacks`, engine
     m4.18.0): its `paid` and `levy_paid` include it. `earlier` are the finalization times of the statements of the same
     period that it corrects, read only for a statement that credits what they credited (`credits_carried`, `carries_credit`).
+    `superseded_at` is when a correction replaced it (the creation of the correction run, which sets `superseded_by_id` of
+    this one in the same transaction); None: no correction replaced it, it is in force (`statement_in_force`).
     """
 
     period_start: date
@@ -107,6 +118,7 @@ class PreviousStatement:
     levy_paid: dict[uuid.UUID, Decimal] | None = None
     taken_back: dict[uuid.UUID, tuple[Decimal, Decimal]] | None = None
     earlier: tuple[datetime, ...] = ()
+    superseded_at: datetime | None = None
 
     def lists(self, owner_id: uuid.UUID) -> bool:
         """The statement had a figure for the owner, so it credited him payments; unknown counts as listed."""
@@ -148,14 +160,22 @@ class PreviousStatement:
         return parts is not None and parts >= _LEVY_PAYMENTS_FROM
 
 
-def _year_before(statements: list[PreviousStatement], current: PreviousStatement) -> PreviousStatement | None:
-    """The statement that closed the day before `current`'s period and was in force when `current` was finalized.
+def statement_in_force(
+    statements: Sequence[PreviousStatement], day: date, at: datetime | None = None,
+) -> PreviousStatement | None:
+    """The statement that closed on `day` and was in force at the instant `at` (None: now), None if there was none.
 
-    `current` carried (or not) what the year before was at that time, which a later correction of that year does not change.
+    The one place that says which statement of the year before a calculation sees (#916). A statement is in force from its
+    finalization until a correction replaces it, and the correction replaces it when it is created, not when it is
+    finalized: while a correction is a draft the year it corrects has no statement in force. The calculation of a statement
+    reads it now (`WegPaymentYearRepository.previous_statement`) and the reproduction of what a finalized correction
+    decided from it reads it at the instant that correction was finalized (`credited_statements`), so the two cannot differ.
+    `statements` are the finalized statements of the scope in the order of the read (earliest period start, then
+    finalization, then id); the first in force wins.
     """
-    day = current.period_start - timedelta(days=1)
-    return max((statement for statement in statements if statement.period_end == day and statement.finalized_at <= current.finalized_at),
-               key=lambda statement: statement.finalized_at, default=None)
+    return next((statement for statement in statements if statement.period_end == day and (
+        statement.superseded_at is None if at is None else
+        statement.finalized_at <= at and (statement.superseded_at is None or statement.superseded_at > at))), None)
 
 
 class WegPaymentYearRepository:
@@ -166,21 +186,22 @@ class WegPaymentYearRepository:
     async def previous_statement(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
     ) -> PreviousStatement | None:
-        """The finalized, non-superseded WEG statement of the scope whose period ends the day before `start`.
+        """The finalized WEG statement of the scope in force now whose period ends the day before `start`.
 
-        Another scope's statement of the property is no predecessor: its payments are not this run's.
+        Which one is in force is decided by `statement_in_force`: a statement a correction replaced is not, even while that
+        correction is a draft. Another scope's statement of the property is no predecessor: its payments are not this run's.
         """
-        row = (await self._session.execute(text(
+        rows = (await self._session.execute(text(
             "SELECT r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
-            "CAST(r.snapshot_payload->'inputs' AS text) AS inputs "
+            f"CAST(r.snapshot_payload->'inputs' AS text) AS inputs, {_SUPERSEDED_AT} "
             "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
-            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' AND r.superseded_by_id IS NULL "
+            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' "
             "AND r.period_end=CAST(:start AS date)-1 "
             "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
             "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
-            "ORDER BY r.period_start, r.finalized_at, r.id LIMIT 1"),
-            {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).first()
-        return None if row is None else _statement(row)
+            "ORDER BY r.period_start, r.finalized_at, r.id"),
+            {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).all()
+        return statement_in_force([_statement(row) for row in rows], start - timedelta(days=1))
 
     async def credited_statements(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
@@ -197,7 +218,7 @@ class WegPaymentYearRepository:
         """
         rows = (await self._session.execute(text(
             "SELECT r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
-            "CAST(r.snapshot_payload->'inputs' AS text) AS inputs, r.superseded_by_id IS NULL AS current "
+            f"CAST(r.snapshot_payload->'inputs' AS text) AS inputs, {_SUPERSEDED_AT} "
             "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
             "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' "
             "AND r.period_end<CAST(:start AS date) "
@@ -205,18 +226,19 @@ class WegPaymentYearRepository:
             "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
             "ORDER BY r.period_start, r.period_end, r.finalized_at, r.id"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).all()
-        by_period: dict[tuple[date, date], list[tuple[PreviousStatement, bool]]] = {}
-        every: list[PreviousStatement] = []
-        for row in rows:
-            statement = _statement(row)
-            every.append(statement)
+        every = [_statement(row) for row in rows]
+        by_period: dict[tuple[date, date], list[PreviousStatement]] = {}
+        for statement in every:
             if statement.by_value_date:
-                by_period.setdefault((statement.period_start, statement.period_end), []).append((statement, row.current))
+                by_period.setdefault((statement.period_start, statement.period_end), []).append(statement)
         statements = []
         for chain in by_period.values():
-            current = next((statement for statement, is_current in chain if is_current), chain[-1][0])
-            earlier = tuple(statement.finalized_at for statement, _ in chain if statement.finalized_at < current.finalized_at)
-            carried = current.credits_carried and carries_credit(_year_before(every, current))
+            current = next((statement for statement in chain if statement.superseded_at is None), chain[-1])
+            earlier = tuple(statement.finalized_at for statement in chain if statement.finalized_at < current.finalized_at)
+            # Whether the correction carried was decided from the year before as the calculation saw it when the correction
+            # was finalized (`statement_in_force`, the one reading that the calculation uses too, now).
+            carried = current.credits_carried and carries_credit(
+                statement_in_force(every, current.period_start - timedelta(days=1), current.finalized_at))
             statements.append(replace(current, earlier=earlier) if carried else current)
         return statements
 
