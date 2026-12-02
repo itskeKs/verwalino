@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -46,6 +46,20 @@ def _version(text_: str | None) -> tuple[int, ...] | None:
     except ValueError:
         return None
     return parts + (0,) * (3 - len(parts))
+
+
+def carries_credit(year_before: "PreviousStatement | None") -> bool:
+    """Whether a statement of a corrected period credits what an earlier statement of it credited (#916), given the
+    statement that closes the day before its period (None: there is none).
+
+    A payment that an earlier statement of the period held and that a Storno reversed after the period ended stays
+    credited by the correction (`app.engine.payment_takeback.carried_ids`), unless the year before was counted by the
+    assigned month: then the transition rule decides which payments the statement counts (#907) and nothing is carried.
+    The one place that decides it, read by the paid amounts (`PaymentService`), by the roster of a correction
+    (`CoverageDeclarationRepository.owner_ids`) and by the figure a correction froze, so that the year after it is
+    reproduced (`WegPaymentYearRepository.credited_statements`, `app.engine.payment_takeback`).
+    """
+    return year_before is None or not year_before.by_assigned_month
 
 
 def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
@@ -81,7 +95,7 @@ class PreviousStatement:
     missing from `plan_soll` or `levy_paid` had none. `paid` is None when the payload froze none (nothing to compare).
     `taken_back` is what the statement took back itself of earlier statements per owner (`payment_takebacks`, engine
     m4.18.0): its `paid` and `levy_paid` include it. `earlier` are the finalization times of the statements of the same
-    period that it corrects, read only for a statement that credits what they credited (`credits_carried`).
+    period that it corrects, read only for a statement that credits what they credited (`credits_carried`, `carries_credit`).
     """
 
     period_start: date
@@ -134,6 +148,16 @@ class PreviousStatement:
         return parts is not None and parts >= _LEVY_PAYMENTS_FROM
 
 
+def _year_before(statements: list[PreviousStatement], current: PreviousStatement) -> PreviousStatement | None:
+    """The statement that closed the day before `current`'s period and was in force when `current` was finalized.
+
+    `current` carried (or not) what the year before was at that time, which a later correction of that year does not change.
+    """
+    day = current.period_start - timedelta(days=1)
+    return max((statement for statement in statements if statement.period_end == day and statement.finalized_at <= current.finalized_at),
+               key=lambda statement: statement.finalized_at, default=None)
+
+
 class WegPaymentYearRepository:
     def __init__(self, session: AsyncSession, org_id: uuid.UUID):
         self._session = session
@@ -182,15 +206,18 @@ class WegPaymentYearRepository:
             "ORDER BY r.period_start, r.period_end, r.finalized_at, r.id"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).all()
         by_period: dict[tuple[date, date], list[tuple[PreviousStatement, bool]]] = {}
+        every: list[PreviousStatement] = []
         for row in rows:
             statement = _statement(row)
+            every.append(statement)
             if statement.by_value_date:
                 by_period.setdefault((statement.period_start, statement.period_end), []).append((statement, row.current))
         statements = []
         for chain in by_period.values():
             current = next((statement for statement, is_current in chain if is_current), chain[-1][0])
             earlier = tuple(statement.finalized_at for statement, _ in chain if statement.finalized_at < current.finalized_at)
-            statements.append(replace(current, earlier=earlier) if current.credits_carried else current)
+            carried = current.credits_carried and carries_credit(_year_before(every, current))
+            statements.append(replace(current, earlier=earlier) if carried else current)
         return statements
 
     async def earlier_finalizations(

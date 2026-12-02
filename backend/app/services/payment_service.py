@@ -85,7 +85,7 @@ from app.repositories.payment_repo import PaymentRepository
 from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
-from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
+from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository, carries_credit
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.settlement_repo import SettlementRunRepository
@@ -1273,7 +1273,7 @@ class PaymentService:
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'levy_paid')
-        else:
+        if carries_credit(previous):
             rows = carried_payments(rows, period_start, period_end, finalizations)
         return self.net_received_in_period(
             rows, LEVY, period_start, period_end, previous, listed=previous is None or previous.lists(owner_profile_id),
@@ -1397,7 +1397,7 @@ class PaymentService:
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'paid_advances')
-        else:
+        if carries_credit(previous):
             rows = carried_payments(rows, period_start, period_end, finalizations)
         taken_back = sum((item.paid for item in takebacks), Decimal('0.00'))
         hausgeld, reserve = self._hausgeld_and_reserve_in_period(

@@ -1067,3 +1067,100 @@ def test_a_storno_of_a_payment_that_is_no_hausgeld_reserve_share_or_levy_takes_n
     payment = _row(payment_type, '500.00', '2025-05-05', (2025, 5))
     storno = _storno(payment, booked_at=FEBRUARY)
     assert takebacks([payment, storno], *YEAR_2026, [_y('0.00', soll='0.00')]) == []
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A correction after a year counted by the assigned month carries nothing: the year after it is reproduced, not refused
+# ---------------------------------------------------------------------------------------------------------------
+FINALIZED_2027 = datetime(2027, 2, 1, 10, 0, tzinfo=timezone.utc)  # 2026 finalized on 01.02.2027
+BOOKED_JANUARY_2027 = datetime(2027, 1, 10, 9, 0, tzinfo=timezone.utc)
+FEBRUARY_2027 = datetime(2027, 2, 10, 9, 0, tzinfo=timezone.utc)
+CORRECTION_2027 = datetime(2027, 2, 20, 10, 0, tzinfo=timezone.utc)  # 2026 corrected on 20.02.2027
+FINALIZED_2025 = datetime(2026, 1, 20, 10, 0, tzinfo=timezone.utc)  # the year before 2026, finalized by the engine of m4.11.0
+
+
+def _hausgeld_2026_with_its_december_returned():
+    """Twelve payments of 600,00 for 2026, received on the 5th and booked 10.01.2027; the December one is returned on 10.02.2027."""
+    rows = [_row(HV, '600.00', f'2026-{month:02d}-05', (2026, month), booked_at=BOOKED_JANUARY_2027) for month in range(1, 13)]
+    return rows, _storno(rows[11], booked_at=FEBRUARY_2027)
+
+
+def _statements_of_2026(corrected_paid, year_before=()):
+    """The year before (as given), 2026 finalized 01.02.2027 (superseded) and its correction finalized 20.02.2027 (in force)."""
+    original = _statement_row('7200.00', version='m4.18.0', period=YEAR_2026, finalized=FINALIZED_2027, current=False)
+    correction = _statement_row(corrected_paid, version='m4.18.0', period=YEAR_2026, finalized=CORRECTION_2027)
+    return [*year_before, original, correction]
+
+
+@pytest.mark.no_db
+def test_the_year_after_a_correction_that_netted_a_returned_payment_after_a_year_counted_by_the_assigned_month_takes_nothing_back():
+    rows, storno = _hausgeld_2026_with_its_december_returned()
+    receipt = _row(HV, '600.00', '2027-01-05', (2027, 1))
+    everything = rows + [storno, receipt]
+    # 2025 was counted by the assigned month (it had no payment). 2026: 12 x 600,00 finalized with 7.200,00 on 01.02.2027, the
+    # December payment returned on 10.02.2027, 2026 corrected on 20.02.2027. The transition decides there and nothing is
+    # carried: the pair nets, the correction freezes 11 x 600,00 = 6.600,00 (carrying it would have made 7.200,00).
+    previous = _frozen('0.00', plan_soll='7200.00')
+    assert _credited(everything, period=YEAR_2026, plan_soll='7200.00', finalizations=(FINALIZED_2027,), previous=previous) == D('6600.00')
+    assert _credited(everything, period=YEAR_2026, plan_soll='7200.00', finalizations=(FINALIZED_2027,)) == D('7200.00')
+    # 2027 reads the correction as its payments make it: nothing to take back, and no refusal (before: `paid_advances`, the
+    # December payment of the replaced statement was read into the correction, 7.200,00 for the 6.600,00 it froze).
+    year_before = [_statement_row('0.00', version='m4.11.0', period=YEAR_2025, finalized=FINALIZED_2025)]
+    found, refused, _, _, _ = _read(_statements_of_2026('6600.00', year_before), everything, period=YEAR_2027)
+    assert (found, refused) == ({}, {})
+    # By hand the bank kept 7.200,00 + 600,00 received - 600,00 returned = 7.200,00 = 0,00 (2025) + 6.600,00 (2026) + 600,00 (2027).
+    assert _credited(everything, period=YEAR_2027, plan_soll='7200.00') == D('600.00')
+    assert D('0.00') + D('6600.00') + D('600.00') == D('7200.00')
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('year_before_version', [None, 'm4.18.0'])
+def test_without_a_year_counted_by_the_assigned_month_before_it_a_correction_that_carried_is_reproduced_and_the_next_year_takes_the_credit_back(
+        year_before_version):
+    rows, storno = _hausgeld_2026_with_its_december_returned()
+    everything = rows + [storno]
+    # No year before, or one counted by value date: the correction carries the returned payment (the Storno of 10.02.2027 is
+    # booked after the period ended) and freezes 7.200,00; 2027 reads it as the payments the first statement held make it and
+    # takes the 600,00 back, -600,00 (it credits 600,00 received - 600,00).
+    assert _credited(everything, period=YEAR_2026, plan_soll='7200.00', finalizations=(FINALIZED_2027,)) == D('7200.00')
+    year_before = [] if year_before_version is None else [
+        _statement_row('0.00', version=year_before_version, period=YEAR_2025, finalized=FINALIZED_2025)]
+    found, refused, _, _, _ = _read(_statements_of_2026('7200.00', year_before), everything, period=YEAR_2027)
+    assert refused == {}
+    assert [(item.storno_id, item.payment_id, item.paid, item.credited_start) for item in found[OWNER]] == [
+        (storno.id, rows[11].id, D('-600.00'), date(2026, 1, 1))]
+    # By hand: 7.200,00 + (600,00 received - 600,00 taken back) = 7.200,00 = what the bank kept.
+    assert D('7200.00') + (D('600.00') + found[OWNER][0].paid) == D('7200.00')
+
+
+@pytest.mark.no_db
+def test_whether_a_correction_carried_is_read_from_the_year_before_as_it_was_in_force_when_the_correction_was_finalized():
+    rows, storno = _hausgeld_2026_with_its_december_returned()
+    everything = rows + [storno]
+    counted_by_the_assigned_month = _statement_row('0.00', version='m4.11.0', period=YEAR_2025, finalized=FINALIZED_2025, current=False)
+
+    def corrected_2025(finalized):
+        return _statement_row('0.00', version='m4.18.0', period=YEAR_2025, finalized=finalized)
+
+    # 2025 is corrected (by value date) on 01.03.2027, after the correction of 2026 (20.02.2027) was finalized: that one followed
+    # a year counted by the assigned month and carried nothing, 6.600,00. It is still reproduced, and takes nothing back.
+    after = [counted_by_the_assigned_month, corrected_2025(datetime(2027, 3, 1, 10, 0, tzinfo=timezone.utc))]
+    found, refused, _, _, _ = _read(_statements_of_2026('6600.00', after), everything, period=YEAR_2027)
+    assert (found, refused) == ({}, {})
+    # 2025 is corrected on 05.02.2027, before the correction of 2026: that one followed a year counted by value date, carried the
+    # payment and froze 7.200,00, which 2027 takes the 600,00 back from.
+    before = [counted_by_the_assigned_month, corrected_2025(datetime(2027, 2, 5, 10, 0, tzinfo=timezone.utc))]
+    found, refused, _, _, _ = _read(_statements_of_2026('7200.00', before), everything, period=YEAR_2027)
+    assert refused == {} and [(item.storno_id, item.paid) for item in found[OWNER]] == [(storno.id, D('-600.00'))]
+
+
+@pytest.mark.no_db
+def test_a_correction_carries_unless_the_year_before_it_was_counted_by_the_assigned_month():
+    from app.repositories.weg_payment_year_repo import PreviousStatement, carries_credit
+
+    def year_before(version):
+        return PreviousStatement(*YEAR_2025, FINALIZED_2025, version)
+
+    assert carries_credit(None) is True
+    assert [carries_credit(year_before(version)) for version in ('m4.4.0', 'm4.11.0', 'm4.11')] == [False, False, False]
+    assert [carries_credit(year_before(version)) for version in ('m4.12.0', 'm4.16.0', 'm4.18.0')] == [True, True, True]

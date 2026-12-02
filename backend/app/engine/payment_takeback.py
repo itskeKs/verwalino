@@ -46,9 +46,10 @@ class CreditingStatement:
     payments (None: it froze no figure to compare with). The frozen figures include the credits of earlier statements
     that it took back itself (`payment_takebacks`, engine m4.18.0): `takeback_paid` and `takeback_levy` are their sums for
     the owner, signed, which the payments of its own period do not make. `earlier` are the finalization times of the
-    statements of the same period that it corrects (engine m4.18.0, otherwise none): a payment any of them held and that
-    was reversed by a Storno booked after the period ended stays credited by this one, and so is read as credited
-    (`carried_ids`).
+    statements of the same period that it corrects (engine m4.18.0, otherwise none, and none either when the year before
+    it was counted by the assigned month, `app.repositories.weg_payment_year_repo.carries_credit`): a payment any of them
+    held and that was reversed by a Storno booked after the period ended stays credited by this one, and so is read as
+    credited (`carried_ids`).
     """
 
     period_start: date
@@ -148,8 +149,9 @@ def carried_ids(payments, start: date, end: date, finalizations) -> frozenset:
     after `end`): that Storno counts in the statement of its booking day (`takebacks`), so this statement leaves it out and
     counts the payment. A Storno booked inside the period, after an early finalization, is part of the period and nets
     with its payment there: no later statement takes it back, and the correction is the way to take it into account.
-    The one place that decides "carried", read by the statement's paid amounts (`carried_payments`), by the figure a
-    correction froze (`_held_by`) and by the roster of a correction (`WegPaymentYearRepository.carried_payers`).
+    The one place that decides which payments are carried, read by the statement's paid amounts (`carried_payments`), by the
+    figure a correction froze (`_held_by`) and by the roster of a correction (`WegPaymentYearRepository.carried_payers`);
+    whether a correction carries at all is decided by `app.repositories.weg_payment_year_repo.carries_credit`.
     """
     typed = [p for p in payments if p.payment_type in TYPES]
     stornos = {p.reverses_id: p for p in typed if p.reverses_id is not None and p.status == "booked"}

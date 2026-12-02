@@ -259,7 +259,7 @@ and neither does a correction of the year it credited: a superseded statement th
 credited it when the Storno was booked after that year ended (its Europe/Berlin booking day lies after the last day of the
 period), so the correction counts the payment as received, lists its payer even without a unit in the year, and leaves the Storno to the
 statement of its booking day, whether that one is finalized yet or not (2025: 7.200,00 €, returned 10.02.2026, 2026: 600,00 €;
-the correction of 2025 credits 7.200,00 €, together 7.800,00 €). A Storno booked inside the year, after an early finalization
+the correction of 2025 credits 7.200,00 €, together 7.800,00 €). After a year counted by the assigned month the correction carries nothing, the transition rule decides: it nets the pair and the year after it reproduces it and takes nothing back. A Storno booked inside the year, after an early finalization
 (2025 finalized on 20.12.2025, returned on 28.12.2025), is a pair of that year: no later statement takes it back and the
 correction nets it (6.600,00 €), which is the remedy of #1002 for that case. The finalized year keeps payload, digest and PDF bytes (ADR-0003); the figure it froze includes
 the credits it took back itself (`payment_takebacks`), which the next year reads it less. What that year credited is read again from the immutable payments it could see, with the rule of its engine:

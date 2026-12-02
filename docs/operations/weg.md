@@ -151,7 +151,7 @@ was finalized before the year ended (2025 finalized on 20.12.2025 with 7.200,00 
 Storno into account correct that settlement: the correction nets the pair (6.600,00 €), and with what 2026 receives that is what the
 bank kept. The day that counts is the calendar day in Berlin: a Storno booked on 01.01.2026 at 00:10 belongs to 2026, which takes the
 credit back, and the correction of 2025 still credits 7.200,00 €. A year counted by the assigned month (`m4.4.0` to `m4.11.0`) is
-covered by the year-end rule above.
+covered by the year-end rule above: a settlement corrected after such a year nets a returned payment (it carries nothing) and the year after it takes nothing back (2026 corrected with 6.600,00 € instead of 7.200,00 €: no refusal, 6.600,00 € plus what the next year receives is what the bank kept).
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 

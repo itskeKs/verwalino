@@ -21,6 +21,7 @@ from tests.test_m4_weg import (
     _roster, _sell_unit, _single_unit_weg,
 )
 from tests.test_reserve_ledger import pdf_text
+from tests.test_weg_payment_transition import freeze_as_assigned_month_engine
 
 UTC = timezone.utc
 FINALIZED = datetime(2026, 2, 1, 10, 0, tzinfo=UTC)
@@ -631,3 +632,58 @@ async def test_a_storno_booked_after_an_early_finalization_is_taken_back_only_wh
     assert D(_paid_of(corrected, anna)) + D(_paid_of(finalized_2026, anna)) == D('7800.00')
     assert (_row_of(finalized_2026, anna).get('takebacks') is None) == (paid_2026 == '1200.00')
     assert await _frozen(api, run_2025) == frozen_2025
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A correction after a year counted by the assigned month carries nothing: the year after it is reproduced, not refused
+# ---------------------------------------------------------------------------------------------------------------
+FINALIZED_2027 = datetime(2027, 2, 1, 10, 0, tzinfo=UTC)
+BOOKED_JANUARY_2027 = datetime(2027, 1, 10, 9, 0, tzinfo=UTC)
+FEBRUARY_2027 = datetime(2027, 2, 10, 9, 0, tzinfo=UTC)
+CORRECTION_2027 = datetime(2027, 2, 20, 10, 0, tzinfo=UTC)
+# (what the correction of 2026 freezes, what 2027 credits when it receives 600,00 in January, what 2027 takes back), by hand
+# from the bank statement: 2026 received 7.200,00 and had 600,00 returned, 2027 receives 600,00, so the bank kept 7.200,00.
+YEAR_BEFORE_2026 = {
+    # 2025 was counted by the assigned month: the transition decides, the pair nets (11 x 600,00 = 6.600,00) and nothing
+    # was carried, so 2027 takes nothing back: 0,00 + 6.600,00 + 600,00 = 7.200,00.
+    'assigned-month': ('6600.00', '600.00', None),
+    # 2025 was counted by value date: the correction carries the returned payment (7.200,00) and 2027 takes the 600,00
+    # back from it (600,00 - 600,00): 0,00 + 7.200,00 + 0,00 = 7.200,00.
+    'value-date': ('7200.00', '0.00', '-600.00'),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', list(YEAR_BEFORE_2026))
+async def test_the_year_after_a_correction_of_a_returned_payment_is_calculated_after_any_kind_of_year_before_it(
+        client_a_admin, seed_data, case):
+    api = client_a_admin
+    corrected, credited_2027, taken_back = YEAR_BEFORE_2026[case]
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    anna = w['anna']
+    # 2025 has no payment and is finalized with 0,00; for the first case it is frozen as the engine of the assigned month did.
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    assert _paid_of(await _finalize_statement(api, run_2025), anna) == '0.00'
+    if case == 'assigned-month':
+        freeze_as_assigned_month_engine(run_2025, {anna: '0.00'})
+    # 2026: 12 x 600,00 finalized with 7.200,00 on 01.02.2027; the December payment is returned on 10.02.2027.
+    payments = await _payments_of_year(api, w, 2026)
+    run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+    assert await _paid(api, run_2026, anna) == '7200.00'
+    assert _paid_of(await _finalize_statement(api, run_2026), anna) == '7200.00'
+    _write_times(finalized={run_2026: FINALIZED_2027}, booked={payment: BOOKED_JANUARY_2027 for payment in payments})
+    storno = await _reverse(api, payments[11])
+    _write_times(booked={storno: FEBRUARY_2027})
+    # 2026 is corrected on 20.02.2027.
+    correction = await _correction_of(api, run_2026)
+    assert await _paid(api, correction, anna) == corrected
+    assert _paid_of(await _finalize_statement(api, correction), anna) == corrected
+    _write_times(finalized={correction: CORRECTION_2027})
+    # 2027 receives 600,00 in January. Before the fix the first case refused: 422 weg_previous_year_payments_mismatch
+    # (`paid_advances`, 2026), the December payment of the replaced statement was read into the correction.
+    run_2027 = await _next_statement_run(api, w, 2027, amount='7200.00')
+    await _owner_payment(api, w, anna, '600.00', HV, '2027-01-05', assigned=(2027, 1))
+    statement = await _compute_statement(api, run_2027)
+    assert statement[anna]['paid'] == credited_2027
+    assert [item['amount'] for item in statement[anna].get('takebacks') or []] == ([] if taken_back is None else [taken_back])
+    assert D(corrected) + D(statement[anna]['paid']) == D('7200.00')

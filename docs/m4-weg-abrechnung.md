@@ -697,7 +697,7 @@ original takes that credit back in the statement of its booking year (below, eng
   statements of the period are read for exactly that period and accounting scope. A correction never changes the payload,
   digest or PDF of a finalized statement, and one finalized by an engine before `m4.18.0` keeps netting the pair (it froze that
   figure, and the year after reads it that way). After a year counted by the assigned month nothing is carried, the transition
-  rule above decides. The reserve ledger is not changed by this rule: a reserve share reversed after a year was finalized and
+  rule above decides: one function says whether a correction carries (`weg_payment_year_repo.carries_credit`, read by the paid amounts, the roster and the figure a correction froze, the year before as it was in force when the correction was finalized). 2025 counted by the assigned month, 2026 finalized with 7.200,00 € on 01.02.2027, its December payment returned on 10.02.2027, 2026 corrected on 20.02.2027: the correction nets the pair and freezes 11 × 600,00 € = 6.600,00 €, and 2027 takes nothing back instead of refusing, so 6.600,00 € plus what 2027 receives is what the bank kept. The reserve ledger is not changed by this rule: a reserve share reversed after a year was finalized and
   that year corrected afterwards is a known limit of the ledger of the correction (recorded on #651).
   **When the refusal still occurs.** `weg_previous_year_payments_mismatch` is raised when the figure a finalized, not superseded
   statement froze for an owner (paid Hausgeld or paid levy payments, less its own take-backs) differs from what the payments it
