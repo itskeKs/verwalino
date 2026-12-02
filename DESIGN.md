@@ -713,6 +713,28 @@ Synthetic owner of the unit “1” of the WEG object “Sonnenhof” on the sha
 | “1.000” in “Neues Eigentum anlegen” | [before](docs/assets/design/ownership-share-notation/before-refusal-1280.png) · [after](docs/assets/design/ownership-share-notation/after-refusal-1280.png) | [before](docs/assets/design/ownership-share-notation/before-refusal-360.png) · [after](docs/assets/design/ownership-share-notation/after-refusal-360.png) |
 | “Eintrag korrigieren” of a stored 12.125000 | [before](docs/assets/design/ownership-share-notation/before-correction-1280.png) · [after](docs/assets/design/ownership-share-notation/after-correction-1280.png) | [before](docs/assets/design/ownership-share-notation/before-correction-360.png) · [after](docs/assets/design/ownership-share-notation/after-correction-360.png) |
 
+### A unit's MEA typed with a thousands dot
+
+The unit form on the property page (“+ Neue Einheit”, “Bearbeiten”) takes the MEA as a whole number. A text like
+“1.000” is one thousand in German writing and 1 as a decimal, so the API refuses it, and every text of the same
+shape (“10.000”, “1.000.000”), with “Der MEA-Anteil „1.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl
+ohne Punkt: 1000.” instead of storing 1; the number in the sentence is derived from the typed text. The refusal is
+the `.error-text` line with `role="alert"` under the “MEA (Miteigentumsanteil)” field, which carries `aria-invalid`
+and `aria-describedby`, and not the line above the page; the form stays open with what was typed, nothing is saved,
+and the line goes away with the next keystroke in the field. The edit form opens a stored MEA as a whole number
+(“250”, where the API lists “250.000000”), so saving another field of the unit never sends a dot.
+
+Synthetic WEG object “Sonnenhof” with a confirmed scale of 1.000.000 on the shared test database at 1280 × 900 and
+360 × 900; before is the old code (it saves the unit with the MEA 1, listed as “1.000000 / 1.000.000”, and the edit form
+opens “250.000000”; the sideways-scrolling list hides that column at 360 px). The old code saves “10.000” as 10 and closes
+the form, so the last row has an after picture only:
+
+| Screen | Desktop before / after | 360 px before / after |
+| --- | --- | --- |
+| “1.000” in “Neue Einheit anlegen” | [before](docs/assets/design/unit-mea-notation/before-refusal-1280.png) · [after](docs/assets/design/unit-mea-notation/after-refusal-1280.png) | [before](docs/assets/design/unit-mea-notation/before-refusal-360.png) · [after](docs/assets/design/unit-mea-notation/after-refusal-360.png) |
+| “Einheit bearbeiten” of a stored MEA of 250 | [before](docs/assets/design/unit-mea-notation/before-edit-1280.png) · [after](docs/assets/design/unit-mea-notation/after-edit-1280.png) | [before](docs/assets/design/unit-mea-notation/before-edit-360.png) · [after](docs/assets/design/unit-mea-notation/after-edit-360.png) |
+| “10.000” in “Einheit bearbeiten” | [after](docs/assets/design/unit-mea-notation/after-edit-refusal-1280.png) | [after](docs/assets/design/unit-mea-notation/after-edit-refusal-360.png) |
+
 ### Tenant advance modes
 
 Lease and rent-change forms offer “Vorauszahlungsart”. “Gemeinsam inkl.
