@@ -610,10 +610,9 @@ original takes that credit back in the statement of its booking year (below, eng
   A pair inside one open year, a payment reversed before the finalization (the year never credited it) and a payment booked after
   the finalization of its year (no statement credited it, #1002) net to zero as before; a Storno booked in a year whose
   statement is already finalized is the late booking of #1002 and stays out of scope. The Storno is taken back **exactly once**:
-  in the statement of its booking year, never again by the statements that follow and not twice by a correction of the statement
-  that took it back, because the correction replaces it (a superseded statement credits nothing, so it is no crediting
-  statement either, and a draft is no statement at all). The finalized statement keeps payload, digest and PDF bytes (ADR-0003);
-  only the statement of the booking year changes. By hand, the user check: Hausgeld 600,00 € a month, twelve payments of
+  in the statement of its booking year, never again by the statements that follow and not again by a correction of the year it
+  credited (below). The finalized statement keeps payload, digest and PDF bytes (ADR-0003); only the statement of the booking
+  year changes. By hand, the user check: Hausgeld 600,00 € a month, twelve payments of
   2025 booked and 2025 finalized on 01.02.2026 (paid 7.200,00 €); in 2026 the payments of January and February
   (1.200,00 €) and a Storno of the December 2025 payment booked on 10.02.2026: the 2026 statement shows paid Hausgeld of
   1.200,00 € − 600,00 € = 600,00 €, and 7.200,00 € + 600,00 € = 7.800,00 € is what the bank statement shows (8.400,00 €
@@ -636,9 +635,10 @@ original takes that credit back in the statement of its booking year (below, eng
   share now covers 600,00 €, so the credit of the year does not change and the take-back is 0,00 €, while the reserve gives
   600,00 € to the Soll). The sum of the pieces over all statements is exactly the change of the credit of the finalized year
   (each Storno is taken back in the order it was booked, so a cover that is nonlinear still adds up). **Nothing is guessed:**
-  what the year froze per owner (`inputs.paid_advances`, `inputs.levy_paid`) must be what its payments make of it, otherwise
-  the calculation is refused with 422 `weg_previous_year_payments_mismatch` (the same code and message as for the year before,
-  with the period of that year); correct that year and calculate again. An owner with a take-back belongs to the statement
+  what the year froze per owner (`inputs.paid_advances`, `inputs.levy_paid`, less the credits that statement took back itself,
+  below) must be what its payments make of it, otherwise the calculation is refused with 422
+  `weg_previous_year_payments_mismatch` (the same code and message as for the year before, with the period of that year); when
+  it still occurs and what to do is under **When the refusal still occurs** below. An owner with a take-back belongs to the statement
   even without a unit in it and without any other payment (a seller whose payment of the sale year is returned: Hausgeld-Soll
   0,00, „Hausgeld gezahlt“ −600,00 €, so the Rückstand is 600,00 €), the roster reads the same function. **The reserve agrees:**
   the ledger of the period already books a Storno of a finalized year as late cash and recomputes the cover of that year
@@ -662,6 +662,43 @@ original takes that credit back in the statement of its booking year (below, eng
   year whose statement is already finalized (#1002), and a payment whose year was finalized before the payment was booked, stay
   credited by no statement; the reserve ledger books a Storno as late cash in the next ledger computed after it, the statement
   by the booking year, so the two can differ in the year but not in the sum. No migration; engine `m4.18.0`.
+  **Consecutive years.** The figure a statement froze includes the credits it took back itself
+  (`inputs.payment_takebacks`), which the payments of its own year do not make, so the next year reads it less those:
+  2024 credited 7.200,00 €; the December 2024 payment is returned on 10.02.2025; 2025 receives 12 × 600,00 €, takes 600,00 €
+  back and freezes 6.600,00 €; the December 2025 payment is returned on 10.02.2026; 2026 reads 2025 as 6.600,00 € + 600,00 € =
+  7.200,00 €, takes the 600,00 € back and credits what it receives less 600,00 € (1.200,00 € received: 600,00 €, no refusal).
+  Over the three years 7.200,00 € + 6.600,00 € + 600,00 € = 14.400,00 € = 15.600,00 € received − 1.200,00 € returned; the same
+  for a reserve share (by the cover of its year) and, in the paid levy payments, for a Sonderumlage payment.
+  **A correction of the crediting year.** What decides is that a finalized statement of the year credited the original; a
+  statement that a correction superseded counts, and while its correction is only a draft it is still the statement in force
+  (the years after it read it, so 2026 calculated in that time takes the 600,00 € back from it and the correction, finalized
+  later, credits the same 7.200,00 €). A statement that corrects it (a new run of the same period, engine `m4.18.0`)
+  therefore counts a payment that an earlier statement of the period held and that was reversed after that one's
+  finalization as received and leaves its Storno out: the Storno counts on its booking day, in the statement of that day, whether
+  that one is already finalized or not. By hand: 2025 finalized with 7.200,00 €, the December payment returned on 10.02.2026,
+  2026 finalized with 1.200,00 € − 600,00 € = 600,00 €; then 2025 is corrected: the correction credits 7.200,00 € (before:
+  6.600,00 €, so 7.200,00 € credited for the 7.800,00 € the bank kept) and 2026 keeps 600,00 €: 7.800,00 €. If 2025 is
+  corrected before 2026 is calculated the correction credits the same 7.200,00 € and 2026 takes the 600,00 € back from the
+  correction (its first statement held the payment): 7.200,00 € + 600,00 € = 7.800,00 € as well. The reserve cover applies to
+  the carried payments as it did when they were held. A pair that no finalized statement of the year held (reversed before the
+  first finalization, booked after it) nets inside the correction as before; the finalization times of the earlier
+  statements of the period are read for exactly that period and accounting scope. A correction never changes the payload,
+  digest or PDF of a finalized statement, and one finalized by an engine before `m4.18.0` keeps netting the pair (it froze that
+  figure, and the year after reads it that way). After a year counted by the assigned month nothing is carried, the transition
+  rule above decides. The reserve ledger is not changed by this rule: a reserve share reversed after a year was finalized and
+  that year corrected afterwards is a known limit of the ledger of the correction (recorded on #651).
+  **When the refusal still occurs.** `weg_previous_year_payments_mismatch` is raised when the figure a finalized, not superseded
+  statement froze for an owner (paid Hausgeld or paid levy payments, less its own take-backs) differs from what the payments it
+  could see make of it, and that statement has a payment that was reversed after its finalization (the check runs for every
+  such statement, whichever year the Storno was booked in). With the rules above that happens only when the figure was not
+  frozen by the rule that is read back: (1) the year carried payments over from a year counted by the assigned month (#907), so
+  its figure contains the amounts the transition left out and caught up; (2) the ownership history was edited after the year was
+  finalized so that a payer without a unit, whose reserve shares it credited in full or capped, is read the other way round now.
+  In case (2) correct the year named in the message and calculate again: the correction freezes a figure that its payments make
+  and that the next calculation reproduces. In case (1) a correction of the year named does not help, because it is calculated
+  with the same transition; correct the older year, the one counted by the assigned month, first (its correction counts by value
+  date, so the year after it has no transition any more), then the year named, then calculate again. Nothing is guessed in
+  either case: no figure, no take-back.
 - **Displayed account balance:** `account_balance = plan_soll − paid` (positive arrears,
   negative credit). `payment_amount = abrechnungsspitze + account_balance + levy_balance`, so what
   an owner still owes of a levy joins the payment and an unused levy credit leaves it. Since `m4.14.0` the

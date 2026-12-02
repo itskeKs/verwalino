@@ -9,12 +9,15 @@ after it. A pair inside one open year, a payment reversed before the finalizatio
 statement credited, #1002) net to zero as before.
 
 What the finalized statement credited is read again from the payments it could see, with the rule of its engine:
-`statement_credit`. The credit a Storno takes back is the credit of the statement without the payments reversed so far,
-less its credit without the payments reversed before them, in the order the Stornos were booked, so that over all
-statements the pieces add up to the change of the credit, each Storno is taken back in exactly one statement, and the
-reserve cover of that year (`covered_reserve`: a reserve share counts only up to the Soll the Hausgeld left unpaid) is
-undone as it was applied. Pure arithmetic over rows with the attributes of a payment (`id`, `payment_type`, `direction`,
-`amount`, `value_date`, `status`, `booked_at`, `reversed_by_id`, `reverses_id`); the repository loads them.
+`statement_credit`. A statement of a period that corrects an earlier one (`m4.18.0`) credits what that one credited of
+a payment reversed after its finalization too, because the Storno counts on its booking day whichever statement of the
+period is read (`carried_payments`); the payments it could see are therefore those of every finalization of the period.
+The credit a Storno takes back is the credit of the statement without the payments reversed so far, less its credit
+without the payments reversed before them, in the order the Stornos were booked, so that over all statements the pieces
+add up to the change of the credit, each Storno is taken back in exactly one statement, and the reserve cover of that
+year (`covered_reserve`: a reserve share counts only up to the Soll the Hausgeld left unpaid) is undone as it was applied.
+Pure arithmetic over rows with the attributes of a payment (`id`, `payment_type`, `direction`, `amount`, `value_date`,
+`status`, `booked_at`, `reversed_by_id`, `reverses_id`); the repository loads them.
 """
 
 from __future__ import annotations
@@ -39,7 +42,11 @@ class CreditingStatement:
     `soll` is the Hausgeld Soll it froze for the owner, which capped the cover of his reserve shares (None: he had
     none, so no reserve share was credited), `reserve_in_full` that it credited them in full instead (engine m4.17.0,
     an owner without a unit and without a Soll), `paid` and `levy_paid` what it froze as his paid Hausgeld and paid levy
-    payments (None: it froze no figure to compare with).
+    payments (None: it froze no figure to compare with). The frozen figures include the credits of earlier statements
+    that it took back itself (`payment_takebacks`, engine m4.18.0): `takeback_paid` and `takeback_levy` are their sums for
+    the owner, signed, which the payments of its own period do not make. `earlier` are the finalization times of the
+    statements of the same period that it corrects (engine m4.18.0, otherwise none): a payment any of them held and that
+    was reversed afterwards stays credited by this one, and so is read as credited.
     """
 
     period_start: date
@@ -49,6 +56,9 @@ class CreditingStatement:
     reserve_in_full: bool = False
     paid: Decimal | None = None
     levy_paid: Decimal | None = None
+    takeback_paid: Decimal = ZERO
+    takeback_levy: Decimal = ZERO
+    earlier: tuple[datetime, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -105,8 +115,39 @@ def statement_credit(held, credit: CreditingStatement, excluded=frozenset()) -> 
 
 
 def _held_by(payments, credit: CreditingStatement) -> list:
-    return [p for p in held_at([p for p in payments if p.payment_type in TYPES], credit.finalized_at)
-            if credit.period_start <= p.value_date <= credit.period_end]
+    typed = [p for p in payments if p.payment_type in TYPES]
+    seen = {p.id for at in (credit.finalized_at, *credit.earlier) for p in held_at(typed, at)}
+    return [p for p in typed if p.id in seen and credit.period_start <= p.value_date <= credit.period_end]
+
+
+class _Credited:
+    """A payment as the statement of a period counts it when an earlier statement of the period credited it: not reversed."""
+
+    reversed_by_id = None
+
+    def __init__(self, payment):
+        self._payment = payment
+
+    def __getattr__(self, name):
+        return getattr(self._payment, name)
+
+
+def carried_payments(payments, start: date, end: date, finalizations) -> list:
+    """The payments a statement of [start, end] counts, when earlier statements of that period were finalized (#916).
+
+    A payment of the period that one of them held and that was reversed after its finalization stays credited: its Storno
+    counts on its booking day, in the statement of that day (`takebacks`), so this statement counts the payment as received
+    and leaves the Storno out. Otherwise a correction of the period would net the pair and credit the amount a second
+    time to the owner (once less by the statement that took it back). `finalizations` are the finalization times of the
+    earlier statements, superseded ones included; a pair that none of them held (reversed before the first finalization,
+    booked after it) nets to zero as before. Returns `payments` itself when nothing is carried.
+    """
+    typed = [p for p in payments if p.payment_type in TYPES]
+    credited = {p.id for at in finalizations for p in held_at(typed, at)
+                if p.reversed_by_id is not None and start <= p.value_date <= end}
+    if not credited:
+        return payments
+    return [_Credited(p) if p.id in credited else p for p in payments if p.reverses_id not in credited]
 
 
 def takebacks(payments, start: date, end: date, credits) -> list[TakeBack]:
@@ -127,9 +168,9 @@ def takebacks(payments, start: date, end: date, credits) -> list[TakeBack]:
         if not reversed_later:
             continue
         before = statement_credit(held, credit)
-        if credit.paid is not None and before[0] != credit.paid:
+        if credit.paid is not None and before[0] + credit.takeback_paid != credit.paid:
             raise PreviousYearNotReproduced(credit, "paid_advances")
-        if credit.levy_paid is not None and before[1] != credit.levy_paid:
+        if credit.levy_paid is not None and before[1] + credit.takeback_levy != credit.levy_paid:
             raise PreviousYearNotReproduced(credit, "levy_paid")
         excluded: set = set()
         for storno, original in reversed_later:

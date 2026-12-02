@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -26,6 +26,9 @@ from app.engine.reserve_ledger import reserve_credited_in_full
 
 # The first engine that counts owner payments by value date (#904).
 _BY_VALUE_DATE_FROM = (4, 12, 0)
+# The first engine whose statement of a corrected period credits what an earlier statement of it credited of a payment
+# reversed after that one's finalization, and whose frozen figures include the credits it took back (#916).
+_CARRIES_CREDIT_FROM = (4, 18, 0)
 # The first engine whose paid Hausgeld is the booked payments by their assigned month with the covered-reserve
 # rule: before it the paid figure could be typed in by hand (m4.3.0 took the booked payments, m4.4.0 added the
 # cover), so which payments such a statement counted cannot be told.
@@ -49,13 +52,24 @@ def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
     return {uuid.UUID(row["owner_profile_id"]): Decimal(row[key]) for row in rows or []}
 
 
+def _taken_back(rows) -> dict[uuid.UUID, tuple[Decimal, Decimal]]:
+    """Owner -> (paid Hausgeld, paid levy payments) that the statement took back of earlier statements, signed (#916)."""
+    found: dict[uuid.UUID, tuple[Decimal, Decimal]] = {}
+    for row in rows or []:
+        owner = uuid.UUID(row["owner_profile_id"])
+        paid, levy = found.get(owner, (Decimal("0.00"), Decimal("0.00")))
+        found[owner] = (paid + Decimal(row["paid"]), levy + Decimal(row["levy"]))
+    return found
+
+
 def _statement(row) -> "PreviousStatement":
     inputs = json.loads(row.inputs) if row.inputs else {}
     return PreviousStatement(
         row.period_start, row.period_end, row.finalized_at, row.engine_version,
         paid=_by_owner(inputs["paid_advances"], "paid_total") if "paid_advances" in inputs else None,
         plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
-        levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"))
+        levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"),
+        taken_back=_taken_back(inputs.get("payment_takebacks")))
 
 
 @dataclass(frozen=True)
@@ -65,6 +79,9 @@ class PreviousStatement:
     `paid` (the paid Hausgeld including the covered reserve share), `plan_soll` (the Soll the cover is capped by) and
     `levy_paid` are read from `inputs` of its payload: an owner missing from `paid` was not on the statement, and one
     missing from `plan_soll` or `levy_paid` had none. `paid` is None when the payload froze none (nothing to compare).
+    `taken_back` is what the statement took back itself of earlier statements per owner (`payment_takebacks`, engine
+    m4.18.0): its `paid` and `levy_paid` include it. `earlier` are the finalization times of the statements of the same
+    period that it corrects, read only for a statement that credits what they credited (`credits_carried`).
     """
 
     period_start: date
@@ -74,6 +91,8 @@ class PreviousStatement:
     paid: dict[uuid.UUID, Decimal] | None = None
     plan_soll: dict[uuid.UUID, Decimal] | None = None
     levy_paid: dict[uuid.UUID, Decimal] | None = None
+    taken_back: dict[uuid.UUID, tuple[Decimal, Decimal]] | None = None
+    earlier: tuple[datetime, ...] = ()
 
     def lists(self, owner_id: uuid.UUID) -> bool:
         """The statement had a figure for the owner, so it credited him payments; unknown counts as listed."""
@@ -95,6 +114,12 @@ class PreviousStatement:
         parts = _version(self.engine_version)
         return parts is not None and _BY_ASSIGNED_MONTH_FROM <= parts < _BY_VALUE_DATE_FROM
 
+
+    @property
+    def credits_carried(self) -> bool:
+        """It credits what an earlier statement of its period credited of a payment reversed afterwards (#916)."""
+        parts = _version(self.engine_version)
+        return parts is not None and parts >= _CARRIES_CREDIT_FROM
 
     @property
     def credits_reserve_in_full(self) -> bool:
@@ -136,29 +161,57 @@ class WegPaymentYearRepository:
     async def credited_statements(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
     ) -> list[PreviousStatement]:
-        """The finalized, non-superseded WEG statements of the scope that ended before `start` and counted by value date.
+        """The WEG statements in force of the scope that ended before `start` and counted by value date.
 
-        These are the statements whose credits a Storno booked from `start` on can take back (#916); a statement
-        superseded by a correction credits nothing, and one of the engines that counted by the assigned month is
-        taken back by the transition rule (#907) instead. One statement per period: the smallest id decides, as for
-        `previous_statement`.
+        These are the statements whose credits a Storno booked from `start` on can take back (#916): per period the
+        finalized statement that no correction replaced, and while the only correction is still a draft the last
+        finalized one, which is still in force; one of the engines that counted by the assigned month is taken back by the
+        transition rule (#907) instead. One statement per period: the smallest id decides, as for `previous_statement`. A
+        statement of `m4.18.0` or later that corrects an earlier one carries the finalization times of the earlier
+        statements of its period, superseded ones included (`earlier`): what they credited of a payment reversed
+        afterwards, it credits too.
         """
         rows = (await self._session.execute(text(
             "SELECT r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
-            "CAST(r.snapshot_payload->'inputs' AS text) AS inputs "
+            "CAST(r.snapshot_payload->'inputs' AS text) AS inputs, r.superseded_by_id IS NULL AS current "
             "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
-            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' AND r.superseded_by_id IS NULL "
+            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' "
             "AND r.period_end<CAST(:start AS date) "
             "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
             "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
             "ORDER BY r.period_start, r.period_end, r.finalized_at, r.id"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start})).all()
-        statements: dict[tuple[date, date], PreviousStatement] = {}
+        by_period: dict[tuple[date, date], list[tuple[PreviousStatement, bool]]] = {}
         for row in rows:
             statement = _statement(row)
             if statement.by_value_date:
-                statements.setdefault((statement.period_start, statement.period_end), statement)
-        return list(statements.values())
+                by_period.setdefault((statement.period_start, statement.period_end), []).append((statement, row.current))
+        statements = []
+        for chain in by_period.values():
+            current = next((statement for statement, is_current in chain if is_current), chain[-1][0])
+            earlier = tuple(statement.finalized_at for statement, _ in chain if statement.finalized_at < current.finalized_at)
+            statements.append(replace(current, earlier=earlier) if current.credits_carried else current)
+        return statements
+
+    async def earlier_finalizations(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date,
+    ) -> tuple[datetime, ...]:
+        """When the finalized WEG statements of exactly this period and scope were finalized, superseded ones included (#916).
+
+        A statement computed for the period (the draft of a correction) counts a payment that one of them held and that
+        was reversed afterwards as credited (`app.engine.payment_takeback.carried_payments`). Only statements that
+        counted by value date are read: one counted by the assigned month credited other payments.
+        """
+        rows = (await self._session.execute(text(
+            "SELECT r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version "
+            "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
+            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' "
+            "AND r.period_start=CAST(:start AS date) AND r.period_end=CAST(:end AS date) "
+            "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
+            "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
+            "ORDER BY r.finalized_at, r.id"),
+            {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start, "end": end})).all()
+        return tuple(row.finalized_at for row in rows if (_version(row.engine_version) or (0,)) >= _BY_VALUE_DATE_FROM)
 
     async def takebacks(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date, unit_owners,
@@ -205,10 +258,11 @@ class WegPaymentYearRepository:
                     in_full = reserve_credited_in_full(
                         holds_unit=holders[period].get(str(owner_id), False), ever_owned=str(owner_id) in holders[period],
                         plan_soll=soll or Decimal("0.00"))
+                taken_paid, taken_levy = (statement.taken_back or {}).get(owner_id, (Decimal("0.00"), Decimal("0.00")))
                 credits.append(CreditingStatement(
                     statement.period_start, statement.period_end, statement.finalized_at, soll, in_full,
                     None if statement.paid is None else statement.paid[owner_id],
-                    (statement.levy_paid or {}).get(owner_id, Decimal("0.00"))))
+                    (statement.levy_paid or {}).get(owner_id, Decimal("0.00")), taken_paid, taken_levy, statement.earlier))
             try:
                 items = takebacks(payments, start, end, credits)
             except PreviousYearNotReproduced as exc:

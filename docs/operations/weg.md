@@ -133,10 +133,18 @@ before the finalization and a pair inside one open year change nothing. A seller
 is listed in the settlement of the Storno's year with Hausgeld-Soll 0,00 and the negative payment (Rückstand = the returned
 amount). A separately paid reserve share is taken back by what the cover of the finalized year took of it, and the Rücklagenbuch
 of the same year gives back what that credit had taken out of the reserve, so the reserve and the credits add up to the bank
-once. If the payments no longer reproduce what a finalized settlement froze, „Berechnen“ is refused
-(`weg_previous_year_payments_mismatch`, with the period named): correct that settlement and calculate again. A Storno booked in a
-year whose settlement is already finalized stays with that finalized settlement (#1002); a year counted by the assigned month
-(`m4.4.0` to `m4.11.0`) is covered by the year-end rule above.
+once. A settlement that took a credit back is read by the year after it with its own take-backs added, so a returned payment
+in each of three years is taken back once in each (7.200,00 €, 6.600,00 € and 600,00 € for 1.200,00 € received: 14.400,00 € of
+15.600,00 € received less 1.200,00 € returned). When the year of the credited settlement is corrected afterwards, the correction
+still credits the payment, because the Storno counts on its booking day in the settlement of that day: 7.200,00 € credited,
+returned on 10.02.2026, 2026 shows 600,00 €, then 2025 is corrected: the correction credits 7.200,00 € and 2026 keeps 600,00 €,
+together the 7.800,00 € the bank kept; a correction made before 2026 is calculated credits the same and 2026 takes the 600,00 €
+back from it. „Berechnen“ is refused (`weg_previous_year_payments_mismatch`, with the period named) only when a finalized
+settlement that has a returned payment froze a figure that its payments do not make: because the ownership was edited after its
+finalization so that a payer without a unit is read differently (correct the settlement named and calculate again), or because
+it carried payments over from a year counted by the assigned month (correct that older year first, then the settlement named,
+then calculate again). A Storno booked in a year whose settlement is already finalized stays with that finalized settlement
+(#1002); a year counted by the assigned month (`m4.4.0` to `m4.11.0`) is covered by the year-end rule above.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 

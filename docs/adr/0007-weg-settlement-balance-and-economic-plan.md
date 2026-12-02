@@ -253,9 +253,12 @@ its booking date** (the Europe/Berlin calendar day of `booked_at`), **when its o
 statement**, that is, held by the finalized, not superseded statement of the same property and accounting scope (counted by
 value date, `m4.12.0` or later) whose period contains the original's value date, and reversed after its `finalized_at`. A pair
 inside one open year, a payment reversed before the finalization and a payment booked after it (#1002) net to zero as before.
-The Storno is taken back exactly once, in the statement of its booking year; a correction of that statement takes it again
-because it replaces it, the statements that follow never do, and the finalized year keeps payload, digest and PDF bytes
-(ADR-0003). What that year credited is read again from the immutable payments it could see, with the rule of its engine:
+The Storno is taken back exactly once, in the statement of its booking year; the statements that follow never take it again
+and neither does a correction of the year it credited: a superseded statement that held the payment counts as a statement that
+credited it, so the correction counts the payment as received and leaves the Storno to the statement of its booking day, whether
+that one is finalized yet or not (2025: 7.200,00 €, returned 10.02.2026, 2026: 600,00 €; the correction of 2025 credits
+7.200,00 €, together 7.800,00 €). The finalized year keeps payload, digest and PDF bytes (ADR-0003); the figure it froze includes
+the credits it took back itself (`payment_takebacks`), which the next year reads it less. What that year credited is read again from the immutable payments it could see, with the rule of its engine:
 Hausgeld and levy payments one by one, a separately paid reserve share by what the cover of that year took of it (or in full
 for the payer of #917), pieces in the order the Stornos were booked, so that they add up to the change of that year's credit.
 The take-back is outside the cap of the cover of the new year, which fixes the line recorded on #1001 (a taken-back credit of

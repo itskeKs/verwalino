@@ -26,6 +26,12 @@ UTC = timezone.utc
 FINALIZED = datetime(2026, 2, 1, 10, 0, tzinfo=UTC)
 BOOKED_BEFORE = datetime(2026, 1, 10, 9, 0, tzinfo=UTC)
 FEBRUARY = datetime(2026, 2, 10, 9, 0, tzinfo=UTC)  # 10:00 on 10.02.2026 in Berlin
+# The same story one year earlier (2024 finalized on 01.02.2025, a Storno on 10.02.2025), and the correction of 2025 finalized
+# on 20.02.2026, after the Storno of 10.02.2026.
+FIN_2024 = datetime(2025, 2, 1, 10, 0, tzinfo=UTC)
+BOOKED_2024 = datetime(2025, 1, 10, 9, 0, tzinfo=UTC)
+FEBRUARY_2025 = datetime(2025, 2, 10, 9, 0, tzinfo=UTC)
+CORRECTION = datetime(2026, 2, 20, 10, 0, tzinfo=UTC)
 D = Decimal
 
 
@@ -54,6 +60,12 @@ async def _payments_of_2025(api, w, months=range(1, 13)):
     """Payments of 600,00 for the months of 2025, each received on the 5th: twelve make 7.200,00. Returns their ids."""
     return [await _owner_payment(api, w, w['anna'], '600.00', HV, f'2025-{month:02d}-05', assigned=(2025, month))
             for month in months]
+
+
+async def _payments_of_year(api, w, year, *, payment_type=HV, amount='600.00'):
+    """Twelve payments, one for each month of `year`, each received on the 5th. Returns their ids."""
+    return [await _owner_payment(api, w, w['anna'], amount, payment_type, f'{year}-{month:02d}-05', assigned=(year, month))
+            for month in range(1, 13)]
 
 
 async def _paid(api, run, owner):
@@ -244,3 +256,204 @@ async def test_a_share_credited_in_full_to_a_seller_is_taken_back_from_her_and_g
     # where the Storno takes it out: the bank has 0,00 of the share, the credits net 0,00 and the reserve 0,00.
     assert anna == [('LATE_CASH', '-1000.00'), ('LATE_CASH', '1000.00')]
     assert (ledger['opening_balance'], ledger['closing_balance']) == ('0.00', '0.00')
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Consecutive years: a statement that took a credit back is reproduced by the statement that follows it
+# ---------------------------------------------------------------------------------------------------------------
+def _row_of(statement, owner):
+    return next(row for row in statement['owner_results'] if row['owner_profile_id'] == owner)
+
+
+def _takeback(payment_type, value_date, reversed_on, credited_year, amount):
+    return {'payment_type': payment_type, 'value_date': value_date, 'reversed_on': reversed_on,
+            'credited_start': f'{credited_year}-01-01', 'credited_end': f'{credited_year}-12-31', 'amount': amount}
+
+
+@pytest.mark.asyncio
+async def test_a_statement_that_took_a_credit_back_does_not_make_the_next_years_take_back_refuse(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, period_start='2024-01-01', period_end='2024-12-31', plan_year=2024, amount='7200.00')
+    anna = w['anna']
+    # 2024: 12 x 600,00 = 7.200,00, finalized on 01.02.2025; the December payment is returned by a Storno booked 10.02.2025.
+    p24 = await _payments_of_year(api, w, 2024)
+    run_2024 = await _draft_run(api, w, w['plan'], 2024)
+    assert _paid_of(await _finalize_statement(api, run_2024), anna) == '7200.00'
+    _write_times(finalized={run_2024: FIN_2024}, booked={payment: BOOKED_2024 for payment in p24})
+    first = await _reverse(api, p24[11])
+    _write_times(booked={first: FEBRUARY_2025})
+    # 2025: 12 x 600,00 received, the 600,00 of December 2024 taken back: 6.600,00, finalized on 01.02.2026.
+    run_2025 = await _next_statement_run(api, w, 2025, amount='7200.00')
+    p25 = await _payments_of_year(api, w, 2025)
+    assert await _paid(api, run_2025, anna) == '6600.00'
+    finalized_2025 = await _finalize_statement(api, run_2025)
+    assert _row_of(finalized_2025, anna)['takebacks'] == [_takeback(HV, '2024-12-05', '2025-02-10', 2024, '-600.00')]
+    _write_times(finalized={run_2025: FINALIZED}, booked={payment: BOOKED_BEFORE for payment in p25})
+    # The December payment of 2025 is returned by a Storno booked 10.02.2026; 2026 receives January and February.
+    second = await _reverse(api, p25[11])
+    _write_times(booked={second: FEBRUARY})
+    run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+    for month in (1, 2):
+        await _owner_payment(api, w, anna, '600.00', HV, f'2026-{month:02d}-05', assigned=(2026, month))
+    # 2026 credits 1.200,00 - 600,00 = 600,00 (before: 422 weg_previous_year_payments_mismatch, 2025 "not reproducible").
+    assert await _paid(api, run_2026, anna) == '600.00'
+    finalized_2026 = await _finalize_statement(api, run_2026)
+    assert _row_of(finalized_2026, anna)['takebacks'] == [_takeback(HV, '2025-12-05', '2026-02-10', 2025, '-600.00')]
+    # By hand: 15.600,00 received (7.200,00 + 7.200,00 + 1.200,00), 1.200,00 returned: 14.400,00 = 7.200,00 + 6.600,00 + 600,00.
+    assert [D(_paid_of(statement, anna)) for statement in (await _frozen_statement(api, run_2024), finalized_2025, finalized_2026)
+            ] == [D('7200.00'), D('6600.00'), D('600.00')]
+    # Each Storno is taken back once: 2027 receives 600,00 and takes nothing back.
+    run_2027 = await _next_statement_run(api, w, 2027, amount='7200.00')
+    await _owner_payment(api, w, anna, '600.00', HV, '2027-01-05', assigned=(2027, 1))
+    assert await _paid(api, run_2027, anna) == '600.00'
+    assert (await _compute_statement(api, run_2027))[anna].get('takebacks') is None
+
+
+async def _frozen_statement(api, run):
+    return (await api.get(f'/api/weg-settlements/{run}')).json()
+
+
+@pytest.mark.asyncio
+async def test_a_reserve_share_credit_taken_back_by_a_statement_does_not_make_the_next_years_take_back_refuse(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, period_start='2024-01-01', period_end='2024-12-31', plan_year=2024, amount='12000.00')
+    anna = w['anna']
+    # Soll 12.000,00 a year; each year Hausgeld 11.000,00 leaves 1.000,00 unpaid and a share of 1.000,00 covers it: credited 12.000,00.
+    hausgeld_2024 = await _owner_payment(api, w, anna, '11000.00', HV, '2024-03-05', assigned=(2024, 3))
+    share_2024 = await _owner_payment(api, w, anna, '1000.00', RN, '2024-07-05', assigned=(2024, 7))
+    run_2024 = await _draft_run(api, w, w['plan'], 2024)
+    assert _paid_of(await _finalize_statement(api, run_2024), anna) == '12000.00'
+    _write_times(finalized={run_2024: FIN_2024}, booked={hausgeld_2024: BOOKED_2024, share_2024: BOOKED_2024})
+    first = await _reverse(api, share_2024)
+    _write_times(booked={first: FEBRUARY_2025})
+    run_2025 = await _next_statement_run(api, w, 2025, amount='12000.00')
+    hausgeld_2025 = await _owner_payment(api, w, anna, '11000.00', HV, '2025-03-05', assigned=(2025, 3))
+    share_2025 = await _owner_payment(api, w, anna, '1000.00', RN, '2025-07-05', assigned=(2025, 7))
+    # 2025 credits 11.000,00 + the 1.000,00 its share covers - the 1.000,00 of the share of 2024 that comes back = 11.000,00.
+    assert await _paid(api, run_2025, anna) == '11000.00'
+    assert _paid_of(await _finalize_statement(api, run_2025), anna) == '11000.00'
+    _write_times(finalized={run_2025: FINALIZED}, booked={hausgeld_2025: BOOKED_BEFORE, share_2025: BOOKED_BEFORE})
+    second = await _reverse(api, share_2025)
+    _write_times(booked={second: FEBRUARY})
+    run_2026 = await _next_statement_run(api, w, 2026, amount='12000.00')
+    await _owner_payment(api, w, anna, '12000.00', HV, '2026-03-05', assigned=(2026, 3))
+    # 2026 credits 12.000,00 - 1.000,00 = 11.000,00; the bank kept 11.000,00 of Hausgeld in each of the three years.
+    assert await _paid(api, run_2026, anna) == '11000.00'
+
+
+@pytest.mark.asyncio
+async def test_a_levy_payment_reversed_in_the_following_year_lowers_the_paid_levy_payments_of_that_year(client_a_admin, seed_data):
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    anna = w['anna']
+    levy = await _owner_payment(api, w, anna, '800.00', 'SONDERZAHLUNG', '2025-03-15', assigned=(2025, 3))
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    finalized_2025 = await _finalize_statement(api, run_2025)
+    assert (_row_of(finalized_2025, anna)['levy_paid'], _row_of(finalized_2025, anna)['paid']) == ('800.00', '0.00')
+    _write_times(finalized={run_2025: FINALIZED}, booked={levy: BOOKED_BEFORE})
+    frozen = await _frozen(api, run_2025)
+    storno = await _reverse(api, levy)
+    _write_times(booked={storno: FEBRUARY})
+    run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+    # The bank kept nothing of the 800,00 of the levy: 2025 credited it, 2026 takes it back, and the Hausgeld is untouched.
+    statement = await _compute_statement(api, run_2026)
+    assert (statement[anna]['levy_paid'], statement[anna]['paid']) == ('-800.00', '0.00')
+    finalized_2026 = await _finalize_statement(api, run_2026)
+    assert _row_of(finalized_2026, anna)['takebacks'] == [_takeback('SONDERZAHLUNG', '2025-03-15', '2026-02-10', 2025, '-800.00')]
+    assert await _frozen(api, run_2025) == frozen
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A correction of the crediting year: the Storno still counts on its booking day
+# ---------------------------------------------------------------------------------------------------------------
+async def _returned_december_of_a_finalized_2025(api, seed_data):
+    """2025 finalized on 01.02.2026 (7.200,00); the December payment returned on 10.02.2026; January and February 2026 received."""
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    payments = await _payments_of_2025(api, w)
+    run_2025 = await _draft_run(api, w, w['plan'], 2025)
+    assert _paid_of(await _finalize_statement(api, run_2025), w['anna']) == '7200.00'
+    _write_times(finalized={run_2025: FINALIZED}, booked={payment: BOOKED_BEFORE for payment in payments})
+    storno = await _reverse(api, payments[11])
+    _write_times(booked={storno: FEBRUARY})
+    for month in (1, 2):
+        await _owner_payment(api, w, w['anna'], '600.00', HV, f'2026-{month:02d}-05', assigned=(2026, month))
+    return w, run_2025
+
+
+async def _correction_of(api, run):
+    response = await api.post(f'/api/settlements/{run}/correction')
+    assert response.status_code == 201, response.text
+    return response.json()['id']
+
+
+@pytest.mark.asyncio
+async def test_a_correction_of_the_crediting_year_after_the_year_of_the_storno_is_finalized_credits_what_it_credited(
+        client_a_admin, seed_data):
+    api = client_a_admin
+    w, run_2025 = await _returned_december_of_a_finalized_2025(api, seed_data)
+    anna = w['anna']
+    run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+    finalized_2026 = await _finalize_statement(api, run_2026)
+    assert _paid_of(finalized_2026, anna) == '600.00'
+    frozen = (await _frozen(api, run_2025), await _frozen(api, run_2026))
+    # Now 2025 is corrected. The Storno of 10.02.2026 counts on its booking day, in 2026, which took the 600,00 back: the
+    # correction still credits the 7.200,00 (before: the pair netted inside 2025, 6.600,00 + 600,00 = 7.200,00 for the 7.800,00 kept).
+    correction = await _correction_of(api, run_2025)
+    assert await _paid(api, correction, anna) == '7200.00'
+    corrected = await _finalize_statement(api, correction)
+    assert _paid_of(corrected, anna) == '7200.00' and _row_of(corrected, anna).get('takebacks') is None
+    assert D(_paid_of(corrected, anna)) + D(_paid_of(finalized_2026, anna)) == D('7800.00')
+    # A correction changes no frozen payload, digest or PDF of a finalized statement, the one it replaces included.
+    assert (await _frozen(api, run_2025), await _frozen(api, run_2026)) == frozen
+    # A correction of 2026 reads the correction of 2025 and takes the 600,00 back once: 1.200,00 - 600,00.
+    assert await _derived(api, await _correction_of(api, run_2026)) == {anna: '600.00'}
+
+
+@pytest.mark.asyncio
+async def test_a_correction_of_the_crediting_year_before_the_year_of_the_storno_is_calculated_leaves_the_storno_to_that_year(
+        client_a_admin, seed_data):
+    api = client_a_admin
+    w, run_2025 = await _returned_december_of_a_finalized_2025(api, seed_data)
+    anna = w['anna']
+    correction = await _correction_of(api, run_2025)
+    assert await _paid(api, correction, anna) == '7200.00'
+    # While the correction is a draft the statement it replaces is still in force: 2026 calculated now takes the 600,00 back
+    # from it, and the correction finalized afterwards credits the same 7.200,00 (not 8.400,00 credited for 7.800,00).
+    run_2026 = await _next_statement_run(api, w, 2026, amount='7200.00')
+    assert await _derived(api, run_2026) == {anna: '600.00'}
+    corrected = await _finalize_statement(api, correction)
+    _write_times(finalized={correction: CORRECTION})
+    assert _paid_of(corrected, anna) == '7200.00'
+    # 2026 is calculated after the correction: it takes the 600,00 back from the correction, once, and the years add up to the
+    # 7.800,00 the bank kept: 7.200,00 + (1.200,00 - 600,00).
+    assert await _derived(api, run_2026) == {anna: '600.00'}
+    finalized_2026 = await _finalize_statement(api, run_2026)
+    assert _row_of(finalized_2026, anna)['takebacks'] == [_takeback(HV, '2025-12-05', '2026-02-10', 2025, '-600.00')]
+    assert D(_paid_of(corrected, anna)) + D(_paid_of(finalized_2026, anna)) == D('7800.00')
+
+
+@pytest.mark.asyncio
+async def test_a_storno_in_a_sibling_property_of_the_organization_changes_nothing_of_this_propertys_statement(
+        client_a_admin, seed_data):
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount='7200.00')
+    sibling = await _single_unit_weg(api, seed_data, amount='7200.00')
+    mine, theirs = await _payments_of_2025(api, w), await _payments_of_2025(api, sibling)
+    runs = [await _draft_run(api, prop, prop['plan'], 2025) for prop in (w, sibling)]
+    for run in runs:
+        await _finalize_statement(api, run)
+    _write_times(finalized={run: FINALIZED for run in runs}, booked={payment: BOOKED_BEFORE for payment in mine + theirs})
+    storno = await _reverse(api, theirs[11])  # the December payment of the sibling property comes back on 10.02.2026
+    _write_times(booked={storno: FEBRUARY})
+    for prop in (w, sibling):
+        for month in (1, 2):
+            await _owner_payment(api, prop, prop['anna'], '600.00', HV, f'2026-{month:02d}-05', assigned=(2026, month))
+    run_mine, run_theirs = [await _next_statement_run(api, prop, 2026, amount='7200.00') for prop in (w, sibling)]
+    # This property: its owner alone is on the statement, 1.200,00 received, nothing taken back (a read without its property
+    # filters would list the sibling's owner with a take-back of -600,00 here).
+    assert await _roster(api, run_mine) == [w['anna']]
+    statement = await _compute_statement(api, run_mine)
+    assert list(statement) == [w['anna']] and statement[w['anna']]['paid'] == '1200.00'
+    assert statement[w['anna']].get('takebacks') is None
+    # The sibling property takes its own Storno back: 1.200,00 - 600,00.
+    assert (await _compute_statement(api, run_theirs))[sibling['anna']]['paid'] == '600.00'

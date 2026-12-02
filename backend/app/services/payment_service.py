@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.types import OwnerPeriodInput
-from app.engine.payment_takeback import TakeBack
+from app.engine.payment_takeback import TakeBack, carried_payments
 from app.engine.payment_transition import (
     HAUSGELD, LEVY, RESERVE, credited_before, net_received_in_period as transition_net_received, own_cash_credited,
     reserve_received_in_period,
@@ -1260,20 +1260,35 @@ class PaymentService:
     async def derive_special_levy_total_for_period(
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID | None = None, previous: PreviousStatement | None = None,
-        takebacks: Sequence[TakeBack] = (),
+        takebacks: Sequence[TakeBack] = (), finalizations: Sequence[datetime] = (),
     ) -> Decimal:
         """Net booked SONDERZAHLUNG of the owner received in the period (value date, see `net_received_in_period`).
 
         A levy payment names a month, not a levy, so the total is compared with the owner's levy
         Soll as a whole (#405). `takebacks` are the credits of finalized years that Stornos booked in the period take
-        back (`derive_takebacks`, engine m4.18.0, #916); they are negative payments of the period.
+        back (`derive_takebacks`, engine m4.18.0, #916); they are negative payments of the period. `finalizations` are
+        the finalization times of the earlier statements of the period (`derive_finalizations`): a payment one of them
+        held and that was reversed afterwards stays credited, its Storno counts on its booking day.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'levy_paid')
+        else:
+            rows = carried_payments(rows, period_start, period_end, finalizations)
         return self.net_received_in_period(
             rows, LEVY, period_start, period_end, previous, listed=previous is None or previous.lists(owner_profile_id),
         ) + sum((item.levy for item in takebacks), Decimal('0.00'))
+
+    async def derive_finalizations(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, period_start: date, period_end: date,
+    ) -> tuple[datetime, ...]:
+        """When the finalized statements of exactly this period and scope were finalized, superseded ones included (#916).
+
+        What a correction of the period counts of a payment that was reversed after one of them held it is
+        `app.engine.payment_takeback.carried_payments`.
+        """
+        return await WegPaymentYearRepository(self._session, self._org_id).earlier_finalizations(
+            property_id, scope_id, period_start, period_end)
 
     async def derive_takebacks(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, period_start: date, period_end: date,
@@ -1348,6 +1363,7 @@ class PaymentService:
         self, owner_profile_id: uuid.UUID, period_start: date, period_end: date,
         *, property_id: uuid.UUID | None = None, plan_soll: Decimal | None = None,
         previous: PreviousStatement | None = None, reserve_in_full: bool = False, takebacks: Sequence[TakeBack] = (),
+        finalizations: Sequence[datetime] = (),
     ) -> Decimal:
         """Read net Hausgeld received in the period; separate WEG reserve covers only unpaid plan Soll.
 
@@ -1372,10 +1388,17 @@ class PaymentService:
         What Stornos booked in the period take back of finalized years (`takebacks`, #916) and the credit of the year
         before that a reserve share reversed after its finalization takes back (#907) are negative payments of the
         period outside the cap: a credit that was given is taken back whatever the cover of this period is.
+
+        `finalizations` are the finalization times of the earlier statements of the period (`derive_finalizations`, a
+        correction has some): a payment one of them held and that was reversed afterwards stays credited by this one
+        and its Storno counts on its booking day, so the pair is not netted here (`carried_payments`). After a year
+        counted by the assigned month (`previous`) the transition decides and nothing is carried.
         """
         rows = await self._repo.list_for_owner(owner_profile_id, property_id=property_id)
         if previous is not None:
             self._require_previous_year_reproduced(owner_profile_id, rows, previous, 'paid_advances')
+        else:
+            rows = carried_payments(rows, period_start, period_end, finalizations)
         taken_back = sum((item.paid for item in takebacks), Decimal('0.00'))
         hausgeld, reserve = self._hausgeld_and_reserve_in_period(
             rows, owner_profile_id, period_start, period_end, previous, reserve_in_full=reserve_in_full)

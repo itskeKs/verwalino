@@ -20,28 +20,42 @@ from decimal import Decimal
 
 import pytest
 
-from app.engine.payment_takeback import CreditingStatement, PreviousYearNotReproduced, statement_credit, takebacks
+from app.engine.payment_takeback import CreditingStatement, PreviousYearNotReproduced, carried_payments, statement_credit, takebacks
 from tests.test_weg_former_owner_reserve_share import COVER_REASON, FORMER_OWNER_REASON, SELLER, _ledger_of
 from tests.test_weg_payment_transition import AFTER, BEFORE, BETWEEN, FINALIZED, OWNER, _frozen, _row, _service, _storno
 
 HV, RN, LEVY = 'HAUSGELD_VORSCHUSS', 'RUECKLAGENANTEIL', 'SONDERZAHLUNG'
+YEAR_2024 = (date(2024, 1, 1), date(2024, 12, 31))
 YEAR_2025 = (date(2025, 1, 1), date(2025, 12, 31))
 YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
 YEAR_2027 = (date(2027, 1, 1), date(2027, 12, 31))
 YEAR_2028 = (date(2028, 1, 1), date(2028, 12, 31))
 # The Storno of the user check, booked on 10.02.2026 (10:00 in Berlin, 09:00 UTC).
 FEBRUARY = datetime(2026, 2, 10, 9, 0, tzinfo=timezone.utc)
+# The same story one year earlier: 2024 finalized on 01.02.2025, its payments booked on 10.01.2025, a Storno on 10.02.2025.
+FIN_2024 = datetime(2025, 2, 1, 10, 0, tzinfo=timezone.utc)
+BOOKED_2024 = datetime(2025, 1, 10, 9, 0, tzinfo=timezone.utc)
+FEBRUARY_2025 = datetime(2025, 2, 10, 9, 0, tzinfo=timezone.utc)
+# The correction of 2025, finalized on 20.02.2026, after the Storno of 10.02.2026 and the statement finalized on 01.02.2026.
+CORRECTION = datetime(2026, 2, 20, 10, 0, tzinfo=timezone.utc)
 D = Decimal
 
 
-def _y(paid=None, *, soll='7200.00', levy=None, in_full=False, finalized=FINALIZED, period=YEAR_2025):
+def _y(paid=None, *, soll='7200.00', levy=None, in_full=False, finalized=FINALIZED, period=YEAR_2025,
+       takeback_paid='0.00', takeback_levy='0.00', earlier=()):
     return CreditingStatement(*period, finalized, None if soll is None else D(soll), in_full,
-                              None if paid is None else D(paid), None if levy is None else D(levy))
+                              None if paid is None else D(paid), None if levy is None else D(levy),
+                              D(takeback_paid), D(takeback_levy), tuple(earlier))
 
 
 def _hausgeld_2025():
     """Twelve payments of 600,00 for 2025, each received on the 5th and booked before the finalization (7.200,00)."""
     return [_row(HV, '600.00', f'2025-{month:02d}-05', (2025, month)) for month in range(1, 13)]
+
+
+def _hausgeld_2024():
+    """Twelve payments of 600,00 for 2024, booked before the finalization of 2024 (7.200,00)."""
+    return [_row(HV, '600.00', f'2024-{month:02d}-05', (2024, month), booked_at=BOOKED_2024) for month in range(1, 13)]
 
 
 def _paid(items):
@@ -236,6 +250,221 @@ def test_a_finalized_year_that_its_payments_do_not_reproduce_refuses_instead_of_
 def test_a_finalized_year_is_not_read_when_no_storno_of_the_period_concerns_it():
     rows = _hausgeld_2025()
     assert takebacks(rows, *YEAR_2026, [_y('1.00')]) == []
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Consecutive years: a statement that took a credit back is reproduced when the next year takes its own credit back
+# ---------------------------------------------------------------------------------------------------------------
+def _three_years(years):
+    """The payments of 2024 and 2025 and a Storno of the December payment of each: booked 10.02.2025 and 10.02.2026."""
+    p24, p25 = years
+    return p24 + p25, _storno(p24[-1], booked_at=FEBRUARY_2025), _storno(p25[-1], booked_at=FEBRUARY)
+
+
+@pytest.mark.no_db
+def test_a_statement_that_took_a_credit_back_does_not_make_the_next_years_take_back_refuse():
+    p24, p25 = _hausgeld_2024(), _hausgeld_2025()
+    rows, first, second = _three_years((p24, p25))
+    rows = rows + [first, second]
+    # 2024 credited 12 x 600,00 = 7.200,00. 2025 received 12 x 600,00, took the 600,00 of December 2024 back (the Storno of
+    # 10.02.2025) and froze 7.200,00 - 600,00 = 6.600,00. The Storno of the December 2025 payment of 10.02.2026 is for 2026.
+    y2024 = _y('7200.00', period=YEAR_2024, finalized=FIN_2024)
+    y2025 = _y('6600.00', takeback_paid='-600.00')
+    in_2025 = takebacks(rows, *YEAR_2025, [y2024])
+    in_2026 = takebacks(rows, *YEAR_2026, [y2024, y2025])
+    assert [(t.storno_id, t.payment_id, t.paid) for t in in_2025] == [(first.id, p24[-1].id, D('-600.00'))]
+    assert [(t.storno_id, t.payment_id, t.paid, t.credited_start) for t in in_2026] == [
+        (second.id, p25[-1].id, D('-600.00'), date(2025, 1, 1))]
+    # Each Storno is taken back once over three years, and the credits are what the bank kept: 15.600,00 received (two
+    # years of 7.200,00 and 1.200,00 in 2026), 1.200,00 returned, so 14.400,00 = 7.200,00 + 6.600,00 + (1.200,00 - 600,00).
+    assert takebacks(rows, *YEAR_2027, [y2024, y2025]) == []
+    assert D('7200.00') + (D('7200.00') + _paid(in_2025)) + (D('1200.00') + _paid(in_2026)) == D('14400.00')
+
+
+@pytest.mark.no_db
+def test_a_frozen_figure_that_the_own_take_backs_do_not_explain_still_refuses():
+    p24, p25 = _hausgeld_2024(), _hausgeld_2025()
+    rows, first, second = _three_years((p24, p25))
+    y2024 = _y('7200.00', period=YEAR_2024, finalized=FIN_2024)
+    with pytest.raises(PreviousYearNotReproduced) as refused:
+        takebacks(rows + [first, second], *YEAR_2026, [y2024, _y('6600.00')])  # 6.600,00 without a take-back that explains it
+    assert (refused.value.field, refused.value.credit.period_start) == ('paid_advances', date(2025, 1, 1))
+    with pytest.raises(PreviousYearNotReproduced):
+        takebacks(rows + [first, second], *YEAR_2026, [y2024, _y('6600.00', takeback_paid='-500.00')])
+
+
+@pytest.mark.no_db
+def test_a_levy_payment_credit_taken_back_by_a_statement_does_not_make_the_next_years_levy_take_back_refuse():
+    l24 = _row(LEVY, '800.00', '2024-03-15', (2024, 3), booked_at=BOOKED_2024)
+    l25 = _row(LEVY, '500.00', '2025-04-15', (2025, 4))
+    first, second = _storno(l24, booked_at=FEBRUARY_2025), _storno(l25, booked_at=FEBRUARY)
+    rows = [l24, l25, first, second]
+    # 2024 credited 800,00 of levy payments. 2025 received 500,00, took the 800,00 back and froze 500,00 - 800,00 = -300,00.
+    y2024 = _y('0.00', soll='0.00', levy='800.00', period=YEAR_2024, finalized=FIN_2024)
+    y2025 = _y('0.00', soll='0.00', levy='-300.00', takeback_levy='-800.00')
+    assert [(t.levy, t.paid) for t in takebacks(rows, *YEAR_2025, [y2024])] == [(D('-800.00'), D('0.00'))]
+    in_2026 = takebacks(rows, *YEAR_2026, [y2024, y2025])
+    assert [(t.storno_id, t.levy, t.paid, t.payment_type) for t in in_2026] == [(second.id, D('-500.00'), D('0.00'), LEVY)]
+    # The bank kept nothing of either levy payment, they were both returned.
+    # 2026 receives 1.000,00 of levy payments: 800,00 + (-300,00) + (1.000,00 - 500,00) = 1.000,00, what the bank kept.
+    assert D('800.00') + D('-300.00') + (D('1000.00') + sum((t.levy for t in in_2026), D('0.00'))) == D('1000.00')
+
+
+@pytest.mark.no_db
+def test_a_reserve_share_credit_taken_back_by_a_statement_does_not_make_the_next_years_take_back_refuse():
+    def year(number, booked):
+        return [_row(HV, '11000.00', f'{number}-03-05', (number, 3), booked_at=booked),
+                _row(RN, '1000.00', f'{number}-07-05', (number, 7), booked_at=booked)]
+    p24, p25 = year(2024, BOOKED_2024), year(2025, BEFORE)
+    first, second = _storno(p24[1], booked_at=FEBRUARY_2025), _storno(p25[1], booked_at=FEBRUARY)
+    rows = p24 + p25 + [first, second]
+    # Soll 12.000,00: Hausgeld 11.000,00 leaves 1.000,00 unpaid and the share of 1.000,00 covers it, so a year credits
+    # 12.000,00. 2025 took the 1.000,00 of the share of 2024 back: it froze 12.000,00 - 1.000,00 = 11.000,00.
+    y2024 = _y('12000.00', soll='12000.00', period=YEAR_2024, finalized=FIN_2024)
+    y2025 = _y('11000.00', soll='12000.00', takeback_paid='-1000.00')
+    assert _paid(takebacks(rows, *YEAR_2025, [y2024])) == D('-1000.00')
+    in_2026 = takebacks(rows, *YEAR_2026, [y2024, y2025])
+    assert [(t.storno_id, t.payment_id, t.paid) for t in in_2026] == [(second.id, p25[1].id, D('-1000.00'))]
+    # The bank kept 11.000,00 of Hausgeld in each year and no share: 12.000,00 + 11.000,00 + (R - 1.000,00) with R = 12.000,00.
+    assert D('12000.00') + D('11000.00') + (D('12000.00') + _paid(in_2026)) == D('11000.00') + D('11000.00') + D('12000.00')
+
+
+@pytest.mark.no_db
+def test_the_statement_of_the_year_of_the_storno_with_no_payment_of_its_own_credits_the_negative_total():
+    p24, p25 = _hausgeld_2024(), _hausgeld_2025()
+    rows, first, second = _three_years((p24, p25))
+    y2024 = _y('7200.00', period=YEAR_2024, finalized=FIN_2024)
+    y2025 = _y('6600.00', takeback_paid='-600.00')
+    # 2026 receives nothing: its total is -600,00, a negative paid Hausgeld, not 0,00.
+    assert asyncio.run(_service(rows + [first, second]).derive_hausgeld_total_for_period(
+        OWNER, *YEAR_2026, plan_soll=D('7200.00'), takebacks=takebacks(rows + [first, second], *YEAR_2026, [y2024, y2025]))) == D('-600.00')
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A correction of the crediting year: the Storno still counts on its booking day, not in the corrected year
+# ---------------------------------------------------------------------------------------------------------------
+def _credited(rows, *, period=YEAR_2025, finalizations=(), plan_soll='12000.00', reserve_in_full=False, previous=None):
+    """What the statement of the period credits (paid Hausgeld) when the finalizations of its period are `finalizations`."""
+    return asyncio.run(_service(rows).derive_hausgeld_total_for_period(
+        OWNER, *period, plan_soll=None if plan_soll is None else D(plan_soll), reserve_in_full=reserve_in_full,
+        previous=previous, finalizations=finalizations))
+
+
+@pytest.mark.no_db
+def test_the_correction_of_the_crediting_year_still_credits_what_the_finalized_statement_credited_and_the_years_add_up_to_the_bank():
+    rows = _hausgeld_2025()
+    storno = _storno(rows[11], booked_at=FEBRUARY)
+    everything = rows + [storno]
+    # 2025 was finalized on 01.02.2026 with 7.200,00; the December payment is returned on 10.02.2026; 2026 (receiving
+    # 1.200,00) takes 600,00 back; then 2025 is corrected. The bank kept 7.200,00 + 1.200,00 - 600,00 = 7.800,00.
+    took_back = _paid(takebacks(everything, *YEAR_2026, [_y('7200.00')]))
+    assert took_back == D('-600.00')
+    corrected = _credited(everything, plan_soll='7200.00', finalizations=(FINALIZED,))
+    assert corrected == D('7200.00')
+    assert corrected + D('1200.00') + took_back == D('7800.00')
+    # Before: the correction netted the pair (6.600,00) and 2026 still took 600,00 back: 7.200,00 for the 7.800,00 kept.
+    assert _credited(everything, plan_soll='7200.00') + D('1200.00') + took_back == D('7200.00')
+
+
+@pytest.mark.no_db
+def test_a_correction_calculated_before_the_year_of_the_storno_credits_the_same_and_the_storno_is_taken_back_once():
+    rows = _hausgeld_2025()
+    storno = _storno(rows[11], booked_at=FEBRUARY)
+    everything = rows + [storno]
+    # 2025 (01.02.2026) is corrected and the correction finalized on 20.02.2026, after the Storno of 10.02.2026, before 2026
+    # is calculated: the correction credits 7.200,00 as the statement it replaces did, 2026 reads the correction and takes
+    # the 600,00 back from it once, because the first statement of the period held the payment: 7.200,00 + 600,00 = 7.800,00.
+    assert _credited(everything, plan_soll='7200.00', finalizations=(FINALIZED,)) == D('7200.00')
+    correction = _y('7200.00', finalized=CORRECTION, earlier=(FINALIZED,))
+    in_2026 = takebacks(everything, *YEAR_2026, [correction])
+    assert [(t.storno_id, t.paid, t.credited_end) for t in in_2026] == [(storno.id, D('-600.00'), date(2025, 12, 31))]
+    assert D('7200.00') + D('1200.00') + _paid(in_2026) == D('7800.00')
+    # A correction of an earlier engine netted the pair (6.600,00) and holds the payment no more: nothing to take back,
+    # nothing refused, and the sum is the same, 6.600,00 + 1.200,00 = 7.800,00.
+    netted = _y('6600.00', finalized=CORRECTION)
+    assert takebacks(everything, *YEAR_2026, [netted]) == []
+
+
+@pytest.mark.no_db
+def test_a_pair_that_no_earlier_statement_of_the_period_held_nets_in_the_correction_as_before():
+    rows = _hausgeld_2025()
+    reversed_before = _storno(rows[11], booked_at=BETWEEN)  # booked 20.01.2026, before the finalization of 01.02.2026
+    assert _credited(rows + [reversed_before], plan_soll='7200.00', finalizations=(FINALIZED,)) == D('6600.00')
+    late = _row(HV, '600.00', '2025-12-05', (2025, 12), booked_at=AFTER)  # booked 01.03.2026: no statement saw it
+    reversal = _storno(late, booked_at=datetime(2026, 4, 1, 9, 0, tzinfo=timezone.utc))
+    assert _credited(_hausgeld_2025()[:11] + [late, reversal], plan_soll='7200.00', finalizations=(FINALIZED,)) == D('6600.00')
+    # With no earlier statement (the first calculation of the year) the pair nets whatever its dates are.
+    again = _hausgeld_2025()
+    assert _credited(again + [_storno(again[11], booked_at=FEBRUARY)], plan_soll='7200.00') == D('6600.00')
+
+
+@pytest.mark.no_db
+def test_a_correction_of_a_correction_credits_a_payment_that_only_the_second_statement_held():
+    rows = _hausgeld_2025()[:11]
+    thirteenth = _row(HV, '600.00', '2025-12-05', (2025, 12), booked_at=datetime(2026, 2, 5, 9, 0, tzinfo=timezone.utc))
+    storno = _storno(thirteenth, booked_at=datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc))
+    everything = rows + [thirteenth, storno]
+    # The first statement (01.02.2026) never saw the December payment (booked 05.02.2026), the correction (20.02.2026) held
+    # it and credited 7.200,00; the Storno of 01.03.2026 is for the statement of 2026. The correction of the correction credits
+    # 7.200,00 as well; with only the first statement it would net the pair.
+    assert _credited(everything, plan_soll='7200.00', finalizations=(FINALIZED, CORRECTION)) == D('7200.00')
+    assert _credited(everything, plan_soll='7200.00', finalizations=(FINALIZED,)) == D('6600.00')
+    second = _y('7200.00', finalized=CORRECTION, earlier=(FINALIZED,))
+    assert [(t.storno_id, t.paid) for t in takebacks(everything, *YEAR_2026, [second])] == [(storno.id, D('-600.00'))]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('payments,reversed_index,credited_with,credited_without', [
+    # Soll 12.000,00: the share of 1.000,00 covered the unpaid 1.000,00 of the finalized year and stays credited by the correction.
+    ([(HV, '11000.00'), (RN, '1000.00')], 1, '12000.00', '11000.00'),
+    # The share above the Soll was credited nothing: carried, it still adds nothing, the cap holds (Hausgeld 12.000,00).
+    ([(HV, '12000.00'), (RN, '1000.00')], 1, '12000.00', '12000.00'),
+    # A Hausgeld payment of 600,00 reversed: Hausgeld 12.000,00 less 600,00 would leave 600,00 unpaid for the share, which
+    # covers it, so both readings credit 12.000,00; carried, the payment counts and the share covers nothing.
+    ([(HV, '11400.00'), (HV, '600.00'), (RN, '1000.00')], 1, '12000.00', '12000.00'),
+])
+def test_the_cover_of_a_reserve_share_is_applied_to_the_payments_the_correction_carries(payments, reversed_index, credited_with, credited_without):
+    rows = [_row(payment_type, amount, f'2025-{month:02d}-05', (2025, month)) for month, (payment_type, amount) in enumerate(payments, 1)]
+    storno = _storno(rows[reversed_index], booked_at=FEBRUARY)
+    assert _credited(rows + [storno], finalizations=(FINALIZED,)) == D(credited_with)
+    assert _credited(rows + [storno]) == D(credited_without)
+
+
+@pytest.mark.no_db
+def test_the_levy_payments_of_a_correction_carry_a_payment_reversed_after_the_finalization():
+    levy = _row(LEVY, '800.00', '2025-03-15', (2025, 3))
+    storno = _storno(levy, booked_at=FEBRUARY)
+    service = _service([levy, storno])
+    assert asyncio.run(service.derive_special_levy_total_for_period(OWNER, *YEAR_2025, finalizations=(FINALIZED,))) == D('800.00')
+    assert asyncio.run(service.derive_special_levy_total_for_period(OWNER, *YEAR_2025)) == D('0.00')
+    # The Storno of 10.02.2026 is for 2026, which takes the credit of 800,00 back: -800,00.
+    assert _paid(takebacks([levy, storno], *YEAR_2026, [_y('0.00', soll='0.00', levy='800.00')])) == D('0.00')
+    assert [t.levy for t in takebacks([levy, storno], *YEAR_2026, [_y('0.00', soll='0.00', levy='800.00')])] == [D('-800.00')]
+
+
+@pytest.mark.no_db
+def test_after_a_year_counted_by_the_assigned_month_the_transition_decides_and_nothing_is_carried():
+    pair = _row(HV, '600.00', '2026-01-05', (2026, 1))
+    storno = _storno(pair, booked_at=datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc))
+    previous = _frozen('0.00')
+    assert _credited([pair, storno], period=YEAR_2026, finalizations=(FINALIZED,), previous=previous) == D('0.00')
+    assert _credited([pair, storno], period=YEAR_2026, finalizations=(FINALIZED,)) == D('600.00')
+
+
+@pytest.mark.no_db
+def test_carrying_leaves_the_payment_rows_and_the_payments_nobody_held_as_they_are():
+    rows = _hausgeld_2025()
+    storno = _storno(rows[11], booked_at=FEBRUARY)
+    everything = rows + [storno]
+    assert carried_payments(everything, *YEAR_2025, ()) is everything
+    # A statement finalized before the payments were booked held none of them.
+    assert carried_payments(everything, *YEAR_2025, (datetime(2026, 1, 1, tzinfo=timezone.utc),)) is everything
+    carried = carried_payments(everything, *YEAR_2025, (FINALIZED,))
+    assert [p.id for p in carried] == [p.id for p in rows]  # the Storno is left out, the payment is kept
+    assert (rows[11].reversed_by_id, carried[11].reversed_by_id, carried[11].amount, carried[11].value_date) == (
+        storno.id, None, D('600.00'), date(2025, 12, 5))
+    # A payment of another year is not carried by the statement of this one.
+    assert carried_payments(everything, *YEAR_2026, (FINALIZED,)) is everything
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -545,11 +774,14 @@ class _Session:
         return _Rows(self.payments)
 
 
-def _statement_row(paid='7200.00', *, version='m4.17.0', soll='7200.00', owners=(OWNER,), period=YEAR_2025):
+def _statement_row(paid='7200.00', *, version='m4.17.0', soll='7200.00', owners=(OWNER,), period=YEAR_2025, finalized=FINALIZED,
+                   takebacks=None, current=True):
     inputs = {'paid_advances': [{'owner_profile_id': str(owner), 'paid_total': paid} for owner in owners],
               'plan_advances': [] if soll is None else [{'owner_profile_id': str(owner), 'plan_advance_total': soll} for owner in owners]}
-    return SimpleNamespace(period_start=period[0], period_end=period[1], finalized_at=FINALIZED, engine_version=version,
-                           inputs=json.dumps(inputs))
+    if takebacks is not None:
+        inputs['payment_takebacks'] = takebacks
+    return SimpleNamespace(period_start=period[0], period_end=period[1], finalized_at=finalized, engine_version=version,
+                           inputs=json.dumps(inputs), current=current)
 
 
 async def _holders(subject):
@@ -577,7 +809,72 @@ def test_the_repository_reads_the_statements_and_stornos_of_the_property_of_the_
         assert params['org'] == org and params['property'] == property_id, sql
         assert 'organization_id=:org' in sql and 'property_id=:property' in sql, sql
     assert "AT TIME ZONE 'Europe/Berlin'" in session.asked[1][0] and session.asked[1][1]['start'] == YEAR_2026[0]
-    assert 'superseded_by_id IS NULL' in session.asked[0][0] and "status='finalized'" in session.asked[0][0]
+    assert 'superseded_by_id IS NULL AS current' in session.asked[0][0] and "status='finalized'" in session.asked[0][0]
+
+
+@pytest.mark.no_db
+def test_the_repository_reads_what_a_statement_took_back_itself_so_that_the_next_year_is_reproduced():
+    p24, p25 = _hausgeld_2024(), _hausgeld_2025()
+    rows, first, second = _three_years((p24, p25))
+    other = uuid.UUID(int=99)
+    y2024 = _statement_row('7200.00', period=YEAR_2024, finalized=FIN_2024)
+    # What 2025 froze: 12 x 600,00 received less the 600,00 of December 2024 it took back (and a take-back of another owner,
+    # which is no part of this owner's figure).
+    entry = {'payment_id': str(uuid.uuid4()), 'storno_id': str(uuid.uuid4()), 'payment_type': HV, 'levy': '0.00'}
+    y2025 = _statement_row('6600.00', version='m4.18.0', takebacks=[
+        {**entry, 'owner_profile_id': str(OWNER), 'paid': '-600.00'}, {**entry, 'owner_profile_id': str(other), 'paid': '-9.00'}])
+    found, refused, _, _, _ = _read([y2024, y2025], rows + [first, second])
+    assert refused == {} and [(item.storno_id, item.paid, item.credited_start) for item in found[OWNER]] == [
+        (second.id, D('-600.00'), date(2025, 1, 1))]
+    # Without the entry nothing explains the 600,00 of difference: the figure is not reproduced and the year refuses.
+    found, refused, _, _, _ = _read([y2024, _statement_row('6600.00', version='m4.18.0')], rows + [first, second])
+    assert found == {} and refused[OWNER].field == 'paid_advances' and refused[OWNER].credit.period_start == date(2025, 1, 1)
+
+
+@pytest.mark.no_db
+def test_a_correction_of_m4_18_0_credits_what_the_statement_it_replaces_credited_and_an_older_one_netted_the_pair():
+    rows = _hausgeld_2025()
+    storno = _storno(rows[11], booked_at=FEBRUARY)
+    replaced = _statement_row('7200.00', version='m4.18.0', current=False)  # superseded by the correction, finalized 01.02.2026
+    correction = _statement_row('7200.00', version='m4.18.0', finalized=CORRECTION)
+    found, refused, _, _, _ = _read([replaced, correction], rows + [storno])
+    assert refused == {} and [(item.storno_id, item.paid) for item in found[OWNER]] == [(storno.id, D('-600.00'))]
+    assert [(c.finalized_at, c.earlier) for c in _credit_chain(replaced, correction)] == [(CORRECTION, (FINALIZED,))]
+    # The correction of an older engine netted the pair, froze 6.600,00 and held the payment no more.
+    older = _statement_row('6600.00', version='m4.17.0', finalized=CORRECTION)
+    found, refused, _, _, _ = _read([replaced, older], rows + [storno])
+    assert (found, refused) == ({}, {})
+    assert [(c.finalized_at, c.earlier) for c in _credit_chain(replaced, older)] == [(CORRECTION, ())]
+    # While its correction is only a draft, the statement it replaces is still the one in force: 2026 calculated now takes
+    # the 600,00 back from it, and the correction (which credits the same 7.200,00) finds it taken back when it is finalized.
+    found, refused, _, _, _ = _read([replaced], rows + [storno])
+    assert refused == {} and [(item.storno_id, item.paid) for item in found[OWNER]] == [(storno.id, D('-600.00'))]
+    assert [(c.finalized_at, c.earlier) for c in _credit_chain(replaced)] == [(FINALIZED, ())]
+
+
+def _credit_chain(*statements):
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+
+    session = _Session(statements, (), [])
+    return asyncio.run(WegPaymentYearRepository(session, uuid.uuid4()).credited_statements(uuid.uuid4(), None, YEAR_2026[0]))
+
+
+@pytest.mark.no_db
+def test_the_finalization_times_of_the_earlier_statements_are_read_for_the_period_only_and_by_value_date_only():
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+
+    first, second, third = (datetime(2026, 2, day, tzinfo=timezone.utc) for day in (1, 5, 20))
+    session = _Session([SimpleNamespace(finalized_at=first, engine_version='m4.11.0'),
+                        SimpleNamespace(finalized_at=second, engine_version='m4.17.0'),
+                        SimpleNamespace(finalized_at=third, engine_version='m4.18.0')], (), [])
+    property_id, org = uuid.uuid4(), uuid.uuid4()
+    found = asyncio.run(WegPaymentYearRepository(session, org).earlier_finalizations(property_id, None, *YEAR_2025))
+    assert found == (second, third)  # the statement of the assigned month credited other payments
+    (sql, params), = session.asked
+    assert params == {'org': org, 'property': property_id, 'scope': None, 'start': YEAR_2025[0], 'end': YEAR_2025[1]}
+    assert 'organization_id=:org' in sql and 'property_id=:property' in sql and "status='finalized'" in sql
+    assert 'period_start=CAST(:start AS date) AND r.period_end=CAST(:end AS date)' in sql
+    assert 'superseded_by_id' not in sql  # a superseded statement credited the payments it held too
 
 
 @pytest.mark.no_db

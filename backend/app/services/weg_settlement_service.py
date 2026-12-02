@@ -718,7 +718,7 @@ class WegSettlementService:
     async def derive_paid_advances(
         self, economic_plan_id: uuid.UUID, period_year: int,
         period_start: date | None = None, period_end: date | None = None,
-        takebacks: dict | None = None,
+        takebacks: dict | None = None, finalizations: tuple[datetime, ...] | None = None,
     ) -> list["ManualOwnerAdvance"]:
         """Read net booked Hausgeld by assigned owner, object and period (value date, since m4.12.0, #904).
 
@@ -730,7 +730,9 @@ class WegSettlementService:
 
         A payment credited by a finalized statement and reversed after its finalization is a negative payment of the
         statement whose period contains the booking day of the Storno (#916, engine m4.18.0); `takebacks` are those
-        (`PaymentService.derive_takebacks`), read here when not given.
+        (`PaymentService.derive_takebacks`), read here when not given. A correction of the period counts such a
+        payment as credited and leaves its Storno out: `finalizations` are the finalization times of the earlier
+        statements of the period (`PaymentService.derive_finalizations`), read here when not given.
         """
         from app.services.payment_service import PaymentService
 
@@ -748,6 +750,8 @@ class WegSettlementService:
         previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
         if takebacks is None:
             takebacks = await pay_svc.derive_takebacks(plan.property_id, scope_id, start, end)
+        if finalizations is None:
+            finalizations = await pay_svc.derive_finalizations(plan.property_id, scope_id, start, end)
         coverage = CoverageDeclarationRepository(self._session, self._org_id)
         owner_ids = await coverage.owner_ids(subject)
         # An owner on the roster who holds no unit in the period but owned one at another time has no Soll: his
@@ -761,7 +765,7 @@ class WegSettlementService:
             total = await pay_svc.derive_hausgeld_total_for_period(
                 uuid.UUID(owner_id), start, end, property_id=plan.property_id,
                 plan_soll=plan_soll.get(uuid.UUID(owner_id)), previous=previous,
-                takebacks=takebacks.get(uuid.UUID(owner_id), ()),
+                takebacks=takebacks.get(uuid.UUID(owner_id), ()), finalizations=finalizations,
                 reserve_in_full=reserve_credited_in_full(
                     holds_unit=unit_owners.get(owner_id, False), ever_owned=owner_id in unit_owners,
                     plan_soll=plan_soll.get(uuid.UUID(owner_id), Decimal('0.00'))))
@@ -842,13 +846,14 @@ class WegSettlementService:
         scope = await reserves.repo.current_scope(run)
         scope_id = scope.id if scope is not None else None
         takebacks = await pay_svc.derive_takebacks(run.property_id, scope_id, run.period_start, run.period_end)
+        finalizations = await pay_svc.derive_finalizations(run.property_id, scope_id, run.period_start, run.period_end)
         booked = await self.derive_paid_advances(
-            run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, takebacks)
+            run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, takebacks, finalizations)
         paid = tuple(
             OwnerAdvanceInput(owner_profile_id=p.owner_profile_id, plan_advance_total=p.paid_total)
             for p in booked
         )
-        special_levies, levy_paid = await self._levy_inputs(run, reserves, pay_svc, expected_owners, takebacks)
+        special_levies, levy_paid = await self._levy_inputs(run, reserves, pay_svc, expected_owners, takebacks, finalizations)
         plan_rows = await reserves.repo.plan_rows(plan)
         previous = await self._previous_assigned_month_statement(run.property_id, scope_id, run.period_start)
 
@@ -991,6 +996,7 @@ class WegSettlementService:
 
     async def _levy_inputs(
         self, run: SettlementRun, reserves: ReserveLedgerService, pay_svc, roster: set[str], takebacks: dict,
+        finalizations: tuple[datetime, ...],
     ) -> tuple[tuple[OwnerLevyInput, ...], tuple[OwnerAdvanceInput, ...]]:
         """The special levies falling due in the period and what each owner paid on them (#405).
 
@@ -1015,7 +1021,7 @@ class WegSettlementService:
         for owner_id in sorted(roster | {str(levy.owner_profile_id) for levy in levies}):
             total = await pay_svc.derive_special_levy_total_for_period(
                 uuid.UUID(owner_id), run.period_start, run.period_end, property_id=run.property_id, previous=previous,
-                takebacks=takebacks.get(uuid.UUID(owner_id), ()))
+                takebacks=takebacks.get(uuid.UUID(owner_id), ()), finalizations=finalizations)
             if total:
                 paid.append(OwnerAdvanceInput(owner_profile_id=uuid.UUID(owner_id), plan_advance_total=total))
         return levies, tuple(paid)
