@@ -208,7 +208,7 @@ class InvoiceDocumentService:
         if original_cost is not None:
             # The one rule: the new version goes to the end of the chain of corrections that starts at the receipt's cost item.
             destination = await self._correction_end(original_cost)
-            if destination.status != "confirmed" and destination_id != destination.id:
+            if destination.status not in ("confirmed", "rejected") and destination_id != destination.id:
                 raise HTTPException(409, {"code": "receipt_destination_mismatch", "message":
                     "Die neue Version des Belegs kann nur an die letzte, noch nicht bestätigte Kostenposition seiner "
                     "Korrekturkette angehängt werden. Bitte den Beleg neu laden und es erneut versuchen."})
@@ -226,6 +226,13 @@ class InvoiceDocumentService:
                 "dieser Korrektur erstellen." if correction_of_original else
                 "Die Kostenposition ist bestätigt und unveränderbar. Eine neue Version des Belegs kann nur an eine "
                 "Korrektur der Kostenposition angehängt werden. Bitte zuerst eine Korrektur der Kostenposition erstellen."})
+        if destination and destination.status == "rejected":
+            # A rejected correction is no cost: the chain has no open end, so the receipt keeps its version until a new
+            # correction is made (from the last confirmed content, see CostEntryService.create_correction_version).
+            raise HTTPException(409, {"code": "cost_correction_rejected", "message":
+                "Die letzte Korrektur der Kostenposition wurde verworfen. Eine neue Version des Belegs kann nur an eine "
+                "noch nicht bestätigte Korrektur angehängt werden. Bitte zuerst eine neue Korrektur der Kostenposition "
+                "erstellen."})
         if destination_id:
             attached = await self._repo.get_active_for_cost_entry(destination_id)
             if attached and attached.id != old_active.id:

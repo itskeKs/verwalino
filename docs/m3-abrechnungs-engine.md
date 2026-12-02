@@ -358,7 +358,7 @@ their dates, amounts and hashes.
 
 | Existing foundation | How M3 uses it |
 | --- | --- |
-| `cost_entry` with `service_period_from/_to`, separate `owner_/tenant_distribution_key`, `tenant_apportionable`, `apportionable_tenant_amount`, active chain (`status='confirmed' AND superseded_by_id IS NULL`) | **Sole** cost source of the engine. Only **active, confirmed** entries are settled (m2 §3.4). |
+| `cost_entry` with `service_period_from/_to`, separate `owner_/tenant_distribution_key`, `tenant_apportionable`, `apportionable_tenant_amount`, the countable item of its correction chain (the last confirmed item, `repositories/cost_chain.py`) | **Sole** cost source of the engine. Only the **countable** entries are settled: a correction that is open or was rejected counts for nothing and the confirmed item before it keeps counting (m2 §3.4, #991). |
 | `unit` (`area`, `heated_area`, `mea`, `usage_type`) | Distribution base quantities per unit. |
 | `ownership_history` (temporal, EXCLUDE, `mea_share`, gaps/co-ownership allowed) | Owner assignment per day → vacancy addressee (M3), owner sphere (M4). |
 | `lease_agreement` (temporal, EXCLUDE per unit, `base_rent`, `advance_payment`) | Tenant periods per unit; gap = vacancy. `advance_payment` = default advance payment (§7). |

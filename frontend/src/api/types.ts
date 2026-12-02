@@ -765,6 +765,8 @@ export interface CostEntry {
   confirmed_at: string | null;
   confirmed_by: string | null;
   superseded_by_id: string | null;
+  /** The item of this item's correction chain that settlements, exports and reports count; null when none does. */
+  counted_entry_id?: string | null;
   bank_open_amount?: string | null;
 }
 

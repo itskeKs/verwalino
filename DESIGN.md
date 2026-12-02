@@ -3079,6 +3079,41 @@ frontend the "before" files):
 | Card with two corrections, the last one open (before: the card of the row above, which reads only the first correction; after: the upload goes to the last correction) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-360.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-360.png) |
 | Page after the upload past a confirmed correction (before: not reachable, the upload was refused; after: the new version attached to the last correction) | — | — | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-360.png) |
 
+### Cost item: which version of a correction chain counts (#991)
+
+A cost item is corrected by a new item (the correction); only a confirmed correction replaces the item before it. The cost item
+screen (`/kosten/:id`) therefore says, above the details, which version of the chain counts in the statements, the DATEV export
+and the reports (the last confirmed one; `counted_entry_id` of `GET /api/cost-entries/:id`), in a card of the colours of the existing
+„ersetzt“ notice:
+
+- a **rejected** correction: „Diese Korrektur wurde verworfen und wird nicht gezählt. Gezählt wird die bestätigte Version über
+  100,00 €: Zur bestätigten Version.“ (the link goes to that version; without its amount, when it cannot be read, the sentence
+  names the version and the link only). The actions are „Neue Korrektur erstellen“ (only when nothing follows the rejected
+  correction and a confirmed version exists; no „Bestaetigen“, a rejected item is never confirmed). The form „Korrekturversion
+  erstellen“ then starts from the confirmed version, not from what was rejected, and says so: „Die neue Korrektur geht von der
+  bestätigten Version über 100,00 € aus. Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD).“
+  If a correction followed the rejected one, the card adds „Danach wurde eine neue Korrektur erstellt.“ with a link;
+- an **open** correction (`needs_review`): „Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. Gezählt wird die
+  bestätigte Version über 100,00 €: Zur bestätigten Version.“ beside „Bestaetigen“ and „Verwerfen“;
+- the **confirmed** item whose later correction is not confirmed: „Diese Version gilt weiterhin und wird in Abrechnungen, Exporten
+  und Berichten gezählt. Die spätere Korrekturversion ist nicht bestätigt.“ with a link to the correction;
+- a **confirmed** item that a confirmed correction replaced: „Diese Position wurde ersetzt. Gezählt wird die bestätigte Version über
+  90,00 €: Zur bestätigten Version.“ The link goes to the version that counts (`counted_entry_id`, the last confirmed one of the chain),
+  never to the item's own forward pointer, which stays on the first correction of the chain and may be a rejected one (a confirmed
+  row is never rewritten); without the amount, when that version cannot be read, the sentence names the version and the link only;
+- an entry that was never confirmed names no chain and offers no correction.
+
+Screenshots come from the real-browser scenario `features/rejected_correction_counts.feature` on the test database with synthetic data
+(`VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same run with `VERWALINO_CAPTURE_STATE=before` against the previous
+frontend the "before" files):
+
+| Cost item screen (#991) | Before, 1280 px | Before, 360 px | After, 1280 px | After, 360 px |
+|---|---|---|---|---|
+| Rejected correction (before: the status badge „Verworfen“ only, no word about what counts, no way to correct again) | [view](docs/assets/design/rejected-correction/rejected-page-before-1280.png) | [view](docs/assets/design/rejected-correction/rejected-page-before-360.png) | [view](docs/assets/design/rejected-correction/rejected-page-after-1280.png) | [view](docs/assets/design/rejected-correction/rejected-page-after-360.png) |
+| Confirmed item whose correction was rejected (before: „Diese Position wurde ersetzt durch Korrekturversion.“, as if the correction counted) | [view](docs/assets/design/rejected-correction/confirmed-page-before-1280.png) | [view](docs/assets/design/rejected-correction/confirmed-page-before-360.png) | [view](docs/assets/design/rejected-correction/confirmed-page-after-1280.png) | [view](docs/assets/design/rejected-correction/confirmed-page-after-360.png) |
+| Form „Korrekturversion erstellen“ on the rejected correction (before: not reachable) | — | — | [view](docs/assets/design/rejected-correction/new-correction-form-after-1280.png) | [view](docs/assets/design/rejected-correction/new-correction-form-after-360.png) |
+| The new correction, open (before: not reachable) | — | — | [view](docs/assets/design/rejected-correction/new-correction-page-after-1280.png) | [view](docs/assets/design/rejected-correction/new-correction-page-after-360.png) |
+
 ### Inbox processing: outcomes, evidence and usage (#501)
 
 The documents of the inbox are read by the organization's two models like invoices (`declarations/intake_pipeline.py`); the

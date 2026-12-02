@@ -925,7 +925,7 @@ the run's period it lies on; what none of them charged is charged by the next st
 account** of the run's accounting scope: type `LAUFEND` or `RUECKLAGE`, never `KAUTION`, never an account of another scope.
 The amount is minus the bank amount and the year is the line's value date. The evidence follows the correction chain of the
 cost (`superseded_by_id`, and `bank_coverage_successor_id` for a reviewed regrouping, by the rule of `bank_cost_next` of
-migration 0172, walked in Python by `WegCostPaymentRepository.current_cost_of`; no migration). A reserve payout of type
+migration 0172, walked in Python by `WegCostPaymentRepository.current_cost_of`, which ends at the last CONFIRMED item it passes so that a correction that is open or was rejected does not take what an earlier statement charged for the confirmed item before it, #991; no migration). A reserve payout of type
 `RUECKLAGENENTNAHME` is a **transfer that tops up the current account, not an expense** (owner decision of 2026-11-28): it is
 never evidence; the expense is the payment to the supplier from the current account. A refund or credit note cannot be linked to
 a cost and does not reduce it.

@@ -174,27 +174,37 @@ class WegCostPaymentRepository:
 
         The rule of `bank_cost_next` (migration 0172): a version points to its explicit
         `bank_coverage_successor_id`, otherwise to `superseded_by_id` unless it belongs to a reviewed
-        split (`intake_reviewed`), which has no implicit successor. A current cost maps to itself; a
-        version of a reviewed split without a successor maps to None.
+        split (`intake_reviewed`), which has no implicit successor. The walk ends at the last CONFIRMED
+        item it passes (`repositories/cost_chain.py`): a correction that is open or was rejected is not a
+        cost, so what an earlier statement charged for the confirmed item before it still belongs to that
+        item. A current cost maps to itself; a version of a reviewed split without a successor maps to None.
         """
         rows = await self._session.execute(text(
-            "SELECT c.id, c.superseded_by_id, c.bank_coverage_successor_id, EXISTS("
+            "SELECT c.id, c.status, c.superseded_by_id, c.bank_coverage_successor_id, EXISTS("
             "  SELECT 1 FROM document_cost_link l JOIN allocation_set s "
             "    ON s.organization_id=l.organization_id AND s.id=l.allocation_set_id "
             "  WHERE l.organization_id=c.organization_id AND l.cost_entry_id=c.id AND s.kind='intake_reviewed') AS reviewed "
-            "FROM cost_entry c WHERE c.organization_id=:org AND c.property_id=:property AND c.superseded_by_id IS NOT NULL"),
+            "FROM cost_entry c WHERE c.organization_id=:org AND c.property_id=:property AND (c.superseded_by_id IS NOT NULL "
+            "  OR EXISTS(SELECT 1 FROM cost_entry p WHERE p.organization_id=c.organization_id AND p.superseded_by_id=c.id))"),
             {"org": self._org_id, "property": property_id})
         following: dict[uuid.UUID, uuid.UUID | None] = {}
+        confirmed: dict[uuid.UUID, bool] = {}
         for row in rows:
+            confirmed[row.id] = row.status == "confirmed"
+            if row.superseded_by_id is None:
+                continue  # the end of a chain: only its status matters
             if row.bank_coverage_successor_id is not None:
                 following[row.id] = row.bank_coverage_successor_id
             else:
                 following[row.id] = None if row.reviewed else row.superseded_by_id
 
         def current(cost_id: uuid.UUID) -> uuid.UUID | None:
+            counted = None
             for _ in range(_MAX_CHAIN):
+                if confirmed.get(cost_id, True):  # an item outside every correction chain is a confirmed cost
+                    counted = cost_id
                 if cost_id not in following:
-                    return cost_id
+                    return counted if counted is not None else cost_id
                 cost_id = following[cost_id]
                 if cost_id is None:
                     return None

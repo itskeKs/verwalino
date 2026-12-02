@@ -338,3 +338,31 @@ async def test_datev_current_projection_all_types_storno_corrections_and_zero(mi
     assert {r['counter_account'] for r in data['rows'] if r['source_type']=='payment'} == {str(2200+i) for i in range(7)}
     assert next(r for r in data['rows'] if r['source_type']=='cost')['side'] == 'H'
     assert await snapshot(ids) == before
+
+
+@pytest.mark.asyncio
+async def test_datev_counts_the_last_confirmed_cost_while_its_correction_is_open_or_rejected(migrator_session, scope_seed):
+    """Issue #991: a correction that is open or was rejected counts for nothing, the confirmed cost before it keeps counting."""
+    ids = await fixture(migrator_session, scope_seed, bound=False)
+    # Three chains, worked out by hand: 100 (its correction was rejected) + 200 (its correction is open) + 320 (the last
+    # confirmed of two corrections, the third rejected) = 620; the 80, 210, 300 and the 310 are not counted.
+    chains = [[('100', 'confirmed'), ('80', 'rejected')], [('200', 'confirmed'), ('210', 'needs_review')],
+              [('300', 'confirmed'), ('320', 'confirmed'), ('310', 'rejected')]]
+    counted, category = [], None
+    for chain in chains:
+        keys = []
+        for amount, status in chain:
+            key, category = await cost(migrator_session, ids, amount, status=status, day='2026-01-02')
+            keys.append(key)
+        for before, after in zip(keys, keys[1:]):
+            await migrator_session.execute(text('UPDATE cost_entry SET superseded_by_id=:after WHERE id=:before'), {'before': before, 'after': after})
+        counted.append(next(key for key, (_, status) in reversed(list(zip(keys, chain))) if status == 'confirmed'))
+    await ready(migrator_session, ids)
+    await grant(ids, ['read', 'export'])
+    body = {**configuration(ids, category), 'accounting_scope_id': None, 'bank_accounts': {}, 'payment_accounts': {}}
+    async with client(ids) as api:
+        response = await api.post('/api/reports/datev/preview', json=body)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert (data['cost_total'], len(data['rows'])) == ('620.00', 3)
+    assert {row['source_id'] for row in data['rows']} == {str(key) for key in counted}
