@@ -132,6 +132,20 @@ def test_a_dot_that_can_be_a_thousands_dot_is_refused_and_names_the_decimal_comm
     assert f"„{typed.strip()}“" in message and typed.strip().replace(".", "") in message
 
 
+# Both readings of the typed text are offered side by side, each derived from it, and no generic example: the whole
+# number without the dot, and the same digits with the decimal comma. The values are written out, not computed.
+@pytest.mark.parametrize("typed,whole,comma", [
+    ("1.000", "1000", "1,000"), ("12.125", "12125", "12,125"), ("12.500", "12500", "12,500"),
+    ("999.999", "999999", "999,999"), ("100.000", "100000", "100,000"), (" 5.001 ", "5001", "5,001"),
+])
+def test_the_refusal_offers_both_readings_of_the_typed_share(typed, whole, comma):
+    with pytest.raises(HTTPException) as refused:
+        _corrected_share(typed)
+    assert refused.value.detail["message"] == (
+        f"Der MEA-Anteil „{typed.strip()}“ ist nicht eindeutig. Schreiben Sie {whole}, wenn der Punkt ein "
+        f"Tausenderpunkt ist, oder {comma} mit Dezimalkomma, wenn er ein Dezimalpunkt ist.")
+
+
 @pytest.mark.parametrize("typed,stored", [
     ("30.0", "30.000000"), ("0.333", "0.333000"), ("0,5", "0.500000"), ("1000", "1000.000000"),
     ("300.000000", "300.000000"), ("12.125000", "12.125000"), ("12,125", "12.125000"),  # what the API returns, and the prefill

@@ -15,7 +15,11 @@ ROOT = Path(__file__).resolve().parents[3]
 scenarios(str(ROOT / "features/ownership_share_notation.feature"))
 pytestmark = pytest.mark.usefixtures("period_data_cleanup")
 REASON = "Synthetic MEA share notation"
-REFUSAL_WORDS = ("Tausenderpunkt", "Dezimalkomma")
+
+
+def offered_readings(whole, decimal):
+    """The two readings the refusal offers side by side, as the user reads them."""
+    return f"Schreiben Sie {whole}, wenn der Punkt ein Tausenderpunkt ist, oder {decimal} mit Dezimalkomma, wenn er ein Dezimalpunkt ist."
 
 
 @given(parsers.parse("a WEG unit of {mea:d} MEA and an owner who is not yet assigned to it"))
@@ -57,23 +61,27 @@ def owner_assigned(world, share):
 
 @when(parsers.parse('the manager assigns the owner to the unit from 1 January 2020 with the MEA share "{typed}"'))
 def assign(world, typed):
+    world.data["share"]["typed"] = typed
     world.act("POST", "/api/ownership", json=ownership_body(world, typed))
 
 
 @when(parsers.parse('the manager corrects the entry to the MEA share "{typed}"'))
 def correct(world, typed):
     entry = world.data["share"]["entry"]
+    world.data["share"]["typed"] = typed
     world.act("POST", f"/api/ownership/{entry['id']}/correction",
               json={"valid_from": entry["valid_from"], "mea_share": typed})
 
 
-@then("the manager is told to write the MEA share without a thousands dot and with a decimal comma")
-def told_to_write_a_comma(world):
+@then(parsers.parse('the manager is offered the whole number "{whole}" and the decimal "{decimal}" for the MEA share'))
+def offered_both_readings(world, whole, decimal):
     assert world.response.status_code == 422, world.describe_response()
     detail = world.response.json()["detail"]
     code = "ownership_correction_share" if world.call.endswith("/correction") else "ownership_share"
     assert detail["code"] == code, world.describe_response()
-    assert all(word in detail["message"] for word in REFUSAL_WORDS) and detail["message"].endswith("."), detail["message"]
+    message = detail["message"]
+    assert message.startswith(f"Der MEA-Anteil „{world.data['share']['typed']}“ ist nicht eindeutig. "), message
+    assert offered_readings(whole, decimal) in message and "zum Beispiel" not in message, message
 
 
 @then("the unit has no owner")
@@ -145,18 +153,16 @@ async def assign_on_page(browser_world, typed, width):
     await capture(browser_world.page, "refusal", width, heading)
 
 
-async def refusal_in_view(browser_world):
+async def refusal_in_view(browser_world, whole, decimal):
     page = browser_world.page
-    refusal = page.locator("p.error-text")
-    for word in REFUSAL_WORDS:
-        await expect(refusal).to_contain_text(word)
+    await expect(page.locator("p.error-text")).to_contain_text(offered_readings(whole, decimal))
     await expect((await owner_form(browser_world)).get_by_label("MEA-Anteil", exact=True)).to_have_value("1.000")
     await expect(page.get_by_text("Keine Eigentumshistorie vorhanden.", exact=True)).to_be_visible()
 
 
-@then("the form refuses the share with a sentence that names the decimal comma and nothing is saved")
-def form_refuses(browser_world):
-    browser_world.run(refusal_in_view(browser_world))
+@then(parsers.parse('the form refuses the share, offers the whole number "{whole}" and the decimal "{decimal}", and nothing is saved'))
+def form_refuses(browser_world, whole, decimal):
+    browser_world.run(refusal_in_view(browser_world, whole, decimal))
     assert entries(browser_world.world) == []  # the API is asked outside the browser's loop
 
 

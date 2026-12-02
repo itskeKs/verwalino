@@ -827,8 +827,10 @@ data and booked payments are not overwritten, finalized settlements remain froze
 form's German notation: a decimal comma (`0,5`, `12,125`) or the decimal dot of the API (`30.0`,
 `0.333`, `300.000000`), at most six decimals once rounded. A dot that can be a German thousands dot is
 **refused, never guessed**: one to three digits before it (the first not a zero), exactly three after it and no
-comma, so `1.000`, `12.500` and `999.999` answer 422 with a German sentence that names the decimal comma
-(`ownership_share` when an owner is assigned, `ownership_correction_share` when an entry is corrected;
+comma, so `1.000`, `12.500` and `999.999` answer 422 with a German sentence that offers both readings of the
+typed text, each derived from it („Schreiben Sie 12125, wenn der Punkt ein Tausenderpunkt ist, oder 12,125 mit
+Dezimalkomma, wenn er ein Dezimalpunkt ist.“ for `12.125`; `ownership_share` when an owner is assigned,
+`ownership_correction_share` when an entry is corrected;
 nothing is stored), because `1.000` read as a decimal would store 1 instead of one thousand. The six
 decimals the API returns (`12.125000`) are no thousands dot and still round-trip. `1,000` (a comma, then three
 digits) stays a decimal comma and means 1. The dialog „Eintrag korrigieren“ pre-fills the stored share with the

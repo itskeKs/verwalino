@@ -186,9 +186,9 @@ def _corrected_share(value: str | None, code: str = "ownership_correction_share"
     typed = value.strip()
     if THOUSANDS_DOT.fullmatch(typed):
         raise _correction_refusal(422, code,
-            f"Der MEA-Anteil „{typed}“ ist nicht eindeutig: Der Punkt könnte ein Tausenderpunkt oder ein Dezimalpunkt sein. "
-            f"Bitte schreiben Sie den Anteil ohne Tausenderpunkt, zum Beispiel {typed.replace('.', '')}, "
-            "und Nachkommastellen mit Dezimalkomma, zum Beispiel 0,5.")
+            f"Der MEA-Anteil „{typed}“ ist nicht eindeutig. Schreiben Sie {typed.replace('.', '')}, "
+            f"wenn der Punkt ein Tausenderpunkt ist, oder {typed.replace('.', ',')} mit Dezimalkomma, "
+            "wenn er ein Dezimalpunkt ist.")
     try:
         share = Decimal(typed.replace(",", "."))
         share = share.quantize(SHARE_STEP, rounding=ROUND_HALF_UP) if share.is_finite() and share.adjusted() < 7 else None

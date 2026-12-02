@@ -428,6 +428,9 @@ async def test_a_share_with_a_dot_that_can_be_a_thousands_dot_is_refused_and_not
     assert response.status_code == 422, response.text
     detail = response.json()["detail"]
     assert detail["code"] == "ownership_share" and "Tausenderpunkt" in detail["message"] and "Dezimalkomma" in detail["message"]
+    typed = typed.strip()  # both readings of what was typed, and no generic example
+    assert f"Schreiben Sie {typed.replace('.', '')}," in detail["message"] and f"oder {typed.replace('.', ',')} mit" in detail["message"]
+    assert "zum Beispiel" not in detail["message"]
     assert (await client_a_admin.get("/api/ownership", params={"unit_id": unit})).json() == []
 
 

@@ -546,10 +546,10 @@ New screens follow these page structures and use a German noun as their `h1`.
   stays in the open dialog as `role="alert"` with the entered values kept. The dialog pre-fills the stored
   share in the form's notation, with a decimal comma and without trailing zeros (“12,125”, “30”, “0,5”), so that
   saving it never sends a dot followed by three digits. A share typed that way (“1.000”, “12.500”) is refused in
-  the new-ownership form and in the correction with “Der MEA-Anteil „1.000“ ist nicht eindeutig: Der Punkt könnte
-  ein Tausenderpunkt oder ein Dezimalpunkt sein. Bitte schreiben Sie den Anteil ohne Tausenderpunkt, zum Beispiel
-  1000, und Nachkommastellen mit Dezimalkomma, zum Beispiel 0,5.”; the typed text stays in the field and
-  nothing is saved (screenshots below).
+  the new-ownership form and in the correction with “Der MEA-Anteil „1.000“ ist nicht eindeutig. Schreiben Sie 1000,
+  wenn der Punkt ein Tausenderpunkt ist, oder 1,000 mit Dezimalkomma, wenn er ein Dezimalpunkt ist.”: both readings of
+  the typed text side by side, each derived from it (for “12.125”: 12125 and 12,125), never a generic example; the typed
+  text stays in the field and nothing is saved (screenshots below).
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
