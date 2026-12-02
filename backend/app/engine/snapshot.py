@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from app.engine.payment_record import entries_payload
 from app.engine.types import (
     CHARGE_PAYMENT_YEAR,
     AssetReportResult,
@@ -452,6 +453,10 @@ def build_weg_snapshot_payload(
             **({"payment_transition": {
                 "previous_period": {"start": inp.previous_period[0].isoformat(), "end": inp.previous_period[1].isoformat()},
             }} if inp.previous_period else {}),
+            # The payments and Stornos the statement counted, per owner (engine m4.18.0, ADR 0018): `paid_advances` and
+            # `levy_paid` are the sums of their `paid` and `levy`. Always present, `[]` when it counted none; absent in
+            # the payload of every statement of an older engine, which is never rewritten.
+            "payment_record": entries_payload(inp.payment_record),
             "reserve": {
                 "opening_balance": _m(inp.reserve.opening_balance),
                 "withdrawals_total": _m(inp.reserve.withdrawals_total),

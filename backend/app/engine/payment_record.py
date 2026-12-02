@@ -86,23 +86,27 @@ class PaymentRecord:
         return self.levy_by_owner().get(owner_id, ZERO)
 
     def payload(self) -> list[dict]:
-        """The entries as the snapshot freezes them: ids and amounts as strings, `[]` for a record without entries."""
-        return [{
-            "owner_profile_id": str(e.owner_profile_id),
-            "movement_id": str(e.movement_id) if e.movement_id is not None else None,
-            "type": e.type, "role": e.role, "cash": _text(e.cash), "paid": _text(e.paid), "levy": _text(e.levy),
-        } for e in self.entries]
+        return entries_payload(self.entries)
 
 
 def _text(amount: Decimal) -> str:
     return format(amount.quantize(_CENT), "f")
 
 
+def entries_payload(entries: Iterable[RecordEntry]) -> list[dict]:
+    """The entries as the snapshot freezes them: ids and amounts as strings, `[]` for a record without entries."""
+    return [{
+        "owner_profile_id": str(e.owner_profile_id),
+        "movement_id": str(e.movement_id) if e.movement_id is not None else None,
+        "type": e.type, "role": e.role, "cash": _text(e.cash), "paid": _text(e.paid), "levy": _text(e.levy),
+    } for e in entries]
+
+
 def _sum_by_owner(entries: Iterable[RecordEntry], part: str) -> dict[uuid.UUID, Decimal]:
     totals: dict[uuid.UUID, Decimal] = {}
     for entry in entries:
         totals[entry.owner_profile_id] = totals.get(entry.owner_profile_id, ZERO) + getattr(entry, part)
-    return totals
+    return {owner: total.quantize(_CENT) for owner, total in totals.items()}
 
 
 def _signed(payment) -> Decimal:

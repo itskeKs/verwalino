@@ -12,7 +12,6 @@ assigned month; "P" the statement of 2026).
 """
 from __future__ import annotations
 
-import asyncio
 import random
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -26,8 +25,10 @@ from fastapi import HTTPException
 from psycopg2.extras import Json
 from sqlalchemy import text
 
+from app.engine.payment_record import build_payment_record
 from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.services.payment_service import PaymentService
+from app.services.weg_settlement_service import require_reproduced
 from tests.test_m4_weg import (
     HV, RN, SYNC_URL, _compute_statement, _derived, _draft_run, _figures, _finalize_statement, _next_statement_run,
     _owner_payment, _roster, _sell_unit, _single_unit_weg, _statement_values,
@@ -373,7 +374,6 @@ def test_only_what_the_finalized_year_credited_of_a_reversed_payment_is_taken_ba
 
 @pytest.mark.no_db
 def test_a_payer_whose_payment_of_the_finalized_year_was_booked_after_its_finalization_belongs_to_the_statement():
-    from app.engine.payment_transition import has_payments_to_settle
     # Received on 20.11.2025 for November 2025 and booked after 2025 was finalized: P catches it up.
     late = _row(HV, '600.00', '2025-11-20', (2025, 11), booked_at=AFTER)
     assert has_payments_to_settle([late], *YEAR_2026, Y) is True
@@ -383,7 +383,6 @@ def test_a_payer_whose_payment_of_the_finalized_year_was_booked_after_its_finali
 
 @pytest.mark.no_db
 def test_a_payer_whose_payment_of_the_finalized_year_was_reversed_afterwards_stays_on_the_statement():
-    from app.engine.payment_transition import has_payments_to_settle
     original = _row(HV, '600.00', '2025-12-15', (2025, 12))
     assert has_payments_to_settle([original, _storno(original, booked_at=AFTER)], *YEAR_2026, Y) is True
     reversed_early = _row(HV, '600.00', '2025-12-15', (2025, 12))
@@ -515,13 +514,28 @@ def _frozen(paid, *, levy=None, plan_soll='12000.00', listed=True):
         levy_paid={OWNER: Decimal(levy)} if levy else {})
 
 
+def _record(rows, previous, *, plan_soll=None, in_full=False):
+    """The payment record of the owner's statement 2026 (`app.engine.payment_record`), as the repository builds it."""
+    return build_payment_record(rows, *YEAR_2026, previous=previous, plan_soll={} if plan_soll is None else {OWNER: plan_soll},
+                                unit_owners={OWNER: not in_full})
+
+
+def has_payments_to_settle(rows, start, end, previous, *, in_full=False):
+    """Whether the statement names the owner as a payer: the roster of a statement reads the payers of the record."""
+    assert (start, end) == YEAR_2026
+    return OWNER in _record(rows, previous, in_full=in_full).payers
+
+
 def _hausgeld(rows, previous):
-    return asyncio.run(_service(rows).derive_hausgeld_total_for_period(
-        OWNER, *YEAR_2026, plan_soll=Decimal('12000.00'), previous=previous))
+    record = _record(rows, previous, plan_soll=Decimal('12000.00'))
+    require_reproduced(record, previous, [str(OWNER)], 'paid_advances')
+    return record.paid(OWNER)
 
 
 def _levy(rows, previous):
-    return asyncio.run(_service(rows).derive_special_levy_total_for_period(OWNER, *YEAR_2026, previous=previous))
+    record = _record(rows, previous)
+    require_reproduced(record, previous, [str(OWNER)], 'levy_paid')
+    return record.levy(OWNER)
 
 
 @pytest.mark.no_db
@@ -591,13 +605,11 @@ def test_an_owner_the_finalized_year_did_not_list_had_nothing_credited_and_nothi
     ([_row(LEVY, '600.00', '2026-01-05', (2025, 12))], False),
 ])
 def test_a_payer_has_something_to_settle_only_if_a_payment_survives_the_transition(rows, settles):
-    from app.engine.payment_transition import has_payments_to_settle
     assert has_payments_to_settle(rows, *YEAR_2026, Y) is settles
 
 
 @pytest.mark.no_db
 def test_a_payer_whose_payment_was_reversed_after_the_finalization_is_taken_back_and_stays_on_the_statement():
-    from app.engine.payment_transition import has_payments_to_settle
     original = _row(HV, '600.00', '2026-01-05', (2025, 12))
     assert has_payments_to_settle([original, _storno(original, booked_at=AFTER)], *YEAR_2026, Y) is True
     # Reversed before the finalization it never counted anywhere.
@@ -747,7 +759,7 @@ async def test_a_payer_with_a_caught_up_payment_belongs_to_the_statement_and_the
     assert _figures(statement, w['anna']) == ('0.00', '600.00', '-600.00')
     assert _figures(statement, bernd) == ('12000.00', '0.00', '12000.00')
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == 'm4.17.0'
+    assert finalized['engine_version'] == 'm4.18.0'
     assert finalized['payment_transition'] == {'previous_period_start': '2025-01-01', 'previous_period_end': '2025-12-31'}
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT snapshot_payload->'inputs'->'payment_transition' FROM settlement_run WHERE id=%s", (run_2026,))
@@ -1019,5 +1031,5 @@ async def test_the_payload_freezes_the_previous_period_whenever_the_year_before_
     await _finalized_2025(api, w, [], '0.00')
     run_2026 = await _next_statement_run(api, w)
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == 'm4.17.0'
+    assert finalized['engine_version'] == 'm4.18.0'
     assert finalized['payment_transition'] == {'previous_period_start': '2025-01-01', 'previous_period_end': '2025-12-31'}

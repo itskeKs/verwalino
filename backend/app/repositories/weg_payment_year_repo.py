@@ -5,7 +5,8 @@ From engine m4.12.0 the WEG Jahresabrechnung counts an owner's payment in the ye
 as it was finalized (ADR 0003). The first statement computed by value date after such a year must know that
 year: the period it closed, when it was finalized, by which engine and what it froze for each owner, so that a
 payment around their common year end counts once. Everything here is a read; the amounts are decided by
-`app.engine.payment_transition`.
+`app.engine.payment_record` (which of the payments a statement counts) and `app.engine.payment_transition` (what the
+year before credited of them).
 """
 
 from __future__ import annotations
@@ -19,8 +20,8 @@ from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.payment_transition import TYPES, has_payments_to_settle
-from app.engine.reserve_ledger import reserve_credited_in_full
+from app.engine.payment_record import PaymentRecord, build_payment_record
+from app.engine.payment_transition import TYPES
 
 # The first engine that counts owner payments by value date (#904).
 _BY_VALUE_DATE_FROM = (4, 12, 0)
@@ -121,39 +122,26 @@ class WegPaymentYearRepository:
             plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
             levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"))
 
-    async def payers_to_settle(
-        self, property_id: uuid.UUID, previous: PreviousStatement, start: date, end: date, *, known: set[str],
-        ever_owned: set[str],
-    ) -> set[uuid.UUID]:
-        """The payers outside `known` (the owners and plan owners of the run) who still have a payment to settle.
+    async def payment_record(
+        self, property_id: uuid.UUID, start: date, end: date, *, previous: PreviousStatement | None,
+        unit_owners: dict[str, bool], plan_soll: dict[uuid.UUID, Decimal],
+    ) -> PaymentRecord:
+        """The payment record of the statement of [start, end] of a property (#1062, engine m4.18.0).
 
-        A payer with a payment received in the previous period or in the run's belongs to the run without a unit in it
-        (#904) unless the transition leaves nothing of his payments: his payments the previous statement credited
-        are left out, and a person with nothing to settle is not named. A payment reversed after that statement
-        was finalized stays in the reading, because its credit is taken back from the payer, and so does a payment
-        received in the previous period and booked after that statement was finalized, which is caught up. A payer
-        outside `known` holds no unit and has no Soll in the run; whether his reserve shares count in full is decided by
-        `reserve_credited_in_full` with `ever_owned` (the owners with an ownership of the scope at any time), as for
-        the statement and the reserve ledger, and he is read with the credit the statement gives him.
+        The one function that feeds `app.engine.payment_record.build_payment_record`: it reads the booked owner payments
+        of the property once, whatever the number of owners and payments, and the engine says which of them the statement
+        counts. `previous` is the statement that closes the day before if it counted by the assigned month (#907), else
+        None; `unit_owners` are the owners of a unit of the scope at any time (`CoverageDeclarationRepository.unit_owners`),
+        `plan_soll` the dated Hausgeld Soll per owner that caps the cover of a reserve share. The paid figures, the levy
+        figures and the roster of a statement are read from what it returns; a caller that has no Soll to give (the roster)
+        passes none and reads only `payers`, which do not depend on it.
         """
-        rows = await self._session.execute(text(
-            "SELECT DISTINCT p.owner_profile_id FROM payment p WHERE p.organization_id=:org "
-            "AND p.property_id=:property AND p.owner_profile_id IS NOT NULL AND p.status='booked' "
-            "AND p.reverses_id IS NULL AND p.payment_type = ANY(:types) "
-            "AND p.value_date BETWEEN :previous_start AND :end"),
-            {"org": self._org_id, "property": property_id, "types": list(TYPES),
-             "previous_start": previous.period_start, "end": end})
-        found = set()
-        for owner_id in {row.owner_profile_id for row in rows if str(row.owner_profile_id) not in known}:
-            payments = (await self._session.execute(text(
-                "SELECT p.id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, p.value_date, "
-                "p.status, p.booked_at, p.reversed_by_id, p.reverses_id, p.owner_profile_id FROM payment p "
-                "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id=:owner "
-                "AND p.payment_type = ANY(:types)"),
-                {"org": self._org_id, "property": property_id, "owner": owner_id, "types": list(TYPES)})).all()
-            in_full = reserve_credited_in_full(
-                holds_unit=False, ever_owned=str(owner_id) in ever_owned, plan_soll=Decimal("0.00"))
-            if has_payments_to_settle(payments, start, end, previous, listed=previous.lists(owner_id),
-                                      credited_in_full=in_full, cover_soll=previous.soll_of(owner_id)):
-                found.add(owner_id)
-        return found
+        rows = (await self._session.execute(text(
+            "SELECT p.id, p.owner_profile_id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, "
+            "p.value_date, p.status, p.booked_at, p.reversed_by_id, p.reverses_id FROM payment p "
+            "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id IS NOT NULL "
+            "AND p.status='booked' AND p.payment_type = ANY(:types)"),
+            {"org": self._org_id, "property": property_id, "types": list(TYPES)})).all()
+        return build_payment_record(
+            rows, start, end, previous=previous, plan_soll=plan_soll,
+            unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()})

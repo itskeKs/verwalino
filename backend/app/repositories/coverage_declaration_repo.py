@@ -74,31 +74,21 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
         if is_statement:
             # The statement counts a payment in the year it was received (#904), so an owner with such a payment
             # belongs to it without a unit in the period: a seller paying after the year of the sale, a buyer
-            # paying before his first year. The payments are the ones `PaymentService.net_received_in_period` sums:
-            # booked, not reversed, not a reversal, of the three types the statement credits, value date in the period.
-            result = await self._session.execute(text(
-                "SELECT DISTINCT p.owner_profile_id FROM payment p WHERE p.organization_id=:org "
-                "AND p.property_id=:property AND p.owner_profile_id IS NOT NULL AND p.status='booked' "
-                "AND p.reversed_by_id IS NULL AND p.reverses_id IS NULL "
-                "AND p.payment_type IN ('HAUSGELD_VORSCHUSS','RUECKLAGENANTEIL','SONDERZAHLUNG') "
-                "AND p.value_date BETWEEN :start AND :end"),
-                {"org": self._org_id, "property": subject.property_id,
-                 "start": subject.period_start, "end": subject.period_end})
-            payers = {str(i) for i in result.scalars()}
-            # After a year counted by the assigned month (#907) the transition decides who has a payment to settle:
-            # a payer whose payments that year credited is left out of it, one with a payment caught up from that
-            # year belongs to the statement as well, for the same reason.
+            # paying before his first year. Who they are is decided by the payment record of the statement, the one
+            # function that says which payments it counts; after a year counted by the assigned month (#907) a payer
+            # whose payments that year credited is left out of it, one with a payment caught up from that year belongs
+            # to the statement as well, for the same reason.
             scope_id = (await self._session.scalar(text(
                 "SELECT scope_id FROM accounting_scope_binding WHERE organization_id=:org AND settlement_run_id=:run"),
                 {"org": self._org_id, "run": subject.id}) if getattr(subject, '__tablename__', None) == 'settlement_run'
                 else subject.scope_id)
             years = WegPaymentYearRepository(self._session, self._org_id)
             previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
-            if previous is not None and previous.by_assigned_month:
-                payers = {str(i) for i in await years.payers_to_settle(
-                    subject.property_id, previous, subject.period_start, subject.period_end, known=owners,
-                    ever_owned=set(unit_owners))}
-            owners.update(payers)
+            record = await years.payment_record(
+                subject.property_id, subject.period_start, subject.period_end,
+                previous=previous if previous is not None and previous.by_assigned_month else None,
+                unit_owners=unit_owners, plan_soll={})
+            owners.update(str(i) for i in record.payers)
         return owners
 
     async def bank_accounts(self, property_id):

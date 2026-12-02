@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from app.engine.payment_record import RecordEntry
 
 
 # ---------------------------------------------------------------------------
@@ -465,6 +468,9 @@ class WegSettlementInput:
     # assigned month (#907, engine m4.16.0): paid_advances and levy_paid were counted against it, so that each payment
     # around their year end counts once. Set whether or not a payment was carried over; None for every other statement.
     previous_period: tuple[date, date] | None = None
+    # The payments and Stornos the statement counted, per owner (`app.engine.payment_record`, engine m4.18.0): the facts
+    # that `paid_advances` and `levy_paid` are sums of. Always frozen, an empty tuple when it counted none.
+    payment_record: tuple[RecordEntry, ...] = ()
 
 
 @dataclass(frozen=True)

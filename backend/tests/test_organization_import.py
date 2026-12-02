@@ -2376,3 +2376,44 @@ async def test_signed_out_sessions_are_not_exported_and_the_archive_still_import
     assert answer.status_code == 200, answer.text
     await rent_db.rollback()
     assert (await rent_db.execute(text(revoked), {'org': import_target['org']})).scalar() == 0
+
+
+async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and_a_later_statement_gives_the_source_figures(
+    rent_world, import_target, rent_db, export_store,
+):
+    # Issue #1062: a statement freezes the ids of the payments and Stornos it counted as bare UUID strings inside its
+    # payload. The import remaps them with the rows they name, recomputes the digest over the remapped payload, and a
+    # statement computed after the import reads the imported payments to the source's figures.
+    from app.engine.canonical import canonical_sha256
+    from tests.test_m4_weg import (
+        HV, _derived, _draft_run, _finalize_statement, _next_statement_run, _owner_payment, _single_unit_weg,
+    )
+    frozen = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\', snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        await _owner_payment(api, w, w['anna'], '6000.00', HV, '2025-03-01', assigned=(2025, 3))
+        await _owner_payment(api, w, w['anna'], '300.00', HV, '2025-04-01', assigned=(2025, 4), reverse=True)
+        run = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run)
+        await _owner_payment(api, w, w['anna'], '1000.00', HV, '2026-02-01', assigned=(2026, 2))
+        run_2026 = await _next_statement_run(api, w)
+        source_figures = await _derived(api, run_2026)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    record = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run)})).one()[0]
+    await rent_db.rollback()
+    # By hand: the 6.000,00 received, the 300,00 duplicate and its Storno netted.
+    assert [(e['role'], e['cash']) for e in record] == [('received', '6000.00'), ('netted', '300.00'), ('netted', '-300.00')]
+    assert source_figures == {w['anna']: '1000.00'}
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('payment-record.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        figures = await _derived(api, ids['settlement_run'][run_2026])
+    restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][run])})).one()
+    await rent_db.rollback()
+    # The same entries with the identities of the target organization; none names a row of the source.
+    assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
+                                'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+    assert canonical_sha256(payload) == digest
+    assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
