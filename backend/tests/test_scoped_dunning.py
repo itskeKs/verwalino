@@ -165,6 +165,16 @@ async def test_scoped_issue_autoselects_only_the_scope_bound_account(migrator_se
     await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) "
         "VALUES (:stray,:org,:property,'LAUFEND','Ungebunden','DE89370400440532013000')"), ids)
     async with client(ids) as api:
+        # The same unclassified input blocks the issue too: the paid amounts of the draft are read again and cannot be
+        # read safely (#973), so the notice is not issued until the account is assigned, and the sentence is the read's own,
+        # which names the account and where it is assigned.
+        refused = await api.post(f'/api/dunning/{notice_id}/issue')
+        assert refused.status_code == 409, refused.text
+        assert refused.json()['detail']['code'] == 'SCOPE_ACCOUNT_UNCLASSIFIED'
+        assert 'Das Bankkonto „Ungebunden“ hat noch keinen Abrechnungskreis.' in refused.json()['detail']['message']
+        # The account is assigned to the other scope: it is classified and still no destination of this scope's notice.
+        await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,bank_account_id,origin,reason,reviewed_by) "
+            "VALUES (:org,:property,:second_scope,:stray,'REVIEWED','Assignment done',:actor)"), ids)
         issued = await api.post(f'/api/dunning/{notice_id}/issue')
         assert issued.status_code == 200, issued.text
         pdf = await api.get(f'/api/dunning/{notice_id}/pdf')

@@ -122,3 +122,48 @@ it("shows the sentence of a draft that is refused because its level moved, not t
     Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   }
 });
+
+// Every refusal the issue of a tenant draft can answer since #973, with the sentence the API sends (#973): the page
+// shows that sentence, not the generic one about the notice's status, and the draft stays usable.
+it.each([
+  [
+    "dunning_principal_changed",
+    "Die Mahnung stimmt nicht mit dem Mietkonto überein: " +
+      "Sie fordert für Kaltmiete 01/2026 700,00 €, im Mietkonto sind dafür 400,00 € offen. " +
+      "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
+  ],
+  [
+    "dunning_item_missing",
+    "Die Mahnung stimmt nicht mit dem Mietkonto überein: " +
+      "Sie fordert für Kaltmiete 02/2026 700,00 €, dafür gibt es im Mietkonto keine eindeutige Position. " +
+      "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu. Wählen Sie dabei als Zeitraum ganze Monate.",
+  ],
+  [
+    "dunning_scope_required",
+    "Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen sich jetzt aber nicht mehr sicher " +
+      "lesen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
+  ],
+  [
+    "dunning_payments_unknown",
+    "Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit dem Anlegen des Entwurfs nicht sicher lesen " +
+      "lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ → „Bestand prüfen“ und geben Sie " +
+      "die Mahnung danach erneut aus.",
+  ],
+  [
+    "SCOPE_ACCOUNT_UNCLASSIFIED",
+    "Das Bankkonto „Ungebunden“ hat noch keinen Abrechnungskreis. Ordnen Sie ihm unter „Bankkonten“ einen " +
+      "Abrechnungskreis zu (nur Inhaber/Admin); danach kann dieser Abrechnungskreis berechnet werden.",
+  ],
+  [
+    "SCOPE_INPUTS_UNCLASSIFIED",
+    "Für dieses Objekt gibt es noch Zahlungen, Kosten, Abrechnungen oder Wirtschaftspläne ohne Abrechnungskreis. " +
+      "Prüfen Sie diese unter „Berechtigungen“ → „Bestand prüfen“, bevor dieser Abrechnungskreis berechnet wird.",
+  ],
+])("shows the sentence of the refusal %s, not the generic status text, and keeps the draft usable", async (code, message) => {
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, message, code, undefined, { code, message }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
+});
