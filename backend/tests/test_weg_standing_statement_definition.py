@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from app.repositories import weg_statement_chain
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.repositories.settlement_repo import SettlementRunRepository
+from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
 from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
 from app.services.reserve_ledger_service import ReserveLedgerService
 
@@ -52,6 +53,7 @@ def test_no_inner_alias_of_a_fragment_can_capture_the_alias_of_a_reader():
 READERS = {
     'ReserveLedgerRepository.finalized': ReserveLedgerRepository.finalized,
     'WegPaymentYearRepository.previous_statement': WegPaymentYearRepository.previous_statement,
+    'WegCostPaymentRepository.frozen_charges': WegCostPaymentRepository.frozen_charges,
     'SettlementRunRepository._has_conflicting_weg_period': SettlementRunRepository._has_conflicting_weg_period,
 }
 

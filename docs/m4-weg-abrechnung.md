@@ -954,8 +954,8 @@ rule below, windowed by days, stays in force for exactly two kinds of positions:
 finalized statement charged by days (*legacy chain*: every statement of an engine before `m4.15.0`, and the day-share position
 that `m4.15.0` itself froze for such a chain; it keeps the day share for its remaining days, so 2024 finalized at 1.840,00 €
 means 2025 charges 1.810,00 € — never 0,00 € and never 3.650,00 € twice, and correcting 2024 afterwards charges 1.840,00 €
-again, not 3.650,00 €). Whatever a finalized, non-superseded statement of the scope froze counts as charged, whichever side of
-the run's period it lies on; what none of them charged is charged by the next statement (*transition*, below).
+again, not 3.650,00 €). Whatever a standing statement of the scope froze counts as charged ([a finalized statement stands while its
+correction is a draft](#which-statement-stands-for-a-period-of-a-reserve-1067)), whichever side of the run's period it lies on; what none of them charged is charged by the next statement (*transition*, below).
 
 *Evidence.* The payment of a cost is its assigned outgoing bank lines (`bank_transaction.cost_entry_id`) on a **community
 account** of the run's accounting scope: type `LAUFEND` or `RUECKLAGE`, never `KAUTION`, never an account of another scope.
@@ -967,7 +967,7 @@ never evidence; the expense is the payment to the supplier from the current acco
 a cost and does not reduce it.
 
 *Charged amount.* A payment-year position is charged with the evidence inside the settlement period (plus a declared payment,
-below, and what the transition adds), capped at its gross amount minus what the finalized, non-superseded WEG statements of the
+below, and what the transition adds), capped at its gross amount minus what the standing WEG statements of the
 scope already charged for the chain (`inputs.cost_positions[].paid_in_period` plus `caught_up` of their snapshots); above the cap
 the run is refused with 422 `weg_cost_payment_exceeds_cost` naming the cost, the amount to charge and the amount charged before
 (for example 480,00 € declared as paid in the finalized 2024 statement and the real bank line of 08.01.2025 assigned later: 2025
@@ -997,7 +997,7 @@ assigned bank line is caught up by the transition below). A declaration for a co
 account that is no community account of the scope, or twice for one cost is refused (`weg_cost_payment_not_declarable`,
 `weg_cost_payment_account`, `weg_cost_payment_duplicate`).
 
-*Transition: every cost is charged exactly once over all statements.* Two reads of the finalized statements of the scope
+*Transition: every cost is charged exactly once over all statements.* Two reads of the standing statements of the scope
 (`weg_cost_payment_repo.fold_statements`) decide it. (1) A chain with a position charged by days in any of them is *legacy*: it
 stays by days, so a cost is never charged by days in one year and in full in another. (2) A payment-year chain charges, in the
 first statement after a year that a finalized statement closed, the bank lines dated in that closed year which that statement
@@ -2004,7 +2004,12 @@ moment until the correction is finalized. The one definition is `backend/app/rep
   (`WegPaymentYearRepository.previous_statement`: the paid figure and the roster of the next year), the period check
   (`SettlementRunRepository.has_conflicting_period` for WEG runs) and, in the database, `reserve_history_access`
   (migration 0223): a user who may not read a standing statement of the history gets `RESERVE_NOT_FOUND`, never an opening
-  balance of 0,00 €.
+  balance of 0,00 €. The fourth reader is the cost cap (`WegCostPaymentRepository.frozen_charges`, #1069): what the standing
+  statements of the other periods of the scope charged is what the run may not charge again, so while a correction of the
+  year before is a draft the year before still counts. Example: Gartenpflege 480,00 € declared as paid on 30.12.2025 in the
+  finalized 2025 statement, the real bank line of 08.01.2026 assigned later; with a correction of 2025 that is only a draft,
+  2026 is refused exactly as without it (`weg_cost_payment_exceeds_cost`, 480,00 € charged before), and once a correction
+  that no longer charges the cost is finalized, 2026 charges the 480,00 €.
 - **A WEG statement never copies the ledger of its own chain.** A draft correction computes its own ledger from its own
   figures: with a Hausgeld of 11.000,00 € and a Rücklagenanteil of 1.000,00 € against a Soll of 12.000,00 € the finalized
   statement booked −1.000,00 € and closed at 0,00 €; the plan corrected to a Soll of 11.500,00 € gives the draft correction
@@ -2017,7 +2022,7 @@ moment until the correction is finalized. The one definition is `backend/app/rep
   chain; „Korrektur erstellen“ on the existing statement stays possible.
 - **Older data.** Before this rule a second statement of a period was not refused. Of two chains of one period in one
   accounting scope the chain whose root was finalized first counts (ties by run id): the ledger history, the previous
-  statement, the period check and the asset report read its standing member and no other; a correction of the other chain
+  statement, the period check, the cost cap and the asset report read its standing member and no other; a correction of the other chain
   is refused. Standing statements of one period from two whole-property WEG scopes of one mandate make every computation
   whose reserve history holds them answer 409 `RESERVE_PERIOD_CONFLICT` with `previous_period_start` and
   `previous_period_end` and „Für den Zeitraum {Beginn} bis {Ende} gibt es finalisierte WEG-Abrechnungen zweier
@@ -2028,7 +2033,8 @@ moment until the correction is finalized. The one definition is `backend/app/rep
   nothing else.
 
 Executable acceptance: [weg_standing_statement.feature](../features/weg_standing_statement.feature),
-`backend/tests/test_weg_standing_statement.py` and `backend/tests/test_weg_standing_statement_definition.py`.
+`backend/tests/test_weg_standing_statement.py`, `backend/tests/test_weg_standing_statement_definition.py` and, for the
+cost cap, `backend/tests/test_weg_cost_payment.py`.
 
 
 ## Empty WEG draft deletion (#199)

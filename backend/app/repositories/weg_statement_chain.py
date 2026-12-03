@@ -7,7 +7,7 @@ correction and names nothing until the correction is finalized. A reader that as
 finds no predecessor and a second statement of the period is not refused.
 
 The rule, for every reader of the statements of a reserve (the reserve ledger's history, the statement that closes the day
-before a run, the period check): **the standing member of a chain is the finalized run that has no finalized successor.**
+before a run, the period check, the cost cap): **the standing member of a chain is the finalized run that has no finalized successor.**
 A finalized statement stands while its correction is a draft and until the correction is finalized, then the correction
 stands; a correction of a correction moves it again. A chain none of whose members is finalized has none. The rule is read
 off the rows as they are, never off the order of events that led to them, and it needs no chain walk: one step to the

@@ -11,6 +11,7 @@ max(Soll - H, 0))`, the correction takes `R_c + share(H) - planned reserve` out 
 import json
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace as S
 
 import pytest
@@ -22,6 +23,7 @@ from app.engine.canonical import canonical_json, sha256_hex
 from app.models.settlement_run import SettlementRun
 from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
 from app.repositories.settlement_repo import SettlementRunRepository
+from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
 from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
 from app.services.reserve_ledger_service import ReserveLedgerService
 from tests.financial_coverage_helpers import attest_fixture
@@ -402,14 +404,24 @@ async def hide(session, ids):
         WHERE organization_id=:org AND scope_id=:hidden AND user_id=:actor"""), ids)
 
 
+COST = uuid.UUID('00000000-0000-4000-8000-000000001069')
+
+
 async def add_statement(session, ids, scope, start, end, *, state='finalized', day=10, successor=None, kind=WEG,
-                        closing='100.00', marker='member', run=None, organization=None):
-    """One run bound to `scope` as the application binds it (the scope selected while it is inserted), finalized on January `day` 2026."""
+                        closing='100.00', marker='member', run=None, organization=None, charged=None):
+    """One run bound to `scope` as the application binds it (the scope selected while it is inserted), finalized on January `day` 2026.
+
+    With `charged` the frozen payload holds one cost position of the payment-year basis for `COST` that charged that amount.
+    """
     run = run or uuid.uuid4()
     org = organization or ids['org']
     params = {**ids, 'run': run, 'org': org, 'start': date.fromisoformat(start), 'end': date.fromisoformat(end), 'status': state,
               'kind': kind, 'digest': 'a' * 64, 'successor': successor, 'finalized_at': datetime(2026, 1, day, 12, tzinfo=timezone.utc),
-              'payload': json.dumps({'engine_version': marker, 'reserve_ledger': {'closing_balance': closing, 'entries': []}})}
+              'payload': json.dumps({'engine_version': marker, 'reserve_ledger': {'closing_balance': closing, 'entries': []},
+                                     **({'inputs': {'cost_positions': [{
+                                         'cost_entry_id': str(COST), 'charge_basis': 'PAYMENT_YEAR', 'paid_in_period': charged,
+                                         'caught_up': '0.00', 'declared_in_period': '0.00', 'reserve_deducted': '0.00'}]}}
+                                        if charged else {})})}
     await session.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true),"
                                "set_config('app.current_scope_id',:scope,true)"),
                           {'org': str(org), 'actor': str(ids['actor']), 'scope': str(ids[scope]) if scope else ''})
@@ -425,13 +437,17 @@ async def add_statement(session, ids, scope, start, end, *, state='finalized', d
     return run
 
 
-async def add_chain(session, ids, scopes, states, start='2025-01-01', end='2025-12-31', *, first_day=10, kind=WEG):
-    """A correction chain, root first: member i is `states[i]` in `scopes[i]`, finalized `i` days after the root, marked `m-i`."""
+async def add_chain(session, ids, scopes, states, start='2025-01-01', end='2025-12-31', *, first_day=10, kind=WEG, charged=None):
+    """A correction chain, root first: member i is `states[i]` in `scopes[i]`, finalized `i` days after the root, marked `m-i`.
+
+    With `charged` (an integer) a finalized member i froze a charge of `charged + i`,00 € for `COST`.
+    """
     members, successor = [], None
     for index in reversed(range(len(states))):
         scope = scopes[index] if isinstance(scopes, (list, tuple)) else scopes
         members.append(await add_statement(session, ids, scope, start, end, state=states[index], day=first_day + index,
-                                           successor=successor, kind=kind, closing=f'{100 + index}.00', marker=f'm-{index}'))
+                                           successor=successor, kind=kind, closing=f'{100 + index}.00', marker=f'm-{index}',
+                                           charged=None if charged is None else f'{charged + index}.00'))
         successor = members[-1]
     return list(reversed(members))
 
@@ -476,6 +492,47 @@ async def test_the_three_readers_agree_on_the_standing_member_of_a_chain(migrato
             # The draft correction is the chain's own: it never meets the statement it corrects, however deep the chain is.
             draft = await runs.get_by_id(members[-1])
             assert await runs.has_conflicting_period(draft, ids['scope']) is False
+    finally:
+        await session.execute(text('RESET ROLE'))
+
+
+@pytest.mark.parametrize('shape', sorted(SHAPES))
+async def test_the_cost_cap_counts_what_the_standing_member_of_a_chain_charged(migrator_session, scope_seed, shape):
+    """Member i of the chain froze 10,00 + i € for one cost; only the standing member's charge is "charged before" 2026 (#1069)."""
+    states, standing = SHAPES[shape]
+    ids = await reserve_scopes(migrator_session, scope_seed)
+    await add_chain(migrator_session, ids, 'scope', states, charged=10)
+    session = migrator_session
+    await actor(session, ids, 'actor')
+    try:
+        repo = WegCostPaymentRepository(session, ids['org'])
+        current = await repo.current_cost_of(ids['property'])
+        frozen = await repo.frozen_charges(ids['property'], ids['scope'], date(2026, 1, 1), date(2026, 12, 31), current)
+        assert frozen.of(COST).charged == Decimal(f'{10 + standing}.00')
+        assert frozen.earlier_periods == ((date(2025, 1, 1), date(2025, 12, 31)),)
+        # A run of the same period replaces the chain; it never reads it.
+        assert COST not in (await repo.frozen_charges(ids['property'], ids['scope'], date(2025, 1, 1), date(2025, 12, 31), current)).by_cost
+        # Another scope's statements and another organization's are no charge of this scope.
+        assert COST not in (await repo.frozen_charges(ids['property'], ids['second'], date(2026, 1, 1), date(2026, 12, 31), current)).by_cost
+        assert COST not in (await WegCostPaymentRepository(session, uuid.uuid4()).frozen_charges(
+            ids['property'], ids['scope'], date(2026, 1, 1), date(2026, 12, 31), current)).by_cost
+    finally:
+        await session.execute(text('RESET ROLE'))
+
+
+@pytest.mark.parametrize('first,second,counts', [(10, 11, 10), (11, 10, 20)], ids=['first-chain-first', 'second-chain-first'])
+async def test_the_cost_cap_counts_one_of_two_chains_of_a_period_in_older_data(migrator_session, scope_seed, first, second, counts):
+    """The chain whose root was finalized first counts: 10,00 € or 20,00 €, never both (30,00 €)."""
+    ids = await reserve_scopes(migrator_session, scope_seed)
+    await add_chain(migrator_session, ids, 'scope', ['finalized'], first_day=first, charged=10)
+    await add_chain(migrator_session, ids, 'scope', ['finalized', 'draft'], first_day=second, charged=20)
+    session = migrator_session
+    await actor(session, ids, 'actor')
+    try:
+        repo = WegCostPaymentRepository(session, ids['org'])
+        current = await repo.current_cost_of(ids['property'])
+        frozen = await repo.frozen_charges(ids['property'], ids['scope'], date(2026, 1, 1), date(2026, 12, 31), current)
+        assert frozen.of(COST).charged == Decimal(f'{counts}.00')
     finally:
         await session.execute(text('RESET ROLE'))
 
