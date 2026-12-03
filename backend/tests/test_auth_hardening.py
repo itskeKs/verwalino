@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from io import StringIO
 
 import pytest
@@ -821,28 +821,98 @@ async def test_a_mistyped_colleague_address_is_never_throttled(client_a_admin, s
         throttle_clock.advance(12 * 60)
 
 
-@pytest.mark.asyncio
-async def test_the_wait_belongs_to_the_acting_administrator_alone(client_a_admin, client_b_admin, seed_data, throttle_clock):
+@asynccontextmanager
+async def _second_administrator(client, organization_id):
+    """A second OWNER_ADMIN of the organization of `client`, as its own signed-in client."""
     from app.main import app
     from tests.conftest import _make_session_cookie
 
-    colleague = await _create_user(client_b_admin, _free_address(), role="OWNER_ADMIN")
+    colleague = await _create_user(client, _free_address(), role="OWNER_ADMIN")
     assert colleague.status_code == 201, colleague.text
-    token = _make_session_cookie(uuid.UUID(colleague.json()["id"]), seed_data["org_b_id"])
+    token = _make_session_cookie(uuid.UUID(colleague.json()["id"]), organization_id)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test",
         cookies={settings.session_cookie_name: token},
     ) as second_admin:
+        yield second_admin
+
+
+@pytest.mark.asyncio
+async def test_the_wait_belongs_to_the_acting_organization_alone(client_a_admin, client_b_admin, seed_data, throttle_clock):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
         for _ in range(REFUSALS_BEFORE_WAIT):
             assert (await _create_user(client_b_admin, "admin@alpha.de")).status_code == 409
         assert (await _create_user(client_b_admin, _free_address())).status_code == 429
 
-        # Neither the other organization nor a second administrator of the same
-        # organization is slowed down, and their refusals count for themselves.
+        # Another organization is not slowed down, and its refusals count for itself.
         assert (await _create_user(client_a_admin, _free_address())).status_code == 201
         assert (await _create_user(client_a_admin, "admin@beta.de")).status_code == 409
+        # A colleague of the waiting administrator is: further administrator accounts do not
+        # multiply the bound (issue #974).
+        assert (await _create_user(second_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_two_administrators_of_one_organization_share_the_bound(client_b_admin, seed_data, throttle_clock):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        own = await _own_address(client_b_admin)
+        first = [await _create_user(client_b_admin, "admin@alpha.de") for _ in range(12)]
+        second = [await _create_user(second_admin, "admin@alpha.de") for _ in range(REFUSALS_BEFORE_WAIT - 12)]
+        # Twenty refusals in all, whoever made them: each is the generic receipt, no wait before the 21st.
+        assert {response.status_code for response in first + second} == {409}
+        assert all("retry-after" not in response.headers for response in first + second)
+
+        # Both wait now, whatever the address is: free, taken elsewhere or taken here.
+        waits = [
+            await _create_user(client, address)
+            for client in (client_b_admin, second_admin)
+            for address in (_free_address(), "admin@alpha.de", own)
+        ]
+        assert [response.status_code for response in waits] == [429] * 6
+        assert {response.content for response in waits} == {waits[0].content}
+        assert waits[0].json() == USER_CREATION_WAIT
+        assert {response.headers["retry-after"] for response in waits} == {str(WAIT_SECONDS)}
+
+        throttle_clock.advance(10)
         assert (await _create_user(second_admin, _free_address())).status_code == 201
+        assert (await _create_user(client_b_admin, _free_address())).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_wait_of_the_administrator_does_not_use_up_the_organizations_count(
+    client_b_admin, seed_data, throttle_clock
+):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        # The organization's window opens at the first refusal and is over before the
+        # administrator's own one is, so that the administrator is waiting while the
+        # organization's count is nearly empty: 5 refusals in its new window.
         assert (await _create_user(second_admin, "admin@alpha.de")).status_code == 409
+        throttle_clock.advance(9)
+        assert [(await _create_user(client_b_admin, "admin@alpha.de")).status_code for _ in range(15)] == [409] * 15
+        throttle_clock.advance(2)
+        assert [(await _create_user(client_b_admin, "admin@alpha.de")).status_code for _ in range(5)] == [409] * 5
+
+        # The waiting administrator keeps asking: these answers are no refusals of a taken address.
+        assert {(await _create_user(client_b_admin, _free_address())).status_code for _ in range(30)} == {429}
+
+        # So the colleague still has the organization's remaining 15 refusals, and only those.
+        remaining = [(await _create_user(second_admin, "admin@alpha.de")).status_code for _ in range(16)]
+        assert remaining == [409] * 15 + [429]
+
+
+@pytest.mark.asyncio
+async def test_a_wait_of_the_organization_does_not_use_up_the_administrators_count(
+    client_b_admin, seed_data, throttle_clock
+):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        for _ in range(REFUSALS_BEFORE_WAIT):
+            assert (await _create_user(second_admin, "admin@alpha.de")).status_code == 409
+        throttle_clock.advance(9)
+        # The organization waits one more minute; an administrator who keeps asking meanwhile is no probe.
+        assert {(await _create_user(client_b_admin, _free_address())).status_code for _ in range(10)} == {429}
+        throttle_clock.advance(1)
+        refusals = [(await _create_user(client_b_admin, "admin@alpha.de")).status_code for _ in range(REFUSALS_BEFORE_WAIT + 1)]
+        assert refusals == [409] * REFUSALS_BEFORE_WAIT + [429]
 
 
 @pytest.mark.asyncio
@@ -1071,30 +1141,38 @@ async def test_other_refusals_of_an_invitation_do_not_count(client_a_admin, seed
 
 
 @pytest.mark.asyncio
-async def test_the_invitation_wait_belongs_to_the_acting_administrator_alone(
+async def test_the_invitation_wait_belongs_to_the_acting_organization_alone(
     client_a_admin, client_b_admin, seed_data, throttle_clock, signup_mail
 ):
-    from app.main import app
-    from tests.conftest import _make_session_cookie
-
-    colleague = await _create_user(client_b_admin, _free_address(), role="OWNER_ADMIN")
-    assert colleague.status_code == 201, colleague.text
-    token = _make_session_cookie(uuid.UUID(colleague.json()["id"]), seed_data["org_b_id"])
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test",
-        cookies={settings.session_cookie_name: token},
-    ) as second_admin:
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
         for _ in range(REFUSALS_BEFORE_WAIT):
             assert (await _invite(client_b_admin, "admin@alpha.de")).status_code == 409
         assert (await _invite(client_b_admin, _free_address())).status_code == 429
 
-        # Neither the other organization nor a second administrator of the same
-        # organization is slowed down, and their refusals count for themselves.
+        # Another organization is not slowed down, and its refusals count for itself.
         assert (await _invite(client_a_admin, _free_address())).status_code == 201
         assert (await _invite(client_a_admin, "admin@beta.de")).status_code == 409
-        second = [await _invite(second_admin, "admin@alpha.de") for _ in range(REFUSALS_BEFORE_WAIT)]
-        assert {response.status_code for response in second} == {409}
-        assert (await _invite(second_admin, "admin@alpha.de")).status_code == 429
+        # A colleague of the waiting administrator is: the bound is the organization's (issue #974).
+        assert (await _invite(second_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_creating_and_inviting_administrators_of_one_organization_fill_one_count(
+    client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        invited = [await _invite(client_b_admin, "admin@alpha.de") for _ in range(12)]
+        created = [await _create_user(second_admin, "admin@alpha.de") for _ in range(REFUSALS_BEFORE_WAIT - 12)]
+        assert {response.status_code for response in invited + created} == {409}
+        # The 21st attempt of either form by either administrator waits, in the wording of its form.
+        answers = [
+            (await _invite(second_admin, _free_address())),
+            (await _create_user(client_b_admin, _free_address())),
+        ]
+        assert [(response.status_code, response.json()) for response in answers] == [
+            (429, USER_INVITE_WAIT), (429, USER_CREATION_WAIT),
+        ]
+        assert {response.headers["retry-after"] for response in answers} == {str(WAIT_SECONDS)}
 
 
 @pytest.mark.asyncio
@@ -1138,6 +1216,153 @@ async def test_a_burst_of_refused_invitations_exceeding_the_pool_neither_deadloc
     assert seconds < 4, seconds
     assert other.status_code == 200
     assert other_seconds < 4, other_seconds
+
+
+# Issue #969: what an organization is told about an invitation depends on its own invitations of
+# the address alone. A recipient still gets at most three invitation mails an hour across all
+# organizations; an organization that would send a fourth is answered like an accepted invitation,
+# and only the mail is held back.
+MAILS_PER_HOUR = 3
+OWN_ADDRESS_BOUND = {"detail": "Zu viele Einladungen für diese Adresse. Bitte versuchen Sie es später erneut."}
+
+
+def _mails_to(signup_mail, address):
+    return [message for message in signup_mail.messages if address in message[2]]
+
+
+def _link_token(signup_mail, address):
+    import re
+    from email import policy
+    from email.parser import BytesParser
+    from urllib.parse import parse_qs, urlsplit
+
+    message = BytesParser(policy=policy.default).parsebytes(_mails_to(signup_mail, address)[-1][0])
+    body = message.get_body(preferencelist=("plain",)).get_content()
+    link = re.search(r"https://signup.example.test/einladung\?token=\S+", body)[0]
+    return parse_qs(urlsplit(link).query)["token"][0]
+
+
+async def _resend(client, invitation):
+    return await client.post(f"/api/users/invitations/{invitation['id']}/resend")
+
+
+def _look(response):
+    """What an answer shows apart from the values that differ per invitation."""
+    return response.status_code, sorted(response.headers), sorted(response.json())
+
+
+async def _pending(client):
+    return {item["email"]: item for item in (await client.get("/api/users/invitations")).json()}
+
+
+@pytest.mark.asyncio
+async def test_an_organization_cannot_tell_that_another_organization_invited_an_address(
+    client_a_admin, client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    from datetime import datetime, timedelta
+
+    shared, nobody = _free_address(), _free_address()
+    first = await _invite(client_a_admin, shared)
+    assert first.status_code == 201
+    for _ in range(MAILS_PER_HOUR - 1):
+        assert (await _resend(client_a_admin, first.json())).status_code == 200
+    assert len(_mails_to(signup_mail, shared)) == MAILS_PER_HOUR
+
+    # B invites the address that A has used up and one that nobody invited: the answers
+    # are the same, with no wait, and the recipient gets no fourth mail within the hour.
+    seen, baseline = await _invite(client_b_admin, shared), await _invite(client_b_admin, nobody)
+    assert (seen.status_code, baseline.status_code) == (201, 201)
+    assert _look(seen) == _look(baseline)
+    assert "retry-after" not in seen.headers
+    assert len(_mails_to(signup_mail, shared)) == MAILS_PER_HOUR
+    assert len(_mails_to(signup_mail, nobody)) == 1
+
+    # What B's own list shows is the same too: the row, its fields and its validity.
+    pending = await _pending(client_b_admin)
+    listed = [pending[shared], pending[nobody]]
+    assert {tuple(sorted(item)) for item in listed} == {tuple(sorted(seen.json()))}
+    assert {item["role"] for item in listed} == {"CLERK"}
+    assert all(item["last_sent_at"] is not None for item in listed)
+    for item in listed:
+        validity = datetime.fromisoformat(item["expires_at"]) - datetime.fromisoformat(item["created_at"])
+        assert abs(validity - timedelta(hours=72)) < timedelta(seconds=1)
+
+    # B's resends behave the same as well: its own bound of three sends per address and hour
+    # (the invitation and two resends) is all it ever meets, and A's sends are no part of it.
+    resent = {
+        address: [await _resend(client_b_admin, invitation) for _ in range(MAILS_PER_HOUR)]
+        for address, invitation in ((shared, seen.json()), (nobody, baseline.json()))
+    }
+    for answers in resent.values():
+        assert [response.status_code for response in answers] == [200, 200, 429]
+        assert answers[2].json() == OWN_ADDRESS_BOUND
+    assert len(_mails_to(signup_mail, shared)) == MAILS_PER_HOUR
+    assert len(_mails_to(signup_mail, nobody)) == MAILS_PER_HOUR
+
+
+@pytest.mark.asyncio
+async def test_one_organization_cannot_block_another_organizations_invitation_beyond_the_mails(
+    client_a_admin, client_b_admin, client_unauth, seed_data, throttle_clock, signup_mail, monkeypatch
+):
+    import secrets
+    from types import SimpleNamespace
+    from app.api import user_invitations
+
+    # The tokens the route mints, to follow the one of an invitation whose mail is held back.
+    minted = []
+    monkeypatch.setattr(user_invitations, "secrets", SimpleNamespace(
+        token_hex=lambda size: minted.append(secrets.token_hex(size)) or minted[-1]
+    ))
+    address = _free_address()
+    blocking = await _invite(client_b_admin, address)
+    for _ in range(MAILS_PER_HOUR - 1):
+        assert (await _resend(client_b_admin, blocking.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+
+    # A is told nothing: it invites, lists and resends like for any address, and its own bound
+    # (the invitation and two resends) is not used up by B's sends. Only the mail stays back.
+    invited = await _invite(client_a_admin, address)
+    assert invited.status_code == 201
+    assert [(await _resend(client_a_admin, invited.json())).status_code for _ in range(MAILS_PER_HOUR)] == [200, 200, 429]
+    assert address in await _pending(client_a_admin)
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+    held_token = minted[-1]  # the link of the last invitation whose mail was held back
+
+    # An hour after the third mail the recipient may get the next one: A's resend sends it, and
+    # its link replaces the one of the invitation whose mail was held back (that one reached nobody).
+    throttle_clock.advance(61)
+    assert (await _resend(client_a_admin, invited.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR + 1
+    link_token = _link_token(signup_mail, address)
+    assert link_token != held_token
+    old = await client_unauth.post("/api/auth/invitation/accept", json={"token": held_token, "password": "InviteePassword789!"})
+    assert old.status_code == 403
+    new = await client_unauth.post("/api/auth/invitation/accept", json={"token": link_token, "password": "InviteePassword789!"})
+    assert new.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_a_recipient_gets_three_invitation_mails_an_hour_across_organizations(
+    client_a_admin, client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    address = _free_address()
+    from_a = await _invite(client_a_admin, address)
+    from_b = await _invite(client_b_admin, address)
+    assert (await _resend(client_a_admin, from_a.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+
+    # Every further send of either organization is accepted and holds its mail back ...
+    assert (await _resend(client_b_admin, from_b.json())).status_code == 200
+    assert (await _resend(client_a_admin, from_a.json())).status_code == 200
+    throttle_clock.advance(30)
+    assert (await _resend(client_b_admin, from_b.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+
+    # ... and does not prolong the hold: an hour after the third mail, not after the last
+    # request, the next send mails again.
+    throttle_clock.advance(31)
+    assert (await _resend(client_a_admin, from_a.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR + 1
 
 
 @pytest.mark.asyncio

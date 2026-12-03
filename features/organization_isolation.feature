@@ -163,6 +163,14 @@ Feature: Organization isolation
     Then the invitation is refused like an address of the own organization
     And no invitation is pending and no mail is sent
 
+  Scenario: An organization cannot tell from its answers that another organization invited an address
+    Given a test mailbox for invitations
+    When the administrator of "Verwaltung Alpha" invites a new address and sends the invitation again twice
+    Then the address has received 3 invitation mails
+    When the administrator of "Verwaltung Beta" invites that address and, for comparison, an address nobody invited
+    Then both invitations are answered and listed alike
+    And the address receives no fourth invitation mail
+
   Scenario: An organization archive cannot be downloaded by another organization
     Given a separate organization has rental records and an original for export
     When its administrator downloads the organization archive
