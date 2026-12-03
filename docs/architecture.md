@@ -1242,42 +1242,84 @@ The handler commits outcomes before raising an HTTP refusal.
 is already a sign-in address, of the own or of any other organization, with the
 same generic `409 {"detail":"Diese E-Mail-Adresse kann nicht verwendet werden."}`.
 Because `uq_user_signin_email` is global, repeating that request is an oracle for
-which addresses exist on the instance, so refused creations are counted per acting
-administrator in `auth_throttle` (scope `user_create_refusal`, one `email` key
-derived from the administrator's user id, never from the address and never shared
-by two users or two organizations). The 21st creation within ten minutes after
-20 refusals is answered `429 {"detail":"Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}`
-with `Retry-After` (seconds until the lock ends, 600 at most), whatever the address
-is, and creates nothing; after ten minutes the count starts again. The numbers are
-the constant `USER_CREATE_REFUSAL_RULES` in `api/users.py`, not configuration, and
-identical in both deployment modes. The handler counts on the request's own
-connection, under the organization's exclusive lock that already serializes the
-administrator's creations, and never asks the pool for a second connection while it
-holds one (with as many concurrent creations as the pool has connections, that
-would leave every request waiting for the lock holder's second connection). It
-reserves one count before the lookup and either records the refusal (409 paths: the
-own-organization lookup and the unique index) or refunds the reservation; a success
-refunds without clearing earlier refusals, so successful creations neither count nor
-reset the count. A refusal is answered, not raised, so that the request transaction
-commits and keeps the count; the answer has the body and headers the error handler
-builds. The 429 never depends on the address and the 409 body is unchanged below the
-bound. No migration: the table and its grants are the ones of 0142.
+which addresses exist on the instance, so refused creations are counted twice in
+`auth_throttle` (scope `user_create_refusal`, one `email` key each): per acting
+administrator (derived from the administrator's user id) and per organization
+(issue #974; derived from the organization of the session, never from the request),
+never from the address and never shared by two organizations. Administrators of one
+organization share the organization's count, so that further administrator accounts
+do not multiply the bound. The 21st creation within ten minutes after 20 refusals of
+either count is answered `429 {"detail":"Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}`
+with `Retry-After` (seconds until the lock ends, 600 at most; the longest when both
+counts refuse), whatever the address is, and creates nothing; after ten minutes the
+count starts again. The numbers are the constants `USER_CREATE_REFUSAL_RULES` (per
+administrator) and `USER_CREATE_ORGANIZATION_REFUSAL_RULES` (per organization, its own
+constant with the same numbers: 20 refusals within ten minutes, a wait of ten
+minutes) in `api/users.py`, not configuration, and identical in both deployment
+modes. The handler counts on the request's own connection, under the organization's
+exclusive lock that already serializes the creations of all its administrators (so
+both reservations happen under that one lock), and never asks the pool for a second
+connection while it holds one (with as many concurrent creations as the pool has
+connections, that would leave every request waiting for the lock holder's second
+connection). It reserves one count in each before the lookup and either records the
+refusal in both (409 paths: the own-organization lookup and the unique index) or
+refunds both reservations; a success refunds without clearing earlier refusals, so
+successful creations neither count nor reset the counts. A request answered with a
+429 is no refusal of a taken address: it gives back the reservation of the count that
+still had room and leaves only the count that refused it, so an administrator who
+keeps asking while waiting uses up neither the organization's count nor, while the
+organization waits, their own. A refusal is answered, not raised, so that the request
+transaction commits and keeps the counts; the answer has the body and headers the
+error handler builds. The 429 never depends on the address and the 409 body is
+unchanged below the bound. No migration: the table and its grants are the ones of 0142.
 
 **Invitation refusals (issue #940):** `POST /api/users/invitations` asks
 `public.signup_email_registered` across organizations and answers a taken address, of
 the own or of any other organization, with the same generic `409` as the user creation
 (no lookup tells the own organization apart, so the answer cannot either). Its refusals
-use the mechanism above unchanged: `admit_address_attempt` reserves one count in scope
-`user_create_refusal` on the request's connection, `record_failure` keeps it on a
-refusal, `refund_reservation` gives it back for a free address, and the refusal is
-answered, not raised. Both routes therefore fill the same count of the same constant
-`USER_CREATE_REFUSAL_RULES` in both deployment modes; the 21st attempt of either route
-answers `429` with `Retry-After`, worded for the route (`USER_INVITE_WAIT` in
-`api/user_invitations.py` for invitations). The count is taken before the recipient and
-IP windows (scopes `user_invitation_recipient` and `user_invitation`) reserve anything:
+use the mechanism above unchanged: `admit_address_attempt` reserves one count in each of
+the two counts (administrator and organization, issue #974) in scope `user_create_refusal`
+on the request's connection, `record_failure` keeps them on a refusal,
+`refund_reservation` gives them back for a free address, and the refusal is answered, not
+raised. Both routes therefore fill the same counts of the same constants
+`USER_CREATE_REFUSAL_RULES` and `USER_CREATE_ORGANIZATION_REFUSAL_RULES` in both
+deployment modes; the 21st attempt of either route by the administrator or by the
+organization's administrators together answers `429` with `Retry-After`, worded for the
+route (`USER_INVITE_WAIT` in `api/user_invitations.py` for invitations). The counts are
+taken before the recipient and IP windows (scopes `user_invitation_organization`,
+`user_invitation_recipient` and `user_invitation`) reserve anything:
 a refusal sends no mail and must not spend those windows (the hosted IP window is 10),
 and a request that fails later (an open invitation for the address, a window) is rolled
-back with its reservation, so only taken addresses count. No migration.
+back with its reservations, so only taken addresses count. No migration.
+
+**Invitation mails per address (issue #969):** `POST /api/users/invitations` and
+`POST /api/users/invitations/{id}/resend` limit the mails a recipient gets, without
+telling one organization about another's invitations. Two windows of the constant
+`RECIPIENT_RULES` (`api/password_reset.py`: three sends, a window and a lock of one
+hour, the partial count kept until a full quiet hour) apply, in this order after the IP
+window (scope `user_invitation`). (1) Scope `user_invitation_organization`, key: the
+organization of the session and the normalized address, never taken from the request:
+an organization may send an address its invitation and two resends within an hour, the
+fourth send is answered `429` „Zu viele Einladungen für diese Adresse. Bitte versuchen
+Sie es später erneut.“ (raised, so nothing of the request stays), whatever other
+organizations did. What the caller is told therefore depends on its own organization
+alone. (2) Scope `user_invitation_recipient`, key: the address alone, serialized across
+organizations by an advisory lock on its hash: at most three invitation mails per hour
+reach one address across all organizations. When this window is full the request is
+answered exactly like an accepted one: the same status, body and headers (no
+`Retry-After`), the invitation row is created or rotated, listed, audited and shows
+`last_sent_at`, and only the mail is not submitted (a generic log line without address
+or request data of the caller). The reservation is taken in a savepoint and rolled back
+when it refuses, so a held-back send is no mail, leaves no count and does not prolong the
+hold: the window frees one hour after the third mail, not after the last request. The
+organization's own window counts every accepted send, mailed or held back. Nothing
+queues the held-back mail: no worker or table sends it later, and the invitation row
+holds only the hash of its token, so the administrator's „Erneut senden“ after the hour
+issues a new link, which replaces the link that no one ever received, and sends it.
+The administrator cannot see that a mail was held back (owner decision on #969,
+2026-12-03: the mail is dropped, not delayed); the resend follows the invited person's
+report that nothing arrived.
+No migration: the table and its grants are the ones of 0142.
 
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,

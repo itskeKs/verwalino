@@ -124,12 +124,25 @@ with the same message as in user creation, „Diese E-Mail-Adresse kann nicht
 verwendet werden.“, wherever the address is used (also in the own organization), so
 an invitation can never collide with an existing sign-in and never says whose
 address it is. So that the form cannot be used to find out which addresses exist,
-those refusals count like the refusals of user creation (see below), and the
-administrator whose 20 refusals within ten minutes are used up waits ten minutes:
-the next invitation (with any address, also a free one) answers „Zu viele abgelehnte
-Versuche, einen Benutzer einzuladen. Bitte versuchen Sie es später erneut.“ Refused
-invitations send no mail and do not use up the invitation limits per address and per
-IP. The note that an invitation is already open for an address does not count.
+those refusals count like the refusals of user creation (see below), and an
+administrator whose 20 refusals within ten minutes are used up, or whose organization's
+20 refusals are, waits ten minutes: the next invitation (with any address, also a free
+one) answers „Zu viele abgelehnte Versuche, einen Benutzer einzuladen. Bitte versuchen
+Sie es später erneut.“ Refused invitations send no mail and do not use up the
+invitation limits per address and per IP. The note that an invitation is already open
+for an address does not count.
+An organization can send one address an invitation and two resends per hour; the next
+one answers „Zu viele Einladungen für diese Adresse. Bitte versuchen Sie es später
+erneut.“, whatever other organizations have done: nothing in an answer says that
+another organization invited the address. So that nobody is flooded with mail, an
+address also receives at most three invitation mails per hour from all organizations
+together. If other organizations have used these up, the invitation is shown as
+sent like any other, in „Offene Einladungen“ and with its validity, but no mail
+goes out, and none is sent later by itself. Nothing tells the administrator that this
+happened, because that would reveal the other organizations' invitations. When an
+invited person reports that no mail arrived, use „Erneut senden“: it sends the mail
+with a new link once the hour after the third mail has passed, and a resend before
+that is answered the same way and sends no mail either.
 „Offene Einladungen“ lists pending invitations with validity and
 offers „Erneut senden“ (issues a new link, invalidates the old one and makes the
 resending administrator the inviter) and „Widerrufen“. Issuing, resending and
@@ -158,12 +171,14 @@ the form cannot be used to find out which addresses exist, an administrator whos
 creations were refused 20 times within ten minutes has to wait: the next creation
 (with any address, also a free one) answers „Zu viele abgelehnte Versuche, einen
 Benutzer anzulegen. Bitte versuchen Sie es später erneut.“ and works again ten
-minutes after the 20th refusal. Only refusals count, per administrator: successful
-creations do not, and a colleague's or another organization's administrators are
-not slowed down. Mistyping a colleague's address a few times is never throttled.
-Creating and inviting count into the same 20: an administrator who has used up the
-refusals in one form waits in the other form too, so that using both forms does not
-double what can be tried.
+minutes after the 20th refusal. Only refusals count: successful creations do not.
+They are counted per administrator and per organization, so the 20 refusals are shared
+by all administrators of an organization, who all wait when they are used up (another
+organization's administrators are not slowed down), and creating more administrator
+accounts does not raise the bound. Mistyping a colleague's address a few times is
+never throttled. Creating and inviting count into the same 20: an administrator who has
+used up the refusals in one form waits in the other form too, so that using both forms
+does not double what can be tried.
 
 Under „Benutzer“ (users), admins edit role and active status or set a new
 password (12–128 characters). Deactivation requires a confirmation; deactivating or
