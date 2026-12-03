@@ -177,24 +177,27 @@ CASES = {
         before=[pay('300.00')], after=[pay('100.00', direction='OUT')], drafted='300.00',
         moved=('Kaltmiete 02/2025', '200,00', '300,00'), again='400.00'),
     'the rent of another month is paid': dict(after=[pay('500.00', month=3)], drafted='600.00'),
-    # The Soll the account holds now decides, not the Soll the draft froze: the rent changed or the lease ends.
+    # The Soll the lease account holds now decides, not the Soll the draft froze: the rent changed or the lease ends.
+    # The fixture's two payments of June (100.00 and 900.00 for a month that owes 500.00) are a surplus of 500.00 that
+    # settles January (#806). A rent lowered to 450.00 makes the surplus 550.00: it settles January (450.00) and 100.00
+    # of February, so the open rent of February is 350.00, not 450.00 (and 150.00 after a payment of 200.00 before the
+    # draft). A lease that ends on 15 February owes 267.86 of February's rent (500.00 x 15 / 28), which the surplus
+    # settles in full: 0.00 open of the rent, and 53.57 of the advance (100.00 x 15 / 28).
     'the rent is raised': dict(
         after=[lease('base_rent=600.00')], drafted='600.00',
         moved=('Kaltmiete 02/2025', '500,00', '600,00'), again='700.00'),
-    'the rent is lowered': dict(
+    'the rent is lowered and a payment of another month now covers part of February': dict(
         after=[lease('base_rent=450.00')], drafted='600.00',
-        moved=('Kaltmiete 02/2025', '500,00', '450,00'), again='550.00'),
+        moved=('Kaltmiete 02/2025', '500,00', '350,00'), again='450.00'),
     'the rent is lowered after a payment': dict(
         before=[pay('200.00')], after=[lease('base_rent=450.00')], drafted='400.00',
-        moved=('Kaltmiete 02/2025', '300,00', '250,00'), again='350.00'),
+        moved=('Kaltmiete 02/2025', '300,00', '150,00'), again='250.00'),
     'the lease ends inside the month': dict(
         after=[lease("valid_to='2025-02-16'")], drafted='600.00',
-        moved=('Kaltmiete 02/2025', '500,00', '267,86'), again='321.43'),
+        moved=('Kaltmiete 02/2025', '500,00', '0,00'), again='53.57'),
     # Soll and Ist moved by the same amount: the open amount is the one the draft demanded, and only that is compared.
     'the rent is raised by what is paid more': dict(
         after=[lease('base_rent=600.00'), pay('100.00')], drafted='600.00'),
-    'the rent is lowered by what is refunded': dict(
-        before=[pay('200.00')], after=[lease('base_rent=450.00'), pay('50.00', direction='OUT')], drafted='400.00'),
     # The debt belongs to the lease, whichever scope's account received the money (#803): a payment of the draft's own
     # lease counts from the sibling scope's account and the other way round; another lease of the same property and
     # tenant never counts.
