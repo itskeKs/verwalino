@@ -312,20 +312,39 @@ table ends.
 
 ## Issuing a dunning draft
 
-A draft is the notice the manager saw, so issuing counts again how often its items were demanded and refuses a
-draft whose level moved meanwhile: 409 `dunning_level_changed` with a German sentence that names both levels and asks
-to delete the draft and create the notice again. The draft stays a draft and nothing is recomputed: an issued notice
-keeps the level, fee and amounts it was issued with.
+A draft is the notice the manager saw, so issuing checks it against what happened since and refuses a draft that
+no longer holds. The draft stays a draft and nothing is recomputed: an issued notice keeps the level, fee and amounts
+it was issued with, and a draft that nothing moved is issued exactly as it was drafted. Two checks, in this order:
+
+1. The level. Issuing counts again how often its items were demanded and refuses a draft whose level moved
+   meanwhile: 409 `dunning_level_changed` with a German sentence that names both levels and asks to delete the draft
+   and create the notice again.
+2. The paid amounts of a tenant draft, with or without an accounting scope (#973). The Soll of every item stays the
+   one the draft demanded; only what is paid on it is read again from the lease's account, as of the draft's own
+   issue date, and the open principal (Soll less Ist, to the cent, one function for the draft and for the issue) of
+   every item is compared with the one the draft froze. Any difference, in either direction, refuses the issue: a
+   payment, a refund or a Storno booked after the draft. 409 `dunning_principal_changed` names the first item and its
+   open amount now („Die Mahnung fordert für Kaltmiete 02/2025 500,00 €, offen sind dafür jetzt aber 300,00 €.“)
+   and asks to delete the draft and create the notice again; the new draft demands the rest. A payment that was
+   booked and reversed (Storno) before the issue changes nothing, nor does a payment of another lease, another month
+   or another item. A payment of the same lease counts whichever accounting scope's account received it (#803). Only
+   the principal is compared: an item whose due date moved without its open amount changing does not refuse the
+   issue, and fees and interest are not read again. A draft made for part of a month keeps that part month's Soll.
+   When the paid amounts cannot be read safely at the issue, the notice is not issued: an input of the property
+   without an accounting scope, a scope the issuer may not read, or an item the account no longer holds is unknown,
+   never zero and never unchanged. 409 `dunning_payments_unknown` says that the open assignments have to be done
+   first („Berechtigungen“ → „Bestand prüfen“); after that the same draft is issued or refused for its amounts.
 
 The count is the one that made the level (see the [feature status](../feature-status.md)): the issued notices of the
 same lease in every accounting scope for a tenant notice, of the same owner and property for an owner notice. Two
 drafts made for the same items are both level 1; once the first is issued, the second would be level 2 and is
 refused, and the draft made again carries level 2 with its fee. A notice issued for other items, for another lease
 or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The count does
-not depend on whether the property's inputs are classified: a bank account without an accounting scope refuses a new
-draft, but a draft that exists is issued or refused by its level like any other. The amounts of a
-draft are not read again at issue; an owner draft of an accounting scope is also checked for its special levies
-(409 `dunning_levy_moved`).
+not depend on whether the property's inputs are classified: a draft that exists is refused for a moved level also
+while a bank account has no accounting scope. (The paid amounts of a tenant draft cannot be read then, so such a draft
+is refused as `dunning_payments_unknown` until the account is assigned.) The amounts of an owner draft are not read
+again at issue (#1065); an owner draft of an accounting scope is also checked for its special levies
+(409 `dunning_levy_moved`) and its Hausgeld months (409 `dunning_hausgeld_moved`).
 
 ## Dunning run with selected drafts
 

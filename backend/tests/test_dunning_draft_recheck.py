@@ -105,9 +105,26 @@ async def test_a_draft_of_the_highest_level_still_issues_after_another_notice_of
 
 async def add_unbound_account(ids):
     """A bank account of the property that belongs to no accounting scope: an unclassified input, which refuses a new
-    scoped draft at creation (SCOPE_ACCOUNT_UNCLASSIFIED) but not the issue of one that exists."""
+    scoped draft at creation (SCOPE_ACCOUNT_UNCLASSIFIED). The level of a draft is counted without reading the ledger and
+    stays right; but the paid amounts of the draft cannot be read safely either, so since #973 its issue is refused
+    (dunning_payments_unknown) until the account is assigned."""
+    ids['stray'] = uuid.uuid4()
     await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) "
-        "VALUES (:account,:org,:property,'LAUFEND','Ungebunden','DE89370400440532013000')"), {**ids, 'account': uuid.uuid4()})
+        "VALUES (:stray,:org,:property,'LAUFEND','Ungebunden','DE89370400440532013000')"), ids)
+
+
+async def classify_stray_account(ids, scope):
+    """The open assignment is done: the account belongs to `scope`, a scope the notice is not made in."""
+    await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,bank_account_id,origin,reason,reviewed_by) "
+        "VALUES (:org,:property,:sphere,:stray,'REVIEWED','Assignment done',:actor)"), {**ids, 'sphere': ids[scope]})
+
+
+async def unreadable(api, notice):
+    """The issue answer while the paid amounts cannot be read: the code of #973 and the draft stays a draft."""
+    response = await api.post(f"/api/dunning/{notice['id']}/issue")
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['code'] == 'dunning_payments_unknown', response.text
+    assert (await api.get(f"/api/dunning/{notice['id']}")).json()['status'] == 'draft'
 
 
 @pytest.mark.parametrize('scope_of_second', ['scope', 'second_scope'])
@@ -124,22 +141,26 @@ async def test_a_draft_that_another_notice_overtook_is_refused_although_an_input
 
 
 @pytest.mark.parametrize('scope_of_second', ['scope', 'second_scope'])
-async def test_a_draft_of_the_right_level_issues_with_its_fee_although_an_input_is_unclassified(two_scopes, scope_of_second):
+async def test_a_draft_of_the_right_level_is_refused_while_an_input_is_unclassified_and_issues_with_its_fee_after(two_scopes, scope_of_second):
     ids = two_scopes
     async with client(ids) as api:
         await issue(api, await prepare(api, ids, 'scope', period=FEBRUARY))
         second = await prepare(api, ids, scope_of_second, period=FEBRUARY, reference='2026-01-16')
         assert (level(second), second['total_amount']) == (DUNNING, '602.50')
         await add_unbound_account(ids)
+        await unreadable(api, second)
+        await classify_stray_account(ids, 'second_scope' if scope_of_second == 'scope' else 'scope')
         issued = await issue(api, second)
         assert (level(issued), issued['total_amount'], issued['status']) == (DUNNING, '602.50', 'issued')
 
 
-async def test_a_draft_nobody_demanded_meanwhile_issues_at_level_one_although_an_input_is_unclassified(two_scopes):
+async def test_a_draft_nobody_demanded_meanwhile_is_refused_while_an_input_is_unclassified_and_issues_at_level_one_after(two_scopes):
     ids = two_scopes
     async with client(ids) as api:
         draft = await prepare(api, ids, 'second_scope', period=FEBRUARY)
         await add_unbound_account(ids)
+        await unreadable(api, draft)
+        await classify_stray_account(ids, 'scope')
         issued = await issue(api, draft)
         assert (level(issued), issued['status']) == (REMINDER, 'issued')
 

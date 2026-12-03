@@ -365,8 +365,9 @@ counted once. A member with a grant for one scope still sees no notice of the ot
 row security, so the count comes from the database function `lease_item_demand_count` (0203, 0217), which answers
 for the caller's own organization and returns one number, never a notice id, scope, date or text. It reads issued
 notices, not money, so it does not depend on whether the inputs of the lease's property are classified: while a bank
-account, a payment or another input of the property has no accounting scope, a new draft is refused, but the issue of
-an existing draft still counts the earlier demands and so still finds a level that moved (#755, 0217).
+account, a payment or another input of the property has no accounting scope, a new draft is refused, and the issue of
+an existing tenant draft is refused too, because the paid amounts it demands cannot be read (`dunning_payments_unknown`,
+#973); the count of earlier demands does not depend on it and finds a level that moved first (#755, 0217).
 The second scope's notice, list, PDF and rent account therefore show nothing of the first scope's notice, only
 a level that counts it. Owner notices (below, #670, #675) and notices without a scope count as before.
 
