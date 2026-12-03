@@ -998,16 +998,27 @@ database; before the change the second draft was issued as a second `Zahlungseri
 | Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
 | After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
 
-A tenant draft whose paid amounts moved since it was made (a payment, a refund or a Storno booked after the draft) is
-refused at issue the same way: it stays a draft with both buttons usable, and the red `Fehler:` banner shows the API's
-sentence, which names the item and the open amount now: „Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag
-geändert: Die Mahnung fordert für Kaltmiete 01/2026 700,00 €, offen sind dafür jetzt aber 400,00 €. Löschen Sie diesen
-Entwurf und erstellen Sie die Mahnung neu.“ When the paid amounts cannot be read safely at issue, the banner shows the
-sentence that asks for the open assignments first: „Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit
-dem Anlegen des Entwurfs nicht sicher lesen lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ →
-„Bestand prüfen“ und geben Sie die Mahnung danach erneut aus.“ Both sentences come from the API (`dunning_principal_changed`,
-`dunning_payments_unknown`) and wrap within the page width at 360 px; before the page listed them, it showed the generic
-sentence about the notice's status instead.
+A tenant draft whose open principal moved since it was made (a payment, a refund or a Storno booked after the draft, a
+rent change, a lease that ends) is refused at issue the same way: it stays a draft with both buttons usable, and the red
+`Fehler:` banner shows the API's sentence, which names the item, the amount demanded and the open amount now: „Seit dem
+Anlegen dieses Entwurfs hat sich der offene Betrag geändert: Die Mahnung fordert für Kaltmiete 01/2026 700,00 €, offen
+sind dafür jetzt aber 400,00 €. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ Where nothing can be
+assigned to make the same draft issuable, the sentence asks for a new draft: when the lease account holds no single
+position for an item any more, „Seit dem Anlegen dieses Entwurfs hat sich das Mietkonto geändert: Die Mahnung fordert
+für Kaltmiete 02/2026 700,00 €, dafür gibt es im Mietkonto jetzt aber keine eindeutige Position mehr. Löschen Sie
+diesen Entwurf und erstellen Sie die Mahnung neu.“ (`dunning_item_missing`), and when a draft made without an
+Abrechnungskreis can no longer be read, „Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen
+sich jetzt aber nicht mehr sicher lesen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“
+(`dunning_scope_required`). While an input of the property has no Abrechnungskreis, the banner shows the sentence of that
+refusal as it is, which names what to assign and where („Das Bankkonto „…“ hat noch keinen Abrechnungskreis. Ordnen Sie
+ihm unter „Bankkonten“ einen Abrechnungskreis zu …“, `SCOPE_ACCOUNT_UNCLASSIFIED`; „Für dieses Objekt gibt es noch
+Zahlungen, Kosten, Abrechnungen oder Wirtschaftspläne ohne Abrechnungskreis. Prüfen Sie diese unter „Berechtigungen“ →
+„Bestand prüfen“ …“, `SCOPE_INPUTS_UNCLASSIFIED`), and a refusal of the read that has no sentence of its own asks for the
+open assignments first: „Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit dem Anlegen des Entwurfs
+nicht sicher lesen lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ → „Bestand prüfen“ und
+geben Sie die Mahnung danach erneut aus.“ (`dunning_payments_unknown`). The page lists these codes (`SHOWN_REFUSALS`) and
+shows the API's sentence; the sentences wrap within the page width at 360 px, and before the page listed them it showed
+the generic sentence about the notice's status instead.
 
 Synthetic January rent of 700,00 EUR with a draft and 300,00 EUR paid after it, and a second lease whose February draft
 was made before the lease ended, from the shared test database:
@@ -1016,7 +1027,7 @@ was made before the lease ended, from the shared test database:
 |---|---|---|
 | Before (generic sentence) | [View](docs/assets/design/dunning-draft-principal/before-moved-1280.png) | [View](docs/assets/design/dunning-draft-principal/before-moved-360.png) |
 | After, amount moved | [View](docs/assets/design/dunning-draft-principal/after-moved-1280.png) | [View](docs/assets/design/dunning-draft-principal/after-moved-360.png) |
-| After, paid amounts unknown | [View](docs/assets/design/dunning-draft-principal/after-unknown-1280.png) | [View](docs/assets/design/dunning-draft-principal/after-unknown-360.png) |
+| After, item no longer in the account | [View](docs/assets/design/dunning-draft-principal/after-missing-1280.png) | [View](docs/assets/design/dunning-draft-principal/after-missing-360.png) |
 
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
