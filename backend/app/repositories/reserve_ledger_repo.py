@@ -16,6 +16,7 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
+from app.repositories.weg_statement_chain import counting, standing
 from app.engine.reserve_ledger import monthly_reserve_entries
 
 
@@ -118,6 +119,11 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         return result
 
     async def finalized(self, run):
+        """The standing statements of the property up to the run's period end, each with its accounting scope (#1067).
+
+        A statement stands while its correction is a draft (`weg_statement_chain.standing`), and of two chains of one
+        period in one scope only the one finalized first counts (`weg_statement_chain.counting`).
+        """
         # Prior-year scopes need their own live read grant, independently of the
         # selected computation scope. The narrow DB helper fails on hidden history.
         previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
@@ -130,9 +136,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             .outerjoin(AccountingScope, (AccountingScope.organization_id == SettlementRun.organization_id)
                        & (AccountingScope.id == AccountingScopeBinding.scope_id)).where(
             SettlementRun.organization_id == self._org_id, SettlementRun.property_id == run.property_id,
-            SettlementRun.status == 'finalized', SettlementRun.superseded_by_id.is_(None),
-            SettlementRun.run_type.in_(('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT')),
-            SettlementRun.period_end <= run.period_end)
+            standing(), counting(), SettlementRun.period_end <= run.period_end)
             .order_by(SettlementRun.period_end.desc(), SettlementRun.run_type.desc(), SettlementRun.id))).all())
         await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
         return rows

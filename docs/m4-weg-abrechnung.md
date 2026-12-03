@@ -52,8 +52,9 @@ identical (repeat/correction plans). For finalized bounds `[a, b]` and new bound
 `a <= e AND b >= s AND (a != s OR b != e)`. Contained and containing periods,
 shared starts or ends and overlap on a boundary day all conflict, subject to the
 plan-date boundaries above. Drafts never block creation. WEG annual runs use the
-same twelve-month validation (422) and overlap rule (409), at creation and
-finalization, for their property, type and accounting context. Superseded documents do not block creation. Checks use normal
+same twelve-month validation (422); their overlap rule (409), at creation, at the creation of a correction and at
+finalization, compares with the standing statements of the whole reserve, identical bounds included
+([one standing statement per period](#which-statement-stands-for-a-period-of-a-reserve-1067)). Superseded documents do not block creation. Checks use normal
 row-level security, with the same [cross-scope limitation (#95) as statement
 runs](m3-abrechnungs-engine.md#property-settlement-periods-68): an inaccessible
 finalized document in another scope can remain undetected. No migration or
@@ -566,8 +567,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   the finalization and a new share of 1.000,00 € on 15.01.2026: nothing is taken back (the cover took nothing), *P*
   credits her +1.000,00 € and names her, the reserve closes at 0,00 €: 6.000,00 € + 1.000,00 € + 0,00 € = the 7.000,00 €
   of the bank.
-  A statement with no previous statement, with one finalized by `m4.12.0` or later, with a superseded one (a correction
-  of *Y* supersedes it from its creation, and the correction counts by value date), or with one of another accounting
+  A statement with no previous statement, with one finalized by `m4.12.0` or later, with a superseded one (the correction
+  of *Y* is finalized and counts by value date; while it is a draft, *Y* is the standing statement and the transition
+  applies, #1067), or with one of another accounting
   scope or property is computed exactly as before. Unknown is not zero: a previous statement of an engine before
   `m4.4.0` (its paid Hausgeld could be typed in) or without an engine version refuses the calculation with 422
   `weg_previous_year_payments_unknown` naming its period; correcting it and calculating again is the way out. Limits: a
@@ -1985,6 +1987,48 @@ and the existing WEG, isolation and upgrade tests. The reference files named
 `fachreferenz.md` / `domain-reference.md` are absent from this checkout; the cash
 allocation, first-period import and negative-balance decisions above need owner
 review alongside the existing M4/ADR domain assumptions.
+
+
+## Which statement stands for a period of a reserve (#1067)
+
+A correction of a finalized WEG statement is a new run that the corrected one points at (`superseded_by_id`). The pointer
+is set when the correction is created, as a draft, so it does not say which statement is in force: it names none from that
+moment until the correction is finalized. The one definition is `backend/app/repositories/weg_statement_chain.py`.
+
+- **The standing member of a chain** is the finalized run (annual statement or asset report) that has no finalized
+  successor. A finalized statement stands while its correction is a draft; once the correction is finalized the correction
+  stands; a correction of a correction moves it again. A chain none of whose members is finalized has none.
+- **Its readers**: the history of the reserve ledger (`ReserveLedgerRepository.finalized`: the next year opens with the
+  closing balance of the standing statement, so it calculates while a correction of the year before is a draft, instead of
+  refusing with `RESERVE_PERIOD_GAP` or opening with 0,00 €), the statement that closes the day before a run
+  (`WegPaymentYearRepository.previous_statement`: the paid figure and the roster of the next year), the period check
+  (`SettlementRunRepository.has_conflicting_period` for WEG runs) and, in the database, `reserve_history_access`
+  (migration 0223): a user who may not read a standing statement of the history gets `RESERVE_NOT_FOUND`, never an opening
+  balance of 0,00 €.
+- **A WEG statement never copies the ledger of its own chain.** A draft correction computes its own ledger from its own
+  figures: with a Hausgeld of 11.000,00 € and a Rücklagenanteil of 1.000,00 € against a Soll of 12.000,00 € the finalized
+  statement booked −1.000,00 € and closed at 0,00 €; the plan corrected to a Soll of 11.500,00 € gives the draft correction
+  +1.000,00 €, −500,00 € and a closing balance of 500,00 €, and a paid Hausgeld of 11.500,00 €. Only an asset report copies
+  a ledger: that of the standing WEG statement of its period.
+- **One statement per period.** Creating or finalizing a WEG statement, and creating or finalizing a correction, answers 409
+  `settlement_period_conflict` „Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.“ when
+  another chain of its reserve (its accounting scope and the other whole-property WEG scopes of its mandate) has a standing
+  statement that overlaps its period, identical bounds included. A correction of the counting chain never meets its own
+  chain; „Korrektur erstellen“ on the existing statement stays possible.
+- **Older data.** Before this rule a second statement of a period was not refused. Of two chains of one period in one
+  accounting scope the chain whose root was finalized first counts (ties by run id): the ledger history, the previous
+  statement, the period check and the asset report read its standing member and no other; a correction of the other chain
+  is refused. Standing statements of one period from two whole-property WEG scopes of one mandate make every computation
+  whose reserve history holds them answer 409 `RESERVE_PERIOD_CONFLICT` with `previous_period_start` and
+  `previous_period_end` and „Für den Zeitraum {Beginn} bis {Ende} gibt es finalisierte WEG-Abrechnungen zweier
+  Abrechnungskreise dieses Objekts. Die Rücklagenentwicklung lässt sich darauf nicht berechnen.“ No correction leads out of
+  that state (owner decision of 2026-12-03 on #916).
+- **Nothing frozen changes.** The engine stays `m4.18.0`; the payload, digest, PDF and API response of a finalized statement
+  are those it was finalized with. Migration 0223 replaces one condition of the stored guard `reserve_history_access` and
+  nothing else.
+
+Executable acceptance: [weg_standing_statement.feature](../features/weg_standing_statement.feature),
+`backend/tests/test_weg_standing_statement.py` and `backend/tests/test_weg_standing_statement_definition.py`.
 
 
 ## Empty WEG draft deletion (#199)

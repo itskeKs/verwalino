@@ -212,15 +212,16 @@ async def _ledger_of(monkeypatch, payments, *, held, previous=None, soll=None, s
 
     anna, bernd, unit = OWNER, uuid.UUID(int=8), uuid.UUID(int=100)
     plan = SimpleNamespace(id='plan', reserve_contribution_total=Decimal('0'), snapshot_sha256='plan-hash')
-    run = SimpleNamespace(id='run', status='draft', property_id=uuid.UUID(int=5), period_start=YEAR_2026[0], period_end=YEAR_2026[1],
-                          economic_plan_id=None, management_mandate_id=None)
+    run = SimpleNamespace(id='run', status='draft', run_type='WEG_JAHRESABRECHNUNG', property_id=uuid.UUID(int=5),
+                          period_start=YEAR_2026[0], period_end=YEAR_2026[1], economic_plan_id=None, management_mandate_id=None)
     shares = {(unit, bernd): (Decimal('12000.00'), Decimal('12000.00'))} if soll is None else soll
     for payment in payments:
         payment.bank_account_id, payment.created_at = 'bank', None
     history, cash_plans = [], []
     if year is not None:
         frozen = {'closing_balance': year['closing'], 'entries': year['entries'], 'economic_plan_id': 'plan-2025'}
-        history = [(SimpleNamespace(id='y', status='finalized', period_start=Y.period_start, period_end=Y.period_end,
+        history = [(SimpleNamespace(id='y', status='finalized', run_type='WEG_JAHRESABRECHNUNG',
+            period_start=Y.period_start, period_end=Y.period_end,
             finalized_at=Y.finalized_at, management_mandate_id=None, snapshot_payload={'reserve_ledger': frozen,
                 'inputs': {'plan_advances': [{'owner_profile_id': str(anna), 'plan_advance_total': year['soll']}]}}), None)]
         cash_plans = [SimpleNamespace(id='plan-2025')]

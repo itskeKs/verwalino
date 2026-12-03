@@ -398,8 +398,8 @@ The evidence of what the finalized year counted is not in its payload per paymen
 `weg_previous_year_payments_unknown`), and so does a finalized year whose frozen `paid_advances` (with the Soll in
 `plan_advances`) or `levy_paid` of an owner differ from what the payments make of them at its finalization (422
 `weg_previous_year_payments_mismatch`, for an engine that counted differently than modelled); correcting that year is the way
-out. Only the statement of the same property and accounting scope that ends the day before counts, and a superseded one does
-not. The statement freezes the period of that year as `inputs.payment_transition.previous_period`, whether or not a payment was
+out. Only the statement of the same property and accounting scope that ends the day before counts, and one whose correction is
+finalized does not (while the correction is a draft, the finalized year stands, #1067). The statement freezes the period of that year as `inputs.payment_transition.previous_period`, whether or not a payment was
 carried over, and page and PDF say so in one sentence; the year after it has a statement of `m4.12.0` or later before it and
 carries nothing over. Limits: a payment received before the finalized year is not touched (booked late or reversed after the
 finalization, no credit of that year is taken back and no booking is caught up). The years after the transition count by value

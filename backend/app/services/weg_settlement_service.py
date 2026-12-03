@@ -90,6 +90,7 @@ from app.repositories.settlement_repo import (
 )
 
 from app.services.reserve_ledger_service import ReserveLedgerService
+from app.services.settlement_service import WEG_PERIOD_CONFLICT, SettlementPeriodConflict
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
@@ -433,10 +434,7 @@ class WegSettlementService:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         if await self._runs.has_conflicting_period(run, sphere.id if sphere is not None else None):
-            raise HTTPException(409, {
-                "code": "settlement_period_conflict",
-                "message": "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.",
-            })
+            raise SettlementPeriodConflict(WEG_PERIOD_CONFLICT)
         run = await self._runs.create(run)
         await self._audit.create(
             AuditEvent(
@@ -485,10 +483,7 @@ class WegSettlementService:
         scope_id = await FinancialScopeService(self._session, self._org_id, self._user_id).enter(run)
         computation_basis = await begin_computation(self._session, self._org_id, run, 'finalize')
         if await self._runs.has_conflicting_period(run, scope_id):
-            raise HTTPException(409, {
-                "code": "settlement_period_conflict",
-                "message": "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.",
-            })
+            raise SettlementPeriodConflict(WEG_PERIOD_CONFLICT)
         extras = extras or WegComputeExtras()
         coverage = await FinancialInputPolicy(self._session, self._org_id, self._user_id).require(run, "settlement", extras)
         inp, result = await self._compute_weg_engine(run, extras)

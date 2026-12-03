@@ -903,7 +903,10 @@ async def test_corrections_apply_to_the_next_settlement_and_never_change_a_final
     assert (await correct(api, buyer, mea_share="25")).status_code == 201
     assert (await api.get(f"/api/weg-settlements/{run}")).json() == frozen
     assert (await api.get(f"/api/weg-settlements/{run}/pdf")).content == pdf
-    second = await new_settlement(api, w, plan)
+    # A second statement of the period is refused (#1067); the correction of the finalized one is the next computation.
+    corrected = await api.post(f"/api/settlements/{run}/correction")
+    assert corrected.status_code == 201, corrected.text
+    second = corrected.json()["id"]
     statement = await run_settlement(api, w, second)
     assert statement.status_code == 200, statement.text
     assert owner_costs(statement.json(), w) == {"seller": Decimal("273.75"), "buyer": Decimal("91.25")}

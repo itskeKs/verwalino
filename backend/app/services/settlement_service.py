@@ -121,6 +121,8 @@ class SettlementPeriodConflict(HTTPException):
 
 # The database also refuses overlaps with runs this user cannot see (other accounting scopes).
 HIDDEN_PERIOD_OVERLAP = "Für diesen Mietvertrag existiert bereits eine Abrechnung mit überschneidendem Zeitraum."
+# A WEG statement, or the correction of one, whose period meets a standing statement of another chain of its reserve (#1067).
+WEG_PERIOD_CONFLICT = "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts."
 
 
 def refused_period_overlap(error: DBAPIError) -> bool:
@@ -796,12 +798,17 @@ class SettlementService:
             status="draft",
             engine_version=original.engine_version,
         )
-        await scope.prepare_new(new_run)
+        sphere = await scope.prepare_new(new_run)
         new_run = await self._insert_run(new_run)
 
         # The single allowed mutation on the finalized original.
         original.superseded_by_id = new_run.id
         await self._runs.update(original)
+        # A correction of a WEG statement has the original's period, which only the counting chain of it may correct; the
+        # original stands while the correction is a draft, so the check runs once the pointer is set (#1067).
+        if new_run.run_type == "WEG_JAHRESABRECHNUNG" and await self._runs.has_conflicting_period(
+                new_run, sphere.id if sphere is not None else None):
+            raise SettlementPeriodConflict(WEG_PERIOD_CONFLICT)
 
         await self._audit.create(
             AuditEvent(

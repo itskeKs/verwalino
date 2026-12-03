@@ -21,7 +21,9 @@ export function FinancialCorrectionControls({ run }: { run: WegRun }) {
     catch (failure) {
       if (!alive.current) return;
       setConfirmed(false);
-      if (failure instanceof ApiError && [401, 403, 404, 422].includes(failure.status)) setError('Korrektur derzeit nicht zulässig oder nicht zugänglich. Vorgang erneut öffnen.');
+      // A refusal for the period (#1067) is a known outcome: nothing was created, and the server says why.
+      if (failure instanceof ApiError && failure.status === 409 && failure.code === 'settlement_period_conflict') setError(failure.message);
+      else if (failure instanceof ApiError && [401, 403, 404, 422].includes(failure.status)) setError('Korrektur derzeit nicht zulässig oder nicht zugänglich. Vorgang erneut öffnen.');
       else { setUnknown(true); setError('Ausgang noch nicht bestätigt. Prüfen Sie zuerst, ob ein Korrekturentwurf angelegt wurde.'); }
     } finally { if (alive.current) setBusy(false); }
   }

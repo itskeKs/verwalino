@@ -610,12 +610,12 @@ async def test_late_hausgeld_uses_frozen_plan_and_storno_amount_after_source_cha
                              for unit, owner in [('a', 'payer'), ('b', 'other')]]}}
     original = S(id='original-plan', snapshot_payload=payload, reserve_contribution_total=Decimal('75'), period_start=start, period_end=end)
     replacement = S(id='replacement-plan', snapshot_payload=payload, reserve_contribution_total=Decimal('150'), period_start=start, period_end=end)
-    frozen = S(id='closed', status='finalized', period_start=start, period_end=end, management_mandate_id=None,
+    frozen = S(id='closed', status='finalized', run_type='WEG_JAHRESABRECHNUNG', period_start=start, period_end=end, management_mandate_id=None,
         snapshot_payload={'reserve_ledger': {'closing_balance': '50.00', 'economic_plan_id': original.id,
             'entries': [{'kind': 'CONTRIBUTION', 'payment_id': 'original-cash', 'amount': '50.00',
                          'owner_profile_id': 'payer', 'date': '2025-05-05'}]},
             'inputs': {'plan_advances': [{'owner_profile_id': 'payer', 'plan_advance_total': '100.00'}]}})
-    run = S(id='next', status='draft', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
+    run = S(id='next', status='draft', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
         management_mandate_id=None, economic_plan_id=None)
     cash = S(id='late-cash', payment_type='HAUSGELD_VORSCHUSS', amount=Decimal('100'), direction='OUT' if storno else 'IN',
         value_date=date(2025, 8, 5), owner_profile_id='payer', bank_account_id='bank',
@@ -643,9 +643,9 @@ async def test_same_period_frozen_ledger_cannot_replace_another_accessible_scope
     from datetime import date
     from app.services.reserve_ledger_service import ReserveLedgerService
     scope_a, scope_b = SimpleNamespace(id='a', whole_property=False), SimpleNamespace(id='b', whole_property=False)
-    frozen = SimpleNamespace(status='finalized', period_start=date(2025, 1, 1), period_end=date(2025, 12, 31),
+    frozen = SimpleNamespace(status='finalized', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2025, 1, 1), period_end=date(2025, 12, 31),
         snapshot_payload={'reserve_ledger': {'closing_balance': '9999.00'}}, management_mandate_id=None)
-    run = SimpleNamespace(id='draft-b', status='draft', period_start=frozen.period_start, period_end=frozen.period_end,
+    run = SimpleNamespace(id='draft-b', status='draft', run_type='VERMOEGENSBERICHT', period_start=frozen.period_start, period_end=frozen.period_end,
         economic_plan_id=None, management_mandate_id=None)
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = SimpleNamespace(finalized=AsyncMock(return_value=[(frozen, scope_a)]),
@@ -967,9 +967,9 @@ async def test_split_reserve_late_cash_corrects_a_legacy_frozen_overcount(
                     for identifier, amount in [('hausgeld', '1938.46'), ('reserve', format(Decimal(reserve), '.2f'))]
                     if identifier != 'hausgeld' or Decimal(hausgeld)]}
     basis = {'plan_advances': [{'owner_profile_id': str(owner), 'plan_advance_total': '7800.00'}]}
-    historical = S(id='history', status='finalized', period_start=plan.period_start, period_end=plan.period_end,
-        snapshot_payload={'reserve_ledger': deepcopy(frozen), 'inputs': basis}, snapshot_sha256='retained-hash')
-    run = S(id='current', status='draft', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
+    historical = S(id='history', status='finalized', run_type='WEG_JAHRESABRECHNUNG', period_start=plan.period_start,
+        period_end=plan.period_end, snapshot_payload={'reserve_ledger': deepcopy(frozen), 'inputs': basis}, snapshot_sha256='retained-hash')
+    run = S(id='current', status='draft', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
         economic_plan_id=None, management_mandate_id=None)
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = S(finalized=AsyncMock(return_value=[(historical, None)]),
@@ -1019,7 +1019,7 @@ async def test_split_reserve_late_cash_counts_the_same_periods_annual_and_asset_
         period_start=plan.period_start, period_end=plan.period_end,
         snapshot_payload={'reserve_ledger': deepcopy(frozen), 'inputs': basis}, snapshot_sha256=kind + '-hash')
         for kind in ('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT')]
-    run = S(id='current', status='draft', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
+    run = S(id='current', status='draft', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
         economic_plan_id=None, management_mandate_id=None)
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = S(finalized=AsyncMock(return_value=[(historical, None) for historical in history]),
