@@ -32,10 +32,10 @@ from app.engine.dunning import (
     OverdueItem,
     assemble_dunning,
     find_overdue_items,
+    item_identity,
     item_key,
     next_dunning_level,
-    paid_by_item,
-    principal_now,
+    open_principal_by_item,
 )
 from app.engine.mietkonto import (
     account_statement,
@@ -69,12 +69,20 @@ from app.services.render_names import freeze_block, read_frozen_values
 # The way out of a draft that no longer holds (its levies or its level moved): the user makes the notice again.
 ASK_FOR_A_NEW_DRAFT = "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."
 # The way out of a draft whose paid amounts cannot be read when it is issued (#973): the assignments come first, then the
-# same draft is issued or refused for its amounts.
+# same draft is issued or refused for its amounts. Only for a refusal of the read that has no sentence of its own.
 OPEN_ASSIGNMENTS_FIRST = (
     "Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit dem Anlegen des Entwurfs nicht sicher lesen "
     "lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ → „Bestand prüfen“ und geben Sie die "
     "Mahnung danach erneut aus."
 )
+# What an unscoped draft is told when no assignment can make its read possible again: the draft itself has to be made anew.
+UNSCOPED_DRAFT_UNREADABLE = (
+    "Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen sich jetzt aber nicht mehr sicher lesen. "
+    f"{ASK_FOR_A_NEW_DRAFT}"
+)
+# The refusals of the ledger read that already say what to assign and where (`FinancialScopeService.unclassified_refusal`:
+# the account and „Bankkonten“, or „Berechtigungen“ → „Bestand prüfen“): the issue passes them on unchanged.
+UNCLASSIFIED_REFUSAL_CODES = ("SCOPE_ACCOUNT_UNCLASSIFIED", "SCOPE_INPUTS_UNCLASSIFIED")
 
 
 def _euro(value: Decimal) -> str:
@@ -495,37 +503,42 @@ class DunningService:
     async def _require_principal_unchanged(self, notice: DunningNotice, scope_context) -> None:
         """Refuse a tenant draft whose items no longer owe what it demanded (#973).
 
-        The Soll of every item stays the draft's own; only what is paid on it is read again, from the lease's ledger
-        as of the draft's issue date, and the open principal (`principal_now`, the rule `find_overdue_items` made the
-        draft with) is compared with the one the draft froze. Any difference refuses the issue, whatever its
-        direction: the draft is what the user saw, and issuing it would freeze a demand that is no longer right. Fees
-        and interest are not looked at again, and an item whose due date moved is not refused for it: only the
-        principal is compared. When the paid amounts cannot be read safely (an input without an accounting scope, a
-        scope the issuer may not read, an item the ledger no longer holds) the notice is not issued either: unknown
-        is neither zero nor unchanged. Owner drafts are not checked here (#1065).
+        The open principal of every item (`open_principal`, the rule `find_overdue_items` made the draft with) is
+        compared with the one the lease's account holds for that item now, Soll and Ist as of the draft's issue date.
+        Any difference refuses the issue, whatever its direction and whatever caused it (a payment, a refund, a Storno,
+        a rent change, a lease that ends): the draft is what the user saw, and issuing it would freeze a demand that is
+        no longer right. Fees and interest are not looked at again, and an item whose due date moved is not refused for
+        it: only the principal is compared. Where nothing can be assigned to make this draft issuable (the account
+        holds no single position for an item, or the unscoped read of the draft is refused for good) the refusal asks
+        for a new draft; where an assignment would do, the read's own sentence says which, or the open assignments are
+        asked for first. Unknown is neither zero nor unchanged. Owner drafts are not checked here (#1065).
         """
         rows = [row for row in notice.included_items or () if "payment_type" in row]
         if not rows:
             return
-        items = [self._frozen_item(row) for row in rows]
-        paid = await self._paid_now_by_item(notice, scope_context, rows)
-        now = [principal_now(item, paid) for item in items]
-        if any(value is None for value in now):
-            raise self._payments_unknown()
-        for row, item, value in zip(rows, items, now):
-            if value != item.open_amount:
-                raise self._principal_moved(row, item, value)
+        owed = await self._open_principals_now(notice, scope_context, rows)
+        for row in rows:
+            item = self._frozen_item(row)
+            now = owed.get(item_identity(item))
+            if now is None:
+                raise self._item_missing(row, item)
+            if now != item.open_amount:
+                raise self._principal_moved(row, item, now)
 
-    async def _paid_now_by_item(self, notice: DunningNotice, scope_context, rows: list[dict]):
-        """The Ist every position of the notice's lease holds now, by item identity; a refusal of the read is unknown.
+    async def _open_principals_now(self, notice: DunningNotice, scope_context, rows: list[dict]):
+        """The open principal every position of the notice's lease holds now, by item identity (#973).
 
         A scoped draft reads the period of its scope context, an unscoped one stores none and reads the complete
         calendar years of its items (a surplus is set off within a calendar year, so the years are what decides the
-        Ist of a month). Always as of the draft's issue date, which is the reference date the draft was made with.
+        Ist of a month; an edge month a draft cut shows whole). Always as of the draft's issue date, which is the
+        reference date the draft was made with. A refusal of the read is told by its structure, never by its sentence:
+        a code that names unclassified inputs is passed on as it is; any other refusal of an unscoped draft cannot be
+        undone by an assignment, the draft is made anew; any other refusal of a scoped one leaves the paid amounts
+        unknown until what it forbids is done.
         """
         lease_id = self._demand_scope(notice, scope_context)["lease_id"]
         if lease_id is None:
-            raise self._payments_unknown()
+            raise self._unscoped_draft_unreadable()
         if scope_context is not None:
             start, end, scope_id = scope_context.period_start, scope_context.period_end, scope_context.scope_id
         else:
@@ -536,27 +549,45 @@ class DunningService:
             statement = await PaymentService(self._session, self._org_id, self._user_id).account_statement_for_lease(
                 lease_id, start, end, scope_id, as_of=notice.issue_date)
         except HTTPException as refusal:
-            # Every refusal of the read (no access, a scope that is required or unclassified, a period outside the
-            # scope) leaves the paid amounts unknown; the kind of the exception decides, never its sentence.
+            detail = refusal.detail
+            if isinstance(detail, dict) and detail.get("code") in UNCLASSIFIED_REFUSAL_CODES:
+                raise
+            if scope_context is None:
+                raise self._unscoped_draft_unreadable() from refusal
             raise self._payments_unknown() from refusal
-        return paid_by_item(statement.open_items)
+        return open_principal_by_item(statement.open_items)
 
     @staticmethod
     def _payments_unknown() -> HTTPException:
         return HTTPException(409, {"code": "dunning_payments_unknown", "message": OPEN_ASSIGNMENTS_FIRST})
 
     @staticmethod
-    def _principal_moved(row: dict, item: OverdueItem, now: Decimal) -> HTTPException:
-        """The refusal of a draft whose item owes another amount now: names the item and what is open now."""
+    def _unscoped_draft_unreadable() -> HTTPException:
+        return HTTPException(409, {"code": "dunning_scope_required", "message": UNSCOPED_DRAFT_UNREADABLE})
+
+    @staticmethod
+    def _item_name(row: dict, item: OverdueItem) -> str:
+        """The item as the refusals name it: its label, its month or year and, for a levy, its due date."""
         from app.services.dunning_pdf import _payment_label
 
         year, month = row.get("period_year"), row.get("period_month")
         when = f" {month:02d}/{year}" if year and month else f" {year}" if year else ""
         due = f" (fällig am {item.due_date:%d.%m.%Y})" if item.payment_type in DUE_DATE_KEYED_TYPES and item.due_date else ""
+        return f"{_payment_label(row)}{when}{due}"
+
+    def _principal_moved(self, row: dict, item: OverdueItem, now: Decimal) -> HTTPException:
+        """The refusal of a draft whose item owes another amount now: names the item and what is open now."""
         return HTTPException(409, {"code": "dunning_principal_changed", "message":
             f"Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag geändert: Die Mahnung fordert für "
-            f"{_payment_label(row)}{when}{due} {_euro(item.open_amount)} €, offen sind dafür jetzt aber {_euro(now)} €. "
+            f"{self._item_name(row, item)} {_euro(item.open_amount)} €, offen sind dafür jetzt aber {_euro(now)} €. "
             f"{ASK_FOR_A_NEW_DRAFT}"})
+
+    def _item_missing(self, row: dict, item: OverdueItem) -> HTTPException:
+        """The refusal of a draft whose item the lease's account no longer holds as one position: a new draft is the way out."""
+        return HTTPException(409, {"code": "dunning_item_missing", "message":
+            f"Seit dem Anlegen dieses Entwurfs hat sich das Mietkonto geändert: Die Mahnung fordert für "
+            f"{self._item_name(row, item)} {_euro(item.open_amount)} €, dafür gibt es im Mietkonto jetzt aber keine "
+            f"eindeutige Position mehr. {ASK_FOR_A_NEW_DRAFT}"})
 
     @staticmethod
     def _frozen_item(row: dict) -> OverdueItem:

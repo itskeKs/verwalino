@@ -106,8 +106,8 @@ async def test_a_draft_of_the_highest_level_still_issues_after_another_notice_of
 async def add_unbound_account(ids):
     """A bank account of the property that belongs to no accounting scope: an unclassified input, which refuses a new
     scoped draft at creation (SCOPE_ACCOUNT_UNCLASSIFIED). The level of a draft is counted without reading the ledger and
-    stays right; but the paid amounts of the draft cannot be read safely either, so since #973 its issue is refused
-    (dunning_payments_unknown) until the account is assigned."""
+    stays right; but the paid amounts of the draft cannot be read safely either, so since #973 its issue is refused with
+    the same sentence (the account and „Bankkonten“) until the account is assigned."""
     ids['stray'] = uuid.uuid4()
     await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) "
         "VALUES (:stray,:org,:property,'LAUFEND','Ungebunden','DE89370400440532013000')"), ids)
@@ -120,10 +120,12 @@ async def classify_stray_account(ids, scope):
 
 
 async def unreadable(api, notice):
-    """The issue answer while the paid amounts cannot be read: the code of #973 and the draft stays a draft."""
+    """The issue answer while the paid amounts cannot be read: the sentence that names the account, the draft stays a draft."""
     response = await api.post(f"/api/dunning/{notice['id']}/issue")
     assert response.status_code == 409, response.text
-    assert response.json()['detail']['code'] == 'dunning_payments_unknown', response.text
+    detail = response.json()['detail']
+    assert detail['code'] == 'SCOPE_ACCOUNT_UNCLASSIFIED', response.text
+    assert 'Das Bankkonto „Ungebunden“ hat noch keinen Abrechnungskreis.' in detail['message'] and '„Bankkonten“' in detail['message']
     assert (await api.get(f"/api/dunning/{notice['id']}")).json()['status'] == 'draft'
 
 

@@ -1,11 +1,14 @@
-"""A draft's paid amounts are read again when its notice is issued (#973).
+"""A draft's open principal is compared with the current open item when its notice is issued (#973).
 
-A draft freezes the Soll and the open principal of its items. Issuing it keeps the Soll and reads what is paid on every
-item from the lease's ledger again (as of the draft's own issue date): when the open principal of any item differs from
-the one the draft froze, the issue is refused with a code and a German sentence that names the item and the open amount
-now, and the user makes the draft again (owner decision of 2026-12-01, option B). When the paid amounts cannot be read
-safely, the notice is not issued either, and a sentence says that the open assignments have to be done first (owner
-decision of 2026-12-03): unknown is neither zero nor unchanged. Fees and interest are not looked at again.
+A draft freezes the open principal of its items. Issuing it reads the lease's account again (as of the draft's own issue
+date) and compares the open principal of every item with the open item the account holds now, Soll and Ist: when any
+differs, whatever caused it (a payment, a refund, a Storno, a rent change, a lease that ends), the issue is refused with
+a code and a German sentence that names the item, the amount demanded and the amount open now, and the user makes the
+draft again (owner decision of 2026-12-01, option B). Where nothing can be assigned to make the same draft issuable (the
+account holds no single position for an item, or the unscoped read of the draft is refused for good) the sentence asks
+for a new draft under a code of its own; where an assignment would do, the read's own sentence names it, and what has no
+sentence says that the open assignments have to be done first (owner decision of 2026-12-03). Unknown is neither zero nor
+unchanged. Fees and interest are not looked at again.
 
 Tenant drafts only; an owner draft keeps issuing as it did (#1065).
 """
@@ -35,12 +38,23 @@ from tests.test_special_levy import client as levy_client, create, levy_db as le
 
 pytestmark = pytest.mark.asyncio
 
-MOVED, UNKNOWN = 'dunning_principal_changed', 'dunning_payments_unknown'
+MOVED, MISSING, UNKNOWN, SCOPE_REQUIRED = (
+    'dunning_principal_changed', 'dunning_item_missing', 'dunning_payments_unknown', 'dunning_scope_required')
+UNCLASSIFIED_ACCOUNT, UNCLASSIFIED_INPUTS = 'SCOPE_ACCOUNT_UNCLASSIFIED', 'SCOPE_INPUTS_UNCLASSIFIED'
 ASK_FOR_A_NEW_DRAFT = 'Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.'
 OPEN_ASSIGNMENTS_FIRST = (
     'Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit dem Anlegen des Entwurfs nicht sicher lesen '
     'lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ → „Bestand prüfen“ und geben Sie die '
     'Mahnung danach erneut aus.')
+UNSCOPED_DRAFT_UNREADABLE = (
+    'Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen sich jetzt aber nicht mehr sicher lesen. '
+    f'{ASK_FOR_A_NEW_DRAFT}')
+UNCLASSIFIED_ACCOUNT_SENTENCE = (
+    'Das Bankkonto „Ungebunden“ hat noch keinen Abrechnungskreis. Ordnen Sie ihm unter „Bankkonten“ einen Abrechnungskreis '
+    'zu (nur Inhaber/Admin); danach kann dieser Abrechnungskreis berechnet werden.')
+UNCLASSIFIED_INPUTS_SENTENCE = (
+    'Für dieses Objekt gibt es noch Zahlungen, Kosten, Abrechnungen oder Wirtschaftspläne ohne Abrechnungskreis. '
+    'Prüfen Sie diese unter „Berechtigungen“ → „Bestand prüfen“, bevor dieser Abrechnungskreis berechnet wird.')
 AFTER = date(2025, 12, 15)  # the value date of a payment booked after the draft: inside both scopes' periods
 FEBRUARY = ('2025-02-01', '2025-02-28')  # 500.00 rent and 100.00 advance owed; June's surplus settles January's rent
 
@@ -48,6 +62,12 @@ FEBRUARY = ('2025-02-01', '2025-02-28')  # 500.00 rent and 100.00 advance owed; 
 def moved_sentence(item, was, now):
     return ('Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag geändert: '
             f'Die Mahnung fordert für {item} {was} €, offen sind dafür jetzt aber {now} €. {ASK_FOR_A_NEW_DRAFT}')
+
+
+def missing_sentence(item, was):
+    return ('Seit dem Anlegen dieses Entwurfs hat sich das Mietkonto geändert: '
+            f'Die Mahnung fordert für {item} {was} €, dafür gibt es im Mietkonto jetzt aber keine eindeutige Position '
+            f'mehr. {ASK_FOR_A_NEW_DRAFT}')
 
 
 async def refusal_of(api, notice, code):
@@ -84,6 +104,11 @@ def reverse(label):
     return {'reverse': label}
 
 
+def lease(statement):
+    """A change of the lease record between the draft and the issue (the one lease of the scoped fixture)."""
+    return {'sql': f'UPDATE lease_agreement SET {statement} WHERE id=:lease'}
+
+
 async def mark_reversed(original, storno):
     """The one change a booked payment allows: the pointer to its Storno (the write guards are off, as in the fixtures)."""
     engine = create_async_engine(MIGRATOR_URL)
@@ -100,6 +125,9 @@ async def mark_reversed(original, storno):
 async def book(ids, events, booked, value_date):
     banks = {'scope': ids['bank'], 'second_scope': ids['second_bank']}
     for event in events:
+        if 'sql' in event:
+            await mutate(text(event['sql']), ids)
+            continue
         if 'reverse' in event:
             original = booked[event['reverse']]
             storno = uuid.uuid4()
@@ -117,9 +145,11 @@ async def book(ids, events, booked, value_date):
 
 # What a draft of February 2025 (as of 15 January 2026) finds when it is issued, in the order the events happened. The
 # draft owes February's rent (500.00) and advance (100.00), so 600.00 when nothing was paid. Every figure is written by
-# hand from the rule: open principal = the draft's Soll less the Ist now; the booked payments that are not reversed and
-# no reversal count, a refund counts negative, a payment of another lease or another month is no Ist of the item, and
-# what a month was paid beyond its Soll settles another month of its year (#806), so the item itself holds its Soll.
+# hand from the rule: open principal = the Soll of the lease account now less the Ist now, compared with the draft's;
+# the booked payments that are not reversed and no reversal count, a refund counts negative, a payment of another
+# lease or another month is no Ist of the item, and what a month was paid beyond its Soll settles another month of its
+# year (#806), so the item itself holds its Soll. A rent change or the end of the lease moves the Soll: February is
+# shared by days (the lease of 15 of 28 days: 500.00 x 15 / 28 = 267.86 and 100.00 x 15 / 28 = 53.57, half up).
 #   before / after: the events before the draft was made and between the draft and the issue
 #   drafted: the principal of the draft; moved: (item, open amount of the draft, open amount now) when the issue is
 #   refused; again: the principal of the draft the user makes next
@@ -147,6 +177,24 @@ CASES = {
         before=[pay('300.00')], after=[pay('100.00', direction='OUT')], drafted='300.00',
         moved=('Kaltmiete 02/2025', '200,00', '300,00'), again='400.00'),
     'the rent of another month is paid': dict(after=[pay('500.00', month=3)], drafted='600.00'),
+    # The Soll the account holds now decides, not the Soll the draft froze: the rent changed or the lease ends.
+    'the rent is raised': dict(
+        after=[lease('base_rent=600.00')], drafted='600.00',
+        moved=('Kaltmiete 02/2025', '500,00', '600,00'), again='700.00'),
+    'the rent is lowered': dict(
+        after=[lease('base_rent=450.00')], drafted='600.00',
+        moved=('Kaltmiete 02/2025', '500,00', '450,00'), again='550.00'),
+    'the rent is lowered after a payment': dict(
+        before=[pay('200.00')], after=[lease('base_rent=450.00')], drafted='400.00',
+        moved=('Kaltmiete 02/2025', '300,00', '250,00'), again='350.00'),
+    'the lease ends inside the month': dict(
+        after=[lease("valid_to='2025-02-16'")], drafted='600.00',
+        moved=('Kaltmiete 02/2025', '500,00', '267,86'), again='321.43'),
+    # Soll and Ist moved by the same amount: the open amount is the one the draft demanded, and only that is compared.
+    'the rent is raised by what is paid more': dict(
+        after=[lease('base_rent=600.00'), pay('100.00')], drafted='600.00'),
+    'the rent is lowered by what is refunded': dict(
+        before=[pay('200.00')], after=[lease('base_rent=450.00'), pay('50.00', direction='OUT')], drafted='400.00'),
     # The debt belongs to the lease, whichever scope's account received the money (#803): a payment of the draft's own
     # lease counts from the sibling scope's account and the other way round; another lease of the same property and
     # tenant never counts.
@@ -221,12 +269,16 @@ async def add_unbound_account(ids):
         "VALUES (:stray,:org,:property,'LAUFEND','Ungebunden','DE89370400440532013000')"), ids)
 
 
-async def test_an_unclassified_input_makes_the_paid_amounts_unknown_until_the_assignment_is_done(two_scopes):
+async def test_an_unclassified_account_is_refused_with_the_sentence_that_names_it_until_the_assignment_is_done(two_scopes):
     ids = two_scopes
     async with client(ids) as api:
         draft = await prepare(api, ids, 'scope', period=FEBRUARY)
         await add_unbound_account(ids)
-        assert await refused(api, draft, UNKNOWN) == OPEN_ASSIGNMENTS_FIRST
+        # The read's own sentence is the most precise one: it names the account and where it is assigned.
+        refusal = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert refusal.status_code == 409, refusal.text
+        assert refusal.json()['detail'] == {'code': UNCLASSIFIED_ACCOUNT, 'message': UNCLASSIFIED_ACCOUNT_SENTENCE}
+        await untouched(api, draft)
         # The assignment is done (the account belongs to the other scope now): the same draft issues as it was drafted.
         await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,bank_account_id,origin,reason,reviewed_by) "
             "VALUES (:org,:property,:second_scope,:stray,'REVIEWED','Assignment done',:actor)"), ids)
@@ -234,13 +286,14 @@ async def test_an_unclassified_input_makes_the_paid_amounts_unknown_until_the_as
         assert (issued['principal_amount'], issued['included_items']) == (draft['principal_amount'], draft['included_items'])
 
 
-async def test_a_position_the_ledger_no_longer_holds_is_unknown_not_zero(two_scopes):
+async def test_a_position_the_ledger_no_longer_holds_asks_for_a_new_draft_not_for_an_assignment(two_scopes):
     ids = two_scopes
     async with client(ids) as api:
         draft = await prepare(api, ids, 'scope', period=FEBRUARY)
-        # The lease ends before February 2025: neither a Soll nor a payment of that month is in the ledger any more.
+        # The lease ends before February 2025: neither a Soll nor a payment of that month is in the ledger any more, and
+        # no assignment brings it back: the sentence names the item and asks for a new draft.
         await mutate(text("UPDATE lease_agreement SET valid_to='2025-02-01' WHERE id=:lease"), ids)
-        assert await refused(api, draft, UNKNOWN) == OPEN_ASSIGNMENTS_FIRST
+        assert await refused(api, draft, MISSING) == missing_sentence('Kaltmiete 02/2025', '500,00')
 
 
 async def test_an_issuer_who_may_not_read_the_scope_gets_the_unknown_sentence(two_scopes, monkeypatch):
@@ -298,20 +351,40 @@ async def test_a_tenant_draft_without_a_scope_issues_as_drafted_when_nothing_was
             'issued', draft['level'], draft['principal_amount'], draft['total_amount'], draft['included_items'])
 
 
-@pytest.mark.parametrize('paid,now', [(None, None), ('100.00', '283,87')])
-async def test_a_part_month_draft_without_a_scope_compares_its_own_soll(rent_world, paid, now):
+PART_MONTHS = ('2026-01-15', '2026-02-10', '2026-03-05')  # 17 of 31 days of 700.00 = 383.87; 10 of 28 days = 250.00
+
+
+@pytest.mark.parametrize('paid,now', [(None, '700,00'), ('100.00', '600,00')])
+async def test_a_part_month_draft_without_a_scope_is_refused_because_its_account_shows_the_month_whole(rent_world, paid, now):
+    """A draft without a scope stores no period, so it is read over whole calendar years: the month it cut is whole there.
+
+    Accepted consequence of the rule "refuse on any difference" (#973): nothing moved, and the draft is refused all the
+    same, naming the day-accurate part it demanded and the whole month the account holds. The way out is a draft over
+    whole months, the default of the page, or a draft in an accounting scope, which stores its period.
+    """
     w = rent_world
     async with api_client(w) as api:
         lease, account = await unscoped_lease(api, w)
-        # 15 to 31 January: 17 of 31 days of 700.00 = 383.87; 1 to 10 February: 10 of 28 days = 250.00.
-        draft = await _tenant_notice(api, w, lease, '2026-01-15', '2026-02-10', '2026-03-05')
+        draft = await _tenant_notice(api, w, lease, *PART_MONTHS)
         assert (draft['principal_amount'], [row['soll'] for row in draft['included_items']]) == (
             '633.87', ['383.87', '250.00'])
-        if paid is None:
-            await _issue_notice(api, draft['id'])
-            return
-        await _pay_rent(api, w, lease, account, 1, '2026-03-01', paid)
+        if paid is not None:
+            await _pay_rent(api, w, lease, account, 1, '2026-03-01', paid)
         assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '383,87', now)
+
+
+async def test_a_draft_without_a_scope_that_cut_only_its_last_month_is_refused_and_the_whole_months_issue(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        lease, _ = await unscoped_lease(api, w)
+        # 1 to 20 January: 20 of 31 days of 700.00 = 451.61 (half up); the account holds the whole 700.00 of January.
+        draft = await _tenant_notice(api, w, lease, '2026-01-01', '2026-01-20', '2026-02-20')
+        assert draft['principal_amount'] == '451.61'
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '451,61', '700,00')
+        # The draft over the whole month demands what the account holds and is issued.
+        whole = await _tenant_notice(api, w, lease, *JANUARY)
+        assert whole['principal_amount'] == '700.00'
+        await _issue_notice(api, whole['id'])
 
 
 async def test_a_payment_that_was_reversed_before_the_issue_changes_nothing_without_a_scope(rent_world):
@@ -347,33 +420,105 @@ async def test_an_item_whose_due_date_moved_is_not_refused_when_its_open_amount_
         await _issue_notice(api, draft.json()['id'])
 
 
-async def test_a_position_the_ledger_no_longer_holds_is_unknown_without_a_scope(rent_world):
+async def test_a_position_the_ledger_no_longer_holds_asks_for_a_new_draft_without_a_scope(rent_world):
     w = rent_world
     async with api_client(w) as api:
         lease, _ = await unscoped_lease(api, w)
         draft = await _tenant_notice(api, w, lease, '2026-02-01', '2026-02-28', '2026-03-20')
         await mutate(text("UPDATE lease_agreement SET valid_to='2026-02-01' WHERE id=:lease"), {**w, 'lease': lease})
-        assert await refused(api, draft, UNKNOWN) == OPEN_ASSIGNMENTS_FIRST
+        assert await refused(api, draft, MISSING) == missing_sentence('Kaltmiete 02/2026', '700,00')
 
 
-@pytest.mark.parametrize('refusal', [
-    HTTPException(404, 'Complete report sources not accessible'),
-    ScopeRequired(),
-    HTTPException(409, {'code': 'SCOPE_ACCOUNT_UNCLASSIFIED', 'message': 'Das Bankkonto hat noch keinen Abrechnungskreis.'}),
-    HTTPException(409, SCOPE_REQUIRED_MESSAGE),
-], ids=['no access', 'scope required', 'unclassified account', 'wall of the payments'])
-async def test_whatever_refusal_the_ledger_gives_is_unknown_without_reading_its_sentence(rent_world, monkeypatch, refusal):
+# The Soll the lease account holds now decides, not the one the draft froze: a rent change or the end of the lease
+# after the draft refuses the issue although nothing was paid (the probes of the review of #1066, written by hand: the
+# January rent is 700.00; 500.00 is the new rent; the lease ends on 16 January, 16 of 31 days: 700.00 x 16 / 31 = 361.29).
+@pytest.mark.parametrize('change,now,again', [
+    ({'base_rent': '500.00'}, '500,00', '500.00'),
+    ({'valid_to': '2026-01-16'}, '361,29', '361.29'),
+], ids=['the rent is lowered', 'the lease ends inside the month'])
+async def test_a_change_of_the_lease_after_the_draft_refuses_the_issue_of_a_tenant_without_a_scope(
+        rent_world, change, now, again):
     w = rent_world
     async with api_client(w) as api:
         lease, _ = await unscoped_lease(api, w)
         draft = await _tenant_notice(api, w, lease, *JANUARY)
+        assert (draft['principal_amount'], draft['total_amount']) == ('700.00', '700.00')
+        changed = await api.patch(f'/api/leases/{lease}', json=change)
+        assert changed.status_code == 200, changed.text
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '700,00', now)
+        fresh = await _tenant_notice(api, w, lease, *JANUARY)
+        assert fresh['principal_amount'] == again
+        await _issue_notice(api, fresh['id'])
 
-        async def refuse(*args, **kwargs):
-            raise refusal
 
+async def test_a_rent_change_that_a_payment_met_leaves_the_draft_of_a_tenant_without_a_scope_as_it_was(rent_world):
+    """Soll and Ist moved by the same amount: the open amount is the one demanded, so the issue works."""
+    w = rent_world
+    async with api_client(w) as api:
+        lease, account = await unscoped_lease(api, w)
+        draft = await _tenant_notice(api, w, lease, *JANUARY)
+        changed = await api.patch(f'/api/leases/{lease}', json={'base_rent': '800.00'})
+        assert changed.status_code == 200, changed.text
+        await _pay_rent(api, w, lease, account, 1, '2026-02-10', '100.00')
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert issued.status_code == 200, issued.text
+        assert (issued.json()['principal_amount'], issued.json()['included_items']) == (
+            '700.00', draft['included_items'])
+
+
+# What the read of the ledger refuses with, told by the structure of the refusal and never by its sentence. A refusal that
+# carries one of the codes of unclassified inputs already says what to assign and where, so it is passed on unchanged.
+# Any other refusal of an unscoped draft cannot be undone by an assignment (the draft has no scope to give the read), so
+# the draft is made anew; any other refusal of a scoped one leaves the paid amounts unknown until the open assignments
+# are done.
+ACCOUNT_REFUSAL = HTTPException(409, {'code': UNCLASSIFIED_ACCOUNT, 'message': UNCLASSIFIED_ACCOUNT_SENTENCE})
+INPUTS_REFUSAL = HTTPException(409, {'code': UNCLASSIFIED_INPUTS, 'message': UNCLASSIFIED_INPUTS_SENTENCE})
+NO_ACCESS = HTTPException(404, 'Complete report sources not accessible')
+PLAIN_WALL = HTTPException(409, SCOPE_REQUIRED_MESSAGE)
+UNSCOPED_READS = [
+    pytest.param(NO_ACCESS, SCOPE_REQUIRED, UNSCOPED_DRAFT_UNREADABLE, id='no access'),
+    pytest.param(ScopeRequired(), SCOPE_REQUIRED, UNSCOPED_DRAFT_UNREADABLE, id='scope required'),
+    pytest.param(PLAIN_WALL, SCOPE_REQUIRED, UNSCOPED_DRAFT_UNREADABLE, id='wall of the payments'),
+    pytest.param(ACCOUNT_REFUSAL, UNCLASSIFIED_ACCOUNT, UNCLASSIFIED_ACCOUNT_SENTENCE, id='unclassified account'),
+    pytest.param(INPUTS_REFUSAL, UNCLASSIFIED_INPUTS, UNCLASSIFIED_INPUTS_SENTENCE, id='unclassified inputs'),
+]
+SCOPED_READS = [
+    pytest.param(NO_ACCESS, UNKNOWN, OPEN_ASSIGNMENTS_FIRST, id='no access'),
+    pytest.param(ScopeRequired(), UNKNOWN, OPEN_ASSIGNMENTS_FIRST, id='scope required'),
+    pytest.param(ACCOUNT_REFUSAL, UNCLASSIFIED_ACCOUNT, UNCLASSIFIED_ACCOUNT_SENTENCE, id='unclassified account'),
+    pytest.param(INPUTS_REFUSAL, UNCLASSIFIED_INPUTS, UNCLASSIFIED_INPUTS_SENTENCE, id='unclassified inputs'),
+]
+
+
+def refusing(refusal):
+    async def refuse(*args, **kwargs):
+        raise refusal
+
+    return refuse
+
+
+@pytest.mark.parametrize('refusal,code,sentence', UNSCOPED_READS)
+async def test_whatever_refusal_the_ledger_gives_an_unscoped_draft_is_told_by_its_structure(
+        rent_world, monkeypatch, refusal, code, sentence):
+    w = rent_world
+    async with api_client(w) as api:
+        lease, _ = await unscoped_lease(api, w)
+        draft = await _tenant_notice(api, w, lease, *JANUARY)
         with monkeypatch.context() as patch:
-            patch.setattr(PaymentService, 'account_statement_for_lease', refuse)
-            assert await refusal_of(api, draft, UNKNOWN) == OPEN_ASSIGNMENTS_FIRST
+            patch.setattr(PaymentService, 'account_statement_for_lease', refusing(refusal))
+            assert await refusal_of(api, draft, code) == sentence
+        await untouched(api, draft)
+
+
+@pytest.mark.parametrize('refusal,code,sentence', SCOPED_READS)
+async def test_whatever_refusal_the_ledger_gives_a_scoped_draft_is_told_by_its_structure(
+        two_scopes, monkeypatch, refusal, code, sentence):
+    ids = two_scopes
+    async with client(ids) as api:
+        draft = await prepare(api, ids, 'scope', period=FEBRUARY)
+        with monkeypatch.context() as patch:
+            patch.setattr(PaymentService, 'account_statement_for_lease', refusing(refusal))
+            assert await refusal_of(api, draft, code) == sentence
         await untouched(api, draft)
 
 

@@ -15,7 +15,8 @@ Responsibilities:
   4. Dunning notice assembly: combine overdue items into a DunningInput with
      principal, fee, total, and the included items snapshot.
   5. The open principal of an item (`open_principal`), read when a draft is made and
-     again when it is issued, so that a draft whose ledger moved can be told (#973).
+     again, from the ledger as it is then, when it is issued, so that a draft whose item
+     owes another amount by now can be told (#973).
 
 Money is ALWAYS Decimal, never float.
 
@@ -28,7 +29,7 @@ Money is ALWAYS Decimal, never float.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, localcontext
@@ -99,9 +100,9 @@ def open_principal(soll: Decimal, ist: Decimal) -> Decimal:
     """What an item still owes: its Soll less what is assigned to it, to the cent (half up).
 
     The one rule of the principal a notice demands: `find_overdue_items` reads it for every position of the ledger when
-    a draft is made, and issuing the draft reads it again with the Soll the draft froze and the Ist the ledger holds
-    now (`principal_now`, #973). A claim is positive, a surplus negative; a refund without a charge (negative Ist) is a
-    claim. Fees and interest are not part of it.
+    a draft is made, and issuing the draft reads it again for every position of the ledger as it is then
+    (`open_principal_by_item`, #973). A claim is positive, a surplus negative; a refund without a charge (negative Ist)
+    is a claim. Fees and interest are not part of it.
     """
     return _money(soll - ist)
 
@@ -187,31 +188,23 @@ def item_identity(item: OverdueItem) -> tuple:
     return tuple(sorted(item_key(item).items()))
 
 
-def paid_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decimal | None]:
-    """What every position of a ledger holds as Ist now, by the identity a notice counts its demands by (#973).
+def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decimal | None]:
+    """What every position of a ledger owes now, by the identity a notice counts its demands by (#973).
 
     Every position is listed, overdue or not, settled or in credit: the item of a draft may have left the overdue
-    list and still be what it was. A key that two positions share (two bookings without a year of one type) does not
-    tell which one an item is, so it holds None: unknown, never one of them and never their sum.
+    list and still be what it was. The figure is `open_principal` of the position's own Soll and Ist, so a Soll that
+    moved (a rent change, a lease that ends, a part month) shows exactly like a payment. A key that two positions
+    share (two bookings without a year of one type) does not tell which one an item is, so it holds None: no single
+    position, never one of them and never their sum. A key that is not listed is no position of the ledger.
     """
-    paid: dict[tuple, Decimal | None] = {}
+    owed: dict[tuple, Decimal | None] = {}
     for item in open_items:
         key = item_identity(OverdueItem(
             period_year=item.period_year if item.period_year is not None else 0, period_month=item.period_month,
             payment_type=item.payment_type, soll=item.soll, ist=item.ist, open_amount=item.open_amount,
             due_date=item.due_date))
-        paid[key] = None if key in paid else item.ist
-    return paid
-
-
-def principal_now(item: OverdueItem, paid: Mapping[tuple, Decimal | None]) -> Decimal | None:
-    """The open principal of a frozen item at the issue: its own Soll less the Ist the ledger holds for it now.
-
-    The Soll stays the one the draft demanded; only what was paid is read again. None when the ledger holds no
-    position for the item, or no single one: unknown is neither zero nor unchanged, so the caller refuses.
-    """
-    ist = paid.get(item_identity(item))
-    return None if ist is None else open_principal(item.soll, ist)
+        owed[key] = None if key in owed else open_principal(item.soll, item.ist)
+    return owed
 
 
 # ---------------------------------------------------------------------------
