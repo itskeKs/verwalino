@@ -325,8 +325,10 @@ it was issued with, and a draft that nothing moved is issued exactly as it was d
    and its Ist as they are today, not the Soll the draft froze. Any difference, in either direction and whatever
    caused it, refuses the issue: a payment, a refund or a Storno booked after the draft, a rent change, a lease
    that ends, a changed part of a month. 409 `dunning_principal_changed` names the first item, the amount the draft
-   demands and the amount open now („Die Mahnung fordert für Kaltmiete 02/2025 500,00 €, offen sind dafür jetzt aber
-   300,00 €.“) and asks to delete the draft and create the notice again; the new draft demands what is open. Only
+   demands and the amount open in the account („Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für
+   Kaltmiete 02/2025 500,00 €, im Mietkonto sind dafür 300,00 € offen.“) and asks to delete the draft and create the
+   notice again; the new draft demands what is open. The sentence does not say that anything changed since the draft was
+   made, because that is not always true (see the part month below). Only
    the open principal is compared: a Soll and an Ist that both moved by the same amount leave the open amount as it
    was, so the draft is issued; a payment that was booked and reversed (Storno) before the issue changes nothing, nor
    does a payment of another lease, another month or another item. A payment of the same lease counts whichever
@@ -335,16 +337,17 @@ it was issued with, and a draft that nothing moved is issued exactly as it was d
    keeps that part month's Soll as long as it is read the way it was made: a draft in an accounting scope stores its
    period and is read over it. **A draft without an accounting scope stores no period** and is read over the
    complete calendar years of its items, where a month is whole; if its period cut a month (it started or ended
-   inside one) it is refused although nothing moved, naming the part it demanded and the whole month the account
-   holds. The way out is a draft over whole months, which is what the page offers by default (the whole calendar
-   year), or a draft in an accounting scope.
+   inside one) cannot be issued although nothing moved: the refusal names the part it demanded and the whole month the
+   account holds, asks to delete the draft and ends with „Wählen Sie dabei als Zeitraum ganze Monate.“ A draft over
+   whole months, which is what the page offers by default (the whole calendar year), issues; so does a draft in an
+   accounting scope, which stores its period and is read over it, and which does not get that last sentence.
 
    Where the read cannot be made, the notice is not issued either, and the refusal says what to do (unknown is
    never zero and never unchanged), told by the structure of the refusal, never by its sentence:
 
    | Code | When | The sentence asks |
    |---|---|---|
-   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month) | for a new draft |
+   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month) | for a new draft, over whole months when the draft has no accounting scope |
    | `dunning_scope_required` | an unscoped draft whose read is refused: no assignment gives it a scope | for a new draft |
    | `SCOPE_ACCOUNT_UNCLASSIFIED`, `SCOPE_INPUTS_UNCLASSIFIED` | a scoped draft while an input of the property has no accounting scope | to assign what is named: the account and „Bankkonten“, or „Berechtigungen“ → „Bestand prüfen“; after that the same draft is issued or refused for its amounts |
    | `dunning_payments_unknown` | any other refusal of the read of a scoped draft (an issuer without the read right) | for the open assignments first („Berechtigungen“ → „Bestand prüfen“) |

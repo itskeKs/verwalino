@@ -128,15 +128,15 @@ it("shows the sentence of a draft that is refused because its level moved, not t
 it.each([
   [
     "dunning_principal_changed",
-    "Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag geändert: " +
-      "Die Mahnung fordert für Kaltmiete 01/2026 700,00 €, offen sind dafür jetzt aber 400,00 €. " +
+    "Die Mahnung stimmt nicht mit dem Mietkonto überein: " +
+      "Sie fordert für Kaltmiete 01/2026 700,00 €, im Mietkonto sind dafür 400,00 € offen. " +
       "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
   ],
   [
     "dunning_item_missing",
-    "Seit dem Anlegen dieses Entwurfs hat sich das Mietkonto geändert: " +
-      "Die Mahnung fordert für Kaltmiete 02/2025 500,00 €, dafür gibt es im Mietkonto jetzt aber keine eindeutige " +
-      "Position mehr. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
+    "Die Mahnung stimmt nicht mit dem Mietkonto überein: " +
+      "Sie fordert für Kaltmiete 02/2026 700,00 €, dafür gibt es im Mietkonto keine eindeutige Position. " +
+      "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu. Wählen Sie dabei als Zeitraum ganze Monate.",
   ],
   [
     "dunning_scope_required",

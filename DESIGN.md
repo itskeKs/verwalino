@@ -998,16 +998,20 @@ database; before the change the second draft was issued as a second `Zahlungseri
 | Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
 | After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
 
-A tenant draft whose open principal moved since it was made (a payment, a refund or a Storno booked after the draft, a
-rent change, a lease that ends) is refused at issue the same way: it stays a draft with both buttons usable, and the red
-`Fehler:` banner shows the API's sentence, which names the item, the amount demanded and the open amount now: „Seit dem
-Anlegen dieses Entwurfs hat sich der offene Betrag geändert: Die Mahnung fordert für Kaltmiete 01/2026 700,00 €, offen
-sind dafür jetzt aber 400,00 €. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ Where nothing can be
-assigned to make the same draft issuable, the sentence asks for a new draft: when the lease account holds no single
-position for an item any more, „Seit dem Anlegen dieses Entwurfs hat sich das Mietkonto geändert: Die Mahnung fordert
-für Kaltmiete 02/2026 700,00 €, dafür gibt es im Mietkonto jetzt aber keine eindeutige Position mehr. Löschen Sie
-diesen Entwurf und erstellen Sie die Mahnung neu.“ (`dunning_item_missing`), and when a draft made without an
-Abrechnungskreis can no longer be read, „Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen
+A tenant draft whose open principal differs from what the lease account holds open when the draft is issued (a payment, a
+refund or a Storno booked after the draft, a rent change, a lease that ends, or a part month that a draft without an
+Abrechnungskreis cut) is refused at issue the same way: it stays a draft with both buttons usable, and the red
+`Fehler:` banner shows the API's sentence, which names the item, the amount demanded and the amount open in the account.
+The sentence says only what is always true, that the draft and the account disagree, never that something changed since
+the draft was made: „Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 01/2026 700,00 €, im
+Mietkonto sind dafür 400,00 € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ A draft without an
+Abrechnungskreis stores no period, so its sentence ends with one more sentence, „Wählen Sie dabei als Zeitraum ganze
+Monate.“; a draft with an Abrechnungskreis does not get it. Where nothing can be assigned to make the same draft
+issuable, the sentence asks for a new draft: when the lease account holds no single position for an item,
+„Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 02/2026 700,00 €, dafür gibt es im
+Mietkonto keine eindeutige Position. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“
+(`dunning_item_missing`, with the whole-months sentence for a draft without an Abrechnungskreis), and when a draft
+made without an Abrechnungskreis can no longer be read, „Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen
 sich jetzt aber nicht mehr sicher lesen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“
 (`dunning_scope_required`). While an input of the property has no Abrechnungskreis, the banner shows the sentence of that
 refusal as it is, which names what to assign and where („Das Bankkonto „…“ hat noch keinen Abrechnungskreis. Ordnen Sie
@@ -1020,8 +1024,9 @@ geben Sie die Mahnung danach erneut aus.“ (`dunning_payments_unknown`). The pa
 shows the API's sentence; the sentences wrap within the page width at 360 px, and before the page listed them it showed
 the generic sentence about the notice's status instead.
 
-Synthetic January rent of 700,00 EUR with a draft and 300,00 EUR paid after it, and a second lease whose February draft
-was made before the lease ended, from the shared test database:
+Synthetic January rent of 700,00 EUR with a draft made without an Abrechnungskreis and 300,00 EUR paid after it, and a
+second lease whose February draft (also without an Abrechnungskreis) was made before the lease ended, from the shared
+test database; both banners end with the sentence about whole months:
 
 | Draft refused at issue | 1280 px | 360 px |
 |---|---|---|

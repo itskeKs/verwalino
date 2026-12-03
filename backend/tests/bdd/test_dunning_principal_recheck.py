@@ -15,6 +15,7 @@ pytestmark = pytest.mark.usefixtures("period_data_cleanup")
 scenarios(str(Path(__file__).resolve().parents[3] / "features" / "dunning_principal_recheck.feature"))
 
 ASK_FOR_A_NEW_DRAFT = "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."
+WHOLE_MONTHS = "Wählen Sie dabei als Zeitraum ganze Monate."
 
 
 @given("Sonnenweg 5 has a current account")
@@ -74,9 +75,11 @@ def refused_for_the_paid_amount(world, was, now):
     assert world.response.status_code == 409, world.describe_response()
     detail = world.response.json()["detail"]
     assert detail["code"] == "dunning_principal_changed", detail
+    # A draft without an accounting scope is also told to make the new draft over whole months.
+    way_out = ASK_FOR_A_NEW_DRAFT if world.data["case"]["scope"] else f"{ASK_FOR_A_NEW_DRAFT} {WHOLE_MONTHS}"
     assert detail["message"] == (
-        "Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag geändert: "
-        f"Die Mahnung fordert für Kaltmiete 01/2026 {was}, offen sind dafür jetzt aber {now}. {ASK_FOR_A_NEW_DRAFT}"), detail
+        "Die Mahnung stimmt nicht mit dem Mietkonto überein: "
+        f"Sie fordert für Kaltmiete 01/2026 {was}, im Mietkonto sind dafür {now} offen. {way_out}"), detail
 
 
 @then("the draft is still a draft")

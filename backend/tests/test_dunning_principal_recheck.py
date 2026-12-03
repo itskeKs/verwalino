@@ -59,15 +59,22 @@ AFTER = date(2025, 12, 15)  # the value date of a payment booked after the draft
 FEBRUARY = ('2025-02-01', '2025-02-28')  # 500.00 rent and 100.00 advance owed; June's surplus settles January's rent
 
 
-def moved_sentence(item, was, now):
-    return ('Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag geändert: '
-            f'Die Mahnung fordert für {item} {was} €, offen sind dafür jetzt aber {now} €. {ASK_FOR_A_NEW_DRAFT}')
+WHOLE_MONTHS = 'Wählen Sie dabei als Zeitraum ganze Monate.'
 
 
-def missing_sentence(item, was):
-    return ('Seit dem Anlegen dieses Entwurfs hat sich das Mietkonto geändert: '
-            f'Die Mahnung fordert für {item} {was} €, dafür gibt es im Mietkonto jetzt aber keine eindeutige Position '
-            f'mehr. {ASK_FOR_A_NEW_DRAFT}')
+def way_out(unscoped):
+    """A draft without an Abrechnungskreis is told to choose whole months on top of the new draft; a scoped one is not."""
+    return f'{ASK_FOR_A_NEW_DRAFT} {WHOLE_MONTHS}' if unscoped else ASK_FOR_A_NEW_DRAFT
+
+
+def moved_sentence(item, was, now, *, unscoped=False):
+    return ('Die Mahnung stimmt nicht mit dem Mietkonto überein: '
+            f'Sie fordert für {item} {was} €, im Mietkonto sind dafür {now} € offen. {way_out(unscoped)}')
+
+
+def missing_sentence(item, was, *, unscoped=False):
+    return ('Die Mahnung stimmt nicht mit dem Mietkonto überein: '
+            f'Sie fordert für {item} {was} €, dafür gibt es im Mietkonto keine eindeutige Position. {way_out(unscoped)}')
 
 
 async def refusal_of(api, notice, code):
@@ -260,7 +267,9 @@ async def test_a_part_month_draft_names_the_open_amount_of_its_own_soll_after_a_
         draft = await prepare(api, ids, 'scope', period=('2025-02-10', '2025-03-20'))
         await book(ids, [pay('100.00')], {}, AFTER)
         # 339.29 owed for the days of February less 100.00 paid; not the 400.00 that the whole month would leave.
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 02/2025', '339,29', '239,29')
+        assert await refused(api, draft, MOVED) == (
+            'Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 02/2025 339,29 €, '
+            'im Mietkonto sind dafür 239,29 € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.')
 
 
 # --- the paid amounts cannot be read safely: unknown --------------------------------------------------------------
@@ -330,7 +339,7 @@ async def test_a_payment_after_the_draft_refuses_the_issue_of_a_tenant_without_a
         draft = await _tenant_notice(api, w, lease, *JANUARY)
         assert (draft['principal_amount'], draft['total_amount']) == ('700.00', '700.00')
         await _pay_rent(api, w, lease, account, 1, '2026-03-01', paid)
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '700,00', now)
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '700,00', now, unscoped=True)
         fresh = await api.post('/api/dunning/tenant', json={
             'tenant_profile_id': str(w['tenant']), 'lease_agreement_id': str(lease),
             'period_start': '2026-01-01', 'period_end': '2026-01-31', 'reference_date': '2026-03-05'})
@@ -362,8 +371,9 @@ async def test_a_part_month_draft_without_a_scope_is_refused_because_its_account
     """A draft without a scope stores no period, so it is read over whole calendar years: the month it cut is whole there.
 
     Accepted consequence of the rule "refuse on any difference" (#973): nothing moved, and the draft is refused all the
-    same, naming the day-accurate part it demanded and the whole month the account holds. The way out is a draft over
-    whole months, the default of the page, or a draft in an accounting scope, which stores its period.
+    same, naming the day-accurate part it demanded and the whole month the account holds. The sentence claims no change
+    since the draft was made (there was none) and tells the user to make the draft anew over whole months, the default
+    of the page, which a draft without an accounting scope is read over and so issues.
     """
     w = rent_world
     async with api_client(w) as api:
@@ -373,7 +383,10 @@ async def test_a_part_month_draft_without_a_scope_is_refused_because_its_account
             '633.87', ['383.87', '250.00'])
         if paid is not None:
             await _pay_rent(api, w, lease, account, 1, '2026-03-01', paid)
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '383,87', now)
+        assert await refused(api, draft, MOVED) == (
+            'Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 01/2026 383,87 €, '
+            f'im Mietkonto sind dafür {now} € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu. '
+            'Wählen Sie dabei als Zeitraum ganze Monate.')
 
 
 async def test_a_draft_without_a_scope_that_cut_only_its_last_month_is_refused_and_the_whole_months_issue(rent_world):
@@ -383,7 +396,7 @@ async def test_a_draft_without_a_scope_that_cut_only_its_last_month_is_refused_a
         # 1 to 20 January: 20 of 31 days of 700.00 = 451.61 (half up); the account holds the whole 700.00 of January.
         draft = await _tenant_notice(api, w, lease, '2026-01-01', '2026-01-20', '2026-02-20')
         assert draft['principal_amount'] == '451.61'
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '451,61', '700,00')
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '451,61', '700,00', unscoped=True)
         # The draft over the whole month demands what the account holds and is issued.
         whole = await _tenant_notice(api, w, lease, *JANUARY)
         assert whole['principal_amount'] == '700.00'
@@ -403,7 +416,7 @@ async def test_a_payment_that_was_reversed_before_the_issue_changes_nothing_with
         # The payment that stays counts.
         draft = await _tenant_notice(api, w, lease, '2026-02-01', '2026-02-28', '2026-03-20')
         await _pay_rent(api, w, lease, account, 2, '2026-03-21', '700.00')
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 02/2026', '700,00', '0,00')
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 02/2026', '700,00', '0,00', unscoped=True)
 
 
 async def test_an_item_whose_due_date_moved_is_not_refused_when_its_open_amount_did_not(rent_world):
@@ -429,7 +442,10 @@ async def test_a_position_the_ledger_no_longer_holds_asks_for_a_new_draft_withou
         lease, _ = await unscoped_lease(api, w)
         draft = await _tenant_notice(api, w, lease, '2026-02-01', '2026-02-28', '2026-03-20')
         await mutate(text("UPDATE lease_agreement SET valid_to='2026-02-01' WHERE id=:lease"), {**w, 'lease': lease})
-        assert await refused(api, draft, MISSING) == missing_sentence('Kaltmiete 02/2026', '700,00')
+        assert await refused(api, draft, MISSING) == (
+            'Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 02/2026 700,00 €, '
+            'dafür gibt es im Mietkonto keine eindeutige Position. Löschen Sie diesen Entwurf und erstellen Sie die '
+            'Mahnung neu. Wählen Sie dabei als Zeitraum ganze Monate.')
 
 
 # The Soll the lease account holds now decides, not the one the draft froze: a rent change or the end of the lease
@@ -448,7 +464,7 @@ async def test_a_change_of_the_lease_after_the_draft_refuses_the_issue_of_a_tena
         assert (draft['principal_amount'], draft['total_amount']) == ('700.00', '700.00')
         changed = await api.patch(f'/api/leases/{lease}', json=change)
         assert changed.status_code == 200, changed.text
-        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '700,00', now)
+        assert await refused(api, draft, MOVED) == moved_sentence('Kaltmiete 01/2026', '700,00', now, unscoped=True)
         fresh = await _tenant_notice(api, w, lease, *JANUARY)
         assert fresh['principal_amount'] == again
         await _issue_notice(api, fresh['id'])

@@ -68,6 +68,10 @@ from app.services.render_names import freeze_block, read_frozen_values
 
 # The way out of a draft that no longer holds (its levies or its level moved): the user makes the notice again.
 ASK_FOR_A_NEW_DRAFT = "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."
+# What a draft without an Abrechnungskreis is told on top of it when the account disagrees with it (#973): it stores no
+# period and is read over whole calendar years, so a new draft issues only over whole months (a scoped one stores its
+# period, is read over it and needs no hint).
+WHOLE_MONTHS_HINT = "Wählen Sie dabei als Zeitraum ganze Monate."
 # The way out of a draft whose paid amounts cannot be read when it is issued (#973): the assignments come first, then the
 # same draft is issued or refused for its amounts. Only for a refusal of the read that has no sentence of its own.
 OPEN_ASSIGNMENTS_FIRST = (
@@ -511,19 +515,22 @@ class DunningService:
         it: only the principal is compared. Where nothing can be assigned to make this draft issuable (the account
         holds no single position for an item, or the unscoped read of the draft is refused for good) the refusal asks
         for a new draft; where an assignment would do, the read's own sentence says which, or the open assignments are
-        asked for first. Unknown is neither zero nor unchanged. Owner drafts are not checked here (#1065).
+        asked for first. Unknown is neither zero nor unchanged. A draft without an Abrechnungskreis (no scope context)
+        is told on top of the new draft to choose whole months, the only period its account is read over. Owner drafts
+        are not checked here (#1065).
         """
         rows = [row for row in notice.included_items or () if "payment_type" in row]
         if not rows:
             return
         owed = await self._open_principals_now(notice, scope_context, rows)
+        way_out = ASK_FOR_A_NEW_DRAFT if scope_context is not None else f"{ASK_FOR_A_NEW_DRAFT} {WHOLE_MONTHS_HINT}"
         for row in rows:
             item = self._frozen_item(row)
             now = owed.get(item_identity(item))
             if now is None:
-                raise self._item_missing(row, item)
+                raise self._item_missing(row, item, way_out)
             if now != item.open_amount:
-                raise self._principal_moved(row, item, now)
+                raise self._principal_moved(row, item, now, way_out)
 
     async def _open_principals_now(self, notice: DunningNotice, scope_context, rows: list[dict]):
         """The open principal every position of the notice's lease holds now, by item identity (#973).
@@ -575,19 +582,24 @@ class DunningService:
         due = f" (fällig am {item.due_date:%d.%m.%Y})" if item.payment_type in DUE_DATE_KEYED_TYPES and item.due_date else ""
         return f"{_payment_label(row)}{when}{due}"
 
-    def _principal_moved(self, row: dict, item: OverdueItem, now: Decimal) -> HTTPException:
-        """The refusal of a draft whose item owes another amount now: names the item and what is open now."""
-        return HTTPException(409, {"code": "dunning_principal_changed", "message":
-            f"Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag geändert: Die Mahnung fordert für "
-            f"{self._item_name(row, item)} {_euro(item.open_amount)} €, offen sind dafür jetzt aber {_euro(now)} €. "
-            f"{ASK_FOR_A_NEW_DRAFT}"})
+    def _principal_moved(self, row: dict, item: OverdueItem, now: Decimal, way_out: str) -> HTTPException:
+        """The refusal of a draft that demands another amount than its account holds open: names both.
 
-    def _item_missing(self, row: dict, item: OverdueItem) -> HTTPException:
-        """The refusal of a draft whose item the lease's account no longer holds as one position: a new draft is the way out."""
+        The sentence says only what is always true: the draft and the account disagree. It does not say that anything
+        changed since the draft was made, because a draft without an Abrechnungskreis that cut a month disagrees from
+        the start (#973).
+        """
+        return HTTPException(409, {"code": "dunning_principal_changed", "message":
+            f"Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für "
+            f"{self._item_name(row, item)} {_euro(item.open_amount)} €, im Mietkonto sind dafür {_euro(now)} € offen. "
+            f"{way_out}"})
+
+    def _item_missing(self, row: dict, item: OverdueItem, way_out: str) -> HTTPException:
+        """The refusal of a draft whose item the lease's account does not hold as one position: a new draft is the way out."""
         return HTTPException(409, {"code": "dunning_item_missing", "message":
-            f"Seit dem Anlegen dieses Entwurfs hat sich das Mietkonto geändert: Die Mahnung fordert für "
-            f"{self._item_name(row, item)} {_euro(item.open_amount)} €, dafür gibt es im Mietkonto jetzt aber keine "
-            f"eindeutige Position mehr. {ASK_FOR_A_NEW_DRAFT}"})
+            f"Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für "
+            f"{self._item_name(row, item)} {_euro(item.open_amount)} €, dafür gibt es im Mietkonto keine eindeutige "
+            f"Position. {way_out}"})
 
     @staticmethod
     def _frozen_item(row: dict) -> OverdueItem:
