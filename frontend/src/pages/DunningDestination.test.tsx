@@ -122,3 +122,25 @@ it("shows the sentence of a draft that is refused because its level moved, not t
     Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   }
 });
+
+it.each([
+  [
+    "dunning_principal_changed",
+    "Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag geändert: " +
+      "Die Mahnung fordert für Kaltmiete 01/2026 700,00 €, offen sind dafür jetzt aber 400,00 €. " +
+      "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
+  ],
+  [
+    "dunning_payments_unknown",
+    "Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit dem Anlegen des Entwurfs nicht sicher lesen " +
+      "lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ → „Bestand prüfen“ und geben Sie " +
+      "die Mahnung danach erneut aus.",
+  ],
+])("shows the sentence of the refusal %s, not the generic status text, and keeps the draft usable", async (code, message) => {
+  vi.spyOn(api, "post").mockRejectedValue(new ApiError(409, message, code, undefined, { code, message }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Mahnung ausgeben" }));
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByText(/in diesem Status nicht ausgegeben/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Mahnung ausgeben" })).toBeEnabled();
+});

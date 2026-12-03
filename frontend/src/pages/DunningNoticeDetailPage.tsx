@@ -42,12 +42,15 @@ const STATUS_CSS: Record<string, string> = {
 
 /**
  * 409 refusals of the issue whose German sentence already says what to do next (set up an account, make the draft
- * again); the page shows that sentence instead of the generic one about the notice's status.
+ * again, do the open assignments first); the page shows that sentence instead of the generic one about the
+ * notice's status.
  */
 const SHOWN_REFUSALS = [
   "dunning_bank_account_missing",
   "dunning_bank_account_ineligible",
   "dunning_level_changed",
+  "dunning_principal_changed",
+  "dunning_payments_unknown",
 ];
 
 const LEVEL_LABELS: Record<number, string> = {

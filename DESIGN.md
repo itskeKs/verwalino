@@ -998,6 +998,26 @@ database; before the change the second draft was issued as a second `Zahlungseri
 | Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
 | After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
 
+A tenant draft whose paid amounts moved since it was made (a payment, a refund or a Storno booked after the draft) is
+refused at issue the same way: it stays a draft with both buttons usable, and the red `Fehler:` banner shows the API's
+sentence, which names the item and the open amount now: „Seit dem Anlegen dieses Entwurfs hat sich der offene Betrag
+geändert: Die Mahnung fordert für Kaltmiete 01/2026 700,00 €, offen sind dafür jetzt aber 400,00 €. Löschen Sie diesen
+Entwurf und erstellen Sie die Mahnung neu.“ When the paid amounts cannot be read safely at issue, the banner shows the
+sentence that asks for the open assignments first: „Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit
+dem Anlegen des Entwurfs nicht sicher lesen lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ →
+„Bestand prüfen“ und geben Sie die Mahnung danach erneut aus.“ Both sentences come from the API (`dunning_principal_changed`,
+`dunning_payments_unknown`) and wrap within the page width at 360 px; before the page listed them, it showed the generic
+sentence about the notice's status instead.
+
+Synthetic January rent of 700,00 EUR with a draft and 300,00 EUR paid after it, and a second lease whose February draft
+was made before the lease ended, from the shared test database:
+
+| Draft refused at issue | 1280 px | 360 px |
+|---|---|---|
+| Before (generic sentence) | [View](docs/assets/design/dunning-draft-principal/before-moved-1280.png) | [View](docs/assets/design/dunning-draft-principal/before-moved-360.png) |
+| After, amount moved | [View](docs/assets/design/dunning-draft-principal/after-moved-1280.png) | [View](docs/assets/design/dunning-draft-principal/after-moved-360.png) |
+| After, paid amounts unknown | [View](docs/assets/design/dunning-draft-principal/after-unknown-1280.png) | [View](docs/assets/design/dunning-draft-principal/after-unknown-360.png) |
+
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
 the standard responsive form grid, with fees stacked at 360 px. Organization
