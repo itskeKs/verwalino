@@ -138,9 +138,11 @@ another organization invited the address. So that nobody is flooded with mail, a
 address also receives at most three invitation mails per hour from all organizations
 together. If other organizations have used these up, the invitation is shown as
 sent like any other, in „Offene Einladungen“ and with its validity, but no mail
-goes out, and none is sent later by itself: use „Erneut senden“ once the hour after the
-third mail has passed, which sends the mail with a new link. A resend before that is
-answered the same way and holds its mail back again.
+goes out, and none is sent later by itself. Nothing tells the administrator that this
+happened, because that would reveal the other organizations' invitations. When an
+invited person reports that no mail arrived, use „Erneut senden“: it sends the mail
+with a new link once the hour after the third mail has passed, and a resend before
+that is answered the same way and sends no mail either.
 „Offene Einladungen“ lists pending invitations with validity and
 offers „Erneut senden“ (issues a new link, invalidates the old one and makes the
 resending administrator the inviter) and „Widerrufen“. Issuing, resending and

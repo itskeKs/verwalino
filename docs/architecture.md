@@ -1316,6 +1316,9 @@ organization's own window counts every accepted send, mailed or held back. Nothi
 queues the held-back mail: no worker or table sends it later, and the invitation row
 holds only the hash of its token, so the administrator's „Erneut senden“ after the hour
 issues a new link, which replaces the link that no one ever received, and sends it.
+The administrator cannot see that a mail was held back (owner decision on #969,
+2026-12-03: the mail is dropped, not delayed); the resend follows the invited person's
+report that nothing arrived.
 No migration: the table and its grants are the ones of 0142.
 
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
