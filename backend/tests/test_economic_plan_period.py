@@ -77,13 +77,15 @@ async def test_weg_finalization_rechecks_drafts_against_newly_finalized_period(c
     assert second_plan.status_code == 200, second_plan.text
     await attest_fixture(api, "settlement", runs[1]["id"], values)
     second = await api.post(f"/api/weg-settlements/{runs[1]['id']}/finalize", json=values)
-    assert second.status_code == status, second.text
-    if status == 409:
+    # A second statement of exactly the same period is refused too (#1067): one statement stands for a period.
+    expected = 409 if first_period == second_period else status
+    assert second.status_code == expected, second.text
+    if expected == 409:
         assert second.json()["detail"] == {
             "code": "settlement_period_conflict",
             "message": "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.",
         }
-    assert (await api.get(f"/api/weg-settlements/{runs[1]['id']}")).json()["status"] == ("draft" if status == 409 else "finalized")
+    assert (await api.get(f"/api/weg-settlements/{runs[1]['id']}")).json()["status"] == ("draft" if expected == 409 else "finalized")
 
 
 @pytest.fixture
@@ -315,7 +317,7 @@ async def test_weg_overlap_checks_only_finalized_runs_for_same_property(client_a
         ("2025-04-01", "2025-12-31", 409),
         ("2025-07-01", "2025-12-31", 409),
         ("2025-04-01", "2025-09-30", 409),
-        ("2025-07-01", "2025-09-30", 201),
+        ("2025-07-01", "2025-09-30", 409),  # Identical bounds: the period has its statement already (#1067).
         ("2025-04-01", "2025-06-30", 201),
         ("2025-10-01", "2025-12-31", 201),
     ):

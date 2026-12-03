@@ -118,6 +118,30 @@ class ReserveLedgerService:
             for owner in owners}
         return {owner: amount for owner, amount in amounts.items() if any(amount)}
 
+    @staticmethod
+    def _require_one_statement_per_period(compatible):
+        """Two standing WEG statements of one period cannot both be in the history of a reserve (#1067).
+
+        Of two chains of one period in one accounting scope the reader (`ReserveLedgerRepository.finalized`) leaves
+        only the counting chain, so what is left of one period comes from two whole-property WEG scopes of one mandate.
+        Neither statement can be corrected away, so no history can be computed on top of them. `compatible` is
+        ordered newest period first; the refusal names the newest.
+        """
+        seen = set()
+        for statement, _ in compatible:
+            if statement.run_type != 'WEG_JAHRESABRECHNUNG':
+                continue
+            period = (statement.period_start, statement.period_end)
+            if period in seen:
+                raise HTTPException(409, {
+                    'code': 'RESERVE_PERIOD_CONFLICT',
+                    'previous_period_start': statement.period_start.isoformat(),
+                    'previous_period_end': statement.period_end.isoformat(),
+                    'message': (f'Für den Zeitraum {statement.period_start:%d.%m.%Y} bis {statement.period_end:%d.%m.%Y} gibt es '
+                                'finalisierte WEG-Abrechnungen zweier Abrechnungskreise dieses Objekts. '
+                                'Die Rücklagenentwicklung lässt sich darauf nicht berechnen.')})
+            seen.add(period)
+
     async def read(self, run):
         if run.status == 'finalized':
             ledger = (run.snapshot_payload or {}).get('reserve_ledger')
@@ -138,13 +162,17 @@ class ReserveLedgerService:
             raise
         current_scope = await self.repo.current_scope(run)
         current_id = current_scope.id if current_scope else None
-        same = [r for r, sphere in finalized if (sphere.id if sphere else None) == current_id
-                and r.period_start == run.period_start and r.period_end == run.period_end]
-        if same:
-            return await self.read(same[0])
         compatible = [(r, sphere) for r, sphere in finalized if (sphere.id if sphere else None) == current_id or (
             sphere is not None and current_scope is not None and sphere.whole_property and current_scope.whole_property
             and sphere.scope_type == current_scope.scope_type == 'WEG' and r.management_mandate_id == run.management_mandate_id)]
+        self._require_one_statement_per_period(compatible)
+        # Only an asset report copies a ledger, the one of the standing WEG statement of its period: a WEG statement,
+        # root or correction, computes its own, so that a correction books what its own figures give (#1067).
+        same = [r for r, sphere in finalized if run.run_type == 'VERMOEGENSBERICHT' and r.run_type == 'WEG_JAHRESABRECHNUNG'
+                and (sphere.id if sphere else None) == current_id
+                and r.period_start == run.period_start and r.period_end == run.period_end]
+        if same:
+            return await self.read(same[0])
         prior = next((r for r, sphere in compatible if r.period_end < run.period_start), None)
         opening = ZERO
         if prior:

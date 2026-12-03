@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.payment_record import PaymentRecord, build_payment_record
 from app.engine.payment_transition import TYPES
+from app.repositories.weg_statement_chain import counting_sql, standing_sql
 
 # The first engine that counts owner payments by value date (#904).
 _BY_VALUE_DATE_FROM = (4, 12, 0)
@@ -99,15 +100,17 @@ class WegPaymentYearRepository:
     async def previous_statement(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
     ) -> PreviousStatement | None:
-        """The finalized, non-superseded WEG statement of the scope whose period ends the day before `start`.
+        """The standing WEG statement of the scope whose period ends the day before `start` (#1067).
 
-        Another scope's statement of the property is no predecessor: its payments are not this run's.
+        The one that stands while its correction is a draft, and the one of the counting chain where older data holds two
+        chains of one period (`app.repositories.weg_statement_chain`). Another scope's statement of the property is no
+        predecessor: its payments are not this run's.
         """
         row = (await self._session.execute(text(
             "SELECT r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
             "CAST(r.snapshot_payload->'inputs' AS text) AS inputs "
             "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
-            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' AND r.superseded_by_id IS NULL "
+            f"AND r.run_type='WEG_JAHRESABRECHNUNG' AND {standing_sql('r')} AND {counting_sql('r')} "
             "AND r.period_end=CAST(:start AS date)-1 "
             "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
             "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "

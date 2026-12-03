@@ -30,6 +30,7 @@ from app.models.settlement_line import SettlementLine
 from app.models.settlement_run import SettlementRun
 from app.models.unit import Unit
 from app.repositories.base import TenantRepository
+from app.repositories.weg_statement_chain import WEG_RUN, chain_root_sql, counting_sql, scope_sql, standing_sql
 
 
 @dataclass(frozen=True)
@@ -265,7 +266,13 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         return result.scalars().all()
 
     async def has_conflicting_period(self, run: SettlementRun, scope_id: uuid.UUID | None = None) -> bool:
-        """A visible finalized period overlaps this run with different bounds."""
+        """A visible finalized period overlaps this run with different bounds.
+
+        A WEG statement is compared with the standing statements of its whole reserve instead
+        (`_has_conflicting_weg_period`); `scope_id` is the accounting scope of that run.
+        """
+        if run.run_type == WEG_RUN:
+            return await self._has_conflicting_weg_period(run, scope_id)
         stmt = (self._base_query()
             .where(SettlementRun.property_id == run.property_id,
                 SettlementRun.lease_agreement_id == run.lease_agreement_id,
@@ -276,14 +283,36 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
                 SettlementRun.period_end >= run.period_start,
                 or_(SettlementRun.period_start != run.period_start,
                     SettlementRun.period_end != run.period_end)))
-        if run.run_type == "WEG_JAHRESABRECHNUNG":
-            binding = select(AccountingScopeBinding.id).where(
-                AccountingScopeBinding.organization_id == self._org_id,
-                AccountingScopeBinding.settlement_run_id == SettlementRun.id,
-            )
-            stmt = stmt.where(~binding.exists() if scope_id is None else
-                binding.where(AccountingScopeBinding.scope_id == scope_id).exists())
         return (await self._session.execute(stmt.limit(1))).scalar_one_or_none() is not None
+
+    async def _has_conflicting_weg_period(self, run: SettlementRun, scope_id: uuid.UUID | None) -> bool:
+        """Another chain of the run's reserve has a standing WEG statement that overlaps its period (#1067).
+
+        The reserve is the run's accounting scope and the other whole-property WEG scopes of its mandate
+        (`reserve_ledger_scope_matches`); a standing statement is the one `weg_statement_chain.standing_sql` names, so a
+        statement whose correction is only a draft still stands, and identical bounds conflict too. Two kinds of statement
+        do not conflict: the run's own chain (a correction never meets the statement it corrects, however deep its chain
+        is) and, in older data that holds two chains of one period in one scope, a statement of the run's own scope and
+        bounds that is not the counting chain (`counting_sql`): the chain that counts is not refused by the one that
+        does not, while the one that does not count is refused by the one that does. The selected scope hides the other
+        scopes of the reserve, so they are read with it cleared and it is restored, as the reserve ledger does.
+        `run` may not be stored yet (creation): it then has no chain of its own.
+        """
+        previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+        await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+        found = await self._session.scalar(text(f"""SELECT 1 FROM settlement_run o
+            WHERE o.organization_id = :org AND o.property_id = :property AND o.run_type = 'WEG_JAHRESABRECHNUNG'
+              AND {standing_sql('o')} AND o.period_start <= :end AND o.period_end >= :start
+              AND reserve_ledger_scope_matches(:org, {scope_sql('o')}, CAST(:scope AS uuid),
+                  o.management_mandate_id, CAST(:mandate AS uuid))
+              AND {chain_root_sql('o.id', 'o.organization_id')} IS DISTINCT FROM {chain_root_sql('CAST(:own AS uuid)', ':org')}
+              AND NOT ({scope_sql('o')} IS NOT DISTINCT FROM CAST(:scope AS uuid)
+                  AND o.period_start = :start AND o.period_end = :end AND NOT {counting_sql('o')})
+            LIMIT 1"""),
+            {'org': self._org_id, 'property': run.property_id, 'start': run.period_start, 'end': run.period_end,
+             'scope': scope_id, 'mandate': run.management_mandate_id, 'own': run.id})
+        await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
+        return found is not None
 
     async def ownership_for_property(
         self, property_id: uuid.UUID

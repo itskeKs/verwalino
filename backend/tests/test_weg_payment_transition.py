@@ -798,10 +798,11 @@ async def test_the_year_after_the_transition_counts_by_value_date_and_a_correcti
 
 
 @pytest.mark.asyncio
-async def test_a_superseded_statements_credits_do_not_count(client_a_admin, seed_data):
-    # From the correction on, 2025 is superseded, and with it what it froze: the statement of 2026 has no previous
-    # statement to carry payments over from and counts by value date alone (700,00 caught up and 600,00 left out
-    # become the 600,00 received in 2026), whether or not the correction is finalized.
+async def test_a_statements_credits_stop_counting_when_its_correction_is_finalized(client_a_admin, seed_data):
+    # While the correction of 2025 is a draft, the finalized 2025 stands and with it what it froze: the statement of 2026
+    # carries the payments over (700,00 caught up, 600,00 left out; #1067, the standing statement). Once the correction is
+    # finalized, 2025 is superseded and with it what it froze: the statement of 2026 has the correction before it, which
+    # counts by value date, so it carries nothing over and counts the 600,00 received in 2026 by value date alone.
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
     payments = [('600.00', HV, 'IN', '2026-01-05', (2025, 12), False), ('700.00', HV, 'IN', '2025-12-28', (2026, 1), False)]
@@ -810,6 +811,8 @@ async def test_a_superseded_statements_credits_do_not_count(client_a_admin, seed
     assert await _derived(api, run_2026) == {w['anna']: '700.00'}
     correction = await api.post(f'/api/settlements/{run_2025}/correction')
     assert correction.status_code == 201, correction.text
+    assert await _derived(api, run_2026) == {w['anna']: '700.00'}
+    await _finalize_statement(api, correction.json()['id'])
     assert await _derived(api, run_2026) == {w['anna']: '600.00'}
 
 

@@ -1167,25 +1167,22 @@ class TestM4Determinism:
         # Identical arithmetic retains separate evidence for each attestation.
         plan_id = await _create_and_finalize_plan(client_a_admin, m4_withdrawal_seed)
 
-        async def finalize_once():
-            resp = await client_a_admin.post("/api/weg-settlements", json={
-                "property_id": m4_withdrawal_seed["property"], "economic_plan_id": plan_id,
-                "period_start": "2025-01-01", "period_end": "2025-12-31",
-            })
-            run_id = resp.json()["id"]
-            ledger = (await client_a_admin.get(f"/api/weg-settlements/{run_id}/reserve-ledger")).json()
-            if ledger['frozen']:
-                # Reuse the issued same-period opening; do not attest another import.
-                values = {'paid_advances': weg_values(m4_withdrawal_seed)['paid_advances']}
-                await attest_fixture(client_a_admin, 'settlement', run_id, values)
-                resp = await client_a_admin.post(f"/api/weg-settlements/{run_id}/finalize", json=values)
-                assert resp.status_code == 200, resp.text
+        async def finalize_once(correction_of=None):
+            if correction_of is None:
+                resp = await client_a_admin.post("/api/weg-settlements", json={
+                    "property_id": m4_withdrawal_seed["property"], "economic_plan_id": plan_id,
+                    "period_start": "2025-01-01", "period_end": "2025-12-31",
+                })
             else:
-                resp = await finalize_weg_fixture(client_a_admin, run_id, m4_withdrawal_seed, "20000.00", "8000.00")
+                # A second statement of the period is refused (#1067): its correction is the second computation. It
+                # computes its own ledger and reuses the opening and the withdrawal the period already holds.
+                resp = await client_a_admin.post(f"/api/settlements/{correction_of}/correction")
+            run_id = resp.json()["id"]
+            resp = await finalize_weg_fixture(client_a_admin, run_id, m4_withdrawal_seed, "20000.00", "8000.00")
             return resp.json()
 
         first = await finalize_once()
-        second = await finalize_once()
+        second = await finalize_once(first["id"])
         assert first["total_cost"] == second["total_cost"]
         assert [(l["line_type"], l["amount"]) for l in first["lines"]] == [(l["line_type"], l["amount"]) for l in second["lines"]]
         assert first["snapshot_sha256"] != second["snapshot_sha256"]

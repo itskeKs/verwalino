@@ -362,6 +362,144 @@ async def test_a_cost_covered_above_its_amount_is_refused_by_the_cap_never_with_
     assert "bereits 480,00 € davon umgelegt" in detail["message"] and "-" not in detail["message"]
 
 
+# While a correction of the earlier year is a draft, that year still stands: the cap reads the statement that stands,
+# never the pointer a correction sets when it is created (#1067, #1069).
+def frozen_state(run_id):
+    """What a finalized statement froze: its digest, its payload and its total, read from the database."""
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT snapshot_sha256, snapshot_payload::text, total_cost FROM settlement_run WHERE id=%s", (run_id,))
+        return cursor.fetchone()
+
+
+async def prepare_2025(client, seed, setup, declarations_for):
+    """2024 finalized (empty), the case's costs, and 2025 finalized with the case's declarations; returns (run, setup result)."""
+    run_2024 = await draft(client, seed, year=2024)
+    assert (await compute(client, seed, run_2024, action="finalize")).status_code == 200
+    cost = setup(seed)
+    run_2025 = await draft(client, seed, year=2025)
+    finalized = await compute(client, seed, run_2025, declarations_for(cost), action="finalize")
+    assert finalized.status_code == 200, finalized.text
+    return run_2025, cost, finalized.json()
+
+
+async def correct_2025(client, seed, run_2025, state, declarations=()):
+    """No correction, or one left as a draft, or one recomputed with the same declarations and finalized."""
+    if state == "none":
+        return None
+    created = await client.post(f"/api/settlements/{run_2025}/correction")
+    assert created.status_code == 201, created.text
+    if state == "finalized":
+        done = await compute(client, seed, created.json()["id"], declarations, action="finalize")
+        assert done.status_code == 200, done.text
+    return created.json()["id"]
+
+
+def garten_480(seed):
+    return add_cost(seed, "480.00", invoice="2025-12-28", start="2025-12-28", end="2025-12-28", number="RE-GARTEN-2025")
+
+
+def insurance_two_years(seed):
+    """Insurance 1.200,00 for calendar 2025, 600,00 paid 15.12.2024 (2024 was finalized without it)."""
+    return add_cost(seed, "1200.00", invoice="2024-12-01", start="2025-01-01", end="2025-12-31", number="RE-VERS-2025",
+                    paid=[("600.00", date(2024, 12, 15))])
+
+
+def credit_note(seed):
+    return add_cost(seed, "-120.00", invoice="2025-12-15", start="2025-12-15", end="2025-12-15", number="GS-2025-1")
+
+
+def paid_2026(amount):
+    def pay(seed, cost):
+        with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+            pay_cost_sync(cursor, cost, date(2026, 1, 8), Decimal(amount))
+    return pay
+
+
+def declared_in_2025(seed):
+    return lambda cost: [declaration(cost, "2025-12-30", seed["bank_giro"])]
+
+
+def declared_unpaid(seed):
+    return lambda cost: [declaration(cost, None, None)]
+
+
+def credit_declared(seed):
+    return lambda cost: [declaration(cost, "2025-12-20", seed["bank_giro"])]
+
+
+# name -> (cost, declarations in 2025, what is paid in 2026, 2025's total, what 2026 answers). By hand, for the seed's 7.000,00 of
+# 2025: the Gartenpflege of 480,00 declared as paid on 30.12.2025 makes 7.480,00, and a real bank line of 08.01.2026 over 480,00
+# would charge it again: refused. The insurance charged 600,00 by 2025 (the payment of 15.12.2024 that 2024 left out) has 600,00
+# left for the line of 08.01.2026: 600,00, not 1.200,00. A cost declared as paid in 2025 without a bank line is charged by 2025 and
+# nothing remains for 2026 (0,00). A cost declared "im Jahr nicht gezahlt" is still an unknown payment in 2026. A credit note of
+# -120,00 declared in 2025 makes 6.880,00 and is not credited again in 2026 (0,00).
+CASES = {
+    "declared-in-2025-and-paid-in-2026": (garten_480, declared_in_2025, paid_2026("480.00"), "7480.00",
+                                          ("refused", "weg_cost_payment_exceeds_cost")),
+    "paid-over-two-years": (insurance_two_years, declared_unpaid, paid_2026("600.00"), "7600.00", ("total", "600.00")),
+    "declared-without-a-bank-line": (garten_480, declared_in_2025, None, "7480.00", ("total", "0.00")),
+    "declared-as-not-paid": (garten_480, declared_unpaid, None, "7000.00", ("refused", "financial_inputs_incomplete")),
+    "credit-note": (credit_note, credit_declared, None, "6880.00", ("total", "0.00")),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["none", "draft", "finalized"])
+@pytest.mark.parametrize("case", sorted(CASES))
+async def test_the_next_year_reads_what_the_standing_year_charged_with_or_without_a_correction_of_it(
+        client_a_admin, m4_seed, case, state):
+    """The same answer without a correction, with one left as a draft and with one finalized that charges the same."""
+    make_cost, declarations_for, later_payment, total_2025, (outcome, expected) = CASES[case]
+    run_2025, cost, finalized = await prepare_2025(client_a_admin, m4_seed, make_cost, declarations_for(m4_seed))
+    assert Decimal(finalized["total_cost"]) == Decimal(total_2025)
+    await correct_2025(client_a_admin, m4_seed, run_2025, state, declarations_for(m4_seed)(cost))
+    if later_payment:
+        later_payment(m4_seed, cost)
+    before = frozen_state(run_2025)
+    run_2026 = await draft(client_a_admin, m4_seed, year=2026)
+    for action in ("compute", "finalize"):
+        response = await compute(client_a_admin, m4_seed, run_2026, action=action)
+        if outcome == "total":
+            assert response.status_code == 200, response.text
+            assert Decimal(response.json()["total_cost"]) == Decimal(expected)
+        else:
+            assert response.status_code == 422, response.text
+            assert response.json()["detail"]["code"] == expected
+    if case == "declared-in-2025-and-paid-in-2026":
+        detail = response.json()["detail"]
+        assert (detail["gross_amount"], detail["charged"], detail["charged_before"]) == ("480.00", "480.00", "480.00")
+    if case == "declared-as-not-paid":
+        assert [(b["code"], b["cost_entry_id"], b["remainder"]) for b in response.json()["detail"]["blockers"]] == [
+            ("cost_payment_missing", cost, "480.00")]
+    assert frozen_state(run_2025) == before  # a statement that is frozen stays as it was, whatever 2026 read
+
+
+@pytest.mark.asyncio
+async def test_a_next_year_follows_a_finalized_correction_that_charges_the_cost_differently(client_a_admin, m4_seed):
+    """480,00 declared as paid on 30.12.2025 in the original 2025, the real bank line of 08.01.2026 assigned afterwards.
+
+    The original 2025 charged 7.000,00 + 480,00 = 7.480,00; calculating 2026 on it is refused (the cost is charged once). The
+    correction of 2025 is finalized after the line exists: the cost is evidenced paid in 2026, so 2025 corrected charges the seed's
+    7.000,00 only, and 2026 charges the 480,00: 0,00 + 480,00 on the corrected year, not a refusal.
+    """
+    run_2025, cost, original = await prepare_2025(client_a_admin, m4_seed, garten_480, declared_in_2025(m4_seed))
+    assert Decimal(original["total_cost"]) == Decimal("7480.00")
+    paid_2026("480.00")(m4_seed, cost)
+    run_2026 = await draft(client_a_admin, m4_seed, year=2026)
+    refused = await compute(client_a_admin, m4_seed, run_2026)
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "weg_cost_payment_exceeds_cost"
+    before = frozen_state(run_2025)
+    created = await client_a_admin.post(f"/api/settlements/{run_2025}/correction")
+    assert created.status_code == 201, created.text
+    corrected = await compute(client_a_admin, m4_seed, created.json()["id"], action="finalize")
+    assert corrected.status_code == 200, corrected.text
+    assert Decimal(corrected.json()["total_cost"]) == GIRO_PAID
+    response = await compute(client_a_admin, m4_seed, run_2026)
+    assert response.status_code == 200, response.text
+    assert Decimal(response.json()["total_cost"]) == Decimal("480.00")
+    assert frozen_state(run_2025) == before
+
+
 # The folds of finalized statements: what is charged, what makes a chain legacy, what a closed year left over.
 def _fold(statements, start=date(2025, 1, 1)):
     from app.repositories.weg_cost_payment_repo import fold_statements

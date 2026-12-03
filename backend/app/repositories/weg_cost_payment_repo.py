@@ -19,6 +19,8 @@ from decimal import Decimal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.repositories.weg_statement_chain import counting_sql, scope_sql, standing_sql
+
 COMMUNITY_ACCOUNT_TYPES = ("LAUFEND", "RUECKLAGE")
 _MAX_CHAIN = 100
 
@@ -215,18 +217,19 @@ class WegCostPaymentRepository:
     async def frozen_charges(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date, current_cost_of,
     ) -> FrozenCharges:
-        """What the finalized, non-superseded WEG statements of the scope charged, per current cost.
+        """What the standing WEG statements of the scope charged, per current cost (#1069).
 
-        Statements whose period overlaps the run's are left out: the same period is a statement this run
-        replaces, and the period conflict rule keeps any other overlap out of finalization.
+        The standing statement of a chain is the one `weg_statement_chain.standing_sql` names: a finalized statement keeps
+        standing while its correction is a draft, so what it charged still counts. Of two chains of one period in one scope
+        only the one that counts is read (`counting_sql`). Statements whose period overlaps the run's are left out: the same
+        period is a statement this run replaces, and the period conflict rule keeps any other overlap out of finalization.
         """
         rows = await self._session.execute(text(
             "SELECT r.period_start, r.period_end, r.snapshot_payload->'inputs'->'cost_positions' AS positions "
             "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
-            "AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' AND r.superseded_by_id IS NULL "
+            f"AND r.run_type='WEG_JAHRESABRECHNUNG' AND {standing_sql('r')} AND {counting_sql('r')} "
             "AND NOT (r.period_start<=:end AND r.period_end>=:start) "
-            "AND CAST(:scope AS uuid) IS NOT DISTINCT FROM (SELECT b.scope_id FROM accounting_scope_binding b "
-            "  WHERE b.organization_id=r.organization_id AND b.settlement_run_id=r.id) "
+            f"AND CAST(:scope AS uuid) IS NOT DISTINCT FROM {scope_sql('r')} "
             "ORDER BY r.period_start, r.id"),
             {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start, "end": end})
         return fold_statements(

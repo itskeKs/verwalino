@@ -2551,6 +2551,29 @@ facts: an ownership period at another time in the payload, none in the statement
 statement of an earlier engine, every owner who holds a unit and a person who never owned one keep their PDF bytes. No
 capture: the layout does not change.
 
+### WEG annual statement: one standing statement per period (#1067)
+
+A finalized WEG statement stays in force while its correction is a draft, so a few refusals are new copy and nothing
+else changes on the page. They use the existing error surfaces and the server's German text, unchanged and complete, with
+no new component, row or colour: the error line of the list of statements (creating a statement or an asset report), the
+„Fehler:“ block with `role="alert"` of the statement page (calculating and „Finalisieren“), the `role="alert"` line of the
+„Korrektur“ card (`FinancialCorrectionControls`, „Korrekturentwurf anlegen“) and the error line of the Rücklagenbuch card
+(reading the ledger). A second statement of a period and the correction or finalization of a chain that does not count
+answer „Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.“ (the words used before for an
+overlapping period of other bounds). The „Korrektur“ card shows that text for a 409 with the code
+`settlement_period_conflict`, without the button „Ausgang der Korrektur prüfen“, because nothing was created and a second
+attempt cannot succeed; every other 409 of the card keeps „Ausgang noch nicht bestätigt. Prüfen Sie zuerst, ob ein
+Korrekturentwurf angelegt wurde.“ with that button. Older data that holds finalized statements of one period from two
+Abrechnungskreise of one object makes the Rücklagenbuch and every calculation on top of it answer „Für den Zeitraum
+{Beginn} bis {Ende} gibt es finalisierte WEG-Abrechnungen zweier Abrechnungskreise dieses Objekts. Die
+Rücklagenentwicklung lässt sich darauf nicht berechnen.“ with the dates as `TT.MM.JJJJ`; a user who may not read a statement
+of the history gets „Rücklagenabrechnung nicht gefunden.“, as for a ledger that does not exist. The draft correction's own
+Rücklagenbuch is the card of every draft, with the draft caption, not the frozen snapshot of the statement it corrects.
+
+| Screen (synthetic records on the test database) | 1280 px | 360 px |
+| --- | --- | --- |
+| „Korrektur“ card of the statement of the chain that does not count, „Korrekturentwurf anlegen“ refused | [before](docs/assets/design/standing-statement/correction-refused-before-1280.png) · [after](docs/assets/design/standing-statement/correction-refused-after-1280.png) | [before](docs/assets/design/standing-statement/correction-refused-before-360.png) · [after](docs/assets/design/standing-statement/correction-refused-after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of
