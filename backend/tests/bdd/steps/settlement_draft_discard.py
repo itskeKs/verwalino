@@ -6,7 +6,8 @@ from playwright.async_api import expect
 from pytest_bdd import given, parsers, then, when
 
 from tests.bdd.steps.browser_common import browser_step, german_date
-from tests.bdd.steps.browser_setup import rental
+from tests.bdd.steps.browser_setup import create, rental
+from tests.bdd.steps.records import create_bank_account
 from tests.financial_coverage_helpers import attest_fixture
 
 ZERO_ADVANCES = {'heating_advance_payments_total': '0.00', 'heating_advance_payments_source': 'MANUAL',
@@ -41,6 +42,23 @@ def confirmed_basis(world):
     world.run(attest_fixture(world.actor, 'settlement', world.data['drafts'][0]['id'], ZERO_ADVANCES))
 
 
+@given("the data basis of the first tenancy's draft was confirmed and the draft was calculated")
+def confirmed_and_calculated(world):
+    confirmed_basis(world)
+    answer = world.act('POST', f"/api/settlements/{world.data['drafts'][0]['id']}/compute", json={})
+    assert answer.status_code == 200, world.describe_response()
+
+
+@given("a payment names the first tenancy's draft")
+def payment_names_draft(world):
+    account = create_bank_account(world, 'Verwaltung Alpha', 'Konto Nachzahlung', property_id=world.data['property']['id'])
+    create(world, '/api/payments', {
+        'bank_account_id': account.id, 'direction': 'IN', 'amount': '100.00', 'value_date': '2026-02-01',
+        'payment_type': 'NACHZAHLUNG', 'tenant_profile_id': world.data['tenants'][0]['id'],
+        'lease_agreement_id': world.data['leases'][0]['id'], 'period_year': 2026,
+        'settlement_run_id': world.data['drafts'][0]['id']})
+
+
 @when("the manager deletes the draft of the first tenancy")
 def delete_first(world):
     world.act('DELETE', f"/api/settlements/{world.data['drafts'][0]['id']}")
@@ -70,12 +88,20 @@ def new_first_draft(world):
     assert listed[answer.json()['id']]['status'] == 'draft'
 
 
-@then('the manager is told that the confirmed data basis keeps the draft')
+@then('the manager is told that the payment keeps the draft')
 def refused_with_reason(world):
     assert world.response.status_code == 409, world.describe_response()
     detail = world.response.json()['detail']
-    assert detail['code'] == 'SETTLEMENT_DELETE_HAS_EVIDENCE'
-    assert 'Datengrundlage bestätigt' in detail['message'], detail
+    assert detail['code'] == 'SETTLEMENT_DELETE_HAS_PAYMENT'
+    assert 'verweist eine Zahlung' in detail['message'], detail
+
+
+@then("the new draft's data basis can be confirmed and the draft calculated")
+def calculated_again(world):
+    run = world.data['again'].json()['id']
+    world.run(attest_fixture(world.actor, 'settlement', run, ZERO_ADVANCES))
+    answer = world.act('POST', f'/api/settlements/{run}/compute', json={})
+    assert answer.status_code == 200, world.describe_response()
 
 
 @then("the first tenancy's draft is still there")
@@ -144,6 +170,6 @@ async def browser_open_narrow(browser_world):
 @browser_step
 async def browser_reason(browser_world):
     page = browser_world.page
-    await expect(page.get_by_text('Datengrundlage bestätigt', exact=False)).to_be_visible()
+    await expect(page.get_by_text('verweist eine Zahlung', exact=False)).to_be_visible()
     await expect(page.get_by_role('button', name='Entwurf löschen', exact=True)).to_have_count(0)
     await expect(page.get_by_role('heading', level=1)).to_contain_text('Entwurf')

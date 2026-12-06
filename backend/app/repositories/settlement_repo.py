@@ -16,12 +16,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Sequence
 
-from sqlalchemy import and_, exists, func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
-from app.models.coverage_declaration import CoverageDeclaration
 from app.repositories.cost_chain import countable
 from app.models.lease_agreement import LeaseAgreement
 from app.models.owner_profile import OwnerProfile
@@ -67,22 +66,9 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         """Authoritative dependency check, including evidence hidden by RLS."""
         return await self._session.scalar(select(func.weg_draft_delete_reason(self._org_id, run_id)))
 
-    async def has_predecessor(self, run_id: uuid.UUID) -> bool:
-        """The draft of a correction run: a finalized run names it as its successor."""
-        return bool(await self._session.scalar(select(exists().where(
-            SettlementRun.organization_id == self._org_id, SettlementRun.superseded_by_id == run_id))))
-
-    async def is_scope_bound(self, run_id: uuid.UUID) -> bool:
-        """The run has an immutable assignment to an Abrechnungskreis."""
-        return bool(await self._session.scalar(select(exists().where(
-            AccountingScopeBinding.organization_id == self._org_id,
-            AccountingScopeBinding.settlement_run_id == run_id))))
-
-    async def has_coverage(self, run_id: uuid.UUID) -> bool:
-        """The data basis of the run was confirmed: an append-only declaration references it."""
-        return bool(await self._session.scalar(select(exists().where(
-            CoverageDeclaration.organization_id == self._org_id,
-            CoverageDeclaration.settlement_run_id == run_id))))
+    async def tenant_delete_reason(self, run_id: uuid.UUID) -> str | None:
+        """Why a tenant statement draft cannot be deleted: the authoritative check, including rows hidden by RLS."""
+        return await self._session.scalar(select(func.tenant_draft_delete_reason(self._org_id, run_id)))
 
     async def list_active(self) -> Sequence[SettlementRun]:
         """Runs that have not been superseded by a correction (E-4)."""
