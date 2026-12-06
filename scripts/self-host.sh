@@ -111,9 +111,12 @@ Invalid mail settings also block stop/status until corrected.
 Request IDs are always enabled; optional error tracking stays off.
 HV_SUPPORT_URL selects the manual report link (export it; not a private config key).
 HV_DIAGNOSTICS_DIR is an API process setting for the per-host error buffer; see DEPLOY.md.
-HV_ERROR_TRACKING_* keys are not installer settings; see DEPLOY.md.
+HV_ERROR_TRACKING_DSN and HV_ERROR_TRACKING_ENVIRONMENT opt in the app and the workers (export them; not private config keys); see DEPLOY.md.
 Export HV_RELEASE_ID to label tracker releases (otherwise app version 0.1.0).
-Optional inbox-worker (profile inbox, ClamAV signatures): see DEPLOY.md.
+The declaration-worker also processes invoices, with the organization's own models and only after its opt-in;
+export HV_INVOICE_EXTRACTION_ENABLED=false to switch that off for the app and the worker (not a private config key); see DEPLOY.md.
+Optional inbox-worker (profile inbox, ClamAV signatures): it inspects files and has no secret and no route to an AI provider;
+the declaration-worker reads an unstructured inbox document with the organization's models, only after its opt-in; see DEPLOY.md.
 Start, stop and update also stop an existing inbox-worker; restart it after app readiness.
 VERWALINO_CONFIG selects the private config file (default: .env.selfhost).
 Update requires --image for a digest installation; a local build is rebuilt.
@@ -176,6 +179,28 @@ validate_subnet() {
     # Only aligned private subnets may become trusted proxy networks.
     (( (number & ((1 << (32-prefix)) - 1)) == 0 )) || return 1
     (( (number >> 24) == 10 || (number >> 20) == 2753 || (number >> 16) == 49320 ))
+}
+# Value of a dotted IPv4 address as an integer; fails on anything else.
+ipv4_number() {
+    local octet number=0 octets
+    [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    IFS=. read -r -a octets <<< "$1"
+    for octet in "${octets[@]}"; do
+        (( 10#$octet <= 255 )) || return 1
+        number=$(( (number << 8) + 10#$octet ))
+    done
+    printf '%s\n' "$number"
+}
+# Two address ranges (CIDR) overlap exactly when they agree on the leading bits of the shorter prefix.
+# Anything that is not an IPv4 range never overlaps: only Docker's IPv4 pools can collide with the proxy subnet.
+subnets_overlap() {
+    local first_address second_address first_prefix="${1#*/}" second_prefix="${2#*/}" prefix mask
+    first_address=$(ipv4_number "${1%/*}") && second_address=$(ipv4_number "${2%/*}") || return 1
+    [[ "$first_prefix" =~ ^[0-9]{1,2}$ && "$second_prefix" =~ ^[0-9]{1,2}$ ]] || return 1
+    (( 10#$first_prefix <= 32 && 10#$second_prefix <= 32 )) || return 1
+    prefix=$(( 10#$first_prefix < 10#$second_prefix ? 10#$first_prefix : 10#$second_prefix ))
+    mask=$(( (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF ))
+    (( (first_address & mask) == (second_address & mask) ))
 }
 validate_settings() {
     local smtp_port="${HV_SMTP_PORT:-587}" smtp_timeout="${HV_SMTP_TIMEOUT_SECONDS:-15}"
@@ -296,11 +321,29 @@ config_fingerprint() {
 }
 
 archive_tool() {
-    # Override the server entrypoint. Root is needed for the private host bind
-    # and app-owned files. Only CHOWN/DAC_OVERRIDE are added to the dropped caps.
+    local status=0 probe=0
+    # Run the archive module of the selected image: a release ships no backend/,
+    # and the module then always matches the image. Override the server
+    # entrypoint. Root is needed for the private host bind and app-owned files.
+    # Only CHOWN/DAC_OVERRIDE are added to the dropped caps.
     compose run --rm --no-deps -T --user 0:0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint python \
-        --env "BACKUP_OWNER=$(id -u):$(id -g)" --volume "$TMP_DIR:/backup" app -c "$(cat "$ROOT/backend/app/selfhost_backup.py")" \
-        "$@" /backup /data/documents < /dev/null
+        --env "BACKUP_OWNER=$(id -u):$(id -g)" --volume "$TMP_DIR:/backup" app -m app.selfhost_backup \
+        "$@" /backup /data/documents < /dev/null || status=$?
+    if [[ "$status" != 0 ]]; then
+        # Python exits 1 for a missing module, as the module does for its own
+        # refusals, so ask the image instead of reading Python's message.
+        image_archive_module || probe=$?
+        [[ "$probe" != 3 ]] || printf 'image predates backup support; update the image first\n' >&2
+    fi
+    return "$status"
+}
+
+# Exit status 0: the image has the archive module; 3: it has none; else unknown.
+image_archive_module() {
+    docker run --rm --pull never --network none --read-only --user 10001:10001 \
+        --cap-drop ALL --security-opt no-new-privileges --entrypoint python "$VERWALINO_IMAGE" \
+        -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("app.selfhost_backup") else 3)' \
+        < /dev/null 2>/dev/null
 }
 
 image_target() {
@@ -402,6 +445,36 @@ doctor_port() {
         doctor_report FEHLER "Port $port" "Durch einen fremden Dienst belegt; mit ss -ltnp oder lsof -iTCP:$port den Dienst ermitteln und dessen Portfreigabe korrigieren."
     else
         doctor_report OK "Port $port" 'Frei; die Installation kann diesen Port beim nächsten start belegen.'
+    fi
+}
+
+doctor_proxy_subnet() {
+    local ids rows subnets project network name subnet found=0
+    # One listing and one inspect of all networks, read as "ranges|project|network|name": the name is last because
+    # it is free text. Without a readable list nothing is claimed.
+    if [[ "$config_valid" != 1 || "$daemon_ready" != 1 ]] || ! ids=$(docker network ls -q 2>/dev/null) || [[ -z "$ids" ]] ||
+        ! rows=$(docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}|{{index .Labels "com.docker.compose.project"}}|{{index .Labels "com.docker.compose.network"}}|{{.Name}}' $ids 2>/dev/null) ||
+        [[ -z "$rows" ]]; then
+        doctor_report WARN Proxy-Subnetz 'Docker-Netzwerke oder Proxy-Subnetz nicht lesbar; Docker-Daemon und VERWALINO_PROXY_SUBNET prüfen, Überschneidungen mit docker network ls und docker network inspect vergleichen, dann doctor erneut ausführen.'
+        return
+    fi
+    while IFS='|' read -r subnets project network name; do
+        # start creates the Compose network "proxy" of project "verwalino" with exactly this subnet, so it never
+        # conflicts with itself. Both Compose labels identify it: any user can create a network named
+        # verwalino_proxy with another range, and that one is a real conflict. The installation's other networks
+        # (backend, egress) get their ranges from Docker's pools and are compared: a changed key can name a range
+        # one of them already holds, and Docker then refuses the proxy network.
+        if [[ "$project" = verwalino && "$network" = proxy ]]; then continue; fi
+        for subnet in $subnets; do
+            if subnets_overlap "$VERWALINO_PROXY_SUBNET" "$subnet"; then
+                found=1
+                doctor_report FEHLER Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit dem Docker-Netzwerk $name ($subnet); VERWALINO_PROXY_SUBNET in der privaten Konfiguration auf einen freien privaten Bereich (/24 bis /28) setzen. Vorgehen in DEPLOY.md, Abschnitt \"Changing the proxy subnet\", danach doctor erneut ausführen."
+                break
+            fi
+        done
+    done <<< "$rows"
+    if [[ "$found" = 0 ]]; then
+        doctor_report OK Proxy-Subnetz "$VERWALINO_PROXY_SUBNET überschneidet sich mit keinem anderen Docker-Netzwerk; nach einer Änderung des Bereichs doctor vor start erneut ausführen."
     fi
 }
 
@@ -633,6 +706,7 @@ doctor() {
     doctor_container db
     doctor_container app
     if [[ "$config_parsed" = 1 && "$VERWALINO_MODE" = https ]]; then doctor_container caddy; fi
+    doctor_proxy_subnet
     if [[ "$config_valid" = 1 && "$VERWALINO_MODE" = local ]]; then
         doctor_port "$VERWALINO_PORT" app 8000
     elif [[ "$config_parsed" != 1 ]]; then

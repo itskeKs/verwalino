@@ -12,6 +12,7 @@ import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MeterPanel } from "../components/MeterPanel";
+import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
 
@@ -50,6 +51,11 @@ function formatLegalMea(mea: string | null, property: Property): string {
   return `${mea} / ${new Intl.NumberFormat("de-DE").format(property.mea_denominator)}`;
 }
 
+/** The API returns a unit's MEA with six decimals ("250.000000"); the form takes a whole number, so the pre-fill drops them. */
+function meaPrefill(mea: string | null): string {
+  return (mea ?? "").replace(/\.0+$/, "");
+}
+
 export function PropertyDetailPage() {
   const { propertyId } = useParams<{ propertyId: string }>();
   return <PropertyDetailPageContent key={propertyId} propertyId={propertyId} />;
@@ -70,6 +76,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   const [unitForm, setUnitForm] = useState<UnitFormData>(EMPTY_UNIT_FORM);
   const [unitNumberError, setUnitNumberError] = useState<string | null>(null);
   const [unitAreaError, setUnitAreaError] = useState<{ field: "area" | "heated_area"; message: string } | null>(null);
+  const [unitMeaError, setUnitMeaError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [knowledge, setKnowledge] = useState<PropertyKnowledgeOverview | null>(null);
@@ -139,6 +146,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   function openCreateUnit() {
     setUnitNumberError(null);
     setUnitAreaError(null);
+    setUnitMeaError(null);
     setEditingUnit(null);
     setUnitForm(EMPTY_UNIT_FORM);
     setShowUnitForm(true);
@@ -147,6 +155,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   function openEditUnit(u: Unit) {
     setUnitNumberError(null);
     setUnitAreaError(null);
+    setUnitMeaError(null);
     setEditingUnit(u);
     setUnitForm({
       number: u.number,
@@ -154,7 +163,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       area: u.area ?? "",
       heated_area: u.heated_area ?? "",
       usage_type: u.usage_type,
-      mea: u.mea ?? "",
+      mea: meaPrefill(u.mea),
       building_part: u.building_part ?? "",
     });
     setShowUnitForm(true);
@@ -168,6 +177,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
     setError(null);
     setUnitNumberError(null);
     setUnitAreaError(null);
+    setUnitMeaError(null);
     try {
       if (editingUnit) {
         const body: UnitUpdate = {
@@ -207,6 +217,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         err.code === "invalid_unit_area" || err.code === "invalid_unit_heated_area"
       )) {
         setUnitAreaError({ field: err.code === "invalid_unit_area" ? "area" : "heated_area", message: err.message });
+      } else if (err instanceof ApiError && err.status === 422 && err.code === "unit_mea_thousands_dot") {
+        setUnitMeaError(err.message);
       } else if (err instanceof ApiError) {
         setError(err.message);
       } else {
@@ -222,6 +234,8 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
   if (!property) return <p className="error-text">Objekt nicht gefunden.</p>;
 
   const showMea = property.management_type !== "MIET" || units.some(unit => unit.mea !== null);
+  const documentCount = knowledge?.documents.length ?? 0;
+  const ruleCount = Object.values(knowledge?.rules_by_topic ?? {}).flat().length;
 
   return (
     <div style={{ overflowAnchor: "none" }}>
@@ -230,7 +244,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       </p>
       <h1>{property.name}</h1>
       {isWrite && <MasterDataDelete entityId={property.id} title="Objekt löschen" entityName={property.name} remove={deleteProperty} onDeleted={() => navigate("/objekte", { replace: true })} />}
-      {isWrite && <Link className="btn btn-primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      {isWrite && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, create: "1" })}`}>Aufgabe anlegen</Link>}
 
       {error && <p className="error-text">{error}</p>}
       {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
@@ -279,9 +293,10 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
         </div>
       )}
 
-      <section className="card property-knowledge-link" aria-labelledby="property-knowledge-heading" style={{ marginBottom: "1.5rem" }}>
+      <section className="card" aria-labelledby="property-knowledge-heading" style={{ marginBottom: "1.5rem" }}>
         <h2 id="property-knowledge-heading">Dokumente &amp; Wissen</h2>
-        <p>{knowledge?.documents.length ?? 0} Dokumente · {Object.values(knowledge?.rules_by_topic ?? {}).flat().length} Regeln</p>
+        <p>{documentCount} {documentCount === 1 ? "Quelldokument" : "Quelldokumente"} · {ruleCount} {ruleCount === 1 ? "Regel" : "Regeln"}</p>
+        <p className="muted">Die Quelldokumente finden Sie unter „Dokumente &amp; Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt die zu diesem Objekt hochgeladenen Dateien.</p>
         <Link className="btn" to={`/objekte/${propertyId}/wissen`}>Dokumente &amp; Wissen öffnen</Link>
       </section>
 
@@ -366,15 +381,23 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                 </div>
               );
             })}
-            {showMea && <label>
-              MEA (Miteigentumsanteil)
-              <input
-                type="text"
-                inputMode="decimal"
-                value={unitForm.mea}
-                onChange={(e) => setUnitForm({ ...unitForm, mea: e.target.value })}
-              />
-            </label>}
+            {showMea && <div>
+              <label>
+                MEA (Miteigentumsanteil)
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-invalid={unitMeaError !== null}
+                  aria-describedby={unitMeaError ? "unit-mea-error" : undefined}
+                  value={unitForm.mea}
+                  onChange={(e) => {
+                    if (unitMeaError) setUnitMeaError(null);
+                    setUnitForm({ ...unitForm, mea: e.target.value });
+                  }}
+                />
+              </label>
+              {unitMeaError && <p id="unit-mea-error" role="alert" className="error-text mt-1">{unitMeaError}</p>}
+            </div>}
             <label>
               Gebäudeteil
               <input
@@ -426,7 +449,10 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
                   <td>{u.heated_area ?? "-"}</td>
                   <td>{u.building_part || "-"}</td>
                   <td>{formatLegalMea(u.mea, property)}</td>
-                  <td>{isWrite && <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>}</td>
+                  <td>{isWrite && <div className="flex flex-wrap gap-2">
+                    <button className="btn btn--small" onClick={() => openEditUnit(u)}>Bearbeiten</button>
+                    {assignsOwners(property.management_type) && <Link className="btn btn--small" to={ownershipEntryPath(property.id, u.id)} aria-label={`Eigentümer zuweisen, Einheit ${u.number}`}>Eigentümer zuweisen</Link>}
+                  </div>}</td>
                 </tr>
               ))}
             </tbody>

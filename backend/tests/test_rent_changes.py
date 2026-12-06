@@ -86,7 +86,7 @@ async def rent_db(seed_data):
 
 
 @pytest_asyncio.fixture
-async def rent_world(rent_db):
+async def rent_world(rent_db, confirmed_second_factor):
     world = {key: uuid.uuid4() for key in (
         "org", "foreign_org", "admin", "reader", "clerk", "foreign_admin",
         "property", "hidden_property", "foreign_property", "unit", "hidden_unit",
@@ -120,6 +120,10 @@ async def rent_world(rent_db):
         await rent_db.execute(text("""INSERT INTO tenant_profile(id,organization_id,person_id)
             VALUES (:tenant,:org,:person)"""), params)
     await rent_db.commit()
+    if settings.deployment_mode == "hosted":
+        # Hosted mode refuses an account without a confirmed second factor (issue #208).
+        confirmed_second_factor(world["org"], world["admin"], world["reader"], world["clerk"])
+        confirmed_second_factor(world["foreign_org"], world["foreign_admin"])
     async with api_client(world) as api, api_client(world, foreign=True) as foreign:
         for prefix, client in (("", api), ("hidden_", api), ("foreign_", foreign)):
             response = await client.post("/api/leases", json={
@@ -1019,7 +1023,7 @@ async def test_combined_prepayment_keeps_its_meaning_after_a_later_split(rent_wo
     tenant = str(world["tenant"])
     async with api_client(world) as api:
         bank = await api.post("/api/bank-accounts", json={
-            "property_id": str(world["property"]), "account_type": "LAUFEND", "label": "Prepayment"})
+            "property_id": str(world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Prepayment"})
         assert bank.status_code == 201, bank.text
         changed = await api.patch(f"/api/leases/{lease}", json={
             "base_rent": "750.00", "advance_payment": "240.00", "advance_mode": "COMBINED"})
@@ -1055,7 +1059,7 @@ async def test_combined_prepayment_keeps_its_meaning_after_a_later_split(rent_wo
 
 async def advance_test_account(api, world, **extra):
     response = await api.post("/api/bank-accounts", json={
-        "property_id": str(world["property"]), "account_type": "LAUFEND", "label": "Synthetic advances", **extra})
+        "property_id": str(world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Synthetic advances", **extra})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -1105,8 +1109,15 @@ async def test_combined_prepayment_cannot_reassign_later_operating_overpayment(r
         await advance_test_book(api, w, bank, "KALTMIETE", "750.00")
         await advance_test_book(api, w, bank, "NK_VORAUSZAHLUNG", "200.00")
         result = await statement(api, w, "2026-04-01", "2026-04-30")
+        # April owes 150.00 operating + 90.00 heating advance. The joint 40.00 cannot be moved to the operating advance:
+        # they credit the heating advance (90.00 - 40.00 = 50.00 open), and the named 200.00 stay on the operating
+        # advance (150.00 - 200.00 = 50.00 credit). That credit is a surplus of the operating advance (#806): within its
+        # calendar year and its type it settles the oldest due open operating advance of 2026, January's (the lease runs
+        # since 1 January and nothing was paid for January to March). It settles no heating advance, another type, and no
+        # rent. So April's operating advance holds its own 150.00 (open 0.00) and the heating advance stays open with
+        # 50.00. (Before the set-off the 50.00 stayed a credit on the operating advance: [-50, 50].)
         advances = [Decimal(row["open_amount"]) for row in result["open_items"] if row["payment_type"] != "KALTMIETE"]
-        assert sorted(advances) == [Decimal("-50"), Decimal("50")]
+        assert sorted(advances) == [Decimal("0"), Decimal("50")]
         notice = await api.post("/api/dunning/tenant", json={
             "lease_agreement_id": str(w["lease"]), "tenant_profile_id": str(w["tenant"]),
             "period_start": "2026-04-01", "period_end": "2026-04-30", "reference_date": "2026-04-08"})

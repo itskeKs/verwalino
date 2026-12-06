@@ -3,11 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import * as endpoints from "../api/endpoints";
 import { api, ApiError } from "../api/client";
-import type { AnlageVSummary, Property, PropertyYearReport } from "../api/types";
+import type { AnlageVSummary, ManagementType, Property, PropertyYearReport } from "../api/types";
 import { ReportsPage } from "./ReportsPage";
 import { AuthCtx } from "../auth/useAuth";
 
-const property = (id: string, name: string): Property => ({ id, name, street: "", zip_code: "", city: "", management_type: "MIET", fiscal_year_start_month: 1, mea_denominator: null, mea_scale_status: "CONFIRMED" });
+const property = (id: string, name: string, management_type: ManagementType = "MIET"): Property => ({ id, name, street: "", zip_code: "", city: "", management_type, fiscal_year_start_month: 1, mea_denominator: null, mea_scale_status: "CONFIRMED" });
 const report: PropertyYearReport = {
   property_id: "p1", property_name: "Sonnenhof", year: 2026,
   period_start: "2026-01-01", period_end: "2026-12-31", accounting_scope_id: null,
@@ -56,10 +56,10 @@ describe("Objekt-Jahresübersicht", () => {
       income_total: "24000.00", expense_total: "8000.00", balance: "16000.00" });
     render(<ReportsPage />); await load();
     const overview = screen.getByRole("region", { name: "Jahresübersicht" });
-    const payout = within(overview).getByRole("row", { name: "Rücklagenentnahme (durchlaufend) -8.000,00 EUR" });
+    const payout = within(overview).getByRole("row", { name: "Rücklagenentnahme (durchlaufend) -8.000,00 €" });
     expect(payout).toBeVisible();
     expect(within(overview).queryByText(/Unbekannter Zahlungstyp/)).toBeNull();
-    for (const amount of ["24.000,00 EUR", "8.000,00 EUR", "16.000,00 EUR"]) {
+    for (const amount of ["24.000,00 €", "8.000,00 €", "16.000,00 €"]) {
       expect(within(overview).getAllByText(amount).length).toBeGreaterThan(0);
     }
   });
@@ -74,8 +74,8 @@ describe("Objekt-Jahresübersicht", () => {
     const overview = screen.getByRole("region", { name: "Jahresübersicht" });
     expect(within(overview).getByText("Kaution (durchlaufend)")).toBeVisible();
     expect(within(overview).getByText("Nachzahlung (Mieter)")).toBeVisible();
-    expect(within(overview).getByText("2.250,00 EUR")).toBeVisible();
-    expect(within(overview).getByText("875,00 EUR")).toBeVisible();
+    expect(within(overview).getAllByText("2.250,00 €").length).toBeGreaterThan(0);
+    expect(within(overview).getAllByText("875,00 €").length).toBeGreaterThan(0);
     const panel = await screen.findByRole("region", { name: "Anlage V" });
     expect(within(panel).getByText("2.250,00 €")).toBeVisible();
     expect(within(panel).getByRole("table", { name: "Abgleich mit der Jahresübersicht" })).toHaveTextContent("875,00 €0,00 €875,00 €0,00 €");
@@ -90,6 +90,30 @@ describe("Objekt-Jahresübersicht", () => {
     expect(within(panel).getByText("Zuordnungshilfe, keine Steuerberatung")).toBeVisible();
     expect(within(panel).getByRole("table", { name: "Abgleich mit der Jahresübersicht" })).toBeVisible();
     expect(endpoints.getAnlageVSummary).toHaveBeenCalledWith({ property_id: "p1", year: 2026 });
+  });
+  it("shows the Anlage V panel for a rental and a mixed property", async () => {
+    for (const type of ["MIET", "MISCH"] as const) {
+      vi.mocked(endpoints.listProperties).mockResolvedValue([property("p1", "Sonnenhof", type), property("p2", "Parkhof")]);
+      render(<ReportsPage />); await load();
+      expect(await screen.findByRole("region", { name: "Anlage V" })).toBeVisible();
+      expect(endpoints.getAnlageVSummary).toHaveBeenLastCalledWith({ property_id: "p1", year: 2026 });
+      cleanup();
+    }
+  });
+  it("shows the year overview of a WEG property without the Anlage V panel and without asking for it", async () => {
+    vi.mocked(endpoints.listProperties).mockResolvedValue([property("p1", "Sonnenhof", "WEG"), property("p2", "Parkhof")]);
+    vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report,
+      income: [{ payment_type: "HAUSGELD_VORSCHUSS", amount: "24000.00" }],
+      expenses: [{ ...report.expenses[1], category_code: "INSTANDSETZUNG", amount: "8000.00" }],
+      income_total: "24000.00", expense_total: "8000.00", balance: "16000.00" });
+    render(<ReportsPage />); await load();
+    const overview = screen.getByRole("region", { name: "Jahresübersicht" });
+    expect(within(screen.getByRole("table", { name: "Einnahmen" })).getByText("24.000,00 €")).toBeVisible();
+    expect(within(screen.getByRole("table", { name: "Ausgaben" })).getByText("8.000,00 €")).toBeVisible();
+    expect(within(overview).getByRole("button", { name: "CSV herunterladen" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Anlage V" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Anlage V als CSV herunterladen" })).toBeNull();
+    expect(endpoints.getAnlageVSummary).not.toHaveBeenCalled();
   });
   it("downloads the separate Anlage V CSV with the displayed scope", async () => {
     render(<ReportsPage />); const user = await choose();
@@ -159,14 +183,14 @@ describe("Objekt-Jahresübersicht", () => {
     await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     const income = await screen.findByRole("table", { name: "Einnahmen" });
     expect(within(income).getByText("Kaltmiete")).toBeVisible();
-    for (const amount of ["700,00 EUR", "150,00 EUR", "-50,00 EUR"]) expect(within(income).getByText(amount)).toBeVisible();
+    for (const amount of ["700,00 €", "150,00 €", "-50,00 €"]) expect(within(income).getByText(amount)).toBeVisible();
     const expenses = screen.getByRole("table", { name: "Ausgaben" });
     expect(within(expenses).getByText("Wasser")).toBeVisible();
-    expect(within(expenses).getByText("100,00 EUR")).toBeVisible();
-    expect(within(expenses).getByText("25,00 EUR")).toBeVisible();
+    expect(within(expenses).getByText("100,00 €")).toBeVisible();
+    expect(within(expenses).getByText("25,00 €")).toBeVisible();
     expect(within(expenses).getByText("Teilweise umlagefaehig")).toBeVisible();
     expect(screen.queryByText("secret-category-id")).toBeNull();
-    for (const amount of ["800,00 EUR", "125,00 EUR", "675,00 EUR"]) expect(screen.getByText(amount)).toBeVisible();
+    for (const amount of ["800,00 €", "125,00 €", "675,00 €"]) expect(screen.getByText(amount)).toBeVisible();
     expect(screen.getByText(/Wertstellungsdatum/)).toBeVisible();
     expect(screen.getByText(/Rechnungsdatum/)).toBeVisible();
     expect(screen.getByText(report.footnote)).toBeVisible();
@@ -185,9 +209,9 @@ describe("Objekt-Jahresübersicht", () => {
   it("preserves large amounts, signed cents and server totals without client arithmetic", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockResolvedValue({ ...report, income: [{ payment_type: "KAUTION", amount: "123456789012345678901234.91" }], expenses: [], income_total: "123456789012345678901234.91", expense_total: "0.01", balance: "-0.09" });
     render(<ReportsPage />); await load();
-    expect(screen.getAllByText("123.456.789.012.345.678.901.234,91 EUR")).toHaveLength(2);
-    expect(screen.getByText("-0,09 EUR")).toBeVisible();
-    expect(screen.getByText("0,01 EUR")).toBeVisible();
+    expect(screen.getAllByText("123.456.789.012.345.678.901.234,91 €")).toHaveLength(2);
+    expect(screen.getByText("-0,09 €")).toBeVisible();
+    expect(screen.getByText("0,01 €")).toBeVisible();
   });
   it.each(["", "0", "10000", "2026.5", "-1"])("rejects invalid year %s without a request", async year => {
     render(<ReportsPage />); const user = await choose();
@@ -203,7 +227,7 @@ describe("Objekt-Jahresübersicht", () => {
   });
   it("allows READ_ONLY to read and leaves export authorization to the backend", async () => {
     vi.mocked(endpoints.getPropertyYearReportCsv).mockRejectedValueOnce(new ApiError(403, "Exportberechtigung fehlt"));
-    render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "reader", organization_id: "org", role: "READ_ONLY" }, login: vi.fn(), logout: vi.fn() }}><ReportsPage /></AuthCtx.Provider>);
+    render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "reader", organization_id: "org", role: "READ_ONLY" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><ReportsPage /></AuthCtx.Provider>);
     const user = await load();
     expect(screen.queryByRole("button", { name: /speichern|buchen|anlegen/i })).toBeNull();
     await user.click(screen.getByRole("button", { name: "CSV herunterladen" }));
@@ -271,9 +295,9 @@ describe("Objekt-Jahresübersicht", () => {
     const old = deferred<PropertyYearReport>(); vi.mocked(endpoints.getPropertyYearReport).mockReturnValueOnce(old.promise).mockResolvedValueOnce({ ...report, year: 2027, balance: "123.45" });
     render(<ReportsPage />); const user = await choose(); await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" }));
     fireEvent.change(screen.getByLabelText("Jahr *"), { target: { value: "2027" } });
-    await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByText("123,45 EUR");
+    await user.click(screen.getByRole("button", { name: "Übersicht anzeigen" })); await screen.findByText("123,45 €");
     await act(async () => { if (outcome === "resolve") old.resolve(report); else old.reject(new Error("Veralteter Fehler")); });
-    expect(screen.getByText("123,45 EUR")).toBeVisible(); expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("123,45 €")).toBeVisible(); expect(screen.queryByRole("alert")).toBeNull();
   });
   it("preserves an explicit READ circle through failed report retry and uses it for CSV", async () => {
     vi.mocked(endpoints.getPropertyYearReport).mockRejectedValueOnce(new ApiError(403, "Kreiszugriff verweigert"));

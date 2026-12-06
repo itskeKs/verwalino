@@ -3,9 +3,10 @@ from urllib.parse import urlsplit
 
 from pytest_bdd import given, when, then, parsers
 from tests.settlement_period_support import period_property, booked, statement, create
-from tests.settlement_period_support import period_data_cleanup  # noqa: F401
+from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.financial_coverage_helpers import attest_fixture
 from tests.bdd.steps.browser_common import browser_step, submit
+from tests.bdd.steps.browser_setup import create_scope, rental
 
 
 @given("a mixed property with a tenancy and an April settlement start")
@@ -216,7 +217,7 @@ async def saved_statement_opens(browser_world):
     assert detail["status"] == "draft"
     await expect(browser_world.page).to_have_url(f"{browser_world.session.base_url}/abrechnungen/{run_id}")
     await browser_world.row("Mieter", "Periodentest")
-    await browser_world.row("Zeitraum", "2025-01-01 bis 2025-09-30")
+    await browser_world.row("Zeitraum", "01.01.2025 bis 30.09.2025")
 
 
 @when("the manager repeats A's January through September statement")
@@ -619,3 +620,82 @@ async def manual_input_hints(browser_world, request):
             await page.go_back()
             await page.get_by_role("button", name="Strukturierte Eingaben anzeigen", exact=True).click()
     assert not browser_world.errors
+
+
+def scoped_statement(world, scope, start, end):
+    return world.act("POST", "/api/settlements", json={
+        "property_id": world.data["property"]["id"], "lease_agreement_id": world.data["leases"][0]["id"],
+        "accounting_scope_id": scope["id"], "period_start": start, "period_end": end})
+
+
+@given("a tenancy whose statements are kept in two accounting scopes")
+def two_scope_tenancy(world, seed_data, period_data_cleanup):
+    rental(world, seed_data)
+    world.data["scopes"] = [world.data["scope"], create_scope(world, world.data["user_id"], "Zweiter Mietkreis")]
+
+
+@given("the first scope holds the January through June 2026 statement")
+def first_scope_statement(world):
+    answer = scoped_statement(world, world.data["scopes"][0], "2026-01-01", "2026-06-30")
+    assert answer.status_code == 201, world.describe_response()
+
+
+@when("the manager tries to create the April through December 2026 statement in the second scope")
+def overlapping_other_scope(world):
+    world.data["before"] = len(world.act("GET", "/api/settlements", params={"property_id": world.data["property"]["id"]}).json())
+    world.response = scoped_statement(world, world.data["scopes"][1], "2026-04-01", "2026-12-31")
+
+
+@then("the statement is refused because the tenancy already has an overlapping statement")
+def refused_by_other_scope(world):
+    assert world.response.status_code == 409, world.describe_response()
+    assert world.response.json()["detail"] == {
+        "code": "settlement_period_conflict",
+        "message": "Für diesen Mietvertrag existiert bereits eine Abrechnung mit überschneidendem Zeitraum."}
+    count = len(world.act("GET", "/api/settlements", params={"property_id": world.data["property"]["id"]}).json())
+    assert count == world.data["before"]
+
+
+@given("the tenancy has unclassified drafts for January through June 2026 and April through December 2026")
+def unclassified_overlapping_drafts(world):
+    world.data["drafts"] = []
+    for start, end in (("2026-01-01", "2026-06-30"), ("2026-04-01", "2026-12-31")):
+        answer = world.act("POST", "/api/settlements", json={
+            "property_id": world.data["property"]["id"], "lease_agreement_id": world.data["leases"][0]["id"],
+            "period_start": start, "period_end": end})
+        assert answer.status_code == 201, world.describe_response()
+        world.data["drafts"].append(answer.json())
+
+
+def classify_draft(world, draft, scope):
+    return world.act("POST", f"/api/accounting-scopes/{world.data['scopes'][scope]['id']}/bindings", json={
+        "resource_type": "settlement_run", "resource_id": world.data["drafts"][draft]["id"], "reason": "Bestehende Abrechnung zuordnen"})
+
+
+@when("the manager classifies the January through June 2026 draft into the first scope")
+def classify_first_draft(world):
+    answer = classify_draft(world, 0, 0)
+    assert answer.status_code == 201, world.describe_response()
+
+
+@when("the manager tries to classify the April through December 2026 draft into the second scope")
+def classify_second_draft(world):
+    world.data["before"] = len(world.act("GET", "/api/settlements", params={"property_id": world.data["property"]["id"]}).json())
+    world.response = classify_draft(world, 1, 1)
+
+
+@then("the April through December 2026 draft can still be classified into the first scope")
+def second_draft_still_unclassified(world):
+    answer = classify_draft(world, 1, 0)
+    assert answer.status_code == 201, world.describe_response()
+
+
+@when("the manager creates the January through June 2026 statement in the second scope")
+def identical_other_scope(world):
+    world.response = scoped_statement(world, world.data["scopes"][1], "2026-01-01", "2026-06-30")
+
+
+@then("the second scope holds its own January through June 2026 statement")
+def second_scope_statement(world):
+    assert world.response.status_code == 201, world.describe_response()
+    assert (world.response.json()["period_start"], world.response.json()["period_end"]) == ("2026-01-01", "2026-06-30")

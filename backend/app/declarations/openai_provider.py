@@ -10,15 +10,19 @@ import base64
 from hashlib import sha256
 import io
 import json
+import math
 import re
+import struct
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
 from json import JSONDecodeError
 from typing import Any, Callable, TypeVar
 
+import httpx
+import httpx2
 import tiktoken
 from openai import (
     APIConnectionError,
@@ -26,10 +30,13 @@ from openai import (
     APIStatusError,
     APITimeoutError,
     AsyncOpenAI,
+    BadRequestError,
     ContentFilterFinishReasonError,
     LengthFinishReasonError,
     RateLimitError,
+    omit,
 )
+from openai.lib._parsing._responses import parse_response
 from pydantic import ValidationError
 
 from app.core.config import Settings, settings
@@ -37,18 +44,28 @@ from app.core.ai_models import MODEL_PRICES
 from app.declarations.prompts import (
     CORE_EXTRACTION_PROMPT,
     INVENTORY_PROMPT,
+    INVOICE_EXTRACTION_PROMPT,
+    INVOICE_PROMPT_VERSION,
+    PAGE_READING_PROMPT,
+    READING_PROMPT_VERSION,
     RECHECK_PROMPT,
     RECONCILIATION_PROMPT,
     RULE_EXTRACTION_PROMPT,
 )
 from app.declarations.provider import (
     DocumentInput,
+    INVOICE_PASS_ID,
+    InvoiceCategory,
     PageInput,
     PROVIDER_CONNECTION_ERROR,
+    PROVIDER_IMAGE_INPUT_UNSUPPORTED,
     PROVIDER_INCOMPLETE,
     PROVIDER_REFUSAL,
     PROVIDER_SCHEMA_FAILURE,
     PROVIDER_TIMEOUT,
+    READING_IMAGE_MEDIA_TYPE,
+    READING_PASS_ID,
+    PageImage,
     ProviderCallResult,
     ProviderFailure,
     ProviderReservationEstimate,
@@ -61,12 +78,19 @@ from app.declarations.observability import (
     log_schema_validation_diagnostic,
 )
 from app.declarations.schemas import (
+    INVOICE_SCHEMA_VERSION,
+    READING_SCHEMA_VERSION,
     CoreExtractionOutput,
     DocumentInventoryOutput,
+    InvoiceExtractionOutput,
+    PageReadingOutput,
+    PageTranscript,
     ReconciliationOutput,
     RuleExtractionOutput,
     StrictModel,
     TargetedRecheckOutput,
+    inventory_output_type,
+    static_output_type,
 )
 
 
@@ -77,14 +101,107 @@ _LUNA_SHORT_CONTEXT_MAX_INPUT_TOKENS = 272_000
 # OpenAI notes that final billing may differ by one token due to rounding, so
 # reserve the upper boundary instead of the nominal estimate.
 _VERIFIED_HIGH_IMAGE_INPUT_TOKENS = 3_001
+# Image input reservation for the reading stage, from the pixel dimensions of the page image (never from its
+# base64 length). Documented formulas, verified 2026-11-20:
+# * OpenAI, https://developers.openai.com/api/docs/guides/images-vision ("Calculating costs"): the two
+#   models above reserve the verified high-detail cap; every other OpenAI model reserves the larger of the
+#   documented families' worst cases: tile-based (fit 2048 x 2048, shortest side at most 768, 512 px tiles,
+#   at most 2,833 + 5,667 per tile, the gpt-4o-mini row) and patch-based (ceil(w/32) x ceil(h/32) patches, the
+#   30,000 patch hard cap, the largest listed multiplier 2.46).
+# * Anthropic, https://platform.claude.com/docs/en/build-with-claude/vision ("Resolution and token cost"):
+#   ceil(w/28) x ceil(h/28) visual tokens, at most 4,784 per image (the high-resolution tier's cap).
+# * Compatible endpoints publish no formula: one token per 14 x 14 pixel patch, the finest patch of the common
+#   vision encoders, which no model spends more tokens than; at the 4 million pixel bound of the render step
+#   that is 20,409 tokens.
+_OPENAI_TILE_BASE_TOKENS, _OPENAI_TILE_TOKENS, _OPENAI_MAX_PATCHES, _OPENAI_MAX_PATCH_MULTIPLIER = 2_833, 5_667, 30_000, Decimal("2.46")
+_ANTHROPIC_MAX_IMAGE_TOKENS = 4_784
+_COMPATIBLE_IMAGE_PATCH_PIXELS = 14
+_KNOWN_PATCH_BUDGET_MODELS = frozenset({"gpt-5.4-mini", "gpt-5.6-luna"})
+
+
+def reserved_image_tokens(provider: str, model: str, width: int, height: int) -> int:
+    """Conservative input tokens of one image of ``width`` x ``height`` pixels at high detail."""
+    if provider == "anthropic":
+        return min(-(-width // 28) * -(-height // 28), _ANTHROPIC_MAX_IMAGE_TOKENS)
+    if provider == "openai":
+        if model in _KNOWN_PATCH_BUDGET_MODELS:
+            return _VERIFIED_HIGH_IMAGE_INPUT_TOKENS
+        scale = min(1.0, 2048 / max(width, height))
+        fitted_width, fitted_height = width * scale, height * scale
+        shortest = min(fitted_width, fitted_height)
+        if shortest > 768:
+            fitted_width, fitted_height = fitted_width * 768 / shortest, fitted_height * 768 / shortest
+        tiles = math.ceil(fitted_width / 512) * math.ceil(fitted_height / 512)
+        tile_bound = _OPENAI_TILE_BASE_TOKENS + _OPENAI_TILE_TOKENS * tiles
+        patches = min(_OPENAI_MAX_PATCHES, -(-width // 32) * -(-height // 32))
+        return max(tile_bound, math.ceil(patches * _OPENAI_MAX_PATCH_MULTIPLIER))
+    return -(-width // _COMPATIBLE_IMAGE_PATCH_PIXELS) * -(-height // _COMPATIBLE_IMAGE_PATCH_PIXELS)
+
+
+def png_dimensions(data_url: str) -> tuple[int, int]:
+    """Width and height from the header of a PNG data URL: 24 bytes are read, the image is not decoded."""
+    try:
+        header = base64.b64decode(data_url.split(",", 1)[1][:32])
+        if header[:8] != _PNG_SIGNATURE or header[12:16] != b"IHDR":
+            raise ValueError("not a PNG header")
+        width, height = struct.unpack(">II", header[16:24])
+    except Exception:
+        raise ProviderFailure(
+            "OPENAI_IMAGE_INPUT_INVALID", False, "Image input must be a valid PNG data URL."
+        ) from None
+    return width, height
 _PNG_DATA_URL = re.compile(r"^data:image/png;base64,([A-Za-z0-9+/]*={0,2})$")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _STATIC_HARNESS = (
     "declaration-responses-v7|structured-output-kind-anyof|store=false|"
-    "no-previous-response-id|fixed-pass-manager|core-subject-prefix"
+    "no-previous-response-id|fixed-pass-manager|usage-before-output-parse|"
+    "reasoning-effort-low-for-unknown-models|reasoning-rejection-one-fallback|"
+    "inventory-document-key-enum"
 )
 _SAFE_RESPONSE_IDENTIFIER = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _OPENAI_API_BASE_URL = "https://api.openai.com/v1"
+# A reading request differs from every extraction request only by its image block. The provider says that its
+# model cannot take the image by the status 415, or, for a 400 or 422, by the structured identifiers of its error
+# object: the ``param`` (the field of the request at fault) naming the image part, or one of the codes OpenAI gives
+# a rejected image. Message text never decides; any other rejection keeps the code of a rejected request.
+_IMAGE_PARAMETER = re.compile(r"(?:^|[.\[\]])(?:image|image_url|input_image)(?:$|[.\[\]])")
+_IMAGE_REJECTION_CODES = frozenset({"invalid_image", "invalid_image_format", "invalid_image_url", "image_parse_error"})
+
+
+def _rejects_the_image_input(error: Exception) -> bool:
+    status = getattr(error, "status_code", None)
+    if isinstance(status, bool) or not isinstance(status, int):
+        return False
+    if status == 415:
+        return True
+    if status not in {400, 422}:
+        return False
+    param, code = getattr(error, "param", None), getattr(error, "code", None)
+    return (isinstance(param, str) and _IMAGE_PARAMETER.search(param) is not None) or (
+        isinstance(code, str) and code in _IMAGE_REJECTION_CODES)
+
+
+# The reasoning effort of a request. The two models whose effort is known keep it; every other model gets the low one,
+# because a model that reasons spends its reasoning tokens on the same output allowance as its answer and the name of
+# a model does not say how many it will use (a fixed effort, not a setting: owner decision of issue #846).
+_KNOWN_MODEL_REASONING_EFFORTS = {"gpt-5.6-luna": "medium", "gpt-5.4-mini": "none"}
+_UNKNOWN_MODEL_REASONING_EFFORT = "low"
+# A model that does not take that parameter or value says so with a 400 whose structured error object names the request
+# field at fault (``param``) and that it is unsupported, unknown or invalid (``code``). The request is then sent once more
+# without the parameter. Message text never decides; any other rejection, of any other field, keeps its handling.
+_REASONING_PARAMETERS = frozenset({"reasoning", "reasoning.effort"})
+_REASONING_REJECTION_CODES = frozenset({"unsupported_parameter", "unsupported_value", "invalid_value", "unknown_parameter"})
+
+
+def _default_reasoning_effort(model: str) -> str:
+    return _KNOWN_MODEL_REASONING_EFFORTS.get(model, _UNKNOWN_MODEL_REASONING_EFFORT)
+
+
+def _rejects_the_reasoning_effort(error: Exception) -> bool:
+    if not isinstance(error, BadRequestError):
+        return False
+    param, code = error.param, error.code
+    return isinstance(param, str) and param in _REASONING_PARAMETERS and isinstance(code, str) and code in _REASONING_REJECTION_CODES
 
 # Only these disjoint tagged unions have an equivalent anyOf wire form.
 _WIRE_KIND_UNIONS = {
@@ -131,11 +248,16 @@ def _convert_wire_kind_unions(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
-@lru_cache(maxsize=5)
 def _sdk_output_type(output_type: type[T]) -> type[T]:
-    if output_type is DocumentInventoryOutput:
+    # The inventory types go to the SDK as they are, the request's own restricted one included: they are not cached
+    # here, because there is one per set of keys (``inventory_output_type`` caches them).
+    if issubclass(output_type, DocumentInventoryOutput):
         return output_type
+    return _wire_output_type(output_type)
 
+
+@lru_cache(maxsize=8)
+def _wire_output_type(output_type: type[T]) -> type[T]:
     class WireOutput(output_type):
         @classmethod
         def model_json_schema(cls, **kwargs):
@@ -153,6 +275,30 @@ def _safe_response_identifier(value: object) -> str | None:
     if isinstance(value, str) and _SAFE_RESPONSE_IDENTIFIER.fullmatch(value):
         return value
     return None
+
+
+def _log_schema_exception(
+    error: Exception, output_type: type[StrictModel], pass_id: str, stage: str,
+) -> None:
+    try:
+        exception_class = (
+            "ValidationError" if isinstance(error, ValidationError)
+            else "JSONDecodeError" if isinstance(error, JSONDecodeError)
+            else "APIResponseValidationError" if isinstance(error, APIResponseValidationError)
+            else "UNKNOWN_SCHEMA_EXCEPTION"
+        )
+        errors = (
+            error.errors(include_url=False, include_context=False, include_input=False)
+            if isinstance(error, ValidationError) else []
+        )
+        log_schema_validation_diagnostic(
+            exception_class=exception_class, errors=errors,
+            schema=output_type.model_json_schema(), pass_id=pass_id, stage=stage,
+        )
+    except Exception:
+        # Diagnostic failures must never replace the provider failure
+        # or expose the original exception through fallback logging.
+        pass
 
 
 def _metadata_tuple(
@@ -175,6 +321,26 @@ def _response_has_refusal(response: object) -> bool:
             if block_type == "refusal":
                 return True
     return False
+
+
+class RequestNotSent(APIConnectionError):
+    """A transport's statement that the request never left the host: its name did not resolve, the endpoint guard
+    refused the address, or the connection could not be made. Nothing of the request was written."""
+
+
+# The OpenAI SDK reports a failed connection as ``APIConnectionError`` raised from the HTTP library's own error (which
+# is httpx2, not the httpx of ``ProviderClient``). That library raises ``ConnectError`` only while the connection is
+# being set up (name resolution, TCP connect, TLS handshake), before the first byte of the request is written; its
+# timeouts, resets, write and protocol errors all belong to a request that may have been sent. This holds for a client
+# that does not retry (``max_retries=0`` here): a retry could fail to connect after an earlier attempt was written.
+_CONNECTION_PHASE_ERRORS = (httpx.ConnectError, httpx2.ConnectError)
+
+
+def _request_never_left(error: Exception) -> bool:
+    """Whether a failed request provably never left the host; a failure that names no phase is unknown, so False."""
+    return isinstance(error, RequestNotSent) or (
+        isinstance(error, APIConnectionError) and isinstance(error.__cause__, _CONNECTION_PHASE_ERRORS)
+    )
 
 
 @dataclass(frozen=True)
@@ -259,8 +425,8 @@ class OpenAiDeclarationProvider:
         # tokenizer download. Production uses the official tokenizer package.
         self._token_encoder = token_encoder
         self._monotonic_clock = monotonic_clock
-        self._primary_reasoning_effort = reasoning_effort or ("medium" if self._primary_model == "gpt-5.6-luna" else "none" if self._primary_model == "gpt-5.4-mini" else None)
-        self._escalation_reasoning_effort = (self._primary_reasoning_effort if self._escalation_model == self._primary_model else "none" if self._escalation_model == "gpt-5.4-mini" else None)
+        self._primary_reasoning_effort = reasoning_effort or _default_reasoning_effort(self._primary_model)
+        self._escalation_reasoning_effort = (self._primary_reasoning_effort if self._escalation_model == self._primary_model else _default_reasoning_effort(self._escalation_model))
         self._prompt_version = configured.declaration_prompt_version
         self._schema_version = configured.declaration_schema_version
         self._harness_version = configured.declaration_harness_version
@@ -305,14 +471,25 @@ class OpenAiDeclarationProvider:
     async def inventory(
         self, documents: Sequence[DocumentInput], *, max_output_tokens: int
     ) -> ProviderCallResult[DocumentInventoryOutput]:
-        return await self._run_documents(
+        result = await self._run_documents(
             pass_id="inventory",
             model=self._primary_model,
             prompt=INVENTORY_PROMPT,
             documents=documents,
-            output_type=DocumentInventoryOutput,
+            output_type=self._inventory_output_type(documents),
             max_output_tokens=max_output_tokens,
             include_images=False,
+        )
+        # The request's own type parsed the answer; every later step works with the one inventory type.
+        if type(result.output) is not DocumentInventoryOutput:
+            result = replace(result, output=DocumentInventoryOutput.model_validate(result.output.model_dump()))
+        return result
+
+    @staticmethod
+    def _inventory_output_type(documents: Sequence[DocumentInput]) -> type[DocumentInventoryOutput]:
+        """What one inventory request may be answered with: entries only for the documents whose pages it carries."""
+        return inventory_output_type(
+            page.document_key for page in OpenAiDeclarationProvider._sorted_pages(documents)
         )
 
     async def extract_core(
@@ -407,17 +584,88 @@ class OpenAiDeclarationProvider:
             max_output_tokens=max_output_tokens,
         )
 
+    async def read_page(
+        self, page: PageImage, *, model: str, max_output_tokens: int
+    ) -> ProviderCallResult[PageTranscript]:
+        """Reading stage: one rendered page per request, copied into a typed transcript.
+
+        One page, because a stack of dense pages can transcribe to more than the per-call output ceiling
+        (``declaration_provider_max_output_tokens_per_call``), a malformed page costs one page and not a
+        batch, and a failed page can be read again alone. The page identity comes from the caller, never from
+        the model. ``model`` must be the model this provider is configured for: no other model is asked.
+        """
+        result = await self._run(
+            pass_id=READING_PASS_ID,
+            model=model,
+            prompt=PAGE_READING_PROMPT,
+            content_blocks=self._reading_content_blocks(page),
+            output_type=PageReadingOutput,
+            max_output_tokens=max_output_tokens,
+        )
+        transcript = PageTranscript(
+            document_key=page.document_key, pdf_page=page.pdf_page, blocks=result.output.blocks
+        )
+        return replace(result, output=transcript)
+
+    async def extract_invoice(
+        self,
+        documents: Sequence[DocumentInput],
+        *,
+        categories: Sequence[InvoiceCategory],
+        model: str,
+        max_output_tokens: int,
+    ) -> ProviderCallResult[InvoiceExtractionOutput]:
+        """Invoice extraction stage: the text of the invoice's pages in, its typed fields out.
+
+        ``model`` must be the model this provider is configured for: no other model is asked. The pages carry text
+        only; an invoice's page image is read by the reading stage, never sent here.
+        """
+        self._reject_unexpected_images(documents)
+        result = await self._run(
+            pass_id=INVOICE_PASS_ID,
+            model=model,
+            prompt=INVOICE_EXTRACTION_PROMPT,
+            content_blocks=self._invoice_content_blocks(documents, categories),
+            output_type=InvoiceExtractionOutput,
+            max_output_tokens=max_output_tokens,
+        )
+        return replace(result, output=InvoiceExtractionOutput.model_validate(result.output.model_dump()))
+
+    @classmethod
+    def _invoice_content_blocks(
+        cls, documents: Sequence[DocumentInput], categories: Sequence[InvoiceCategory]
+    ) -> list[dict[str, str]]:
+        listing = "\n".join(f"{category.code}: {category.label}" for category in categories)
+        return [
+            {"type": "input_text", "text": f"allowed_category_codes:\n{listing}"},
+            *cls._page_content_blocks(cls._sorted_pages(documents), include_images=False),
+        ]
+
+    @staticmethod
+    def _reading_content_blocks(page: PageImage) -> list[dict[str, str]]:
+        if page.media_type != READING_IMAGE_MEDIA_TYPE:
+            raise ProviderFailure(
+                "OPENAI_IMAGE_INPUT_INVALID", False, "Image input must be a valid PNG data URL."
+            )
+        encoded = base64.b64encode(page.data).decode("ascii")
+        return [
+            {"type": "input_text", "text": f"pdf_page={page.pdf_page}"},
+            {"type": "input_image", "image_url": f"data:{READING_IMAGE_MEDIA_TYPE};base64,{encoded}", "detail": "high"},
+        ]
+
     def estimate_reservation(
         self,
         method: str,
         *,
         max_output_tokens: int,
+        page: PageImage | None = None,
         documents: Sequence[DocumentInput] = (),
         inventory: DocumentInventoryOutput | None = None,
         core: CoreExtractionOutput | None = None,
         rules: RuleExtractionOutput | None = None,
         issue_codes: Sequence[str] = (),
         subject_keys: Sequence[str] = (),
+        categories: Sequence[InvoiceCategory] = (),
     ) -> ProviderReservationEstimate:
         """Return the exact local worst-case input for one logical request.
 
@@ -426,13 +674,30 @@ class OpenAiDeclarationProvider:
         repair prompt and vision policy cannot drift from live preflight.
         """
         self._validate_output_allowance(max_output_tokens)
+        if method == "read_page" and page is not None:
+            return self._request_reservation(
+                READING_PASS_ID, self._primary_model,
+                PAGE_READING_PROMPT,
+                self._reading_content_blocks(page),
+                PageReadingOutput,
+                max_output_tokens,
+            )
+        if method == "extract_invoice" and documents:
+            self._reject_unexpected_images(documents)
+            return self._request_reservation(
+                INVOICE_PASS_ID, self._primary_model,
+                INVOICE_EXTRACTION_PROMPT,
+                self._invoice_content_blocks(documents, categories),
+                InvoiceExtractionOutput,
+                max_output_tokens,
+            )
         if method == "inventory":
             self._reject_unexpected_images(documents)
             return self._request_reservation(
                 "inventory", self._primary_model,
                 INVENTORY_PROMPT,
                 self._page_content_blocks(self._sorted_pages(documents), include_images=False),
-                DocumentInventoryOutput,
+                self._inventory_output_type(documents),
                 max_output_tokens,
             )
         if method == "extract_core":
@@ -732,6 +997,9 @@ class OpenAiDeclarationProvider:
                     max_output_tokens=repair_allowance,
                     attempt_no=2,
                     stage="schema_repair",
+                    # A first leg that sent no effort was rejected for it (or never sent one): the repair does not
+                    # send the rejected parameter again, which would cost a further rejected request.
+                    reasoning_rejected=first_metadata is not None and first_metadata.reasoning_effort == "default",
                 )
             except _SchemaFailure as second_failure:
                 aggregate = self._aggregate_usage(
@@ -759,6 +1027,8 @@ class OpenAiDeclarationProvider:
                     attempt_count=2,
                 ) from None
             except ProviderFailure as error:
+                # The first leg was answered, so the logical request was sent whatever the second leg did.
+                error.not_sent = False
                 aggregate = self._aggregate_usage(
                     first_usage, error.usage, attempt_count=2
                 )
@@ -903,8 +1173,10 @@ class OpenAiDeclarationProvider:
             raise ProviderFailure(
                 "OPENAI_INPUT_ESTIMATE_FAILED", False, "Input token estimation failed."
             ) from error
-        estimated_input = len(encoded) + self._reserved_image_input_tokens(
-            model, input_payload
+        estimated_input = len(encoded) + (
+            self._reserved_reading_image_tokens(model, input_payload)
+            if pass_id == READING_PASS_ID
+            else self._reserved_image_input_tokens(model, input_payload)
         )
         if model == "gpt-5.6-luna" and estimated_input > _LUNA_SHORT_CONTEXT_MAX_INPUT_TOKENS:
             raise ProviderFailure(
@@ -947,9 +1219,10 @@ class OpenAiDeclarationProvider:
     def _fingerprints(
         self, developer_prompt: str, output_type: type[StrictModel]
     ) -> StaticContractFingerprints:
+        # The static contract: the keys an inventory request allows are request data, like its pages.
         return fingerprint_static_contract(
             developer_prompt=developer_prompt,
-            schema=self._sdk_text_format(output_type),
+            schema=self._sdk_text_format(static_output_type(output_type)),
             harness=_STATIC_HARNESS,
         )
 
@@ -1059,6 +1332,15 @@ class OpenAiDeclarationProvider:
                     block["image_url"] = "<image-data-url-omitted>"
         return normalized
 
+    def _reserved_reading_image_tokens(self, model: str, input_payload: list[dict[str, Any]]) -> int:
+        """Reading pages reserve from their pixel dimensions, by the formula of this transport's provider."""
+        return sum(
+            reserved_image_tokens(self._price_provider, model, *png_dimensions(block["image_url"]))
+            for message in input_payload
+            for block in message.get("content", [])
+            if block.get("type") == "input_image"
+        )
+
     @staticmethod
     def _reserved_image_input_tokens(
         model: str, input_payload: list[dict[str, Any]]
@@ -1092,6 +1374,7 @@ class OpenAiDeclarationProvider:
         max_output_tokens: int,
         attempt_no: int,
         stage: str,
+        reasoning_rejected: bool = False,
     ) -> _AttemptSuccess:
         started = self._monotonic_clock()
         fingerprints = self._fingerprints(developer_prompt, output_type)
@@ -1103,25 +1386,37 @@ class OpenAiDeclarationProvider:
             output_type=output_type,
             max_output_tokens=max_output_tokens,
         )
+        if reasoning_rejected:
+            # An earlier request of this logical call was rejected for this parameter: do not send it again.
+            request_kwargs.pop("reasoning", None)
+        # The effort that the request being answered carries; the pass ledger states it.
+        sent_effort = (request_kwargs.get("reasoning") or {}).get("effort")
+        reasoning_dropped = False
+
+        def pass_metadata(**fields: Any) -> ProviderPassMetadata:
+            return self._metadata(reasoning_effort=sent_effort, **fields)
+
+        # The native SDK's ``parse`` validates the output text before it returns, so an answer the provider cut off
+        # raises there and its status and usage are lost. ``create`` sends the same request and hands the response back
+        # as it came; usage, refusal and completion are checked below, and only then is the output parsed strictly.
+        native_sdk = isinstance(self._client, AsyncOpenAI)
         try:
-            response = await self._client.responses.parse(
-                model=request_kwargs["model"],
-                input=request_kwargs["input"],
-                text_format=_sdk_output_type(output_type),
-                store=request_kwargs["store"],
-                service_tier=request_kwargs["service_tier"],
-                timeout=self._timeout_seconds,
-                max_output_tokens=request_kwargs["max_output_tokens"],
-                **{
-                    key: value
-                    for key, value in request_kwargs.items()
-                    if key in {"prompt_cache_key", "prompt_cache_options", "reasoning"}
-                },
-            )
+            try:
+                response = await self._send_request(request_kwargs, output_type, native_sdk)
+            except Exception as error:
+                if "reasoning" not in request_kwargs or not _rejects_the_reasoning_effort(error):
+                    raise
+                # The provider rejected exactly the reasoning parameter, and a rejected request is not processed: the
+                # same request goes once more without it, inside this attempt (no second reservation, no schema repair,
+                # and the retry rules of every other failure are untouched). A failure of this second request is
+                # classified as any other.
+                del request_kwargs["reasoning"]
+                sent_effort, reasoning_dropped = None, True
+                response = await self._send_request(request_kwargs, output_type, native_sdk)
         except Exception as error:
             elapsed = self._latency_ms(started)
             if isinstance(error, ContentFilterFinishReasonError):
-                metadata = self._metadata(
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1138,7 +1433,7 @@ class OpenAiDeclarationProvider:
                     attempt_metadata=(metadata,),
                 ) from None
             if isinstance(error, LengthFinishReasonError):
-                metadata = self._metadata(
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1155,7 +1450,7 @@ class OpenAiDeclarationProvider:
                     attempt_metadata=(metadata,),
                 ) from None
             if isinstance(error, APITimeoutError):
-                metadata = self._metadata(
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1172,7 +1467,7 @@ class OpenAiDeclarationProvider:
                     attempt_metadata=(metadata,),
                 ) from None
             if isinstance(error, APIConnectionError):
-                metadata = self._metadata(
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1187,10 +1482,12 @@ class OpenAiDeclarationProvider:
                     True,
                     "OpenAI connection failed.",
                     attempt_metadata=(metadata,),
+                    # The rejected first request reached the provider, so the logical call was sent.
+                    not_sent=_request_never_left(error) and not reasoning_dropped,
                 ) from None
             if isinstance(error, RateLimitError):
                 code = "PROVIDER_RATE_LIMIT"
-                metadata = self._metadata(
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1208,7 +1505,7 @@ class OpenAiDeclarationProvider:
                 and 500 <= status_code <= 599
             ):
                 code = "PROVIDER_SERVER_ERROR"
-                metadata = self._metadata(
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1220,23 +1517,8 @@ class OpenAiDeclarationProvider:
                 )
                 raise ProviderFailure(code, True, "OpenAI server request failed.", attempt_metadata=(metadata,)) from None
             if self._is_schema_exception(error):
-                try:
-                    exception_class = (
-                        'ValidationError' if isinstance(error, ValidationError)
-                        else 'JSONDecodeError' if isinstance(error, JSONDecodeError)
-                        else 'APIResponseValidationError' if isinstance(error, APIResponseValidationError)
-                        else 'UNKNOWN_SCHEMA_EXCEPTION'
-                    )
-                    errors = error.errors(include_url=False, include_context=False, include_input=False) if isinstance(error, ValidationError) else []
-                    log_schema_validation_diagnostic(
-                        exception_class=exception_class, errors=errors,
-                        schema=output_type.model_json_schema(), pass_id=pass_id, stage=stage,
-                    )
-                except Exception:
-                    # Diagnostic failures must never replace the provider failure
-                    # or expose the original exception through fallback logging.
-                    pass
-                metadata = self._metadata(
+                _log_schema_exception(error, output_type, pass_id, stage)
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1248,7 +1530,13 @@ class OpenAiDeclarationProvider:
                 )
                 raise _SchemaFailure(metadata=metadata) from None
             code = "OPENAI_REQUEST_FAILED"
-            metadata = self._metadata(
+            retryable = self._is_retryable_exception(error)
+            message = "OpenAI request failed."
+            if pass_id == READING_PASS_ID and _rejects_the_image_input(error):
+                code, retryable, message = (
+                    PROVIDER_IMAGE_INPUT_UNSUPPORTED, False, "The model cannot take the image input."
+                )
+            metadata = pass_metadata(
                 pass_id=pass_id,
                 attempt_no=attempt_no,
                 stage=stage,
@@ -1260,8 +1548,8 @@ class OpenAiDeclarationProvider:
             )
             raise ProviderFailure(
                 code,
-                self._is_retryable_exception(error),
-                "OpenAI request failed.",
+                retryable,
+                message,
                 attempt_metadata=(metadata,),
             ) from None
 
@@ -1276,7 +1564,7 @@ class OpenAiDeclarationProvider:
             if error.code == "OPENAI_USAGE_MISSING":
                 usage = None
             else:
-                metadata = self._metadata(
+                metadata = pass_metadata(
                     pass_id=pass_id,
                     attempt_no=attempt_no,
                     stage=stage,
@@ -1293,7 +1581,7 @@ class OpenAiDeclarationProvider:
                 error.attempt_count = attempt_no
                 raise
         if getattr(response, "refusal", None) is not None or _response_has_refusal(response):
-            metadata = self._metadata(
+            metadata = pass_metadata(
                 pass_id=pass_id,
                 attempt_no=attempt_no,
                 stage=stage,
@@ -1313,7 +1601,13 @@ class OpenAiDeclarationProvider:
                 attempt_metadata=(metadata,),
             )
         if getattr(response, "status", "completed") != "completed":
-            metadata = self._metadata(
+            # An answer the provider cut off at the output allowance is final: the identical request meets the same
+            # allowance again, so a repeat would only be paid again. Every other incomplete answer stays retryable.
+            # Decided by the structured reason of the native response, never by message text.
+            cut_at_output_limit = (
+                getattr(getattr(response, "incomplete_details", None), "reason", None) == "max_output_tokens"
+            )
+            metadata = pass_metadata(
                 pass_id=pass_id,
                 attempt_no=attempt_no,
                 stage=stage,
@@ -1327,15 +1621,22 @@ class OpenAiDeclarationProvider:
             )
             raise ProviderFailure(
                 PROVIDER_INCOMPLETE,
-                True,
+                not cut_at_output_limit,
                 "The provider response was incomplete.",
                 usage=usage,
                 attempt_metadata=(metadata,),
             )
         try:
-            parsed = response.output_parsed
-        except Exception:
-            metadata = self._metadata(
+            if native_sdk:
+                parsed = parse_response(
+                    text_format=_sdk_output_type(output_type), input_tools=omit, response=response
+                ).output_parsed
+            else:
+                parsed = response.output_parsed
+        except Exception as error:
+            if self._is_schema_exception(error):
+                _log_schema_exception(error, output_type, pass_id, stage)
+            metadata = pass_metadata(
                 pass_id=pass_id,
                 attempt_no=attempt_no,
                 stage=stage,
@@ -1348,7 +1649,7 @@ class OpenAiDeclarationProvider:
                 request_id=request_id,
             )
             raise _SchemaFailure(usage, metadata) from None
-        if parsed is None or not isinstance(parsed, output_type):
+        if parsed is None or not isinstance(parsed, static_output_type(output_type)):
             diagnostic = getattr(response, "_schema_diagnostic", None)
             if isinstance(diagnostic, tuple) and len(diagnostic) == 2:
                 try:
@@ -1356,7 +1657,7 @@ class OpenAiDeclarationProvider:
                         schema=output_type.model_json_schema(), pass_id=pass_id, stage=stage)
                 except Exception:
                     pass
-            metadata = self._metadata(
+            metadata = pass_metadata(
                 pass_id=pass_id,
                 attempt_no=attempt_no,
                 stage=stage,
@@ -1370,7 +1671,7 @@ class OpenAiDeclarationProvider:
             )
             raise _SchemaFailure(usage, metadata)
         if usage is None:
-            metadata = self._metadata(
+            metadata = pass_metadata(
                 pass_id=pass_id,
                 attempt_no=attempt_no,
                 stage=stage,
@@ -1390,7 +1691,7 @@ class OpenAiDeclarationProvider:
                 usage_complete=False,
                 attempt_count=attempt_no,
             )
-        metadata = self._metadata(
+        metadata = pass_metadata(
             pass_id=pass_id,
             attempt_no=attempt_no,
             stage=stage,
@@ -1403,6 +1704,26 @@ class OpenAiDeclarationProvider:
             request_id=request_id,
         )
         return _AttemptSuccess(output=parsed, usage=usage, metadata=metadata)
+
+    async def _send_request(
+        self, request_kwargs: dict[str, Any], output_type: type[StrictModel], native_sdk: bool
+    ) -> Any:
+        if native_sdk:
+            return await self._client.responses.create(**request_kwargs, timeout=self._timeout_seconds)
+        return await self._client.responses.parse(
+            model=request_kwargs["model"],
+            input=request_kwargs["input"],
+            text_format=_sdk_output_type(output_type),
+            store=request_kwargs["store"],
+            service_tier=request_kwargs["service_tier"],
+            timeout=self._timeout_seconds,
+            max_output_tokens=request_kwargs["max_output_tokens"],
+            **{
+                key: value
+                for key, value in request_kwargs.items()
+                if key in {"prompt_cache_key", "prompt_cache_options", "reasoning"}
+            },
+        )
 
     def _latency_ms(self, started: float) -> int:
         return max(0, int((self._monotonic_clock() - started) * 1000))
@@ -1418,10 +1739,19 @@ class OpenAiDeclarationProvider:
         usage: ProviderUsage | None,
         latency_ms: int,
         failure_class: str | None,
+        reasoning_effort: str | None,
         returned_model_id: str | None = None,
         request_id: str | None = None,
     ) -> ProviderPassMetadata:
         observed = usage or ProviderUsage(0, 0, Decimal("0"), 1)
+        # The reading and invoice stages version their prompts and schemas apart from the declaration passes' settings.
+        prompt_version, schema_version = (
+            (READING_PROMPT_VERSION, READING_SCHEMA_VERSION)
+            if pass_id == READING_PASS_ID
+            else (INVOICE_PROMPT_VERSION, INVOICE_SCHEMA_VERSION)
+            if pass_id == INVOICE_PASS_ID
+            else (self._prompt_version, self._schema_version)
+        )
         reason_codes = (
             (failure_class,)
             if failure_class in {
@@ -1438,11 +1768,11 @@ class OpenAiDeclarationProvider:
             stage=stage,
             configured_model=model,
             returned_model_id=returned_model_id,
-            reasoning_effort=self._reasoning_effort(model) or "default",
+            reasoning_effort=reasoning_effort or "default",
             request_id=request_id,
-            prompt_version=self._prompt_version,
+            prompt_version=prompt_version,
             prompt_sha256=fingerprints.prompt_sha256,
-            schema_version=self._schema_version,
+            schema_version=schema_version,
             schema_sha256=fingerprints.schema_sha256,
             harness_version=self._harness_version,
             harness_sha256=fingerprints.harness_sha256,
@@ -1500,7 +1830,11 @@ class OpenAiDeclarationProvider:
             or cached_input_tokens + cache_write_input_tokens > input_tokens
         ):
             raise ProviderFailure("OPENAI_USAGE_INVALID", False, "OpenAI response usage is invalid.")
-        if cache_write_input_tokens and rates.cache_write_multiplier is None:
+        # A model without a price is metered with zero rates (``_configured_rates``): its cost stays unknown, so there is no
+        # estimate that cache writes could under-state, and its paid answer is kept as reported. A priced model without a
+        # documented cache-write rate would price them at zero and stays refused.
+        unpriced = not (rates.input_usd_per_million or rates.output_usd_per_million or rates.cached_input_usd_per_million)
+        if cache_write_input_tokens and rates.cache_write_multiplier is None and not unpriced:
             raise ProviderFailure(
                 "OPENAI_CACHE_WRITE_UNSUPPORTED",
                 False,

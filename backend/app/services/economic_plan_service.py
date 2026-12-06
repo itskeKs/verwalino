@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
@@ -50,7 +50,7 @@ from app.engine.types import (
     WirtschaftsplanInput,
 )
 from app.engine.types import PeriodOverlapError
-from app.engine.weg import WegValidationError
+from app.engine.weg import WegShareSumError, WegValidationError
 from app.engine.wirtschaftsplan import PlanResult, compute_wirtschaftsplan
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.models.audit_event import AuditEvent
@@ -69,7 +69,34 @@ from app.repositories.economic_plan_repo import (
 )
 from app.repositories.settlement_repo import SettlementRunRepository
 
-ENGINE_VERSION = "m4.1.0"
+ENGINE_VERSION = "m4.2.0"
+
+
+class PlanCalculationRefused(HTTPException):
+    """The engine refused a draft's calculation (HTTP 422) and the draft's earlier result is gone (#683).
+
+    The request has to commit that removal, so its endpoint answers with this error instead of raising it.
+    """
+
+
+def _share_sum_refusal(exc: WegShareSumError) -> dict:
+    """The structured 422 of a plan whose unit's co-owner shares add up to neither 1 nor 100 (#678).
+
+    The code and the unit are those of the annual settlement's refusal (#404); the plan splits
+    by the owners of its first day, so it names that one date.
+    """
+    total = format(exc.share_sum.normalize(), 'f')
+    return {
+        'code': 'weg_co_owner_shares_mismatch',
+        'unit_id': str(exc.unit_id), 'unit_number': exc.unit_number,
+        'date': exc.span_start.isoformat(),
+        'share_sum': total,
+        'message': (
+            f'Die Miteigentumsanteile der Eigentümer von Einheit {exc.unit_number} ergeben zum '
+            f'Planbeginn am {exc.span_start:%d.%m.%Y} zusammen {total.replace(".", ",")} statt 1 oder 100. '
+            f'Bitte korrigieren Sie die MEA-Anteile mit „Korrigieren“ in der Eigentümer-Historie '
+            f'der Einheit und berechnen Sie den Wirtschaftsplan erneut.'),
+    }
 
 
 @dataclass
@@ -530,9 +557,19 @@ class EconomicPlanService:
         inp = await self._load_engine_input(plan, inputs)
         try:
             result = compute_wirtschaftsplan(inp)
+        except WegShareSumError as exc:
+            raise await self._discard_result(plan, _share_sum_refusal(exc)) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise HTTPException(status_code=422, detail=f"Plan-Berechnung nicht moeglich: {exc}")
+            raise await self._discard_result(plan, f"Plan-Berechnung nicht moeglich: {exc}") from exc
         return inp, result
+
+    async def _discard_result(self, plan: EconomicPlan, detail: str | dict) -> PlanCalculationRefused:
+        """A draft whose last calculation was refused shows no result: its lines and addressees go, its inputs stay."""
+        await self._lines.delete_for_plan(plan.id)
+        if plan.snapshot_payload and "addressees" in plan.snapshot_payload:
+            plan.snapshot_payload = {k: v for k, v in plan.snapshot_payload.items() if k != "addressees"}
+            await self._plans.update(plan)
+        return PlanCalculationRefused(status_code=422, detail=detail)
 
     async def _load_engine_input(
         self, plan: EconomicPlan, inputs: PlanInputs

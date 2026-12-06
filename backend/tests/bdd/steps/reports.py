@@ -38,7 +38,7 @@ def recipient_asset_report(world, seed_data):
     }, keyed=True)
     bank = create(world, '/api/bank-accounts', {
         'property_id': home['id'], 'accounting_scope_id': scope['id'],
-        'account_type': 'LAUFEND', 'label': 'Girokonto',
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Girokonto',
     })
     report = create(world, '/api/weg-settlements/asset-reports', {
         'property_id': home['id'], 'accounting_scope_id': scope['id'],
@@ -160,6 +160,26 @@ def reserve_paid_repair_year(world, seed_data):
                       when='2026-06-01', evidence=evidence))
     world.data['report_query'] = {'property_id': w['property'], 'year': 2026,
                                  'accounting_scope_id': w['scope']}
+    response = world.act('GET', f"/api/accounting-scopes/{w['scope']}")
+    assert response.status_code == 200, world.describe_response()
+    world.data['scope'] = response.json()
+    world.data['property'] = {'id': w['property']}
+
+
+@when('the landlord asks for the Anlage V summary and its CSV of that WEG for that year')
+def ask_anlage_v_of_weg(world):
+    world.data['anlage_v_refusals'] = [
+        world.act('GET', '/api/reports/property-year/anlage-v' + suffix, params=world.data['report_query'])
+        for suffix in ('', '.csv')]
+
+
+@then('both are refused in German because Anlage V is the form of an owner who lets a unit')
+def anlage_v_refused_for_weg(world):
+    for response in world.data['anlage_v_refusals']:
+        assert response.status_code == 422, world.describe_response()
+        assert response.json() == {'detail': (
+            'Die Anlage V ist das Steuerformular eines Eigentümers, der seine Einheit vermietet, '
+            'nicht der Gemeinschaft. Für ein WEG-Objekt wird sie nicht angeboten.')}
 
 
 @then('the year overview shows 24000 euros income, 8000 euros expenses and 16000 euros balance')
@@ -173,21 +193,13 @@ def reserve_paid_repair_totals(world):
                 if row['payment_type'] == 'RUECKLAGENENTNAHME') == '-8000.00'
 
 
-@then('the reserve payout stays separate as pass-through in the overview CSV and Anlage V')
+@then('the reserve payout stays separate as pass-through in the overview CSV')
 def reserve_payout_pass_through(world):
     response = world.act('GET', '/api/reports/property-year.csv', params=world.data['report_query'])
     assert response.status_code == 200, world.describe_response()
     rows = list(csv.reader(io.StringIO(response.content.decode('utf-8-sig')), delimiter=';'))
     payout = next(row for row in rows if row[3] == 'RUECKLAGENENTNAHME')
     assert (payout[2], payout[-1]) == ('Durchlaufend', '-8000,00')
-    summary = world.data['anlage_v']
-    payout = next(row for row in summary['unmapped'] if row['code'] == 'RUECKLAGENENTNAHME')
-    assert (payout['section'], payout['amount']) == ('Einnahmen', '-8000.00')
-    assert payout['note'].startswith('[§/fachlich] Durchlaufend:')
-    # Hausgeld remains unassigned income; the pass-through payout contributes zero.
-    assert [(row['unmapped_total'], row['report_total'], row['difference'])
-            for row in summary['reconciliation']] == [
-                ('24000.00', '24000.00', '0.00'), ('0.00', '8000.00', '0.00')]
 
 
 @given('a booked deposit of 2250 euros and a tenant backpayment of 75 euros')
@@ -277,6 +289,22 @@ async def readable_mapping(browser_world):
         assert bounds['left'] >= 0 and bounds['right'] <= width
 
 
+@then('the overview shows its income and expense tables and no Anlage V panel on wide and narrow screens')
+@browser_step
+async def overview_without_anlage_v(browser_world):
+    page = browser_world.page
+    overview = page.get_by_role('region', name='Jahresübersicht', exact=True)
+    await expect(overview).to_be_visible()
+    for width in (1280, 360):
+        await page.set_viewport_size({'width': width, 'height': 900})
+        await expect(overview.get_by_role('table', name='Einnahmen', exact=True)).to_contain_text('24.000,00 €')
+        await expect(overview.get_by_role('table', name='Ausgaben', exact=True)).to_contain_text('8.000,00 €')
+        await expect(overview.get_by_role('button', name='CSV herunterladen', exact=True)).to_be_visible()
+        await expect(page.get_by_role('region', name='Anlage V', exact=True)).to_have_count(0)
+        await expect(page.get_by_role('link', name='Anlage V als CSV herunterladen', exact=True)).to_have_count(0)
+        assert await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+
+
 @then('the landlord can download the Anlage V CSV')
 @browser_step
 async def download_mapping(browser_world):
@@ -363,8 +391,8 @@ async def journey_five_headline(browser_world):
             await page.screenshot(path=str(directory / f'reports-income-{width}.png'), full_page=True, animations='disabled')
     for width in (1280, 360):
         await _resize_annual_overview(page, width)
-        await expect(overview.locator('dl')).to_contain_text('14.660,00 EUR')
-        await expect(overview.get_by_role('table', name='Einnahmen', exact=True)).to_contain_text('2.250,00 EUR')
+        await expect(overview.locator('dl')).to_contain_text('14.660,00 €')
+        await expect(overview.get_by_role('table', name='Einnahmen', exact=True)).to_contain_text('2.250,00 €')
         panel = page.get_by_role('region', name='Anlage V', exact=True)
         await expect(panel.get_by_role('table', name='Anlage V Einnahmen')).to_contain_text('12.200,00 €')
         await expect(panel.get_by_role('table', name='Anlage V Einnahmen')).to_contain_text('2.460,00 €')
@@ -407,12 +435,12 @@ async def journey_five_expense_table(browser_world):
     insurance = table.get_by_role('row').filter(has=page.get_by_role('cell', name='GEBAEUDEVERSICHERUNG', exact=True))
     await expect(table.locator('tbody tr')).to_have_count(2)
     await expect(electricity.get_by_role('cell')).to_have_text([
-        'Allgemeinstrom / Beleuchtung', 'ALLGEMEINSTROM', 'Voll umlagefaehig', '600,00 EUR',
+        'Allgemeinstrom / Beleuchtung', 'ALLGEMEINSTROM', 'Voll umlagefaehig', '600,00 €',
     ])
     await expect(insurance.get_by_role('cell')).to_have_text([
-        'Gebaeudeversicherung', 'GEBAEUDEVERSICHERUNG', 'Voll umlagefaehig', '312,00 EUR',
+        'Gebaeudeversicherung', 'GEBAEUDEVERSICHERUNG', 'Voll umlagefaehig', '312,00 €',
     ])
-    await expect(overview.locator('dd')).to_have_text(['14.660,00 EUR', '912,00 EUR', '13.748,00 EUR'])
+    await expect(overview.locator('dd')).to_have_text(['14.660,00 €', '912,00 €', '13.748,00 €'])
 
     main = page.locator('main')
     heading = page.get_by_role('heading', name='Objekt-Jahresübersicht', exact=True)
@@ -430,6 +458,8 @@ async def journey_five_expense_table(browser_world):
         scroll_range = await container.evaluate('el => el.scrollWidth - el.clientWidth')
         assert (scroll_range > 0) == (width == 360), (width, scroll_range)
         if width == 360:
+            # Centre the table first: a wheel event near the viewport's bottom edge does not scroll it.
+            await container.evaluate("el => el.scrollIntoView({block: 'center'})")
             await container.hover()
             await page.mouse.wheel(scroll_range, 0)
             await expect(headers.last).to_be_in_viewport(ratio=0.99)

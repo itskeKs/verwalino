@@ -16,20 +16,27 @@ import {
   createInvoiceDocumentVersion,
   invoiceDocumentContentUrl,
   createCostEntry,
+  getCostEntry,
   listCostCategories,
   listProperties,
 } from "../api/endpoints";
 import type {
+  ExtractionPayload,
   InvoiceDocument,
   VerifyResult,
   CostCategory,
+  CostEntry,
   Property,
   CostEntryCreate,
 } from "../api/types";
 import { ApiError } from "../api/client";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
-import { InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
+import { InvoiceModelUsage } from "../components/InvoiceModelUsage";
+import { InvoiceProcessingExplanation, InvoiceProcessingStatus } from "../components/InvoiceProcessingStatus";
+import { INVOICE_RETRY_FAILED, INVOICE_RETRY_REFUSED } from "../lib/invoiceProcessing";
 import { Badge } from "../components/ui/badge";
+import { formatDate, formatDateTime, formatDecimalMoney, formatIban, formatPercent, shown } from "../lib/format";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 /** Human-readable short label for source_format values from the e-invoice parser. */
 const FORMAT_LABELS: Record<string, string> = {
@@ -37,6 +44,12 @@ const FORMAT_LABELS: Record<string, string> = {
   XRECHNUNG_CII: "XRechnung",
   ZUGFERD: "ZUGFeRD",
 };
+
+/** A proposal of an attempt, or fields a person or an earlier release stored; the stub every upload starts with is neither. */
+function hasProposal(ext: ExtractionPayload): boolean {
+  return Boolean(ext.attempt_id) || ext.is_einvoice === true || [ext.vendor_name, ext.invoice_date, ext.document_number, ext.gross_amount,
+    ext.vat_amount, ext.vat_rate, ext.service_period_from, ext.service_period_to, ext.suggested_category_code, ext.vendor_iban].some(value => value != null);
+}
 
 function confidenceColor(c: number): string {
   if (c >= 0.8) return "#2e7d32";
@@ -57,6 +70,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** The cost item and its corrections in order: a confirmed item points at its correction (`superseded_by_id`), each item is read once. */
+async function readCorrectionChain(costId: string): Promise<CostEntry[]> {
+  const items: CostEntry[] = [];
+  for (let next: string | null = costId; next && !items.some((item) => item.id === next); next = items[items.length - 1].superseded_by_id) {
+    items.push(await getCostEntry(next));
+  }
+  return items;
+}
+
 export function InvoiceDocumentDetailPage() {
   const { docId } = useParams<{ docId: string }>();
   const navigate = useNavigate();
@@ -66,13 +88,16 @@ export function InvoiceDocumentDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   // Verify state
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
 
-  // Version upload
+  // Version upload: its refusal is shown beside the form, and the cost item decides where the new version goes
   const versionFileRef = useRef<HTMLInputElement>(null);
+  const [versionError, setVersionError] = useState<string | null>(null);
+  const [costChain, setCostChain] = useState<CostEntry[] | null>(null);
 
   const costAttempt = useRef<{ payload: string; key: string } | null>(null);
 
@@ -119,6 +144,18 @@ export function InvoiceDocumentDetailPage() {
     reload();
   }, [reload]);
 
+  // The cost item of the receipt and its corrections: a confirmed one is never changed, so a new version goes to the end of the chain.
+  const linkedCostId = doc?.cost_entry_id ?? null;
+  useEffect(() => {
+    if (!linkedCostId) return;
+    let active = true;
+    readCorrectionChain(linkedCostId)
+      .then((items) => { if (active) setCostChain(items); })
+      // Unreadable: the plain form stays, and the API's refusal explains what is needed.
+      .catch(() => { if (active) setCostChain(null); });
+    return () => { active = false; };
+  }, [linkedCostId]);
+
   useEffect(() => {
     if (!docId || !["queued", "running"].includes(doc?.processing_status ?? "")) return;
     let active = true;
@@ -134,7 +171,7 @@ export function InvoiceDocumentDetailPage() {
     setActionLoading(true);
     setActionError(null);
     try { setDoc(await retryInvoiceExtraction(docId)); }
-    catch (err) { setActionError(err instanceof ApiError ? err.message : String(err)); }
+    catch (err) { setActionError(err instanceof ApiError && err.status === 409 ? INVOICE_RETRY_REFUSED : INVOICE_RETRY_FAILED); }
     finally { setActionLoading(false); }
   }
 
@@ -152,18 +189,18 @@ export function InvoiceDocumentDetailPage() {
     }
   }
 
-  async function handleVersionUpload() {
+  async function handleVersionUpload(correctionId: string | null) {
     if (!docId) return;
     const file = versionFileRef.current?.files?.[0];
     if (!file) return;
     setActionLoading(true);
-    setActionError(null);
+    setVersionError(null);
     try {
-      const newDoc = await createInvoiceDocumentVersion(docId, file);
+      const newDoc = await createInvoiceDocumentVersion(docId, file, correctionId ?? undefined);
       // Navigate to the new version
       navigate(`/belege/${newDoc.id}`);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : String(err));
+      setVersionError(err instanceof ApiError ? err.message : String(err));
     } finally {
       setActionLoading(false);
     }
@@ -192,9 +229,9 @@ export function InvoiceDocumentDetailPage() {
       invoice_date: ext?.invoice_date ?? "",
       service_period_from: ext?.service_period_from ?? "",
       service_period_to: ext?.service_period_to ?? "",
-      gross_amount: ext?.gross_amount ?? "",
-      vat_amount: ext?.vat_amount ?? null,
-      vat_rate: ext?.vat_rate ?? null,
+      gross_amount: amountInputValue(ext?.gross_amount),
+      vat_amount: amountInputValue(ext?.vat_amount) || null,
+      vat_rate: amountInputValue(ext?.vat_rate) || null,
       document_number: ext?.document_number ?? null,
       owner_distribution_key: cat?.owner_distribution_key_default ?? null,
       tenant_distribution_key: cat?.tenant_distribution_key_default ?? null,
@@ -205,14 +242,23 @@ export function InvoiceDocumentDetailPage() {
     });
     setShowCostForm(true);
     setActionError(null);
+    setAmountError(null);
   }
 
   async function handleCostSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const amounts = amountReader();
+    const body = {
+      ...costForm, source_document_id: docId,
+      gross_amount: amounts.required("Bruttobetrag", costForm.gross_amount),
+      vat_amount: amounts.optional("USt-Betrag", costForm.vat_amount ?? "", null),
+      vat_rate: amounts.optional("USt-Satz", costForm.vat_rate ?? "", null),
+    };
+    setAmountError(amounts.refusal?.message ?? null);
+    if (amounts.refusal) return;
     setActionLoading(true);
     setActionError(null);
     try {
-      const body = { ...costForm, source_document_id: docId };
       const payload = JSON.stringify(body);
       if (costAttempt.current?.payload !== payload) {
         costAttempt.current = { payload, key: crypto.randomUUID() };
@@ -233,6 +279,22 @@ export function InvoiceDocumentDetailPage() {
 
   const ext = doc.extraction_payload;
   const isReleased = doc.released_at !== null;
+  // A confirmed cost item and its receipt are frozen: the new version goes to the last correction of the chain, and
+  // waits for one more correction when that item is confirmed too (the API enforces the same rule).
+  const chain = costChain && costChain[0]?.id === doc.cost_entry_id ? costChain : null;
+  const lastCost = chain ? chain[chain.length - 1] : null;
+  const frozen = chain?.[0].status === "confirmed";
+  const correctionNeeded = frozen && lastCost?.status === "confirmed";
+  const correctionId = frozen && !correctionNeeded ? lastCost?.id ?? null : null;
+  const corrections = (chain?.length ?? 1) - 1;
+  const frozenIntro = "Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). ";
+  const versionHint = !frozen ? null : correctionNeeded
+    ? corrections === 0
+      ? { text: `${frozenIntro}Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen. `, link: "Korrektur der Kostenposition erstellen" }
+      : { text: "Die letzte Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese Korrektur eine weitere Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen. ", link: "Weitere Korrektur der Kostenposition erstellen" }
+    : corrections === 1
+      ? { text: `${frozenIntro}Die neue Version wird an die Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten. `, link: "Zur Korrektur der Kostenposition" }
+      : { text: `${frozenIntro}Die neue Version wird an die letzte Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten. `, link: "Zur letzten Korrektur der Kostenposition" };
 
   return (
     <div>
@@ -242,8 +304,9 @@ export function InvoiceDocumentDetailPage() {
         </Link>
       </p>
       <p><InvoiceProcessingStatus document={doc} /></p>
-      {["legacy", "needs_review", "unsupported", "unavailable", "timeout", "failed"].includes(doc.processing_status) && !doc.released_at && doc.status === "active" && (
-        <button className="btn" onClick={handleRetry} disabled={actionLoading}>Texterkennung erneut starten</button>
+      <InvoiceProcessingExplanation document={doc} />
+      {["legacy", "needs_review", "unsupported", "unavailable", "timeout", "failed", "canceled"].includes(doc.processing_status) && !doc.released_at && doc.status === "active" && (
+        <button className="btn" onClick={handleRetry} disabled={actionLoading}>Verarbeitung erneut starten</button>
       )}
       <h1>
         Beleg: {doc.original_filename ?? "Ohne Name"}{" "}
@@ -280,7 +343,7 @@ export function InvoiceDocumentDetailPage() {
             borderColor: "#ffcc02",
           }}
         >
-          <strong>GoBD:</strong> Dieser Beleg ist freigegeben und unveraenderbar.
+          <strong>GoBD:</strong> Dieser Beleg ist freigegeben und unveränderbar.
           Korrekturen erzeugen eine neue Version mit Bezug zum Original.
         </div>
       )}
@@ -299,7 +362,7 @@ export function InvoiceDocumentDetailPage() {
               <td>{doc.mime_type}</td>
             </tr>
             <tr>
-              <td>Groesse</td>
+              <td>Größe</td>
               <td>{formatBytes(doc.content_byte_size)}</td>
             </tr>
             <tr>
@@ -325,7 +388,7 @@ export function InvoiceDocumentDetailPage() {
                 <td>Ersetzt</td>
                 <td>
                   <Link to={`/belege/${doc.supersedes_id}`} className="link">
-                    Vorgaengerversion
+                    Vorgängerversion
                   </Link>
                 </td>
               </tr>
@@ -338,7 +401,7 @@ export function InvoiceDocumentDetailPage() {
                     to={`/kosten/${doc.cost_entry_id}`}
                     className="link"
                   >
-                    Verknuepfte Kostenposition
+                    Verknüpfte Kostenposition
                   </Link>
                 </td>
               </tr>
@@ -346,13 +409,13 @@ export function InvoiceDocumentDetailPage() {
             {doc.released_at && (
               <tr>
                 <td>Freigegeben am</td>
-                <td>{doc.released_at}</td>
+                <td>{formatDateTime(doc.released_at)}</td>
               </tr>
             )}
             {doc.retention_until && (
               <tr>
                 <td>Aufbewahrung bis</td>
-                <td>{doc.retention_until}</td>
+                <td>{formatDate(doc.retention_until)}</td>
               </tr>
             )}
           </tbody>
@@ -382,7 +445,7 @@ export function InvoiceDocumentDetailPage() {
           onClick={handleVerify}
           disabled={actionLoading}
         >
-          Integritaet pruefen
+          Integrität prüfen
         </button>
         {!doc.cost_entry_id && doc.status === "active" && !doc.released_at && (
           <button
@@ -406,7 +469,7 @@ export function InvoiceDocumentDetailPage() {
           }}
         >
           <strong>
-            Integritaetspruefung:{" "}
+            Integritätsprüfung:{" "}
             {verifyResult.integrity_ok ? "OK" : "FEHLGESCHLAGEN"}
           </strong>
           <br />
@@ -416,8 +479,11 @@ export function InvoiceDocumentDetailPage() {
         </div>
       )}
 
-      {/* Extraction payload review */}
-      {ext && (
+      {/* What the model-assisted processing of this invoice has cost so far */}
+      <InvoiceModelUsage documentId={doc.id} processingStatus={doc.processing_status} />
+
+      {/* Extraction payload review: not for the empty stub of an upload, which no attempt has filled */}
+      {ext && hasProposal(ext) && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.5rem" }}>
             <h2 style={{ margin: 0 }}>Extrahierte Felder</h2>
@@ -438,86 +504,108 @@ export function InvoiceDocumentDetailPage() {
               {confidenceLabel(ext.confidence)} ({(ext.confidence * 100).toFixed(0)}%)
             </span>
           </p>
-          <table className="info-table">
-            <tbody>
-              <ExtractionRow
-                label="Lieferant"
-                value={ext.vendor_name}
-                fieldConf={ext.field_confidences?.vendor_name}
-              />
-              <ExtractionRow
-                label="Rechnungsdatum"
-                value={ext.invoice_date}
-                fieldConf={ext.field_confidences?.invoice_date}
-              />
-              <ExtractionRow
-                label="Belegnummer"
-                value={ext.document_number}
-                fieldConf={ext.field_confidences?.document_number}
-              />
-              <ExtractionRow
-                label="Bruttobetrag"
-                value={ext.gross_amount}
-                fieldConf={ext.field_confidences?.gross_amount}
-              />
-              <ExtractionRow
-                label="USt-Betrag"
-                value={ext.vat_amount}
-                fieldConf={ext.field_confidences?.vat_amount}
-              />
-              <ExtractionRow
-                label="USt-Satz"
-                value={ext.vat_rate}
-                fieldConf={ext.field_confidences?.vat_rate}
-              />
-              <ExtractionRow
-                label="Leistungszeitraum von"
-                value={ext.service_period_from}
-                fieldConf={ext.field_confidences?.service_period_from}
-              />
-              <ExtractionRow
-                label="Leistungszeitraum bis"
-                value={ext.service_period_to}
-                fieldConf={ext.field_confidences?.service_period_to}
-              />
-              <ExtractionRow
-                label="Kategorievorschlag"
-                value={ext.suggested_category_code}
-                fieldConf={ext.field_confidences?.suggested_category_code}
-              />
-            </tbody>
-          </table>
+          <dl className="extraction-fields">
+            <ExtractionRow
+              label="Lieferant"
+              value={ext.vendor_name}
+              fieldConf={ext.field_confidences?.vendor_name}
+            />
+            <ExtractionRow
+              label="Rechnungsdatum"
+              value={shown(ext.invoice_date, formatDate)}
+              fieldConf={ext.field_confidences?.invoice_date}
+            />
+            <ExtractionRow
+              label="Belegnummer"
+              value={ext.document_number}
+              fieldConf={ext.field_confidences?.document_number}
+            />
+            <ExtractionRow
+              label="Bruttobetrag"
+              value={shown(ext.gross_amount, formatDecimalMoney)}
+              fieldConf={ext.field_confidences?.gross_amount}
+            />
+            <ExtractionRow
+              label="USt-Betrag"
+              value={shown(ext.vat_amount, formatDecimalMoney)}
+              fieldConf={ext.field_confidences?.vat_amount}
+            />
+            <ExtractionRow
+              label="USt-Satz"
+              value={shown(ext.vat_rate, formatPercent)}
+              fieldConf={ext.field_confidences?.vat_rate}
+            />
+            <ExtractionRow
+              label="Leistungszeitraum von"
+              value={shown(ext.service_period_from, formatDate)}
+              fieldConf={ext.field_confidences?.service_period_from}
+            />
+            <ExtractionRow
+              label="Leistungszeitraum bis"
+              value={shown(ext.service_period_to, formatDate)}
+              fieldConf={ext.field_confidences?.service_period_to}
+            />
+            <ExtractionRow
+              label="Kategorievorschlag"
+              value={shown(ext.suggested_category_code, code => categories.find(c => c.code === code)?.label ?? code)}
+              fieldConf={ext.field_confidences?.suggested_category_code}
+            />
+            <ExtractionRow
+              label="IBAN des Rechnungsstellers"
+              value={ext.vendor_iban ? formatIban(ext.vendor_iban) : null}
+              fieldConf={ext.field_confidences?.vendor_iban}
+            />
+          </dl>
         </div>
       )}
 
       {/* New version upload */}
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Neue Version hochladen</h2>
-        <p
-          style={{
-            fontSize: "0.85rem",
-            color: "var(--text-muted)",
-            marginBottom: "0.75rem",
-          }}
-        >
-          Die bestehende Version bleibt erhalten (GoBD). Es wird eine neue
-          Version in der Belegkette angelegt.
-        </p>
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-          <input
-            ref={versionFileRef}
-            type="file"
-            accept="application/pdf,application/xml,text/xml"
-            style={{ fontSize: "0.85rem" }}
-          />
-          <button
-            className="btn"
-            onClick={handleVersionUpload}
-            disabled={actionLoading}
+        {versionHint && lastCost ? (
+          <p
+            style={{
+              fontSize: "0.85rem",
+              color: "var(--text-muted)",
+              marginBottom: "0.75rem",
+            }}
           >
-            {actionLoading ? "Hochladen..." : "Version erstellen"}
-          </button>
-        </div>
+            {versionHint.text}
+            <Link to={`/kosten/${lastCost.id}`} className="link">
+              {versionHint.link}
+            </Link>
+          </p>
+        ) : (
+          <p
+            style={{
+              fontSize: "0.85rem",
+              color: "var(--text-muted)",
+              marginBottom: "0.75rem",
+            }}
+          >
+            Die bestehende Version bleibt erhalten (GoBD). Es wird eine neue
+            Version in der Belegkette angelegt.
+          </p>
+        )}
+        {!correctionNeeded && (
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+            <input
+              ref={versionFileRef}
+              type="file"
+              aria-label="Datei der neuen Version"
+              accept="application/pdf,application/xml,text/xml"
+              style={{ fontSize: "0.85rem" }}
+            />
+            <button
+              className="btn"
+              onClick={() => handleVersionUpload(correctionId)}
+              disabled={actionLoading}
+            >
+              {actionLoading ? "Hochladen..." : "Version erstellen"}
+            </button>
+          </div>
+        )}
+        {versionError && <p role="alert" className="error-text">{versionError}</p>}
       </div>
 
       {/* Cost entry creation form (pre-filled from extraction) */}
@@ -531,8 +619,8 @@ export function InvoiceDocumentDetailPage() {
               marginBottom: "0.75rem",
             }}
           >
-            Die erkannten Felder wurden vorbelegt. Bitte pruefen und
-            ergaenzen Sie die Daten, bevor Sie den Entwurf speichern.
+            Die erkannten Felder wurden vorbelegt. Bitte prüfen und
+            ergänzen Sie die Daten, bevor Sie den Entwurf speichern.
           </p>
           <form onSubmit={handleCostSubmit} className="form-grid">
             <label>
@@ -545,7 +633,7 @@ export function InvoiceDocumentDetailPage() {
                   setCostForm({ ...costForm, accounting_scope_id: null, property_id: e.target.value })
                 }
               >
-                <option value="">-- Objekt waehlen --</option>
+                <option value="">-- Objekt wählen --</option>
                 {properties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -574,7 +662,7 @@ export function InvoiceDocumentDetailPage() {
                   });
                 }}
               >
-                <option value="">-- Kategorie waehlen --</option>
+                <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.code} {c.label}
@@ -627,6 +715,7 @@ export function InvoiceDocumentDetailPage() {
                 type="text"
                 required
                 inputMode="decimal"
+                placeholder="700,00"
                 value={costForm.gross_amount}
                 onChange={(e) =>
                   setCostForm({ ...costForm, gross_amount: e.target.value })
@@ -675,9 +764,9 @@ export function InvoiceDocumentDetailPage() {
               />
             </label>
             <label>
-              Umlagefaehigkeit *
+              Umlagefähigkeit *
               <select
-                aria-label="Umlagefaehigkeit *"
+                aria-label="Umlagefähigkeit *"
                 required
                 value={costForm.tenant_apportionable}
                 onChange={(e) =>
@@ -687,12 +776,13 @@ export function InvoiceDocumentDetailPage() {
                   })
                 }
               >
-                <option value="UMLAGEFAEHIG">Voll umlagefaehig</option>
-                <option value="TEILWEISE_PRUEFEN">Teilweise umlagefaehig</option>
-                <option value="NICHT_UMLAGEFAEHIG">Nicht umlagefaehig</option>
+                <option value="UMLAGEFAEHIG">Voll umlagefähig</option>
+                <option value="TEILWEISE_PRUEFEN">Teilweise umlagefähig</option>
+                <option value="NICHT_UMLAGEFAEHIG">Nicht umlagefähig</option>
               </select>
             </label>
             <AccountingScopeSelector key={costForm.property_id} propertyId={costForm.property_id} value={costForm.accounting_scope_id} onChange={id => setCostForm({ ...costForm, accounting_scope_id: id })} />
+            {amountError && <p role="alert" className="error-text form-full-width">{amountError}</p>}
             <div className="form-actions">
               <button
                 type="submit"
@@ -727,9 +817,9 @@ function ExtractionRow({
   fieldConf?: number;
 }) {
   return (
-    <tr>
-      <td>{label}</td>
-      <td>
+    <div>
+      <dt>{label}</dt>
+      <dd>
         {value ?? (
           <span style={{ color: "var(--text-muted)", fontStyle: "italic" }}>
             nicht erkannt
@@ -742,12 +832,13 @@ function ExtractionRow({
               fontSize: "0.75rem",
               color: confidenceColor(fieldConf),
               fontWeight: 500,
+              whiteSpace: "nowrap",
             }}
           >
             ({(fieldConf * 100).toFixed(0)}%)
           </span>
         )}
-      </td>
-    </tr>
+      </dd>
+    </div>
   );
 }

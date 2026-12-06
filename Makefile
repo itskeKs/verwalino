@@ -9,9 +9,9 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
-# Backend runs through uv. `test` needs dev (pytest), ops (psycopg2 for the
-# Alembic fixtures) and ocr (pikepdf/pytesseract used by the PDF preflight tests).
-UV_TEST := uv run --locked --extra dev --extra ops --extra ocr
+# Backend runs through uv. `test` needs dev (pytest) and ops (psycopg2 for the
+# Alembic fixtures).
+UV_TEST := uv run --locked --extra dev --extra ops
 UV_LINT := uv run --locked --extra dev
 
 # Extra pytest arguments, e.g. make test-backend PYTEST_ARGS="-q tests/test_x.py -k name"
@@ -25,15 +25,15 @@ fi; \
 trap 'rmdir /tmp/verwalino-testdb.lock' EXIT
 endef
 
-.PHONY: help test test-agent-rules test-scenario-issues test-backend test-installer test-selfhost-format test-frontend test-bdd test-bdd-hosted test-browser test-scenarios-report typecheck lint lint-backend lint-frontend \
-        docs-check mail-previews frontend-deps hooks check-testdb
+.PHONY: help test test-agent-rules test-scenario-issues test-record-finding test-review-worktree test-acceptance-handoff test-backend test-installer test-selfhost-format test-frontend test-bdd test-bdd-hosted test-browser test-scenarios-report typecheck lint lint-backend lint-frontend \
+        docs-check mail-previews review-worktree review-worktree-remove screenshots frontend-deps hooks check-testdb
 
 help: ## List the documented targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 # ---- tests -----------------------------------------------------------------
 
-test: test-agent-rules test-scenario-issues test-installer test-backend test-frontend typecheck ## Whole suite before a merge: agent rules + scenario filing + installer contracts + backend pytest (incl. BDD) + frontend vitest + typecheck
+test: test-agent-rules test-scenario-issues test-record-finding test-review-worktree test-acceptance-handoff test-installer test-backend test-frontend typecheck ## Whole suite before a merge: agent rules + scenario filing + record-finding + review-worktree + acceptance hand-off + installer contracts + backend pytest (incl. BDD) + frontend vitest + typecheck
 
 test-agent-rules: ## Paired agent rules, CLAUDE.md symlink and Codex hook contracts (stdlib only; no DB)
 	python3 -B scripts/test_agent_rules.py
@@ -41,16 +41,27 @@ test-agent-rules: ## Paired agent rules, CLAUDE.md symlink and Codex hook contra
 test-scenario-issues: ## Scenario failure filing contracts (stdlib only; GitHub is faked, no DB)
 	python3 -B scripts/test-scenario-issues.py
 
+test-record-finding: ## Record-finding contracts (stdlib only; GitHub is faked, no DB)
+	python3 -B scripts/test-record-finding.py
+
+test-review-worktree: ## Review-worktree contracts (stdlib only; gh, uv and lsof are faked, git runs on sandbox repositories, no DB)
+	python3 -B scripts/test-review-worktree.py
+
+test-acceptance-handoff: ## Acceptance hand-off page script contracts (node:test on a fake IndexedDB, URL, DOM and DataTransfer; no browser, no DB)
+	node --test scripts/test-acceptance-handoff.cjs
+
 test-backend: check-testdb ## Backend pytest against the test DB (PYTEST_ARGS="-q tests/test_x.py -k name" narrows it)
 	@$(TESTDB_LOCK); \
 	( . ./scripts/test-env.sh && cd backend && $(UV_TEST) pytest $(PYTEST_ARGS) )
 
-test-installer: ## Self-host installer and hosted-server script contract tests (no DB; Docker is faked)
+test-installer: ## Self-host installer, hosted-server, acceptance-environment and merge script contract tests (no DB; Docker, uv, npm and gh are faked)
 	python3 -B scripts/test-install.py
 	python3 -B scripts/test-install-scenarios.py
 	cd backend && exec $(UV_LINT) python -B ../scripts/test-self-host.py
 	cd backend && $(UV_LINT) python ../scripts/test-server-deploy.py
 	cd backend && $(UV_LINT) python ../scripts/test-canary.py
+	python3 -B scripts/test-acceptance-env.py
+	python3 -B scripts/test-merge-pr.py
 
 test-selfhost-format: ## Opt-in backup format round trip in scratch test databases; owns the test DB lock
 	@( $(TESTDB_LOCK); \
@@ -89,6 +100,12 @@ test-scenarios-report: frontend/node_modules ## All API and browser features aga
 	( unset VERWALINO_TARGET_URL VERWALINO_TARGET_ADMIN_EMAIL VERWALINO_TARGET_ADMIN_PASSWORD; \
 	  . ./scripts/test-env.sh && cd backend && $(UV_TEST) pytest tests/bdd --run-browser --scenario-report ../report $(PYTEST_ARGS) )
 
+screenshots: frontend/node_modules ## Refresh the DESIGN.md theme-table screenshots from synthetic records on the test database
+	@$(TESTDB_LOCK); \
+	$(MAKE) --no-print-directory check-testdb && \
+	( unset VERWALINO_TARGET_URL VERWALINO_TARGET_ADMIN_EMAIL VERWALINO_TARGET_ADMIN_PASSWORD; \
+	  . ./scripts/test-env.sh && cd backend && VERWALINO_CAPTURE_DESIGN=1 $(UV_TEST) pytest tests/bdd/test_personal_design.py --run-browser -q -k design_table )
+
 # ---- static checks ---------------------------------------------------------
 
 lint: lint-backend lint-frontend typecheck ## ruff + eslint + tsc: the static gate CI runs (the pre-commit hook lints only what is staged)
@@ -104,6 +121,14 @@ docs-check: ## Relative Markdown links and image paths resolve (docs/archive/ ex
 
 mail-previews: ## Render all mail templates, gallery and light/dark PNGs (no DB or SMTP)
 	cd backend && $(UV_LINT) python scripts/render_mail_previews.py
+
+# ---- review ----------------------------------------------------------------
+
+review-worktree: ## Detached worktree ../verwalino-review-<PR> on the PR's head with the backend environment installed (PR=<n>; no DB lock, no tests)
+	@scripts/review-worktree.sh create "$(PR)"
+
+review-worktree-remove: ## Remove that worktree when it is clean and no process uses it (PR=<n>)
+	@scripts/review-worktree.sh remove "$(PR)"
 
 # ---- setup -----------------------------------------------------------------
 

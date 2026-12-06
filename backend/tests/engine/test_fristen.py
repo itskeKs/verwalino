@@ -45,6 +45,8 @@ from app.engine.fristen import (
     evaluate_wirtschaftsplan_obligations,
 )
 
+pytestmark = pytest.mark.no_db
+
 
 @pytest.mark.parametrize("day", range(1, 29))
 def test_owner_due_day_selects_a_calendar_day_before_shifting(day):
@@ -83,6 +85,40 @@ def test_historical_owner_days_clamp_to_month_end_before_the_working_day_shift(y
 def test_owner_due_date_does_not_clamp_invalid_calendar_day_values(day):
     with pytest.raises(ValueError):
         fristen.owner_due_date(2026, 7, day)
+
+
+@pytest.mark.parametrize('day,state,expected', [
+    (date(2026, 7, 15), None, date(2026, 7, 15)),    # a Wednesday stays
+    (date(2026, 8, 15), None, date(2026, 8, 17)),    # Saturday
+    (date(2026, 8, 16), None, date(2026, 8, 17)),    # Sunday
+    (date(2026, 12, 25), None, date(2026, 12, 28)),  # Christmas Day, Saturday and Sunday after it
+    (date(2027, 1, 6), None, date(2027, 1, 6)),      # Epiphany is no holiday everywhere ...
+    (date(2027, 1, 6), 'BY', date(2027, 1, 7)),      # ... but in Bavaria
+])
+def test_next_working_day_is_the_day_itself_or_the_first_working_day_after_it(day, state, expected):
+    assert fristen.next_working_day(day, state) == expected
+
+
+@pytest.mark.parametrize('year,month,due_day,start,end,state,expected', [
+    # Without a plan period the regular due date stands (3.8.2026 is the Monday after the Saturday 1st).
+    (2026, 8, None, None, None, None, date(2026, 8, 3)),
+    # A plan that begins after the regular due date: its first working day (#898).
+    (2026, 7, None, date(2026, 7, 15), date(2026, 9, 10), None, date(2026, 7, 15)),
+    (2026, 8, None, date(2026, 8, 15), date(2026, 10, 31), None, date(2026, 8, 17)),
+    (2027, 1, None, date(2027, 1, 6), date(2027, 3, 31), 'BY', date(2027, 1, 7)),
+    # A plan that begins before the regular due date or on it changes nothing.
+    (2026, 8, None, date(2026, 8, 1), date(2026, 10, 31), None, date(2026, 8, 3)),
+    (2026, 7, 20, date(2026, 7, 15), date(2026, 9, 10), None, date(2026, 7, 20)),
+    # A plan that ends before the regular due date: its last day, which is no working day to shift.
+    (2026, 9, 25, date(2026, 7, 15), date(2026, 9, 10), None, date(2026, 9, 10)),
+    (2026, 8, 31, date(2026, 7, 1), date(2026, 8, 30), None, date(2026, 8, 30)),
+    (2026, 7, 25, date(2026, 7, 15), date(2026, 7, 20), None, date(2026, 7, 20)),
+    # A plan of two weekend days: the end wins over the move to Monday.
+    (2026, 8, None, date(2026, 8, 15), date(2026, 8, 16), None, date(2026, 8, 16)),
+])
+def test_an_installment_is_due_inside_its_plan_period(year, month, due_day, start, end, state, expected):
+    assert fristen.owner_installment_due_date(
+        year, month, due_day, plan_start=start, plan_end=end, federal_state=state) == expected
 
 
 # ---------------------------------------------------------------------------

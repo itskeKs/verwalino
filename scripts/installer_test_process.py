@@ -1,4 +1,4 @@
-"""Process ownership for the fake-Docker installer contracts (POSIX only)."""
+"""Process ownership and the release layout for the fake-Docker installer contracts (POSIX only)."""
 
 from contextlib import contextmanager
 import os
@@ -9,6 +9,17 @@ import time
 import unittest
 
 
+# Where install.sh puts each flat release asset: the seven payload files that
+# scripts/build-release-bundle.sh assembles, and the whole installation layout.
+RELEASE_ASSETS = {
+    "install.sh": "install.sh",
+    "self-host.sh": "scripts/self-host.sh",
+    "docker-compose.yml": "infra/docker-compose.yml",
+    "Caddyfile": "infra/Caddyfile",
+    "prod-init.sh": "infra/db/prod-init.sh",
+    "env.example": "env.example",
+    "IMAGE_DIGEST": "IMAGE_DIGEST",
+}
 TERM_GRACE_SECONDS = 1
 KILL_WAIT_SECONDS = 5
 _signal_received = None

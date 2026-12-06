@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from io import StringIO
 
 import pytest
@@ -169,8 +169,11 @@ def temporary_auth_rows(rows: list[dict]):
                 for user_id in reversed(created_membership_user_ids):
                     cursor.execute("DELETE FROM public.membership WHERE user_id = %s", (str(user_id),))
                 for user_id in reversed(created_user_ids):
+                    cursor.execute("DELETE FROM public.user_second_factor WHERE user_id = %s", (str(user_id),))
+                    cursor.execute("DELETE FROM public.user_recovery_code WHERE user_id = %s", (str(user_id),))
                     cursor.execute('DELETE FROM public."user" WHERE id = %s', (str(user_id),))
                 for organization_id in reversed(created_organization_ids):
+                    cursor.execute("DELETE FROM public.audit_event WHERE organization_id = %s", (str(organization_id),))
                     cursor.execute(
                         "DELETE FROM public.organization WHERE id = %s", (str(organization_id),)
                     )
@@ -182,12 +185,38 @@ def temporary_auth_rows(rows: list[dict]):
             connection.close()
 
 
-def test_session_token_contains_only_uuid_identities():
+def test_session_token_contains_only_uuid_identities_and_a_random_token_id():
     token = create_session_token(uuid.uuid4(), uuid.uuid4())
     payload = decode_session_token(token)
     assert payload is not None
-    assert set(payload) == {"uid", "oid"}
+    # Who (two ids) and which session (an opaque random id, 128 bits); never a role or any other claim.
+    assert set(payload) == {"uid", "oid", "jti"}
+    uuid.UUID(payload["uid"])
+    uuid.UUID(payload["oid"])
+    assert len(payload["jti"]) == 22
     assert decode_session_token("not-a-valid-token") is None
+
+
+def test_every_session_token_has_its_own_id_even_for_the_same_user_in_the_same_second():
+    user, organization = uuid.uuid4(), uuid.uuid4()
+    ids = {decode_session_token(create_session_token(user, organization))["jti"] for _ in range(50)}
+    assert len(ids) == 50
+
+
+@pytest.mark.parametrize("jti", [1, None, "", "short", "x" * 23, "A" * 21 + "!", ["A" * 22]])
+def test_decode_session_token_rejects_a_malformed_token_id(jti):
+    signed = URLSafeTimedSerializer(settings.session_secret).dumps(
+        {"uid": str(uuid.uuid4()), "oid": str(uuid.uuid4()), "jti": jti}, salt="hv-session"
+    )
+    assert decode_session_token(signed) is None
+
+
+def test_decode_session_token_still_accepts_the_tokens_issued_before_the_token_id_existed():
+    serializer = URLSafeTimedSerializer(settings.session_secret)
+    identities = {"uid": str(uuid.uuid4()), "oid": str(uuid.uuid4())}
+    for claims in (identities, {**identities, "sv": 3}):
+        decoded = decode_session_token(serializer.dumps(claims, salt="hv-session"))
+        assert decoded == claims
 
 
 def test_decode_session_token_rejects_signed_payload_with_non_string_identities():
@@ -455,12 +484,14 @@ async def test_login_failures_have_identical_public_response(client_unauth, monk
 
 @pytest.mark.asyncio
 async def test_login_sensitive_failures_have_one_public_response(client_unauth):
-    shared_email = f"auth-{uuid.uuid4().hex}@example.test"
+    # A second active account for one canonical address cannot be created
+    # across organizations at all (issue #134, uq_user_signin_email), so the
+    # ambiguous-lookup class no longer exists; every remaining sensitive
+    # failure still answers with the identical public receipt.
     rows = [
         {"email": f"inactive-{uuid.uuid4().hex}@example.test", "is_active": False},
         {"email": f"memberless-{uuid.uuid4().hex}@example.test", "membership": False},
-        {"email": shared_email},
-        {"email": f" {shared_email.upper()} "},
+        {"email": f"valid-{uuid.uuid4().hex}@example.test", "password": "wrong-password"},
         {"email": f"invalid-hash-{uuid.uuid4().hex}@example.test", "password_hash": "not-an-argon2-hash"},
     ]
     with temporary_auth_rows(rows):
@@ -468,7 +499,7 @@ async def test_login_sensitive_failures_have_one_public_response(client_unauth):
         for row in rows:
             response = await client_unauth.post(
                 "/api/auth/login",
-                json={"email": row["email"], "password": "testpass1234"},
+                json={"email": row["email"], "password": row.get("password", "testpass1234")},
             )
             responses.append((response.status_code, response.json()))
         assert responses == [INVALID_CREDENTIALS] * len(rows)
@@ -670,7 +701,7 @@ async def test_user_create_rejects_normalized_legacy_email_without_a_server_erro
                 },
             )
         assert response.status_code == 409
-        assert response.json() == {"detail": "Email already in use"}
+        assert response.json() == {"detail": "Diese E-Mail-Adresse kann nicht verwendet werden."}
     finally:
         try:
             with connection.cursor() as cursor:
@@ -682,6 +713,656 @@ async def test_user_create_rejects_normalized_legacy_email_without_a_server_erro
             raise
         finally:
             connection.close()
+
+
+@pytest.mark.asyncio
+async def test_user_create_rejects_another_organizations_email_with_the_generic_receipt(seed_data):
+    # A sign-in address belongs to exactly one organization (issue #134): the
+    # admin of organization B reusing organization A's address is refused with
+    # the same generic receipt as an own-organization duplicate, so login and
+    # password reset of the legitimate account keep working.
+    from app.main import app
+
+    token = create_session_token(seed_data["user_b_admin_id"], seed_data["org_b_id"])
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://test",
+        cookies={settings.session_cookie_name: token},
+    ) as client:
+        response = await client.post(
+            "/api/users",
+            json={
+                "email": "admin@alpha.de",
+                "password": "this-password-is-valid",
+                "role": "CLERK",
+            },
+        )
+        assert response.status_code == 409
+        assert response.json() == {"detail": "Diese E-Mail-Adresse kann nicht verwendet werden."}
+
+        login = await client.post(
+            "/api/auth/login", json={"email": "admin@alpha.de", "password": "testpass1234"}
+        )
+        assert login.status_code == 200
+
+
+# Issue #562: an administrator whose creations keep being refused as taken is
+# probing for sign-in addresses; the bound is 20 refusals within 10 minutes.
+SIGNIN_ADDRESS_TAKEN = {"detail": "Diese E-Mail-Adresse kann nicht verwendet werden."}
+USER_CREATION_WAIT = {"detail": "Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}
+REFUSALS_BEFORE_WAIT = 20
+WAIT_SECONDS = 10 * 60
+
+
+def _free_address():
+    return f"colleague-{uuid.uuid4().hex[:12]}@example.test"
+
+
+async def _create_user(client, email, role="CLERK"):
+    return await client.post(
+        "/api/users", json={"email": email, "password": "this-password-is-valid", "role": role}
+    )
+
+
+async def _own_address(client):
+    users = (await client.get("/api/users")).json()
+    return next(user["email"] for user in users if user["role"] == "OWNER_ADMIN")
+
+
+@pytest.mark.asyncio
+async def test_user_creation_waits_after_twenty_refusals_and_resumes_after_ten_minutes(
+    client_b_admin, seed_data, throttle_clock
+):
+    own = await _own_address(client_b_admin)
+    refusals = [
+        await _create_user(client_b_admin, own if index % 2 else " ADMIN@alpha.de ")
+        for index in range(REFUSALS_BEFORE_WAIT)
+    ]
+    # Below the bound every refusal is the unchanged generic receipt, and an
+    # address of another organization looks exactly like an own duplicate.
+    assert [response.status_code for response in refusals] == [409] * REFUSALS_BEFORE_WAIT
+    assert {response.content for response in refusals} == {refusals[0].content}
+    assert refusals[0].json() == SIGNIN_ADDRESS_TAKEN
+    assert all("retry-after" not in response.headers for response in refusals)
+
+    # The wait does not depend on the address: taken here, taken elsewhere or free.
+    free = _free_address()
+    waits = [await _create_user(client_b_admin, address) for address in (free, "admin@alpha.de", own)]
+    assert [response.status_code for response in waits] == [429] * 3
+    assert {response.content for response in waits} == {waits[0].content}
+    assert waits[0].json() == USER_CREATION_WAIT
+    assert {response.headers["retry-after"] for response in waits} == {str(WAIT_SECONDS)}
+    assert free not in [user["email"] for user in (await client_b_admin.get("/api/users")).json()]
+
+    throttle_clock.advance(10)
+    assert (await _create_user(client_b_admin, free)).status_code == 201
+    # A fresh window: the count starts again from zero.
+    assert (await _create_user(client_b_admin, own)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_successful_creations_neither_count_nor_clear_the_refusals(client_b_admin, seed_data, throttle_clock):
+    refused = [await _create_user(client_b_admin, "admin@alpha.de") for _ in range(REFUSALS_BEFORE_WAIT - 1)]
+    assert {response.status_code for response in refused} == {409}
+    # More successes than the bound would trip the wait if they counted, and
+    # clear the nineteen refusals if success reset the count.
+    created = [await _create_user(client_b_admin, _free_address()) for _ in range(REFUSALS_BEFORE_WAIT + 2)]
+    assert {response.status_code for response in created} == {201}
+    assert (await _create_user(client_b_admin, "admin@alpha.de")).status_code == 409
+    assert (await _create_user(client_b_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_a_mistyped_colleague_address_is_never_throttled(client_a_admin, seed_data, throttle_clock):
+    own = await _own_address(client_a_admin)
+    for _ in range(3):
+        assert [(await _create_user(client_a_admin, own)).status_code for _ in range(2)] == [409, 409]
+        assert (await _create_user(client_a_admin, _free_address())).status_code == 201
+        throttle_clock.advance(12 * 60)
+
+
+@asynccontextmanager
+async def _second_administrator(client, organization_id):
+    """A second OWNER_ADMIN of the organization of `client`, as its own signed-in client."""
+    from app.main import app
+    from tests.conftest import _make_session_cookie
+
+    colleague = await _create_user(client, _free_address(), role="OWNER_ADMIN")
+    assert colleague.status_code == 201, colleague.text
+    token = _make_session_cookie(uuid.UUID(colleague.json()["id"]), organization_id)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+        cookies={settings.session_cookie_name: token},
+    ) as second_admin:
+        yield second_admin
+
+
+@pytest.mark.asyncio
+async def test_the_wait_belongs_to_the_acting_organization_alone(client_a_admin, client_b_admin, seed_data, throttle_clock):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        for _ in range(REFUSALS_BEFORE_WAIT):
+            assert (await _create_user(client_b_admin, "admin@alpha.de")).status_code == 409
+        assert (await _create_user(client_b_admin, _free_address())).status_code == 429
+
+        # Another organization is not slowed down, and its refusals count for itself.
+        assert (await _create_user(client_a_admin, _free_address())).status_code == 201
+        assert (await _create_user(client_a_admin, "admin@beta.de")).status_code == 409
+        # A colleague of the waiting administrator is: further administrator accounts do not
+        # multiply the bound (issue #974).
+        assert (await _create_user(second_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_two_administrators_of_one_organization_share_the_bound(client_b_admin, seed_data, throttle_clock):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        own = await _own_address(client_b_admin)
+        first = [await _create_user(client_b_admin, "admin@alpha.de") for _ in range(12)]
+        second = [await _create_user(second_admin, "admin@alpha.de") for _ in range(REFUSALS_BEFORE_WAIT - 12)]
+        # Twenty refusals in all, whoever made them: each is the generic receipt, no wait before the 21st.
+        assert {response.status_code for response in first + second} == {409}
+        assert all("retry-after" not in response.headers for response in first + second)
+
+        # Both wait now, whatever the address is: free, taken elsewhere or taken here.
+        waits = [
+            await _create_user(client, address)
+            for client in (client_b_admin, second_admin)
+            for address in (_free_address(), "admin@alpha.de", own)
+        ]
+        assert [response.status_code for response in waits] == [429] * 6
+        assert {response.content for response in waits} == {waits[0].content}
+        assert waits[0].json() == USER_CREATION_WAIT
+        assert {response.headers["retry-after"] for response in waits} == {str(WAIT_SECONDS)}
+
+        throttle_clock.advance(10)
+        assert (await _create_user(second_admin, _free_address())).status_code == 201
+        assert (await _create_user(client_b_admin, _free_address())).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_wait_of_the_administrator_does_not_use_up_the_organizations_count(
+    client_b_admin, seed_data, throttle_clock
+):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        # The organization's window opens at the first refusal and is over before the
+        # administrator's own one is, so that the administrator is waiting while the
+        # organization's count is nearly empty: 5 refusals in its new window.
+        assert (await _create_user(second_admin, "admin@alpha.de")).status_code == 409
+        throttle_clock.advance(9)
+        assert [(await _create_user(client_b_admin, "admin@alpha.de")).status_code for _ in range(15)] == [409] * 15
+        throttle_clock.advance(2)
+        assert [(await _create_user(client_b_admin, "admin@alpha.de")).status_code for _ in range(5)] == [409] * 5
+
+        # The waiting administrator keeps asking: these answers are no refusals of a taken address.
+        assert {(await _create_user(client_b_admin, _free_address())).status_code for _ in range(30)} == {429}
+
+        # So the colleague still has the organization's remaining 15 refusals, and only those.
+        remaining = [(await _create_user(second_admin, "admin@alpha.de")).status_code for _ in range(16)]
+        assert remaining == [409] * 15 + [429]
+
+
+@pytest.mark.asyncio
+async def test_a_wait_of_the_organization_does_not_use_up_the_administrators_count(
+    client_b_admin, seed_data, throttle_clock
+):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        for _ in range(REFUSALS_BEFORE_WAIT):
+            assert (await _create_user(second_admin, "admin@alpha.de")).status_code == 409
+        throttle_clock.advance(9)
+        # The organization waits one more minute; an administrator who keeps asking meanwhile is no probe.
+        assert {(await _create_user(client_b_admin, _free_address())).status_code for _ in range(10)} == {429}
+        throttle_clock.advance(1)
+        refusals = [(await _create_user(client_b_admin, "admin@alpha.de")).status_code for _ in range(REFUSALS_BEFORE_WAIT + 1)]
+        assert refusals == [409] * REFUSALS_BEFORE_WAIT + [429]
+
+
+@pytest.mark.asyncio
+async def test_the_wait_without_a_lockout_ends_with_the_failure_window(client_b_admin, seed_data, throttle_clock):
+    from datetime import timedelta
+    from app.core.rate_limit import key_hash
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    # An over-full window without a lock, as an interrupted request leaves it.
+    digest = key_hash("user_create_refusal", "email", f"{seed_data['user_b_admin_id']}@user-create.invalid")
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO auth_throttle(key_kind,key_hash,window_start,failures,updated_at) VALUES ('email',%s,%s,%s,%s)",
+            (digest, throttle_clock.now - timedelta(minutes=4), REFUSALS_BEFORE_WAIT, throttle_clock.now),
+        )
+    wait = await _create_user(client_b_admin, _free_address())
+    assert wait.status_code == 429
+    assert wait.headers["retry-after"] == str(6 * 60)
+    throttle_clock.advance(6)
+    assert (await _create_user(client_b_admin, _free_address())).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_refused_creations_exceeding_the_pool_neither_deadlocks_nor_stalls_others(
+    client_a_admin, client_b_admin, seed_data, throttle_clock
+):
+    import asyncio
+    import time
+    from app.core.db import get_engine
+
+    # More concurrent creations than the pool has connections: a request that
+    # holds its connection and the organization's exclusive lock must never wait
+    # for a second connection, or the others wait for that lock until it times out.
+    pool = get_engine().pool
+    burst = 2 * (pool.size() + pool._max_overflow) + 10
+
+    async def timed(call):
+        started = time.monotonic()
+        response = await call
+        return response, time.monotonic() - started
+
+    async def other_organization():
+        await asyncio.sleep(0.3)
+        return await timed(client_a_admin.get("/api/users"))
+
+    started = time.monotonic()
+    *answers, (other, other_seconds) = await asyncio.gather(
+        *[timed(_create_user(client_b_admin, "admin@alpha.de")) for _ in range(burst)],
+        other_organization(),
+    )
+    seconds = time.monotonic() - started
+
+    responses = [response for response, _ in answers]
+    assert sorted(response.status_code for response in responses) == (
+        [409] * REFUSALS_BEFORE_WAIT + [429] * (burst - REFUSALS_BEFORE_WAIT)
+    ), {(response.status_code, response.text[:80]) for response in responses}
+    refused = [response for response in responses if response.status_code == 409]
+    assert len({response.content for response in refused}) == 1
+    assert refused[0].json() == SIGNIN_ADDRESS_TAKEN
+    # The test database cancels a lock wait after five seconds.
+    assert seconds < 4, seconds
+    assert other.status_code == 200
+    assert other_seconds < 4, other_seconds
+
+
+# Issue #940: the invitation route is the second place where an administrator can
+# try sign-in addresses of the whole instance. It answers a taken address like the
+# creation does and counts its refusals into the same count per administrator.
+USER_INVITE_WAIT = {"detail": "Zu viele abgelehnte Versuche, einen Benutzer einzuladen. Bitte versuchen Sie es später erneut."}
+
+
+async def _invite(client, email, role="CLERK"):
+    return await client.post("/api/users/invitations", json={"email": email, "role": role})
+
+
+async def _invited_addresses(client):
+    return [item["email"] for item in (await client.get("/api/users/invitations")).json()]
+
+
+# Successful invitations stay pending in the organization until the module ends and
+# test_user_invitation.py expects organization B to have none: the tests that invite
+# successfully act as the administrator of organization A and probe with addresses of B.
+@pytest.fixture(scope="module", autouse=True)
+def discard_invitations_when_the_module_ends():
+    """The invitations these tests commit are synthetic and leave with the module (#425).
+
+    The 0184 downgrade refuses to discard an invitation, so the whole-chain downgrade rehearsals that run later in
+    the same session (``test_m7_dunning.py``, ``test_session_review_access.py``) would fail on them. Only the rows
+    committed while this module runs go: one that was there before it started belongs to someone else."""
+    from tests.conftest import discarding_new_user_invitations
+
+    with discarding_new_user_invitations():
+        yield
+
+
+def test_a_module_cleanup_discards_only_the_invitations_committed_while_it_ran(seed_data):
+    from tests.conftest import MIGRATOR_SYNC_URL, discard_user_invitations, discarding_new_user_invitations
+
+    earlier, later = (f"{name}-{uuid.uuid4().hex[:8]}@example.test" for name in ("earlier", "later"))
+
+    def commit(address):
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO user_invitation(organization_id,email,role,invited_by,token_hash,expires_at) "
+                "VALUES (%s,%s,'CLERK',%s,sha256(convert_to(%s,'UTF8')),now()+interval '72 hours')",
+                (str(seed_data["org_a_id"]), address, str(seed_data["user_a_admin_id"]), address),
+            )
+
+    def present():
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT email FROM user_invitation WHERE email=ANY(%s)", ([earlier, later],))
+            return {row[0] for row in cursor}
+
+    commit(earlier)
+    try:
+        with discarding_new_user_invitations():
+            commit(later)
+            assert present() == {earlier, later}
+        assert present() == {earlier}
+    finally:
+        discard_user_invitations(earlier, later)
+
+
+def _in_mode(monkeypatch, confirmed_second_factor, seed_data, mode):
+    monkeypatch.setattr(settings, "deployment_mode", mode)
+    confirmed_second_factor(seed_data["org_a_id"], seed_data["user_a_admin_id"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["selfhost", "hosted"])
+async def test_invitation_waits_after_twenty_refusals_and_resumes_after_ten_minutes(
+    client_a_admin, seed_data, throttle_clock, signup_mail, monkeypatch, confirmed_second_factor, mode
+):
+    _in_mode(monkeypatch, confirmed_second_factor, seed_data, mode)
+    own = await _own_address(client_a_admin)
+    refusals = [
+        await _invite(client_a_admin, own if index % 2 else " ADMIN@beta.de ")
+        for index in range(REFUSALS_BEFORE_WAIT)
+    ]
+    # Below the bound every refusal is the generic sentence of the user creation, and
+    # an address of another organization looks exactly like one of the own organization.
+    assert [response.status_code for response in refusals] == [409] * REFUSALS_BEFORE_WAIT
+    assert {response.content for response in refusals} == {refusals[0].content}
+    assert refusals[0].json() == SIGNIN_ADDRESS_TAKEN
+    assert all("retry-after" not in response.headers for response in refusals)
+
+    # The wait does not depend on the address: free, taken elsewhere or taken here.
+    free = _free_address()
+    waits = [await _invite(client_a_admin, address) for address in (free, "admin@beta.de", own)]
+    assert [response.status_code for response in waits] == [429] * 3
+    assert {response.content for response in waits} == {waits[0].content}
+    assert waits[0].json() == USER_INVITE_WAIT
+    assert {response.headers["retry-after"] for response in waits} == {str(WAIT_SECONDS)}
+    assert free not in await _invited_addresses(client_a_admin)
+    assert signup_mail.messages == []
+
+    throttle_clock.advance(10)
+    assert (await _invite(client_a_admin, free)).status_code == 201
+    assert len(signup_mail.messages) == 1
+    # A fresh window: the count starts again from zero.
+    assert (await _invite(client_a_admin, "admin@beta.de")).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_refused_invitation_uses_up_neither_the_ip_nor_the_recipient_window(
+    client_a_admin, seed_data, throttle_clock, signup_mail, monkeypatch, confirmed_second_factor
+):
+    # Hosted mode allows 10 invitations per IP and 15 minutes: refusals send no mail
+    # and must not spend that budget, or the wait would start at 11, not at 21.
+    _in_mode(monkeypatch, confirmed_second_factor, seed_data, "hosted")
+    refusals = [await _invite(client_a_admin, "admin@beta.de") for _ in range(REFUSALS_BEFORE_WAIT)]
+    assert {response.status_code for response in refusals} == {409}
+    assert (await _invite(client_a_admin, _free_address())).status_code == 429
+    throttle_clock.advance(10)
+    assert [(await _invite(client_a_admin, _free_address())).status_code for _ in range(10)] == [201] * 10
+    assert (await _invite(client_a_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_invitation_and_creation_refusals_fill_one_count(client_b_admin, seed_data, throttle_clock, signup_mail):
+    for index in range(REFUSALS_BEFORE_WAIT):
+        attempt = _create_user if index % 2 else _invite
+        assert (await attempt(client_b_admin, "admin@alpha.de")).status_code == 409
+    # Mixing the two routes does not double the bound: each of them waits now.
+    created = await _create_user(client_b_admin, _free_address())
+    invited = await _invite(client_b_admin, _free_address())
+    assert (created.status_code, created.json()) == (429, USER_CREATION_WAIT)
+    assert (invited.status_code, invited.json()) == (429, USER_INVITE_WAIT)
+    assert created.headers["retry-after"] == invited.headers["retry-after"] == str(WAIT_SECONDS)
+
+
+@pytest.mark.asyncio
+async def test_successful_invitations_neither_count_nor_clear_the_refusals(
+    client_a_admin, seed_data, throttle_clock, signup_mail
+):
+    refused = [await _invite(client_a_admin, "admin@beta.de") for _ in range(REFUSALS_BEFORE_WAIT - 1)]
+    assert {response.status_code for response in refused} == {409}
+    # Three successes would trip the wait if they counted, and clear the nineteen
+    # refusals if a success reset the count.
+    assert [(await _invite(client_a_admin, _free_address())).status_code for _ in range(3)] == [201] * 3
+    assert (await _invite(client_a_admin, "admin@beta.de")).status_code == 409
+    assert (await _invite(client_a_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_a_mistyped_colleague_address_never_throttles_an_invitation(
+    client_a_admin, seed_data, throttle_clock, signup_mail
+):
+    own = await _own_address(client_a_admin)
+    for _ in range(3):
+        assert [(await _invite(client_a_admin, own)).status_code for _ in range(2)] == [409, 409]
+        assert (await _invite(client_a_admin, _free_address())).status_code == 201
+        throttle_clock.advance(12 * 60)
+
+
+@pytest.mark.asyncio
+async def test_other_refusals_of_an_invitation_do_not_count(client_a_admin, seed_data, throttle_clock, signup_mail):
+    pending = _free_address()
+    assert (await _invite(client_a_admin, pending)).status_code == 201
+    # A pending invitation of the own organization says nothing about other
+    # organizations: it never counts, however often it is tried.
+    duplicates = [await _invite(client_a_admin, pending) for _ in range(REFUSALS_BEFORE_WAIT + 2)]
+    assert {response.status_code for response in duplicates} == {409}
+    assert {response.json()["detail"] for response in duplicates} == {"Für diese Adresse besteht bereits eine offene Einladung."}
+    assert (await _invite(client_a_admin, _free_address())).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_the_invitation_wait_belongs_to_the_acting_organization_alone(
+    client_a_admin, client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        for _ in range(REFUSALS_BEFORE_WAIT):
+            assert (await _invite(client_b_admin, "admin@alpha.de")).status_code == 409
+        assert (await _invite(client_b_admin, _free_address())).status_code == 429
+
+        # Another organization is not slowed down, and its refusals count for itself.
+        assert (await _invite(client_a_admin, _free_address())).status_code == 201
+        assert (await _invite(client_a_admin, "admin@beta.de")).status_code == 409
+        # A colleague of the waiting administrator is: the bound is the organization's (issue #974).
+        assert (await _invite(second_admin, _free_address())).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_creating_and_inviting_administrators_of_one_organization_fill_one_count(
+    client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    async with _second_administrator(client_b_admin, seed_data["org_b_id"]) as second_admin:
+        invited = [await _invite(client_b_admin, "admin@alpha.de") for _ in range(12)]
+        created = [await _create_user(second_admin, "admin@alpha.de") for _ in range(REFUSALS_BEFORE_WAIT - 12)]
+        assert {response.status_code for response in invited + created} == {409}
+        # The 21st attempt of either form by either administrator waits, in the wording of its form.
+        answers = [
+            (await _invite(second_admin, _free_address())),
+            (await _create_user(client_b_admin, _free_address())),
+        ]
+        assert [(response.status_code, response.json()) for response in answers] == [
+            (429, USER_INVITE_WAIT), (429, USER_CREATION_WAIT),
+        ]
+        assert {response.headers["retry-after"] for response in answers} == {str(WAIT_SECONDS)}
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_refused_invitations_exceeding_the_pool_neither_deadlocks_nor_stalls_others(
+    client_a_admin, client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    import asyncio
+    import time
+    from app.core.db import get_engine
+
+    # More concurrent invitations than the pool has connections: a request that
+    # holds its connection and the organization's exclusive lock must never wait
+    # for a second connection (issue #562).
+    pool = get_engine().pool
+    burst = 2 * (pool.size() + pool._max_overflow) + 10
+
+    async def timed(call):
+        started = time.monotonic()
+        response = await call
+        return response, time.monotonic() - started
+
+    async def other_organization():
+        await asyncio.sleep(0.3)
+        return await timed(client_a_admin.get("/api/users"))
+
+    started = time.monotonic()
+    *answers, (other, other_seconds) = await asyncio.gather(
+        *[timed(_invite(client_b_admin, "admin@alpha.de")) for _ in range(burst)],
+        other_organization(),
+    )
+    seconds = time.monotonic() - started
+
+    responses = [response for response, _ in answers]
+    assert sorted(response.status_code for response in responses) == (
+        [409] * REFUSALS_BEFORE_WAIT + [429] * (burst - REFUSALS_BEFORE_WAIT)
+    ), {(response.status_code, response.text[:80]) for response in responses}
+    refused = [response for response in responses if response.status_code == 409]
+    assert {response.content for response in refused} == {refused[0].content}
+    assert refused[0].json() == SIGNIN_ADDRESS_TAKEN
+    # The test database cancels a lock wait after five seconds.
+    assert seconds < 4, seconds
+    assert other.status_code == 200
+    assert other_seconds < 4, other_seconds
+
+
+# Issue #969: what an organization is told about an invitation depends on its own invitations of
+# the address alone. A recipient still gets at most three invitation mails an hour across all
+# organizations; an organization that would send a fourth is answered like an accepted invitation,
+# and only the mail is held back.
+MAILS_PER_HOUR = 3
+OWN_ADDRESS_BOUND = {"detail": "Zu viele Einladungen für diese Adresse. Bitte versuchen Sie es später erneut."}
+
+
+def _mails_to(signup_mail, address):
+    return [message for message in signup_mail.messages if address in message[2]]
+
+
+def _link_token(signup_mail, address):
+    import re
+    from email import policy
+    from email.parser import BytesParser
+    from urllib.parse import parse_qs, urlsplit
+
+    message = BytesParser(policy=policy.default).parsebytes(_mails_to(signup_mail, address)[-1][0])
+    body = message.get_body(preferencelist=("plain",)).get_content()
+    link = re.search(r"https://signup.example.test/einladung\?token=\S+", body)[0]
+    return parse_qs(urlsplit(link).query)["token"][0]
+
+
+async def _resend(client, invitation):
+    return await client.post(f"/api/users/invitations/{invitation['id']}/resend")
+
+
+def _look(response):
+    """What an answer shows apart from the values that differ per invitation."""
+    return response.status_code, sorted(response.headers), sorted(response.json())
+
+
+async def _pending(client):
+    return {item["email"]: item for item in (await client.get("/api/users/invitations")).json()}
+
+
+@pytest.mark.asyncio
+async def test_an_organization_cannot_tell_that_another_organization_invited_an_address(
+    client_a_admin, client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    from datetime import datetime, timedelta
+
+    shared, nobody = _free_address(), _free_address()
+    first = await _invite(client_a_admin, shared)
+    assert first.status_code == 201
+    for _ in range(MAILS_PER_HOUR - 1):
+        assert (await _resend(client_a_admin, first.json())).status_code == 200
+    assert len(_mails_to(signup_mail, shared)) == MAILS_PER_HOUR
+
+    # B invites the address that A has used up and one that nobody invited: the answers
+    # are the same, with no wait, and the recipient gets no fourth mail within the hour.
+    seen, baseline = await _invite(client_b_admin, shared), await _invite(client_b_admin, nobody)
+    assert (seen.status_code, baseline.status_code) == (201, 201)
+    assert _look(seen) == _look(baseline)
+    assert "retry-after" not in seen.headers
+    assert len(_mails_to(signup_mail, shared)) == MAILS_PER_HOUR
+    assert len(_mails_to(signup_mail, nobody)) == 1
+
+    # What B's own list shows is the same too: the row, its fields and its validity.
+    pending = await _pending(client_b_admin)
+    listed = [pending[shared], pending[nobody]]
+    assert {tuple(sorted(item)) for item in listed} == {tuple(sorted(seen.json()))}
+    assert {item["role"] for item in listed} == {"CLERK"}
+    assert all(item["last_sent_at"] is not None for item in listed)
+    for item in listed:
+        validity = datetime.fromisoformat(item["expires_at"]) - datetime.fromisoformat(item["created_at"])
+        assert abs(validity - timedelta(hours=72)) < timedelta(seconds=1)
+
+    # B's resends behave the same as well: its own bound of three sends per address and hour
+    # (the invitation and two resends) is all it ever meets, and A's sends are no part of it.
+    resent = {
+        address: [await _resend(client_b_admin, invitation) for _ in range(MAILS_PER_HOUR)]
+        for address, invitation in ((shared, seen.json()), (nobody, baseline.json()))
+    }
+    for answers in resent.values():
+        assert [response.status_code for response in answers] == [200, 200, 429]
+        assert answers[2].json() == OWN_ADDRESS_BOUND
+    assert len(_mails_to(signup_mail, shared)) == MAILS_PER_HOUR
+    assert len(_mails_to(signup_mail, nobody)) == MAILS_PER_HOUR
+
+
+@pytest.mark.asyncio
+async def test_one_organization_cannot_block_another_organizations_invitation_beyond_the_mails(
+    client_a_admin, client_b_admin, client_unauth, seed_data, throttle_clock, signup_mail, monkeypatch
+):
+    import secrets
+    from types import SimpleNamespace
+    from app.api import user_invitations
+
+    # The tokens the route mints, to follow the one of an invitation whose mail is held back.
+    minted = []
+    monkeypatch.setattr(user_invitations, "secrets", SimpleNamespace(
+        token_hex=lambda size: minted.append(secrets.token_hex(size)) or minted[-1]
+    ))
+    address = _free_address()
+    blocking = await _invite(client_b_admin, address)
+    for _ in range(MAILS_PER_HOUR - 1):
+        assert (await _resend(client_b_admin, blocking.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+
+    # A is told nothing: it invites, lists and resends like for any address, and its own bound
+    # (the invitation and two resends) is not used up by B's sends. Only the mail stays back.
+    invited = await _invite(client_a_admin, address)
+    assert invited.status_code == 201
+    assert [(await _resend(client_a_admin, invited.json())).status_code for _ in range(MAILS_PER_HOUR)] == [200, 200, 429]
+    assert address in await _pending(client_a_admin)
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+    held_token = minted[-1]  # the link of the last invitation whose mail was held back
+
+    # An hour after the third mail the recipient may get the next one: A's resend sends it, and
+    # its link replaces the one of the invitation whose mail was held back (that one reached nobody).
+    throttle_clock.advance(61)
+    assert (await _resend(client_a_admin, invited.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR + 1
+    link_token = _link_token(signup_mail, address)
+    assert link_token != held_token
+    old = await client_unauth.post("/api/auth/invitation/accept", json={"token": held_token, "password": "InviteePassword789!"})
+    assert old.status_code == 403
+    new = await client_unauth.post("/api/auth/invitation/accept", json={"token": link_token, "password": "InviteePassword789!"})
+    assert new.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_a_recipient_gets_three_invitation_mails_an_hour_across_organizations(
+    client_a_admin, client_b_admin, seed_data, throttle_clock, signup_mail
+):
+    address = _free_address()
+    from_a = await _invite(client_a_admin, address)
+    from_b = await _invite(client_b_admin, address)
+    assert (await _resend(client_a_admin, from_a.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+
+    # Every further send of either organization is accepted and holds its mail back ...
+    assert (await _resend(client_b_admin, from_b.json())).status_code == 200
+    assert (await _resend(client_a_admin, from_a.json())).status_code == 200
+    throttle_clock.advance(30)
+    assert (await _resend(client_b_admin, from_b.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR
+
+    # ... and does not prolong the hold: an hour after the third mail, not after the last
+    # request, the next send mails again.
+    throttle_clock.advance(31)
+    assert (await _resend(client_a_admin, from_a.json())).status_code == 200
+    assert len(_mails_to(signup_mail, address)) == MAILS_PER_HOUR + 1
 
 
 @pytest.mark.asyncio
@@ -1268,3 +1949,6 @@ def test_cleanup_cadence_comes_from_rules(monkeypatch):
     rules = get_deployment_policy().rate_limit_rules
     monkeypatch.setattr(rate_limit, "_attempts", itertools.count(1))
     assert [rate_limit.cleanup_due() for _ in range(rules.cleanup_every)] == [False] * (rules.cleanup_every - 1) + [True]
+
+
+from tests.signup_support import signup_mail as signup_mail  # noqa: E402,F401

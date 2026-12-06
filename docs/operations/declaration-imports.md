@@ -2,8 +2,9 @@
 
 The declaration of division import is an asynchronous workflow that requires review.
 `DeclarationPipeline` is the fixed, deterministic manager: it runs a bounded local
-precheck, fixed extraction passes, local validations and at most one bounded vision
-recheck. It is not a freely autonomous agent. Document pages, OCR text and model
+precheck, reads every page without a text layer with the reading model, runs fixed
+extraction passes, local validations and at most one bounded vision recheck. It is not a
+freely autonomous agent. Document pages, page transcripts and model
 responses are **untrusted data**; they receive no tools, no action sink and no
 permission to change data. Only **Human Approval** promotes a reviewed draft into
 canonical property, unit or rule data.
@@ -21,16 +22,23 @@ eingerichtet. Bitte wenden Sie sich an Ihre Administration.”
 ## Operating Flow and Model Matrix
 
 ```text
-PDF -> local precheck/OCR -> textual Luna passes -> local evidence/domain validation
+PDF -> local precheck (structure, text layer, limits)
+       -> each page without a text layer: rendered locally, one at a time, as PNG
+          -> reading model ("Dokumente einlesen") -> page transcript
+       -> extraction passes on text-layer text and transcripts -> local evidence/domain validation
        -> RouterDecision(NONE | HUMAN_REVIEW | VISION_RECHECK)
-       -> only selected, locally rendered PNG pages to Mini
+       -> only selected, locally rendered PNG pages to the extraction model
        -> re-validation -> NEEDS_REVIEW -> Human Approval
 ```
 
-| Purpose | Model / reasoning | Permitted input | Limit |
+Which model does what is the organization's choice in Einstellungen (ADR 0017); no model
+is named here by the product:
+
+| Purpose | Model | Permitted input | Limit |
 | --- | --- | --- | --- |
-| regular extraction (`inventory`, `extract_core`, `extract_rules`, `reconcile`) | `gpt-5.6-luna`, `medium` | bounded text/OCR batches or structured intermediate results | no images, no tools, no `previous_response_id` |
-| Vision recheck | `gpt-5.4-mini`, `none` | only locally rendered PNG pages selected by `RouterDecision`, plus bounded context | no regular Luna passes with images; a rendering failure is fail closed |
+| page reading (`read_page`, [Reading stage](#reading-stage-adr-0017)) | the reading model, „Dokumente einlesen“ (`document_model`) | one locally rendered PNG page per request | only pages without a usable text layer; no tools, no fallback to another model |
+| regular extraction (`inventory`, `extract_core`, `extract_rules`, `reconcile`) | the extraction model, „Informationen extrahieren“ (`model`) | bounded text batches (text layer or transcripts) or structured intermediate results | no images, no tools, no `previous_response_id` |
+| Vision recheck | the extraction model | only locally rendered PNG pages selected by `RouterDecision`, plus bounded context | no regular passes with images; a rendering failure is fail closed |
 | Eval candidates | Luna `low`, Terra and Luna with Mini router | exclusively the same gold set | no automatic promotion and no production routing |
 
 The local `route_escalation` router uses only reproducible signals. It is not a learned
@@ -61,21 +69,42 @@ permitted provider failures is passed there, only `HUMAN_REVIEW` is permitted.
 
 A maximum of **25 MiB** applies per PDF (`HV_DECLARATION_MAX_PDF_BYTES`), and by
 default ten documents and 500 pages per import. The precheck rejects unreadable,
-encrypted or active PDFs as well as embedded files. It uses the text layer first and
-OCR only when needed.
+encrypted or active PDFs as well as embedded files. It uses the text layer first; a page with
+fewer than `HV_DECLARATION_TEXT_MIN_CHARS` (40) characters of it is read by the reading model
+instead. There is no local text recognition in this path. The page count and pixel
+bounds of all such pages of all documents of the import are reserved in the precheck, before the
+first model call, so that an import over a bound costs no reading at all. The `HV_DECLARATION_OCR_*` keys keep their names and now bound the rendering
+for the reading model.
 
 | Area | Default limit |
 | --- | ---: |
-| OCR resolution / time per page | 180 DPI / 30 seconds |
-| rendered pixels per page | 20,000,000 |
-| temporary OCR data per import | 256 MiB |
-| OCR pages / pixels per import | 200 / 400,000,000 |
+| render resolution / time per page for reading | 180 DPI / 30 seconds |
+| rendered pixels per page (render bound) | 20,000,000 |
+| pixels of a page image sent to the reading model | 4,000,000 (a larger render is scaled down, never refused) |
+| temporary render data of one page render (released when the render ends) | 256 MiB |
+| pages / pixels read per import | 200 / 800,000,000 (counted from the page size at 180 dpi before scaling to the render ceiling: an A4 page counts 3,132,240 pixels, so 200 A4 pages and the rechecks fit; larger formats reach the bound earlier, A3 at page 128) |
 | precheck deadline | 600 seconds |
 | provider pages / characters per batch | 20 / 80,000 |
-| input / output tokens per import | 500,000 / 60,000 |
-| output tokens per provider call | 12,000 |
+| input / output tokens per import | 2,500,000 / 500,000 |
+| output tokens per provider call | 24,000 |
 | recheck pages / recheck calls | 12 / 2 |
-| candidates / estimated import cost | 5,000 / 1.00 USD |
+| candidates / estimated import cost | 5,000 / 3.00 USD |
+
+The per-call allowance (`HV_DECLARATION_PROVIDER_MAX_OUTPUT_TOKENS_PER_CALL`) applies to
+every model request of an import: reading a page, the three extraction passes, reconciliation
+and a recheck. A request gets the smaller of the allowance and what the import has left of its
+output tokens, so the last request can get less. Before each request the worker reserves its
+worst-case cost, with the output at that allowance and the model's price, and does not send a
+request whose reservation would exceed the import's cost limit.
+
+The request timeout is a separate bound, and a long answer needs a long timeout. A model
+writes about 90 output tokens per second (measured on staging), so an answer of 24,000
+tokens takes about 270 seconds. Unless the organization saves its own **Zeitlimit pro
+Anfrage** in its AI settings, a request may take 60 seconds
+(`HV_DECLARATION_PROVIDER_TIMEOUT_SECONDS`) with OpenAI or Anthropic and 180 seconds with an
+OpenAI-compatible API. An organization whose imports need answers of this length to complete
+sets a timeout above 270 seconds; a request that runs out of time fails with
+`PROVIDER_TIMEOUT`.
 
 Every **Evidence-Quote** must appear locally on the exact
 `(document_key, pdf_page)` given. The validator normalizes Unicode, line breaks,
@@ -88,9 +117,167 @@ ledger, logs or tickets either.
 Common precheck errors are `PDF_SIZE_LIMIT_EXCEEDED`,
 `PDF_PAGE_LIMIT_EXCEEDED`, `PDF_UNREADABLE`, `PDF_ENCRYPTED_FORBIDDEN`,
 `PDF_ACTIVE_CONTENT_FORBIDDEN`, `PDF_EMBEDDED_FILES_FORBIDDEN`,
-`OCR_UNAVAILABLE`, `OCR_TIMEOUT`, `OCR_FAILED`,
+`PAGE_RENDER_UNAVAILABLE`, `PAGE_RENDER_TIMEOUT`,
 `OCR_RENDERED_PIXELS_LIMIT_EXCEEDED`, `OCR_IMPORT_PAGE_LIMIT_EXCEEDED` and
-`OCR_IMPORT_PIXEL_LIMIT_EXCEEDED`.
+`OCR_IMPORT_PIXEL_LIMIT_EXCEEDED`; the render bounds keep their historical `OCR_` prefix.
+`OCR_TIMEOUT`, `OCR_UNAVAILABLE` and `OCR_FAILED` are no longer produced; imports that stored
+`OCR_TIMEOUT` before 0196 keep it and stay retryable.
+
+### The inventory against the documents of the import
+
+The inventory passes (the first pass over every batch) answer which documents the import holds and how they
+relate. The instruction and the request schema tell the model what an entry is: one entry for every uploaded
+file, under that file's `document_key` as it is labelled on the pages, and no entry for any other key. A PDF that holds
+several deeds (a declaration with its amendments, supplements or plans) is still one entry, typed and titled by its
+main deed; a deed inside a file gets no entry and no relation of its own, and the extraction passes still read every
+page of the file. What a user sees is that file as one document of the import: the review's document relations come
+only from these entries, between two uploaded files, and a relation to a document that was not uploaded is the hint
+described below ([Inventory keys](#organization-settings-0178) says how each transport enforces this).
+
+The merged answer is checked against the import's documents right after the passes, before the first
+`extract_core` call, so that an answer that cannot belong to the import costs no extraction request (no
+reservation is made, none is left in the run's usage). Since the request schema allows only the keys of the
+request, this check is the last defence for an answer that got past it:
+
+- An entry whose own `document_key` is not a document of the import fails the import with
+  `UNKNOWN_INVENTORY_DOCUMENT`; a document of the import without an entry fails it with
+  `MISSING_INVENTORY_DOCUMENT`. Both are final (no `RETRY_WAIT`); the import page explains them in German and
+  names the next step (start a new import, contact the operator if it repeats).
+- A **relation** (`AMENDS`, `SUPPLEMENTS`, `REFERENCES`) whose `target_document_key` is not a document of the
+  import is no failure: a declaration regularly names documents that were not uploaded (an Aufteilungsplan, an
+  earlier deed, a Nachtrag), and the name the model gave a target may match none of the uploaded ones. The relation
+  is left out of the inventory that every later step reads (reconciliation, evidence validation, the relation
+  candidates), so no candidate is created for it, and the run records one issue per left-out relation, code
+  `DOCUMENT_RELATION_TARGET_UNMATCHED`, severity `INFO`, bound to no candidate (`candidate_id` is null;
+  `details_json` holds `document_key` and `pdf_page` of the relation's evidence where the answer names a page of
+  the import). Its German text names the document the relation was read in, the relation in plain words (`ändert`,
+  `ergänzt`, `verweist auf`) and the other document as the answer names it, and says that the reference could not
+  be matched to an uploaded document and the relation was not taken over; it does not say that the document was
+  not uploaded, because the pipeline cannot know that. The review page lists such issues in „Hinweise zum Import“;
+  they never block the approval. The evidence of a left-out relation is not validated, so it cannot fail the import.
+  The text is not fixed: it quotes the name the model gave for the target (up to 120 characters) and the title or
+  file name of the source document. These rows are stored in `declaration_candidate_issue` like the import's other
+  evidence, exported and erased with it, and nothing logs them.
+
+## Reading Stage (ADR 0017)
+
+`DocumentReadingProvider.read_page` (`declarations/provider.py`) takes one rendered PNG page
+(media type, document key, original page number) and the reading model and returns a
+`PageTranscript`: ordered text, table (rows of cells) and unreadable blocks that copy what is
+visible and mark what cannot be read (`[unreadable]`) without interpreting it. Prompt `reading-v1`
+and schema `reading-1` are versioned constants; the caller assigns the page identity. The
+OpenAI, compatible and Anthropic transports of ADR 0014 implement it with the organization's one
+provider, endpoint, timeout and key. One page is one request; a failed page is read again alone.
+
+- **Both models are needed.** The import runs only when the organization has the switch, a key,
+  the extraction model and the reading model. Without the reading model drafts, uploads and
+  starts answer `DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING`, the worker leaves queued imports
+  untouched, and a job that nevertheless reaches the reading stage ends with
+  `DOCUMENT_MODEL_NOT_CONFIGURED`. Uploaded originals stay.
+- **No fallback.** A model that cannot take the image (recognised by the status 415 or, for a 400
+  or 422, by the structured identifiers of the provider's error object, its `param` naming the image
+  part or an image `code`; never by message text) ends the job with
+  `PROVIDER_IMAGE_INPUT_UNSUPPORTED`; any other rejected request with `OPENAI_REQUEST_FAILED`, as in
+  the extraction passes; a refusal with `PROVIDER_REFUSAL`, an answer that did not complete with `PROVIDER_INCOMPLETE` and a
+  completed but malformed answer with `PROVIDER_SCHEMA_FAILURE`. The application
+  never switches model or provider. A reading failure ends the run; the job is `RETRY_WAIT` for
+  a retryable code and `FAILED` otherwise.
+- **Metering.** Before each call the worker reserves the page at the reading model's price (an
+  image from its pixel dimensions by the provider's documented formula) in the same ledger as the
+  extraction passes, so reading and extraction count together against the per-import token and
+  cost limits and the organization's monthly limit (`IMPORT_TOKEN_BUDGET_EXCEEDED`,
+  `IMPORT_COST_BUDGET_EXCEEDED`, `ORGANIZATION_AI_BUDGET_EXCEEDED`). A failed call keeps the
+  usage the provider reported; when it reported none, the reservation stays recorded, unless the request provably never
+  left the host (`ProviderFailure.not_sent`: the name did not resolve, the endpoint guard refused the address or the
+  connection could not be made), which gives its reservation back. An
+  unpriced model is not limited and shown as „kein Preis bekannt“. The token limits (2,500,000
+  input, 500,000 output) are sized for the 200 dense scanned pages the page limit permits, with the
+  derivation beside them in `app/core/config.py`; the cost limit of 3.00 USD stays the money guard
+  and is reached first on a dearer model. The upload limit of 25 MiB per PDF bounds a large scan
+  first: 200 pages in high resolution can exceed it before the page limit is reached. The
+  organization's monthly limit counts a running import at its cap when its extraction model or its
+  reading model is priced. A running import therefore holds up to the per-import cost limit (3.00 USD)
+  against the monthly limit, and an organization whose monthly limit is lower cannot start an import
+  with a priced model: start and retry refuse it with `ORGANIZATION_AI_BUDGET_EXCEEDED`, checked for the
+  extraction and for the reading model.
+- **Resume.** Each finished page transcript is saved with the call's settled usage in one
+  transaction (`declaration_page_reading`, migration 0196; working data of the import, written by
+  the worker only). A transcript is kept as long as the import's documents, until the organization
+  is erased; nothing deletes it earlier. It is not part of the organization export
+  ([export](organization-export.md)), so after a restore the evidence re-check of a scanned import
+  in the recorded evaluation is `UNAVAILABLE`. A resumed job neither asks for nor pays for a page it
+  already holds. A job keeps the extraction and reading
+  model of its first run (`declaration_extraction_run.model_name`, `document_model_name`): a
+  settings change applies to new jobs only.
+- **Outcome on the import screen.** Every failure above has a German sentence in
+  `pages/DeclarationImportPage.tsx` (the one map of job codes to text): what happened, that the
+  uploaded original is kept and nothing was applied, and what to do (choose another model, reduce
+  the import, contact the operator). An unknown code shows only the generic sentence, never the
+  code.
+- **Cost view.** `GET /api/declaration-imports/{id}` lists per run the stages `READING` and
+  `EXTRACTION` (model, usage status, reported and conservatively recorded tokens, cost or none for an
+  unpriced model) built from the pass ledger (`pass_id` `read_page` for reading) and the run row; a
+  stage that made no call, such as the reading of a text-layer document, has no entry. A stage shows
+  only what its ledger entries report. What the run total holds beyond that (a reservation that no
+  entry attributes, for example of a call that was cancelled) is the separate `unassigned` item
+  (tokens and cost, or no cost when a model of the run has no price), never assigned to a stage by
+  inference; it is absent when zero. The stages and `unassigned` add up to the run's tokens and cost.
+  The import and review screens show them as „Dokumente einlesen“, „Informationen extrahieren“ and
+  „Nicht zugeordnet“ before the run total.
+- **Status of a started import.** The same `GET /api/declaration-imports/{id}` (and the answers of
+  `POST …/start` and `POST …/retry`) carries what the import page shows while the import runs:
+  `status_label` (the German status line), `started_at` (when the start or the last retry was
+  recorded) and `steps`, each with `label`, `state` (`DONE`, `RUNNING` or `WAITING`), `detail` (what
+  the step counted, such as „12 Seiten gelesen“) and `elapsed_seconds` (only the running step). There
+  is no percentage and no raw stage name: `progress_percent` and `current_stage` stay in the table
+  but leave the response. `declarations/progress.py` holds the one table of German labels (every status the
+  database allows, every kind of pass the ledger accepts and the steps) and derives the steps from
+  recorded data only: the import's status, the passes of its open run (the last run once the import
+  has finished) and the saved page transcripts. A step is running only while the status names it
+  (`PREFLIGHT` runs „Dateien prüfen“, or „Seiten lesen“ once a page of this run was read; `EXTRACTING`
+  runs „Angaben auslesen“; `RECONCILING` runs „Angaben abgleichen“). „Seiten lesen“ is listed only for an
+  import of which a page was read, so a text-layer document has no such step. The count of a step is
+  the number of recorded rows: transcripts saved for the import (any run) for the reading, finished
+  model requests of the open run for the two others (an attempt that failed is not counted). The pass
+  ledger row of a call is written when the call has ended, so the page cannot tell which call of a
+  stage is in flight, and the page names stages, not single calls. The time of the running step counts
+  from the last row the run recorded for an earlier step, or from the start of the run, to the moment
+  of the answer; the page counts on from that figure until its next poll. A queued import waits
+  („Wartet auf Verarbeitung“), a `RETRY_WAIT` import says that a new attempt is scheduled; a `FAILED` or
+  `CANCELLED` import lists no steps and keeps its failure text. A test fails when a status, a stage
+  written to `current_stage` or a pass kind has no label
+  (`tests/test_declaration_import_progress.py`).
+- **Meldungen: finding an import again.** A user who left the status page finds the import under „Meldungen“, an entry in the
+  top bar of every page with the number of Meldungen and a list at `/meldungen`; the status page says so
+  („Unter Meldungen finden Sie den Import wieder.“). `GET /api/meldungen` (`api/meldungen.py`, `services/meldungen_service.py`)
+  returns `{items}`, each item with `kind` (`DECLARATION_IMPORT`, or `INTAKE_BATCH` for a Posteingang batch, see the
+  [inbox runbook](inbox-review-chain.md#meldungen-of-a-batch)), `id`, `title`, `subject` (the property's name, or „Neues Objekt:“ and the
+  titles of the import's documents), `state` (`WAITING`, `RUNNING`, `REVIEW`, `FAILED`), `state_label`, `at` (the time the status page names as
+  „Gestartet“, absent when no start was recorded), `target` (a path of the application) and `stage` (absent for an import). Nothing is stored
+  for it: no table, no read state (migration 0204 adds only an index); the count in the frame is the number of items. A kind adds its source
+  in the service and its rows join the same answer.
+  - *Whose.* Only the imports the signed-in user started (`declaration_import.initiated_by`), whatever the role: another user of the
+    organization, an administrator included, and another organization get nothing of them. An import the user may no longer read
+    (`property_import_runtime_access(…, 'read')`, as the import page checks it) is left out. The import pages need the role
+    `OWNER_ADMIN` or `CLERK`; the route is open to every member of the organization and answers a `READ_ONLY` user, whose pages would
+    refuse, with an empty list instead of a refusal, so that the frame can ask on every page.
+  - *Which.* `MELDUNG_STATES` in `declarations/progress.py` decides every status the database allows: `QUEUED` and `RETRY_WAIT` are
+    `WAITING`; `PREFLIGHT`, `EXTRACTING`, `RECONCILING` and `APPLYING` are `RUNNING` (the text is „Läuft:“ and the step the status page names,
+    for `APPLYING` „Wird übernommen“); `NEEDS_REVIEW` is `REVIEW` („Wartet auf Ihre Prüfung“, the target is the review page); `FAILED`
+    is `FAILED` („Verarbeitung fehlgeschlagen“). A `DRAFT` that was never started, an `APPLIED` and a `CANCELLED` import are no Meldung
+    and leave the list. All other words are the status page's own, from the same table.
+  - *Weight.* At most 50 items, newest start first. One query reads the imports with the property's name and the start time; the
+    document titles of imports of a new property are one more query, and only a running import also reads its runs, ledger rows and
+    saved page transcripts (once for all running imports) so that its step is named as its status page names it. The query is served by
+    `ix_declaration_import_org_initiator_status` (migration 0204, `organization_id, initiated_by, status`), so it reads the user's open
+    imports and not every import the organization ever created. A call by a user with no open import costs eleven short statements in two
+    transactions: four to authenticate (the session's principal, the tenant and the user, the organization's deletion and second-factor
+    state), five for the live principal check of the data transaction (the tenant and the user, the shared ACL lock, the live role, the
+    principal again), the one query of the list and the one call of `intake_batch_progress`, the Posteingang's source, which reads the user's
+    newest batches through their indexes (see the [inbox runbook](inbox-review-chain.md#meldungen-of-a-batch)). The frame asks on every navigation and, while a Meldung waits or runs and the tab is
+    visible, every 20 seconds, until a request fails or the answer has not changed for 15 minutes (`MELDUNGEN_POLL_END_MS`, so an import
+    that stays queued because no worker runs does not keep a tab asking); the next navigation, a status change an import page reports and
+    showing the tab again ask once more (no websocket, no push).
 
 ## Provider Failures, Recovery and Safe Telemetry
 
@@ -100,15 +287,16 @@ not be merged into a single “four outcomes” schema:
 | Class | Handling |
 | --- | --- |
 | `PROVIDER_REFUSAL` | no schema repair and no data retransmission; existing worker policy |
-| `PROVIDER_INCOMPLETE` | its own bounded worker retry; no schema repair |
-| `PROVIDER_SCHEMA_FAILURE` | exactly one schema-only repair with the same bounded input; afterwards a final failure |
+| `PROVIDER_INCOMPLETE` | the provider's answer did not complete; no schema repair, whatever usage is left. The failure keeps the reported usage (every stage books it as consumed, not as the reservation) and, for the declaration passes, the request id and returned model of the pass ledger row; without reported usage the reservation stays booked. An answer that the native OpenAI response reports as cut off at the output limit (`incomplete_details.reason` is `max_output_tokens`) is final, because the same allowance cuts the identical request off again: the failure is not retryable, the declaration worker ends the import `FAILED` after that run (no `RETRY_WAIT`, no new run) and the reading stage of an import ends the same way. Every other incomplete answer (another reason, no reason, the compatible and Anthropic transports) is retryable: `RETRY_WAIT`, a new run after five minutes, at most `declaration_max_attempts` runs. The invoice and inbox stages end the attempt as `failed` for both, whatever the flag says. `POST /api/declaration-imports/{id}/retry` decides by the stored error code, so it still accepts a `FAILED` import with this code; the user's explicit retry pays the requests again |
+| `PROVIDER_SCHEMA_FAILURE` | a completed answer that is not the schema's JSON: exactly one schema-only repair with the same bounded input, only when the first answer reported its usage and that leaves room in the call's original output allowance (the repair may use what the first answer left); without usage, or with the allowance used up, no repair, and a final failure |
 | `PROVIDER_TIMEOUT`, `PROVIDER_CONNECTION_ERROR`, `PROVIDER_RATE_LIMIT`, `PROVIDER_SERVER_ERROR`, `OPENAI_REQUEST_FAILED` | transport group; retryability follows the individual stable code and the worker policy |
 | `PROVIDER_USAGE_INVALID` (concretely `OPENAI_USAGE_INVALID` in the OpenAI adapter) | separate usage metering; cost/usage contract fails closed, no publication |
 
 The worker claims jobs per tenant with a lease, token and generation.
-Heartbeats extend only the current generation. Preflight OCR and selected-page
-recheck rendering run off the event loop so the heartbeat can renew the lease
-during local processing. They share the existing preflight deadline and resource
+Heartbeats extend only the current generation. Preflight, page rendering for
+reading and selected-page recheck rendering run off the event loop, and the reading
+requests are awaited while the heartbeat keeps running, so the lease is renewed
+during local processing and during a slow model call. They share the existing preflight deadline and resource
 budgets. On cancellation or lease loss, the worker waits for the active local
 operation and its temporary-file cleanup before releasing its processing slot.
 The interrupted operation's result is discarded.
@@ -169,7 +357,7 @@ The Python and DB contracts must therefore be changed together.
 Only technical metadata is permitted, such as pass ID, attempt number, model,
 reasoning effort, prompt/schema/harness version and hash, token partition,
 estimated cost, latency, retry counter, `route_action`, reason codes and
-failure class. Not permitted are prompt text, OCR/PDF text, quote, image,
+failure class. Not permitted are prompt text, page transcript/PDF text, quote, image,
 response body, local path, tenant/property/user ID, headers, API key and
 exception text. Status endpoints stay with their aggregated metadata.
 
@@ -181,17 +369,32 @@ stable key contains only model, pass, and prompt, schema and
 harness version/hash. Mini receives **no** explicit caching. Its cache-write multiplier is the documented `1.25` constant in `core/ai_models.py`, not an environment setting.
 
 Costs are calculated conservatively from ordinary input, cached input,
-cache write and output tokens. Invalid partitions, negative
-counters or unsupported cache writes for Mini fail closed to
-`PROVIDER_USAGE_INVALID`; a cheaper estimate does not justify a loss of
-quality.
+cache write and output tokens. Invalid partitions (cached plus cache-write
+tokens above the input tokens) and negative or non-integer counters fail
+closed to `OPENAI_USAGE_INVALID`, for a priced and an unpriced model alike.
+A priced model without a documented cache-write rate (Mini) that reports cache
+writes fails closed to `OPENAI_CACHE_WRITE_UNSUPPORTED`, because its writes
+would count at zero. A model without a price (no entry in `core/ai_models.py`;
+the settings card says „kein Preis bekannt“) is metered with zero rates, so its
+cost stays unknown and there is no estimate that cache writes could
+under-state: a response of such a model that reports cache writes is accepted
+and no cost is booked, as for every other call of an unpriced model. The pass
+ledger stores its input, cached, cache-write and output tokens as reported; the
+invoice and inbox ledger (`invoice_model_call`) stores its input and output
+tokens. A cheaper estimate does not justify a loss of quality.
 
 An organization administrator enters the OpenAI key in **Einstellungen**. The key
 is encrypted at rest using the deployment session secret, never returned by the
-API, and never included in logs, product archives or tickets. The same selected
-model is used for extraction, escalation and Q&A. Each request/job reads the current
-organization settings; clients are closed after the request/job. Only after the local
-precheck are bounded, permitted page contents sent to the provider.
+API, and never included in logs, product archives or tickets. Rotating
+`SESSION_SECRET` therefore makes every stored key unreadable until each
+organization re-enters its key (the known 503 message); the declaration import
+worker skips such organizations with one `AI_KEY_UNREADABLE` log line per
+organization and keeps claiming for the others instead of stalling their queue. The extraction
+model is used for extraction, escalation, vision recheck and Q&A; a second model reads the pages
+(see [Reading Stage](#reading-stage-adr-0017)). Each request reads the current organization
+settings; a job keeps the two model identities of its first run; clients are closed after the
+request/job. Only after the local precheck are bounded, permitted page contents (text of
+the text layer and, for pages without one, the rendered page image) sent to the provider.
 `store=false` is set, **is not ZDR** and triggers no retention commitment.
 API data is not used for training by default; without approved extended controls,
 abuse monitoring may retain content for up to 30
@@ -208,13 +411,21 @@ Conflicts remain `NEEDS_CLARIFICATION`; the system gives no legal advice. MEA
 (co-ownership shares, Miteigentumsanteile) are to be treated as numerator/denominator;
 a scale is never silently supplemented or converted.
 
+Every saved decision raises the draft revision, and the server refuses a decision that carries an older one with
+409 `STALE_DRAFT_REVISION`. The review page therefore sends one decision at a time: it disables the decision buttons of
+all proposals until the reload after the previous decision has delivered the new revision, so reviewing proposals one
+after the other never collides with itself. The revision is the draft's, not the proposal's, because the review receipts
+and the approval are bound to the whole reviewed state; the refusal remains for a change made elsewhere (a second browser
+tab) and the page then reloads the draft.
+
 ## Worker Network Boundary
 
 In production, `backend` remains an internal Docker network: database,
 migration and bootstrap are exclusively there, the API additionally only in the
-shared Traefik network. Only the declaration worker is additionally attached
-to the project-local non-internal network `egress`; it is never attached to Traefik and
-no service publishes host ports. Its explicit Docker gateway
+shared Traefik network. Only the two workers that call the organization's provider, the declaration
+worker and (in the retained local production configuration) the invoice worker, are additionally attached
+to the project-local non-internal network `egress`; they are never attached to Traefik and
+no service publishes host ports. Their explicit Docker gateway
 priorities are `backend: 0` and `egress: 1`: the default route gateway is
 therefore in the egress network, and the database remains reachable exclusively via
 `backend`.
@@ -355,7 +566,7 @@ workers, closes running extraction records, and preserves source originals and
 persisted budget reservations. Both pipeline- and heartbeat-origin cancellation
 are reported as permission changes. Already-dispatched provider work cannot be
 recalled; its output cannot publish after revocation. No database transaction is
-held across PDF parsing, OCR or provider I/O. Populated downgrade refuses to erase
+held across PDF parsing, page rendering or provider I/O. Populated downgrade refuses to erase
 queue history; repair forward. Worker readiness requires the new queue column.
 
 This is an organization-level live-principal prerequisite. It does not grant a
@@ -530,15 +741,59 @@ prices are enforced; unknown-price models remain selectable and the page explain
 that they are not limited. Known requests explicitly use the standard service tier
 and no implicit SDK retry. Monetary unknowns are recorded as unpriced zero estimates,
 not as a claim that OpenAI is free. Token/time limits remain bounded. The extraction
-harness version is `7`, with wire schema version `2`. The compatible Chat
-Completions adapter records its separate harness version `9`. The native OpenAI
-adapter converts only the two known, disjoint `kind` unions to `anyOf` after the
-SDK's strict-schema transformation. Parsing, reservations and schema fingerprints
-use that same wire model. Offline SDK checks verify serialization. Live provider
-acceptance is a separate check. Pass metadata uses `default` when reasoning is
-omitted for a model with no known effort contract.
+harness version is `7` (compatible endpoints `9`, Anthropic fingerprint `v6`), with wire schema version `3`. The adapter converts only
+the two known, disjoint `kind` unions to `anyOf` after the SDK's strict-schema
+transformation. Parsing, reservations and schema fingerprints use that same
+wire model, except for the inventory pass, whose request narrows an entry's
+`document_key` to the keys of the request while its fingerprint stays on the
+model without that narrowing (see "Inventory keys" below); inherited local
+validation remains unchanged. Offline SDK transport
+checks verify serialization, not live provider acceptance. Pass metadata states the
+reasoning effort that the answered request carried (`default` when none was sent, see below).
 
-Prompt version `declaration-v3` supplies the exact fixed-core subject-prefix and
+The native OpenAI adapter receives each response through the SDK's `responses.create`, with the request body
+the SDK's `responses.parse` sent before, and validates usage, refusal and completion before it parses the output
+text with the SDK's own parser: `parse` validates the text first, so an answer cut off in the middle of its JSON
+raised there and lost its status and usage. The compatible and Anthropic transports are unchanged. The version `5`
+changes the harness fingerprint of the native requests and, for `gpt-5.6-luna`, their explicit prompt-cache key, so the
+first request of each pass after an upgrade writes a new cache prefix; a stored run keeps the harness version it ran with.
+
+**Reasoning effort (native OpenAI requests).** Every request of the native adapter, in every stage that uses it (the
+declaration passes, the page reading, the invoice extraction and the inbox extraction), carries a reasoning effort:
+`medium` for `gpt-5.6-luna`, `none` for `gpt-5.4-mini` and `low` for every other model, because a model that reasons
+spends its reasoning tokens on the same output allowance as its answer. The effort is a documented constant, not a
+setting (an effort passed when the adapter is constructed, which no deployed path does, still wins). When OpenAI rejects exactly that
+parameter, the same request is sent once more without it, inside the same call: the rejection is a 400 whose error
+object names the request field `reasoning` or `reasoning.effort` and whose `code` is `unsupported_parameter`,
+`unsupported_value`, `invalid_value` or `unknown_parameter` (the structured fields, never the message text). The rejected request was not
+processed and reports no usage, so the call keeps its one reservation and is settled at the usage of the request that
+was answered; a failure of the second request is classified as any other, and a schema repair after the fallback
+does not send the parameter again. The rule is the same for every model, so `gpt-5.6-luna` and `gpt-5.4-mini` are retried
+without the effort only when their own request is rejected by those structured fields. The pass ledger row states the
+effort of the answered request: `low` (or the model's known effort), and `default` for a request that was sent without
+one, as after the fallback. The compatible and Anthropic transports never send a reasoning parameter. The version `6`
+changes the harness fingerprint and the explicit prompt-cache key of `gpt-5.6-luna` requests in the same way as the
+version `5` did; the cache key does not name the effort, so the fallback request keeps the key of the rejected one.
+
+**Inventory keys (harness `7`, schema `3`, prompt `declaration-v5`; issue #876).** Every request of the inventory pass
+names the keys it may be answered with. The request of each batch carries the instruction (`INVENTORY_PROMPT`) and a
+schema in which an entry's `document_key` allows exactly the `document_key` labels of the pages of that request, so a
+batch that holds only some pages of a file still answers with that file's key; `target_document_key` stays free text.
+This holds for the native OpenAI, the compatible and the Anthropic transport alike. The reservation is estimated over
+that schema, and an answer with another key is a schema failure like any other (one repair request, then
+`PROVIDER_SCHEMA_FAILURE`), also from a server that does not enforce the schema, because the answer is validated
+against the same type. The fingerprints of the pass (`schema_sha256`, `harness_sha256`, the cache key) stay those of
+the static contract: the keys of a request are request data like its pages and differ with every import, and a
+fingerprint that followed them could no longer be compared between two imports of the same case (the recorded
+evaluation compares them). The pass ledger therefore shows one `schema_sha256` for the inventory of every import.
+A run keeps the prompt, schema and harness version it ran with. An import that ran under the earlier versions and is
+retried after the deploy opens a new run under the current ones and asks for its inventory again (no model answer is
+stored); the earlier run and its ledger rows are not changed. The first request of each pass after an upgrade writes a
+new cache prefix.
+
+Prompt version `declaration-v4` (kept by `declaration-v5`) also tells the extraction passes that a page may be a
+transcript with `[table]` blocks and `[unreadable]` markers (the reading stage's own prompt
+is `reading-v1`). It supplies the exact fixed-core subject-prefix and
 field pairs to core extraction, reconciliation and recheck. The instructions
 and local validator read one immutable contract. Draft conversion, validation,
 and review recognize both bare keys such as `property` and qualified keys such
@@ -637,7 +892,7 @@ To compare saved captures without database or provider access, run from `backend
 with absolute report paths:
 
 ```sh
-uv run --locked --extra dev --extra ops --extra ocr python - "$BASELINE_REPORT" "$CANDIDATE_REPORT" <<'PY'
+uv run --locked --extra dev --extra ops python - "$BASELINE_REPORT" "$CANDIDATE_REPORT" <<'PY'
 import json, sys
 from app.evals.recorded_import import load_recorded_report, compare_recorded_reports
 comparison = compare_recorded_reports(load_recorded_report(sys.argv[1]), load_recorded_report(sys.argv[2]))

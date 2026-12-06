@@ -18,8 +18,8 @@ from app.core.security import create_session_token
 from app.main import app
 from app.services.payment_service import PaymentService
 from tests.financial_coverage_helpers import attest_fixture
-from tests.test_invoice_extraction_worker import worker_tenant  # noqa: F401
-from tests.test_financial_scope_boundary import scope_seed  # noqa: F401
+from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
+from tests.test_financial_scope_boundary import scope_seed as scope_seed
 from tests.test_scoped_account_statements import statement_fixture, client as scope_client
 
 pytestmark = pytest.mark.asyncio
@@ -157,7 +157,7 @@ async def cost_assignment_graph(api, property_id, *, scope_id=None):
     assert (await api.post(f'/api/cost-entries/{cost}/confirm')).status_code == 200
     response = await api.post('/api/bank-accounts', json={
         'property_id': str(property_id), 'accounting_scope_id': scope_id,
-        'account_type': 'LAUFEND', 'label': 'Electricity instalments',
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Electricity instalments',
     })
     assert response.status_code == 201, response.text
     bank = response.json()['id']
@@ -416,7 +416,7 @@ async def test_later_scope_classification_cannot_separate_matched_bank_and_cost(
     successor = corrected.json()['id']
     assert (await api.post(f'/api/cost-entries/{successor}/confirm')).status_code == 200
     account = await api.post('/api/bank-accounts', json={'property_id': str(ids['property']),
-        'account_type': 'LAUFEND', 'label': 'Second legacy account'})
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Second legacy account'})
     assert account.status_code == 201, account.text
     another = await transaction(bank_db, {**ids, 'bank': uuid.UUID(account.json()['id'])}, amount='-1.00')
     scopes = []
@@ -750,14 +750,15 @@ async def test_real_target_mismatches_and_foreign_target(bank_seed, bank_db, see
 @pytest.mark.parametrize('write_grant', [False, True])
 async def test_scoped_matching_and_booking_respect_exact_grants_and_units(migrator_session, scope_seed, bank_db, write_grant):
     ids = await statement_fixture(migrator_session, scope_seed, 'lease')
-    # The existing report fixture has 500+100 Soll and 100 already paid in June.
+    # The existing report fixture has 500+100 Soll a month; June's rent was paid twice over (100 and 900 into the two
+    # scopes), so July is the month with a full 500+100 open.
     await bank_db.execute(text("UPDATE person SET iban='DE89370400440532013000' WHERE id=:person"),ids)
     await bank_db.commit()
-    tid = await transaction(bank_db,ids,amount='500.00')
+    tid = await transaction(bank_db,ids,amount='600.00',purpose='Warmmiete Juli 2025',value_date='2025-07-03')
     ids['tenant'] = ids['profile']
     body = split(ids)
-    body['lines'][0]['amount'] = '400.00'
-    body['lines'][1]['amount'] = '100.00'
+    for line,amount in zip(body['lines'],('500.00','100.00')):
+        line.update(amount=amount,period_month=7)
     async with scope_client(ids) as api:
         result = await listing(api,ids)
         assert result.status_code == 200,result.text
@@ -789,14 +790,19 @@ async def test_scoped_list_restores_context_between_accounts(migrator_session,sc
     ids = await statement_fixture(migrator_session,scope_seed,'lease')
     await bank_db.execute(text("UPDATE person SET iban='DE89370400440532013000' WHERE id=:person"),ids)
     await bank_db.commit()
-    await transaction(bank_db,ids,amount='500.00')
+    july = await transaction(bank_db,ids,amount='600.00',purpose='Warmmiete Juli 2025',value_date='2025-07-03')
+    june = await transaction(bank_db,ids,amount='500.00')
     await transaction(bank_db,ids,amount='600.00',bank='second_bank')
     async with scope_client(ids) as api:
         response = await api.get(BASE)
         assert response.status_code==200,response.text
         assert {row['bank_account_id'] for row in response.json()['items']}=={str(ids['bank']),str(ids['second_bank'])}
-        suggestions = {row['bank_account_id']:row['suggestions'] for row in response.json()['items']}
-        assert suggestions[str(ids['bank'])][0]['lines'][0]['open_amount']=='400.00'
+        by_transaction = {row['id']:row['suggestions'] for row in response.json()['items']}
+        suggestions = {row['bank_account_id']:row['suggestions'] for row in response.json()['items'] if row['id'] not in (july,june)}
+        assert by_transaction[july][0]['lines'][0]['open_amount']=='500.00'
+        # June's rent was paid twice over, 100.00 into this scope's account and 900.00 into the second one's: only the
+        # advance is open, so 500.00 matches nothing.
+        assert by_transaction[june]==[]
         second = suggestions[str(ids['second_bank'])]
         assert len(second) == 1
         assert second[0]['lines'][0]['lease_agreement_id'] == str(ids['excluded_lease'])
@@ -871,7 +877,7 @@ async def test_named_master_data_write_visible_before_response(bank_seed, app_rw
         'person-create': ('POST', '/api/persons', {'last_name': marker}, 'SELECT last_name FROM person WHERE last_name=:marker'),
         'person-update': ('PUT', f"/api/persons/{ids['person']}", {'last_name': marker}, 'SELECT last_name FROM person WHERE last_name=:marker'),
         'tenant-create': ('POST', '/api/tenant-profiles', {'person_id': str(ids['owner_person'])}, 'SELECT CAST(person_id AS text) FROM tenant_profile WHERE person_id=CAST(:marker AS uuid)'),
-        'account-create': ('POST', '/api/bank-accounts', {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': marker}, 'SELECT label FROM bank_account WHERE label=:marker'),
+        'account-create': ('POST', '/api/bank-accounts', {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': marker}, 'SELECT label FROM bank_account WHERE label=:marker'),
         'account-update': ('PATCH', f"/api/bank-accounts/{ids['bank']}", {'label': marker}, 'SELECT label FROM bank_account WHERE label=:marker'),
         'lease-create': ('POST', '/api/leases', {'unit_id': str(ids['unit']), 'tenant_profile_id': str(ids['tenant']), 'valid_from': '2020-01-01', 'valid_to': '2020-12-31', 'base_rent': '700.00', 'advance_payment': '150.00', 'notes': marker}, 'SELECT notes FROM lease_agreement WHERE notes=:marker'),
         'lease-update': ('PATCH', f"/api/leases/{ids['lease']}", {'notes': marker}, 'SELECT notes FROM lease_agreement WHERE notes=:marker'),

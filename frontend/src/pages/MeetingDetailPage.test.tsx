@@ -7,7 +7,7 @@ import { AuthCtx } from "../auth/useAuth";
 const meeting = { id: "meeting-1", property_id: "property-1", meeting_date: "2026-11-15", meeting_type: "ORDENTLICH", status: "PLANNED", location: "Saal", invitation_text: "Willkommen", protocol_text: null };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 function mount(role = "OWNER_ADMIN") {
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user-1", organization_id: "org-1", role }, login: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/versammlungen/meeting-1"]}><Routes><Route path="/versammlungen/:meetingId" element={<MeetingDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user-1", organization_id: "org-1", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/versammlungen/meeting-1"]}><Routes><Route path="/versammlungen/:meetingId" element={<MeetingDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -45,4 +45,67 @@ it.each([true, false])("uses backend short-notice metadata (%s), not browser dat
   await screen.findByRole("button", { name: "Einladung als PDF" });
   if (shortNotice) expect(screen.getByText(/Weniger als drei Wochen/)).toBeInTheDocument();
   else expect(screen.queryByText(/Weniger als drei Wochen/)).not.toBeInTheDocument();
+});
+
+it("shows the missing owner address as a note instead of a failed Versandhistorie", async () => {
+  const blocker = { code: "owner_address_missing", owners: [{ person_id: "person-1", name: "Anna Berg" }] };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/properties") return json([{ id: "property-1", name: "WEG" }]);
+    if (url.endsWith("/agenda") || url.endsWith("/resolutions")) return json([]);
+    if (url === "/api/mail/invitation/meeting-1") return json({ recipients: [{ person_id: "person-1", name: "Anna Berg", email: null }], attempts: [], blocker });
+    return json(meeting);
+  }));
+  mount();
+  const note = await screen.findByText(/Für die Einladung fehlt die Postanschrift von/);
+  expect(note).toHaveTextContent("Für die Einladung fehlt die Postanschrift von: Anna Berg");
+  expect(screen.getByRole("link", { name: "Anna Berg" })).toHaveAttribute("href", "/personen/person-1");
+  expect(screen.queryByText(/Versandhistorie konnte nicht geladen werden|HTTP 422/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("E-Mail-Empfänger")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Einladung als PDF" })).toBeEnabled();
+});
+
+const top = (n: number) => ({ id: `top-${n}`, organization_id: "org-1", meeting_id: "meeting-1", item_number: n, title: `TOP ${n}`, description: null });
+const resolution = (n: number) => ({ id: `res-${n}`, organization_id: "org-1", meeting_id: "meeting-1", agenda_item_id: null, wording: `Beschluss ${n}`, votes_yes: 1, votes_no: 0, votes_abstain: 0, votes_yes_mea: null, votes_no_mea: null, votes_abstain_mea: null, result: "ANGENOMMEN", majority_type: null });
+function stubMeeting(tops: number, resolutions: number, onDelete?: () => Response) {
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE" && onDelete) return onDelete();
+    if (url === "/api/properties") return json([{ id: "property-1", name: "WEG" }]);
+    if (url.endsWith("/agenda")) return json(Array.from({ length: tops }, (_, i) => top(i + 1)));
+    if (url.endsWith("/resolutions")) return json(Array.from({ length: resolutions }, (_, i) => resolution(i + 1)));
+    return json(meeting);
+  }));
+}
+const ASK = "Versammlung löschen? Nur geplante Versammlungen können gelöscht werden.";
+
+it.each([
+  [0, 0, ASK],
+  [1, 0, `${ASK} 1 TOP dieser Versammlung wird mit gelöscht.`],
+  [3, 0, `${ASK} 3 TOPs dieser Versammlung werden mit gelöscht.`],
+  [0, 1, `${ASK} 1 Beschluss dieser Versammlung wird mit gelöscht.`],
+  [1, 2, `${ASK} 1 TOP und 2 Beschlüsse dieser Versammlung werden mit gelöscht.`],
+  [2, 1, `${ASK} 2 TOPs und 1 Beschluss dieser Versammlung werden mit gelöscht.`],
+])("names what goes with the meeting when asking to delete it (%i TOPs, %i Beschlüsse)", async (tops, resolutions, expected) => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  stubMeeting(tops, resolutions);
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Versammlung löschen" }));
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(expected);
+});
+
+it("says in German why the meeting stays when the Beschluss-Sammlung holds one of its resolutions", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  const message = "Die Versammlung kann nicht gelöscht werden: Ein Beschluss steht bereits in der Beschluss-Sammlung. Eingetragene Beschlüsse sind unveränderlich.";
+  stubMeeting(1, 1, () => json({ detail: { code: "meeting_has_registered_resolution", message } }, 409));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Versammlung löschen" }));
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.queryByText(/Durchgeführte Versammlungen können nicht gelöscht werden/)).not.toBeInTheDocument();
+});
+
+it("shows the API's own reason for a held meeting instead of a text of its own", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  stubMeeting(0, 0, () => json({ detail: { code: "meeting_held", message: "Durchgeführte Versammlungen können nicht gelöscht werden." } }, 409));
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Versammlung löschen" }));
+  expect(await screen.findByText("Durchgeführte Versammlungen können nicht gelöscht werden.")).toBeInTheDocument();
 });

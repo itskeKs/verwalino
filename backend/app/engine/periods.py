@@ -41,6 +41,19 @@ def period_label(start: date, end_inclusive: date) -> str:
     return str(start.year) if start.year == end_inclusive.year else f"{start.year}/{end_inclusive.year}"
 
 
+def _twelve_months_last_day(start: date) -> date:
+    """The last day of the twelve months that begin on start: the day before the next anniversary.
+
+    If that anniversary does not exist (start on 29 February), the period ends on the last day of
+    February. Not defined for a start in year 9999.
+    """
+    last_day_of_month = monthrange(start.year + 1, start.month)[1]
+    last_day = date(start.year + 1, start.month, min(start.day, last_day_of_month))
+    if start.day <= last_day_of_month:
+        last_day -= timedelta(days=1)
+    return last_day
+
+
 def validate_settlement_period(start: date, end_inclusive: date) -> None:
     """Accept inclusive periods up to twelve calendar months, including short ones.
 
@@ -51,12 +64,36 @@ def validate_settlement_period(start: date, end_inclusive: date) -> None:
         raise ValueError("Der Abrechnungszeitraum darf nicht vor seinem Beginn enden.")
     if start.year == 9999:
         return
-    last_day_of_month = monthrange(start.year + 1, start.month)[1]
-    last_day = date(start.year + 1, start.month, min(start.day, last_day_of_month))
-    if start.day <= last_day_of_month:
-        last_day -= timedelta(days=1)
-    if end_inclusive > last_day:
+    if end_inclusive > _twelve_months_last_day(start):
         raise ValueError("Der Abrechnungszeitraum darf höchstens zwölf Monate umfassen.")
+
+
+def is_twelve_month_period(start: date, end_inclusive: date) -> bool:
+    """Whether the inclusive period is a full year, the longest one validate_settlement_period admits.
+
+    Decides whether a plan names its amounts „Jahr“ or „Zeitraum“ (#751); a period of twelve calendar
+    months touched that is shorter than a year (15.03. to 28.02.) is not one.
+    """
+    return start.year < 9999 and end_inclusive == _twelve_months_last_day(start)
+
+
+PLAN_MAX_INSTALMENTS = 12
+
+
+def plan_instalment_count(period_start: date, period_end: date) -> int:
+    """Number of monthly Hausgeld instalments of a Wirtschaftsplan period (#602).
+
+    One per calendar month the inclusive period touches, at most twelve: a month that
+    the period covers only partly is a whole instalment (day-accurate instalments are
+    not planned), and a mid-month year touches thirteen months but has twelve
+    instalments. The plan engine splits the annual advance into this many
+    largest-remainder instalments and the Hausgeld ledger charges exactly those, so
+    the instalments of a unit always sum to its planned amount.
+    """
+    if period_end < period_start:
+        raise ValueError("A plan period must not end before it starts")
+    months = (period_end.year - period_start.year) * 12 + period_end.month - period_start.month + 1
+    return min(months, PLAN_MAX_INSTALMENTS)
 
 
 # Period kinds in the unit-internal time cover.

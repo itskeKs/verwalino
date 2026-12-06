@@ -16,13 +16,13 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from tests.test_rent_changes import rent_db, rent_world, api_client  # noqa: F401
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
 from tests.financial_coverage_helpers import attest_fixture
-from tests.test_invoice_extraction_worker import worker_tenant  # noqa: F401
+from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
 import pytest
 from sqlalchemy import text
 
-from tests.settlement_period_support import period_data_cleanup  # noqa: F401
+from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.write_response_support import create_visible_draft
 
 SYNC_URL = os.environ.get(
@@ -84,6 +84,114 @@ def test_commercial_pdf_keeps_long_escaped_reasons_below_the_whole_position(reas
     assert reason in notes[0].text_content()
     assert 'Vorwegabzug Gewerbe 600,00 €' in notes[0].text_content()
     assert not tree.xpath('//sonderlast')
+
+
+# Wording decided by the owner on #625 (2026-11-13); deliberately not imported from the renderer.
+OBJECTION_NOTICE = (
+    'Hinweis: Einwendungen gegen diese Abrechnung sind dem Vermieter spätestens bis zum Ablauf des zwölften '
+    'Monats nach Zugang dieser Abrechnung mitzuteilen. Nach Ablauf dieser Frist können Einwendungen nicht mehr '
+    'geltend gemacht werden, es sei denn, die verspätete Geltendmachung ist nicht zu vertreten '
+    '(§ 556 Abs. 3 Satz 5 und 6 BGB).')
+STATEMENT_EXPLANATION = 'Die Gesamtkosten je Kostenart, der jeweils angewandte'
+
+
+def _tenant_statement(usage_type='WOHNUNG', positions=1, label='Grundsteuer', payload=None):
+    """Frozen run and lines of the golden scenario's first tenant; its unit has the given usage type."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from app.engine.settlement import compute_bk_settlement
+    from app.engine.snapshot import build_snapshot_payload
+    from tests.engine.test_golden import TestGolden1FlaecheTrivial, _U
+    inp = TestGolden1FlaecheTrivial()._scenario(_U(21))
+    inp = replace(inp, units=(replace(inp.units[0], usage_type=usage_type), *inp.units[1:]),
+        cost_positions=tuple(replace(inp.cost_positions[0], cost_entry_id=_U(1000 + i), label=f'{label} {i + 1}')
+            for i in range(positions)))
+    result = compute_bk_settlement(inp)
+    run = SimpleNamespace(period_start=inp.period_start, period_end=inp.period_end, total_cost=result.total_cost,
+        snapshot_sha256=None, lease_agreement_id=_U(21),
+        snapshot_payload=build_snapshot_payload(inp, result) if payload is None else payload)
+    return run, result.lines
+
+
+def _statement_pdf_pages(run, lines):
+    """Whitespace-normalised text of every page of the rendered PDF."""
+    from io import BytesIO
+    import pdfplumber
+    from app.services.settlement_pdf import render_settlement_pdf
+    with pdfplumber.open(BytesIO(render_settlement_pdf(run, lines))) as pdf:
+        return [' '.join((page.extract_text() or '').split()) for page in pdf.pages]
+
+
+@pytest.mark.no_db
+def test_residential_statement_pdf_ends_with_the_final_objection_period_notice():
+    pages = _statement_pdf_pages(*_tenant_statement('WOHNUNG'))
+    content = ' '.join(pages)
+    assert content.count(OBJECTION_NOTICE) == 1
+    assert STATEMENT_EXPLANATION in content
+    for placeholder in ('vorläufig', 'vorlaeufig', 'fachlich abzustimmen', 'Hinweistext', 'endgültige', 'endgueltige'):
+        assert placeholder not in content
+    assert content.index(STATEMENT_EXPLANATION) < content.index(OBJECTION_NOTICE)
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('usage_type', ['GEWERBE', 'STELLPLATZ', 'SONSTIGE'])
+def test_statement_pdf_of_a_unit_that_is_not_residential_carries_no_objection_period_notice(usage_type):
+    content = ' '.join(_statement_pdf_pages(*_tenant_statement(usage_type)))
+    assert STATEMENT_EXPLANATION in content
+    for absent in ('Einwendungen', 'Hinweis', '§ 556', 'zwölften Monats', 'vorläufig', 'abzustimmen'):
+        assert absent not in content
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('payload', [{}, {'addressee': {}, 'inputs': {}},
+    {'addressee': {'unit_id': None}, 'inputs': {'units': [{'id': None, 'usage_type': 'WOHNUNG'}]}},
+    {'addressee': {'unit_id': 'other'}, 'inputs': {'units': [{'id': 'unit', 'usage_type': 'WOHNUNG'}]}}],
+    ids=['empty', 'no_units', 'null_ids', 'addressee_not_among_units'])
+def test_statement_pdf_prints_no_objection_period_notice_when_the_frozen_unit_is_unknown(payload):
+    # An unknown unit is never claimed to be residential: the notice is a statement about § 556 BGB.
+    content = ' '.join(_statement_pdf_pages(*_tenant_statement(payload=payload)))
+    assert STATEMENT_EXPLANATION in content
+    assert 'Einwendungen' not in content and '§ 556' not in content
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('positions', [12, 32, 33, 34, 54, 75, 160])
+def test_objection_period_notice_stays_whole_on_the_last_page_of_a_long_statement(positions):
+    pages = _statement_pdf_pages(*_tenant_statement(positions=positions, label='Hausmeisterleistungen und Gartenpflege'))
+    assert len(pages) >= 2
+    assert [number for number, page in enumerate(pages) if OBJECTION_NOTICE in page] == [len(pages) - 1]
+
+
+@pytest.mark.asyncio
+async def test_pdf_of_a_finalized_statement_keeps_its_notice_when_the_unit_is_reclassified(client_a_admin):
+    import subprocess
+    import psycopg2
+    from tests.commercial_preallocation_support import commercial_property
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    def text_of(pdf):
+        return ' '.join(subprocess.run(['pdftotext', '-', '-'], input=pdf, capture_output=True, check=True).stdout.decode().split())
+
+    def reclassify(*assignments):
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection:
+            with connection.cursor() as cursor:
+                for row, usage_type in assignments:
+                    cursor.execute('UPDATE unit SET usage_type=%s WHERE id=%s', (usage_type, row['unit']['id']))
+
+    data = await commercial_property(client_a_admin)
+    shop, flat = data['rows'][0], data['rows'][1]
+    for row in (flat, shop):
+        assert (await client_a_admin.post(f"/api/settlements/{row['run']['id']}/finalize", json={})).status_code == 200
+    flat_url, shop_url = (f"/api/settlements/{row['run']['id']}/pdf" for row in (flat, shop))
+    flat_pdf = await client_a_admin.get(flat_url)
+    shop_pdf = await client_a_admin.get(shop_url)
+    assert OBJECTION_NOTICE in text_of(flat_pdf.content) and 'Einwendungen' not in text_of(shop_pdf.content)
+    reclassify((flat, 'GEWERBE'), (shop, 'WOHNUNG'))
+    try:
+        assert (await client_a_admin.get(flat_url)).content == flat_pdf.content
+        assert (await client_a_admin.get(shop_url)).content == shop_pdf.content
+    finally:
+        reclassify((flat, 'WOHNUNG'), (shop, 'GEWERBE'))
 
 
 @pytest.mark.asyncio
@@ -3114,7 +3222,7 @@ async def test_degree_day_snapshot_freezes_exact_weights_and_ignores_later_readi
         payload, digest = (await rent_db.execute(text(
             'SELECT snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'),
             {'id': uuid.UUID(w['run'])})).one()
-        assert payload['engine_version'] == 'm3.5.0'
+        assert payload['engine_version'] == 'm3.7.0'
         heat = next(p for p in payload['heating_costs'] if p['kind'] == 'HEATING')
         own = sorted((r for r in heat['rows'] if r['unit_id'] == str(w['unit'])), key=lambda r:r['period_from'])
         assert [r['meter_source']['split'] for r in own] == [
@@ -3158,6 +3266,131 @@ async def test_person_days_household_replace_all_and_exact_statement_amounts(cli
     response = await api.post(f"/api/settlements/{run['id']}/compute", json={})
     assert response.status_code == 422, response.text
     assert response.json()['detail'] == 'Handeingabe erforderlich: Personenzahl für Einheit 2 ab 01.03.2026 fehlt.'
+
+
+@pytest.mark.asyncio
+async def test_person_days_household_change_inside_finalized_period_is_refused_for_either_unit(client_a_admin):
+    from tests.persons_key_support import persons_property, persons_run, ANNA_HOUSEHOLD, BERND_HOUSEHOLD
+    api = client_a_admin
+    data = await persons_property(api)
+    for bernd in (False, True):
+        run = await persons_run(api, data, bernd=bernd)
+        response = await api.post(f"/api/settlements/{run['id']}/finalize", json={})
+        assert response.status_code == 200, response.text
+    response = await api.put(f"/api/units/{data['unit']['id']}/household",
+        json=[{'valid_from': '2026-01-01', 'persons': 3, 'is_vacancy': False}])
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['code'] == 'household_finalized'
+    assert (await api.get(f"/api/units/{data['unit']['id']}/household")).json() == ANNA_HOUSEHOLD
+    response = await api.put(f"/api/units/{data['second']['id']}/household", json=[
+        {'valid_from': '2026-01-01', 'persons': 2, 'is_vacancy': True},
+        {'valid_from': '2026-03-01', 'persons': 2, 'is_vacancy': False}])
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['code'] == 'household_finalized'
+    assert (await api.get(f"/api/units/{data['second']['id']}/household")).json() == list(reversed(BERND_HOUSEHOLD))
+
+
+@pytest.mark.asyncio
+async def test_person_days_household_identical_resave_and_later_rows_stay_editable(client_a_admin):
+    from tests.persons_key_support import persons_property, persons_run, ANNA_HOUSEHOLD
+    api = client_a_admin
+    data = await persons_property(api)
+    for bernd in (False, True):
+        run = await persons_run(api, data, bernd=bernd)
+        response = await api.post(f"/api/settlements/{run['id']}/finalize", json={})
+        assert response.status_code == 200, response.text
+    url = f"/api/units/{data['unit']['id']}/household"
+    response = await api.put(url, json=ANNA_HOUSEHOLD)
+    assert response.status_code == 200, response.text
+    response = await api.put(url, json=ANNA_HOUSEHOLD + [{'valid_from': '2027-01-01', 'persons': 4, 'is_vacancy': False}])
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+async def test_person_days_household_edit_allowed_once_the_finalized_run_is_superseded(client_a_admin):
+    from tests.persons_key_support import persons_property, persons_run
+    api = client_a_admin
+    data = await persons_property(api)
+    run = await persons_run(api, data)
+    response = await api.post(f"/api/settlements/{run['id']}/finalize", json={})
+    assert response.status_code == 200, response.text
+    correction = await api.post(f"/api/settlements/{run['id']}/correction", json={})
+    assert correction.status_code == 201, correction.text
+    response = await api.put(f"/api/units/{data['unit']['id']}/household",
+        json=[{'valid_from': '2026-01-01', 'persons': 3, 'is_vacancy': False}])
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+async def test_person_days_household_change_outside_statement_but_inside_cost_service_period_is_refused(client_a_admin):
+    from tests.persons_key_support import persons_property, persons_run, ANNA_HOUSEHOLD
+    api = client_a_admin
+    data = await persons_property(api)
+    # Bernd's statement is clipped to his lease (01.03.–31.12.2026); the cost's
+    # service period is the full year.
+    run = await persons_run(api, data, bernd=True)
+    finalized = await api.post(f"/api/settlements/{run['id']}/finalize", json={})
+    assert finalized.status_code == 200, finalized.text
+    assert finalized.json()['total_cost'] == '292.21'
+    # Anna's household changes for January–February: outside Bernd's statement
+    # period, inside the cost's service period, so the frozen shares move.
+    response = await api.put(f"/api/units/{data['unit']['id']}/household", json=[
+        {'valid_from': '2026-01-01', 'persons': 9, 'is_vacancy': False},
+        {'valid_from': '2026-03-01', 'persons': 2, 'is_vacancy': False},
+        {'valid_from': '2026-06-01', 'persons': 3, 'is_vacancy': False}])
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['code'] == 'household_finalized'
+    assert (await api.get(f"/api/units/{data['unit']['id']}/household")).json() == ANNA_HOUSEHOLD
+
+
+@pytest.mark.asyncio
+async def test_person_days_household_change_after_statement_year_but_inside_cost_service_period_is_refused(client_a_admin):
+    from tests.persons_key_support import persons_property, persons_run, BERND_HOUSEHOLD
+    from tests.settlement_period_support import create
+    api = client_a_admin
+    data = await persons_property(api)
+    category = next(c for c in (await api.get('/api/cost-categories')).json() if c['code'] == 'GARTENPFLEGE')
+    cost = await create(api, '/api/cost-entries', {'property_id': data['property']['id'], 'cost_category_id': category['id'],
+        'invoice_date': '2027-06-30', 'service_period_from': '2026-07-01', 'service_period_to': '2027-06-30',
+        'gross_amount': '1000.00', 'tenant_distribution_key': 'PERSONENZAHL', 'tenant_apportionable': 'UMLAGEFAEHIG'})
+    assert (await api.post(f"/api/cost-entries/{cost['id']}/confirm")).status_code == 200
+    run = await persons_run(api, data)
+    assert (await api.post(f"/api/settlements/{run['id']}/finalize", json={})).status_code == 200
+    # Six persons from 01.01.2027: after the statement year, inside the cost's
+    # service period, so the frozen 2026 shares move.
+    response = await api.put(f"/api/units/{data['second']['id']}/household", json=[
+        {'valid_from': '2026-01-01', 'persons': 1, 'is_vacancy': True},
+        {'valid_from': '2026-03-01', 'persons': 1, 'is_vacancy': False},
+        {'valid_from': '2027-01-01', 'persons': 6, 'is_vacancy': False}])
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['code'] == 'household_finalized'
+    assert (await api.get(f"/api/units/{data['second']['id']}/household")).json() == list(reversed(BERND_HOUSEHOLD))
+
+
+@pytest.mark.asyncio
+async def test_person_days_household_guard_finds_spanning_statement_with_cost_in_second_year(client_a_admin):
+    from tests.persons_key_support import persons_property, persons_run
+    api = client_a_admin
+    data = await persons_property(api)
+    # Households cover the statement start in 2025.
+    assert (await api.put(f"/api/units/{data['unit']['id']}/household", json=[
+        {'valid_from': '2025-07-01', 'persons': 2, 'is_vacancy': False},
+        {'valid_from': '2026-01-01', 'persons': 2, 'is_vacancy': False},
+        {'valid_from': '2026-06-01', 'persons': 3, 'is_vacancy': False}])).status_code == 200
+    assert (await api.put(f"/api/units/{data['second']['id']}/household", json=[
+        {'valid_from': '2025-07-01', 'persons': 1, 'is_vacancy': True},
+        {'valid_from': '2026-01-01', 'persons': 1, 'is_vacancy': True},
+        {'valid_from': '2026-03-01', 'persons': 1, 'is_vacancy': False}])).status_code == 200
+    # The statement spans two property years; its only persons-key cost lies in the second.
+    run = await persons_run(api, data, period_start='2025-07-01', period_end='2026-06-30')
+    finalized = await api.post(f"/api/settlements/{run['id']}/finalize", json={})
+    assert finalized.status_code == 200, finalized.text
+    response = await api.put(f"/api/units/{data['unit']['id']}/household", json=[
+        {'valid_from': '2025-07-01', 'persons': 2, 'is_vacancy': False},
+        {'valid_from': '2026-01-01', 'persons': 7, 'is_vacancy': False},
+        {'valid_from': '2026-06-01', 'persons': 3, 'is_vacancy': False}])
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['code'] == 'household_finalized'
 
 
 @pytest.mark.asyncio
@@ -3233,6 +3466,10 @@ async def test_person_days_finalized_snapshot_retains_owner_person_days_and_dige
     assert canonical_sha256(payload) == digest
     assert [(v['days'], v['person_days'], v['amount']) for v in payload['vacancy_attribution']] == [(59, 59, '56.34')]
     before = canonical_json(payload)
+    # The product-allowed wipe: a correction run supersedes the finalized run
+    # and releases the household lock; the frozen evidence must not notice.
+    correction = await api.post(f"/api/settlements/{run['id']}/correction", json={})
+    assert correction.status_code == 201, correction.text
     assert (await api.put(f"/api/units/{data['unit']['id']}/household", json=[])).status_code == 200
     retained = (await migrator_session.execute(query, {'id': uuid.UUID(run['id'])})).one()
     assert canonical_json(retained.snapshot_payload) == before
@@ -3340,6 +3577,8 @@ async def test_person_days_statement_discloses_frozen_vacancy_without_live_recal
     assert visible[0]['unit_number'] == '2'
     assert visible[0]['person_days'] == 59 and visible[0]['amount'] == '56.34'
     assert set(visible[0]) == {'unit_number', 'cost_label', 'days', 'person_days', 'amount'}
+    correction = await api.post(f"/api/settlements/{run['id']}/correction", json={})
+    assert correction.status_code == 201, correction.text
     assert (await api.put(f"/api/units/{data['second']['id']}/household", json=[])).status_code == 200
     assert (await api.put(f"/api/units/{data['second']['id']}", json={'number': 'Changed after finalization'})).status_code == 200
     retained = (await api.get(url)).json()

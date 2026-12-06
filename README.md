@@ -6,7 +6,7 @@
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB" alt="React 19" /></a>
   <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" /></a>
   <a href="DEPLOY.md#portable-docker-first-installation"><img src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white" alt="Docker" /></a>
-  <!-- release badge: add https://img.shields.io/github/v/release/itskeKs/verwalino once a first tag exists -->
+  <a href="https://github.com/itskeKs/verwalino/releases/latest"><img src="https://img.shields.io/github/v/release/itskeKs/verwalino" alt="Latest release" /></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 > **Project status (2026-11-01): not working as intended.** Verwalino is in active
 > development and does not yet work end to end the way it should. Expect broken or
 > incomplete workflows; do not rely on it for real property management until this notice
-> is removed. The hosted instance and the v0.1.x releases exist to test the deployment
+> is removed. The hosted instance and the published releases exist to test the deployment
 > path, not the product. What exists and in which state: [docs/feature-status.md](docs/feature-status.md);
 > open work: [issues](https://github.com/itskeKs/verwalino/issues). A full functional
 > walkthrough of every screen and process follows once the open issues are fixed.
@@ -46,8 +46,10 @@ Screenshots show demo data.
   dashboard with deadlines, due tasks, and monthly rent figures.
 - **Properties and units:** rental, WEG, SEV, and mixed properties; unit areas and
   co-ownership shares (MEA); meters and readings; CSV master-data import;
-  AI-assisted declaration-of-division import (feature flag and OpenAI key required)
-  and property knowledge with sources.
+  AI-assisted declaration-of-division import and property knowledge with sources
+  (the import and the optional Q&A stay off until an organization administrator
+  configures a provider; browsing and search of approved knowledge need no model; see
+  [AI features](#ai-features)).
 - **People and tenancies:** contacts, tenant and owner profiles, vendors, leases,
   tenant and owner changes, and effective-date rent history with graduated
   (Staffelmiete) and index-linked rent (Indexmiete).
@@ -55,7 +57,7 @@ Screenshots show demo data.
   owner ledgers, payment booking and reversal, CSV/CAMT bank-file import with
   previews, match suggestions and split booking, and SEPA monthly rent files.
 - **Vouchers and costs:** cost entry and confirmation, BetrKV categories, voucher
-  upload and cost adoption, OCR and e-invoice XML extraction, clarification cases,
+  upload and cost adoption, e-invoice XML extraction and model-assisted reading of scanned invoices, clarification cases,
   and GoBD immutability, reversal, and correction.
 - **Operating and heating cost statements:** calculation, finalization, PDF and
   corrections; allocation keys, pro rata and vacancy; property batch drafts,
@@ -73,14 +75,63 @@ Screenshots show demo data.
 Partial and missing features are listed in [Gaps](docs/feature-status.md#gaps).
 Usage notes and operational limits are linked in the documentation table below.
 
+## AI features
+
+Three features use a language model. All stay off until an organization
+administrator configures a provider in Einstellungen. There is no
+application-owned key and no automatic fallback to another provider.
+
+- **Declaration-of-division import:** upload the Teilungserklärung as PDF. A
+  fixed pipeline runs a local precheck, has a model read every page without a
+  text layer (the reading model you choose in Einstellungen; no local text
+  recognition), then inventory, core and rule extraction with the extraction
+  model, reconciliation, local validation and one bounded vision recheck
+  pass. It proposes units, co-ownership shares and rules. It is not an
+  autonomous agent: the model has no tools and cannot change data.
+- **Invoice reading:** an invoice PDF without structured data (a scan or an
+  ordinary PDF) is read by the organization's two models: the reading model for pages
+  without a text layer, then the extraction model for the invoice fields and a
+  proposed cost category. XRechnung and ZUGFeRD invoices are read locally and
+  never sent. An invoice is sent only after the organization confirmed the
+  provider for invoices; every request counts towards the monthly limit and
+  an invoice shows its own usage. Nothing is posted without a person
+  ([invoice extraction](docs/operations/invoice-extraction.md)).
+- **Evidence and review:** every proposed value must quote the page it comes
+  from. A quote that is not on the cited page blocks the draft, and conflicting
+  readings are kept side by side. A successful run ends in `NEEDS_REVIEW`; only a human
+  approval turns a draft into property data.
+- **Property knowledge with sources:** search over approved facts, rules and
+  page evidence works without a model. The optional Q&A answers a question
+  about one property from a bounded retrieval of approved records. Citations
+  are checked against what was retrieved; an answer that fails the check is
+  replaced by a fixed "could not be verified" text. With no hits the model is
+  not called.
+- **Providers and cost:** OpenAI, OpenAI-compatible endpoints (including
+  self-hosted) and Anthropic, with one model per organization and an encrypted
+  key. Tokens and cost are reserved before each call, with per-run caps and an
+  optional monthly limit. For models without a known price the money limit is
+  not enforced; token, attempt and time bounds still apply.
+- **Evals:** a deterministic offline suite runs ten synthetic and redacted
+  cases with fake providers and reports, among others, invalid-citation
+  acceptance, unsupported answers, blocker recall, tenant leakage and retrieval
+  recall. It runs in CI with the backend tests.
+
+**Not established yet:** no model is marked as evaluated. Live extraction
+quality, vision input and Q&A acceptance are tracked in
+[#399](https://github.com/itskeKs/verwalino/issues/399), and the Anthropic
+transport has not been validated live. The evidence check confirms that a quote
+appears on the cited page; whether it supports the value is the reviewer's
+call. Details: [declaration imports](docs/operations/declaration-imports.md),
+[ADR 0014](docs/adr/0014-provider-neutral-ai-runtime.md).
+
 ## Quick start
 
 ### Self-hosting
 
 Prerequisites: Linux or macOS, Bash, OpenSSL, Docker Engine 24 or later, and Compose 2.24 or later.
 
-**Install in one command** downloads the latest release, verifies its checksums and starts it
-(available once the first release with installer assets is published):
+**Install in one command** is the intended way to self-host: it downloads the latest release,
+verifies its checksums and starts it (published releases carry the installer assets):
 
 ```bash
 curl -fsSL https://github.com/itskeKs/verwalino/releases/latest/download/install.sh | bash -s --
@@ -104,6 +155,13 @@ signed in. There is no default password; the token expires after 24 hours, and
 `bash scripts/self-host.sh admin --org "Meine Hausverwaltung" --email admin@example.org`.
 For a new server with a domain, use `bash scripts/self-host.sh init --https <domain>`
 before the first start; DNS and public TCP ports 80/443 must be ready for Caddy.
+These are the two modes today: local HTTP and HTTPS with the bundled Caddy. A mode for an installation
+behind a reverse proxy you already run is planned
+([#882](https://github.com/itskeKs/verwalino/issues/882)).
+An installation made by `install.sh` of a release up to v0.5.0 needs a fixed helper (`scripts/self-host.sh`) or a workaround before `backup`,
+`restore` and `update` work; read
+[Installations made with a release up to v0.5.0](DEPLOY.md#installations-made-with-a-release-up-to-v050)
+first.
 Back up with `bash scripts/self-host.sh backup [--out DIR]` and recover with `stop`, then
 `restore FILE [--yes]`; keep `.env.selfhost` separately
 ([backup and restore](DEPLOY.md#portable-backup-and-restore)).
@@ -113,13 +171,17 @@ for a reviewed upgrade with a retained backup and recovery on failure
 If setup or startup fails, run `bash scripts/self-host.sh doctor` first; it prints German next steps and
 exits 1 on blockers ([diagnostics](DEPLOY.md#portable-troubleshooting-start-with-doctor)).
 
-The portable stack ships without AI import and AI Q&A, SMTP and automatic invoice
-OCR; manual voucher processing works. An optional inbox worker (compose profile `inbox`)
+The portable stack includes the declaration worker; AI import and AI Q&A stay off until an
+organization administrator configures a provider (see [AI features](#ai-features)). It ships
+without SMTP. The declaration worker also processes invoices, with the organization's own models and only after its opt-in; manual
+voucher processing always works. An optional inbox worker (compose profile `inbox`)
 processes intake documents locally; see [DEPLOY.md](DEPLOY.md#inbox-worker) and the
 [inbox review chain](docs/operations/inbox-review-chain.md). Database and documents live in named volumes:
 back up the private configuration, database, and documents together. A signed
-multi-arch image on `ghcr.io/itskeks/verwalino` is prepared but not published yet;
-this is not yet a general production release. See
+multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
+The clean-host acceptance of this path, started from `install.sh` on a fresh VM, is not claimed yet
+([#6](https://github.com/itskeKs/verwalino/issues/6)), and this is not yet a general production
+release. See
 [portable installation](DEPLOY.md#portable-docker-first-installation) for HTTPS,
 image verification and selection, operation, backups, and the remaining
 acceptance limits.
@@ -129,12 +191,12 @@ Administrators can download a redacted diagnostics bundle via **Problem melden**
 
 ### Local development
 
-`scripts/dev-local.sh` needs Poppler and Tesseract with the German language pack; see [CONTRIBUTING.md](CONTRIBUTING.md#development-environment).
+`scripts/dev-local.sh` needs Poppler for the invoice and inbox workers (no Tesseract: documents are read by the organization's models); see [CONTRIBUTING.md](CONTRIBUTING.md#development-environment).
 
 Install both dependency sets:
 
 ```bash
-cd backend && uv sync --extra dev --extra ocr --extra ops
+cd backend && uv sync --extra dev --extra ops
 cd ../frontend && npm ci
 ```
 
@@ -153,7 +215,7 @@ make test
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md#development-environment) for prerequisites,
-ports, OCR tools, test environment, and contribution checks.
+ports, PDF tools, test environment, and contribution checks.
 
 Request IDs correlate error displays, response headers and logs; optional scrubbed
 error tracking is [off by default](DEPLOY.md#request-ids-and-optional-error-tracking).

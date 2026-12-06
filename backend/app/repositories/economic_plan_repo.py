@@ -19,6 +19,7 @@ from sqlalchemy import select, or_
 
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
+from app.repositories.cost_chain import countable
 from app.models.economic_plan import EconomicPlan
 from app.models.economic_plan_line import EconomicPlanLine
 from app.repositories.base import TenantRepository
@@ -32,7 +33,7 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
         stmt = (
             self._base_query()
             .where(EconomicPlan.superseded_by_id.is_(None))
-            .order_by(EconomicPlan.created_at.desc())
+            .order_by(EconomicPlan.created_at.desc(), EconomicPlan.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -41,7 +42,7 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
         stmt = (
             self._base_query()
             .where(EconomicPlan.property_id == property_id)
-            .order_by(EconomicPlan.created_at.desc())
+            .order_by(EconomicPlan.created_at.desc(), EconomicPlan.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -90,8 +91,7 @@ class EconomicPlanRepository(TenantRepository[EconomicPlan]):
             .outerjoin(CostCategory, CostCategory.id == CostEntry.cost_category_id)
             .where(CostEntry.organization_id == self._org_id)
             .where(CostEntry.property_id == property_id)
-            .where(CostEntry.status == "confirmed")
-            .where(CostEntry.superseded_by_id.is_(None))
+            .where(countable())
             .where(CostEntry.service_period_from <= period_end)
             .where(CostEntry.service_period_to >= period_start)
             .order_by(CostEntry.id)
@@ -104,7 +104,10 @@ class EconomicPlanLineRepository(TenantRepository[EconomicPlanLine]):
     model = EconomicPlanLine
 
     async def advance_totals_per_owner(self, economic_plan_id: uuid.UUID) -> dict[uuid.UUID, Decimal]:
-        """The owner's Soll sums OWNER_ADVANCE lines over all of their units."""
+        """The owner's Soll sums OWNER_ADVANCE lines over all of their units.
+
+        The undated basis of snapshots frozen before the dated Soll existed (#402).
+        """
         totals = {}
         for line in await self.list_for_plan(economic_plan_id):
             if line.line_type == 'OWNER_ADVANCE' and line.owner_profile_id is not None:
@@ -118,7 +121,7 @@ class EconomicPlanLineRepository(TenantRepository[EconomicPlanLine]):
         stmt = (
             self._base_query()
             .where(EconomicPlanLine.economic_plan_id == economic_plan_id)
-            .order_by(EconomicPlanLine.sort_order)
+            .order_by(EconomicPlanLine.sort_order, EconomicPlanLine.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

@@ -20,6 +20,10 @@ paths:
 - A new route needs a probe in `backend/tests/route_isolation/` or an entry with a reason in
   `EXEMPT` of `backend/tests/test_route_isolation_sweep.py`, which fails for every unclassified
   `METHOD /path`; a changed route keeps its probe truthful.
+- A repository list query ends its sort on a unique key, the primary key appended last: a new or
+  changed `order_by(...)` or raw `ORDER BY` in `backend/app/repositories/` that can tie fails
+  `backend/tests/test_repository_order_unique_last_key.py` (no database), naming file:line, unless its
+  place has an entry with a reason in `EXEMPT` there.
 - Browser prerequisites reuse the API World; run headless journeys with
   `make test-browser` (locks the shared DB and owns/stops its API and Vite stack).
   Install Chromium once as documented in `features/README.md`.
@@ -34,11 +38,16 @@ paths:
   release `/tmp/verwalino-testdb.lock` themselves. Direct pytest runs and dev stacks
   must hold that lock in their shell until finished; release between runs.
   Use only the test database and compose commands in AGENTS.md.
-  A foreign Alembic head is reset automatically by the test session fixture (#75/#82), only in
-  the guarded local test DB with `VERWALINO_TEST_DB=1`; known heads still downgrade to base.
+  A foreign Alembic head, and a known head whose migration scripts differ from this checkout's
+  (parallel branches may both own a `0142`) or that has no recorded origin, is reset automatically
+  by the test session fixture (#75/#82/#87), only in the guarded local test DB with
+  `VERWALINO_TEST_DB=1`; a head built by this checkout's scripts still downgrades to base.
   Never restart a running test database. Only when it is down, hold the otherwise free
   lock and use `docker compose -f infra/docker-compose.declaration-test.yml up -d postgres`
   as allowed by AGENTS.md's Worktrees and cleanup rule.
 - Iterate selectively (`cd backend && uv run pytest tests/test_x.py -k name`
   or `cd frontend && npm test -- <file>`); the whole backend suite takes about 30 minutes.
   Run `make lint` before a push and `make test` before a merge; `make test-agent-rules` needs no DB.
+- `pytest -m no_db` runs the tests marked `no_db` (all of `backend/tests/engine`) without migrations or a
+  database connection; mark a test `no_db` only when it never requests a database fixture.
+  `slow` marks the long hypothesis modules (`-m "not slow"`).

@@ -4,11 +4,12 @@ import hashlib
 import json
 import uuid
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, StrictInt, StrictStr, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.mea_notation import THOUSANDS_NOTATION
 from app.core.unit_numbers import normalize_unit_number
 from app.declarations.review_schemas import NewPropertyAudience
 from app.services.property_data_domain_service import PropertyDataDomainService
@@ -24,6 +25,18 @@ from app.models.person import Person
 from app.services.quota_service import require_counts
 
 from app.engine.fristen import FederalState
+
+
+ZIP_CODE_PATTERN = re.compile(r"[0-9]{5}")
+ZIP_CODE_MESSAGE = "PLZ ungültig: Eine Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115."
+
+
+def clean_zip_code(value: str | None) -> str:
+    """The postal code of a property as it is stored: trimmed, five digits, or empty when none is known."""
+    cleaned = (value or "").strip()
+    if cleaned and ZIP_CODE_PATTERN.fullmatch(cleaned) is None:
+        raise HTTPException(422, {"code": "property_zip_code_invalid", "field": "zip_code", "message": ZIP_CODE_MESSAGE})
+    return cleaned
 
 
 class PropertyFacts(BaseModel):
@@ -81,6 +94,7 @@ class PersonCreate(BaseModel):
 
 async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
     _validate_management_type(body.management_type)
+    zip_code = clean_zip_code(body.zip_code)
     repo = PropertyRepository(db, auth.organization_id)
     mode = await db.scalar(text('SELECT property_source_security_mode(:org)'), {'org':auth.organization_id})
     if mode == 'PAUSED':
@@ -118,7 +132,7 @@ async def create_property(db, auth, body: PropertyCreate, idempotency_key=None):
         id=property_id,
         name=body.name,
         street=body.street,
-        zip_code=body.zip_code,
+        zip_code=zip_code,
         city=body.city,
         management_type=body.management_type,
         fiscal_year_start_month=body.fiscal_year_start_month,
@@ -212,15 +226,22 @@ def _validate_usage_type(ut: str) -> None:
 
 
 def _parse_mea_numerator(value: str) -> Decimal:
-    try:
-        mea = Decimal(value)
-    except (InvalidOperation, ValueError):
-        raise HTTPException(status_code=422, detail="MEA_MUST_BE_INTEGER") from None
-    if not mea.is_finite() or mea != mea.to_integral_value():
+    """A unit's MEA is a whole number written in ASCII digits; surrounding spaces are trimmed (#1058).
+
+    `Decimal` would read "1.000", which a German user means as one thousand, as 1, and accepts a sign, an exponent,
+    underscores and other digits too. A text that looks like a thousands notation is refused with a sentence that
+    names the number without dots; every other text that is not plain digits keeps the code the unit form always had.
+    """
+    typed = value.strip()
+    if THOUSANDS_NOTATION.fullmatch(typed):
+        raise HTTPException(status_code=422, detail={
+            "code": "unit_mea_thousands_dot",
+            "message": f"Der MEA-Anteil „{typed}“ enthält einen Punkt. "
+                       f"Schreiben Sie ihn als ganze Zahl ohne Punkt: {typed.replace('.', '')}.",
+        })
+    if not re.fullmatch(r"[0-9]+", typed):
         raise HTTPException(status_code=422, detail="MEA_MUST_BE_INTEGER")
-    if mea < 0:
-        raise HTTPException(status_code=422, detail="MEA_MUST_BE_NONNEGATIVE")
-    return mea
+    return Decimal(typed)
 
 
 async def lock_unit_property(

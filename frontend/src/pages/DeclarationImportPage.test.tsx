@@ -1,15 +1,16 @@
 import { api } from "../api/client";
 import { formatUploadLimit, MAX_UPLOAD_BYTES } from "../lib/uploads";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { ReactNode } from "react";
 import * as declarationApi from "../api/endpoints";
-import type { DeclarationDocument, DeclarationImport, Property, Unit } from "../api/types";
+import type { DeclarationDocument, DeclarationImport, DeclarationImportStep, Property, Unit } from "../api/types";
 import { DeclarationImportPage } from "./DeclarationImportPage";
 import { PropertiesPage } from "./PropertiesPage";
 import { PropertyDetailPage } from "./PropertyDetailPage";
 import { AuthProvider } from "../auth/AuthContext";
+import { MeldungenCtx } from "../components/meldungen/useMeldungen";
 
 import {
   createDeclarationImport,
@@ -35,8 +36,9 @@ function declarationImport(status: DeclarationImport["status"]): DeclarationImpo
     applied_property_id: null,
     status,
     draft_revision: 1,
-    progress_percent: 50,
-    current_stage: null,
+    status_label: "Dokumente vorbereiten",
+    started_at: null,
+    steps: [],
     error_code: null,
     error_message: null,
     input_tokens: 0,
@@ -234,13 +236,24 @@ function pendingImport(overrides: Partial<ReturnType<typeof declarationImport>> 
   return { ...declarationImport("DRAFT"), ...overrides };
 }
 
+const NOT_SET_UP = /Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet\. Bitte wenden Sie sich an Ihre Administration\./;
+const MISSING_READING_MODEL = /Für den Import fehlt das Modell zum Einlesen von Dokumenten\. Bitte wenden Sie sich an Ihre Administration: In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden\. Hochgeladene Dokumente bleiben erhalten\./;
+
 describe("Teilungserklärung upload wizard", () => {
   it.each([
-    ["draft creation", "/api/declaration-imports"],
-    ["upload", "/api/declaration-imports/import-1/documents"],
-    ["start", "/api/declaration-imports/import-1/start"],
-  ])("explains disabled import after %s without exposing the code or request ID", async (action, endpoint) => {
-    const code = "DECLARATION_IMPORT_DISABLED";
+    ["DECLARATION_IMPORT_DISABLED", "draft creation", "/api/declaration-imports",
+      NOT_SET_UP],
+    ["DECLARATION_IMPORT_DISABLED", "upload", "/api/declaration-imports/import-1/documents",
+      NOT_SET_UP],
+    ["DECLARATION_IMPORT_DISABLED", "start", "/api/declaration-imports/import-1/start",
+      NOT_SET_UP],
+    ["DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING", "draft creation", "/api/declaration-imports",
+      MISSING_READING_MODEL],
+    ["DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING", "upload", "/api/declaration-imports/import-1/documents",
+      MISSING_READING_MODEL],
+    ["DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING", "start", "/api/declaration-imports/import-1/start",
+      MISSING_READING_MODEL],
+  ])("explains the %s refusal after %s (%s) without exposing the code or request ID", async (code, action, endpoint, message) => {
     const requestId = "disabled-import-1234";
     const refusal = jsonResponse({ detail: code }, 503);
     refusal.headers.set("X-Request-ID", requestId);
@@ -270,7 +283,7 @@ describe("Teilungserklärung upload wizard", () => {
       fireEvent.click(start);
     }
 
-    expect(await screen.findByText(/Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet\. Bitte wenden Sie sich an Ihre Administration\./)).toBeVisible();
+    expect(await screen.findByText(message)).toBeVisible();
     expect(fetchMock).toHaveBeenCalledWith(endpoint, expect.objectContaining({ method: "POST" }));
     expect(screen.queryByText(new RegExp(`${code}|Request-ID|${requestId}`))).not.toBeInTheDocument();
   });
@@ -395,12 +408,12 @@ describe("Teilungserklärung upload wizard", () => {
 
   it("loads a durable import, polls every five seconds, and enters the readiness state", async () => {
     vi.spyOn(declarationApi, "getDeclarationImport").mockResolvedValue(
-      pendingImport({ mode: "EXISTING_PROPERTY", target_property_id: "property-42", status: "QUEUED", progress_percent: 0 }),
+      pendingImport({ mode: "EXISTING_PROPERTY", target_property_id: "property-42", status: "QUEUED" }),
     );
     vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([]);
     const pollSpy = vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation((_id, options) => {
       expect(options.intervalMs).toBe(5_000);
-      options.onUpdate(pendingImport({ mode: "EXISTING_PROPERTY", target_property_id: "property-42", status: "NEEDS_REVIEW", progress_percent: 100 }));
+      options.onUpdate(pendingImport({ mode: "EXISTING_PROPERTY", target_property_id: "property-42", status: "NEEDS_REVIEW" }));
       return () => undefined;
     });
     renderImportRoute("/teilungserklaerung/import/import-1");
@@ -434,6 +447,49 @@ describe("Teilungserklärung upload wizard", () => {
     renderImportRoute("/teilungserklaerung/import/import-1");
     expect(await screen.findByText(/Das monatliche KI-Budget ist ausgeschöpft/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull();
+  });
+
+  const KEPT = /Das hochgeladene Dokument bleibt erhalten; es wurde nichts übernommen\./;
+  it.each([
+    ["DOCUMENT_MODEL_NOT_CONFIGURED", /Für den Import fehlt das Modell zum Einlesen von Dokumenten\..*unter „Dokumente einlesen“ ein Modell ausgewählt werden, das Bilder lesen kann/],
+    ["PROVIDER_IMAGE_INPUT_UNSUPPORTED", /Das Modell unter „Dokumente einlesen“ kann keine Bilder lesen.*ein Modell ausgewählt werden, das Bilder lesen kann/],
+    ["OPENAI_REQUEST_FAILED", /Die Anfrage an den Anbieter ist fehlgeschlagen\..*Die Administration kann in den Einstellungen die gewählten Modelle unter „Dokumente einlesen“ und „Informationen extrahieren“ prüfen\./],
+    ["PROVIDER_REFUSAL", /Das Modell hat sich geweigert.*anderes Modell/],
+    ["PROVIDER_SCHEMA_FAILURE", /Das Modell hat keine auswertbare Antwort geliefert.*anderes Modell/],
+    ["IMPORT_TOKEN_BUDGET_EXCEEDED", /Das Tokenlimit für diesen Import ist erreicht\. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen/],
+    ["IMPORT_COST_BUDGET_EXCEEDED", /Das Kostenlimit für diesen Import ist erreicht\. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen/],
+    ["ORGANIZATION_AI_BUDGET_EXCEEDED", /Das monatliche KI-Budget ist ausgeschöpft\. Bitte wenden Sie sich an den Betreiber\./],
+    ["PAGE_RENDER_TIMEOUT", /Das Aufbereiten einer Seite hat zu lange gedauert/],
+    ["PAGE_RENDER_UNAVAILABLE", /Eine Seite des Dokuments konnte nicht zum Einlesen aufbereitet werden/],
+    ["UNKNOWN_INVENTORY_DOCUMENT", /Die Antwort des Modells nennt ein Dokument, das nicht zu diesem Import gehört.*Bitte starten Sie einen neuen Import\. Besteht das Problem weiter, wenden Sie sich an den Betreiber\./],
+    ["MISSING_INVENTORY_DOCUMENT", /Die Antwort des Modells enthält nicht alle Dokumente dieses Imports.*Bitte starten Sie einen neuen Import\. Besteht das Problem weiter, wenden Sie sich an den Betreiber\./],
+  ])("explains the failure %s in German, keeps the original and says nothing was applied", async (code, explanation) => {
+    vi.spyOn(declarationApi, "getDeclarationImport").mockResolvedValue(
+      pendingImport({ status: "FAILED", error_code: code, error_message: code }),
+    );
+    vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([]);
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Verarbeitung fehlgeschlagen\./);
+    expect(alert).toHaveTextContent(explanation);
+    expect(alert).toHaveTextContent(KEPT);
+    expect(alert).not.toHaveTextContent(code);
+    expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull();
+  });
+
+  it("never shows a raw code for a failure it has no text for", async () => {
+    vi.spyOn(declarationApi, "getDeclarationImport").mockResolvedValue(
+      pendingImport({ status: "FAILED", error_code: "SOME_FUTURE_CODE", error_message: "SOME_FUTURE_CODE" }),
+    );
+    vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([]);
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Der Import kann nicht fortgesetzt werden.");
+    expect(alert).not.toHaveTextContent("SOME_FUTURE_CODE");
   });
 
   it("restores uploaded documents from a draft URL and continues at the highest sequence", async () => {
@@ -613,7 +669,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
     expect(screen.getByRole("link", { name: "Nachtrag oder Teilungserklärung einlesen" })).toHaveAttribute(
       "href", "/objekte/property-1/teilungserklaerung/import",
     );
-    expect(screen.getByText("1 Dokumente · 0 Regeln")).toBeVisible();
+    expect(screen.getByText("1 Quelldokument · 0 Regeln")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
     expect(screen.getByLabelText("Gebäudeteil")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Gebäudeteil"), { target: { value: "" } });
@@ -675,4 +731,251 @@ it("waits for the persisted draft documents before accepting upload selections",
   expect(screen.getByLabelText("PDF-Dateien auswählen", { exact: true })).toBeDisabled();
   finish([]);
   await waitFor(() => expect(screen.getByLabelText("PDF-Dateien auswählen", { exact: true })).toBeEnabled());
+});
+
+
+// ---- the status page of a started import (issue #870) -------------------------------------------------------------
+
+const step = (label: string, state: DeclarationImportStep["state"], detail: string | null = null, elapsed: number | null = null): DeclarationImportStep =>
+  ({ label, state, detail, elapsed_seconds: elapsed });
+
+const WAITING_STEPS = [
+  step("Dateien prüfen", "WAITING"), step("Angaben auslesen", "WAITING"),
+  step("Angaben abgleichen", "WAITING"), step("Zur Prüfung bereit", "WAITING"),
+];
+const RUNNING_STEPS = [
+  step("Dateien prüfen", "DONE"), step("Seiten lesen", "DONE", "12 Seiten gelesen"),
+  step("Angaben auslesen", "RUNNING", "2 Modellanfragen abgeschlossen", 95),
+  step("Angaben abgleichen", "WAITING"), step("Zur Prüfung bereit", "WAITING"),
+];
+const DONE_STEPS = RUNNING_STEPS.map((each) => ({ ...each, state: "DONE" as const, elapsed_seconds: null }));
+
+const queuedImport = () => pendingImport({
+  status: "QUEUED", status_label: "Wartet auf Verarbeitung", started_at: "2026-11-23T13:05:00Z", steps: WAITING_STEPS,
+});
+const runningImport = () => pendingImport({
+  status: "EXTRACTING", status_label: "Angaben auslesen", started_at: "2026-11-23T13:05:00Z", steps: RUNNING_STEPS,
+});
+
+function lindenallee(title = "Teilungserklärung Lindenallee.pdf"): DeclarationDocument {
+  return {
+    id: "document-1", property_id: null, doc_type: "DECLARATION", title, original_filename: title,
+    mime_type: "application/pdf", content_byte_size: 5, content_sha256: "a", sequence_no: 1, document_role: "DECLARATION",
+  };
+}
+
+function loadImport(item: DeclarationImport) {
+  vi.spyOn(declarationApi, "getDeclarationImport").mockResolvedValue(item);
+  vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([lindenallee()]);
+}
+
+// The page starts polling, and the running step starts its clock, in effects. React hands those to its scheduler,
+// which yields after a slow render, so on a busy machine they run after the steps are on screen and a test that has
+// just found the steps would act before they exist. Rendering inside `act` runs the load, the render and all of its
+// effects to the end before the test goes on, however long the machine takes.
+async function renderImportRouteSettled(route: string) {
+  let rendered!: ReturnType<typeof renderImportRoute>;
+  await act(async () => { rendered = renderImportRoute(route); });
+  return rendered;
+}
+
+describe("status page of a started Teilungserklärung import", () => {
+  it("replaces the upload form by a status page that names the import, says it waits and lists the steps", async () => {
+    loadImport(queuedImport());
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    const steps = await screen.findByRole("list", { name: "Verarbeitungsschritte" });
+    expect(within(steps).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Dateien prüfenWartet", "Angaben auslesenWartet", "Angaben abgleichenWartet", "Zur Prüfung bereitWartet",
+    ]);
+    expect(screen.getByText("Importstatus: Wartet auf Verarbeitung.")).toBeVisible();
+    expect(screen.getByText("Teilungserklärung Lindenallee.pdf")).toBeVisible();
+    expect(screen.getByText("Gestartet: 23.11.2026, 14:05 Uhr")).toBeVisible();
+    expect(screen.queryByLabelText("PDF-Dateien auswählen")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import starten" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ausgewählte PDFs hochladen" })).toBeNull();
+  });
+
+  it("shows every step as done, running or waiting from the recorded data, and nothing the server did not report", async () => {
+    loadImport(runningImport());
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    const items = within(await screen.findByRole("list", { name: "Verarbeitungsschritte" })).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Dateien prüfenErledigt",
+      "Seiten lesenErledigt · 12 Seiten gelesen",
+      "Angaben auslesenLäuft seit 1 Min. 35 s · 2 Modellanfragen abgeschlossen",
+      "Angaben abgleichenWartet",
+      "Zur Prüfung bereitWartet",
+    ]);
+    expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, null, "step", null, null]);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(document.querySelector("progress")).toBeNull();
+    expect(screen.queryByText(/\d\s?%/)).toBeNull();
+    expect(screen.getByText(/Sie können diese Seite schließen; der serverseitige Importstatus bleibt erhalten\./)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Meldungen" })).toHaveAttribute("href", "/meldungen");
+    // The status line carries the server's label, never a raw stage name.
+    expect(screen.getByText("Importstatus: Angaben auslesen.")).toBeVisible();
+    expect(screen.queryByText(/extracting|preflight|reconciling|retry_wait|queued/i)).toBeNull();
+  });
+
+  it("says that a new attempt is scheduled for an import that waits for a retry", async () => {
+    loadImport(pendingImport({ status: "RETRY_WAIT", status_label: "Neuer Versuch ist eingeplant", steps: WAITING_STEPS }));
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    expect(await screen.findByText("Importstatus: Neuer Versuch ist eingeplant.")).toBeVisible();
+    expect(screen.getByRole("list", { name: "Verarbeitungsschritte" })).toBeVisible();
+    expect(screen.queryByText(/retry_wait/)).toBeNull();
+  });
+
+  it("leads from \"Import starten\" to the status page without leaving the import's address", async () => {
+    vi.spyOn(declarationApi, "getDeclarationImport").mockResolvedValue(pendingImport());
+    vi.spyOn(declarationApi, "listDeclarationDocuments").mockResolvedValue([lindenallee()]);
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    const start = vi.spyOn(declarationApi, "startDeclarationImport").mockResolvedValue(queuedImport());
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    const button = await screen.findByRole("button", { name: "Import starten" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+
+    expect(await screen.findByRole("list", { name: "Verarbeitungsschritte" })).toBeVisible();
+    expect(start).toHaveBeenCalledWith("import-1", expect.any(String));
+    expect(screen.getByText("Importstatus: Wartet auf Verarbeitung.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Import starten" })).toBeNull();
+    expect(screen.queryByLabelText("PDF-Dateien auswählen")).toBeNull();
+  });
+
+  it("keeps showing the wizard, without a progress bar, for a draft", async () => {
+    loadImport(pendingImport());
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    expect(await screen.findByLabelText("PDF-Dateien auswählen")).toBeVisible();
+    expect(screen.getByText("Importstatus: Dokumente vorbereiten.")).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Verarbeitungsschritte" })).toBeNull();
+    expect(document.querySelector("progress")).toBeNull();
+    expect(screen.queryByText(/\d\s?%/)).toBeNull();
+  });
+
+  it("shows a started import's page again after a reload from what the server says", async () => {
+    loadImport(runningImport());
+    const poll = vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    const first = await renderImportRouteSettled("/teilungserklaerung/import/import-1");
+    screen.getByRole("list", { name: "Verarbeitungsschritte" });
+    first.unmount();
+    await renderImportRouteSettled("/teilungserklaerung/import/import-1");
+
+    const items = within(screen.getByRole("list", { name: "Verarbeitungsschritte" })).getAllByRole("listitem");
+    expect(items[2]).toHaveTextContent("Angaben auslesenLäuft seit 1 Min. 35 s");
+    expect(poll).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts the running step's time on from the server's figure", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    loadImport(runningImport());
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    await renderImportRouteSettled("/teilungserklaerung/import/import-1");
+    const list = screen.getByRole("list", { name: "Verarbeitungsschritte" });
+    expect(within(list).getAllByRole("listitem")[2]).toHaveTextContent("Läuft seit 1 Min. 35 s");
+
+    await act(async () => { vi.advanceTimersByTime(5_000); });
+
+    expect(within(list).getAllByRole("listitem")[2]).toHaveTextContent("Läuft seit 1 Min. 40 s");
+  });
+
+  it("shows the finished steps and a way to the review when the import finishes while the page is open, then goes there", async () => {
+    loadImport(runningImport());
+    let update: (item: DeclarationImport) => void = () => undefined;
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation((_id, options) => {
+      update = options.onUpdate;
+      return () => undefined;
+    });
+    await act(async () => {
+      render(
+        <MemoryRouter initialEntries={["/teilungserklaerung/import/import-1"]}>
+          <Routes>
+            <Route path="/teilungserklaerung/import/:importId" element={<DeclarationImportPage />} />
+            <Route path="/teilungserklaerung/import/:importId/review" element={<h1>Teilungserklärung prüfen</h1>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    screen.getByRole("list", { name: "Verarbeitungsschritte" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    act(() => update(pendingImport({ status: "NEEDS_REVIEW", status_label: "Fachliche Prüfung", steps: DONE_STEPS })));
+
+    const items = within(screen.getByRole("list", { name: "Verarbeitungsschritte" })).getAllByRole("listitem");
+    expect(items).toHaveLength(5);
+    items.forEach((item) => {
+      expect(item).toHaveTextContent("Erledigt");
+      expect(item).not.toHaveTextContent(/Läuft|Wartet/);
+    });
+    expect(screen.getByRole("link", { name: "Zur fachlichen Prüfung" })).toHaveAttribute("href", "/teilungserklaerung/import/import-1/review");
+    expect(screen.queryByText(/Sie können diese Seite schließen/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Teilungserklärung prüfen" })).toBeNull();
+
+    await act(async () => { vi.advanceTimersByTime(2_000); });
+
+    expect(screen.getByRole("heading", { name: "Teilungserklärung prüfen" })).toBeVisible();
+  });
+
+  it("goes straight to the review for an import that was already finished when the page opened", async () => {
+    loadImport(pendingImport({ status: "NEEDS_REVIEW", status_label: "Fachliche Prüfung", steps: DONE_STEPS }));
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    render(
+      <MemoryRouter initialEntries={["/teilungserklaerung/import/import-1"]}>
+        <Routes>
+          <Route path="/teilungserklaerung/import/:importId" element={<DeclarationImportPage />} />
+          <Route path="/teilungserklaerung/import/:importId/review" element={<h1>Teilungserklärung prüfen</h1>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "Teilungserklärung prüfen" })).toBeVisible();
+  });
+
+  it("asks the frame to read the Meldungen again when the status of the import changes, and not before", async () => {
+    loadImport(queuedImport());
+    let update: (item: DeclarationImport) => void = () => undefined;
+    const poll = vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation((_id, options) => {
+      update = options.onUpdate;
+      return () => undefined;
+    });
+    const reload = vi.fn();
+    render(
+      <MeldungenCtx.Provider value={{ items: [], failed: false, reload }}>
+        <MemoryRouter initialEntries={["/teilungserklaerung/import/import-1"]}>
+          <Routes><Route path="/teilungserklaerung/import/:importId" element={<DeclarationImportPage />} /></Routes>
+        </MemoryRouter>
+      </MeldungenCtx.Provider>,
+    );
+    await screen.findByRole("list", { name: "Verarbeitungsschritte" });
+    // The page starts listening for status changes in an effect that can run after the steps are on screen;
+    // an update handed over before that goes nowhere.
+    await waitFor(() => expect(poll).toHaveBeenCalled());
+    expect(reload).not.toHaveBeenCalled();
+
+    act(() => update(queuedImport()));
+    expect(reload).not.toHaveBeenCalled();
+
+    act(() => update(runningImport()));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the failure text and the retry of a failed import and lists no steps", async () => {
+    loadImport(pendingImport({ status: "FAILED", status_label: "Verarbeitung fehlgeschlagen", error_code: "PROVIDER_TIMEOUT" }));
+    vi.spyOn(declarationApi, "pollDeclarationImport").mockImplementation(() => () => undefined);
+    renderImportRoute("/teilungserklaerung/import/import-1");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Verarbeitung fehlgeschlagen.");
+    expect(alert).toHaveTextContent("Zeitüberschreitung beim Dienstleister. Bitte versuchen Sie den Import erneut.");
+    expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeVisible();
+    expect(screen.queryByRole("list", { name: "Verarbeitungsschritte" })).toBeNull();
+  });
 });

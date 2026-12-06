@@ -3,7 +3,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 from app.core.db import get_tenant_session
-from tests.test_financial_scope_boundary import worker_tenant, scope_seed  # noqa: F401
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant, scope_seed as scope_seed
 from tests.test_scoped_account_statements import statement_fixture, client, mutate, url
 from tests.test_scoped_dunning import grant as financial_grant, tenant_body
 from tests.test_property_source_enforcement import synthetic_enforcement
@@ -59,7 +59,8 @@ async def test_statement_requires_complete_current_property_and_contact_sources(
     async with synthetic_enforcement(scope_seed), client(ids) as api:
         params = {'accounting_scope_id': str(ids['scope']), 'period_start': '2025-01-01', 'period_end': '2025-12-31'}
         result = await api.get(url(ids, kind), params=params)
-        assert result.status_code == 200 and result.json()['ist_total'] == '100.00', result.text
+        # A lease's debt also counts the 900.00 booked into the second scope's account; an owner's account does not.
+        assert result.status_code == 200 and result.json()['ist_total'] == ('1000.00' if kind == 'lease' else '100.00'), result.text
         # Counterparty source revocation must not silently become a zero report.
         async with client(ids, 'actor') as admin:
             assert (await admin.post(f'/api/person-data-domains/{contact_domain}/grants/{contact_receipt}/revoke')).status_code == 204

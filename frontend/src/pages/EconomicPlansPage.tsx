@@ -8,11 +8,31 @@ import { Link, useNavigate } from "react-router-dom";
 import { listEconomicPlans, listProperties, createEconomicPlan } from "../api/endpoints";
 import type { EconomicPlan, EconomicPlanCreate, Property } from "../api/types";
 import { ApiError } from "../api/client";
+import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { amountReader } from "../lib/germanAmount";
 import { PreviousPlan } from "../components/PreviousPlan";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
+import { useAuth } from "../auth/useAuth";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
+const DRAFT_KEY = "economic-plan-form-draft";
+
+type PlanFormDraft = { identity: string; form: EconomicPlanCreate; showForm: boolean };
+
+function loadDraft(identity: string): PlanFormDraft | null {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { identity?: unknown; form?: EconomicPlanCreate; showForm?: unknown };
+    if (parsed?.identity !== identity) return null;
+    const form = parsed.form;
+    if (!form || typeof form.plan_year !== "number") return null;
+    return { identity, form: { ...emptyForm(), ...form }, showForm: parsed.showForm === true };
+  } catch {
+    return null;
+  }
+}
 
 function emptyForm(): EconomicPlanCreate {
   const y = new Date().getFullYear();
@@ -21,7 +41,7 @@ function emptyForm(): EconomicPlanCreate {
     plan_year: y,
     period_start: "",
     period_end: "",
-    reserve_contribution_total: "0.00",
+    reserve_contribution_total: "0,00",
     monthly_due_day: 1,
   };
 }
@@ -35,6 +55,25 @@ export function EconomicPlansPage() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<EconomicPlanCreate>(emptyForm());
   const [saving, setSaving] = useState(false);
+  const { session } = useAuth();
+  const identity = session ? `${session.organization_id}:${session.user_id}` : null;
+  const [draftApplied, setDraftApplied] = useState(false);
+
+  useEffect(() => {
+    if (draftApplied || !identity) return;
+    setDraftApplied(true);
+    const draft = loadDraft(identity);
+    if (draft) {
+      setForm(draft.form);
+      setShowForm(draft.showForm);
+    }
+  }, [identity, draftApplied]);
+
+  useEffect(() => {
+    if (!identity) return;
+    if (showForm) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ identity, form, showForm }));
+    else sessionStorage.removeItem(DRAFT_KEY);
+  }, [form, showForm, identity]);
 
   const wegProps = properties.filter(
     (p) => p.management_type === "WEG" || p.management_type === "MISCH",
@@ -62,10 +101,14 @@ export function EconomicPlansPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const amounts = amountReader();
+    // The reserve is optional: nothing entered means no reserve contribution, as before.
+    const reserve = amounts.optional("Rücklagenzuführung (Jahr)", form.reserve_contribution_total ?? "", "0.00");
+    setError(amounts.refusal?.message ?? null);
+    if (amounts.refusal) return;
     setSaving(true);
-    setError(null);
     try {
-      const created = await createEconomicPlan(form);
+      const created = await createEconomicPlan({ ...form, reserve_contribution_total: reserve });
       setShowForm(false);
       navigate(`/wirtschaftsplaene/${created.id}`);
     } catch (err) {
@@ -94,8 +137,8 @@ export function EconomicPlansPage() {
           <form onSubmit={handleSubmit} className="form-grid [&>*]:min-w-0 [&_select]:w-full">
             <label>
               WEG-Objekt *
-              <select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value, period_start: "", period_end: "" })}>
-                <option value="">-- Objekt waehlen --</option>
+              <select aria-label="WEG-Objekt *" required value={form.property_id} onChange={(e) => setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })}>
+                <option value="">-- Objekt wählen --</option>
                 {wegProps.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} ({p.management_type})</option>
                 ))}
@@ -104,9 +147,10 @@ export function EconomicPlansPage() {
             <label>
               Wirtschaftsjahr *
               <input type="number" required value={form.plan_year}
-                onChange={(e) => setForm({ ...form, plan_year: parseInt(e.target.value, 10) || form.plan_year, period_start: "", period_end: "" })} />
+                onChange={(e) => setForm({ ...form, plan_year: parseInt(e.target.value, 10) || form.plan_year })} />
             </label>
             <SettlementPeriodSelect key={`${form.property_id}-${form.plan_year}`} propertyId={form.property_id} year={form.plan_year}
+              keepFittingDates
               start={form.period_start} end={form.period_end}
               onSelect={period => setForm(current => ({ ...current, plan_year: period.year, period_start: period.period_start, period_end: period.period_end }))} />
             <label>
@@ -119,8 +163,8 @@ export function EconomicPlansPage() {
             </label>
             <label>
               Rücklagenzuführung (Jahr)
-              <input type="text" inputMode="decimal" placeholder="0.00" value={form.reserve_contribution_total ?? ""}
-                onChange={(e) => setForm({ ...form, reserve_contribution_total: e.target.value || "0.00" })} />
+              <input type="text" inputMode="decimal" placeholder="700,00" value={form.reserve_contribution_total ?? ""}
+                onChange={(e) => setForm({ ...form, reserve_contribution_total: e.target.value })} />
             </label>
             <label>
               Fälligkeitstag (monatl.)
@@ -151,8 +195,8 @@ export function EconomicPlansPage() {
                 <tr key={p.id}>
                   <td>{p.plan_year}</td>
                   <td>{propName(p.property_id)}</td>
-                  <td>{p.period_start} bis {p.period_end}</td>
-                  <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{p.reserve_contribution_total} EUR</td>
+                  <td>{formatDate(p.period_start)} bis {formatDate(p.period_end)}</td>
+                  <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(p.reserve_contribution_total))}</td>
                   <td><span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>{STATUS_LABELS[p.status] ?? p.status}</span></td>
                   <td><Link to={`/wirtschaftsplaene/${p.id}`} className="btn btn--small">Details</Link></td>
                 </tr>

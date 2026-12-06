@@ -24,9 +24,10 @@ The software is German; documentation, issues, code comments, tests and commits 
   [domain rule](.claude/rules/domain.md) lists them. Code that still implements an older
   provisional value is debt with its own issue, not licence to keep it.
 - A production instance with real data runs on the owner's machine (Databases and containers below).
-- LLM and OCR work has a provider boundary and cost accounting
-  ([AI pipeline rule](.claude/rules/ai-pipeline.md)); provider-neutral runtime (#66) and an OCR
-  service (#65) are open decisions, not things to pre-empt in passing.
+- LLM and document-reading work has a provider boundary and cost accounting
+  ([AI pipeline rule](.claude/rules/ai-pipeline.md)); the provider-neutral runtime (#66) is an
+  open decision, not something to pre-empt in passing. Documents are read by the organization's
+  models; there is no local OCR (ADR 0017).
 
 ## Agent host integrations
 
@@ -55,20 +56,52 @@ enforcement; every baseline and safety rule here stays in force.
 - At the merge the merging session ticks the acceptance boxes of the issue that the PR body
   proves, and reopens the issue when a box has no proof.
 - The merge is a merge commit, never squash; the merging session writes the merge comment:
-  reviewed SHA, gates run on that SHA with results, user check outcome, follow-up issues.
+  reviewed SHA, gates run on that SHA with results, user check outcome, what was recorded where
+  (lines appended, issues filed).
 - Cut before coding: an issue that touches more than one domain mechanism (for example a ledger
   plus its evidence rules plus an import) is split into issues of one mechanism each, one PR per
   issue, before the first branch is created. The session that notices the size proposes the cut in
   the issue and waits for the owner's word only if the cut changes the acceptance.
 - Red first: the scenario and the unit tests fail without the change, then the smallest change
   turns them green, then refactor with the tests still green.
-- A finding outside the scope becomes a new issue, not extra code: the session that found it
-  creates the issue right away from `.github/ISSUE_TEMPLATE/task.md`, one issue per mechanism, with
-  a line "Follow-up from PR #M (issue #N)", after checking that no open issue covers it; the PR
-  description lists the number. A sentence in the PR without an issue is not enough.
+- A finding outside the scope is recorded, never extra code and not an issue of its own by
+  default. A finding is what a review or an acceptance run saw and the session confirmed against
+  code or logs; a class is a kind of defect that one mechanism fixes at many places. Record it in
+  exactly one place and say in the PR description where:
+  - one comment line on the open bundle of its class (label `bundle`: one open issue per class, one
+    acceptance box per place plus a guard);
+  - one comment line on the open issue that already covers it;
+  - one comment line on the standing inbox issue (label `inbox`), when neither exists;
+  - a new issue, only as the next bullet allows, from `.github/ISSUE_TEMPLATE/task.md` with a line
+    "Follow-up from PR #M (issue #N)".
+
+  Line format, several lines may share one comment:
+  `- [ ] <class or ?> | <screen or file:line> | <what was seen; UI text verbatim> | <SHA> | PR #<n>`
+  `scripts/record-finding.py` posts these lines and guards against duplicates.
+- A repeated procedure is recorded too, so that it can become a script: before running a
+  procedure of several commands, look in `make help` and `scripts/`. A procedure of three or more
+  commands that a session runs by hand and that an earlier session ran too gets one line on the
+  inbox issue with the class `repeat`:
+  `- [ ] repeat | <what the procedure is for> | <the commands, shortened> | <SHA> | PR #<n>`
+  A triage run asks the owner whether it becomes a script; no session writes the script in passing.
+- Immediate issue only for the four blocker categories, security, data loss, or a step of a core
+  journey a user cannot finish, after searching open issues (comment there if one covers it).
+  Outside that: at most one new issue per PR, only for a self-contained defect on the PR's own
+  journey that has no class.
+- Triage run: when the inbox holds 15 or more open lines, after five merged PRs, or on the owner's
+  word. Every line gets a disposition next to it and is ticked: `issue #n`, `bundle #n` (a new
+  bundle when three or more lines share a class), `covered by #n` or `dismissed: <reason>`. A
+  blocker-category line is never dismissed. The run changes no code.
+- A class is closed only with a guard (test, lint rule or check) that fails when it reappears; a
+  bundle's acceptance names the guard or says why none is possible.
+- Pick work by tier and order, not by issue number: labels `tier:1` (launch blocker), `tier:2`
+  (before launch), `tier:3` (after launch).
+- Before a question goes to the owner, read the recorded decisions (issue comments starting
+  "Owner decision"); a question one of them settles is answered on the issue, not asked again.
 - A session pushes only its own PR branch and merges only the PR it works on: after a fresh
   review by an agent that gets nothing from the session's context, on green CI, under the merge
-  lock (Context economy). Codex and subagents never push or merge. Never push to `main`. A risky
+  lock (Context economy), with `scripts/merge-pr.sh` (Gates). Codex and subagents never push or
+  merge. Never push to `main`. A risky
   PR (migrations, isolation or RLS, money, GoBD, auth, backup and restore) gets a parallel,
   blind cross-review by independent reviewers before the merge (`.coddy/crossreview.json`);
   that is recommended, not a chain.
@@ -76,7 +109,7 @@ enforcement; every baseline and safety rule here stays in force.
   its findings; the implementer's own verifier pass before the PR does not count. After the third
   review the scope is frozen: only findings in the four blocker categories (wrong money amount,
   organization isolation, GoBD immutability, GDPR), red CI, a failed user check and conflicts are
-  still fixed; every other finding becomes a follow-up issue with a user check, not another round.
+  still fixed; every other finding is recorded as above, not another round.
   At most five rounds: a finding that still needs a push after the fifth means no merge. Blind
   acceptance runs at most twice per PR; a repeated run checks only the changed steps
   ([docs/acceptance/README.md](docs/acceptance/README.md#runs-and-rounds-per-pr)).
@@ -146,9 +179,13 @@ Report cleanup in one line in the status/report, never in a repository file.
 - Done means a user can do it. An issue whose change a user notices carries a "User check"
   written before the change ([docs/acceptance/README.md](docs/acceptance/README.md)); the
   PR is merged only after it passed on the PR's state: by a blind acceptance run that sees only
-  the running product (a portable install, the separately authorized portable acceptance of
-  "Databases and containers" below), or by the owner where no agent can go. The core journeys in
-  [docs/acceptance/journeys.md](docs/acceptance/journeys.md) run blind at every milestone, and
+  the running product, or by the owner where no agent can go. A per-PR user check runs on an
+  instance of the PR's commit that `scripts/acceptance-env.sh` starts on the shared test database
+  (`start <commit>`, `create-organization`, `erase-organization`, `stop`; it holds
+  `/tmp/hausverwaltung-acceptance.lock` and `/tmp/verwalino-testdb.lock` until `stop`). The core
+  journeys in [docs/acceptance/journeys.md](docs/acceptance/journeys.md) run blind at every
+  milestone on a portable install (the separately authorized portable acceptance of
+  "Databases and containers" below), and
   each has an automated twin in `features/journeys/` that runs in CI; a confirmed acceptance
   finding first fails as a step there, then gets fixed. Expected values come from the domain,
   never from the implementation.
@@ -164,7 +201,16 @@ Report cleanup in one line in the status/report, never in a repository file.
 | `make test-bdd` | API scenarios in `features/` |
 | `make test-browser` | headless `@browser` scenarios; owns the shared DB lock and local stack |
 | `make docs-check` | relative links in all Markdown outside `docs/archive/` |
+| `make test-record-finding` | record-finding script contracts (stdlib only; GitHub is faked, no DB) |
+| `make test-review-worktree` | review-worktree script contracts (stdlib only; `gh`, `uv` and `lsof` are faked, git runs on sandbox repositories, no DB) |
+| `make test-acceptance-handoff` | page-script contracts of `scripts/acceptance/handoff-export-archive.js`: its refusals and a capture → deliver round trip on a fake IndexedDB, URL, DOM and `DataTransfer` (node, no browser, no DB) |
+| `make review-worktree PR=<n>` | first step of a fresh review: detached `../verwalino-review-<n>` on the head of open PR `<n>` with the locked backend environment installed; prints the directory and the line that loads the test environment; refuses an existing directory, a PR that is not open and a PR from a fork; takes no DB lock and runs no tests |
+| `make review-worktree-remove PR=<n>` | last step of a fresh review: removes that worktree when its tree is clean and no process uses it, otherwise says what keeps it |
+| `scripts/acceptance/handoff-export-archive.js` | page script for a blind acceptance of an organization export or import change: `capture("<key>")` before „Daten exportieren“, `stored("<key>")` to check, `deliver("<key>")` on the target's users page before „Daten importieren“; the launching session puts the calls into the tester's brief ([how](docs/acceptance/README.md#handing-an-export-archive-to-the-import-form)) |
 | `make hooks` | enables `.githooks/pre-commit` (ruff and eslint on staged code, docs link check) |
+| `scripts/merge-pr.sh <PR> --reviewed <sha> --note-file <file>` | the merge of a reviewed PR: needs the maintainer lock `/tmp/verwalino-maintainer.lock` held by its caller, takes the merge lock itself, merges `main` into the branch, waits for CI on that commit, posts the note, merges with a merge commit, ticks the issue's boxes, removes its worktree; contract test in `make test-installer` |
+| `python -m tests.offline_invoice_processing <form>` (from `backend/`, test database settings sourced) | the invoice path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures`, `stub start` / `stub stop`, `process --organization <name> [--fail-extraction]`, `discard`; called by the session that launches the acceptance of an invoice change, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
+| `python -m tests.offline_inbox_processing <form>` (from `backend/`, test database settings sourced) | the inbox path of a blind acceptance on an acceptance instance, which runs no worker: `fixtures` (the samples and the page script that hands them to `/posteingang`), `stub start` / `stub stop`, `local --organization <name>`, `process --organization <name> [--fail-extraction]`, `status --organization <name>`, `discard`; called by the session that launches the acceptance of a change to `/posteingang` or the intake workers, between the tester's phases, never by the tester; refuses without a running `acceptance-env.sh` instance ([forms](docs/acceptance/README.md#where-a-run-happens)) |
 
 CI (`.github/workflows/tests-on-pr.yaml`) runs the same on every PR. A red job is fixed, not
 skipped. Do not bypass the hook to land code.
@@ -215,14 +261,15 @@ session that the owner starts by hand finishes it, like any other PR that no ses
 more. Sessions do not message each other; what another session must know is a comment on the
 issue or PR; an issue a session gives up before its PR gets a comment starting with `Blocked:`,
 and no session takes it again before a later "Owner decision".
-Merges are serialized by a short lock, `/tmp/verwalino-merge.lock` (a `mkdir`, with the PR number
-and time in `info`): taken right before the branch is brought up to date with `main` and merged,
+Merges are serialized by a short lock, `/tmp/hausverwaltung-merge.lock` (a `mkdir`, with the PR
+number and time in `info`): taken right before the branch is brought up to date with `main` and merged,
 released as soon as the merge is on `main`, never held longer than for that CI run, the local
 gate and the merge itself, and never longer than twice the duration of the whole suite (about
 30 minutes) plus 30 minutes. A lock older than that, or one naming a merged or closed PR and older
 than 30 minutes, is a crash remnant; it is removed atomically (`mv` to a private name, check
-`info`, then `rm -r`). An acceptance run on a shared environment holds
-`/tmp/verwalino-acceptance.lock` under the same rules. All sessions of a project run on one
+`info`, then `rm -r`). `scripts/merge-pr.sh` takes and releases this lock for its run and removes
+no remnant. An acceptance run on a shared environment holds
+`/tmp/hausverwaltung-acceptance.lock` under the same rules. All sessions of a project run on one
 machine, because these locks and the worktree claims only work there. A maintainer session's
 review worktree is detached on `origin/<branch>`, because the issue worktree holds the branch.
 

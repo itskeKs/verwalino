@@ -7,7 +7,7 @@ M8 is primarily CRUD + an append-only register with sequencing.
 
 Lifecycle:
   Meeting: PLANNED -> HELD (one-way; a HELD meeting cannot revert).
-  Register entry: immutable from INSERT (ADR-0011 trigger).
+  Register entry: only for a resolution of a HELD meeting; immutable from INSERT (ADR-0011 trigger).
 
 [section 18/fachlich] Ladungsfristen, Stimmrechtsausschlüsse, and automatic
 majority enforcement are NOT implemented. The result (ANGENOMMEN/ABGELEHNT)
@@ -17,7 +17,7 @@ is the Verwalter's determination.
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date
 
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -189,20 +189,46 @@ class MeetingService:
         return meeting
 
     async def delete_meeting(self, meeting_id: uuid.UUID) -> None:
-        """Delete a PLANNED meeting. HELD meetings cannot be deleted."""
+        """Delete a PLANNED meeting together with its TOPs and Beschlüsse.
+
+        What the manager prepared for a planned meeting goes with it (the confirmation names the
+        numbers); each one is deleted the way it is on its own, with its own audit event. A HELD
+        meeting stays, and so does a meeting one of whose Beschlüsse is entered into the
+        Beschluss-Sammlung: a register entry is immutable and keeps naming its resolution.
+        """
         await self.require_source_access("owners_meeting", meeting_id, "prepare")
         meeting = await self._meetings.get_by_id(meeting_id)
         if meeting is None:
             raise HTTPException(status_code=404, detail="Meeting not found")
         if meeting.status == "HELD":
-            raise HTTPException(status_code=409, detail="Cannot delete a HELD meeting")
+            raise HTTPException(status_code=409, detail={
+                "code": "meeting_held",
+                "message": "Durchgeführte Versammlungen können nicht gelöscht werden.",
+            })
+        agenda_items = await self._agenda.list_for_meeting(meeting_id)
+        resolutions = await self._resolutions.list_for_meeting(meeting_id)
+        registered = [r for r in resolutions if await self._register.get_by_resolution_id(r.id) is not None]
+        if registered:
+            raise HTTPException(status_code=409, detail={
+                "code": "meeting_has_registered_resolution",
+                "message": (
+                    "Die Versammlung kann nicht gelöscht werden: "
+                    + ("Ein Beschluss steht" if len(registered) == 1 else f"{len(registered)} Beschlüsse stehen")
+                    + " bereits in der Beschluss-Sammlung. Eingetragene Beschlüsse sind unveränderlich."
+                ),
+            })
+        # Beschlüsse first: one may name a TOP.
+        for resolution in resolutions:
+            await self.delete_resolution(resolution.id)
+        for item in agenda_items:
+            await self.delete_agenda_item(item.id)
         await self._meetings.delete(meeting)
         await self._audit.create(AuditEvent(
             actor_user_id=self._user_id,
             entity_type="owners_meeting",
             entity_id=meeting_id,
             action="owners_meeting.deleted",
-            payload_diff={"status": "PLANNED"},
+            payload_diff={"status": "PLANNED", "agenda_items": len(agenda_items), "resolutions": len(resolutions)},
         ))
 
     # ------------------------------------------------------------------
@@ -384,10 +410,12 @@ class MeetingService:
         self,
         resolution_id: uuid.UUID,
     ) -> ResolutionRegisterEntry:
-        """Enter a resolution into the Beschluss-Sammlung.
+        """Enter a resolution of a held meeting into the Beschluss-Sammlung.
 
         Assigns the next sequential number for the property. The UNIQUE
         constraint prevents duplicates; on collision the caller must retry.
+        The entry is immutable and freezes the meeting's date and place, which a
+        planned meeting can still change, so the meeting must be held (409).
         """
         await self.require_source_access("resolution", resolution_id, "approve")
         resolution = await self._resolutions.get_by_id(resolution_id)
@@ -406,6 +434,15 @@ class MeetingService:
         meeting = await self._meetings.get_by_id(resolution.meeting_id)
         if meeting is None:
             raise HTTPException(status_code=404, detail="Meeting not found")
+        if meeting.status != "HELD":
+            raise HTTPException(status_code=409, detail={
+                "code": "meeting_not_held",
+                "message": (
+                    "Der Beschluss kann noch nicht in die Beschluss-Sammlung übernommen werden: "
+                    "Die Versammlung ist noch nicht durchgeführt. Ein Eintrag ist unveränderlich und hält "
+                    "Datum und Ort der Versammlung fest. Markieren Sie die Versammlung zuerst als durchgeführt."
+                ),
+            })
 
         # Next sequence number (within the same transaction)
         seq = await self._register.next_sequence_number(meeting.property_id)
@@ -468,8 +505,8 @@ class MeetingService:
     # ------------------------------------------------------------------
     # Name resolution for PDF
     # ------------------------------------------------------------------
-    async def invitation_recipients(self, meeting: OwnersMeeting) -> list[tuple[str, str, str]]:
-        """One profile per recipient at meeting date, using existing [from, to) history.
+    async def _invitation_owners(self, meeting: OwnersMeeting) -> list[tuple[object, str]]:
+        """One (person, display name) per owner profile at meeting date, using existing [from, to) history.
 
         Check the complete source graph before enumeration. Resolve contacts
         individually so RLS-hidden profiles cannot produce a partial mailing.
@@ -482,7 +519,7 @@ class MeetingService:
         for unit in units:
             owner_ids.update(h.owner_profile_id for h in await histories.owners_at_date(
                 unit.id, meeting.meeting_date))
-        recipients = []
+        owners = []
         for owner_id in sorted(owner_ids):
             allowed = await self._session.scalar(text(
                 "SELECT profile_source_access(:org,'owner_profile',:owner,'export')"),
@@ -491,13 +528,36 @@ class MeetingService:
             person = await self._persons.get_by_id(profile.person_id) if profile else None
             if person is None:
                 raise HTTPException(status_code=404, detail="Meeting contact export access unavailable")
-            name = person.company_name or " ".join(filter(None, [person.first_name, person.last_name]))
-            if not all(value and value.strip() for value in (name, person.street, person.zip_code, person.city)):
-                raise HTTPException(status_code=422, detail="Einladung benötigt vollständigen Namen und Postanschrift aller Eigentümer")
-            recipients.append((name, person.street, f"{person.zip_code} {person.city}"))
-        if not recipients:
+            owners.append((person, person.company_name or " ".join(filter(None, [person.first_name, person.last_name]))))
+        return owners
+
+    @staticmethod
+    def _has_invitation_address(person, name: str) -> bool:
+        return all(value and value.strip() for value in (name, person.street, person.zip_code, person.city))
+
+    async def invitation_recipients(self, meeting: OwnersMeeting) -> list[tuple[str, str, str]]:
+        """The letters of an invitation; refuses (422) while an owner is incomplete or none is entered."""
+        owners = await self._invitation_owners(meeting)
+        if not all(self._has_invitation_address(person, name) for person, name in owners):
+            raise HTTPException(status_code=422, detail="Einladung benötigt vollständigen Namen und Postanschrift aller Eigentümer")
+        if not owners:
             raise HTTPException(status_code=422, detail="Keine Eigentümer am Versammlungstermin vorhanden")
-        return recipients
+        return [(name, person.street, f"{person.zip_code} {person.city}") for person, name in owners]
+
+    async def invitation_blocker(self, meeting: OwnersMeeting) -> dict | None:
+        """Why `invitation_recipients` refuses, as a code the caller classifies on; None when it does not.
+
+        Names only owners whose contact the caller may export (anything else is the same 404 as for the PDF).
+        """
+        owners = await self._invitation_owners(meeting)
+        if not owners:
+            return {"code": "no_owner_at_meeting_date", "property_id": str(meeting.property_id)}
+        incomplete = {str(person.id): name for person, name in owners if not self._has_invitation_address(person, name)}
+        if not incomplete:
+            return None
+        return {"code": "owner_address_missing", "owners": [
+            {"person_id": person_id, "name": name}
+            for person_id, name in sorted(incomplete.items(), key=lambda item: (item[1].casefold(), item[0]))]}
 
     async def resolve_property_display(self, property_id: uuid.UUID) -> tuple[str, str]:
         """Return (name, address) for a property."""

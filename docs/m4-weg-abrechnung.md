@@ -2,7 +2,7 @@
 
 Status as of: 2026-06-02 · Version 0.1 (design, before implementation)
 Reference: [sdd-property-management-mvp.md](sdd-property-management-mvp.md) v0.2 §6.3, §6.9, §7.3, §8, §10, §11, §13, §14, §16, §17, §18 · [archived roadmap](archive/roadmap.md) M4 · [architecture.md](architecture.md) §3 (immutability), §5.1 (conventions), §5.3/§5.4 (entities) · [m3-abrechnungs-engine.md](m3-abrechnungs-engine.md) (engine, `run_type`, snapshot, golden tests)
-ADRs for this document: [adr/0003-…](adr/0003-gobd-immutability-mechanism.md) (reused) · [adr/0004-pro-rata-daily-allocation.md](adr/0004-pro-rata-daily-allocation.md) (reused, M4 resolves the plan basis left open there) · [adr/0005-rounding-largest-remainder.md](adr/0005-rounding-largest-remainder.md) (reused) · **[adr/0007-weg-settlement-balance-and-economic-plan.md](adr/0007-weg-settlement-balance-and-economic-plan.md) (new)** · **[adr/0008-asset-report-mvp-scope.md](adr/0008-asset-report-mvp-scope.md) (new)**
+ADRs for this document: [adr/0018-frozen-payment-record.md](adr/0018-frozen-payment-record.md) (the payment record of a statement, `m4.18.0`) · [adr/0003-…](adr/0003-gobd-immutability-mechanism.md) (reused) · [adr/0004-pro-rata-daily-allocation.md](adr/0004-pro-rata-daily-allocation.md) (reused, M4 resolves the plan basis left open there) · [adr/0005-rounding-largest-remainder.md](adr/0005-rounding-largest-remainder.md) (reused) · **[adr/0007-weg-settlement-balance-and-economic-plan.md](adr/0007-weg-settlement-balance-and-economic-plan.md) (new)** · **[adr/0008-asset-report-mvp-scope.md](adr/0008-asset-report-mvp-scope.md) (new)**
 Status: **Draft for confirmation by the human — no application code, no migration, no commit**
 
 > This document specifies the **WEG outputs** (M4): the **economic plan** (forward-looking Hausgeld advance payments; Hausgeld = monthly owner contribution), the **Hausgeld/annual settlement with settlement balance (WEMoG, § 28 II WEG)**, and the **asset report (§ 28 IV WEG)**. M4 is the **owner side** of the settlement core; M3 (operating cost statement for tenants, 227 tests, verified live including PDF) is the tenant side. **M4 does not reinvent the distribution engine — it extends it with an owner mode.**
@@ -52,8 +52,9 @@ identical (repeat/correction plans). For finalized bounds `[a, b]` and new bound
 `a <= e AND b >= s AND (a != s OR b != e)`. Contained and containing periods,
 shared starts or ends and overlap on a boundary day all conflict, subject to the
 plan-date boundaries above. Drafts never block creation. WEG annual runs use the
-same twelve-month validation (422) and overlap rule (409), at creation and
-finalization, for their property, type and accounting context. Superseded documents do not block creation. Checks use normal
+same twelve-month validation (422); their overlap rule (409), at creation, at the creation of a correction and at
+finalization, compares with the standing statements of the whole reserve, identical bounds included
+([one standing statement per period](#which-statement-stands-for-a-period-of-a-reserve-1067)). Superseded documents do not block creation. Checks use normal
 row-level security, with the same [cross-scope limitation (#95) as statement
 runs](m3-abrechnungs-engine.md#property-settlement-periods-68): an inaccessible
 finalized document in another scope can remain undetected. No migration or
@@ -65,21 +66,13 @@ and `settlement_period_conflict` for WEG annual runs.
 
 The previous-actuals preview and adoption use the preceding property period, including
 its scope boundaries, source digest and day-based cost proration. Paid Hausgeld is
-summed over the settlement's assigned months across calendar years using
-the shared `derive_advance_total_for_period` calculation, also used by NK.
-Booked, active payments only are included. Year-only
-Hausgeld had the same double-credit risk as NK when adjacent periods started
-in the same year, so both now share the calendar-month allocation: twelve equal
-month shares rounded down to cents, with the remaining cents in December.
-Each period credits only its covered months in each assigned year. For an
-April property, a year-only 1,200-euro payment for 2025 credits 300 euros to
-2024/2025 and 900 euros to 2025/2026; adjacent half-years credit 600 euros each.
-For 1,000 euros, January–November credit 83.33 euros each and December 83.37 euros.
-Shares are independent of draft/finalization order. Full calendar-year results
-are retained; split months use day-based cumulative cent boundaries so adjacent
-partial-month statements also reconcile. Explicit monthly assignments use the
-same boundary-day rule described above; ledger filtering is unchanged. Paid advances
-remain informational
+the net booked Hausgeld whose value date lies within the settlement period (§2.4, engine `m4.12.0`,
+#904), counted whole by `PaymentService.net_received_in_period`; a payment is never split by
+days or months and never counted twice by adjacent periods (a payment of 1,200 euros received on
+05.08. credits the period that contains that day and no other). Booked, active payments only are
+included. Until engine `m4.11.0` the sum followed the payment's assigned months with the shared
+`derive_advance_total_for_period` calculation, also used by NK, which still applies to the tenant
+statements. Paid advances remain informational
 and do not change the Abrechnungsspitze calculation. Changing the start month never
 rewrites existing plans, settlement dates or finalized snapshots. The WEG statement
 form initially adopts the selected plan's persisted dates, even if the property's
@@ -163,7 +156,7 @@ This gives the plan the **same immutability guarantee** (a resolved economic pla
 | `status` | `String(12) NOT NULL DEFAULT 'draft'` | `draft`\|`finalized`. CHECK. Freeze condition `finalized`. |
 | `snapshot_payload` | `JSONB NULL` | canonical, complete plan basis + result (§5.4). |
 | `snapshot_sha256` | `String(64) NULL` | SHA-256 over canonical serialization (as in M3). |
-| `engine_version` | `String(20) NOT NULL` | e.g., `m4.1.0`. |
+| `engine_version` | `String(20) NOT NULL` | e.g., `m4.2.0`. |
 | `finalized_at`/`finalized_by` | `TIMESTAMPTZ` / `UUID NULL` FK→`user` (`SET NULL`) | Audit. |
 | `superseded_by_id` | `UUID NULL` FK self (`RESTRICT`) | Correction chain (E-4). |
 | `created_at`/`updated_at` | `TIMESTAMPTZ` | as everywhere. |
@@ -187,7 +180,7 @@ A line is **one planned item** — either a cost category plan, or the reserve c
 | `distribution_key` | `String(20) NULL` | for `PLANNED_COST`/`OWNER_ADVANCE`: applied key (usually `MEA`). CHECK against the key vocabulary. |
 | `distribution_base_total`/`_share` | `NUMERIC(12,6) NULL` | Denominator/numerator (e.g., total MEA / MEA of the unit) — calculation path. |
 | `planned_amount` | `NUMERIC(14,2) NOT NULL` | planned annual amount of the line (cost category plan, reserve contribution, owner annual share). |
-| `monthly_amount` | `NUMERIC(14,2) NULL` | for `OWNER_ADVANCE`: monthly Hausgeld amount (§5.3, basis decision E4-3). |
+| `monthly_amount` | `NUMERIC(14,2) NULL` | for `OWNER_ADVANCE`: the first Hausgeld installment (§5.3, basis decision E4-3), not the monthly amount of every month; page and PDF show all installments derived from `planned_amount` (§5.3a). |
 | `cost_group` | `String(20) NULL` | `UMLAGEFAEHIG`\|`GEMISCHT_PRUEFEN`\|`NICHT_UMLAGEFAEHIG` (denormalized from `cost_category`, for the plan separation). |
 | `sort_order` | `SMALLINT NOT NULL DEFAULT 0` | fixed PDF order. |
 | `note` | `String(500) NULL` | Note. |
@@ -219,18 +212,21 @@ This is the most correctness-critical part of M4, analogous to the day-accurate 
 Before the 2020 WEG reform, the **entire annual settlement** was resolved. **Since the WEMoG (§ 28 para. 2 WEG, in force since 01.12.2020)**, **only the adjustment of the advance payments — the "settlement balance" (Abrechnungsspitze) — is the subject of the resolution:**
 
 ```
-settlement balance (per owner)
-   = proportional ACTUAL costs of the owner   (per distribution key/MEA, day-accurate)
-   + planned reserve Soll of the owner       (asset building, separate Soll position, #401)
-   − resolved EXPECTED advances of the owner  (per economic plan of the same year)
+settlement balance (per UNIT, #899)
+   = proportional ACTUAL costs of the unit    (per distribution key/MEA)
+   + planned reserve Soll of the unit        (asset building, separate Soll position, #401)
+   − resolved EXPECTED advances of the unit   (per economic plan of the same year, all its owners together)
+   − special levy Soll of the unit            (resolved levies due in the period, #405)
 ```
+
+**Since engine `m4.14.0` (#899) the settlement balance is one amount per unit**, and it is given to the owners of the unit on one **key date**, not split between seller and buyer by their days of ownership (owner decisions on #788 of 2026-11-22 and 2026-11-23): the key date is the last day of the settlement period (`period_end`), co-owners receive it by their shares on that day, and it is **provisional** until the accepted resolution of the owners' meeting is linked to the finalized statement (#900, §2.2); with the link the Spitze goes to the owners of the unit **on the day of the resolution** instead (#901, §2.2): in the example above, with Clara owning the unit from 01.03.2027 and the meeting on 20.04.2027, Clara receives the +1.500,00 EUR, and Bernd and Anna receive none of it. Example (plan 12.000,00 EUR, Anna owner until 30.06.2026 and Bernd from 01.07., each paid 6 × 1.000,00 EUR): costs 13.500,00 EUR give Bernd +1.500,00 EUR (Nachschuss) and Anna none (before: +694,52 EUR for Anna and +805,48 EUR for Bernd); costs 10.800,00 EUR give Bernd −1.200,00 EUR (Guthaben; before: −644,38 EUR and −555,62 EUR); costs of 12.000,00 EUR give 0,00 EUR. The sum over all units is the sum of the owners' balances of the earlier engine on the same inputs. Statements of engine `m4.13.0` and earlier keep the settlement balance per owner by days of ownership (§2.2, §4.3).
 
 - **Settlement balance > 0 → additional payment (Nachschuss)** (the owner owes more than the plan provided for).
 - **Settlement balance < 0 → adjustment credit / reduction** (the plan Soll budgeted more for the owner than the actual costs came to).
 
 **Important domain distinction (the most common mistake):** The settlement balance is **`actual costs + planned reserve Soll − expected advance`**, **not** `actual − actually-paid advances`. What the owner has **actually** paid (or not paid) is a **separate** quantity (payment arrears/credit on the Hausgeld account), which M4 shows **for information only** but does **not** mix with the resolution-relevant settlement balance. The subject of the resolution is the balance against the **Soll**; the payment status is an enforcement/dunning matter (M6/M7).
 
-> **[§18/domain F4-2]** The amended `actual costs + planned reserve Soll − expected advance` formula follows the owner decision recorded in ADR-0007, amendment 2026-11-08 (#401). The exact presentation (what counts as "resolved", what as "for information") and the handling of an unresolved plan (F4-1) must be domain-accepted (specialist attorney for WEG law); **no self-certification.**
+> **[§18/domain F4-2]** The amended `actual costs + planned reserve Soll − expected advance − special levy Soll` formula follows the owner decisions recorded in ADR-0007, amendments 2026-11-08 (#401) and 2026-11-15 (#405). The levy rule is subject to confirmation by a WEG specialist before productive use, like ADR-0007 itself. The exact presentation (what counts as "resolved", what as "for information") and the handling of an unresolved plan (F4-1) must be domain-accepted (specialist attorney for WEG law); **no self-certification.**
 
 ### 2.2 What the Annual Settlement Discloses per Owner
 
@@ -244,10 +240,68 @@ The settlement discloses, per owner, in a **structured** way (in `settlement_lin
 | **Sum of the owner's proportional actual costs** | `settlement_line(line_type='OWNER_COST_TOTAL')` (new, §3.2) + `settlement_run.owner_cost_total` (in the payload) | only **allocable + non-allocable** WEG costs; **excluding** reserve contribution (that is not a cost, §3). |
 | **Rücklagenzuführung laut Wirtschaftsplan (Soll)** | `settlement_line(line_type='RESERVE_SOLL')` + payload `plan_reserve_soll` | planned reserve share from the linked plan; asset building, separate from costs; shown when nonzero (#401). |
 | **Owner's expected advance payments** (per plan) | `settlement_line(line_type='PLAN_ADVANCE')` (new) | from `economic_plan` (§1.5), copied into the snapshot. |
-| **Settlement balance (additional payment/credit)** | `settlement_line(line_type='ABRECHNUNGSSPITZE')` (new) + payload `abrechnungsspitze` | = proportional actual costs + planned reserve Soll − expected advance payments (§2.1, ADR-0007 amendment #401). **The amount relevant for the resolution.** |
+| **Sonderumlage (Soll / gezahlt / Rückstand)** | payload `levy_soll`, `levy_paid`, `levy_balance` per owner and `inputs.special_levies`; no statement line | additional Soll of the owner (§2.4); present only when the run froze levy figures (#405). |
+| **The year before counted payments by the assigned month (#907)** | payload `inputs.payment_transition.previous_period` (`start`, `end`); no statement line | the period of the finalized statement before this one when it counted owner payments by their assigned month (engine `m4.4.0` to `m4.11.0`); every statement from engine `m4.16.0` after such a year has the key, whether or not a payment was carried over, and no other statement has (§2.4). |
+| **Settlement balance (additional payment/credit)** | `settlement_line(line_type='ABRECHNUNGSSPITZE')` (new) + payload `abrechnungsspitze` | = proportional actual costs + planned reserve Soll − expected advance payments − special levy Soll (§2.1, ADR-0007 amendments #401, #405). **The amount relevant for the resolution.** From engine `m4.14.0` it is computed per **unit** and the owner's `abrechnungsspitze` is the sum of the shares of the units the owner receives as owner on the key date (§2.4); 0,00 for an owner who receives none. |
+| **Settlement balance per unit and its recipients (#899)** | payload `result.units` (+ `inputs.plan_units`); no statement line | per unit: `cost_total`, `plan_reserve_soll`, `plan_advance` (the unit's Hausgeld Soll, all owners together), `levy_soll`, `abrechnungsspitze`, the `key_date` and the `recipients` with their cent-exact amounts; only for engine `m4.14.0` and later. |
 | **Owner's reserve contribution** | `settlement_line(line_type='RESERVE_CONTRIBUTION')` (new) | disclosed separately, **not a cost item** (§3). |
+| **Resolution of the settlement balance (#900)** | table `settlement_run_resolution` (migration 0214): `resolution_id`, `resolution_date`; not in the payload | the accepted resolution of the owners' meeting that resolved the statement, linked once after finalization; the statement, its payload, digest and lines do not change. |
+| **Recipients of the settlement balance on the day of the resolution (#901)** | table `settlement_run_recipient` (migration 0218): per statement, unit and owner the `owner_name` and the cent-exact `amount`; not in the payload | the owners of each unit on the day of the resolution, frozen with the link in the same transaction; only for a statement with a Spitze per unit (engine `m4.14.0` and later). |
 | **Reserve development** (property-wide) | dedicated `RESERVE_*` lines (§3.3) | Opening/contribution/withdrawal/closing. |
 | **(For information) advance payments actually made / payment status** | `settlement_line(line_type='ADVANCE_PAYMENT')` optional + payload | **separate** from the balance (§2.1); derived from booked Hausgeld (§2.4); older snapshots retain their captured values. |
+
+**The resolution of the owners' meeting (#900) and the recipients on its day (#901).** The statement is finalized first and the resolution is linked
+afterwards, there is no separate draft PDF for the invitation (owner decision on #788, 2026-11-23, „Erst
+festschreiben“). `PUT /api/weg-settlements/{run_id}/resolution` with `resolution_id` links a finalized
+Jahresabrechnung once to an accepted (`ANGENOMMEN`) resolution of a meeting of the same property: a draft is refused
+with 422 („Ein Beschluss wird erst der finalisierten Jahresabrechnung zugeordnet.“), a rejected resolution with 422
+(„Die Abrechnungsspitze braucht einen angenommenen Beschluss.“), an accepted resolution that is neither entered in
+the Beschluss-Sammlung nor of a meeting that was held with 422 („Der Beschluss ist weder in die Beschluss-Sammlung
+eingetragen noch gehört er zu einer abgehaltenen Versammlung.“: the date of a planned meeting can still change, so its
+day is not settled), a resolution of another property or one the user may
+not read with 404 („Beschluss in diesem Objekt nicht gefunden.“), a foreign or unknown statement with 404, a second
+different resolution with 409 („Der Beschlussbezug ist bereits festgeschrieben.“); the identical request again answers
+the same. Linking needs the `approve` capability of the statement's accounting scope, like finalizing, and writes the
+audit event `settlement.weg.resolution_linked`. The day of the resolution („Tag des Beschlusses“) is the date of the
+resolution's entry in the Beschluss-Sammlung, also for an Umlaufbeschluss, and the date of its meeting when it has no
+entry (owner decision on #900, 2026-11-28); it is frozen in the link when the link is written. The statement read
+(`GET`, list, the `PUT` answer) carries `resolution_id` and `resolution_date`. Only with a link do page and PDF say
+„beschlossen am <Tag>“ (below), for every engine version; the link changes no amount, line, payload or digest. What
+page and PDF call the Spitze is decided when they are rendered, not stored in the statement: a finalized statement
+without a link, also one computed before #900, says „vorläufig“ and never „beschlossen“; its stored payload, digest and
+lines stay as finalization left them, only the rendered words change.
+
+*Recipients on the day of the resolution (#901).* The Spitze of a unit goes to the owners of the unit **on the day of
+the resolution**, not to those of the last day of the statement year (owner decisions on #788, 2026-11-22 and
+2026-11-23, and on #901, 2026-11-28: the day is the date of the Beschluss-Sammlung entry, else of the meeting). In the
+same transaction as the link the service reads the live ownership history (uncorrected rows only, `owner_at`, inclusive
+bounds, also days outside the statement period) and freezes, per unit of the statement (`result.units`), the owners of
+that day: the owner, the owner's name and the owner's cent-exact share of the unit's frozen Spitze (a sole owner the whole
+of it; co-owners by their shares of that day as ratios, cents by largest remainder in owner-id order, ADR-0005, the
+rule of #899's key date) in the table `settlement_run_recipient` (migration 0218). A unit without an owner who has a
+name on that day refuses the link (422, „Für Einheit 1 fehlt ein Eigentümer mit Namen am 20.04.2027. …“, nothing is
+frozen, the statement is unchanged), as does one whose co-owner shares add up to neither 1 nor 100. Example: Anna until
+30.06.2026, Bernd from 01.07.2026, Clara from 01.03.2027, meeting on 20.04.2027, Spitze 1.500,00 EUR: Clara receives
++1.500,00 EUR, Bernd and Anna none of it; a sale from 20.04.2027 gives it to Clara, a resolution on 15.02.2027 to Bernd,
+one dated before the period end to the owner of that day; 1.500,01 EUR between two equal co-owners is 750,01 and
+750,00 EUR; a credit goes to the owner of the day as a credit. A buyer who owned the unit on no day of the statement
+period (Clara) becomes a recipient and has an Einzelabrechnung with the unit block and the Spitze received only: the
+statement has no Hausgeld figure of the period for her, so none is shown (`plan_soll`, `paid` and `account_balance`
+are `null` for her in the statement read). An owner of the period who is no recipient keeps their own blocks and
+shows no Spitze; the Zahlbetrag read for page and PDF is the frozen Zahlbetrag minus the frozen Spitze plus the Spitze
+received on the day. The unit blocks name the day („Einheit 1: Eigentümer am 20.04.2027“) and the Spitze reads
+„beschlossen am 20.04.2027“; the explanation says the Spitze goes to the owners of the unit „am Tag des Beschlusses“.
+Nothing stored in the statement changes: payload, digest, engine version, lines and totals are as finalization left
+them, and the PDF of a statement without frozen recipients (a link written before migration 0218 or a statement of an
+engine before `m4.14.0`, which has no Spitze per unit) is that statement's page to the byte. The recipients are frozen,
+so an ownership correction after the link moves none of them, and closed with the link: the database refuses a recipient
+that any other transaction than the link's writes, so a later transaction adds none, whoever owns the unit by then; a
+correction run is a statement of its own, links its own resolution and freezes its own recipients. The cost lines of the frozen statement stay with the owners of its key date.
+
+From engine `m4.14.0` the owner's cost lines, subtotals and `owner_cost_total` are the owner's shares of the
+cost of the units the owner owns on the key date (a sole owner bears the whole unit, co-owners their shares of
+that day, cent-exact per position); a former owner of a unit has none. The unit's own figures are in
+`result.units`.
 
 The frozen economic plan contains per-owner/unit `OWNER_ADVANCE` and property-wide
 `PLANNED_COST` lines but no per-owner planned cost share, so #401 owner decision 2
@@ -275,46 +329,459 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   ledger remains unchanged, even when it predates this plan or uses an older plan.
   It does not determine the settlement's reserve Soll. Σ equals the linked plan's
   `reserve_contribution_total`; there is no second distribution. It stays outside
-  `owner_cost_total`: `abrechnungsspitze = owner_cost_total + plan_reserve_soll − plan_advance`.
+  `owner_cost_total`: until `m4.13.0` `abrechnungsspitze = owner_cost_total + plan_reserve_soll − plan_advance − levy_soll`
+  per owner. **Since `m4.14.0` (#899) the Spitze is per unit:** the unit's planned reserve is the sum of
+  the unit's PLANNED rows (`planned_reserve_per_unit`), whoever owns it (`inputs.plan_units[].plan_reserve_total`),
+  and its Hausgeld Soll is the unit's planned amount, the sum of what all its owners owe
+  (`planned_soll_per_unit`, `inputs.plan_units[].plan_advance_total`; the engine refuses an input in which the
+  units' Soll and the owners' Soll do not add up). `abrechnungsspitze(unit) = cost_total(unit) + plan_reserve_soll(unit)
+  − plan_advance(unit) − levy_soll(unit)`, one cent-exact amount given to the owners of the unit on the key date
+  (`result.units[].recipients`): a sole owner receives all of it, co-owners their shares of that day by the
+  largest-remainder rule in the cover's order (start, owner id), e.g. 1.500,01 € for two equal co-owners is
+  750,01 € / 750,00 €. An owner of several units receives one Spitze per unit (shown apart, added in the
+  Zahlbetrag); a former owner receives none. The owner's `plan_reserve_soll` is the share of the planned reserve
+  of the units received. The frozen `inputs.plan_reserve` (per owner, whole-year reserve to the owner at the plan's start,
+  #449) is still frozen as evidence but no longer read by the engine, so the Spitze does not depend on who owned
+  the unit when the plan began.
+- **Special levy Soll (#405):** a special levy is an additional Soll of the owner (a resolved advance,
+  § 28 Abs. 1 WEG; to be confirmed by a WEG specialist like ADR-0007 itself). An owner's `levy_soll`
+  is the sum of that owner's counting shares (`special_levy_allocation.amount`) of the levies of the
+  run's property and accounting scope **whose due date lies within the settlement period** (both
+  days inclusive; `SpecialLevyService.property_allocations`, which reads the counting rows only).
+  The allocation says who owes it: the owner on the due date, the unit's co-owners by their relative
+  shares, a corrected ownership row never receives one. It follows the ownership on the due date
+  (#681): whenever a row of the unit's ownership history is created, ended or corrected
+  (`POST /api/ownership`, `PATCH /api/ownership/{id}`, `POST /api/ownership/{id}/correction`),
+  `SpecialLevyService.follow_ownership` compares, for every levy that names the unit, the counting
+  allocation rows of the unit with the uncorrected ownership rows holding it on the due date. Where
+  the owners or their relative shares differ (a sale, a start or end moved across the due date, 50/50
+  corrected to 70/30), the unit's rows are **superseded**, never updated or deleted (GoBD): each gets a
+  marker in `special_levy_allocation_supersession` (who and when) and new rows carry the unit's
+  amount for the owners of the due date, in the same transaction with the audit entry
+  `special_levy.allocation_moved`. The unit's amount is kept to the cent, co-owners split it by the
+  same largest-remainder rule as at creation, so the levy total over the counting rows stays exact.
+  A levy due before the change of ownership stays with the seller, a unit the levy has no row for
+  is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
+  the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer
+  matches the owner's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
+  due date (the sale is recorded in two steps: end the seller, then add the buyer) or its co-owners
+  lack positive shares, nothing moves and the rows stay. A change that would move a levy the actor
+  cannot read or prepare (accounting scope capabilities) is refused with 409 `ownership_levy_access`;
+  a change that moves nothing is accepted. Every write to the unit's ownership history runs the move,
+  also a `PATCH` with an unchanged end date. The settlement still compares, per levy and unit it names, the counting
+  allocated owners with the owners the ownership rows name on the due date (all co-owners named,
+  nobody else; a unit added after the levy has no row, is not checked and bears no levy) and refuses the
+  calculation with HTTP 422 `weg_levy_owner_mismatch` (levy, unit, due date, German message). That guard
+  now triggers only for an allocation that predates this rule (existing data is not rewritten) or a
+  write that bypassed the service; an ownership gap or missing co-owner shares are refused earlier
+  by their own checks. A levy due
+  outside the period is not read at all and the engine refuses one that is passed in. The costs stay
+  distributed as before: there is no link from a cost entry to a levy, so a levy above or below the
+  repair it financed leaves a credit (Guthaben) or an additional payment (Nachschuss) in the Spitze.
+  The planned reserve Soll (#401) is unchanged. A run without levies computes exactly the figures it
+  did before and its payload carries no levy key. Since `m4.14.0` (#899) the unit's Spitze subtracts the levy Soll of
+  the whole unit (all owners allocated for it) while each owner's levy block (Soll, gezahlt, balance) stays the
+  owner's own: the seller keeps the levy that fell due in the seller's time and pays it, the Spitze of the unit
+  goes to the owner on the key date.
+- **Special levy payments:** `levy_paid` is the owner's net booked `SONDERZAHLUNG` received in the
+  period (the `levy` parts of the payment record below: every payment of the owner and
+  property whose value date lies in the period, whatever month it is assigned to; booked, not
+  reversed, not a reversal, OUT reducing it). From engine `m4.12.0` (#904) this is no longer the
+  owner account's rule (assigned month, else value date), which the account and dunning keep, and
+  which `m4.10.0` and `m4.11.0` statements used. A levy payment names a month, not a levy,
+  so the total is compared with the owner's levy Soll as a whole. `levy_balance = levy_soll − levy_paid`
+  (positive: still owed, negative: overpaid). Like the Hausgeld payments, they change only the
+  payment amount and never the Spitze.
 - **Actual payments:** let `H` be net booked `HAUSGELD_VORSCHUSS`, `R` net booked
   `RUECKLAGENANTEIL`, and `Soll` the owner's summed `OWNER_ADVANCE` amounts over all
   units. New annual settlements use `paid = H + min(max(R, 0), max(Soll − H, 0))`.
-  An owner without plan Soll receives no reserve credit, even with negative `H`.
-  Hausgeld overpayments keep their full credit; negative net reserve adds nothing.
+  An owner without plan Soll receives no reserve credit, even with negative `H`, **unless the owner holds no
+  unit of the accounting scope in the period but owns or owned one of it at another time** (a seller after the
+  sale, a buyer before the first day; engine `m4.17.0`, #917): such a payer has no Soll to cap the cover by, and
+  `paid = H + R` in full, with the sign of each, so `R` counts also when it is negative. A person who never owned a
+  unit of the scope stays as before, with no reserve credit. Hausgeld overpayments keep their full credit; negative
+  net reserve adds nothing to an owner who holds a unit. Who holds a unit, and who owned one at another time, is read
+  per accounting scope, the scope the payments and the Soll are read for: a unit of a sibling scope makes nobody a
+  holder here.
   Excess reserve stays in the reserve ledger and cannot offset higher actual
   costs. Both net sums use the same owner, property and signed IN/OUT/Storno rules. Other Hausgeld derivations
-  keep their existing payment-type selection. An explicit period year/month takes
-  precedence over the value date (December 2026 assigned to a January 2027 receipt
-  still belongs to December). Assigned annual amounts are split into stable calendar-month
-  shares; assigned monthly amounts are prorated by days at period boundaries using
-  cumulative cent boundaries, so adjacent periods reconcile to the booked amount.
-  Without an assigned year, the signed payment counts once in the period containing
-  its actual value date. Refunds reduce the paid total; drafts, reversed originals and reversal rows
-  do not count.
+  keep their existing payment-type selection. **Since engine `m4.12.0` (#904) the statement
+  counts receipts in the year they were made:** a payment counts, whole, in the period that
+  contains its value date (both days inclusive), whatever year and month it is assigned to. The
+  assigned period no longer decides: December 2026 Hausgeld received on 05.01.2027 is no payment of
+  2026 (arrears stay in full) and counts in the 2027 statement; December 2025 Hausgeld received on
+  05.01.2026 counts in 2026 and not in 2025; a payment with no assigned year is read by its value
+  date as before. A refund (OUT) reduces its type in the year of its value date, so a refund
+  received after the year end is a negative payment of the next statement; drafts, reversed
+  originals and reversal rows do not count in any year. **An owner with a counted payment belongs to
+  the statement of that period even when the owner holds no unit in it:** a seller who pays an arrear
+  after the year of the sale is credited in the year of the payment, with Soll 0,00 there, and the
+  statement of the year of the sale keeps the arrears as they stood at its end; a buyer who pays before
+  the first year of ownership is credited in the year of the payment, with Soll 0,00, and the first year
+  of ownership shows that amount as not paid in it. A Hausgeld or levy payment is therefore credited in
+  exactly one statement of the property, the one whose period contains its value date, and consecutive
+  statements of `m4.12.0` or later add up to exactly what was received in their periods. A separately paid reserve
+  share follows the same rule for such a payer (engine `m4.17.0`, owner decision on #917, option (a)): a seller who
+  pays a reserve share after the year of the sale is credited it in full in the year of the payment, in the statement
+  of the year of the sale it is not counted, and a buyer who pays one before his first year is credited it in full in
+  the year of the payment. By hand: unit sold on 30.06.2025, Anna's Soll 2025 6.000,00 €, 1.000,00 € of reserve share
+  for June 2025 received on 10.01.2026: 2025 credits her 0,00 € (arrears 6.000,00 € as they stood), 2026 credits her
+  1.000,00 € against a Soll of 0,00 € (a credit of 1.000,00 €); together the 1.000,00 € of the bank statement, once
+  (before `m4.17.0` 0,00 € in both years); with 400,00 € on 20.12.2025 and 600,00 € on 10.01.2026 the two years credit
+  400,00 € (she owned the unit, the cover credits it against her unpaid Soll) and 600,00 €. A payer who holds a unit
+  in the period keeps the cover above, also one whose dated Soll is 0,00 (a buyer of 20.12.2025, after the last due
+  date, is credited no reserve share of that year). **The credited amount leaves the reserve:** the reserve ledger books
+  the payment as a contribution of the year of its value date and takes exactly the credited amount out again with
+  the split-payer correction (marker `SPLIT_RESERVE`, reason „Rücklagenanteil in der Abrechnung dem Eigentümer ohne
+  Einheit gutgeschrieben“, dated the last day of the period, with the sign of the credit, so a refund is given back),
+  so the payment and its correction net to 0,00: in the example the Rücklagenbuch of 2026 shows the payment of
+  1.000,00 € and its correction of −1.000,00 €, „Zuführung“ 0,00 € and an unchanged balance, and the statement credits
+  her 1.000,00 €, together the 1.000,00 € of the bank, once. The correction is the credited amount itself, read with
+  the same function as the paid Hausgeld (`PaymentService`), so it leaves out what the transition rule below leaves out
+  (a reserve share the finalized year already counted is not credited again and so not taken out again, it stays in
+  the reserve) and includes what that rule catches up; the statement's lines, the house totals, the Vermögensbericht of
+  the period and the balance carried to the next year read the corrected rows. The line „Zuführung Erhaltungsrücklage
+  (Ihr Anteil)“ of such an owner is then 0,00 and is not written, and the notice „Bitte prüfen Sie die
+  Eigentümerzuordnung“ is not frozen for an owner whose contribution nets to 0,00; it stays for a person without any
+  ownership, whose payment is a contribution of the reserve and who is credited nothing.
+  **Where the money sits:** the shares received in the period itself leave by the contribution row above. What the
+  transition rule catches up from a finalized year counted by the assigned month (a reserve share received in that year
+  and booked after its finalization, or received in it for a month after it) sits in that year's frozen ledger, which
+  cannot change, or came as late cash, so it leaves by one row of the ledger of the period of kind `LATE_CASH`
+  (component `CONTRIBUTION`, same marker and reason, dated the last day of the period, labelled „Nachträgliche
+  Buchungen zum abgeschlossenen Jahr“ on the page): as a contribution row it would show on the statement as a reserve
+  contribution of the payer, whom the statement credits instead. By hand, Anna sold on 30.06.2025, paid her Soll of
+  6.000,00 € as Hausgeld, 2025 was finalized by `m4.11.0`, the bank received 7.000,00 €: (a) 1.000,00 € of reserve share
+  with value date 20.11.2025, booked after the finalization: 2025 credits 6.000,00 €, 2026 credits 1.000,00 €, the
+  Rücklagenbuch of 2026 lists the late booking of +1.000,00 € and the correction row of −1.000,00 €, balance 0,00 €;
+  (b) 1.000,00 € received on 20.12.2025 for January 2026: 2025 credits 6.000,00 €, 2026 catches it up and credits
+  1.000,00 €, the frozen Rücklagenbuch of 2025 keeps it (closing balance 1.000,00 €, so the opening balance of 2026) and
+  the Rücklagenbuch of 2026 shows the correction row of −1.000,00 €, closing balance 0,00 €; each 6.000,00 € + 1.000,00 €
+  + 0,00 € = the 7.000,00 € of the bank, once. The row takes no more out than the reserve still holds of the payer's
+  shares from before the period: where the cover of the finalized year or its late cash took the share out already
+  (Soll 6.000,00 € paid by only 4.000,00 € of Hausgeld, the same reserve share), it is not taken out a second time,
+  4.000,00 € + 1.000,00 € + 0,00 € = the 5.000,00 € of the bank. Where the finalized year is of an engine before
+  `m4.4.0`, the statement of the next year refuses (`weg_previous_year_payments_unknown`, below), so there is no credit
+  and no correction: the Rücklagenbuch answers with the rows it had before the rule, as do the Vermögensbericht and the
+  ledger writes that read it, and does not refuse. The contribution row takes out her own cash of the period that the
+  statement credits (the shares received in the period itself, less what the finalized year credited of them),
+  whatever a credit of the finalized year that is taken back (below) nets against it: the Storno and the recomputed cover
+  row of the ledger already book what that credit took out of the reserve, so the correction adds no row for it, and
+  never one that would raise the reserve. By hand, Hausgeld 5.000,00 € of the Soll 6.000,00 €, her share of 1.000,00 € of
+  2025 reversed after the finalization and a new share of 400,00 € in 2026: 2026 credits −1.000,00 € + 400,00 € =
+  −600,00 € and the correction row is −400,00 €, so the reserve closes at 0,00 € (6.000,00 € − 600,00 € + 0,00 € = the
+  5.400,00 € of the bank); the share booked again as 1.000,00 €: 2026 credits 0,00 €, the correction row is −1.000,00 €,
+  the reserve closes at 0,00 €. The one year
+  end between a year finalized by `m4.11.0` or earlier and the first statement computed by value date after it
+  follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
+  month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
+  boundaries); finalized ones keep their figures, digest and PDF. The owner account
+  (`account_statement_for_owner`), owner dunning, the Fristenmonitor and „Hausgeld buchen" keep the
+  assigned month, so the account of an owner can show a payment in December that the statement
+  counts in the following year.
+  **Transition rule (#907, engine `m4.16.0`, owner decision on #907).** Let *Y* be the finalized, not superseded
+  statement of the same property and accounting scope whose period ends the day before the statement *P* starts, and
+  let *Y* have been finalized by an engine from `m4.4.0` to `m4.11.0`, which credited a payment by its assigned
+  month. At that one year end *P* counts every payment once together with *Y*, so that both years add up to what
+  the bank statement shows, to the cent. *P* credits, per owner and payment type, what was received in its period by value date, **less
+  what *Y* credited of those payments**, **plus what *Y* did not credit of the payments received in *Y*'s period**: the
+  part for a month after *Y*, whichever month of whichever later period that is, and the whole of a payment booked after
+  *Y*'s finalization, which *Y* never saw, whatever month it is assigned to, even a month of *Y* (the statements by value
+  date that follow never see a payment received in *Y*'s period).
+  What *Y* credited is what its engine credited of **the payments that existed at its `finalized_at`**: a payment booked
+  later is no part of it, a Storno booked later does not undo it (a payment that is reversed afterwards and booked again
+  is therefore left out once, as *Y* credited it, and the new booking counts: 600,00 € received once are 600,00 € in
+  both years together), and a payment reversed before it never counted. A payment that *Y* credited and that is reversed
+  afterwards, received in *P*'s period or in *Y*'s, is taken back by *P*: *P* leaves its credit out as a negative paid
+  amount, and a payment booked again replaces it as any other payment (counted in *P* when received in *P*'s period,
+  caught up whole when received in *Y*'s period, whatever its month), so that both years show what the bank shows: the
+  amount once when it is booked again, nothing when it is not. The credit of *Y* is the old rule: the share of the months a payment names that lie in *Y*'s
+  period for Hausgeld and reserve shares (a payment of a year without a month spread over the months of that year, a month
+  cut by a period boundary split by its days; **rounded once for all payments of an assigned year, month and direction**, as
+  *Y* froze it: two payments of 100,01 € for March 2026 with *Y* ending on 14.03.2026 credit 90,33 € in *Y*, not 2 x 45,16 €,
+  and 109,69 € in *P*), the whole amount for a levy payment whose month or year lies in *Y*'s period (only a *Y* of
+  `m4.10.0` or later had a levy block; an earlier one credited no levy payment), the whole amount by value date for a payment
+  without an assigned year. Hausgeld and reserve shares go through the transition before the reserve cover is formed,
+  levy payments before `levy_paid`.
+  **Nothing is guessed.** What *Y* froze per owner (`inputs.paid_advances`, with the Soll it capped the reserve cover by,
+  `inputs.plan_advances`, and `inputs.levy_paid`) is compared with what the payments make of it at its finalization; when
+  they differ, the calculation is refused with 422 `weg_previous_year_payments_mismatch` (`field` `paid_advances` or
+  `levy_paid`, the owner and the period of *Y*) and the German message asks to correct *Y* and to calculate again. That
+  catches a *Y* of an engine that counted differently than modelled, such as an `m4.4.0` statement finalized before
+  separately paid reserve shares were credited. An owner *Y* froze no figure for was not on it: it credited him nothing, so
+  nothing is left out.
+  By hand, *Y* = 2025 finalized 01.02.2026 by `m4.11.0`, *P* = 2026, Hausgeld 600,00 €: assigned to December 2025 and
+  received on 05.01.2026, *Y* credited 600,00 € and *P* 0,00 € (without the rule 600,00 € again, 1.200,00 € for 600,00 €
+  received); assigned to January 2026 and received on 28.12.2025, *Y* credited 0,00 € and *P* 600,00 € (without the rule
+  0,00 € in both years); assigned to August 2026 and received on 28.12.2025 with *P* the first half of 2026, *Y* credited
+  0,00 € and *P* 600,00 €, and the half year after *P* nothing; with 400,00 € on 30.12.2025 and 200,00 € on 05.01.2026
+  both for December 2025, *Y* credited 600,00 € and *P* 0,00 €; a refund of 100,00 € assigned to December 2025 and received
+  on 10.01.2026, *Y* credited −100,00 € and *P* 0,00 €; 600,00 € for December 2025 received on 15.12.2025 and booked
+  before *Y* was finalized (*Y* credited 600,00 €) and reversed afterwards: *P* −600,00 €, and when it is booked again
+  with the same value date for January 2026, August 2026 or December 2025 again, *P* 0,00 € (the new booking is caught
+  up and the credit of the reversed one taken back; without the rule 600,00 €, 1.200,00 € for 600,00 € received, or for
+  December 2025 −600,00 € with the new booking left out); 600,00 € for November 2025 received on 20.11.2025 and booked
+  only after *Y* was finalized, *Y* credited 0,00 € and *P* 600,00 €, and the statement after *P* 0,00 €. Every other payment is counted as without the rule, and the year
+  after *P* has the statement *P* of `m4.16.0` before it, which counted by value date, so nothing is carried over twice.
+  A payer who holds no unit in *P* but owned one at another time is credited the reserve shares *P* counts in full
+  (`m4.17.0`, #917), whatever the cover of *Y* did: *Y* froze what its cover credited, and what *P* leaves out is the share
+  *Y* could count by the assigned month, so a reserve share *Y* counted above the Soll its Hausgeld had left unpaid is
+  credited by neither year and stays in the reserve in both (a seller who paid her Soll of 6.000,00 € in full and
+  1.000,00 € of reserve share on 10.01.2026 for June 2025, booked before *Y* was finalized: *Y* credited 6.000,00 €, *P*
+  0,00 €, the reserve keeps the 1.000,00 €, together the 7.000,00 € the bank received); one booked after *Y*'s
+  finalization, which *Y* never saw, is credited in full by *P* (1.000,00 € for 0,00 € of *Y*) and taken out of the
+  reserve by the correction of §2.4 (1.000,00 € credited, 0,00 € kept), whether its value date lies in *P* (a
+  contribution row) or in *Y* (a late-cash row of *P*: 20.11.2025, 6.000,00 € + 1.000,00 € + 0,00 € = 7.000,00 €); so is
+  1.000,00 € received on 20.12.2025 for January 2026, which *Y* could not count and *P* catches up, although the frozen
+  ledger of *Y* keeps it. The reserve ledger takes out what *P* credits, not what the payer paid: the correction is read
+  through the same function as the paid Hausgeld, after the transition.
+  A reserve share that was reversed after *Y*'s finalization is taken back from such a payer by exactly what *Y* credited
+  of it, which is what its cover took of it (`covered_reserve`: the share up to the Soll the Hausgeld left unpaid; nothing,
+  a part or the whole of it), not by the share itself. By hand, *Y* = 2025 with Anna's Soll of 6.000,00 €, 1.000,00 € of
+  reserve share on 10.06.2025 for June 2025, booked before *Y* was finalized and reversed after it, so the bank keeps
+  only her Hausgeld: with 6.000,00 € of Hausgeld *Y* credited 6.000,00 € (the cover took nothing of the share) and *P*
+  0,00 €, the frozen ledger of *Y* keeps the 1.000,00 € and the Storno alone takes it out (opening balance 1.000,00 €,
+  closing balance 0,00 €); with 5.000,00 € *Y* credited 5.000,00 € + 1.000,00 € and *P* −1.000,00 €; with 5.400,00 € *Y*
+  credited 5.400,00 € + 600,00 € and *P* −600,00 €. In the last two the Rücklagenbuch of *P* (opening balance 0,00 € and
+  400,00 €) nets to 0,00 € through the Storno (−1.000,00 €) and the recomputed cover row (+1.000,00 € and +600,00 €).
+  Credited by both statements plus the reserve is the net of the bank: 6.000,00 €, 5.000,00 € and 5.400,00 €, once.
+  Where *Y* credited a reserve share by its cover and the payment was received in *P*'s period (1.000,00 € on 10.01.2026
+  for June 2025, Soll 6.000,00 € unpaid), *Y* credited it, *P* credits nothing, and the ledger of *P* keeps the payment
+  as a contribution: a year finalized by the assigned month cannot take a payment of the next year out of its own ledger
+  (recorded on the findings inbox, #651, the same before #917).
+  Limits of the rule: a reserve share whose value date lies in a year that was already finalized when it was booked is
+  credited by no statement, as for Hausgeld (#1002), and the ledger of the next year lists it as late cash; the
+  late-cash correction of the reserve ledger knows the owners of the frozen Soll only, so a refund or Storno booked into
+  a finalized year in which a statement credited a payer without a unit in full is late cash without a recomputed
+  correction; a payer who holds another unit of the same accounting scope keeps the cap for the reserve share of the unit
+  he sold; a buyer of 20.12.2025 (a dated Soll of 0,00, holding the unit) is credited no reserve share paid in that year,
+  while one of 01.01.2026 who pays on 28.12.2025 is credited in full, a step at the first day of ownership.
+  The payer of a payment is on the roster of *P* whether or not the payer holds a unit in it (Soll 0,00) as long as a
+  payment of the payer survives the transition: a payment *Y* credited and *P* leaves out, a payer whose only payment
+  it is has nothing to settle and is not named (a seller who paid December's Hausgeld on 05.01.2026 is not on the statement
+  of 2026), a caught-up payment, a payment *Y* never saw and a credit that is taken back keep the payer on it. The
+  roster reads the figure the statement credits, with the same decision (`reserve_credited_in_full`) and the same Soll
+  of *Y* that capped its cover (the payers of the payment record), so a payer the statement credits is always on it; a payer
+  credited in full whose reserve share was reversed after *Y*'s finalization stays on it, with 0,00 where its cover
+  credited nothing of it. By hand, Anna with Hausgeld 6.000,00 €, the share of 1.000,00 € of 10.06.2025 reversed after
+  the finalization and a new share of 1.000,00 € on 15.01.2026: nothing is taken back (the cover took nothing), *P*
+  credits her +1.000,00 € and names her, the reserve closes at 0,00 €: 6.000,00 € + 1.000,00 € + 0,00 € = the 7.000,00 €
+  of the bank.
+  A statement with no previous statement, with one finalized by `m4.12.0` or later, with a superseded one (the correction
+  of *Y* is finalized and counts by value date; while it is a draft, *Y* is the standing statement and the transition
+  applies, #1067), or with one of another accounting
+  scope or property is computed exactly as before. Unknown is not zero: a previous statement of an engine before
+  `m4.4.0` (its paid Hausgeld could be typed in) or without an engine version refuses the calculation with 422
+  `weg_previous_year_payments_unknown` naming its period; correcting it and calculating again is the way out. Limits: a
+  payment received before *Y* is not touched, whether it is booked late or reversed after *Y*'s finalization (a credit of *Y*
+  for it is not taken back, and no replacing booking is caught up); correcting *Y* later by the current engine also
+  asks for a correction of *P*. The same payment booked after the finalization of a year that was itself computed by
+  value date is counted by no statement: that is the open question of #1002, and *P* does not decide it for the years
+  after the transition. The payload of *P* freezes the period of *Y* as `inputs.payment_transition.previous_period`
+  for **every** statement that follows such a *Y*, whether or not a payment was carried over, and the page and the PDF
+  name it in one sentence in the source note; *Y* keeps payload, digest and PDF (ADR-0003). No migration.
   Payments stay with their assigned owner after an ownership change; there is no transfer
   of a predecessor's arrears. Manual coverage entries cannot create paid amounts.
   A successor with only booked payments is included even with no cost or plan lines:
   costs, plan Soll and Spitze remain zero, while net Hausgeld remains their own credit;
-  separate reserve payments without plan Soll do not create a credit.
+  separate reserve payments without plan Soll do not create a credit, except for the payer below. A payer
+  outside the period's owners who owned a unit at another time is credited more: the engine lists the owner with plan
+  Soll 0,00, Abrechnungsspitze 0,00 and the net Hausgeld plus the net separately paid reserve shares as `paid`
+  (`m4.17.0`, #917; before it the Hausgeld alone), so `account_balance = −paid` (page and PDF: „Hausgeld-Soll
+  laut Wirtschaftsplan“ 0,00, „Hausgeld gezahlt“ the amount, „Rückstand / Guthaben aus Hausgeld“ its
+  negative), with no cost share and no ownership dates, and no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“ for the
+  reserve payment (the ledger's correction nets it to 0,00); a levy payment shows as „Sonderumlage
+  gezahlt“ against a levy Soll of 0,00. A person who never owned a unit of the scope is listed with Soll 0,00 and the net
+  Hausgeld, credited no reserve share: his reserve payment is the owner's line „Zuführung Erhaltungsrücklage (Ihr
+  Anteil)“ with the notice „Bitte prüfen Sie die Eigentümerzuordnung“ (an assignment to check, not a credit). The PDF
+  source note of an owner who owned a unit at another time, holds none in the period and has no plan Soll says: „Bei einem
+  Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll; kein Hausgeld-Soll
+  begrenzt sie.“ instead of the sentence of the cover, and after a year counted by the assigned month „… voll, soweit die
+  Abrechnung des vorherigen Zeitraums sie nicht bereits berücksichtigt hat; kein Hausgeld-Soll begrenzt sie.“ (from
+  `m4.17.0`, decided from the frozen payload with the same function as the paid Hausgeld; a statement of an earlier
+  engine, an owner who holds a unit and a person who never owned one keep the sentence of the cover and their PDF bytes).
 - **Displayed account balance:** `account_balance = plan_soll − paid` (positive arrears,
-  negative credit). `payment_amount = abrechnungsspitze + account_balance`. These are
+  negative credit). `payment_amount = abrechnungsspitze + account_balance + levy_balance`, so what
+  an owner still owes of a levy joins the payment and an unused levy credit leaves it. Since `m4.14.0` the
+  `abrechnungsspitze` of the formula is what the owner receives of the Spitzen of the units (the owner's own
+  Hausgeld Soll, payments, arrears and levy block are the owner's own, by the owner's time, whatever unit Spitze the
+  owner receives). A seller's late payments therefore count in the seller's block only. These are
   informational amounts, not a new fee, claim, resolution or dunning action.
-- The page and PDF label the four financial figures “Abrechnungsspitze (beschlossen,
-  § 28 Abs. 2 WEG)”, “Hausgeld-Soll laut Wirtschaftsplan”, “Hausgeld gezahlt”,
-  “Rückstand / Guthaben aus Hausgeld”, followed by “Zahlbetrag”. They explain the plan
+- **Since `m4.14.0` (#899) page and PDF show the unit block apart from the owner's Hausgeld block.** For each
+  unit the owner receives the Spitze of: „Einheit 1: Eigentümer am 31.12.2026“ and the rows „Kosten der Einheit
+  (Ist)“, „zuzüglich Rücklagenzuführung laut Wirtschaftsplan (Soll)“ (only when not zero), „abzüglich Hausgeld-Soll
+  der Einheit laut Wirtschaftsplan“, „abzüglich Sonderumlage-Soll der Einheit“ (only when not zero), „Abrechnungsspitze
+  der Einheit (vorläufig)“ and, for a co-owner whose share differs from it, „Ihr Anteil an der Abrechnungsspitze
+  (vorläufig)“. The owner's block then shows „Abrechnungsspitze erhalten (vorläufig)“ (the sum of the shares, only for an
+  owner who receives one), „Hausgeld-Soll laut Wirtschaftsplan“ (the owner's own), „Hausgeld gezahlt“, „Rückstand /
+  Guthaben aus Hausgeld“, the levy rows and „Zahlbetrag“. A former owner has no Spitze row, and a sentence names each
+  unit whose owner on the key date is someone else. The Spitze is called provisional (the copy is a proposal; the
+  decisions name none) while no resolution is linked to the statement, for every engine version (below).
+- **With a linked resolution (#900)** the three Spitze rows read „(beschlossen am 20.04.2027)“ instead of
+  „(vorläufig)“, the explanation says the Spitze „ist am 20.04.2027 beschlossen (§ 28 Abs. 2 WEG)“ instead of
+  „vorläufig, solange kein Beschluss verknüpft ist“, and on a statement of an earlier engine the label reads
+  „Abrechnungsspitze (beschlossen am 20.04.2027, § 28 Abs. 2 WEG)“ and the sentence „Nur die Abrechnungsspitze ist am
+  20.04.2027 beschlossen“ instead of „Abrechnungsspitze (vorläufig, § 28 Abs. 2 WEG)“ and „Die Abrechnungsspitze ist
+  vorläufig, solange kein Beschluss verknüpft ist“ (a statement of an earlier engine without a link: the words
+  „beschlossen, § 28 Abs. 2 WEG“ it printed unconditionally before #900 are gone, the layout is the same). The page
+  shows a card „Beschluss der Eigentümerversammlung“ on a finalized statement: without
+  a link „Noch kein Beschluss zugeordnet; die Abrechnungsspitze ist vorläufig.“ and the one-time choice „Beschluss
+  einmalig zuordnen“ among the property's accepted resolutions (date · TOP · wording, as on the special levy page) with
+  the button „Beschluss zuordnen“ (only accepted resolutions that are entered in the Beschluss-Sammlung or belong to a
+  held meeting are offered); with a link „Die Abrechnungsspitze ist am 20.04.2027 beschlossen.“
+- The page and PDF of those earlier engines label the four financial figures “Abrechnungsspitze (vorläufig,
+  § 28 Abs. 2 WEG)” (with a link “Abrechnungsspitze (beschlossen am 20.04.2027, § 28 Abs. 2 WEG)”),
+  “Hausgeld-Soll laut Wirtschaftsplan”, “Hausgeld gezahlt”, “Rückstand / Guthaben aus Hausgeld”, followed by “Zahlbetrag”. With levy figures in the payload
+  the Sonderumlage block “Sonderumlage-Soll”, “Sonderumlage gezahlt” and “Rückstand / Guthaben aus
+  Sonderumlage” sits between the Hausgeld rows and the “Zahlbetrag”. They explain the plan
   and booked-payment sources, show the unit and ownership dates within the period,
-  and state that only the Spitze is resolved and arrears arise from the plan.
+  and state that only the Spitze is resolved (with a link; without one that it is provisional) and arrears arise from
+  the plan.
 - Example (#204): costs 6,400.00, plan 7,200.00, paid 6,600.00 → resolved Spitze
   −800.00, arrears +600.00, resulting payment −200.00 (credit to the owner).
 - Example (#401): planned costs 7,000.00 plus reserve 6,000.00, with 600/400 MEA,
   produce Hausgeld Soll of 7,800.00/5,200.00. Actual costs of 7,000.00 produce owner
   costs of 4,200.00/2,800.00 plus reserve Soll of 3,600.00/2,400.00: both Spitzen
   are 0.00. The reserve is asset building, not cost consumption.
+- Example (#405): plan costs 7,000.00 (Soll 4,200.00 / 2,800.00 at 600/400 MEA), actual costs
+  7,000.00 plus a roof repair of 5,000.00 financed by a resolved levy of 5,000.00 (3,000.00 /
+  2,000.00, due 01.03.). Costs 7,200.00 / 4,800.00; Spitze 7,200.00 − 4,200.00 − 3,000.00 = 0.00
+  and 4,800.00 − 2,800.00 − 2,000.00 = 0.00 (before #405: +3,000.00 / +2,000.00, the owners
+  paid the repair twice). A levy of 6,000.00 (3,600.00 / 2,400.00) on the same repair gives
+  −600.00 / −400.00. A levy due on 15.01. of the following year is not part of this settlement.
+  Engine `m4.10.0` introduced the rule; finalized runs keep their stored figures, digest and PDF.
+
+- **Payment record (`m4.18.0`, #1062, [ADR 0018](adr/0018-frozen-payment-record.md)).** Every draft and finalized
+  statement freezes which payments and Stornos it counted as `snapshot_payload.inputs.payment_record`, inside the
+  digest: per owner one entry per movement (a payment of the types Hausgeld, Rücklagenanteil or Sonderzahlung, or its
+  Storno row) with `owner_profile_id`, `movement_id` (the payment row), `type`, `role`, `cash` (the signed amount counted
+  here) and the parts `paid` (into `paid_advances`) and `levy` (into `levy_paid`; the rest of a reserve share is its
+  reserve part). An entry with a cash of zero is not stored, an owner without movements has no entry, and a statement
+  without any stores `[]`. The figures are sums of it, exactly, to the cent: `paid_advances[owner] = Σ paid`,
+  `levy_paid[owner] = Σ levy`. One function (`app.engine.payment_record.build_payment_record`) says which payments a
+  statement counts, fed by one read of the booked owner payments of the property
+  (`WegPaymentYearRepository.payment_record`, a constant number of statements however many owners and payments there
+  are); the paid Hausgeld of the statement and of `/paid-advances-derived`, the levy figures, the statement roster
+  (`input-owners`, with the owners it names because they paid) and the coverage check that compares the roster with the
+  figures read its output, and `backend/tests/test_weg_payment_record_guard.py` fails when one of them derives payments on
+  its own again. `m4.18.0` changes no amount, roster or ledger row: it records today's counting, and the reserve ledger
+  keeps its own reading. Roles, with one entry by hand each (Hausgeld 600,00 € unless named):
+  `received` (value date in the period: 05.03.2026, cash 600,00, paid 600,00; after a year counted by the assigned
+  month what that year left of the payment), `carried` (28.12.2025 for January 2026, which the assigned-month year 2025
+  could not count: cash 600,00, paid 600,00), `taken_back` (the Storno row of a payment that year had credited 600,00 and
+  that was reversed after its finalization: cash −600,00, paid −600,00; with a reserve share credited in full only what
+  its cover took of it), `netted` (a payment and its Storno that the statement would count: two entries, +600,00 and
+  −600,00, whenever the Storno was booked, so a pair reversed after the period is `netted` as it nets to nothing today,
+  outside the cover of a reserve share) and `rounding` (no movement, `movement_id` null: the cent a month cut by a year
+  end leaves when its payments are rounded once for all, −0,01 for two payments of 100,01 € for a month cut after 14 of 31
+  days, one entry per owner and type). A separately paid reserve share is `paid` only as far as the Hausgeld left the Soll
+  unpaid, distributed over the positive shares in the order value date, booking time, id, each at most its cash:
+  Hausgeld 11.500,00 € against a Soll of 12.000,00 € and shares of 600,00 € (10.03.) and 400,00 € (10.09.) give `paid`
+  500,00 € and 0,00 € (`paid_advances` 12.000,00 €); for a payer credited in full every share is its own `paid`, with its
+  sign. The roster keeps today's rule: without a year counted by the assigned month an owner with a payment that counts
+  (not `netted`) belongs to the statement; after it an owner whose payments net to nothing has nothing to settle and a
+  payer credited in full whose reserve share was reversed after that year's finalization stays on it even where its cover
+  credited nothing of it (no entry, `paid` 0,00). The refusals are unchanged (`weg_previous_year_payments_unknown`,
+  `weg_previous_year_payments_mismatch`, now decided by the record function for the owners of the roster). The payload of a
+  statement of an older engine has no record and is never rewritten.
+
+### 2.4a Booking the monthly Hausgeld from the finalized plan (#186)
+
+On a finalized, not superseded plan, "Hausgeld buchen" books the Hausgeld an owner paid in one
+confirmation instead of one payment form per month. `GET /api/economic-plans/{id}/hausgeld-booking`
+lists one row per owner and month of the plan period; `POST` on the same path creates and books the
+chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month` set), all or none.
+
+- **Rows** come from `PaymentService.plan_hausgeld_charges`, the call behind the owner account and
+  the dunning (§2.2 of [M6](m6-zahlungen-mietkonto.md#22-owner-expected-amount-per-owner-from-the-finalized-economic-plan)):
+  the amount of a row is the owner's expected Hausgeld of that month (the largest-remainder
+  installments of the plan's months, at most twelve, so a booked month never leaves a one-cent open
+  item; `monthly_amount` is only the first installment). A month with a zero amount is not offered. An owner with several units gets
+  the summed amount. The value date is prefilled with the plan's due day of that month (clamped to the
+  last day, without the § 193 BGB shift of the statement's due date) and stays editable, like the amount.
+- **Owner change within the year:** rows follow the owner account exactly: the owner on an
+  installment's due date owes it in full and gets its row, the other owner gets none (#898). Karl until
+  15 July, Lena from 16 July, 400.00 a month, due on the 1st: Karl is offered January to July
+  (July is due on 01.07.), Lena August to December (August is due on Monday 03.08.), no month is split.
+  A change on the due date itself gives the month to the buyer, one day later to the seller. A plan that
+  starts or ends inside a month moves the due date of its first and last installment into the plan
+  period (§5.3a). A unit without an owner in a plan month is a data error
+  the statement already refuses (`hausgeld_ownership_invalid`); the offer refuses it the same way and books nothing.
+- **Booked months** are marked `booked` and not offered again. The set is read by
+  `PaymentService.hausgeld_months` from the payments the owner statement counts as Ist: the
+  owner's payments of the plan's property (`list_for_owner`), kept by `_scope_payments_to_period` over
+  the plan period, and only booked, not reversed, non-Storno rows (the engine's Ist filter). The month
+  assignment is this action's own rule, because the statement never files a payment without a month
+  under a month: a Hausgeld payment received (direction IN) covers the month it names (`period_year`
+  and `period_month`); a payment without a month, or with a month but no year, covers the month of its
+  value date. A payment that names the plan year but no month and whose value date lies outside that
+  year (December 2026 Hausgeld entered with year 2026, no month, value date 05.01.2027) is counted by
+  the statement in 2026 but marks no month here, so the month stays offered; tick only what was not
+  paid yet (#566). The statement keeps a payment out of the plan period when its month, its year or, without
+  a year, its value date lies outside it: 600.00 with value date 05.01.2026 and no month marks January
+  2026, the same payment dated 05.01.2027 marks nothing. A Storno frees the month
+  again. `POST` takes the organization-wide financial input lock before it reads that state, so two
+  identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).
+- **Months with a draft:** the same read marks `draft` for a Hausgeld payment received (IN) that is
+  still a draft and was not discarded (`cancelled_at` empty), assigned to a month by the rule above.
+  The offer shows such a month with `draft: true` (a booked month can carry both flags) and `POST`
+  refuses it with 409 `HAUSGELD_MONTH_DRAFT` until the draft is booked or discarded: the month would
+  otherwise be booked twice once the draft is booked. A booked month is refused first
+  (`HAUSGELD_MONTH_BOOKED`). The draft of another owner, another month or another property, a
+  refund (OUT), another payment type, a discarded draft and a reversed booking mark nothing; a month
+  without any payment has `draft: false`, not an unknown state (#566, part B).
+- **Request:** one bank account of the plan's property (else 422) and at most 144 rows, each one an
+  offered row (`owner_profile_id`, `period_year`, `period_month`), named once, with a positive
+  decimal string amount of at most two places and a value date. A foreign plan, account or owner
+  answers 404; a plan that is not finalized or is superseded answers 409. Each row goes through
+  `PaymentService.create_draft` and `book`, so account rules, accounting scope, audit events and
+  retention are those of a single payment; any refusal rolls back every row.
 - Engine `m4.4.0` stores `plan_reserve_soll` beside `plan_soll`, `paid`, `account_balance`
   and `payment_amount` in the existing hashed per-owner result. Migration `0181`
   allows the separate `RESERVE_SOLL` statement line. The API and PDF read frozen values;
   later bookings do not rewrite finalized results. Existing finalized snapshots without
   these fields retain their original PDF path and digest; reads never backfill them.
+- Engine `m4.11.0` freezes the planned reserve the engine consumed as `inputs.plan_reserve`
+  beside `inputs.plan_advances` (#449): one `{owner_profile_id, plan_reserve_total}` entry per
+  owner that has planned reserve, sorted by owner id, money as two-place strings. An owner whose
+  planned reserve is 0.00 has no entry, as an owner without Hausgeld Soll has none in
+  `inputs.plan_advances`. The key is always present from that version (an empty list is a plan
+  without reserve), so a statement's Spitze can be rebuilt from the frozen payload alone: `owner_cost_total + inputs.plan_reserve
+  − inputs.plan_advances − Σ inputs.special_levies`, per owner and summed. A payload of an
+  older engine has no `inputs.plan_reserve`; that means the value was not frozen, not that it
+  was zero. Finalized runs are never rewritten or re-hashed, and no read derives the key from
+  the plan or the reserve ledger. `reserve_paid_contributions` is not frozen as an input; its
+  values remain recoverable from the frozen ledger's `CONTRIBUTION` rows.
+- Engine `m4.12.0` counts the paid Hausgeld, the separately paid reserve shares and the paid
+  levy by value date (#904, owner decision on #787, „Zahlungsjahr"). No key or shape of the payload
+  changes, only the amounts under `inputs.paid_advances`, `inputs.levy_paid` and the owner results.
+  Page and PDF name the basis of a statement of this version „nach Wertstellung" (Hausgeld) and
+  „mit Wertstellung im Abrechnungszeitraum" (levy); a payload of an older engine keeps
+  „Periodenzuordnung" and its old wording, chosen by the frozen `engine_version`. Drafts follow at their
+  next computation, finalized runs are never recalculated. No migration.
+- Engine `m4.13.0` moves the per-owner plan Soll to the due-date rule (#898): an installment is owed in
+  full by the owner on its due date, nothing is split by days (§2.4a, §5.3a, M6 §2.2). No key or shape of the
+  payload changes, only `inputs.plan_advances` and the owner results that follow it (`plan_soll`,
+  `abrechnungsspitze`, `account_balance`, `payment_amount`). The version-gated sentences of page and PDF
+  read "at least" a version and are unchanged; a statement of `m4.12.0` or earlier keeps its day-split
+  figures, digest and PDF bytes, and a draft takes the new rule at its next computation. No migration.
+- Engine `m4.16.0` adds the transition rule of §2.4 (#907): the first statement computed by value date after a year
+  finalized by the assigned month leaves out what that year credited of the payments received in the statement's
+  period and catches up what it could not count of the payments received in that year. A statement that follows such
+  a year freezes `inputs.payment_transition.previous_period`, carried over or not; no other payload changes, so the
+  digest of every other statement is built as before. Page and PDF of such a statement carry one sentence in the source note. A statement finalized by
+  an earlier engine keeps figures, digest and PDF bytes, a draft takes the rule at its next computation. No migration.
+- Engine `m4.17.0` credits a separately paid reserve share in full to a payer who holds no unit in the statement's
+  period but owned one of the accounting scope at another time (#917, owner decision, option (a) of the issue): a seller
+  after the year of the sale, a buyer before his first year, with Soll 0,00 and in the year of the value date (§2.4); the
+  reserve ledger takes the credited amount out of the reserve (a correction row, the payment and its correction net to
+  0,00; for what the transition rule catches up from a year counted by the assigned month a late-cash row of the period). A payer who holds a unit keeps the cover, a person who never owned one is credited nothing. No key or shape of
+  the payload changes, only `inputs.paid_advances`, the owner results that follow it (`paid`, `account_balance`,
+  `payment_amount`), the frozen reserve ledger (`reserve_ledger.entries`, `contributions_total`, `closing_balance`) and the
+  notice `reserve_notice` (not frozen for an owner whose contribution nets to 0,00) of such a payer; the PDF source note of
+  such an owner has one different sentence. The digest of a statement without a reserve share of such a payer is built as
+  before, apart from the engine version. A statement of `m4.16.0` or earlier keeps figures, digest and PDF bytes, a draft
+  takes the rule at its next computation. No migration.
 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
@@ -377,10 +844,10 @@ The WEG can set a **different** key than MEA for individual cost categories **by
 
 ### 4.3 Day-Accurate Owner Change + Co-Ownership
 
-- **Owner change within the year** (sale): day-accurate via `ownership_history` (ADR-0004). The seller bears their days, the buyer theirs. This is the **mirrored** tenant-change logic from M3 §3 — the same `time_factor`/cover math, only over `OwnerPeriodInput` instead of `LeasePeriodInput`. **[DECISION E4-4, §4.6]** whether, on an owner change during the year, **one** run per owner period or **one** run with both addressee lines arises (analogous to M3-E3-3).
+- **Owner change within the year** (sale): until engine `m4.13.0` day-accurate via `ownership_history` (ADR-0004): the seller bore their days, the buyer theirs (the **mirrored** tenant-change logic from M3 §3, the same `time_factor`/cover math over `OwnerPeriodInput`). **Since `m4.14.0` (#899) nothing is split by days:** the costs are distributed over the **units** only, and the unit's costs and its Abrechnungsspitze belong to the owners of the unit on the **key date**, the last day of the settlement period (§2.1); once the accepted resolution is linked, the Abrechnungsspitze belongs to the owners of the unit on the day of the resolution instead (#901, §2.2). The seller keeps their own Hausgeld block (§2.4), the Hausgeld Soll of their time, payments and levy, but no cost and no Spitze of the unit; with two changes in a year only the last owner receives the Spitze. The Hausgeld Soll of the owners follows the due date (#898, §5.3a). **[DECISION E4-4, §4.6]** whether, on an owner change during the year, **one** run per owner period or **one** run with both addressee lines arises (analogous to M3-E3-3).
 - **Co-ownership (several `owner_profile`s per unit simultaneously):** `ownership_history` allows several simultaneous owners per unit with `mea_share` (model comment confirms: "Multiple co-owners per unit at the same time ARE allowed"). The MEA share of the **unit** is first used as the weight in the property-wide distribution; the unit's share is then **further distributed by `mea_share`** among the fractional owners (second, exact stage, then largest remainder). This is the **one** additional stage compared to M3 (which could ignore fractional ownership for the tenant operating costs, M3 §2.2).
 
-> **[§18/domain F4-7] `mea_share` sum.** The model does **not** strictly enforce that `Σ mea_share` per unit/point in time == unit MEA (soft validation, real-world data). The M4 engine checks **defensively** and escalates on gross inconsistency (e.g., Σ `mea_share` = 0 when co-ownership exists), but continues to compute normalized for a plausible, slightly deviating sum (documented). Which tolerance is domain-permissible must be accepted.
+> **[§18/domain F4-7] `mea_share` sum.** The model does **not** strictly enforce that `Σ mea_share` per unit/point in time is 1 or 100 (soft validation, co-owners are entered one by one). The settlement therefore reads the shares as **ratios** and **refuses** a unit whose active shares add up to neither 1 nor 100 (owner decision of 2026-11-14, #404, §4.3.3).
 
 ### 4.3.1 Operating Flow Since Phase 2 (T26)
 
@@ -392,11 +859,76 @@ creates a new row. The write role, existing prepare/source permissions, and the
 financial-input lock apply; co-ownership is not banned across the board. Historical master
 data and booked payments are not overwritten, finalized settlements remain frozen.
 
+**Typing a share (#1037).** `POST /api/ownership` and the correction read the typed „MEA-Anteil“ in the
+form's German notation: a decimal comma (`0,5`, `12,125`) or the decimal dot of the API (`30.0`,
+`0.333`, `300.000000`), at most six decimals once rounded. A dot that can be a German thousands dot is
+**refused, never guessed**: one to three digits before it (the first not a zero), exactly three after it and no
+comma, so `1.000`, `12.500` and `999.999` answer 422 with a German sentence that offers both readings of the
+typed text, each derived from it („Schreiben Sie 12125, wenn der Punkt ein Tausenderpunkt ist, oder 12,125 mit
+Dezimalkomma, wenn er ein Dezimalpunkt ist.“ for `12.125`; `ownership_share` when an owner is assigned,
+`ownership_correction_share` when an entry is corrected;
+nothing is stored), because `1.000` read as a decimal would store 1 instead of one thousand. The six
+decimals the API returns (`12.125000`) are no thousands dot and still round-trip. `1,000` (a comma, then three
+digits) stays a decimal comma and means 1. The dialog „Eintrag korrigieren“ pre-fills the stored share with the
+decimal comma (`12,125`, never `12.125`), so its own pre-fill is not refused. Shares stored before this
+change are not rewritten.
+
+**Typing a unit's MEA (#1058).** `POST /api/units` and `PUT /api/units/{id}` read the typed MEA as a whole number
+written in ASCII digits; surrounding spaces are trimmed. A text that looks like a German thousands notation (one to
+three digits, the first not a zero, then one or more groups of a dot and exactly three digits: `1.000`, `10.000`,
+`1.000.000`) is **refused, never guessed**: 422 `unit_mea_thousands_dot` with a German sentence that names the number
+without dots („Der MEA-Anteil „1.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl ohne Punkt: 1000.“), because
+`1.000` read as a decimal would store 1 instead of one thousand. Every other text that is not plain digits (a comma,
+any other dot, a sign, an exponent, an underscore, other digits, an inner space, an empty text) answers 422
+`MEA_MUST_BE_INTEGER`. The pattern is the one the ownership share above reads (`app/core/mea_notation.py`); only the
+wording differs, because a whole number has no decimal reading to offer. The API lists a stored MEA with six decimals
+(`250.000000`), which is no typed MEA any more, so the unit form opens it as the whole number (`250`). The CSV master
+import has no MEA column, so no import row carries a MEA. MEA values stored before this change are not rewritten.
+
+**Correcting a mistaken row (#668).** A „MEA-Anteil“ or start date typed wrongly cannot be
+repaired by ending the row, so „Korrigieren“ replaces it: `POST /api/ownership/{id}/correction`
+takes the corrected `valid_from` and `mea_share` (both in full; a blank share clears it) and
+answers 201 with the replacement row, which keeps the unit, the person and the end of the
+corrected row. The corrected row keeps its values untouched and gets `corrected_at` and
+`corrected_by` (the history shows „Korrigiert am … von …“); it is no longer shown by the point-in-time
+query (`at_date`) and no calculation reads it: plan, Hausgeld Soll, annual settlement, special levy,
+document recipients, letters and the reserve ledger all use the uncorrected rows only. Results that
+were frozen (finalized settlements and plans, their PDFs) are not
+recalculated, because they carry their own snapshot or amounts; a special levy allocation is
+superseded, not rewritten, when the correction changes the owners or shares of its due date (§2.4); the correction applies to drafts and
+later calculations, and a draft recomputed afterwards needs its input confirmation again like after
+any change of the sources. A corrected row cannot be corrected or ended again (409
+`ownership_already_corrected` / `ownership_corrected`); its replacement can be. A correction is
+refused with a German `message` and a `code` when nothing changes (422 `ownership_correction_unchanged`),
+the share is not a positive number or has a dot that can be a thousands dot (422 `ownership_correction_share`), the new start is not before the
+end of the row (422 `ownership_correction_period`) or the replacement would overlap another uncorrected
+row of the same person and unit (409 `ownership_correction_overlap`); a refusal changes nothing. The
+no-overlap constraint is partial over uncorrected rows (migration 0190). The annual settlement's refusal
+for shares that do not add up (§4.3.3) names „Korrigieren“ as the way out.
+
+**Under a finalized plan.** A plan freezes its owner advances from the owners at its start, and the
+Hausgeld Soll walks the live history. A start corrected after the finalization can therefore leave the
+history unfollowable for the frozen lines (a frozen line without an owner at its dates, or an owner
+without a line). The Hausgeld account, the dunning, the Hausgeld offer
+(`GET /api/economic-plans/{id}/hausgeld-booking`) and the annual settlement then answer 422
+`hausgeld_ownership_invalid` with `unit_id`, `unit_number` and a German `message` that names the unit and
+the way out: open the finalized plan, „Korrektur erstellen“, and finalize the correction plan, which is
+computed from the corrected history. The correction dialog says so before saving. Frozen figures and PDFs
+do not change, and the engine's successor rule (a change of owners must replace a departing owner) is not
+relaxed: a co-owner who joins after the plan start stays refused whatever the plan says, so correct such a
+start to the plan start (or the transfer) instead. Example: Bernd 50 and Carla 30 of one unit of a 4.800,00 €
+plan; Carla entered from 01.03. by mistake. The frozen plan carries only Bernd and the Soll is refused; after
+the start is corrected to 01.01. it is refused until the correction plan is finalized, which then gives
+3.000,00 € and 1.800,00 € a year (250,00 € and 150,00 € a month).
+
 For drafts, `GET /api/weg-settlements/{id}/input-owners` returns the complete authorized
 owner set of the settlement period, with READ scope and disclosure checks. The UI uses the
 same set as coverage validation and paid-Hausgeld derivation: owners whose ownership
-overlaps the period plus the original owners of the linked plan's OWNER_ADVANCE lines.
-The latter retain their frozen plan obligations even after a history correction. The shared
+overlaps the period plus the original owners of the linked plan's OWNER_ADVANCE lines,
+plus, from engine `m4.12.0` (#904), every owner with a booked, not reversed payment of the
+property of type `HAUSGELD_VORSCHUSS`, `RUECKLAGENANTEIL` or `SONDERZAHLUNG` whose value date lies in the
+period, also without a unit in it (a seller paying after the sale, a buyer paying before his first
+year; §2.4). The plan owners retain their frozen plan obligations even after a history correction. The shared
 roster comes from `CoverageDeclarationRepository.owner_ids`; the plan Soll allocation stays
 unchanged. Derivation returns `0.00` for an owner without booked payments and retains the
 net booked/reversed payment rules and the property's settlement period.
@@ -412,6 +944,165 @@ confirmation. A seller until 30.06.2026 and a buyer from 01.07. receive 181/184 
 actual annual costs of 365 EUR. This flow is verified in the browser, including voucher
 release, finalization, reload, and an opened PDF; the plan is not subsequently changed in
 the process.
+
+### 4.3.2 Service Periods Crossing the Settlement Year (#403) and Costs by Payment (#903)
+
+**Since engine `m4.15.0` (#903) a cost belongs to the year in which it was paid; only heating and hot water follow their
+consumption period** (owner decisions on #787 of 2026-11-22 and 2026-11-23, and of 2026-11-28 on #903). The service-period
+rule below, windowed by days, stays in force for exactly two kinds of positions: the codes `HEIZUNG_ZENTRAL` and
+`WARMWASSER_ZENTRAL` (the metering service `MESSDIENST` and `CO2_KOSTEN` follow the year of payment) and a cost chain that a
+finalized statement charged by days (*legacy chain*: every statement of an engine before `m4.15.0`, and the day-share position
+that `m4.15.0` itself froze for such a chain; it keeps the day share for its remaining days, so 2024 finalized at 1.840,00 €
+means 2025 charges 1.810,00 € — never 0,00 € and never 3.650,00 € twice, and correcting 2024 afterwards charges 1.840,00 €
+again, not 3.650,00 €). Whatever a standing statement of the scope froze counts as charged ([a finalized statement stands while its
+correction is a draft](#which-statement-stands-for-a-period-of-a-reserve-1067)), whichever side of the run's period it lies on; what none of them charged is charged by the next statement (*transition*, below).
+
+*Evidence.* The payment of a cost is its assigned outgoing bank lines (`bank_transaction.cost_entry_id`) on a **community
+account** of the run's accounting scope: type `LAUFEND` or `RUECKLAGE`, never `KAUTION`, never an account of another scope.
+The amount is minus the bank amount and the year is the line's value date. The evidence follows the correction chain of the
+cost (`superseded_by_id`, and `bank_coverage_successor_id` for a reviewed regrouping, by the rule of `bank_cost_next` of
+migration 0172, walked in Python by `WegCostPaymentRepository.current_cost_of`, which ends at the last CONFIRMED item it passes so that a correction that is open or was rejected does not take what an earlier statement charged for the confirmed item before it, #991; no migration). A reserve payout of type
+`RUECKLAGENENTNAHME` is a **transfer that tops up the current account, not an expense** (owner decision of 2026-11-28): it is
+never evidence; the expense is the payment to the supplier from the current account. A refund or credit note cannot be linked to
+a cost and does not reduce it.
+
+*Charged amount.* A payment-year position is charged with the evidence inside the settlement period (plus a declared payment,
+below, and what the transition adds), capped at its gross amount minus what the standing WEG statements of the
+scope already charged for the chain (`inputs.cost_positions[].paid_in_period` plus `caught_up` of their snapshots); above the cap
+the run is refused with 422 `weg_cost_payment_exceeds_cost` naming the cost, the amount to charge and the amount charged before
+(for example 480,00 € declared as paid in the finalized 2024 statement and the real bank line of 08.01.2025 assigned later: 2025
+is refused with „… über 480,00 € soll in diesem Abrechnungszeitraum mit 480,00 € umgelegt werden, und frühere finalisierte
+Abrechnungen haben bereits 480,00 € davon umgelegt …“, never as an unknown payment of −480,00 €). Reserve financing (ADR-0013) is deducted from the amount charged, at most that
+amount; a rest is deducted in the next year that charges the cost (`reserve_deducted`). Examples (hand-computed, §9.1 item
+13): insurance 3.650,00 € for 01.07.2024–30.06.2025 paid 15.07.2024 → **3.650,00 € in 2024 and 0,00 € in 2025**; Hausmeister
+1.200,00 € invoiced 10.12.2024, 500,00 € paid 20.12.2024 and 700,00 € paid 15.01.2025 → 500,00 € and 700,00 €; Gartenpflege
+480,00 € invoiced 28.12.2024, paid 08.01.2025 → 0,00 € and 480,00 €; repair 3.000,00 € of which 1.000,00 € from the reserve,
+1.000,00 € paid 10.11.2024 and 2.000,00 € paid 10.02.2025 → owners 0,00 € and 2.000,00 €; heating 7.665,00 € for
+01.10.2024–30.09.2025 → 92/365 = 1.932,00 € in 2024 and 273/365 = 5.733,00 € in 2025. For every non-heating cost the charged
+amounts of two consecutive years add up to its evidence in both years.
+
+*Unknown is not zero.* Compute and finalize refuse with 422 `financial_inputs_incomplete` (blocker codes in `blockers[]`)
+(a) while an outgoing bank line of the period on a community account is still „Neu“ (`bank_transaction_unassigned`) and
+(b) for every non-heating, non-legacy cost with an invoice date up to the period end whose remainder (gross − all assigned bank
+lines − what finalized statements charged on a declaration) is positive and has neither bank line nor declaration
+(`cost_payment_missing`, with the invoice and the open amount). A cost already covered above its gross amount has no open
+amount: it is no unknown payment and the message never names a negative amount; the cap refuses it when it would be charged
+twice. The German message names the invoice and both ways out: assign a bank line, or declare on the
+draft one payment date and one community account for the whole remainder, or „im Jahr nicht gezahlt“. The declaration is
+`cost_payments[]` of the compute request (`{cost_entry_id, paid_on, bank_account_id}`; `paid_on` and `bank_account_id` both
+null for „not paid in the year“) and part of the attested coverage values, like `paid_advances`. A declared date inside the
+year is evidence of that date; a declared date after the year charges nothing this year. A declared date before the
+year is refused (`weg_cost_payment_before_period`: a payment of an earlier year belongs to the statement of that year, and an
+assigned bank line is caught up by the transition below). A declaration for a cost that has nothing left to declare, for an
+account that is no community account of the scope, or twice for one cost is refused (`weg_cost_payment_not_declarable`,
+`weg_cost_payment_account`, `weg_cost_payment_duplicate`).
+
+*Transition: every cost is charged exactly once over all statements.* Two reads of the standing statements of the scope
+(`weg_cost_payment_repo.fold_statements`) decide it. (1) A chain with a position charged by days in any of them is *legacy*: it
+stays by days, so a cost is never charged by days in one year and in full in another. (2) A payment-year chain charges, in the
+first statement after a year that a finalized statement closed, the bank lines dated in that closed year which that statement
+did not charge (`caught_up`, oldest lines first, a declared part is no evidence): insurance 1.200,00 € for calendar 2025, paid
+15.12.2024 while 2024 was finalized without it, gives 7.000,00 € + 1.200,00 € = **8.200,00 €** in 2025, and the line says „gezahlt
+am 15.12.2024“; the 2026 statement then finds it charged. A bank line dated in a year that no finalized statement closed is not
+caught up: the statement of that year charges it. Hand figures: 2024 finalized by an engine before `m4.15.0` at 1.840,00 €,
+2025 1.810,00 €, and 2024 corrected afterwards 1.840,00 € again, 3.650,00 € in total.
+
+*Statement.* A payment-year line has no time share (`time_share_days` is empty) and its note names the payment: „gezahlt am
+15.07.2024“ (the date of a caught-up payment too), „laut Erklärung gezahlt am 30.12.2024“, and for a part payment „(Zahlung
+500,00 € von 1.200,00 €)“. Page and PDF of a
+statement from `m4.15.0` on carry one sentence on the rule; a statement of an earlier engine renders as before, byte for byte.
+Finalized statements keep figures, hash and PDF (ADR-0003); a draft follows the new rule at its next compute.
+
+**Service-period rule (#403), still the rule for heating, hot water and legacy chains.** A cost entry whose **Leistungszeitraum crosses the settlement-year boundary** is charged
+in **each** settlement year only for its days inside that year (ADR-0004), exactly as the
+M3 tenant side has windowed such sources since #122. Before the cell distribution, the
+position's **effective total** — i.e. after evidenced reserve financing (§4.5, ADR-0013) —
+is windowed to the settlement period with the cumulative-cent day share
+(`day_share_for_period`): the inclusive day share rounded down per cumulative boundary, so
+the **last day of the source period carries the remaining cents** and adjacent years
+**telescope exactly** back to the effective total. Building insurance 3.650,00 € for
+01.07.2024–30.06.2025 therefore charges **1.840,00 €** (184/365) in the 2024 settlement and
+**1.810,00 €** (181/365) in the 2025 settlement — never 3.650,00 € twice. The windowed
+amount is also the line's `total_amount` and what `cost_total` accumulates, so the
+statement's "Gesamtkosten (Ist)" matches the days billed; `time_share_days`/
+`time_share_total_days` already show 184/365. A service period fully inside the year is
+unchanged (the window covers the whole source). **Direct-amount keys** (`EXTERNE_ABRECHNUNG`,
+`MANUELLER_BETRAG`) keep their explicit per-unit amounts unwindowed, as in M3. Because the
+windowed total makes shares straddle cents, the weighted-key cell weights are exact
+rational numbers (distribute_amount's rational mode), so the largest-remainder guarantee
+Σ rounded == windowed total holds for any input. Finalized runs stay frozen; drafts and
+corrections recompute (ENGINE_VERSION m4.6.0).
+
+The exact rational weights also remove 28-digit Decimal noise from the share computation, so a
+draft recomputed under m4.6.0 can land one cent higher or lower per owner than the m4.5.0
+result in rare cases — even when no cost crosses the year; the head values match an independent
+exact largest-remainder calculation, and the totals per position are unchanged.
+
+Switchover: a year finalized before m4.6.0 charged a cross-year cost in full, and the following
+year computed under m4.6.0 adds its day share on top; finalized years are not corrected.
+
+### 4.3.3 Co-Owner Shares Are Ratios Inside Their Unit (#404)
+
+The unit's ownership timeline is **split at every ownership boundary**. On each span a **sole
+owner** bears the whole unit share, whatever `mea_share` says (or whether it is set at all);
+**co-owners** bear `mea_share / Σ mea_share` of the owners active on the same days, so a share is
+a ratio of any scale: 50 / 50 is 0.5 / 0.5. Until engine `m4.13.0` a cell's weight was the unit's key share times, over
+the spans inside the owner's slice, the days of the span inside the service period over the service
+period's days times the owner's fraction in that span (exact rational numbers, one
+largest-remainder pass per position, §4.3.2); over all slices of a unit the owner time weights
+added up to exactly the unit's share: no day was lost and none was charged twice. **Since `m4.14.0` (#899)
+a cell is a unit** (weight: the unit's key share, one largest-remainder pass per position over the units) **and the
+owners' fractions of the span that holds the key date** (the last day of the settlement period) divide the unit's amount
+among its owners on that day, cent-exact per position (`_key_date_recipients`); the other spans still must add up
+to 1 or 100 (refusal below), but weigh nothing.
+
+| Case (cost 1.000,00 € by MEA, 2025) | Owners | Before m4.9.0 | Since m4.9.0 |
+|---|---|---|---|
+| Two units of 500 MEA; Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 | Anna / Bernd / Carla | 9,90 / 495,05 / 495,05 | 500,00 / 250,00 / 250,00 |
+| One unit; Anna 0,5 all year, Bernd 0,5 from 01.07. | Anna / Bernd | 664,85 / 335,15 | 747,95 / 252,05 (`m4.9.0` to `m4.13.0`); 500,00 / 500,00 since `m4.14.0` |
+
+The second row until `m4.13.0`: 01.01.–30.06. (181 days) Anna is the sole owner and bears the whole unit, 01.07.–31.12.
+(184 days) she and Bernd bear half each, so Anna weighs 181/365 + 184/365 · ½ = 273/365 and Bernd
+92/365; 1.000,00 € · 273/365 = 747,9452 and · 92/365 = 252,0548 round to 747,95 and 252,05 (the
+remaining cent goes to the larger remainder, Anna). Since `m4.14.0` both own the unit on 31.12. with half
+each: 500,00 € / 500,00 €, whatever their days were; with shares of 0,7 / 0,3 on that day 700,00 € / 300,00 €.
+
+**Refusal.** A calculation (compute and finalize) of a settlement whose units have a span of the
+settlement period in which two or more owners are active and their `mea_share` add up to
+**neither 1 nor 100** is refused with HTTP 422 and the structured detail
+`code: weg_co_owner_shares_mismatch`, `unit_id`, `unit_number`, `span_start`, `span_end`, `share_sum`
+and a German `message`, for example „Die Miteigentumsanteile der Eigentümer von Einheit 2 ergeben
+vom 01.01.2026 bis 31.12.2026 zusammen 0,9 statt 1 oder 100. Bitte korrigieren Sie die MEA-Anteile mit
+„Korrigieren“ in der Eigentümer-Historie der Einheit und berechnen Sie die Abrechnung erneut.“. Normalising such a sum would hide
+an incomplete co-owner list. The annual settlement page shows the message in its „Fehler“ banner like
+its other calculation refusals; classification uses the code, never the text.
+
+- The tolerance is the rounding of the stored shares: `mea_share` is `NUMERIC(12,6)`, so a stored
+  share is off by at most 0,0000005; `n` shares may deviate from 1 or 100 by `n` times that. Thirds
+  stored as 0,333333 / 0,666667 or 3 × 0,333333 (= 0,999999) or 3 × 33,333333 are accepted; 3 × 33,33
+  (= 99,99), 0,6 / 0,3 and 60 / 30 are refused.
+- A sole owner is never refused, whatever value `mea_share` carries. A missing or non-positive
+  `mea_share` of a co-owner keeps its own refusal („WEG-Berechnung nicht moeglich: …“), checked first.
+- The check runs per span, over all units of the property and every day of the settlement period,
+  independently of the days the costs fall on; shares before or after the period do not count, and
+  the message names the first span in which they do not add up.
+- The plan refuses the same sums (§5.1a). The Hausgeld Soll (dated walk, §5.3a) and the special levy
+  (shares on the due date) normalise by the same ratio with their own code and do **not** refuse: for
+  shares of 0,6 / 0,3 they still compute 2/3 : 1/3, while the annual settlement refuses until the
+  shares are corrected. Within the settlement the planned reserve Soll and the paid reserve
+  contributions come from the frozen plan and the reserve ledger, not from these weights.
+
+Drafts recomputed under `m4.9.0` can differ from `m4.8.0` wherever shares did not add up to 1 or
+overlapped for part of the year; finalized runs stay frozen (since engine `m4.9.0`, the
+version-gated PDF sentences read „at least“ a version and are unchanged).
+
+The direct-amount keys (`EXTERNE_ABRECHNUNG`, `MANUELLER_BETRAG`) now use the same exact rational
+cell weights as the weighted keys instead of 28-digit Decimals, so a draft can also differ where two
+exact shares tie at half a cent and the time factor is not 1, even for an owner change without
+co-owners: the remainder cent then follows the engine's rule (the larger exact share wins) and may land
+on the other owner than under `m4.8.0`. Example: `MANUELLER_BETRAG` 108,29 € on one unit, owner B until
+14.06.2025 and owner C from 15.06.2025, service period 09.09.2024–29.07.2025: exact 85,085 / 23,205,
+`m4.8.0` 85,08 / 23,21, `m4.9.0` 85,09 / 23,20; the sum stays 108,29.
 
 ### 4.4 Addressee Model for the Owner Distribution (Engine Mirror of M3)
 
@@ -452,7 +1143,7 @@ recomputed by this fix. See [ADR-0013](adr/0013-reserve-financed-owner-costs.md)
 
 ### 4.6 [DECISION E4-4] One Run per Owner vs. One Run with All Owners
 
-**Recommendation: one `WEG_JAHRESABRECHNUNG` run per WEG (property-wide), with per-owner lines** (`addressee_owner_profile_id`). Rationale: The WEG annual settlement is, domain-wise, **one** overall document for the community (total costs, total distribution, reserve development), from which the **individual settlement** per owner is generated as a view/PDF. This deliberately differs from M3 (there: one run **per tenant**, because each tenant receives a separate document to be delivered to them and there is no "overall operating cost document"). On an **owner change during the year**, the unit gets two owner line groups (seller/buyer, day-accurate) in the same run. The per-owner PDF filters on `addressee_owner_profile_id`. **Confirm.**
+**Recommendation: one `WEG_JAHRESABRECHNUNG` run per WEG (property-wide), with per-owner lines** (`addressee_owner_profile_id`). Rationale: The WEG annual settlement is, domain-wise, **one** overall document for the community (total costs, total distribution, reserve development), from which the **individual settlement** per owner is generated as a view/PDF. This deliberately differs from M3 (there: one run **per tenant**, because each tenant receives a separate document to be delivered to them and there is no "overall operating cost document"). On an **owner change during the year**, the unit gets two owner line groups (seller/buyer) in the same run: until `m4.13.0` each with the costs and the Spitze of their days, since `m4.14.0` (#899) the seller with their own Hausgeld block only and the buyer, the owner on the key date, with the unit's costs and its Spitze (the unit block, §2.4); after the link the Spitze block moves to the owners on the day of the resolution, who may have no line group in the run (§2.2, #901). The per-owner PDF filters on `addressee_owner_profile_id`. **Confirm.**
 
 > Schema consequence: `settlement_run` for `WEG_JAHRESABRECHNUNG` has `unit_id`/`lease_agreement_id`/`tenant_profile_id` = NULL (property-wide); the owner assignment lives in `settlement_line.addressee_owner_profile_id`.
 
@@ -480,14 +1171,27 @@ retained report recipient; frozen names and documents remain unchanged.
 
 The live Hausgeld account follows dated ownership using only the unit's frozen
 plan advances. Continuing co-owners keep their original rounded monthly amounts;
-only departing owners' advances pass to dated successors. A transfer month is
-split by inclusive ownership days, with the existing cent distribution; an
+only departing owners' advances pass to dated successors. Each installment is
+charged to the owner on its due date in full (#898), the departing owner's frozen
+advance passing to the successor from the transfer; an
 ambiguous transfer refuses calculation rather than shifting unrelated shares.
 For unit 2, Karl Weiß through 30 June 2026 and Lena Roth from 1 July, a monthly
 400.00 EUR produces 2,400.00 EUR for each. The 2026 plan names Karl and the
-31 December report names Lena. Annual-settlement ownership periods and its
-existing frozen plan basis remain unchanged; this does not decide contractual
+31 December report names Lena. Annual-settlement ownership periods stay as they
+are; since #402 the settlement's plan Soll follows the same dated ownership
+instead of charging the whole advance to the plan-start owner, while the plan
+lines themselves remain frozen. This does not decide contractual
 liability between seller and buyer.
+
+The recipients of a statement's Abrechnungsspitze (#901) are dated addressees too, on the day of the resolution
+instead of a fixed key date. They are not part of the snapshot (a statement is finalized before its resolution): the
+link freezes them in `settlement_run_recipient` with unit, owner, name and share, page and PDF name them
+„Eigentümer am 20.04.2027“ and use the frozen name, and a statement without them keeps its rendering. Migration
+0218 binds them to person and organization retention like the report recipients above: a second
+`FINALIZED_OWNERSHIP` row of the shared person catalog whose recipient join is the new table, with the statement's
+source deadline, and a recipient edge in the organization retention plan that carries each recipient's owner profile
+with the statement's deadline. The recipient table is classified `retain` (its guard refuses DELETE); an ended
+ownership alone does not permit erasing a recipient, and the frozen names stay unchanged.
 
 ---
 
@@ -514,6 +1218,38 @@ After a manual draft is calculated, reopening restores the cost rows and reserve
 that result. Changes made in the editor require another calculation before finalizing a
 previously calculated draft. The existing data-basis confirmation still applies.
 
+### 5.1a Co-owner shares at the plan start (#678)
+
+The plan splits a unit by the owners active on `period_start` (§5.3). Several owners on that day
+are co-owners and bear `mea_share / Σ mea_share`; the plan accepts a sum only under the settlement's
+rule (§4.3.3): the shares add up to **1 or 100** within the stored rounding. The scales and the
+tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `engine/weg.py`
+(`share_sum_is_accepted`), read by both engines.
+
+- A sole owner is not checked, whatever `mea_share` carries. Owners whose row ended before
+  `period_start` or starts after it are not counted: the plan does not split by them.
+- A missing or non-positive `mea_share` of a co-owner keeps its own refusal („Plan-Berechnung nicht
+  moeglich: …“), checked first; the sum is checked once every share is positive.
+- „Berechnen“ and „Finalisieren“ both refuse with HTTP 422 and the structured detail
+  `code: weg_co_owner_shares_mismatch`, `unit_id`, `unit_number`, `date` (the plan start), `share_sum`
+  and a German `message` („Die Miteigentumsanteile der Eigentümer von Einheit 2 ergeben zum
+  Planbeginn am 01.01.2026 zusammen 80 statt 1 oder 100. Bitte korrigieren Sie die MEA-Anteile mit
+  „Korrigieren“ in der Eigentümer-Historie der Einheit und berechnen Sie den Wirtschaftsplan erneut.“).
+  The plan page shows the message in its „Fehler“ banner; classification uses the code, never the text.
+- A refusal by the engine (the sum above, a missing or non-positive co-owner share, a unit without an
+  owner on the plan start, a distribution or period error) leaves the draft with no result of an
+  earlier calculation: `EconomicPlanService._compute_engine` deletes the draft's `economic_plan_line`
+  rows and the `addressees` of its `snapshot_payload`, and the endpoint answers 422 through
+  `PlanCalculationRefused` so that the request commits that removal (#683). `GET` then returns no
+  lines and no addressees, also on every later load, while `draft_inputs` still carries the attested
+  inputs of the last calculation for the editor. Refusals before the engine runs (incomplete data
+  basis, period conflict) and a finalized plan (409) are not touched.
+- „Finalisieren“ does not rely on the stored result: it loads the current ownership history and runs
+  the same engine (`EconomicPlanService.finalize` -> `_compute_engine`), so shares that were
+  changed or corrected after the last „Berechnen“ are refused there, and nothing is frozen.
+- The plan engine version is `m4.2.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
+  draft recomputed under `m4.2.0` can be refused where `m4.1.0` normalised the shares.
+
 ### 5.2 Outputs (SDD §10)
 
 - **Plan amount per category** (`PLANNED_COST` lines, + subtotals allocable/non-allocable/reserve).
@@ -537,12 +1273,121 @@ The economic plan is **not** a WEG resolution — it produces proposals/document
 
 ```
 annual_advance_owner    = (Σ planned costs + planned reserve contribution) * MEA share
-monthly Hausgeld amount = annual_advance_owner / 12   (commercially rounded, to the cent)
+monthly Hausgeld amount = annual_advance_owner / n    (largest remainder, to the cent;
+                                                        n = 12 for a full year, fewer for a short plan, §5.3a)
 ```
 
 Rationale: Hausgeld is a **monthly constant installment payable in advance** — the practical and domain-wise expected basis is **12 equal monthly installments**, not day-accurate daily amounts (unlike the retrospective actual cost distribution of the annual settlement, which remains day-accurate — ADR-0004). An owner change during the year does not affect the **plan** (the plan plans for the unit; who pays in which month is a payment/transition question for M6, possibly with a notarial cost arrangement on sale). The **12-installment rounding** runs through the same `distribute_amount` discipline (largest remainder over 12 installments, so that Σ monthly installments == annual advance exactly — no cent drift over the year).
 
 > **[DECISION E4-3]** Plan advance payments **month-based** (12 equal installments, recommended) vs. day-accurate. ADR-0007 records the decision + rationale + the explicit separation "plan = month-based / actual settlement = day-accurate". Confirm.
+
+### 5.3a Plans Shorter Than Twelve Months (#602)
+
+A plan period may be as short as one day (`validate_settlement_period`, up to twelve months; see "Property settlement periods" above).
+The plan has **one installment per calendar month its period touches, at most twelve**:
+`plan_instalment_count(period_start, period_end)` in `engine/periods.py`. The plan engine, the
+Hausgeld ledger (owner account, owner dunning, "Hausgeld buchen"), the settlement's plan Soll and
+the planned reserve schedule of the reserve ledger all read that one function, so the installments
+of a unit sum to its `planned_amount` to the cent for every accepted period. The annual advance
+(the owner's whole share of the plan, whatever its length) is split by the central
+`distribute_amount` into exactly that many installments; the spare cents go to the first ones.
+
+| Plan period | Planned amount | Installments |
+|---|---|---|
+| 01.01.–31.12.2025 | 12.000,00 € | 12 × 1.000,00 € (a twelve-month plan keeps its installments) |
+| 01.07.–31.07.2025 | 3.000,00 € | 1 × 3.000,00 € |
+| 01.07.–30.09.2025 | 3.000,00 € | 3 × 1.000,00 € on the plan page, in the PDF, in the owner account and as the statement's Soll |
+| 01.07.–30.09.2025 | 1.000,00 € | 333,34 € / 333,33 € / 333,33 € |
+| 01.01.–31.05.2025 | 1.000,01 € | 200,01 € / 4 × 200,00 € |
+| 01.11.2025–31.01.2026 | 2.500,00 € | 833,34 € / 833,33 € / 833,33 € (a year end inside the plan) |
+
+"Its months" are **calendar months**: a plan that starts or ends inside a month charges that month
+as a whole installment (15.07.–10.09. has three), because day-accurate installments are not
+planned. Twelve months from the 15th touch thirteen calendar months and have twelve installments;
+the thirteenth month has none. The count belongs to the plan, not to the reporting window: the
+owner account for August alone shows August's 1.000,00 €, and a window running past the plan end
+adds no installment. A caller that cannot name the plan end gets the twelve installments of a full
+year; it is never read as a short plan.
+
+**Plan page and PDF show the installments (#461).** The stored `monthly_amount` is only the first
+installment, so the "monatlich" column of the owner-advance table and the PDF column "Monatlich
+(Hausgeld)" do not print it alone. They derive the installments from the line's `planned_amount` and
+the plan period, the same split the ledger charges (page: `lib/hausgeldInstallments.ts`, PDF:
+`services/wirtschaftsplan_pdf.py`; both tested against the amounts above), and name the months counted
+from the plan's first calendar month, where a run of equal installments is one entry:
+
+| Plan period | Planned amount | Page and PDF "monthly" |
+|---|---|---|
+| 01.01.–31.12.2026 | 1.000,00 € | 83,34 € (Jan–Apr) and 83,33 € (Mai–Dez), together 1.000,00 € |
+| 01.01.–31.12.2026 | 1.200,00 € | 100,00 € (one amount, no months) |
+| 01.07.2026–30.06.2027 | 1.000,00 € | 83,34 € (Jul–Okt) and 83,33 € (Nov–Jun) |
+| 01.07.–30.09.2025 | 1.000,00 € | 333,34 € (Jul) and 333,33 € (Aug–Sep) |
+
+Nothing stored changes: the lines, `monthly_amount`, the frozen snapshot and its SHA-256 stay as they
+are. The PDF is rendered on demand from the stored lines (it is not stored as a file), so a finalized
+plan downloaded again shows the installments; a PDF that was handed out earlier is not touched. The
+sentence under the table ("… gleiche Monatsraten …") is unchanged except for the advance it names
+(next paragraph).
+
+**Headings of a plan shorter than a year (#751).** „Jahr“ names the amounts of a twelve-month plan
+only. Page (advance column) and PDF (plan-amount and advance columns, and the sentence under the
+table) read `is_twelve_month_period(period_start, period_end)` in `engine/periods.py` (page:
+`lib/planPeriod.ts`, tested against the same periods): a period whose last day is the day before the
+next anniversary of its first day, the longest period a plan may have, is a year, and a twelve-month
+plan keeps its original wording character for character (GoBD).
+
+| Plan period | Plan amount heading | Advance heading |
+|---|---|---|
+| 01.01.–31.12.2026, 01.07.2026–30.06.2027, 15.07.2026–14.07.2027 | `Planbetrag (Jahr)` | `Jahresvorschuss` |
+| 01.07.–30.09.2026 (3.000,00 €) | `Planbetrag (Zeitraum)` | `Vorschuss im Zeitraum` |
+| 15.03.2026–28.02.2027 (twelve calendar months touched, twelve installments, not a year) | `Planbetrag (Zeitraum)` | `Vorschuss im Zeitraum` |
+
+The draft editor's `Geplant (Jahr)`, `Jahresbetrag` and `Rücklagenzuführung (Jahr)` are not part of
+this rule. A finalized short plan downloaded again shows the new headings; its stored lines and
+frozen snapshot are unchanged.
+
+The short-plan count and the owners' share are separate factors, never multiplied twice: the
+installment keeps its amount and goes whole to the owner on its due date (M6 §2.2, #898). Karl until
+15.08., Lena from 16.08. on a plan of 3.000,00 € for July–September, due on the 1st: July (due
+01.07.) and August (due on Friday 01.08.2025) are Karl's, 2.000,00 €, September (due on Monday
+01.09.) is Lena's, 1.000,00 € (before #898: 1.483,87 € and 1.516,13 € by owner days). Continuing co-owners
+keep the cents of their plan line: with lines of 1.500,01 € and 1.499,99 € on one unit and the first
+co-owner selling on 16.08., the second owes exactly 1.499,99 €, because the dated charges the
+settlement divides the line by now sum to the line itself.
+
+**First and last month of a mid-month plan (#662, #898).** The installment of a month the plan starts or
+ends in keeps its amount and goes whole to the owner on its due date, and that due date lies inside
+the plan period (owner decision of 2026-11-28 on #898; M6 §2.2): the due date of the first installment
+moves to the plan's first day when the regular one lies before it, and on to the next working day when
+that day is a Saturday, a Sunday or a public holiday of the property's state (§ 193 BGB); the due date
+of the last installment moves to the plan's last day when the regular one lies after it (not
+shifted). Plan 15.07.–10.09.2026, 3.000,00 € (3 × 1.000,00 €), due on the 1st: July is due on
+Wednesday 15.07., August on Monday 03.08., September on 01.09. Unit sold with effect from 10.07. or
+15.07.: the seller owned no due date and owes nothing, the buyer owes 3.000,00 € in the owner
+account, in dunning, in „Hausgeld buchen“ and as the settlement's plan Soll (before #662 the seller
+was charged 290,32 € of July). Sold with effect from 20.07.: the seller owns July's due date and owes
+July, 1.000,00 € (before #898 the 17 plan days of July were shared, 294,12 € and 705,88 €), the
+buyer owes August and September, 2.000,00 €. Sold with effect from 05.09., after September's due
+date 01.09.: the seller owes all three, 3.000,00 € (before: 2.400,00 € / 600,00 €). With due day 25
+September's regular due date 25.09. lies after the plan end, so it is due on 10.09.: the owner on
+10.09. owes it, a unit sold with effect from 20.09. leaves it to the seller, one sold with effect
+from 10.09. gives it to the buyer. A plan that begins on Saturday 15.08.2026 has its first
+installment due on Monday 17.08. A plan inside one month has one installment, due on the plan's first
+day (or its last day when the due day lies after it) and owed whole by the owner on that day. The
+planned reserve schedule and the planned reserve Soll (#401) are not affected: both follow the plan's
+frozen owner cells, not a dated walk.
+
+A finalized plan keeps its frozen lines, its stored `monthly_amount` and its snapshot, and
+finalized settlements are not corrected (GoBD). The owner account and the Hausgeld offer are
+derived (ADR-0009) and read the frozen `planned_amount`, so a short plan finalized before #602
+shows its full planned amount there; no organization held such a plan (owner decision of
+2026-11-12), so nothing is corrected. The settlement engine is `m4.8.0`: a draft recomputed under
+`m4.7.0` or later over a short plan can differ by one cent per owner from `m4.6.0`, where the
+proportional division moved a cent away from a continuing co-owner, and a draft recomputed under
+`m4.8.0` over a plan that starts or ends mid-month moves the plan Soll of an owner who sold before
+the plan start or buys after the plan end (#662); a draft recomputed under `m4.13.0` gives each
+installment whole to the owner on its due date (#898, §5.3a); the version-gated PDF sentences read "at least"
+a version and are unchanged.
 
 ### 5.4 Economic Plan Snapshot
 
@@ -629,7 +1474,7 @@ files are never rewritten for this wording change.
 Formal WEG requirements (SDD §11): property + settlement period; owner + unit(s); **total costs per cost category** (property-wide); **applied key** per item; owner's **MEA share** per cost category; **separate subtotals** allocable/non-allocable/reserve; **expected advance payments** (plan); **settlement balance** (additional payment/credit, resolution-relevant, highlighted); **reserve development**; snapshot checksum/engine version (as in M3). Note that the subject of the resolution is the settlement balance (WEMoG).
 
 ### 8.2 Economic Plan
-Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + **monthly Hausgeld amount**; reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10).
+Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10). The plan-amount and advance headings follow the plan period (§5.3a).
 
 ### 8.3 Asset Report
 Status of the maintenance reserve (with development); bank account balances (key date); receivables/liabilities (manual, with origin note, §6.4); key date = `period_end`. **Clearly marked note** on which values are manual administrator statements (no automatic derivation from bookings) — transparency instead of feigned correctness.
@@ -654,19 +1499,26 @@ There are **no** real WEG sample settlements. Test cases are **synthetic**, deri
 7. **Mixed property dual disclosure (close to exit):** mixed property; the same `cost_entry` set **independently** produces a `BK_MIETER` run (rented unit, allocable only) **and** a `WEG_JAHRESABRECHNUNG` run (all units/owners, all groups, balance, reserve). Tests §7: administrator costs **only** in WEG, never in operating costs; Σ consistency of both spheres.
 8. **Economic plan → monthly installments:** planned costs 11.999,00 € + reserve contribution 1,00 € = 12.000,00 €, MEA 600/400 → annual advance 7200/4800 → monthly installments 600,00/400,00 €; and an "uneven" case (annual advance 7201,00 € → 12 installments via largest remainder, Σ installments == 7201,00 €). Tests §5.3 + ADR-0007 basis.
 9. **Snapshot/hash determinism:** scenarios 2 + 7 finalized twice (identical inputs) → identical `snapshot_sha256`. Tests the M3 §1.8 mechanics for M4 payloads.
+10. **Service period crossing the year (#403), engine `m4.6.0` to `m4.14.0`, and since `m4.15.0` for heating, hot water and legacy chains:** building insurance 3.650,00 € for 01.07.2024–30.06.2025, one unit/owner. Expected: 1.840,00 € (184/365) in the 2024 settlement and 1.810,00 € (181/365) in 2025; also 1.200,00 € for 01.07.2025–30.06.2026 → 604,93 €/595,07 €, and two units with an owner change at the year boundary summing exactly per unit across the years (§4.3.2).
+11. **Short plan (#602):** 3.000,00 € for 01.07.–30.09.2025, one unit/owner → 3 × 1.000,00 € on plan, ledger and statement; 1.000,00 € over three months 333,34/333,33/333,33; one month 3.000,00 €; a year end inside the plan; first and last month partly covered; thirteen touched months → twelve; a transfer on 16.08. (Karl 1.483,87 €, Lena 1.516,13 €); co-owner lines 1.500,01 €/1.499,99 € keep their cents (§5.3a).
+12. **Co-owner shares (#404):** two units of 500 MEA, Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 → 500,00 / 250,00 / 250,00 (0,5 / 0,5 and 60 / 40 equal 0,6 / 0,4); a July joiner (Anna 0,5 all year, Bernd 0,5 from 01.07.) → 747,95 / 252,05; 0,7 / 0,3 from July → 848,77 / 151,23; a sole owner weighs 1 for any stored share; 0,6 / 0,3, 60 / 30, 1 / 1, 33,33 × 3 are refused naming the unit and the first wrong span, thirds as stored are accepted (§4.3.3).
+12. **Mid-month plan edges (#662):** 3.000,00 € for 15.07.–10.09.2026 → 3 × 1.000,00 €; sold 10.07. seller 0,00 €/buyer 3.000,00 €; sold 20.07. seller 294,12 €/buyer 2.705,88 €; sold 05.09. seller 2.400,00 €/buyer 600,00 €; sold 20.09. seller 3.000,00 €/buyer 0,00 €; ledger, dunning, Hausgeld offer and settlement Soll agree (§5.3a).
+13. **Costs by payment (#903, engine `m4.15.0`):** `backend/tests/engine/test_golden_weg.py` class `TestGolden11PaymentYear`: insurance 3.650,00 € for 01.07.2024–30.06.2025 paid 15.07.2024 → 3.650,00 € / 0,00 €; Hausmeister 500,00 € / 700,00 €; Gartenpflege 0,00 € / 480,00 €; cap, also with a declared payment and a later bank line (480,00 € + 480,00 € refused); reserve financing 0,00 € / 2.000,00 € and the rest of a financing above the first payment; heating 1.932,00 € / 5.733,00 € with the insurance in the same run (Gesamtkosten 5.582,00 € / 5.733,00 €); two consecutive years add up to the payments; uneven split over units to the cent; legacy chain 1.840,00 € / 1.810,00 €; a payment of a closed year caught up: 7.000,00 € + 1.200,00 € = 8.200,00 € (§4.3.2). The transition across finalized statements: `backend/tests/test_weg_cost_payment.py` (insurance 1.200,00 € paid 15.12.2024 → 8.200,00 € in 2025; insurance 3.650,00 € by days 1.840,00 € / 1.810,00 € and 2024 corrected → 1.840,00 €; a declaration before the year refused; the cap message for 480,00 € and 480,00 €) and its folds without a database.
 
 Each golden test checks **not only the final total** but the **individual line amounts, key base values, subtotals, balance, and reserve development** against the hand calculation (otherwise a compensating double error slips through — M3 discipline).
 
 ### 9.2 Property-Based Invariants (Hypothesis, over Random Inputs)
 
 - **I4-A "Σ owner shares == total costs":** per item `Σ over owners distribute_amount(...) == G − net reserve financing` exactly (ADR-0005, mirrored to owners; §4.5).
-- **I4-B "MEA sums coherent":** Σ of the MEA weights used == total MEA basis; for co-ownership, `Σ mea_share` of a unit consistent with the unit MEA (within tolerance, F4-7).
+- **I4-B "MEA sums coherent":** Σ of the MEA weights used == total MEA basis; for co-ownership, the `mea_share` of a unit's co-owners add up to 1 or 100 within the rounding of the stored shares, else the calculation is refused (F4-7, §4.3.3).
 - **I4-C "Settlement balance == costs + planned reserve − expected advances":** for random actual costs, planned reserve and plan advances, per owner `settlement balance == owner_cost_total + plan_reserve_soll − plan_advance` exactly; **and** `Σ settlement balances == Σ actual costs + Σ planned reserve Soll − Σ expected advances` (no drift across owners).
 - **I4-D "Reserve development consistent":** `closing balance == opening balance + Σ contribution − Σ withdrawal` exactly; reserve contribution **never** appears in `OWNER_COST_TOTAL`. Evidenced reserve financing is also excluded from owner costs (§4.5), without removing the withdrawal from the ledger.
 - **I4-E "Owner time shares == 1":** for random `ownership_history` decompositions of a unit, the owner time factors sum exactly to 1 over the period (ADR-0004, mirrored).
+- **I4-J "A unit's owners bear exactly the unit's share" (#404):** for random co-owner timelines with any positive share scale, the fractions of the owners active in each span add up to exactly 1, and over a unit's slices the owner time weights add up exactly to the service-period days inside the settlement period; for accepted scales each owner is charged within one cent of its exact share and Σ owners == cost (§4.3.3).
 - **I4-F "Reserve/non-allocable never in tenant operating costs":** in no `BK_MIETER` run does a `RESERVE_*` or `NICHT_UMLAGEFAEHIG` item appear (mirror of M3 I-F, secures the sphere separation §7).
-- **I4-G "Plan monthly installments sum-exact":** `Σ over 12 monthly installments == annual advance` exactly per owner.
+- **I4-G "Plan monthly installments sum-exact":** `Σ over the monthly installments == annual advance` exactly per owner; for every accepted plan period their count is `plan_instalment_count`, the Hausgeld ledger charges the same amounts, and Σ over all owners and months == the planned volume (§5.3a).
 - **I4-H "Determinism" + "Consistency payload ↔ lines":** same input twice → identical canonical payload + hash; Σ/values of `snapshot_payload.result` == Σ/values of `settlement_line`.
+- **I4-I "Adjacent year windows telescope":** for a service period crossing a year boundary and random gross amounts/unit mixes, the two adjacent yearly settlements' `cost_total`s sum **exactly** to the gross amount, and within each settlement Σ owner shares == windowed total (§4.3.2).
 
 These invariants hold for **any** valid input (not only the examples) and are the objective, model-independent benchmark.
 
@@ -732,7 +1584,7 @@ These invariants hold for **any** valid input (not only the examples) and are th
 | **F4-2** | Settlement balance == actual − expected advance payment (not − paid) | [§18/domain] | so (prevailing opinion on WEMoG); specialist attorney for WEG law to accept | before production (ADR-0007) |
 | **F4-3** | Owner sphere distributes `gross_amount` (not tenant share) | [§18/domain] | so; accept special cases § 16 II WEG | before production |
 | **F4-4/5** | Data source for reserve opening balance + withdrawals | [§18/domain] | M4 manual; M6/booking later | before production |
-| **F4-7** | `mea_share` sum tolerance for co-ownership | [§18/domain] | check defensively, compute normalized; tolerance domain-wise | before production |
+| **F4-7** | `mea_share` sum tolerance for co-ownership | [DECIDED 2026-11-14, #404] | shares are ratios; the calculation is refused when the active shares add up to neither 1 nor 100 (tolerance: the rounding of the stored shares, §4.3.3) | done |
 | **F4-8** | Input path for bank account balances (asset report) | [§18/domain] | manual key-date balance in the snapshot (no M6 anticipation) | before production (ADR-0008) |
 | **F4-9** | Receivables/liabilities in the asset report | [§18/domain] | manual capture with origin note (or deliberately later) | **decide domain-wise** (ADR-0008) |
 | **F4-10/11** | Key date/layout/§ 35a EStG disclosure | [§18/domain] | data ready; layout + § 35a domain/product | before production |
@@ -765,8 +1617,10 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
 
 - A current finalized plan supplies frozen MEA/co-owner weights. The central
   largest-remainder module distributes its reserve total to owner/unit cells,
-  then twelve monthly rates, with stable ID ties and exact annual reconciliation.
-  The ledger shows these as `PLANNED` entries and a separate planned total.
+  then the plan's monthly rates (twelve for a full year, one per plan month for a shorter plan, §5.3a),
+  with stable ID ties and exact annual reconciliation.
+  The ledger shows these as `PLANNED` entries, dated on the plan's start day in each plan month
+  (clamped to the month's length and to the plan end), and a separate planned total.
 - Booked `RUECKLAGENANTEIL` payments contribute their signed cash amount.
   `HAUSGELD_VORSCHUSS` represents combined Hausgeld: its reserve component is
   the payment multiplied by the UNIT's frozen annual reserve share divided
@@ -809,9 +1663,9 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   credited Hausgeld share, using the frozen period's plan Soll and planned reserve.
   Late cash thus corrects legacy totals that lack a correction row; issued
   snapshots remain unchanged.
-  The ledger uses cash value dates; the paid side retains assigned-period rules
-  (§2.4). Arrears assigned to an earlier year but paid in this period count as
-  this period's Hausgeld cash.
+  The ledger uses cash value dates, and since engine `m4.12.0` so does the paid side (§2.4):
+  arrears assigned to an earlier year but paid in this period count as this period's Hausgeld cash
+  in both.
   Without a determinable
   ratio (no usable finalized plan, no dated unit assignment or no positive annual
   Hausgeld denominator) at booking,
@@ -970,8 +1824,23 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   contribution corrections. The API displays `GREATEST(0, raw)`, the amount accepted
   right now: IN 1,300 with 100 assigned followed by OUT 650 shows 300 even though
   500 can be corrected in two steps; the service and database guard refuse any
-  correction above raw headroom. Direct reserve payments enter neither aggregate.
-  Frozen plan cells and the cash ratio use the same SQL helpers for automatic
+  correction above raw headroom. Direct reserve payments enter neither aggregate,
+  with one limit on `S` for a split payer (since revision 0222): the headroom may not bring back
+  the euros that the ledger's split-payer correction above removes. For a payer with
+  `R_c > 0` in the run's own plan, her Hausgeld part (assigned or automatic shares plus manual
+  corrections) is at most `planned reserve − R_c`. The room that is left,
+  `max(0, planned reserve − R_c − Σ share(H))`, is distributed to her units by the planned
+  reserve cells, and `S` of each unit is at most `D + room` (the difference `S − D` is what a hand
+  assignment left open): Soll 7,800.00, planned reserve 3,600.00, 4,200.00 Hausgeld with
+  1,000.00 assigned and 3,600.00 reserve leaves 0.00 (938.46 without the reserve payment);
+  6,000.00 Hausgeld with 0.00 assigned and 1,800.00 reserve leaves 1,800.00 of the 2,769.23
+  share. `R_c`, Soll and planned reserve are those of the ledger's rule above (net cash by
+  value date in the run's period, the Soll of the plan's owner lines, no correction for a run
+  without a plan of exactly its period, for an owner without Soll or with `R_c = 0`), so a
+  Storno or refund of the reserve payment gives the Hausgeld-only headroom back. The correction of a payer without a unit
+  and without Soll (§2.4, #917) has no unit and no `R_c` in the run's plan, so it enters neither aggregate: the headroom
+  of a unit is what it was. A unit that
+  changed hands inside the period is not dated here (#492). Frozen plan cells and the cash ratio use the same SQL helpers for automatic
   contributions, displayed headroom and the definer ledger guard. Plan selection is
   shared too: use the exact current plan or, for a partial-period asset report,
   the finalized plan covering each cash date. Multi-unit cash
@@ -1118,6 +1987,54 @@ and the existing WEG, isolation and upgrade tests. The reference files named
 `fachreferenz.md` / `domain-reference.md` are absent from this checkout; the cash
 allocation, first-period import and negative-balance decisions above need owner
 review alongside the existing M4/ADR domain assumptions.
+
+
+## Which statement stands for a period of a reserve (#1067)
+
+A correction of a finalized WEG statement is a new run that the corrected one points at (`superseded_by_id`). The pointer
+is set when the correction is created, as a draft, so it does not say which statement is in force: it names none from that
+moment until the correction is finalized. The one definition is `backend/app/repositories/weg_statement_chain.py`.
+
+- **The standing member of a chain** is the finalized run (annual statement or asset report) that has no finalized
+  successor. A finalized statement stands while its correction is a draft; once the correction is finalized the correction
+  stands; a correction of a correction moves it again. A chain none of whose members is finalized has none.
+- **Its readers**: the history of the reserve ledger (`ReserveLedgerRepository.finalized`: the next year opens with the
+  closing balance of the standing statement, so it calculates while a correction of the year before is a draft, instead of
+  refusing with `RESERVE_PERIOD_GAP` or opening with 0,00 €), the statement that closes the day before a run
+  (`WegPaymentYearRepository.previous_statement`: the paid figure and the roster of the next year), the period check
+  (`SettlementRunRepository.has_conflicting_period` for WEG runs) and, in the database, `reserve_history_access`
+  (migration 0223): a user who may not read a standing statement of the history gets `RESERVE_NOT_FOUND`, never an opening
+  balance of 0,00 €. The fourth reader is the cost cap (`WegCostPaymentRepository.frozen_charges`, #1069): what the standing
+  statements of the other periods of the scope charged is what the run may not charge again, so while a correction of the
+  year before is a draft the year before still counts. Example: Gartenpflege 480,00 € declared as paid on 30.12.2025 in the
+  finalized 2025 statement, the real bank line of 08.01.2026 assigned later; with a correction of 2025 that is only a draft,
+  2026 is refused exactly as without it (`weg_cost_payment_exceeds_cost`, 480,00 € charged before), and once a correction
+  that no longer charges the cost is finalized, 2026 charges the 480,00 €.
+- **A WEG statement never copies the ledger of its own chain.** A draft correction computes its own ledger from its own
+  figures: with a Hausgeld of 11.000,00 € and a Rücklagenanteil of 1.000,00 € against a Soll of 12.000,00 € the finalized
+  statement booked −1.000,00 € and closed at 0,00 €; the plan corrected to a Soll of 11.500,00 € gives the draft correction
+  +1.000,00 €, −500,00 € and a closing balance of 500,00 €, and a paid Hausgeld of 11.500,00 €. Only an asset report copies
+  a ledger: that of the standing WEG statement of its period.
+- **One statement per period.** Creating or finalizing a WEG statement, and creating or finalizing a correction, answers 409
+  `settlement_period_conflict` „Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.“ when
+  another chain of its reserve (its accounting scope and the other whole-property WEG scopes of its mandate) has a standing
+  statement that overlaps its period, identical bounds included. A correction of the counting chain never meets its own
+  chain; „Korrektur erstellen“ on the existing statement stays possible.
+- **Older data.** Before this rule a second statement of a period was not refused. Of two chains of one period in one
+  accounting scope the chain whose root was finalized first counts (ties by run id): the ledger history, the previous
+  statement, the period check, the cost cap and the asset report read its standing member and no other; a correction of the other chain
+  is refused. Standing statements of one period from two whole-property WEG scopes of one mandate make every computation
+  whose reserve history holds them answer 409 `RESERVE_PERIOD_CONFLICT` with `previous_period_start` and
+  `previous_period_end` and „Für den Zeitraum {Beginn} bis {Ende} gibt es finalisierte WEG-Abrechnungen zweier
+  Abrechnungskreise dieses Objekts. Die Rücklagenentwicklung lässt sich darauf nicht berechnen.“ No correction leads out of
+  that state (owner decision of 2026-12-03 on #916).
+- **Nothing frozen changes.** The engine stays `m4.18.0`; the payload, digest, PDF and API response of a finalized statement
+  are those it was finalized with. Migration 0223 replaces one condition of the stored guard `reserve_history_access` and
+  nothing else.
+
+Executable acceptance: [weg_standing_statement.feature](../features/weg_standing_statement.feature),
+`backend/tests/test_weg_standing_statement.py`, `backend/tests/test_weg_standing_statement_definition.py` and, for the
+cost cap, `backend/tests/test_weg_cost_payment.py`.
 
 
 ## Empty WEG draft deletion (#199)

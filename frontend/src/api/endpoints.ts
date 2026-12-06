@@ -37,7 +37,7 @@ export function deleteReserveContribution(runId: string, entryId: string, reason
   return api.post(`/api/weg-settlements/${runId}/reserve-ledger/overrides/${entryId}/delete`, { reason });
 }
 
-import type { Task, TaskInput, TaskFilters, TaskPage, User, UserRole, PropertyYearReport, PropertyYearReportQuery, AnlageVSummary } from "./types";
+import type { Task, TaskInput, TaskFilters, TaskPage, User, UserInvitation, UserRole, PropertyYearReport, PropertyYearReportQuery, AnlageVSummary } from "./types";
 
 import type { Attachment, AttachmentFilters, AttachmentPage, AttachmentUpload } from "./types";
 import type { SpecialLevy, SpecialLevyCreate } from "./types";
@@ -58,6 +58,10 @@ import type {
   MandateCreate,
   MandateUpdate,
   Property,
+  SecondFactorEnrolment,
+  SecondFactorEnrolmentConfirmation,
+  SecondFactorLoginResponse,
+  SecondFactorStatus,
   PropertyCreate,
   PropertyUpdate,
   Unit,
@@ -73,6 +77,7 @@ import type {
   OwnershipRecord,
   OwnershipCreate,
   OwnershipEndRequest,
+  OwnershipCorrectionRequest,
   LeaseRecord,
   LeaseCreate,
   LeaseUpdate,
@@ -84,6 +89,7 @@ import type {
   CostEntryUpdate,
   CostEntryCorrectionCreate,
   InvoiceDocument,
+  InvoiceModelUsage,
   VerifyResult,
   SettlementRun,
   SettlementRunCreate,
@@ -112,6 +118,8 @@ import type {
   BankAssignmentLine,
   BankAssignmentResult,
   BankImportResult,
+  HausgeldBookingRequest,
+  HausgeldBookingRow,
   Payment,
   PaymentCreate,
   DepositAccount,
@@ -134,6 +142,7 @@ import type {
   ChallengeAnnotation,
   DeclarationImport,
   DeclarationImportCreate,
+  Meldung,
   DeclarationDocument,
   DeclarationDocumentUpdate,
   DeclarationCandidate,
@@ -186,6 +195,22 @@ export function getCurrentSession(): Promise<LoginResponse> {
 
 export function logout(): Promise<void> {
   return api.post<void>("/api/auth/logout");
+}
+
+export function getSecondFactorStatus(): Promise<SecondFactorStatus> {
+  return api.get<SecondFactorStatus>("/api/auth/second-factor");
+}
+
+export function startSecondFactorEnrolment(): Promise<SecondFactorEnrolment> {
+  return api.post<SecondFactorEnrolment>("/api/auth/second-factor/enrolment");
+}
+
+export function confirmSecondFactorEnrolment(code: string): Promise<SecondFactorEnrolmentConfirmation> {
+  return api.post<SecondFactorEnrolmentConfirmation>("/api/auth/second-factor/enrolment/confirm", { code });
+}
+
+export function completeSecondFactorLogin(body: { pending_token: string; code?: string; recovery_code?: string }): Promise<SecondFactorLoginResponse> {
+  return api.post<SecondFactorLoginResponse>("/api/auth/login/second-factor", body);
 }
 
 export interface ChangePasswordRequest {
@@ -310,6 +335,11 @@ export function updateDeclarationDocument(
 
 export function startDeclarationImport(importId: string, requestKey: string): Promise<DeclarationImport> {
   return api.post<DeclarationImport>(`/api/declaration-imports/${importId}/start`, undefined, { headers: { "Idempotency-Key": requestKey } });
+}
+
+/** The Meldungen of the signed-in user, newest first, at most 50. */
+export function listMeldungen(signal?: AbortSignal): Promise<{ items: Meldung[] }> {
+  return api.get<{ items: Meldung[] }>("/api/meldungen", { signal });
 }
 
 export function getDeclarationImport(importId: string): Promise<DeclarationImport> {
@@ -574,6 +604,11 @@ export function patchOwnership(id: string, body: OwnershipEndRequest): Promise<O
   return api.patch<OwnershipRecord>(`/api/ownership/${id}`, body);
 }
 
+/** Mark a mistaken row as corrected; the answer is its replacement row. */
+export function correctOwnership(id: string, body: OwnershipCorrectionRequest): Promise<OwnershipRecord> {
+  return api.post<OwnershipRecord>(`/api/ownership/${id}/correction`, body);
+}
+
 // --- Leases ---
 
 export function listLeases(unitId?: string): Promise<LeaseRecord[]> {
@@ -733,6 +768,10 @@ export function listInvoiceDocuments(costEntryId?: string): Promise<InvoiceDocum
 
 export function getInvoiceDocument(id: string): Promise<InvoiceDocument> {
   return api.get<InvoiceDocument>(`/api/invoice-documents/${id}`);
+}
+
+export function getInvoiceModelUsage(id: string): Promise<InvoiceModelUsage> {
+  return api.get<InvoiceModelUsage>(`/api/invoice-documents/${id}/model-usage`);
 }
 
 export function uploadInvoiceDocument(
@@ -918,6 +957,11 @@ export function wegRunPdfUrl(id: string): string {
   return `/api/weg-settlements/${id}/pdf`;
 }
 
+/** Links the finalized statement once to the accepted resolution that resolved its Abrechnungsspitze (#900). */
+export function linkWegRunResolution(id: string, resolutionId: string): Promise<WegRun> {
+  return api.put<WegRun>(`/api/weg-settlements/${encodeURIComponent(id)}/resolution`, { resolution_id: resolutionId });
+}
+
 // --- M4: Vermoegensbericht (asset report) ---
 
 export function createAssetReport(body: AssetReportCreate): Promise<WegRun> {
@@ -955,6 +999,12 @@ export function updateBankAccount(id: string, body: BankAccountUpdate): Promise<
   return api.patch<BankAccount>(`/api/bank-accounts/${encodeURIComponent(id)}`, body);
 }
 
+/** Classifies an existing account into an Abrechnungskreis; the classification cannot be changed afterwards. */
+export function assignBankAccountScope(scopeId: string, accountId: string, reason: string): Promise<unknown> {
+  return api.post(`/api/accounting-scopes/${encodeURIComponent(scopeId)}/bindings`,
+    { resource_type: "bank_account", resource_id: accountId, reason });
+}
+
 export function listBankTransactions(id: string, status?: BankTransactionStatus, offset = 0): Promise<BankTransactionPage> {
   const params = new URLSearchParams({ offset: String(offset), limit: "50" });
   if (status) params.set("status", status);
@@ -979,6 +1029,16 @@ export function importBankTransactions(id: string, file: File, dryRun = true): P
   const data = new FormData();
   data.append("file", file);
   return uploadFormData<BankImportResult>(`/api/bank-accounts/${encodeURIComponent(id)}/imports?dry_run=${dryRun}`, data);
+}
+
+// --- Hausgeld booking from a finalized economic plan ---
+
+export function getHausgeldBooking(planId: string): Promise<HausgeldBookingRow[]> {
+  return api.get<HausgeldBookingRow[]>(`/api/economic-plans/${planId}/hausgeld-booking`);
+}
+
+export function bookHausgeld(planId: string, body: HausgeldBookingRequest): Promise<Payment[]> {
+  return api.post<Payment[]>(`/api/economic-plans/${planId}/hausgeld-booking`, body);
 }
 
 // --- M6: Payments ---
@@ -1095,8 +1155,10 @@ export function getDunningSettings(): Promise<DunningSettings> {
   return api.get<DunningSettings>("/api/dunning/settings");
 }
 
-export function saveDunningSettings(body: DunningSettings): Promise<DunningSettings> {
-  return api.put<DunningSettings>("/api/dunning/settings", body);
+export type DunningSettingsBody = Omit<DunningSettings, "base_rate_covered_until">;
+
+export function saveDunningSettings(body: DunningSettingsBody): Promise<DunningSettingsBody> {
+  return api.put<DunningSettingsBody>("/api/dunning/settings", body);
 }
 
 export function listDunningNotices(params?: {
@@ -1126,7 +1188,10 @@ export function createDunningForOwner(body: DunningCreateOwner): Promise<Dunning
   return api.post<DunningNotice>("/api/dunning/owner", body);
 }
 
-export function issueDunningNotice(id: string): Promise<DunningNotice> {
+export function issueDunningNotice(id: string, bankAccountId?: string): Promise<DunningNotice> {
+  if (bankAccountId) {
+    return api.post<DunningNotice>(`/api/dunning/${id}/issue`, { bank_account_id: bankAccountId });
+  }
   return api.post<DunningNotice>(`/api/dunning/${id}/issue`);
 }
 
@@ -1138,7 +1203,7 @@ export function dunningPdfUrl(id: string): string {
   return `/api/dunning/${id}/pdf`;
 }
 
-// --- M8: Meetings (Eigentuemerversammlungen) ---
+// --- M8: Meetings (Eigentümerversammlungen) ---
 
 export function listMeetings(propertyId?: string): Promise<Meeting[]> {
   const qs = propertyId ? `?property_id=${encodeURIComponent(propertyId)}` : "";
@@ -1189,7 +1254,7 @@ export function deleteAgendaItem(itemId: string): Promise<void> {
   return api.delete<void>(`/api/meetings/agenda/${itemId}`);
 }
 
-// --- M8: Resolutions (Beschluesse) ---
+// --- M8: Resolutions (Beschlüsse) ---
 
 export function listResolutions(meetingId: string): Promise<Resolution[]> {
   return api.get<Resolution[]>(`/api/meetings/${meetingId}/resolutions`);
@@ -1300,6 +1365,26 @@ export function updateUser(id: string, body: { role?: UserRole; is_active?: bool
 
 export function resetUserPassword(id: string, password: string): Promise<void> {
   return api.post<void>(`/api/users/${encodeURIComponent(id)}/reset-password`, { password });
+}
+
+export function resetUserSecondFactor(id: string): Promise<void> {
+  return api.post<void>(`/api/users/${encodeURIComponent(id)}/reset-second-factor`);
+}
+
+export function createUserInvitation(email: string, role: string): Promise<UserInvitation> {
+  return api.post<UserInvitation>("/api/users/invitations", { email, role });
+}
+
+export function listUserInvitations(): Promise<UserInvitation[]> {
+  return api.get<UserInvitation[]>("/api/users/invitations");
+}
+
+export function revokeUserInvitation(id: string): Promise<void> {
+  return api.delete<void>(`/api/users/invitations/${encodeURIComponent(id)}`);
+}
+
+export function resendUserInvitation(id: string): Promise<UserInvitation> {
+  return api.post<UserInvitation>(`/api/users/invitations/${encodeURIComponent(id)}/resend`);
 }
 
 // T09: Paid advances derived

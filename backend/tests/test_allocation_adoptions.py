@@ -3,8 +3,8 @@ import uuid
 import pytest
 from sqlalchemy import text
 from tests.migration_rehearsal import rewind_bank_allocation_functions
-from tests.test_financial_scope_boundary import worker_tenant,scope_seed  # noqa: F401
-from tests.test_invoice_source_custody import store,fixture
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant,scope_seed as scope_seed
+from tests.test_invoice_source_custody import store as store,fixture
 from tests.test_scoped_account_statements import client,mutate
 from tests.test_scope_payment_reconciliation import read_value
 from tests.test_allocation_proposals import lines,command as allocation_command
@@ -103,7 +103,8 @@ async def assert_no_adoption(ids):
 
 
 async def test_declining_review_confirmation_leaves_no_cost_or_source_release(migrator_session,scope_seed,store):
-    from app.workers.workflow_runner import WorkflowRunner,build_adapters
+    from app.workers.workflow_runner import WorkflowRunner
+    from tests.intake_model_support import Harness,inbox_adapters
     ids=await fixture(migrator_session,scope_seed);await confirm_grant(ids)
     async with client(ids) as api:
         child,_,review,preview,url=await ready(api,ids)
@@ -111,7 +112,7 @@ async def test_declining_review_confirmation_leaves_no_cost_or_source_release(mi
         rejected=await api.post(url,**body)
         assert rejected.status_code==422,rejected.text
         async def organizations():return (ids['org'],)
-        runner=WorkflowRunner(organizations,build_adapters(['outbox','intake_extraction']))
+        runner=WorkflowRunner(organizations,inbox_adapters(['outbox','intake_extraction'],Harness()))
         for _ in range(3):
             if (await runner.run_once()).code=='IDLE':break
         await assert_no_adoption(ids)

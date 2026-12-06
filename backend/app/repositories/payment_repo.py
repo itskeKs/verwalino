@@ -14,13 +14,20 @@ from datetime import date
 from typing import Sequence
 
 from sqlalchemy import case, func, select, text
+from sqlalchemy.orm import aliased
 from fastapi import HTTPException
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.payment import Payment
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
 from app.repositories.base import TenantRepository
+
+
+# What a read without an accounting scope answers when only a scope can say which payments it includes.
+SCOPE_REQUIRED_MESSAGE = (
+    'Wählen Sie einen eindeutigen Abrechnungskreis und prüfen Sie noch nicht zugeordnete Daten, '
+    'bevor Sie die Zahlungen berechnen.'
+)
 
 
 class PaymentRepository(TenantRepository[Payment]):
@@ -31,17 +38,39 @@ class PaymentRepository(TenantRepository[Payment]):
             'SELECT payment_computation_context_valid(:org,:lease,:owner)'),
             {'org': self._org_id, 'lease': lease_id, 'owner': owner_id})
         if not allowed:
-            raise HTTPException(
-                409,
-                'Wählen Sie einen eindeutigen Abrechnungskreis und prüfen Sie noch nicht zugeordnete Daten, '
-                'bevor Sie die Zahlungen berechnen.',
-            )
+            raise HTTPException(409, SCOPE_REQUIRED_MESSAGE)
+
+    async def require_owners_computation_context(self, owner_ids) -> None:
+        """`require_computation_context` for many owners in one statement (the owners of one statement's roster)."""
+        owners = sorted({str(owner) for owner in owner_ids})
+        if not owners:
+            return
+        allowed = await self._session.scalar(text(
+            'SELECT COALESCE(bool_and(payment_computation_context_valid(:org, NULL, CAST(o AS uuid))), true) '
+            'FROM unnest(CAST(:owners AS text[])) AS o'), {'org': self._org_id, 'owners': owners})
+        if not allowed:
+            raise HTTPException(409, SCOPE_REQUIRED_MESSAGE)
 
     # ------------------------------------------------------------------
     # General queries
     # ------------------------------------------------------------------
+    @staticmethod
+    def _newest_first():
+        """The order of the payment list and its CSV export: newest value date first, then newest booking first.
+
+        A Storno copies its original's value date and, for this order, its booking time too: it stays next to the
+        payment it reverses, below it. The group id (the original's), the Storno flag and the payment's own id end
+        the order, so rows that tie on every other key come out the same on every read.
+        """
+        original = aliased(Payment)
+        original_created = (select(original.created_at)
+            .where(original.organization_id == Payment.organization_id, original.id == Payment.reverses_id)
+            .correlate(Payment).scalar_subquery())
+        return (Payment.value_date.desc(), func.coalesce(original_created, Payment.created_at).desc(),
+                func.coalesce(Payment.reverses_id, Payment.id), Payment.reverses_id.is_not(None), Payment.id)
+
     async def list_all_ordered(self) -> Sequence[Payment]:
-        stmt = self._base_query().order_by(Payment.value_date.desc(), Payment.created_at.desc())
+        stmt = self._base_query().order_by(*self._newest_first())
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
@@ -73,7 +102,7 @@ class PaymentRepository(TenantRepository[Payment]):
             stmt = stmt.where(Payment.cancelled_at.is_not(None))
         elif status is not None:
             stmt = stmt.where(Payment.status == status, Payment.cancelled_at.is_(None))
-        stmt = stmt.order_by(Payment.value_date.desc(), Payment.created_at.desc())
+        stmt = stmt.order_by(*self._newest_first())
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
@@ -82,10 +111,58 @@ class PaymentRepository(TenantRepository[Payment]):
         stmt = (
             self._base_query()
             .where(Payment.lease_agreement_id == lease_agreement_id)
-            .order_by(Payment.value_date, Payment.created_at)
+            .order_by(Payment.value_date, Payment.created_at, Payment.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
+
+    async def list_outside_scope_for_lease(
+        self, lease_agreement_id: uuid.UUID, listed: Sequence[uuid.UUID],
+    ) -> list[Payment]:
+        """Booked payments of the lease that the selected accounting scope does not let this session read (#803).
+
+        `listed` are the ids `list_for_lease` returned, so no payment counts twice. The rows come from
+        `lease_payments_outside_scope` (0194), which answers only where the statement itself is admitted, and
+        hold what the calculation reads and nothing else: type, direction, amount, assigned month, value date and
+        booking time. Never added to a session; id, account, counterparty and text stay empty, so such a payment
+        can be summed and allocated but not named or opened. One query.
+        """
+        rows = await self._session.execute(text(
+            'SELECT payment_type, direction, amount, period_year, period_month, value_date, booked_at '
+            'FROM lease_payments_outside_scope(:org, :lease, CAST(:listed AS uuid[]))'),
+            {'org': self._org_id, 'lease': lease_agreement_id, 'listed': list(listed)})
+        return [Payment(organization_id=self._org_id, lease_agreement_id=lease_agreement_id, status='booked',
+                        **row._mapping) for row in rows]
+
+    async def list_outside_scope_for_leases(
+        self, lease_agreement_ids: Sequence[uuid.UUID], listed: Sequence[uuid.UUID],
+    ) -> dict[uuid.UUID, list[Payment]]:
+        """`list_outside_scope_for_lease` for many leases in one query (#805).
+
+        The same function (0194) answers for each lease, one round trip whatever the number of leases, so a
+        property with many leases costs one query more, not one per lease. `listed` are the ids read for any of
+        the leases; the function leaves out a lease's own payments only, so the others in it do no harm. Leases
+        without such a payment are absent from the result.
+        """
+        found: dict[uuid.UUID, list[Payment]] = {}
+        if not lease_agreement_ids:
+            return found
+        # The function returns no payment id (0194), so the rows of one lease that tie on date and booking time
+        # end in `f.ordinality`: the function's own row number, in its order (value date, created_at, id).
+        rows = await self._session.execute(text(
+            'SELECT l.lease_id, f.payment_type, f.direction, f.amount, f.period_year, f.period_month, '
+            'f.value_date, f.booked_at '
+            'FROM unnest(CAST(:leases AS uuid[])) WITH ORDINALITY AS l(lease_id, ord) '
+            'CROSS JOIN LATERAL lease_payments_outside_scope(:org, l.lease_id, CAST(:listed AS uuid[])) '
+            'WITH ORDINALITY AS f '
+            'ORDER BY l.ord, f.value_date, f.booked_at, f.ordinality'),
+            {'org': self._org_id, 'leases': list(lease_agreement_ids), 'listed': list(listed)})
+        for row in rows:
+            columns = dict(row._mapping)
+            lease_id = columns.pop('lease_id')
+            found.setdefault(lease_id, []).append(Payment(
+                organization_id=self._org_id, lease_agreement_id=lease_id, status='booked', **columns))
+        return found
 
     async def list_for_owner(
         self, owner_profile_id: uuid.UUID, *, property_id: uuid.UUID | None = None,
@@ -94,7 +171,7 @@ class PaymentRepository(TenantRepository[Payment]):
         stmt = (
             self._base_query()
             .where(Payment.owner_profile_id == owner_profile_id)
-            .order_by(Payment.value_date, Payment.created_at)
+            .order_by(Payment.value_date, Payment.created_at, Payment.id)
         )
         if property_id is not None:
             stmt = stmt.where(Payment.property_id == property_id)
@@ -125,20 +202,6 @@ class PaymentRepository(TenantRepository[Payment]):
             .with_only_columns(Payment.payment_type, amount)
             .group_by(Payment.payment_type).order_by(Payment.payment_type))
         return (await self._session.execute(stmt)).all()
-
-    async def derived_for_nk(
-        self, lease_agreement_id: uuid.UUID, period_year: int
-    ) -> Sequence[Payment]:
-        """booked, active NK_VORAUSZAHLUNG payments for one lease + year (§6.2)."""
-        await self.require_computation_context(lease_id=lease_agreement_id)
-        stmt = (
-            self._booked_active()
-            .where(Payment.payment_type == "NK_VORAUSZAHLUNG")
-            .where(Payment.lease_agreement_id == lease_agreement_id)
-            .where(Payment.period_year == period_year)
-        )
-        result = await self._session.execute(stmt)
-        return result.scalars().all()
 
     async def derived_for_nk_for_lease(
         self, lease_agreement_id: uuid.UUID, *, payment_type: str = "NK_VORAUSZAHLUNG",

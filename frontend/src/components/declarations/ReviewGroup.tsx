@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
 import type { CandidateReviewResult, DeclarationCandidate } from "../../api/types";
-import { CandidateDecision } from "./CandidateDecision";
+import { CandidateDecision, type DecisionLock } from "./CandidateDecision";
 import { EvidenceViewer } from "./EvidenceViewer";
+import { issuePrefix } from "./issuePrefix";
 
 interface ReviewGroupProps {
   title: string;
   importId: string;
   candidates: DeclarationCandidate[];
   draftRevision: number;
+  decisionLock: DecisionLock;
   documentTitles: ReadonlyMap<string, string>;
   onSaved: (result: CandidateReviewResult) => Promise<void> | void;
   onStale: () => Promise<void> | void;
@@ -25,15 +27,6 @@ function isSafeForBulk(candidate: DeclarationCandidate): boolean {
     && !candidate.requires_individual_review
     && !hasBlockingIssue
     && !["RULE", "DOCUMENT_RELATION", "MEA_RESCALE"].includes(candidate.candidate_type);
-}
-
-function issuePrefix(severity: string): string {
-  const labels: Record<string, string> = {
-    INFO: "Hinweis",
-    WARNING: "Prüfen",
-    BLOCKER: "Freigabe gesperrt",
-  };
-  return labels[severity] ?? severity;
 }
 
 function riskText(candidate: DeclarationCandidate): string {
@@ -74,7 +67,7 @@ function renderStructuredRule(value: Record<string, unknown> | null) {
   );
 }
 
-export function ReviewGroup({ title, importId, candidates, draftRevision, documentTitles, onSaved, onStale, onBulkAccept, bulkPending }: ReviewGroupProps) {
+export function ReviewGroup({ title, importId, candidates, draftRevision, decisionLock, documentTitles, onSaved, onStale, onBulkAccept, bulkPending }: ReviewGroupProps) {
   const safeIds = useMemo(() => candidates.filter(isSafeForBulk).map((candidate) => candidate.id), [candidates]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const selectedSafeIds = safeIds.filter((id) => selectedIds.has(id));
@@ -125,7 +118,7 @@ export function ReviewGroup({ title, importId, candidates, draftRevision, docume
               {candidate.issues.length > 0 && <ul className="declaration-issues">{candidate.issues.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>}
               {candidate.candidate_type === "RULE" && renderStructuredRule(candidate.proposed_value_json)}
               <EvidenceViewer importId={importId} evidence={candidate.evidence} documentTitles={documentTitles} />
-              <CandidateDecision importId={importId} candidate={candidate} draftRevision={draftRevision} onSaved={onSaved} onStale={onStale} />
+              <CandidateDecision importId={importId} candidate={candidate} draftRevision={draftRevision} decisionLock={decisionLock} onSaved={onSaved} onStale={onStale} />
             </article>
           );
         })}

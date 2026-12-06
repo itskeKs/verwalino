@@ -4,7 +4,7 @@
  */
 
 import { Fragment, useEffect, useState, useCallback, useRef } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   getUnit,
   deleteUnit,
@@ -17,6 +17,7 @@ import {
   listPersons,
   createOwnership,
   patchOwnership,
+  correctOwnership,
   createLease,
   patchLease,
   listLeaseRentChanges,
@@ -41,7 +42,10 @@ import type {
   LeaseRentChange,
 } from "../api/types";
 import { ApiError } from "../api/client";
+import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { rentAmount } from "../lib/rentAmount";
+import { amountInputValue } from "../lib/germanAmount";
+import { ownershipEntryOwner } from "../lib/ownershipEntry";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../components/ui/dialog";
@@ -100,7 +104,7 @@ function advanceAmountLabel(mode: AdvanceMode | null | undefined) {
 }
 
 function advanceCell(rate: LeaseRecord | LeaseRentChange) {
-  return rate.advance_mode === "COMBINED" ? `${rate.advance_payment} inkl. Heizkosten` : rate.advance_payment;
+  return rate.advance_mode === "COMBINED" ? `${formatMoney(centsFromDecimal(rate.advance_payment))} inkl. Heizkosten` : formatMoney(centsFromDecimal(rate.advance_payment));
 }
 
 export function UnitDetailPage() {
@@ -135,13 +139,20 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   const ownerMutationLock = useRef(false);
   const [ownerStatus, setOwnerStatus] = useState<string | null>(null);
   const [ownerSuggestion, setOwnerSuggestion] = useState<{ valid_from: string; mea_share: string } | null>(null);
+  // The unit list and the person page open this form through the address (lib/ownershipEntry.ts).
+  const [query, setQuery] = useSearchParams();
+  const requestedOwner = useRef(ownershipEntryOwner(query));
+  const ownerFormCard = useRef<HTMLDivElement>(null);
+  const ownerSelect = useRef<HTMLSelectElement>(null);
+  const ownerFrom = useRef<HTMLInputElement>(null);
+  const showEntryForm = useRef<"owner" | "date" | null>(null);
 
   // Lease form
   const [showLeaseForm, setShowLeaseForm] = useState(false);
   const [editingLease, setEditingLease] = useState<LeaseRecord | null>(null);
   const [leaseForm, setLeaseForm] = useState<LeaseFormData>({
     tenant_profile_id: "", valid_from: "", valid_to: "",
-    base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "0.00", deposit: "", notes: "",
+    base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "", deposit: "", notes: "",
   });
   const [leaseFormError, setLeaseFormError] = useState<string | null>(null);
   const [savingLease, setSavingLease] = useState(false);
@@ -203,6 +214,28 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
 
   const invalidateRequests = useCallback(() => { requestVersion.current++; }, []);
   useEffect(() => { reload(); return invalidateRequests; }, [reload, invalidateRequests]);
+
+  // Once the unit and its owners are loaded, the address that asks for it opens the new-ownership form;
+  // the request is consumed so that a reload or "Abbrechen" does not bring the form back.
+  useEffect(() => {
+    const requested = requestedOwner.current;
+    if (requested === undefined || loading || !unit) return;
+    requestedOwner.current = undefined;
+    setQuery({}, { replace: true });
+    if (!canWriteOwnership) return;
+    const known = ownerProfiles.some(profile => profile.id === requested);
+    setOwnerFormError(null);
+    setOwnerForm({ owner_profile_id: known ? requested : "", valid_from: "", valid_to: "", mea_share: "" });
+    showEntryForm.current = known ? "date" : "owner";
+    setShowOwnerForm(true);
+  }, [loading, unit, ownerProfiles, canWriteOwnership, setQuery]);
+  useEffect(() => {
+    if (!showOwnerForm || !showEntryForm.current) return;
+    const target = showEntryForm.current === "date" ? ownerFrom.current : ownerSelect.current;
+    showEntryForm.current = null;
+    ownerFormCard.current?.scrollIntoView?.({ block: "start" });
+    target?.focus({ preventScroll: true });
+  }, [showOwnerForm]);
 
   async function handleOwnerSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -325,7 +358,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       </p>
       <h1>Einheit {unit.number}</h1>
       {canWriteOwnership && <MasterDataDelete entityId={unit.id} title="Einheit löschen" entityName={`Einheit ${unit.number}`} remove={deleteUnit} onDeleted={() => navigate(`/objekte/${encodeURIComponent(property.id)}`, { replace: true })} />}
-      {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn-primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
+      {(session?.role === "OWNER_ADMIN" || session?.role === "CLERK") && <Link className="btn btn--primary" to={`/aufgaben?${new URLSearchParams({ property_id: property.id, unit_id: unit.id, create: "1" })}`}>Aufgabe anlegen</Link>}
 
       {error && <p className="error-text">{error}</p>}
 
@@ -365,7 +398,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       {ownerStatus && <p role="status" className="sticky top-0 z-10 bg-background py-2">{ownerStatus}</p>}
 
       {canWriteOwnership && showOwnerForm && (
-        <div className="card" style={{ marginBottom: "1rem" }}>
+        <div className="card" style={{ marginBottom: "1rem" }} ref={ownerFormCard}>
           <h2>Neues Eigentum anlegen</h2>
           {ownerProfiles.length === 0 && (
             <p className="empty-hint">
@@ -377,6 +410,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             <label>
               Eigentuemer *
               <select
+                ref={ownerSelect}
                 aria-label="Eigentuemer *"
                 required
                 value={ownerForm.owner_profile_id}
@@ -391,6 +425,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             <label>
               Gueltig ab *
               <input
+                ref={ownerFrom}
                 type="date"
                 required
                 value={ownerForm.valid_from}
@@ -442,25 +477,41 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </thead>
             <tbody>
               {ownerships.map((o) => (
-                <tr key={o.id}>
-                  <td>{ownerProfileLabel(o.owner_profile_id)}</td>
-                  <td>{o.valid_from}</td>
-                  <td>{o.valid_to ?? "offen"}</td>
+                <tr key={o.id} className={o.corrected_at ? "muted" : undefined}>
+                  <td>
+                    {ownerProfileLabel(o.owner_profile_id)}
+                    {o.corrected_at && <div><span className="badge badge--superseded">Korrigiert</span> <small>am {formatDateTime(o.corrected_at)} von {o.corrected_by_name ?? "unbekannt"}</small></div>}
+                  </td>
+                  <td>{formatDate(o.valid_from)}</td>
+                  <td>{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
                   <td>{o.mea_share ?? "-"}</td>
-                  {canWriteOwnership && <td>{o.valid_to === null && o.unit_id === unitId && <OwnershipEndAction
-                    ownership={o}
-                    ownerLabel={ownerProfileLabel(o.owner_profile_id)}
-                    disabled={savingOwner}
-                    onEnded={(ended, nextDay) => {
-                      setOwnerships(previous => previous.map(row => row.id === ended.id ? ended : row));
-                      setLeaseStatus(null);
-                      setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to} beendet. Neuen Eigentümer ab ${nextDay} bewusst auswählen und speichern.`);
-                      setOwnerFormError(null);
-                      setOwnerSuggestion({ valid_from: nextDay, mea_share: o.mea_share ?? "" });
-                      setOwnerForm({ owner_profile_id: "", valid_from: nextDay, valid_to: "", mea_share: o.mea_share ?? "" });
-                      setShowOwnerForm(true);
-                    }}
-                  />}</td>}
+                  {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <>
+                    {o.valid_to === null && <OwnershipEndAction
+                      ownership={o}
+                      ownerLabel={ownerProfileLabel(o.owner_profile_id)}
+                      disabled={savingOwner}
+                      onEnded={(ended, nextDay) => {
+                        setOwnerships(previous => previous.map(row => row.id === ended.id ? ended : row));
+                        setLeaseStatus(null);
+                        setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "-"} beendet. Neuen Eigentümer ab ${nextDay} bewusst auswählen und speichern.`);
+                        setOwnerFormError(null);
+                        setOwnerSuggestion({ valid_from: nextDay, mea_share: o.mea_share ?? "" });
+                        setOwnerForm({ owner_profile_id: "", valid_from: nextDay, valid_to: "", mea_share: o.mea_share ?? "" });
+                        setShowOwnerForm(true);
+                      }}
+                    />}
+                    <OwnershipCorrectAction
+                      ownership={o}
+                      ownerLabel={ownerProfileLabel(o.owner_profile_id)}
+                      disabled={savingOwner}
+                      onCorrected={() => {
+                        setLeaseStatus(null);
+                        setOwnerStatus("Eintrag korrigiert. Der alte Eintrag bleibt als korrigiert sichtbar und geht in keine Berechnung mehr ein.");
+                        setOwnerSuggestion(null);
+                        reload();
+                      }}
+                    />
+                  </>}</td>}
                 </tr>
               ))}
             </tbody>
@@ -477,7 +528,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           setLeaseForm({
             tenant_profile_id: tenantProfiles[0]?.id ?? "",
             valid_from: "", valid_to: "",
-            base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "0.00", deposit: "", notes: "",
+            base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "", deposit: "", notes: "",
           });
           setShowLeaseForm(true);
         }}>
@@ -557,7 +608,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             {leaseForm.advance_mode !== "COMBINED" && <label>
               Heizkosten-Vorauszahlung (EUR) *
-              <input type="text" inputMode="decimal" required aria-invalid={leaseFormError !== null && invalidLeaseAmount === "heating_advance_payment"}
+              <input type="text" inputMode="decimal" required placeholder="0,00" aria-invalid={leaseFormError !== null && invalidLeaseAmount === "heating_advance_payment"}
                 aria-describedby={leaseFormError && invalidLeaseAmount === "heating_advance_payment" ? "lease-form-error" : undefined}
                 value={leaseForm.heating_advance_payment}
                 onChange={(e) => setLeaseForm({ ...leaseForm, heating_advance_payment: e.target.value })} />
@@ -614,22 +665,23 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 <Fragment key={la.id}>
                   <tr>
                     <td>{tenantProfileLabel(la.tenant_profile_id)}</td>
-                    <td>{la.valid_from}</td>
-                    <td>{la.valid_to ?? "offen"}</td>
-                    <td>{la.base_rent}</td>
-                    <td>{advanceCell(la)}</td><td>{la.advance_mode === "COMBINED" ? "—" : la.heating_advance_payment}</td>
-                    <td>{la.deposit ?? "-"}</td>
+                    <td>{formatDate(la.valid_from)}</td>
+                    <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
+                    <td>{formatMoney(centsFromDecimal(la.base_rent))}</td>
+                    <td>{advanceCell(la)}</td><td>{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
+                    <td>{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "-"}</td>
                     <td>{canWriteOwnership && <button className="btn" onClick={() => {
                       setEditingLease(la);
                       setLeaseFormError(null);
                       setLeaseForm({
                         tenant_profile_id: la.tenant_profile_id, valid_from: la.valid_from,
-                        valid_to: la.valid_to ?? "", base_rent: la.base_rent,
-                        advance_payment: la.advance_payment, advance_mode: la.advance_mode ?? null, heating_advance_payment: la.heating_advance_payment, deposit: la.deposit ?? "", notes: la.notes,
+                        valid_to: la.valid_to ?? "", base_rent: amountInputValue(la.base_rent),
+                        advance_payment: amountInputValue(la.advance_payment), advance_mode: la.advance_mode ?? null,
+                        heating_advance_payment: amountInputValue(la.heating_advance_payment), deposit: amountInputValue(la.deposit), notes: la.notes,
                       });
                       setShowLeaseForm(true);
                     }}>Bearbeiten / beenden</button>}
-                      {canWriteOwnership && <MasterDataDelete entityId={la.id} title="Mietvertrag löschen" entityName={`Mietvertrag ${la.id} · Einheit ${unit.number} · ${tenantProfileLabel(la.tenant_profile_id)} · ${la.valid_from} bis ${la.valid_to ?? "offen"}`} remove={deleteLease} onDeleted={reload} />}
+                      {canWriteOwnership && <MasterDataDelete entityId={la.id} title="Mietvertrag löschen" entityName={`Mietvertrag ${la.id} · Einheit ${unit.number} · ${tenantProfileLabel(la.tenant_profile_id)} · ${formatDate(la.valid_from)} bis ${la.valid_to ? formatDate(la.valid_to) : "offen"}`} remove={deleteLease} onDeleted={reload} />}
                     </td>
                   </tr>
                   <tr><td colSpan={8}>
@@ -717,7 +769,7 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
       <DialogContent>
         <DialogTitle>Eigentum beenden</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {ownership.valid_from} · MEA-Anteil {ownership.mea_share ?? "-"}.
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "-"}.
           Der letzte Eigentumstag gilt einschließlich. Eigentümer, Beginn und MEA bleiben unverändert.
           Anschließend neuen Eigentümer ab Folgetag auswählen und separat speichern.
         </DialogDescription>
@@ -726,6 +778,78 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
           {error && <p role="alert" className="error-text">{error}</p>}
           <div className="form-actions">
             <button type="submit" className="btn btn--primary" disabled={saving}>Eigentum beenden</button>
+            <button type="button" className="btn" disabled={saving} onClick={() => { if (!mutationLock.current) setOpen(false); }}>Abbrechen</button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </>;
+}
+
+function sharePrefill(value: string | null): string {
+  // The API returns the stored six decimals ("30.000000"); show what a person would type, with the form's decimal comma:
+  // the API refuses a dot followed by three digits ("12.125") as a possible thousands dot (#1037).
+  return value !== null && value.includes(".") ? value.replace(/\.?0+$/, "").replace(".", ",") : (value ?? "");
+}
+
+function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }: {
+  ownership: OwnershipRecord;
+  ownerLabel: string;
+  disabled: boolean;
+  onCorrected: () => void;
+}) {
+  const { session } = useAuth();
+  const canWrite = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  const [open, setOpen] = useState(false);
+  const [validFrom, setValidFrom] = useState("");
+  const [share, setShare] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const mutationLock = useRef(false);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (mutationLock.current || disabled || !canWrite || ownership.corrected_at) return;
+    if (!validFrom) { setError("Bitte den Beginn des Eigentums eingeben."); return; }
+    setError(null);
+    mutationLock.current = true;
+    setSaving(true);
+    try {
+      await correctOwnership(ownership.id, { valid_from: validFrom, mea_share: share.trim() || null });
+      setOpen(false);
+      onCorrected();
+    } catch (cause) {
+      setError(cause instanceof ApiError && cause.status === 403
+        ? "Keine Berechtigung, diesen Eintrag zu korrigieren."
+        : cause instanceof ApiError && cause.status === 404
+          ? "Eintrag nicht gefunden oder nicht zugänglich."
+          : cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      mutationLock.current = false;
+      setSaving(false);
+    }
+  }
+
+  return <>
+    <button type="button" className="btn" disabled={disabled || saving} onClick={() => {
+      setValidFrom(ownership.valid_from); setShare(sharePrefill(ownership.mea_share)); setError(null); setOpen(true);
+    }}>Korrigieren</button>
+    <Dialog open={open} onOpenChange={next => { if (!mutationLock.current) setOpen(next); }}>
+      <DialogContent>
+        <DialogTitle>Eintrag korrigieren</DialogTitle>
+        <DialogDescription>
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "-"}.
+          Der korrigierte Eintrag ersetzt diesen. Dieser bleibt als korrigiert sichtbar und geht in keine Berechnung mehr ein.
+          Finalisierte Abrechnungen und Wirtschaftspläne werden nicht neu berechnet. Besteht für den Zeitraum ein finalisierter
+          Wirtschaftsplan, kann das Hausgeld-Soll danach abgelehnt werden, bis Sie unter „Wirtschaftspläne“ mit „Korrektur erstellen“
+          einen Korrektur-Wirtschaftsplan angelegt und finalisiert haben.
+        </DialogDescription>
+        <form onSubmit={submit} noValidate>
+          <label>Eigentum ab<Input type="date" required max={ownership.valid_to ?? undefined} value={validFrom} disabled={saving} onChange={event => setValidFrom(event.target.value)} /></label>
+          <label>MEA-Anteil<Input type="text" inputMode="decimal" value={share} disabled={saving} onChange={event => setShare(event.target.value)} /></label>
+          {error && <p role="alert" className="error-text">{error}</p>}
+          <div className="form-actions">
+            <button type="submit" className="btn btn--primary" disabled={saving}>Korrigierten Eintrag speichern</button>
             <button type="button" className="btn" disabled={saving} onClick={() => { if (!mutationLock.current) setOpen(false); }}>Abbrechen</button>
           </div>
         </form>
@@ -776,10 +900,10 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   const [revision, setRevision] = useState(0);
   const [open, setOpen] = useState(false);
   const [validFrom, setValidFrom] = useState("");
-  const [baseRent, setBaseRent] = useState(lease.base_rent);
-  const [advance, setAdvance] = useState(lease.advance_payment);
+  const [baseRent, setBaseRent] = useState(amountInputValue(lease.base_rent));
+  const [advance, setAdvance] = useState(amountInputValue(lease.advance_payment));
   const [advanceMode, setAdvanceMode] = useState<AdvanceMode | null>(lease.advance_mode ?? null);
-  const [heatingAdvance, setHeatingAdvance] = useState(lease.heating_advance_payment);
+  const [heatingAdvance, setHeatingAdvance] = useState(amountInputValue(lease.heating_advance_payment));
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const mutationLock = useRef(false);
@@ -812,10 +936,10 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   function selectDate(date: string) {
     setValidFrom(date);
     const rate = rateAt(date);
-    setBaseRent(rate.base_rent);
-    setAdvance(rate.advance_payment);
+    setBaseRent(amountInputValue(rate.base_rent));
+    setAdvance(amountInputValue(rate.advance_payment));
     setAdvanceMode(rate.advance_mode ?? null);
-    setHeatingAdvance(rate.heating_advance_payment);
+    setHeatingAdvance(amountInputValue(rate.heating_advance_payment));
     setFormError(null);
   }
 
@@ -953,15 +1077,15 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   }
 
   const source = rateAt(validFrom);
-  const contractLabel = `${tenantLabel} · ${lease.valid_from} bis ${lease.valid_to ?? "offen"}`;
+  const contractLabel = `${tenantLabel} · ${formatDate(lease.valid_from)} bis ${lease.valid_to ? formatDate(lease.valid_to) : "offen"}`;
   return <section aria-label={`Mietänderungen: ${contractLabel}`}>
     <h3>Mietänderungen · {contractLabel}</h3>
     <p>Historische volle Monatsraten (Kaltmiete / Betriebskosten / Heizkosten). Die Beträge im Mietvertrag oben sind die Originalbeträge.</p>
     <table className="data-table" aria-label={`Miethistorie: ${contractLabel}`}>
       <thead><tr><th>Gültig ab</th><th>Kaltmiete (EUR)</th><th>Betriebskosten-Vorauszahlung (EUR)</th><th>Heizkosten-Vorauszahlung (EUR)</th><th>Quelle</th></tr></thead>
       <tbody>
-        <tr><td>{lease.valid_from}</td><td>{lease.base_rent}</td><td>{advanceCell(lease)}</td><td>{lease.advance_mode === "COMBINED" ? "—" : lease.heating_advance_payment}</td><td>Originalvertrag</td></tr>
-        {rows.map(row => <tr key={row.id}><td>{row.valid_from}</td><td>{row.base_rent}</td><td>{advanceCell(row)}</td><td>{row.advance_mode === "COMBINED" ? "—" : row.heating_advance_payment}</td><td>Mietänderung</td></tr>)}
+        <tr><td>{formatDate(lease.valid_from)}</td><td>{formatMoney(centsFromDecimal(lease.base_rent))}</td><td>{advanceCell(lease)}</td><td>{lease.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(lease.heating_advance_payment))}</td><td>Originalvertrag</td></tr>
+        {rows.map(row => <tr key={row.id}><td>{formatDate(row.valid_from)}</td><td>{formatMoney(centsFromDecimal(row.base_rent))}</td><td>{advanceCell(row)}</td><td>{row.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(row.heating_advance_payment))}</td><td>Mietänderung</td></tr>)}
       </tbody>
     </table>
     {loading && <p role="status">Lade Mietänderungen…</p>}
@@ -997,11 +1121,11 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
           <label>VPI neu<Input inputMode="decimal" value={indexInput.new_index} disabled={saving} onChange={event => changeIndexInput("new_index", event.target.value)} /></label>
           <label>Zugang der Erklärung<Input type="date" value={indexInput.declaration_received_on} disabled={saving} onChange={event => changeIndexInput("declaration_received_on", event.target.value)} /></label>
           {indexPreview && <div role="status" aria-label="Indexmietvorschau">
-            <p>Bisherige Kaltmiete: {indexPreview.previous_base_rent} EUR (seit {indexPreview.previous_valid_from})</p>
-            <p>Neue Kaltmiete: {indexPreview.base_rent} EUR</p>
-            <p>Vorauszahlungen unverändert: Betriebskosten {indexPreview.advance_payment} EUR{rateAt(indexPreview.valid_from).advance_mode === "COMBINED"
-              ? " inkl. Heizkosten" : ` / Heizkosten ${indexPreview.heating_advance_payment} EUR`}</p>
-            <p>Gültig ab: {indexPreview.valid_from}</p>
+            <p>Bisherige Kaltmiete: {formatMoney(centsFromDecimal(indexPreview.previous_base_rent))} (seit {formatDate(indexPreview.previous_valid_from)})</p>
+            <p>Neue Kaltmiete: {formatMoney(centsFromDecimal(indexPreview.base_rent))}</p>
+            <p>Vorauszahlungen unverändert: Betriebskosten {formatMoney(centsFromDecimal(indexPreview.advance_payment))}{rateAt(indexPreview.valid_from).advance_mode === "COMBINED"
+              ? " inkl. Heizkosten" : ` / Heizkosten ${formatMoney(centsFromDecimal(indexPreview.heating_advance_payment))}`}</p>
+            <p>Gültig ab: {formatDate(indexPreview.valid_from)}</p>
           </div>}
           {formError && <p role="alert" className="error-text">{formError}</p>}
           <div className="form-actions">
@@ -1020,7 +1144,7 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
         </DialogDescription>
         <form onSubmit={submit} noValidate>
           <label>Gültig ab<Input type="date" value={validFrom} min={lease.valid_from} max={lease.valid_to ?? undefined} disabled={saving} onChange={event => selectDate(event.target.value)} /></label>
-          <p>Vorbelegung: {source === lease ? "Originalvertrag" : `Mietänderung ab ${source.valid_from}`} · KALT {source.base_rent} EUR / Betriebskosten {source.advance_payment} EUR{source.advance_mode === "COMBINED" ? " inkl. Heizkosten" : ` / Heizkosten ${source.heating_advance_payment} EUR`}. Bei Datumswechsel werden die gültigen Beträge neu vorbelegt.</p>
+          <p>Vorbelegung: {source === lease ? "Originalvertrag" : `Mietänderung ab ${formatDate(source.valid_from)}`} · KALT {formatMoney(centsFromDecimal(source.base_rent))} / Betriebskosten {formatMoney(centsFromDecimal(source.advance_payment))}{source.advance_mode === "COMBINED" ? " inkl. Heizkosten" : ` / Heizkosten ${formatMoney(centsFromDecimal(source.heating_advance_payment))}`}. Bei Datumswechsel werden die gültigen Beträge neu vorbelegt.</p>
           <label>Kaltmiete (EUR)<Input inputMode="decimal" value={baseRent} disabled={saving} onChange={event => setBaseRent(event.target.value)} /></label>
           <AdvanceModePicker mode={advanceMode} allowLegacy={!source.advance_mode} disabled={saving} onChange={setAdvanceMode} />
           <label>{advanceAmountLabel(advanceMode)}<Input inputMode="decimal" value={advance} disabled={saving} onChange={event => setAdvance(event.target.value)} /></label>

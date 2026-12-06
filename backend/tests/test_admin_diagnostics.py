@@ -72,8 +72,9 @@ async def test_admin_support_link_comes_from_setting(client_a_admin, client_a_cl
     assert (await client_a_clerk.get('/api/admin/diagnostics')).status_code == 403
 
 
-async def test_hosted_admin_receives_only_tenant_metadata(client_a_admin, client_b_admin, seed_data, monkeypatch):
+async def test_hosted_admin_receives_only_tenant_metadata(client_a_admin, client_b_admin, seed_data, migrator_session, monkeypatch):
     from app.core.config import settings
+    from sqlalchemy import text
 
     monkeypatch.setattr(settings, 'error_tracking_environment', 'hosted-production')
     monkeypatch.setenv('HV_OPERATOR_PRIVATE_SWITCH', 'operator-only')
@@ -84,8 +85,13 @@ async def test_hosted_admin_receives_only_tenant_metadata(client_a_admin, client
     assert database['status'] == 'available'
     assert database['organization_count'] is None
     assert database['migration_head'] is None
-    # Alpha has three memberships; Beta has one. No Alpha rows may contribute.
-    assert database['row_counts']['membership'] == 1
+    # The organizations are shared by the whole test session and tests add users to them, so the
+    # expected count is what Beta holds now. Alpha holds rows too (three seeded): none may contribute.
+    count = text('SELECT count(*) FROM membership WHERE organization_id=:org')
+    alpha_memberships = await migrator_session.scalar(count, {'org': seed_data['org_a_id']})
+    beta_memberships = await migrator_session.scalar(count, {'org': seed_data['org_b_id']})
+    assert alpha_memberships >= 3
+    assert database['row_counts']['membership'] == beta_memberships
     environment = json.loads(members['environment.json'])
     assert environment == {
         'deployment_mode': 'hosted', 'app_version': app.version,

@@ -1,4 +1,6 @@
+import { DeclarationImportStatus, DeclarationImportTarget } from "../components/declarations/DeclarationImportStatus";
 import { DeclarationRunBudget } from "../components/declarations/DeclarationRunBudget";
+import { useMeldungen } from "../components/meldungen/useMeldungen";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
@@ -18,7 +20,13 @@ import type {
   DeclarationDocumentRole,
   DeclarationImport,
   DeclarationImportMode,
+  DeclarationImportStatus as ImportStatus,
 } from "../api/types";
+
+// An import that finishes while its page shows the steps stays on that page this long, so that the user sees every
+// step done, and then continues to the review.
+const REVIEW_HANDOVER_MS = 2_000;
+const PROCESSING_STATUSES: ReadonlySet<ImportStatus> = new Set(["QUEUED", "PREFLIGHT", "EXTRACTING", "RECONCILING", "RETRY_WAIT"]);
 
 const RETRYABLE_FAILURE_CODES = new Set([
   "PROVIDER_TIMEOUT",
@@ -32,9 +40,29 @@ const RETRYABLE_FAILURE_CODES = new Set([
   "WORKER_INTERRUPTED",
 ]);
 
+// What every failure of the import says: the original stays and nothing was applied (the job ends before any
+// candidate becomes a fact), and what the user can do.
+const ORIGINAL_KEPT = "Das hochgeladene Dokument bleibt erhalten; es wurde nichts übernommen.";
+const CHOOSE_READING_MODEL = "In den Einstellungen muss unter „Dokumente einlesen“ ein Modell ausgewählt werden";
+const CHOOSE_OTHER_MODEL = "In den Einstellungen kann unter „Dokumente einlesen“ und „Informationen extrahieren“ ein anderes Modell ausgewählt werden.";
+const SMALLER_IMPORT = "Importieren Sie weniger oder kürzere Dokumente in einem Import.";
+const NEW_IMPORT_OR_OPERATOR = "Bitte starten Sie einen neuen Import. Besteht das Problem weiter, wenden Sie sich an den Betreiber.";
+
 const FAILURE_MESSAGES: Record<string, string> = {
   DECLARATION_IMPORT_DISABLED: "Der Import von Teilungserklärungen ist für Ihre Organisation nicht eingerichtet. Bitte wenden Sie sich an Ihre Administration.",
-  ORGANIZATION_AI_BUDGET_EXCEEDED: "Das monatliche KI-Budget ist ausgeschöpft. Bitte wenden Sie sich an den Betreiber.",
+  DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING: `Für den Import fehlt das Modell zum Einlesen von Dokumenten. Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_READING_MODEL}. Hochgeladene Dokumente bleiben erhalten.`,
+  DOCUMENT_MODEL_NOT_CONFIGURED: `Für den Import fehlt das Modell zum Einlesen von Dokumenten. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_READING_MODEL}, das Bilder lesen kann.`,
+  PROVIDER_IMAGE_INPUT_UNSUPPORTED: `Das Modell unter „Dokumente einlesen“ kann keine Bilder lesen, deshalb konnten die Seiten nicht eingelesen werden. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_READING_MODEL}, das Bilder lesen kann.`,
+  OPENAI_REQUEST_FAILED: `Die Anfrage an den Anbieter ist fehlgeschlagen. ${ORIGINAL_KEPT} Die Administration kann in den Einstellungen die gewählten Modelle unter „Dokumente einlesen“ und „Informationen extrahieren“ prüfen.`,
+  PROVIDER_REFUSAL: `Das Modell hat sich geweigert, das Dokument zu verarbeiten. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_OTHER_MODEL}`,
+  PROVIDER_SCHEMA_FAILURE: `Das Modell hat keine auswertbare Antwort geliefert. ${ORIGINAL_KEPT} Bitte wenden Sie sich an Ihre Administration: ${CHOOSE_OTHER_MODEL}`,
+  IMPORT_TOKEN_BUDGET_EXCEEDED: `Das Tokenlimit für diesen Import ist erreicht. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen. ${ORIGINAL_KEPT} ${SMALLER_IMPORT}`,
+  IMPORT_COST_BUDGET_EXCEEDED: `Das Kostenlimit für diesen Import ist erreicht. Das Einlesen der Seiten und das Extrahieren der Informationen zählen zusammen. ${ORIGINAL_KEPT} ${SMALLER_IMPORT}`,
+  ORGANIZATION_AI_BUDGET_EXCEEDED: `Das monatliche KI-Budget ist ausgeschöpft. Bitte wenden Sie sich an den Betreiber. ${ORIGINAL_KEPT}`,
+  PAGE_RENDER_TIMEOUT: `Das Aufbereiten einer Seite hat zu lange gedauert. ${ORIGINAL_KEPT} Bitte laden Sie eine kleinere oder einfachere Datei hoch und starten Sie einen neuen Import.`,
+  PAGE_RENDER_UNAVAILABLE: `Eine Seite des Dokuments konnte nicht zum Einlesen aufbereitet werden. ${ORIGINAL_KEPT} Bitte prüfen Sie, ob sich die PDF-Datei öffnen lässt, und laden Sie sie gegebenenfalls erneut hoch. Besteht das Problem weiter, wenden Sie sich an den Betreiber.`,
+  UNKNOWN_INVENTORY_DOCUMENT: `Die Antwort des Modells nennt ein Dokument, das nicht zu diesem Import gehört, und wurde deshalb nicht verwendet. ${ORIGINAL_KEPT} ${NEW_IMPORT_OR_OPERATOR}`,
+  MISSING_INVENTORY_DOCUMENT: `Die Antwort des Modells enthält nicht alle Dokumente dieses Imports und wurde deshalb nicht verwendet. ${ORIGINAL_KEPT} ${NEW_IMPORT_OR_OPERATOR}`,
   JOB_PRINCIPAL_UNVERIFIED: "Für diesen älteren Auftrag ist kein bestätigter Auslöser gespeichert. Ein berechtigter Benutzer kann ihn erneut starten.",
   JOB_PERMISSION_CHANGED: "Die Berechtigung des auslösenden Benutzers gilt nicht mehr. Ein berechtigter Benutzer kann den Import erneut starten.",
   PROVIDER_TIMEOUT: "Zeitüberschreitung beim Dienstleister. Bitte versuchen Sie den Import erneut.",
@@ -62,15 +90,6 @@ function safeErrorMessage(error: unknown): string {
   return error.message;
 }
 
-function stageLabel(item: DeclarationImport | null): string {
-  if (!item) return "Vorbereitung";
-  if (item.status === "DRAFT") return "Dokumente vorbereiten";
-  if (item.status === "NEEDS_REVIEW") return "Fachliche Prüfung";
-  if (item.status === "FAILED") return "Verarbeitung fehlgeschlagen";
-  if (item.status === "APPLIED") return "Übernommen";
-  return item.current_stage || "Verarbeitung läuft";
-}
-
 function uploadStatusLabel(status: UploadStatus): string {
   return {
     ready: "Bereit zum Hochladen",
@@ -95,6 +114,7 @@ export function DeclarationImportPage() {
   const { propertyId, importId } = useParams<{ propertyId: string; importId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const { reload: reloadMeldungen } = useMeldungen();
   const [item, setItem] = useState<DeclarationImport | null>(null);
   const [documents, setDocuments] = useState<UploadItem[]>([]);
   const [selectionError, setSelectionError] = useState<string | null>(null);
@@ -109,6 +129,9 @@ export function DeclarationImportPage() {
   const queueKeys = useRef<Record<string, string>>({});
   const creationStarted = useRef(false);
   const reviewNavigated = useRef(false);
+  const lastStatus = useRef<ImportStatus | null>(null);
+  const handover = useRef<number | undefined>(undefined);
+  const [receivedAt, setReceivedAt] = useState(0);
   const uploadInFlight = useRef(false);
   const reorderInFlight = useRef(false);
 
@@ -117,12 +140,21 @@ export function DeclarationImportPage() {
   const activeImportId = importId || item?.id;
 
   const applyImportUpdate = useCallback((updated: DeclarationImport) => {
+    const previous = lastStatus.current;
+    lastStatus.current = updated.status;
+    // The frame lists the import under Meldungen from its start on, with the state it is in: ask again when it changed.
+    if (previous !== null && previous !== updated.status) reloadMeldungen();
     setItem(updated);
+    setReceivedAt(Date.now());
     if (updated.status === "NEEDS_REVIEW" && !isReviewRoute && !reviewNavigated.current) {
       reviewNavigated.current = true;
-      navigate(`/teilungserklaerung/import/${updated.id}/review`, { replace: true });
+      const toReview = () => navigate(`/teilungserklaerung/import/${updated.id}/review`, { replace: true });
+      if (previous !== null && PROCESSING_STATUSES.has(previous)) handover.current = window.setTimeout(toReview, REVIEW_HANDOVER_MS);
+      else toReview();
     }
-  }, [isReviewRoute, navigate]);
+  }, [isReviewRoute, navigate, reloadMeldungen]);
+
+  useEffect(() => () => window.clearTimeout(handover.current), []);
 
   useEffect(() => {
     if (importId) return;
@@ -344,19 +376,54 @@ export function DeclarationImportPage() {
   const targetMode = item?.mode ?? routeMode;
   const targetPropertyId = item?.target_property_id ?? propertyId;
 
+  const documentTitles = documents.filter((document) => document.status === "uploaded").map((document) => document.title);
+  const heading = (
+    <div className="declaration-import-heading">
+      <div>
+        <h1>Teilungserklärung einlesen</h1>
+        <p className="empty-hint">Der Import erstellt zunächst nur einen prüfbaren Entwurf. Daten werden erst nach fachlicher Freigabe übernommen.</p>
+      </div>
+      {item && <span className="badge badge--draft">{item.status_label}</span>}
+    </div>
+  );
+  const errorLine = statusError && <p className="error-text" role="alert">{statusError}</p>;
+
+  // An address of a started import that has not been read yet shows neither the form nor a step.
+  if (importId && !item) {
+    return (
+      <main className="declaration-import-page">
+        {heading}
+        {errorLine || <p className="declaration-import-live" role="status">Import wird geladen…</p>}
+      </main>
+    );
+  }
+
+  if (item && item.status !== "DRAFT") {
+    return (
+      <main className="declaration-import-page">
+        {heading}
+        {errorLine}
+        <p className="declaration-import-live" aria-live="polite">{`Importstatus: ${item.status_label}.`}</p>
+        <DeclarationImportStatus
+          item={item}
+          documentTitles={documentTitles}
+          receivedAt={receivedAt}
+          failureMessage={failureMessage}
+          retryable={isRetryable}
+          retrying={retrying}
+          onRetry={() => void retryImport()}
+        />
+        <DeclarationRunBudget runs={item.runs ?? []} />
+      </main>
+    );
+  }
+
   return (
     <main className="declaration-import-page">
-      <div className="declaration-import-heading">
-        <div>
-          <h1>Teilungserklärung einlesen</h1>
-          <p className="empty-hint">Der Import erstellt zunächst nur einen prüfbaren Entwurf. Daten werden erst nach fachlicher Freigabe übernommen.</p>
-        </div>
-        {item && <span className="badge badge--draft">{stageLabel(item)}</span>}
-      </div>
-
-      {statusError && <p className="error-text" role="alert">{statusError}</p>}
+      {heading}
+      {errorLine}
       <p className="declaration-import-live" aria-live="polite">
-        {creating ? "Importentwurf wird vorbereitet." : item ? `Importstatus: ${stageLabel(item)}.` : "Importentwurf wird vorbereitet."}
+        {creating ? "Importentwurf wird vorbereitet." : item ? `Importstatus: ${item.status_label}.` : "Importentwurf wird vorbereitet."}
       </p>
 
       <DeclarationRunBudget runs={item?.runs ?? []} />
@@ -367,11 +434,7 @@ export function DeclarationImportPage() {
 
       <section className="card declaration-import-section" aria-labelledby="declaration-target-heading">
         <h2 id="declaration-target-heading">1. Ziel</h2>
-        {targetMode === "EXISTING_PROPERTY" ? (
-          <p><strong>Nachtrag für das aktuelle Objekt einlesen</strong><br />Objekt-ID: {targetPropertyId}. Das Ziel ist über diese Seite festgelegt.</p>
-        ) : (
-          <p><strong>Neues Objekt aus einer Teilungserklärung anlegen</strong><br />Die erkannten Angaben werden später vor der Übernahme fachlich geprüft.</p>
-        )}
+        <DeclarationImportTarget mode={targetMode} propertyId={targetPropertyId} />
       </section>
 
       <section className="card declaration-import-section" aria-labelledby="declaration-documents-heading">
@@ -432,10 +495,6 @@ export function DeclarationImportPage() {
       <section className="card declaration-import-section" aria-labelledby="declaration-processing-heading">
         <h2 id="declaration-processing-heading">3. Verarbeitung</h2>
         <p>Für die Extraktion werden die benötigten Dokumentabschnitte vom KI-Anbieter Ihrer Organisation verarbeitet. Die Originaldateien bleiben dem Importentwurf zugeordnet und werden nicht automatisch als Stammdaten übernommen.</p>
-        {item && <>
-          <progress value={item.progress_percent} max="100">{item.progress_percent}%</progress>
-          <p className="empty-hint">{item.progress_percent}% – {stageLabel(item)}. Sie können diese Seite schließen; der serverseitige Importstatus bleibt erhalten.</p>
-        </>}
         {!canStart && item?.status === "DRAFT" && <p className="empty-hint">Import starten ist noch nicht möglich: Mindestens eine PDF muss vollständig hochgeladen sein und es dürfen keine Uploads ausstehen.</p>}
         <button type="button" className="btn btn--primary" disabled={!canStart || starting} onClick={() => void startImport()}>
           {starting ? "Import wird gestartet…" : "Import starten"}
@@ -444,14 +503,7 @@ export function DeclarationImportPage() {
 
       <section className="card declaration-import-section" aria-labelledby="declaration-result-heading">
         <h2 id="declaration-result-heading">4. Ergebnis</h2>
-        {item?.status === "NEEDS_REVIEW" && <p><strong>Bereit für die fachliche Prüfung</strong><br />Die erkannten Angaben liegen als Entwurf zur Prüfung vor. Die eigentliche Prüfoberfläche folgt im nächsten Schritt.</p>}
-        {item?.status === "APPLIED" && <p><strong>Übernommen</strong><br />Der freigegebene Entwurf wurde in das Objekt übernommen.</p>}
-        {item?.status === "CANCELLED" && <><p><strong>Abgebrochen</strong><br />{failureMessage ?? "Der Import wurde abgebrochen."}</p>{isRetryable && <button type="button" className="btn btn--primary" disabled={retrying} onClick={() => void retryImport()}>{retrying ? "Wird erneut gestartet…" : "Erneut versuchen"}</button>}</>}
-        {item?.status === "FAILED" && <>
-          <p className="error-text" role="alert"><strong>Verarbeitung fehlgeschlagen.</strong><br />{failureMessage ?? item.error_message ?? "Der Import kann nicht fortgesetzt werden."}</p>
-          {isRetryable && <button type="button" className="btn btn--primary" disabled={retrying} onClick={() => void retryImport()}>{retrying ? "Wird erneut gestartet…" : "Erneut versuchen"}</button>}
-        </>}
-        {!item || ["DRAFT", "QUEUED", "PREFLIGHT", "EXTRACTING", "RECONCILING", "RETRY_WAIT", "APPLYING"].includes(item.status) ? <p className="empty-hint">Noch kein abschließendes Ergebnis.</p> : null}
+        <p className="empty-hint">Noch kein abschließendes Ergebnis.</p>
       </section>
     </main>
   );

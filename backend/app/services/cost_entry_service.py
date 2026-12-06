@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal
 
 from fastapi import HTTPException
-from app.core.rbac import ScopeCapability, status
+from app.core.rbac import ScopeCapability
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +22,6 @@ from app.core.storage import DocumentStore, get_store, verify_document_integrity
 from app.models.audit_event import AuditEvent
 from app.services.financial_scope_service import FinancialScopeService
 from app.models.cost_entry import CostEntry
-from app.models.invoice_document import InvoiceDocument
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.vendor_repo import VendorRepository
 from app.repositories.mandate_repo import MandateRepository
@@ -369,6 +367,53 @@ class CostEntryService:
         )
         return entry
 
+    async def _correction_anchor(self, entry: CostEntry) -> tuple[CostEntry, CostEntry]:
+        """The item a correction is made from and the item the new one is linked from (issue #991).
+
+        A correction can be asked for on the countable item of a chain (its last confirmed item) and on the
+        rejected correction at its end; both mean: a correction of the last confirmed content. The new item
+        is linked from the END of the chain: from the confirmed item itself while nothing follows it, from the
+        rejected correction otherwise, which is not a confirmed row and so is the one that takes the pointer
+        (no confirmed row is rewritten). Every item of the chain is locked, in chain order. Refused: a
+        correction that is still open (confirm or reject it first), a confirmed item that a confirmed
+        correction has replaced, a rejected item that was corrected already or was never a correction.
+        """
+        not_correctable = HTTPException(409, "Only confirmed entries can be corrected via new version")
+        replaced = HTTPException(409, "This entry has already been superseded")
+        if entry.status not in ("confirmed", "rejected"):
+            raise not_correctable
+        chain, seen = [entry], {entry.id}
+        while chain[-1].superseded_by_id is not None:
+            next_id = chain[-1].superseded_by_id
+            following = None if next_id in seen else await self._repo.get_by_id_for_update(next_id)
+            if following is None:
+                raise HTTPException(409, {"code": "cost_correction_chain_broken", "message":
+                    "Die Korrekturkette dieser Kostenposition ist fehlerhaft: eine Position verweist auf sich selbst, auf "
+                    "eine frühere Position der Kette oder auf eine Position, die nicht gelesen werden kann. Es wurde "
+                    "nichts geändert. Bitte den Betreiber der Installation informieren."})
+            chain.append(following)
+            seen.add(following.id)
+        tail = chain[-1]
+        if entry.status == "confirmed":
+            if any(item.status == "confirmed" for item in chain[1:]):
+                raise replaced
+            base = entry
+        else:
+            if entry.superseded_by_id is not None:
+                raise replaced
+            base, cursor = None, entry
+            while base is None:
+                previous = await self._repo.predecessor_for_update(cursor.id)
+                if previous is None or previous.id in seen:
+                    raise not_correctable
+                seen.add(previous.id)
+                base, cursor = (previous if previous.status == "confirmed" else None), previous
+        if tail.status not in ("confirmed", "rejected"):
+            raise HTTPException(409, {"code": "cost_correction_open", "message":
+                "Zu dieser Kostenposition gibt es bereits eine Korrektur, die weder bestätigt noch verworfen ist. "
+                "Bitte zuerst diese Korrektur bestätigen oder verwerfen."})
+        return base, tail
+
     async def create_correction_version(
         self,
         original_id: uuid.UUID,
@@ -376,7 +421,9 @@ class CostEntryService:
     ) -> CostEntry:
         """Create a correction version of a confirmed entry (section 3.4).
 
-        The original is linked via superseded_by_id; its content stays frozen.
+        The confirmed item is linked via superseded_by_id; its content stays frozen. A rejected
+        correction at the end of a chain can be corrected again: the new item is a correction of the
+        last confirmed content and is linked from the rejected one (`_correction_anchor`).
         The new entry starts as needs_review with corrected values.
         """
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
@@ -389,64 +436,54 @@ class CostEntryService:
         if original is None:
             raise HTTPException(status_code=404, detail="Cost entry not found")
 
-        if original.status != "confirmed":
-            raise HTTPException(
-                status_code=409,
-                detail="Only confirmed entries can be corrected via new version",
-            )
-
-        if original.superseded_by_id is not None:
-            raise HTTPException(
-                status_code=409,
-                detail="This entry has already been superseded",
-            )
+        base, tail = await self._correction_anchor(original)
 
         adopted = await self._session.scalar(text("""SELECT EXISTS(
             SELECT 1 FROM document_cost_link l JOIN allocation_set a
               ON a.organization_id=l.organization_id AND a.id=l.allocation_set_id
             WHERE l.organization_id=:org AND l.cost_entry_id=:cost AND a.kind='intake_reviewed')"""),
-            {"org": self._org_id, "cost": original_id})
+            {"org": self._org_id, "cost": base.id})
         if adopted:
             raise HTTPException(409, "Reviewed split costs require a correction of the complete allocation set")
 
         # Create the new entry with corrected values
         new_entry = CostEntry(
             organization_id=self._org_id,
-            property_id=corrections.get("property_id", original.property_id),
+            property_id=corrections.get("property_id", base.property_id),
             management_mandate_id=corrections.get(
-                "management_mandate_id", original.management_mandate_id
+                "management_mandate_id", base.management_mandate_id
             ),
             cost_category_id=corrections.get(
-                "cost_category_id", original.cost_category_id
+                "cost_category_id", base.cost_category_id
             ),
             cost_category_plan_version=corrections.get(
-                "cost_category_plan_version", original.cost_category_plan_version
+                "cost_category_plan_version", base.cost_category_plan_version
             ),
-            vendor_id=corrections.get("vendor_id", original.vendor_id),
-            invoice_date=corrections.get("invoice_date", original.invoice_date),
+            vendor_id=corrections.get("vendor_id", base.vendor_id),
+            invoice_date=corrections.get("invoice_date", base.invoice_date),
             service_period_from=corrections.get(
-                "service_period_from", original.service_period_from
+                "service_period_from", base.service_period_from
             ),
             service_period_to=corrections.get(
-                "service_period_to", original.service_period_to
+                "service_period_to", base.service_period_to
             ),
-            gross_amount=corrections.get("gross_amount", original.gross_amount),
-            vat_amount=corrections.get("vat_amount", original.vat_amount),
-            vat_rate=corrections.get("vat_rate", original.vat_rate),
+            gross_amount=corrections.get("gross_amount", base.gross_amount),
+            vat_amount=corrections.get("vat_amount", base.vat_amount),
+            vat_rate=corrections.get("vat_rate", base.vat_rate),
             document_number=corrections.get(
-                "document_number", original.document_number
+                "document_number", base.document_number
             ),
             owner_distribution_key=corrections.get(
-                "owner_distribution_key", original.owner_distribution_key
+                "owner_distribution_key", base.owner_distribution_key
             ),
             tenant_distribution_key=corrections.get(
-                "tenant_distribution_key", original.tenant_distribution_key
+                "tenant_distribution_key", base.tenant_distribution_key
             ),
             tenant_apportionable=corrections.get(
-                "tenant_apportionable", original.tenant_apportionable
+                "tenant_apportionable", base.tenant_apportionable
             ),
             apportionable_tenant_amount=corrections.get(
-                "apportionable_tenant_amount", original.apportionable_tenant_amount
+                "apportionable_tenant_amount", base.apportionable_tenant_amount
             ),
             status="needs_review",
             source="MANUAL",
@@ -455,16 +492,17 @@ class CostEntryService:
         await scope.prepare_new(new_entry)
         new_entry = await self._repo.create(new_entry)
 
-        # Link original to new version (the only allowed mutation on confirmed rows)
-        original.superseded_by_id = new_entry.id
-        await self._save_update(original)
+        # Link the end of the chain to the new version: the confirmed item itself (the only allowed mutation on a
+        # confirmed row) or, after a rejection, the rejected correction (not a confirmed row).
+        tail.superseded_by_id = new_entry.id
+        await self._save_update(tail)
 
         # Audit events
         await self._audit.create(
             AuditEvent(
                 actor_user_id=self._user_id,
                 entity_type="cost_entry",
-                entity_id=original.id,
+                entity_id=tail.id,
                 action="cost_entry.superseded",
                 payload_diff={"superseded_by_id": str(new_entry.id)},
             )
@@ -478,7 +516,7 @@ class CostEntryService:
                 payload_diff={
                     "source": "MANUAL",
                     "status": "needs_review",
-                    "correction_of": str(original.id),
+                    "correction_of": str(base.id),
                     "gross_amount": str(new_entry.gross_amount),
                 },
             )

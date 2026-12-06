@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { formatDateTime } from "../lib/format";
 import { ApiError } from "../api/client";
 import { getMailDispatch, sendMailDispatch } from "../api/mail";
-import type { MailAttempt, MailDispatchHistory, MailKind } from "../api/mail";
+import type { MailAttempt, MailBlocker, MailDispatchHistory, MailKind } from "../api/mail";
 import { useAuth } from "../auth/useAuth";
 
 interface Props { kind: MailKind; documentId: string }
@@ -14,6 +16,14 @@ const labels: Record<MailAttempt["status"], string> = {
 };
 function errorMessage(error: unknown): string {
   return error instanceof ApiError ? `HTTP ${error.status}: ${error.message}` : String(error);
+}
+function BlockerNote({ blocker }: { blocker: MailBlocker }) {
+  if (blocker.code === "no_owner_at_meeting_date") {
+    return <p role="note">Zum Versammlungstermin ist noch kein Eigentümer eingetragen. Eigentümer werden bei den <Link to={`/objekte/${blocker.property_id}`} className="link">Einheiten</Link> eingetragen.</p>;
+  }
+  return <p role="note">Für die Einladung fehlt die Postanschrift von: {blocker.owners.map((owner, index) => <Fragment key={owner.person_id}>
+    {index > 0 && ", "}<Link to={`/personen/${owner.person_id}`} className="link">{owner.name || "Person ohne Namen"}</Link>
+  </Fragment>)}</p>;
 }
 function unresolved(attempt: MailAttempt) {
   return attempt.status === "prepared" || attempt.status === "unknown" || !attempt.completed_at;
@@ -109,9 +119,10 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     {loading && <p role="status">Lade Versandhistorie...</p>}
     {loadError && <p role="alert" className="error-text">Versandhistorie konnte nicht geladen werden: {loadError}</p>}
     {data && (loading || loadError) && <p>Die angezeigte Versandhistorie ist möglicherweise veraltet. Versand ist bis zur Aktualisierung gesperrt.</p>}
+    {data?.blocker && <BlockerNote blocker={data.blocker} />}
     {sendError && <p role="alert" className="error-text">Versandversuch: {sendError} Vor einem erneuten Versuch die Historie prüfen.</p>}
     <button type="button" className="btn" disabled={loading || sending} onClick={() => void reload()}>Versandhistorie neu laden</button>
-    {data && canSend && <div style={{ marginTop: "1rem" }}>
+    {data && canSend && !data.blocker && <div style={{ marginTop: "1rem" }}>
       <label htmlFor={selectId}>E-Mail-Empfänger</label>{" "}
       <select id={selectId} value={personId} disabled={loading || !!loadError || sending || !!pending} onChange={event => setPersonId(event.target.value)}>
         <option value="">Bitte Person auswählen</option>
@@ -126,11 +137,11 @@ function MailDispatchPanel({ kind, documentId, canSend }: Props & { canSend: boo
     </div>}
     <h3>Versandhistorie</h3>
     {data && !data.attempts.length && <p>Noch keine Versandversuche.</p>}
-    {!!data?.attempts.length && <div className="table-responsive"><table className="data-table">
+    {!!data?.attempts.length && <div className="overflow-x-auto"><table className="data-table">
       <thead><tr><th>Person</th><th>E-Mail</th><th>Status</th><th>Vorbereitet am</th><th>Abgeschlossen am</th><th>Versand-PDF</th></tr></thead>
       <tbody>{[...data.attempts].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(attempt => <tr key={attempt.id}>
         <td>{data.recipients.find(item => item.person_id === attempt.person_id)?.name ?? attempt.person_id}</td>
-        <td>{attempt.email}</td><td>{labels[attempt.status]}</td><td>{attempt.created_at}</td><td>{attempt.completed_at ?? "–"}</td>
+        <td>{attempt.email}</td><td>{labels[attempt.status]}</td><td>{formatDateTime(attempt.created_at)}</td><td>{attempt.completed_at ? formatDateTime(attempt.completed_at) : "–"}</td>
         <td><a className="link" href={`/api/mail/${kind}/${encodeURIComponent(documentId)}/${encodeURIComponent(attempt.id)}/pdf`} target="_blank" rel="noopener">Versand-PDF öffnen</a></td>
       </tr>)}</tbody>
     </table></div>}

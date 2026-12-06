@@ -1,8 +1,11 @@
 from app.models.base import Base
 from app.models.organization import Organization
 from app.models.organization_ai_settings import OrganizationAiSettings
+from app.models.organization_ai_confirmation import OrganizationAiConfirmation
 from app.models.user import User
 from app.models.membership import Membership
+from app.models.user_second_factor import UserSecondFactor
+from app.models.user_recovery_code import UserRecoveryCode
 from app.models.management_mandate import ManagementMandate
 from app.models.audit_event import AuditEvent
 
@@ -80,13 +83,18 @@ from app.models.property_knowledge_query_run import PropertyKnowledgeQueryRun
 __all__ = [
     "Base",
     "Organization",
+    "OrganizationAiSettings",
+    "OrganizationAiConfirmation",
     "User",
     "Membership",
+    "UserSecondFactor",
+    "UserRecoveryCode",
     "ManagementMandate",
     "AuditEvent",
     # M1
     "Property",
     "Unit",
+    "UnitHousehold",
     "Person",
     "MasterImportBatch",
     "OwnerProfile",
@@ -96,6 +104,7 @@ __all__ = [
     "LeaseAgreement",
     "LeaseRentChange",
     "BankAccount",
+    "BankTransaction",
     "Meter",
     "MeterReading",
     # M2
@@ -106,6 +115,7 @@ __all__ = [
     # M3
     "SettlementRun",
     "SettlementLine",
+    "CommercialPreallocation",
     # M4
     "EconomicPlan",
     "EconomicPlanLine",
@@ -142,10 +152,40 @@ __all__ = [
     "PropertyRuleSource",
     "ApprovedFactSource",
     "PropertyKnowledgeQueryRun",
+    "OperationReceipt",
+    "InvoiceProcessingAttempt",
+    "InvoiceModelCall",
+    "CoverageDeclaration",
+    "AccountingScope",
+    "AccountingScopeUnit",
+    "AccountingScopeBinding",
+    "ScopeMigrationException",
+    "ScopeGrant",
+    "DunningScopeContext",
+    "ScopePaymentReconciliation",
+    "ScopePaymentReconciliationItem",
+    "PropertyDataDomain",
+    "PropertyDataGrant",
+    "PersonDataDomain",
+    "PersonDataGrant",
+    "PropertySourceAdmission",
+    "PropertySourceAdmissionReview",
+    "PropertySourceClassification",
+    "PropertyCreationReceipt",
+    "IntakeOriginal",
+    "SpecialLevy",
+    "SpecialLevyAllocation",
+    "SpecialLevyAllocationSupersession",
+    "SettlementRunResolution",
+    "SettlementRunRecipient",
+    "ReserveLedgerEntry",
+    "BaseInterestRate",
+    "DunningSettings",
 ]
 
 from app.models.operation_receipt import OperationReceipt
 from app.models.invoice_processing_attempt import InvoiceProcessingAttempt
+from app.models.invoice_model_call import InvoiceModelCall
 from app.models.coverage_declaration import CoverageDeclaration
 
 from app.models.accounting_scope import AccountingScope, AccountingScopeUnit, AccountingScopeBinding, ScopeMigrationException
@@ -168,7 +208,9 @@ from app.models.master_import_batch import MasterImportBatch
 
 from app.models.intake_original import IntakeOriginal
 
-from app.models.special_levy import SpecialLevy, SpecialLevyAllocation
+from app.models.special_levy import SpecialLevy, SpecialLevyAllocation, SpecialLevyAllocationSupersession
+from app.models.settlement_run_resolution import SettlementRunResolution
+from app.models.settlement_run_recipient import SettlementRunRecipient
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
 
 from app.models.dunning_settings import BaseInterestRate, DunningSettings

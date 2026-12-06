@@ -8,8 +8,6 @@ from __future__ import annotations
 import uuid
 from typing import Sequence
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.invoice_document import InvoiceDocument
 from app.repositories.document_cost_link import cost_source_predicate
@@ -52,7 +50,7 @@ class InvoiceDocumentRepository(TenantRepository[InvoiceDocument]):
         stmt = (
             self._base_query()
             .where(cost_source_predicate(self._org_id, cost_entry_id))
-            .order_by(InvoiceDocument.version)
+            .order_by(InvoiceDocument.version, InvoiceDocument.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

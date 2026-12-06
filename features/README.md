@@ -43,7 +43,7 @@ the inbox UI and API require no authentication. The Make targets source this fil
 until mkdir /tmp/verwalino-testdb.lock 2>/dev/null; do sleep 10; done
 trap 'rmdir /tmp/verwalino-testdb.lock' EXIT
 source scripts/test-env.sh
-cd backend && uv run --locked --extra dev --extra ops --extra ocr pytest tests/bdd -q
+cd backend && uv run --locked --extra dev --extra ops pytest tests/bdd -q
 # Add -k "same_statement" to select one API scenario.
 ```
 
@@ -64,6 +64,8 @@ An untagged scenario holds in both modes. Tag a feature or scenario `@selfhost` 
 the opposite mode with `Requires <mode> deployment; running in <other mode>` as
 the reason. `first_run_setup.feature` is selfhost-only; `hosted_setup.feature`
 checks that an empty hosted installation never offers setup.
+`second_factor_cooling_off.feature` is hosted-only: an account whose second factor was reset
+while the organization is in the cooling-off period of its deletion enrols and revokes the deletion.
 `self_service_signup.feature` is hosted-only and verifies the emailed confirmation
 and subsequent login through real SMTP to Mailpit. The shared `mailpit` fixture in
 `backend/tests/bdd/mailpit.py` clears the inbox before each requesting scenario and
@@ -82,23 +84,42 @@ database records use the ordinary services; signup mail uses local Mailpit.
 The organization-isolation feature reuses one set of property, person and bank
 account records per organization: its scenarios only read them or attempt refused
 foreign mutations. The session fixture enforces shared property headroom.
+In a local hosted run the `world` fixture also clears the domain records scenarios created
+(properties and everything below them) once before the first scenario of each feature;
+organizations, users, memberships and mandates stay. Features therefore do not add up to
+the free-plan cap of 20 properties. A feature whose scenarios together create more than the
+allowance (`weg_settlement.feature`, `maintenance_reserve_ledger.feature`, `special_levy.feature`
+with its browser scenarios) requests the `period_data_cleanup` fixture, which releases the same
+records after every scenario. A feature whose
+scenarios reuse one set of records (organization isolation) must not.
 At the end of a local hosted run, a guard requires at least two free property
 slots in each shared organization. It reports both final counts and peak counts
 with the scenario name, sampling before fixture cleanup can empty the tables.
 Fresh-installation scenarios use an isolated rollback-only transaction and are
 excluded from shared-count sampling.
 No external network or model call is involved.
-Browser app processes inherit the
-selected mode too; `@browser` remains a separate opt-in tag. Browser scenarios do not
-send mail, so only CI's backend shards provision the same digest-pinned Mailpit service.
+`@browser` remains a separate opt-in tag. The browser runner passes the selected mode to its
+app process; in hosted mode it also passes the fixed test hostname `browser.example.test` as
+`HV_PUBLIC_HOST` and the `HV_SMTP_*` values of `scripts/test-env.sh`, which hosted mode requires at
+startup, and its one sign-in answers the second-factor code step with a factor that exists only for
+that sign-in. A scenario that signs in another user in hosted mode gives that user a factor for the
+scenario's length (`world.give_second_factor`, or `confirmed_second_factor` in a fixture) and mints
+its session, because one factor accepts one code per 30 seconds; a scenario about the sign-in itself
+answers the code step once. `HV_DEPLOYMENT_MODE=hosted make test-browser` therefore runs the browser
+scenarios in hosted mode; `property_listing.feature` is `@selfhost` because its 55 properties exceed
+the hosted allowance of 20. Browser scenarios do not send mail; the backend shards, the hosted scenario jobs and the nightly workflow provision
+the same digest-pinned Mailpit service for the mail scenarios.
 
-**CI integration:** PR CI runs the selfhost backend suite in four duration-balanced
-shards; each shard then runs its slice of the hosted API scenarios against its own
-disposable Postgres and Mailpit services (see CONTRIBUTING, CI). The nightly runs selfhost mode and uses
-the self-host installer, which starts a selfhost server; changing the pytest
-process's mode only selects tags and cannot change that server's policy. A
-nightly run in both modes, including a server started with
-`HV_DEPLOYMENT_MODE=hosted`, is tracked in #103.
+**Where each mode runs.** Changing the pytest process's mode only selects tags; the
+application under test has to run in the same mode. The portable installer starts only
+selfhost servers, so hosted scenarios run on the local stack, where the app, the database
+fixtures and Mailpit sit in the pytest process's reach.
+
+| Where | selfhost | hosted |
+|---|---|---|
+| Developer machine | `make test-bdd`, `make test-browser`, `make test-scenarios-report` | `make test-bdd-hosted` (API scenarios), `HV_DEPLOYMENT_MODE=hosted make test-browser` and `HV_DEPLOYMENT_MODE=hosted make test-scenarios-report` |
+| PR CI (`tests-on-pr.yaml`) | `Backend shard n/6` (`make test-backend`, including the `@selfhost` scenarios) and `Browser` (`make test-browser`) | `Backend hosted scenarios n/4` (`make test-bdd-hosted`: `@hosted` and untagged scenarios, own Postgres and Mailpit) |
+| Nightly (`nightly-scenarios.yaml`) | leg `selfhost`: all API and browser features against the installer's stack; `@hosted` scenarios skip by mode and the ones that need local fixtures skip by target (see [external targets](#external-disposable-targets)) | leg `hosted`: all API and browser features through `make test-scenarios-report` on the local stack in hosted mode, with Postgres and Mailpit |
 
 The `save_lifecycle.feature` browser journey saves units, people, profiles, leases and bank
 accounts and assigns a receipt at desktop and 360 px. It pauses each real post-save read to
@@ -116,8 +137,11 @@ Its synthetic captures use the existing `VERWALINO_CAPTURE_DESIGN=1` opt-in.
 ## How the step library is organised
 
 - `features/<name>.feature` - the spec.
-- `backend/tests/bdd/test_<name>.py` - one module per feature; it only binds the file
-  (`scenarios(<absolute path>)`). No logic.
+- `backend/tests/bdd/test_<name>.py` - binds a feature (`scenarios(<absolute path>)`, or
+  `@scenario()` for single scenarios); a module may bind several files. No logic. A feature or
+  scenario that no module binds is never run, so `backend/tests/bdd/test_feature_binding.py` fails
+  with `<file>: <scenario>` for each one. It reads what pytest-bdd bound, so the verdict is the
+  same alone, under `-k` and in any shard.
 - `backend/tests/bdd/steps/` - the shared step library, one module per area
   (`common.py`, `organization.py`, `password.py`, `setup.py`, `bank_import.py`, plus `records.py` for
   master data created through the API and `browser_*.py` for browser journeys). Each `Given`/`When`/`Then` phrase is defined once
@@ -195,6 +219,11 @@ numbers, paths, timestamps and request ids normalized. Setup/teardown failures u
 the scenario error and a `setup/teardown` step. Browser/API variants with the same
 fingerprint share one lookup and one issue per run; artifact names are combined.
 
+Failures of different scenarios that carry the same `scenario-error` hash (the second marker
+in the issue body, a hash of the normalized error text) are one issue: the fingerprints differ,
+the cause is one. Work from the oldest open one, fix them together and close the others as its
+duplicates.
+
 The reporter searches both open and closed issues with label `scenario` and the
 token in the body, then checks the complete marker line for an exact match. A new
 fingerprint creates an issue from the [failure template](../.github/ISSUE_TEMPLATE/scenario-failure.md),
@@ -209,7 +238,7 @@ nothing; issues are never automatically closed. Lookups finish before the write
 batch, and searches and writes are sequential with at least two seconds between requests.
 Error text in issue bodies and comments retains at most 20,000 original characters,
 split between the head and tail with a marker counting omitted characters and pointing to the full run artifact.
-Each run creates at most 10 new failure issues plus one summary issue listing any
+Each filing step (one per mode in the nightly) creates at most 10 new failure issues plus one summary issue listing any
 remaining scenario names and fingerprints; comments and reopenings are not capped.
 
 To silence a known flaky scenario, add `@known-flaky` above its `Scenario:` (or
@@ -239,7 +268,7 @@ Set `VERWALINO_TARGET_URL` to the installation's origin, for example
 
 ```sh
 cd backend
-uv run --locked --extra dev --extra ops --extra ocr pytest tests/bdd \
+uv run --locked --extra dev --extra ops pytest tests/bdd \
   --run-browser --scenario-report ../report -q
 ```
 
@@ -302,18 +331,34 @@ skipped on external targets because no Beta administrator is configured for that
 feature; the additional retention logins belong only to their dedicated fixtures.
 The three `first_run_setup.feature` scenarios are also skipped: they require a
 fresh installation, while the external target already has its bootstrap organization.
-The `inbox_review_chain.feature` scenario is in-process-only: it needs the
+The `inbox_review_chain.feature` scenarios are in-process-only: they need the
 in-process invoice worker and direct database fixtures, so the external nightly
-run skips it too. The same applies to `organization_deletion.feature` (direct
+run skips them too. The same applies to `organization_deletion.feature` (direct
 database fixtures and the in-process deletion CLI), `organization_export_import.feature`
 (direct database fixtures and in-process archive storage) and `password_reset.feature`
-(the Mailpit test mailbox).
-The four `journeys/profile_hints.feature` browser examples seed a fresh organization
-through the local database fixture and are skipped on external targets; they run
-against the local browser stack and in PR CI's browser job.
+(the Mailpit test mailbox). `user_invitation.feature` is in the same class: its emailed link
+needs the local app's public host, which the installer's configuration never sets (DEPLOY.md),
+and its mail needs the test mailbox; the hosted leg and PR CI run it.
+`sign_in_address_probing.feature` is skipped on external targets as well: it needs a
+second organization, and the wait it provokes would keep the external administrator
+from creating or inviting users for ten minutes; its invitation scenario also needs the
+Mailpit test mailbox and the local app's public host like `user_invitation.feature`;
+the hosted leg and PR CI run it.
+The four `journeys/profile_hints.feature` and the four `unit_ownership_entry.feature` browser examples
+seed a fresh organization through the local database fixture and are skipped on external targets; they run
+against the local browser stack and in PR CI's browser job. The second one walks from a person marked as
+owner, and from the unit list, to the unit's ownership form at 1280 and 360 px.
 The populated cost-table browser regression also requires a locally seeded,
 isolated organization and is skipped on external targets; local PR browser CI
 checks it at 360 and 1280 px without depending on earlier scenarios' records.
+The `scope_team_rights`, `mandate_sources`, `property_data_domains` and
+`declaration_import_start` browser features sign in as the seed clerk (the last one also
+claims from the in-process worker queue), which an external installation does not have;
+they are skipped on external targets and run in PR CI's browser job.
+The `scope_creation_forms`, `scoped_statements`, `legacy_payment_review` and `receipt_version_correction` browser features create
+immutable scopes, booked payments and confirmed costs; on an external installation they pile up in the one shared
+organization and break org-wide lists (the scope selector page, the payments order of
+`weg_settlement.feature`), so they are skipped there too and run in PR CI's browser job.
 Each skipped scenario records its reason in the report. Local runs continue to
 exercise both organizations, all isolation scenarios, first-run setup, the inbox
 review chain, deletion, export/import and password reset; PR CI retains this
@@ -321,6 +366,22 @@ coverage through `make test-backend`.
 The response-start race scenario in `weg_settlement.feature` also requires the
 in-process ASGI app and an independent test DB connection; external targets skip
 only that scenario. The save-and-open browser scenario runs against either target.
+Four more scenarios skip on their own, through a `skipif` on the target URL at their binding
+(`tests/bdd/test_meeting_deletion.py`, `tests/bdd/test_meeting_invitation_missing_address.py`),
+while their siblings run: the three `meeting_deletion.feature` scenarios about a resolution in the
+Beschluss-Sammlung write the register entry of a still planned meeting, older data that only a direct
+database connection produces, and the sending scenario of `meeting_invitation_missing_address.feature`
+needs a mail server (the installer takes only STARTTLS or TLS, the app takes plain SMTP only on its own
+loopback, so the installation cannot reach the workflow's Mailpit; #580). `test_scenario_target.py` pins
+these four skips.
+The nightly installation holds every earlier scenario's records and cannot delete them, and a list shows
+fifty rows a page, ordered by name. A scenario that looks up a record it just created in the Objekte or
+Personen list therefore loads further pages first, with `list_until_visible` in
+`tests/bdd/steps/browser_common.py`; it dispatches the click, so keyboard focus stays where the
+scenario left it. A scope picker searches the label and offers fifty matches a page, ordered by label
+and then by a random id, so a scenario's scope carries a label of its own (`rental()` in
+`tests/bdd/steps/browser_setup.py` appends the scenario's suffix, as it does to the property and the
+people); a label shared with earlier scenarios leaves the scope beyond the first page by chance.
 `make test-bdd`, `make test-browser` and `make test-scenarios-report` explicitly
 select the local stack even if target variables are inherited; use direct pytest
 for external targets.
@@ -338,7 +399,7 @@ and runs all features against that instance. Host-side scenario dependencies inc
 The job collects installer logs and
 the last 2 MiB of backend logs into `report/logs/` after execution, propagates pytest
 failures, always attempts normal stop, publishes the Markdown job summary, and
-uploads `report/` as `scenarios-selfhost-<UTC date>`.
+uploads `report/` as `scenarios-selfhost-<UTC date>`; the hosted leg uploads `scenarios-hosted-<UTC date>`.
 Download it from the workflow run's **Artifacts** area; retention is **90 days**.
 Artifacts are the history store; there is no dashboard or separate history database.
 The job does not back up the disposable installation; it only stops it, and the
@@ -347,12 +408,20 @@ It also bootstraps the three separate retention organizations with independent r
 masked passwords passed through stdin. These passwords live only in that run's
 environment; each additional login is used only by its corresponding retention fixture.
 
-Only `mode: [selfhost]` is implemented. Report metadata uses the same validated
+The matrix is `mode: [selfhost, hosted]`. Report metadata uses the same validated
 `HV_DEPLOYMENT_MODE` policy as scenario tag selection and defaults to `selfhost`;
-the workflow sets it from its matrix. Running both modes in the nightly is tracked
-in #103 and requires a hosted server in addition to the selfhost installation.
+the workflow sets it from its matrix, and failure issues carry the leg's mode. The
+legs share one concurrency group, because issue filing must not run twice at once, so
+they run one after the other; a manual run on another ref that starts meanwhile can cancel the queued hosted leg. The `selfhost` leg is the installation described above and
+the only leg that uses it. The `hosted` leg skips the installer, because the portable installer
+never starts hosted mode (DEPLOY.md). It starts the shared test database and the
+workflow's Mailpit service, installs the system libraries of the PR backend shards and
+the Node.js of the browser job, and runs `make test-scenarios-report PYTEST_ARGS="-q"` with the
+job's mode: the API and browser features on the local stack, in hosted mode. Its report has
+the same shape, with `mode: hosted`; its `target_url` is the address of the local browser stack.
 **The self-host startup and full nightly integration are unverified until the first
-GitHub runner run.** Local checks parse the workflow and test the local runners;
+GitHub runner run, and so is the hosted leg's runner setup (its command is the one PR CI
+runs).** Local checks parse the workflow and test the local runners;
 they do not start the self-host stack.
 
 ## Browser features
@@ -369,7 +438,8 @@ the hosted API with the existing captured-SMTP fixture. It needs no Mailpit serv
 and removes its synthetic organization on teardown, even after a UI failure,
 using the existing guarded test cleanup for retained originals. Screenshots go
 to pytest's temporary directory by default; set `VERWALINO_CAPTURE_DESIGN=1`
-explicitly to refresh the tracked images in `docs/assets/design/`.
+explicitly to refresh the tracked images in `docs/assets/design/`. `make screenshots`
+runs the design-table scenario of the personal-design feature with it set.
 
 **Runner decision:** pytest-playwright keeps pytest-bdd, the API World and one Python
 step library instead of adding playwright-bdd and a second Node test runner.
@@ -379,11 +449,17 @@ per-scenario async fixtures. It logs in through the real UI once per session, ke
 authentication in memory and opens a fresh authenticated context for each scenario.
 Only the selected application origin is allowed; pages are not mocked.
 
+A step waits for the state it acts on or measures, never for a fixed time. After a resize, `resize_window`
+(`backend/tests/bdd/steps/browser_common.py`) waits until the app frame has switched between the sidebar and the
+drawer, so a layout measurement sees the width it names. Before a click on a page whose nested panels fetch one
+after another, create `PageRequests` before opening the page and `await requests.settled()`: Playwright's
+`networkidle` is reached once per navigation and returns at once afterwards.
+
 One-time setup (repeat the browser install when the locked Playwright version changes):
 
 ```sh
 cd backend
-uv sync --locked --extra dev --extra ops --extra ocr
+uv sync --locked --extra dev --extra ops
 uv run --locked --extra dev playwright install chromium
 ```
 
@@ -424,8 +500,16 @@ deposits, interest/PDF, selected drafts and scoped dunning. Parsing/deduplicatio
 DTO fields, permission matrices, concurrency and calculation edge cases stay in API
 or component tests (including `bank_statement_import.feature`). Browser scenarios
 retain visible review, confirmation, persistence, navigation and cancellation.
-Other scripts in `scripts/acceptance/` remain for later batches; this batch adds no
-new product journeys.
+Batch 2a replaces the ten `b1_*` scripts: property list paging and bounded filters
+(`property_listing.feature`), scope creation, team grants and the scoped pause
+(`scope_team_rights.feature`), scoped creation forms (`scope_creation_forms.feature`),
+scoped statements, open items and the deadline monitor (`scoped_statements.feature`),
+the legacy-payment review (`legacy_payment_review.feature`), mandate sources
+(`mandate_sources.feature`), shared building-data domains (`property_data_domains.feature`)
+and the declaration import start/principal journey (`declaration_import_start.feature`).
+Their SQL fixtures are gone; the data is created through the API World instead.
+Other scripts in `scripts/acceptance/` remain for batches 2b to 5; these batches add
+no new product journeys.
 
 ## Journey twins
 

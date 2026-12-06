@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import subprocess
 from collections.abc import Callable
@@ -13,7 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from pydantic import TypeAdapter
 from sqlalchemy.engine import make_url
+
+from app.core.config import Settings
 
 from app.models.organization import Organization
 from app.workers import declaration_import
@@ -61,8 +65,8 @@ _DECLARATION_EXTRACTION_ENVIRONMENT = {
     "HV_DECLARATION_MAX_ATTEMPTS",
 }
 _DECLARATION_AGENTIC_DEFAULTS = {
-    "HV_DECLARATION_PROMPT_VERSION":"declaration-v3",
-    "HV_DECLARATION_SCHEMA_VERSION":"2",
+    "HV_DECLARATION_PROMPT_VERSION":"declaration-v5",
+    "HV_DECLARATION_SCHEMA_VERSION":"3",
     "HV_DECLARATION_HARNESS_VERSION":"7",
 }
 _DECLARATION_QA_ENVIRONMENT = {
@@ -92,7 +96,8 @@ _IMAGE_SMOKE_CLEANUP_TIMEOUT_SECONDS = 10
 def test_readme_declaration_setup_includes_all_required_extras() -> None:
     readme = README_PATH.read_text(encoding="utf-8")
 
-    assert "uv sync --extra dev --extra ocr --extra ops" in readme
+    assert "uv sync --extra dev --extra ops" in readme
+    assert "--extra ocr" not in readme
     assert "docs/operations/declaration-imports.md" in readme
 
 
@@ -196,6 +201,33 @@ def _environment(service: dict[str, object]) -> dict[str, str]:
     return environment
 
 
+def _declaration_defaults_stated_for_deployments() -> list[tuple[str, str, str]]:
+    """(file, variable, default) of every HV_DECLARATION_* default a deployment file states: the compose defaults
+    of every service and the lines of the environment example."""
+    stated: list[tuple[str, str, str]] = []
+    compose_files = [*ROOT.glob("docker-compose*.y*ml"), *(ROOT / "infra").glob("*.y*ml")]
+    for path in sorted(compose_files):
+        for name, default in re.findall(r"\$\{(HV_DECLARATION_[A-Z0-9_]+):-([^}]*)\}", path.read_text(encoding="utf-8")):
+            stated.append((path.name, name, default))
+    for line in ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"(HV_DECLARATION_[A-Z0-9_]+)=(.*)", line)
+        if match:
+            stated.append((ENV_EXAMPLE_PATH.name, match.group(1), match.group(2)))
+    return stated
+
+
+def test_every_declaration_default_in_the_deployment_files_is_the_settings_default() -> None:
+    stated = _declaration_defaults_stated_for_deployments()
+    assert {name for _file, name, _default in stated} >= _DECLARATION_EXTRACTION_ENVIRONMENT | _DECLARATION_QA_ENVIRONMENT
+
+    differing = []
+    for file, name, default in stated:
+        field = Settings.model_fields[name.removeprefix("HV_").lower()]
+        if TypeAdapter(field.annotation).validate_python(default) != field.default:
+            differing.append(f"{file}: {name} defaults to {default}, Settings to {field.default}")
+    assert differing == []
+
+
 def test_compose_declares_least_privilege_worker_topology() -> None:
     services = _compose()["services"]
     assert isinstance(services, dict)
@@ -294,6 +326,25 @@ def test_compose_takes_the_public_host_from_the_env_file_and_labels_releases() -
     assert "HV_PUBLIC_HOST=" in ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines()
 
 
+def test_compose_forwards_the_optional_error_tracking_keys_to_the_api_and_every_worker() -> None:
+    services = _compose()["services"]
+    assert isinstance(services, dict)
+    for name in ("app", "worker", "invoice-worker", "inbox-worker"):
+        environment = _environment(services[name])
+        assert environment["HV_ERROR_TRACKING_DSN"] == "${HV_ERROR_TRACKING_DSN:-}", name
+        assert environment["HV_ERROR_TRACKING_ENVIRONMENT"] == "${HV_ERROR_TRACKING_ENVIRONMENT:-selfhost}", name
+    for name in ("db", "migrate", "bootstrap"):
+        assert not [key for key in services[name].get("environment", {}) if key.startswith("HV_ERROR_TRACKING_")]
+
+
+def test_error_tracking_keys_are_listed_once_in_the_example_and_the_deploy_guide() -> None:
+    example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines()
+    guide = (ROOT / "DEPLOY.md").read_text(encoding="utf-8").splitlines()
+    for key in ("HV_ERROR_TRACKING_DSN", "HV_ERROR_TRACKING_ENVIRONMENT"):
+        assert [line for line in example if line.startswith(key + "=")] == [key + "=" + ("" if key.endswith("DSN") else "selfhost")]
+        assert len([line for line in guide if line.startswith(f"| `{key}` |")]) == 1
+
+
 def test_runtime_example_and_entrypoint_keep_secrets_at_boundaries() -> None:
     example_values = {
         line.partition("=")[0]: line.partition("=")[2]
@@ -336,7 +387,6 @@ async def test_healthcheck_reads_only_global_organization_id_and_cleans_tempfile
         configured=configured,
         unscoped_session_factory=unscoped,
         binary_finder=lambda _name: "/usr/bin/tool",
-        command_runner=lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "deu\n", ""),
         random_name=lambda: "fixed-healthcheck-name",
     )
 
@@ -362,13 +412,35 @@ async def test_healthcheck_unlinks_tempfile_when_storage_check_fails(tmp_path: P
         configured=configured,
         unscoped_session_factory=unscoped,
         binary_finder=lambda _name: "/usr/bin/tool",
-        command_runner=lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "deu\n", ""),
         random_name=lambda: "failure-healthcheck-name",
         fsync=fail_fsync,
     )
 
     assert not healthy
     assert list((tmp_path / ".healthcheck").iterdir()) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("missing", "expected"), [(None, True), ("qpdf", False), ("pdftoppm", False)])
+async def test_healthcheck_needs_the_pdf_tools_and_no_tesseract(tmp_path: Path, missing: str | None, expected: bool) -> None:
+    probed: list[str] = []
+
+    def finder(name: str) -> str | None:
+        probed.append(name)
+        return None if name == missing else "/usr/bin/tool"
+
+    @asynccontextmanager
+    async def unscoped():
+        yield SimpleNamespace(execute=lambda _statement: _completed_awaitable())
+
+    healthy = await declaration_import.run_healthcheck(
+        configured=SimpleNamespace(document_storage_root=str(tmp_path)),
+        unscoped_session_factory=unscoped,
+        binary_finder=finder,
+    )
+
+    assert healthy is expected
+    assert set(probed) <= {"qpdf", "pdftoppm"}
 
 
 def test_healthcheck_cli_never_constructs_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -440,9 +512,9 @@ def _run_built_image_smoke(
                 "-c",
                 "set -eu; test \"$(id -u)\" = 10001; "
                 "command -v qpdf >/dev/null; command -v pdftoppm >/dev/null; "
-                "command -v tesseract >/dev/null; "
-                "tesseract --list-langs | grep -Fx deu >/dev/null; "
-                "python -c 'import pikepdf, pdf2image, pytesseract'",
+                "if command -v tesseract >/dev/null; then exit 1; fi; "
+                "python -c 'import pikepdf, pdf2image'; "
+                "if python -c 'import pytesseract' 2>/dev/null; then exit 1; fi",
             ],
             check=False,
             capture_output=True,
@@ -468,7 +540,7 @@ def _run_built_image_smoke(
     not os.environ.get("HV_DECLARATION_RUNTIME_IMAGE"),
     reason="set HV_DECLARATION_RUNTIME_IMAGE after building the local runtime image",
 )
-def test_built_runtime_image_has_ocr_capabilities_and_nonroot_user() -> None:
+def test_built_runtime_image_has_pdf_tools_no_tesseract_and_nonroot_user() -> None:
     image = os.environ["HV_DECLARATION_RUNTIME_IMAGE"]
     result = _run_built_image_smoke(image)
     assert result.returncode == 0, result.stderr

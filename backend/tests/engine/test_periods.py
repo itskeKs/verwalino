@@ -13,10 +13,13 @@ from app.engine.periods import (
     KIND_VACANCY,
     build_unit_cover,
     day_count,
+    is_twelve_month_period,
     overlap_days,
     time_factor,
 )
 from app.engine.types import LeasePeriodInput, OwnerPeriodInput, PeriodOverlapError
+
+pytestmark = pytest.mark.no_db
 
 
 class TestDayCount:
@@ -310,3 +313,64 @@ def test_owner_at_uses_both_inclusive_bounds_and_keeps_coowners(transfer):
     assert {o.owner_profile_id for o in owner_at(history, unit, transfer)} == {buyer, coowner}
     assert {o.owner_profile_id for o in owner_at(history, unit, transfer - timedelta(days=1))} == {seller, coowner}
     assert owner_at(history, uuid.UUID(int=99), transfer) == []
+
+
+@pytest.mark.parametrize('start,end,count', [
+    (date(2025, 1, 1), date(2025, 12, 31), 12),
+    (date(2025, 1, 1), date(2025, 11, 30), 11),
+    (date(2025, 1, 1), date(2025, 5, 31), 5),
+    (date(2025, 7, 1), date(2025, 9, 30), 3),
+    (date(2025, 7, 1), date(2025, 7, 31), 1),
+    (date(2025, 7, 15), date(2025, 7, 15), 1),
+    (date(2024, 2, 1), date(2024, 2, 29), 1),
+    # A year end inside the plan: November, December, January.
+    (date(2025, 11, 1), date(2026, 1, 31), 3),
+    # A partly covered first and last month each count as one whole month (#602).
+    (date(2025, 7, 15), date(2025, 9, 10), 3),
+    (date(2025, 11, 15), date(2026, 2, 14), 4),
+    # Twelve months from the 15th touch thirteen calendar months; a plan has at most twelve.
+    (date(2025, 7, 15), date(2026, 7, 14), 12),
+])
+def test_a_plan_has_one_instalment_per_calendar_month_it_touches_up_to_twelve(start, end, count):
+    from app.engine.periods import plan_instalment_count
+
+    assert plan_instalment_count(start, end) == count
+
+
+def test_a_plan_period_ending_before_it_starts_has_no_instalment_count():
+    from app.engine.periods import plan_instalment_count
+
+    with pytest.raises(ValueError):
+        plan_instalment_count(date(2025, 7, 1), date(2025, 6, 30))
+
+
+class TestIsTwelveMonthPeriod:
+    """Whether a plan period is a year: its last day is the day before the next anniversary (#751)."""
+
+    @pytest.mark.parametrize("start,end", [
+        (date(2026, 1, 1), date(2026, 12, 31)),
+        (date(2026, 7, 1), date(2027, 6, 30)),
+        (date(2026, 7, 15), date(2027, 7, 14)),
+        (date(2025, 2, 1), date(2026, 1, 31)),
+        # A start on 29 February has no anniversary: the year ends on the last day of February.
+        (date(2024, 2, 29), date(2025, 2, 28)),
+        (date(2023, 2, 28), date(2024, 2, 27)),
+    ])
+    def test_a_year(self, start, end):
+        assert is_twelve_month_period(start, end)
+
+    @pytest.mark.parametrize("start,end", [
+        (date(2025, 7, 1), date(2025, 9, 30)),
+        (date(2026, 1, 1), date(2026, 12, 30)),
+        (date(2026, 1, 1), date(2026, 1, 1)),
+        # Twelve calendar months touched, but only eleven and a half months long.
+        (date(2026, 3, 15), date(2027, 2, 28)),
+        (date(2024, 2, 29), date(2025, 2, 27)),
+        # Longer than a year is no plan period (validate_settlement_period refuses it).
+        (date(2026, 1, 1), date(2027, 1, 1)),
+    ])
+    def test_not_a_year(self, start, end):
+        assert not is_twelve_month_period(start, end)
+
+    def test_the_last_day_of_the_calendar(self):
+        assert not is_twelve_month_period(date(9999, 1, 1), date(9999, 12, 31))

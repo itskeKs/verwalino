@@ -14,9 +14,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from openai import AsyncOpenAI
-
-from app.core.config import settings
+from app.declarations.openai_models import create_client
 
 
 _OPENAI_API_BASE_URL = "https://api.openai.com/v1"
@@ -29,7 +27,7 @@ async def verify_openai_models(
     api_key: str,
     primary_model: str,
     escalation_model: str,
-    client_factory: Callable[..., Any] = AsyncOpenAI,
+    client_factory: Callable[..., Any] = create_client,
 ) -> None:
     """Verify only the configured Models endpoints via the fixed API origin."""
     client = client_factory(
@@ -54,7 +52,7 @@ async def _verify_organization(organization_id):
     effective = await worker_ai_settings(organization_id)
     from app.declarations.openai_models import list_models
     models = await list_models(effective.api_key.get_secret_value(), provider=effective.provider, base_url=effective.base_url)
-    if effective.model not in models:
+    if effective.model not in models or effective.document_model not in models:
         raise ValueError('Configured model is not listed by the selected provider')
 
 

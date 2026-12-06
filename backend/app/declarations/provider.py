@@ -11,6 +11,8 @@ from app.declarations.observability import ProviderPassMetadata
 from app.declarations.schemas import (
     CoreExtractionOutput,
     DocumentInventoryOutput,
+    InvoiceExtractionOutput,
+    PageTranscript,
     ReconciliationOutput,
     RuleExtractionOutput,
     TargetedRecheckOutput,
@@ -27,9 +29,27 @@ class PageInput:
 
 
 @dataclass(frozen=True)
+class PageImage:
+    """One rendered page for the reading stage: the image bytes with their media type and the page's identity."""
+
+    document_key: str
+    pdf_page: int
+    media_type: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class DocumentInput:
     document_key: str
     pages: Sequence[PageInput]
+
+
+@dataclass(frozen=True)
+class InvoiceCategory:
+    """One cost category the extraction model may propose for an invoice: the seeded code and its label."""
+
+    code: str
+    label: str
 
 
 T = TypeVar("T")
@@ -39,6 +59,15 @@ PROVIDER_INCOMPLETE = "PROVIDER_INCOMPLETE"
 PROVIDER_TIMEOUT = "PROVIDER_TIMEOUT"
 PROVIDER_SCHEMA_FAILURE = "PROVIDER_SCHEMA_FAILURE"
 PROVIDER_CONNECTION_ERROR = "PROVIDER_CONNECTION_ERROR"
+# The selected model cannot take the page image. Classified by the HTTP status of the rejected request, never by
+# message text; there is no other model, provider or text path to fall back to.
+PROVIDER_IMAGE_INPUT_UNSUPPORTED = "PROVIDER_IMAGE_INPUT_UNSUPPORTED"
+# The reading stage's pass in provider metadata (observability._PASS_IDS lists the same literal).
+READING_PASS_ID = "read_page"
+# The invoice extraction stage's pass in provider metadata (observability._PASS_IDS lists the same literal).
+INVOICE_PASS_ID = "extract_invoice"
+# Rendered pages reach the transports as PNG only: the validator and the Anthropic envelope accept nothing else.
+READING_IMAGE_MEDIA_TYPE = "image/png"
 
 
 @dataclass(frozen=True)
@@ -109,6 +138,13 @@ class ProviderFailure(RuntimeError):
     Never put document content, a response body, or a credential in ``message``.
     ``usage`` is optional because a failed request might not have reached the
     provider; when it is present it is already aggregated and sanitized.
+
+    ``not_sent`` is the transport's statement that the request provably never left the host: the name did not
+    resolve, the endpoint guard refused the address, or the connection or its TLS handshake could not be made,
+    so no byte of the request was written and nothing can have been consumed. Everything else, from the moment a
+    request byte may have been written (a reset, a protocol error, a timeout, an HTTP status), is unknown and
+    stays False: unknown is never zero. It is decided from the phase of the request and the types of the HTTP
+    library's errors, never from message text, and it excludes reported usage.
     """
 
     def __init__(
@@ -121,11 +157,13 @@ class ProviderFailure(RuntimeError):
         metadata: ProviderPassMetadata | None = None,
         usage_complete: bool | None = None,
         attempt_count: int | None = None,
+        not_sent: bool = False,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.retryable = retryable
         self.usage = usage
+        self.not_sent = not_sent and usage is None
         self.attempt_metadata = attempt_metadata
         self.metadata = metadata or (attempt_metadata[-1] if attempt_metadata else None)
         inferred_attempt_count = (
@@ -192,3 +230,40 @@ class DeclarationExtractionProvider(Protocol):
         *,
         max_output_tokens: int,
     ) -> ProviderCallResult[TargetedRecheckOutput]: ...
+
+
+class DocumentReadingProvider(Protocol):
+    """The reading stage: one rendered page per request, copied into a typed transcript.
+
+    ``model`` is the organization's document reading model; the call never substitutes another model.
+    Failures are ``ProviderFailure`` with a stable code and, when the provider reported any, its usage.
+    """
+
+    async def read_page(
+        self,
+        page: PageImage,
+        *,
+        model: str,
+        max_output_tokens: int,
+    ) -> ProviderCallResult[PageTranscript]: ...
+
+
+class InvoiceExtractionProvider(Protocol):
+    """The invoice extraction stage: the text of one invoice's pages in, the typed fields of the invoice out.
+
+    ``model`` is the organization's extraction model; the call never substitutes another model. Failures are
+    ``ProviderFailure`` with a stable code and, when the provider reported any, its usage.
+    """
+
+    def estimate_reservation(
+        self, method: str, *, max_output_tokens: int, **request: object
+    ) -> ProviderReservationEstimate: ...
+
+    async def extract_invoice(
+        self,
+        documents: Sequence[DocumentInput],
+        *,
+        categories: Sequence[InvoiceCategory],
+        model: str,
+        max_output_tokens: int,
+    ) -> ProviderCallResult[InvoiceExtractionOutput]: ...

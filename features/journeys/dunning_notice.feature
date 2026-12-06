@@ -24,18 +24,38 @@ Feature: Readable issued dunning notice
     When the manager creates an ordinary January tenant notice as of 2 March 2026
     Then the tenant draft opens immediately with 700 EUR principal and no duplicate
 
+  Scenario: A paid-off earlier arrears does not raise the level of a later notice
+    Given a tenant whose January 2026 rent was reminded and then paid in full
+    When the manager creates a notice for the March 2026 arrears as of 20 April 2026
+    Then the notice is a level 1 reminder with 0.00 fee and 700.00 total
+    When the manager issues the notice and creates another one on 5 May 2026
+    Then the second notice is a level 2 dunning with 2.50 fee and 702.50 total
+
+  Scenario: Two single-month notices make a combined notice level 2
+    Given a tenant whose January and February 2026 rent were each reminded once in their own notice
+    When the manager creates a notice for the January and February 2026 arrears as of 25 March 2026
+    Then the combined notice is a level 2 dunning with 2.50 fee and 1402.50 total
+
   Scenario Outline: A missing accounting scope is explained in German before a draft is created
-    Given a rental agreement with receipts in two separate accounting scopes
+    Given a rental agreement of 850 EUR rent with receipts in two separate accounting scopes
     When the manager submits a June tenant notice without an accounting scope at <width> px
     Then the form explains the accounting scope requirement in German and no draft exists
     And the explanation is fully in view without manual scrolling and the form keeps its values
     When the manager selects the first accounting scope and submits the same notice
-    Then exactly one tenant draft exists and opens with 750 EUR principal
+    Then the form reports that nothing is overdue for June and no draft exists
+    When the manager asks for July instead and submits the notice
+    Then exactly one tenant draft exists and opens with 850 EUR principal
 
     Examples:
       | width |
       | 1280  |
       | 360   |
+
+  Scenario: A missing accounting scope is explained in German in an organization with a special levy
+    Given a rental agreement of 850 EUR rent with receipts in two separate accounting scopes
+    And the organization holds a frozen special levy
+    When the manager submits a June tenant notice without an accounting scope at 1280 px
+    Then the form explains the accounting scope requirement in German and no draft exists
 
   Scenario: Issued principal, interest and arrears are readable without horizontal scrolling
     Given an unpaid rental agreement for 1234.56 EUR rent and no advance payment

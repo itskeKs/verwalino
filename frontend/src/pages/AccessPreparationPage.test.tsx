@@ -20,7 +20,7 @@ const snapshot: AccessPreparation = {
 };
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function show(role: "OWNER_ADMIN" | "CLERK" = "OWNER_ADMIN") {
-  vi.spyOn(auth, "useAuth").mockReturnValue({ loading: false, session: { user_id: "actor", organization_id: "org", role }, login: vi.fn(), logout: vi.fn() });
+  vi.spyOn(auth, "useAuth").mockReturnValue({ loading: false, session: { user_id: "actor", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() });
   render(<MemoryRouter><AccessPreparationPage /></MemoryRouter>);
 }
 
@@ -34,6 +34,12 @@ it("shows aggregate gaps and explicit setup links without an activation action",
   expect(screen.getByRole("link", { name: "Abrechnungskreise und Zuordnungen prüfen" })).toHaveAttribute("href", "/berechtigungen/teamrechte");
   expect(screen.getByRole("link", { name: "Mandatsquarantäne prüfen" })).toHaveAttribute("href", "/berechtigungen/pruefungen/mandate");
   expect(screen.queryByRole("button", { name: /aktivieren/i })).not.toBeInTheDocument();
+});
+
+it("links the open account count to the accounts without an Abrechnungskreis", async () => {
+  vi.spyOn(api, "get").mockResolvedValue(snapshot);
+  show();
+  expect(await screen.findByRole("link", { name: "Konten ohne Abrechnungskreis" })).toHaveAttribute("href", "/bankkonten?ohne_abrechnungskreis=1");
 });
 
 it("hides stale counts after failed refresh and supports retry", async () => {

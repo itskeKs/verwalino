@@ -1,14 +1,17 @@
 """Hosted signup, database capability and lifecycle boundaries."""
 import asyncio
 import hashlib
+import json
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
-from tests.setup_support import fresh_setup  # noqa: F401
-from tests.signup_support import BODY, MESSAGE, REFUSED, confirmation_token, signup, signup_mail  # noqa: F401
+from tests.bdd.steps.second_factor import enrol_second_factor
+from tests.test_organization_export import unpack
+from tests.setup_support import fresh_setup as fresh_setup
+from tests.signup_support import BODY, MESSAGE, REFUSED, confirmation_token, signup as signup, signup_mail as signup_mail
 
 
 def public_acceptance(response):
@@ -219,8 +222,8 @@ async def test_selfhost_signup_matches_unknown_routes_before_parsing_or_database
 
 @pytest.mark.asyncio
 async def test_signup_function_has_fixed_security_metadata_and_narrow_grants(app_rw_session):
-    for name in ('provision_organization(text,text)', 'request_signup(text,text,text,text)',
-                 'resend_signup(text)', 'signup_confirmation(text)', 'cleanup_signup_requests()'):
+    for name in ('provision_organization(text,text)', 'request_signup_assented(text,text,text,text,text,text)',
+                 'resend_signup(text)', 'signup_confirmation(text)'):
         args = {'signature': 'public.' + name}
         row = (await app_rw_session.execute(text('SELECT pg_get_userbyid(proowner),prosecdef,proconfig FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)'), args)).one()
         assert tuple(row) == ('app_migrator', True, ['search_path=pg_catalog, pg_temp', 'row_security=off'])
@@ -228,6 +231,15 @@ async def test_signup_function_has_fixed_security_metadata_and_narrow_grants(app
             FROM pg_proc p CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
             WHERE p.oid=CAST(:signature AS regprocedure) AND a.grantee<>p.proowner"""), args)).all()
         assert grants == [('app_rw', 'EXECUTE', False)]
+    # 0187 extends the 0144 boundary for exactly this one function: the hosted
+    # worker deletes never-confirmed requests on its own cadence (#634).
+    args = {'signature': 'public.cleanup_signup_requests()'}
+    row = (await app_rw_session.execute(text('SELECT pg_get_userbyid(proowner),prosecdef,proconfig FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)'), args)).one()
+    assert tuple(row) == ('app_migrator', True, ['search_path=pg_catalog, pg_temp', 'row_security=off'])
+    grants = (await app_rw_session.execute(text("""SELECT pg_get_userbyid(a.grantee),a.privilege_type,a.is_grantable
+        FROM pg_proc p CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+        WHERE p.oid=CAST(:signature AS regprocedure) AND a.grantee<>p.proowner"""), args)).all()
+    assert sorted(grants) == [('app_rw', 'EXECUTE', False), ('app_worker', 'EXECUTE', False)]
     assert not await app_rw_session.scalar(text("SELECT has_table_privilege(current_user,'organization','INSERT')"))
     for name in ('bootstrap_organization_admin(text,text,text,text)',
                  'bootstrap_organization_admin(text,text,text,text,boolean)'):
@@ -238,6 +250,22 @@ async def test_signup_function_has_fixed_security_metadata_and_narrow_grants(app
             CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
             WHERE p.oid=CAST(:signature AS regprocedure) AND a.grantee<>p.proowner"""), args)).all()
         assert grants == []
+
+
+@pytest.mark.asyncio
+async def test_worker_role_holds_an_explicit_grant_only_for_the_bounded_signup_cleanup(app_rw_session):
+    rows = (await app_rw_session.execute(text("""
+        SELECT p.proname || '(' || pg_get_function_arguments(p.oid) || ')' AS signature,
+               pg_get_userbyid(a.grantee) AS grantee
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+        WHERE n.nspname = 'public' AND a.grantee <> p.proowner
+          AND p.proname IN ('request_signup', 'request_signup_assented', 'resend_signup',
+                            'signup_confirmation', 'cleanup_signup_requests', 'provision_organization')
+    """))).all()
+    direct = sorted((signature, grantee) for signature, grantee in rows if grantee == 'app_worker')
+    assert direct == [('cleanup_signup_requests()', 'app_worker')]
 
 
 def test_signup_migration_roundtrip_is_exact_and_refuses_retained_state(run_migrations):
@@ -251,20 +279,108 @@ def test_signup_migration_roundtrip_is_exact_and_refuses_retained_state(run_migr
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.connect() as connection, connection.begin() as transaction:
+            # 0213 patches this revision's provision_organization to name its
+            # delete for the assent trigger; its own downgrade lifts that layer
+            # first, so the comparison stays on the body 0144 wrote.
+            with Operations.context(MigrationContext.configure(connection)):
+                ScriptDirectory('migrations').get_revision('0213').module.downgrade()
             # Reuse the whole-schema/data/ACL snapshot used by release-chain
             # rehearsals: exact means more than reproducing the column names.
+            # 0185 adds two assent columns and the assent trigger to this
+            # revision's table; its downgrade/upgrades restore only the state
+            # 0144 itself owns, so the later layer is lifted off first and
+            # replayed after the rehearsal (like the 0183 grant below).
+            connection.execute(text('DROP TRIGGER t_record_signup_assent ON public.signup_request'))
+            connection.execute(text('ALTER TABLE public.signup_request DROP COLUMN terms_version, DROP COLUMN av_version'))
             connection.execute(text('DELETE FROM signup_request'))
+            # 0183 grants app_rw EXECUTE on this revision's address lookup, and
+            # the downgrade drops the function with that grant; 0185 revokes
+            # the runtime grant on the legacy request_signup, which this
+            # revision's upgrade re-grants. Lift both so the comparison stays
+            # on the state 0144 itself owns (the request_signup grant is
+            # revoked again after the upgrade below).
+            connection.execute(text('REVOKE EXECUTE ON FUNCTION public.signup_email_registered(text) FROM app_rw'))
+            connection.execute(text('REVOKE EXECUTE ON FUNCTION public.request_signup(text,text,text,text) FROM app_rw'))
             before = _chain_snapshot(connection)
             with Operations.context(MigrationContext.configure(connection)):
                 migration.downgrade()
                 assert connection.scalar(text("SELECT to_regclass('public.signup_request')")) is None
                 migration.upgrade()
+                # 0185 revokes the runtime grant on the legacy request_signup;
+                # this revision's own upgrade re-grants it. Lift the grant
+                # again so the comparison stays on the state 0144 owns.
+                connection.execute(text('REVOKE EXECUTE ON FUNCTION public.request_signup(text,text,text,text) FROM app_rw'))
+                # 0187 grants the worker role EXECUTE on this revision's cleanup
+                # definer; the roundtrip drops and recreates the function, so
+                # replay that later layer's grant for the same reason.
+                connection.execute(text('GRANT EXECUTE ON FUNCTION public.cleanup_signup_requests() TO app_worker'))
                 assert _chain_snapshot(connection) == before
                 connection.execute(text("""INSERT INTO signup_request(email_normalized,organization_name,admin_name,password_hash,token_hash)
                     VALUES ('roundtrip@example.test','Synthetic','Admin','hash',sha256('token'::bytea))"""))
                 with pytest.raises(DBAPIError, match='Cannot discard retained signup state'):
                     with connection.begin_nested():
                         migration.downgrade()
+            transaction.rollback()
+    finally:
+        engine.dispose()
+
+
+def _function_body_created_by(revision, function):
+    """The body that ``revision``'s upgrade gives ``public.<function>``, read from the SQL it executes."""
+    from unittest import mock
+    from alembic.script import ScriptDirectory
+    module = ScriptDirectory('migrations').get_revision(revision).module
+    executed = []
+
+    class Stop(Exception):
+        pass
+
+    class Capture:
+        def execute(self, sql):
+            executed.append(str(sql))
+
+        def get_bind(self):
+            raise Stop
+
+    with mock.patch.object(module, 'op', Capture()):
+        try:
+            module.upgrade()
+        except Stop:
+            pass
+    sql = next(sql for sql in executed if f'CREATE FUNCTION public.{function}(' in sql)
+    start = sql.index('$$', sql.index(f'CREATE FUNCTION public.{function}(')) + 2
+    return sql[start:sql.index('$$', start)]
+
+
+def test_assent_marker_downgrade_restores_both_previous_bodies_and_upgrade_is_exact(run_migrations):
+    from alembic.operations import Operations
+    from alembic.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+    from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.test_session_review_access import _chain_snapshot
+    migration = ScriptDirectory('migrations').get_revision('0213').module  # assent names the provisioning delete
+    previous = {'provision_organization(text,text)': _function_body_created_by('0144', 'provision_organization'),
+                'record_signup_assent()': _function_body_created_by('0185', 'record_signup_assent')}
+    engine = create_engine(MIGRATOR_SYNC_URL)
+    try:
+        with engine.connect() as connection, connection.begin() as transaction:
+            def bodies():
+                return {signature: connection.scalar(text("SELECT prosrc FROM pg_proc WHERE oid=CAST(:s AS regprocedure)"),
+                                                     {'s': 'public.' + signature}) for signature in previous}
+            head = _chain_snapshot(connection)
+            assert all('app.signup_provisioning' in body for body in bodies().values())
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.downgrade()
+                assert bodies() == previous
+                downgraded = _chain_snapshot(connection)
+                # Nothing but the two bodies differs: same owner, ACL, triggers and data.
+                assert {key: value for key, value in downgraded.items() if key != 'functions'} == {
+                    key: value for key, value in head.items() if key != 'functions'}
+                changed = {row[0] for row in set(downgraded['functions']) ^ set(head['functions'])}
+                assert changed == {'provision_organization', 'record_signup_assent'}
+                migration.upgrade()
+            assert _chain_snapshot(connection) == head
             transaction.rollback()
     finally:
         engine.dispose()
@@ -321,6 +437,7 @@ async def test_concurrent_same_email_serializes_signup_and_confirmation(client_u
         await asyncio.gather(*(t for t in (first, second) if t), return_exceptions=True)
         with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
             cursor.execute('DELETE FROM signup_request WHERE email_normalized=%s', (body['email'],))
+            cursor.execute('DELETE FROM legal_document_assent WHERE user_id IN (SELECT id FROM "user" WHERE email=%s)', (body['email'],))
             cursor.execute('DELETE FROM membership WHERE user_id IN (SELECT id FROM "user" WHERE email=%s)', (body['email'],))
             cursor.execute('DELETE FROM "user" WHERE email=%s', (body['email'],))
             cursor.execute('DELETE FROM organization WHERE name=%s', (body['organization_name'],))
@@ -367,6 +484,7 @@ async def test_concurrent_form_correction_cannot_change_credentials_after_passwo
         await asyncio.gather(*(task for task in (confirmation, correction) if task), return_exceptions=True)
         with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
             cursor.execute('DELETE FROM signup_request WHERE email_normalized=%s', (body['email'],))
+            cursor.execute('DELETE FROM legal_document_assent WHERE user_id IN (SELECT id FROM "user" WHERE email=%s)', (body['email'],))
             cursor.execute('DELETE FROM membership WHERE user_id IN (SELECT id FROM "user" WHERE email=%s)', (body['email'],))
             cursor.execute('DELETE FROM "user" WHERE email=%s', (body['email'],))
             cursor.execute('DELETE FROM organization WHERE name=%s', (body['organization_name'],))
@@ -455,6 +573,7 @@ async def test_confirmed_address_can_signup_again_after_its_organization_is_remo
     assert response.status_code == 201
     await client.post('/api/auth/logout')
     await connection.execute(text('RESET ROLE'))
+    await connection.execute(text('DELETE FROM legal_document_assent'))
     await connection.execute(text('DELETE FROM membership'))
     await connection.execute(text('DELETE FROM "user"'))
     await connection.execute(text('DELETE FROM organization'))
@@ -718,12 +837,15 @@ async def test_resubmission_preserves_unexpired_owner_credentials_and_names(sign
 async def test_tenant_context_refuses_all_signup_capabilities(app_rw_session, seed_data):
     from app.core.security import hash_password
     password = hash_password(BODY['password'])
-    values = {'email': 'context-guard@example.test', 'org': 'Synthetic', 'name': 'Owner', 'password': password}
-    token = await app_rw_session.scalar(text('SELECT public.request_signup(:email,:org,:name,:password)'), values)
+    values = {'email': 'context-guard@example.test', 'org': 'Synthetic', 'name': 'Owner', 'password': password,
+              'terms': '2026-11-13', 'av': '2026-11-13'}
+    token = await app_rw_session.scalar(
+        text('SELECT public.request_signup_assented(:email,:org,:name,:password,:terms,:av)'), values)
     assert token
     await app_rw_session.execute(text("SELECT set_config('app.current_org_id',:org,true)"),
                                  {'org': str(seed_data['org_a_id'])})
-    assert await app_rw_session.scalar(text('SELECT public.request_signup(:email,:org,:name,:password)'), values) is None
+    assert await app_rw_session.scalar(
+        text('SELECT public.request_signup_assented(:email,:org,:name,:password,:terms,:av)'), values) is None
     assert await app_rw_session.scalar(text('SELECT public.resend_signup(:email)'), values) is None
     assert (await app_rw_session.execute(text('SELECT * FROM public.signup_confirmation(:token)'), {'token': token})).all() == []
     assert await app_rw_session.scalar(text('SELECT public.cleanup_signup_requests()')) == 0
@@ -743,3 +865,147 @@ def test_confirmation_origin_uses_only_a_valid_public_hostname(monkeypatch, host
     monkeypatch.setattr(settings, 'public_host', host)
     with pytest.raises(ValueError, match='HV_PUBLIC_HOST'):
         confirmation_origin()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('missing', [['terms_version', 'av_version'], ['terms_version'], ['av_version']])
+async def test_signup_refuses_missing_assent_without_state_or_mail(signup, missing):
+    client, connection, mail = signup
+    body = {key: value for key, value in BODY.items() if key not in missing}
+    response = await client.post('/api/signup', json=body)
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert isinstance(detail, dict) and detail.get('code') == 'legal_assent_refused'
+    assert await connection.scalar(text('SELECT count(*) FROM signup_request')) == 0
+    assert mail.messages == []
+
+
+@pytest.mark.asyncio
+async def test_signup_refuses_unknown_assent_version_without_state_or_mail(signup):
+    from app.core import legal_documents
+    client, connection, mail = signup
+    body = (BODY | {'terms_version': legal_documents.TERMS_VERSION,
+                    'av_version': legal_documents.AV_VERTRAG_VERSION}
+            | {'terms_version': '2020-01-01'})
+    response = await client.post('/api/signup', json=body)
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert isinstance(detail, dict) and detail.get('code') == 'legal_assent_refused'
+    assert await connection.scalar(text('SELECT count(*) FROM signup_request')) == 0
+    assert mail.messages == []
+
+
+@pytest.mark.asyncio
+async def test_confirmation_records_both_assents_in_the_provisioning_transaction(signup):
+    from app.core import legal_documents
+    client, connection, mail = signup
+    body = BODY | {'terms_version': legal_documents.TERMS_VERSION,
+                   'av_version': legal_documents.AV_VERTRAG_VERSION}
+    assert (await client.post('/api/signup', json=body)).status_code == 202
+    token = confirmation_token(mail)
+    assert await connection.scalar(text('SELECT count(*) FROM legal_document_assent')) == 0
+    refused = await client.post('/api/signup/confirm', json={'token': token, 'password': 'wrong'})
+    assert refused.status_code in (403, 422)
+    assert await connection.scalar(text('SELECT count(*) FROM legal_document_assent')) == 0
+    answer = await client.post('/api/signup/confirm', json={'token': token, 'password': BODY['password']})
+    assert answer.status_code == 201, answer.text
+    await enrol_second_factor(client)
+    rows = (await connection.execute(text(
+        'SELECT a.document, a.version, a.assented_at, a.user_id, u.display_name'
+        ' FROM legal_document_assent a JOIN "user" u ON u.id=a.user_id'
+        ' WHERE a.organization_id=:org'), {'org': answer.json()['organization_id']})).mappings().all()
+    # Exactly one row per document, each with the version the request carried, for the administrator.
+    assert sorted((row['document'], row['version']) for row in rows) == [
+        ('AV', legal_documents.AV_VERTRAG_VERSION), ('TERMS', legal_documents.TERMS_VERSION)]
+    assert {row['display_name'] for row in rows} == {BODY['admin_name']}
+    assert all(row['assented_at'] is not None and row['user_id'] for row in rows)
+    listing = await client.get('/api/organizations/legal-assents')
+    assert listing.status_code == 200, listing.text
+    entries = {entry['document']: entry for entry in listing.json()}
+    assert set(entries) == {'TERMS', 'AV'}
+    assert all(entries[name]['admin_name'] for name in entries)
+
+
+def test_expiry_cleanup_records_no_assent_for_a_same_address_user_committed_during_its_transaction():
+    import uuid
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+    email = f'assent-race-{uuid.uuid4().hex}@example.test'
+    org, user = str(uuid.uuid4()), str(uuid.uuid4())
+    cleanup, other = psycopg2.connect(MIGRATOR_SYNC_URL), psycopg2.connect(MIGRATOR_SYNC_URL)
+    try:
+        with other, other.cursor() as cursor:
+            # A request submitted with assent to both documents and never confirmed; its expiry
+            # lies far enough back for the hosted cleanup.
+            cursor.execute("""INSERT INTO signup_request(email_normalized,organization_name,admin_name,password_hash,
+                token_hash,created_at,expires_at,terms_version,av_version)
+                VALUES (%s,'Never confirmed','Former visitor','not-a-login',sha256(convert_to(%s,'UTF8')),
+                clock_timestamp()-interval '31 days',clock_timestamp()-interval '30 days','2026-11-13','2026-11-13')""",
+                (email, email))
+        with cleanup.cursor() as cursor:
+            cursor.execute('SELECT transaction_timestamp()')
+            cleanup_started = cursor.fetchone()[0]
+            # Another transaction, begun after the cleanup transaction, creates a user with the same
+            # address (an invited account of another organization) and commits.
+            with other, other.cursor() as inner:
+                inner.execute('INSERT INTO organization(id,name) VALUES (%s,%s)', (org, 'Organization of the invited user'))
+                inner.execute('INSERT INTO "user"(id,organization_id,email,password_hash,display_name) '
+                              "VALUES (%s,%s,%s,'not-a-login','Invited user')", (user, org, email))
+                inner.execute('SELECT created_at FROM "user" WHERE id=%s', (user,))
+                assert inner.fetchone()[0] >= cleanup_started
+            cursor.execute('SELECT public.cleanup_signup_requests()')
+            cursor.execute('SELECT count(*) FROM signup_request WHERE email_normalized=%s', (email,))
+            assert cursor.fetchone() == (0,)
+        cleanup.commit()
+        with other, other.cursor() as cursor:
+            cursor.execute('SELECT document,version FROM legal_document_assent WHERE user_id=%s', (user,))
+            assert cursor.fetchall() == []
+    finally:
+        cleanup.rollback()
+        with other, other.cursor() as cursor:
+            cursor.execute('DELETE FROM signup_request WHERE email_normalized=%s', (email,))
+            cursor.execute('DELETE FROM legal_document_assent WHERE user_id=%s', (user,))
+            cursor.execute('DELETE FROM "user" WHERE id=%s', (user,))
+            cursor.execute('DELETE FROM organization WHERE id=%s', (org,))
+        cleanup.close()
+        other.close()
+
+
+@pytest.mark.asyncio
+async def test_resend_keeps_accepting_email_only_requests(signup):
+    client, connection, mail = signup
+    body = BODY | {'terms_version': '2026-11-13', 'av_version': '2026-11-13'}
+    assert (await client.post('/api/signup', json=body)).status_code == 202
+    response = await client.post('/api/signup/resend', json={'email': BODY['email'], 'website': ''})
+    assert (response.status_code, response.json()) == (202, MESSAGE)
+
+
+@pytest.mark.asyncio
+async def test_organization_export_contains_both_assent_records(signup):
+    from app.core import legal_documents
+    client, connection, mail = signup
+    body = BODY | {'terms_version': legal_documents.TERMS_VERSION,
+                   'av_version': legal_documents.AV_VERTRAG_VERSION}
+    assert (await client.post('/api/signup', json=body)).status_code == 202
+    token = confirmation_token(mail)
+    assert (await client.post('/api/signup/confirm', json={'token': token, 'password': BODY['password']})).status_code == 201
+    await enrol_second_factor(client)
+    answer = await client.post('/api/organizations/export')
+    assert answer.status_code == 200, answer.text
+    files = unpack(answer.content)
+    rows = [json.loads(line) for line in files['entities/legal_document_assent.jsonl'].decode().splitlines()]
+    assert {row['document']: row['version'] for row in rows} == {
+        'TERMS': legal_documents.TERMS_VERSION, 'AV': legal_documents.AV_VERTRAG_VERSION}
+    assert all(row['assented_at'] and row['organization_id'] for row in rows)
+
+
+@pytest.mark.parametrize('statement', [
+    "INSERT INTO public.legal_document_assent(id,organization_id,user_id,document,version)"
+    " VALUES (gen_random_uuid(),'00000000-0000-0000-0000-000000000000',"
+    "'00000000-0000-0000-0000-000000000000','TERMS','2026-11-13')",
+    "DELETE FROM public.legal_document_assent WHERE document='TERMS'",
+])
+async def test_runtime_role_cannot_write_legal_assents(app_rw_session, statement):
+    with pytest.raises(DBAPIError):
+        async with app_rw_session.begin_nested():
+            await app_rw_session.execute(text(statement))

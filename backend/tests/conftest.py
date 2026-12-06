@@ -11,13 +11,15 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date
 from functools import cache, wraps
+from pathlib import Path
 import signal
 import threading
 import weakref
@@ -380,12 +382,20 @@ def pytest_collection_modifyitems(items):
     items.sort(key=lambda item: item.path.name != "test_testdb_reset.py")
 
 
+# False when every selected test is marked `no_db` (pytest -m no_db): the run then
+# needs neither the migrations nor a reachable test database.
+_session_needs_database = True
+
+
+def pytest_collection_finish(session):
+    global _session_needs_database
+    _session_needs_database = any(not item.get_closest_marker('no_db') for item in session.items)
+
+
 # ---------------------------------------------------------------------------
 # Run Alembic migrations before tests
 # ---------------------------------------------------------------------------
-def clear_disposable_source_context(cursor):
-    """Only for destructive migration rehearsals in the guarded disposable DB."""
-    from psycopg2 import sql
+def require_disposable_rehearsal_cursor(cursor):
     from sqlalchemy.engine import make_url
 
     _, _, sync_url = require_disposable_database_settings(settings)
@@ -398,6 +408,13 @@ def clear_disposable_source_context(cursor):
     cursor.execute("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()")
     if cursor.fetchone() != ('app_migrator',):
         raise RuntimeError("Migration rehearsal requires the owned disposable database")
+
+
+def clear_disposable_source_context(cursor):
+    """Only for destructive migration rehearsals in the guarded disposable DB."""
+    from psycopg2 import sql
+
+    require_disposable_rehearsal_cursor(cursor)
     # Reset only synthetic session invalidations in this owned disposable DB.
     # The production downgrade still refuses any positive generation.
     cursor.execute("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='user' AND column_name='session_version')")
@@ -433,6 +450,38 @@ async def fixture_has_registered_documents(session: AsyncSession, document_ids: 
              "WHERE property_document_id=ANY(CAST(:document_ids AS uuid[])))"),
         {"document_ids": document_ids},
     ))
+
+
+def schema_origin_note(scripts, revisions):
+    """Name the migration scripts that built a schema at `revisions`.
+
+    Revision ids are sequential, so two parallel branches can both own a `0142`
+    with different bodies: the id alone cannot tell their schemas apart, the
+    bytes of every script from base up to the revision can.
+    """
+    paths = {}
+    for revision in revisions:
+        for script in scripts.walk_revisions("base", revision):
+            paths[script.revision] = script.path
+    digest = hashlib.sha256()
+    for revision, path in sorted(paths.items()):
+        digest.update(revision.encode() + b"\0" + Path(path).read_bytes() + b"\0")
+    return f"verwalino test schema built by migration scripts sha256:{digest.hexdigest()}"
+
+
+def record_schema_origin(alembic_cfg):
+    """Note the scripts of this checkout on the table migration 0001 creates.
+
+    Dropping that table erases the note with it, so a checkout that predates this
+    note, or any other downgrade to base, leaves a schema that is not trusted.
+    """
+    from alembic.script import ScriptDirectory
+
+    scripts = ScriptDirectory.from_config(alembic_cfg)
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection, connection.cursor() as cursor:
+        cursor.execute("SELECT version_num FROM public.alembic_version")
+        note = schema_origin_note(scripts, [row[0] for row in cursor.fetchall()])
+        cursor.execute("COMMENT ON TABLE public.organization IS %s", (note,))
 
 
 def migrate_test_database(request):
@@ -475,13 +524,22 @@ def _migrate_test_database(request):
         except CommandError:
             known_revision = None
         if known_revision is None:
-            reset_foreign_test_database(MIGRATOR_SYNC_URL)
-            notice = f"test database held foreign migration head {revision}; reset to empty before upgrading"
-            if request is not None:
-                capture_manager = request.config.pluginmanager.getplugin("capturemanager")
-                with capture_manager.global_and_fixture_disabled():
-                    request.config.get_terminal_writer().line(notice)
-            return _upgrade_test_database(alembic_cfg)
+            return _reset_and_upgrade_test_database(
+                request, alembic_cfg,
+                f"test database held foreign migration head {revision}; reset to empty before upgrading",
+            )
+
+    if revisions:
+        # A known id is not enough: a parallel branch may own the same number.
+        with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT obj_description(to_regclass('public.organization'), 'pg_class')")
+            recorded = cursor.fetchone()[0]
+        if recorded != schema_origin_note(scripts, revisions):
+            return _reset_and_upgrade_test_database(
+                request, alembic_cfg,
+                f"test database held revision {', '.join(revisions)} built by other or unrecorded "
+                "migration scripts; reset to empty before upgrading",
+            )
 
     # This harness is already restricted to the disposable test database above.
     # Production downgrade intentionally refuses to remove a populated dunning
@@ -582,11 +640,31 @@ def _migrate_test_database(request):
         cursor.execute("SELECT to_regclass('public.organization_ai_settings')")
         if cursor.fetchone()[0] is not None:
             cursor.execute("TRUNCATE public.organization_ai_settings")
+        # The reading-pass downgrade refuses to discard ledger rows; these are synthetic.
+        cursor.execute("SELECT to_regclass('public.declaration_import_pass')")
+        if cursor.fetchone()[0] is not None:
+            cursor.execute("DELETE FROM public.declaration_import_pass WHERE safe_metadata->>'pass_id'='read_page'")
         cursor.execute("SELECT to_regclass('public.auth_throttle')")
         if cursor.fetchone()[0] is not None:
             cursor.execute("TRUNCATE public.auth_throttle")
+        cursor.execute("SELECT to_regclass('public.user_invitation')")
+        if cursor.fetchone()[0] is not None:
+            cursor.execute("TRUNCATE public.user_invitation")
+        # The 0215 downgrade refuses while a signed-out session is still live; these rows are synthetic.
+        cursor.execute("SELECT to_regclass('public.session_revocation')")
+        if cursor.fetchone()[0] is not None:
+            cursor.execute("TRUNCATE public.session_revocation")
 
     command.downgrade(alembic_cfg, "base")
+    return _upgrade_test_database(alembic_cfg)
+
+
+def _reset_and_upgrade_test_database(request, alembic_cfg, notice):
+    reset_foreign_test_database(MIGRATOR_SYNC_URL)
+    if request is not None:
+        capture_manager = request.config.pluginmanager.getplugin("capturemanager")
+        with capture_manager.global_and_fixture_disabled():
+            request.config.get_terminal_writer().line(notice)
     return _upgrade_test_database(alembic_cfg)
 
 
@@ -679,52 +757,65 @@ def _upgrade_test_database(alembic_cfg):
     upgraded_provider_endpoints = rehearse_initial_upgrade('0179')
     command.upgrade(alembic_cfg, '0180')
     upgraded_request_timeout = rehearse_initial_upgrade('0180')
+    command.upgrade(alembic_cfg, '0181')
+    upgraded_weg_reserve_soll = rehearse_initial_upgrade('0181')
+    command.upgrade(alembic_cfg, '0182')
+    upgraded_overlap_guard = rehearse_initial_upgrade('0182')
+    command.upgrade(alembic_cfg, '0183')
+    upgraded_invitation_tables = rehearse_initial_upgrade('0183')
     command.upgrade(alembic_cfg, "head")
-    return {'upgrade_0028_to_0181_tables': upgraded_0028_tables,
-            'upgrade_0122_to_0181_tables': upgraded_tables,
-            'upgrade_0139_to_0181_tables': upgraded_0139_tables,
-            'upgrade_0140_to_0181_tables': upgraded_parent_tables,
-            'upgrade_0141_to_0181_tables': upgraded_setup_tables,
-            'upgrade_0142_to_0181_tables': upgraded_throttle_tables,
-            'upgrade_0143_to_0181_tables': upgraded_lease_tables,
-            'upgrade_0144_to_0181_tables': upgraded_signup_tables,
-            'upgrade_0145_to_0181_tables': upgraded_reset_tables,
-            'upgrade_0146_to_0181_tables': upgraded_quota_tables,
-            'upgrade_0147_to_0181_tables': upgraded_lifecycle_tables,
-            'upgrade_0148_to_0181_tables': upgraded_retention_tables,
-            'upgrade_0149_to_0181_tables': upgraded_reserve_tables,
-            'upgrade_0150_to_0181_tables': upgraded_heating_tables,
-            'upgrade_0151_to_0181_tables': upgraded_draft_tables,
-            'upgrade_0152_to_0181_tables': upgraded_bank_tables,
-            'upgrade_0153_to_0181_tables': upgraded_restoration_tables,
-            'upgrade_0154_to_0181_tables': upgraded_always_guard_tables,
-            'upgrade_0155_to_0181_tables': upgraded_person_retention_tables,
-            'upgrade_0159_to_0181_tables': upgraded_deadline_tables,
-            'upgrade_0160_to_0181_tables': upgraded_reason_erasure_tables,
-            'upgrade_0161_to_0181_tables': upgraded_report_recipient_tables,
-            'upgrade_0162_to_0181_tables': upgraded_successor_dunning_tables,
-            'upgrade_0163_to_0181_tables': upgraded_household_tables,
-            'upgrade_0164_to_0181_tables': upgraded_person_day_bases,
-            'upgrade_0165_to_0181_tables': upgraded_property_state,
-            'upgrade_0166_to_0181_tables': upgraded_register_date,
-            'upgrade_0167_to_0181_tables': upgraded_levy_authority,
-            'upgrade_0168_to_0181_tables': upgraded_commercial_rules,
-            'upgrade_0169_to_0181_tables': upgraded_statement_notes,
-            'upgrade_0170_to_0181_tables': upgraded_bank_cost,
-            'upgrade_0171_to_0181_tables': upgraded_bank_corrections,
-            'upgrade_0172_to_0181_tables': upgraded_bank_evidence,
-            'upgrade_0173_to_0181_tables': upgraded_dunning_policy,
-            'upgrade_0174_to_0181_tables': upgraded_preferences,
-            'upgrade_0175_to_0181_tables': upgraded_advance_mode,
-            'upgrade_0176_to_0181_tables': protected_advance_mode,
-            'upgrade_0177_to_0181_tables': upgraded_ai_settings,
-            'upgrade_0178_to_0181_tables': upgraded_provider_settings,
-            'upgrade_0179_to_0181_tables': upgraded_provider_endpoints,
-            'upgrade_0180_to_0181_tables': upgraded_request_timeout}  # accepted source
+    record_schema_origin(alembic_cfg)
+    return {'upgrade_0028_to_0223_tables': upgraded_0028_tables,
+            'upgrade_0122_to_0223_tables': upgraded_tables,
+            'upgrade_0139_to_0223_tables': upgraded_0139_tables,
+            'upgrade_0140_to_0223_tables': upgraded_parent_tables,
+            'upgrade_0141_to_0223_tables': upgraded_setup_tables,
+            'upgrade_0142_to_0223_tables': upgraded_throttle_tables,
+            'upgrade_0143_to_0223_tables': upgraded_lease_tables,
+            'upgrade_0144_to_0223_tables': upgraded_signup_tables,
+            'upgrade_0145_to_0223_tables': upgraded_reset_tables,
+            'upgrade_0146_to_0223_tables': upgraded_quota_tables,
+            'upgrade_0147_to_0223_tables': upgraded_lifecycle_tables,
+            'upgrade_0148_to_0223_tables': upgraded_retention_tables,
+            'upgrade_0149_to_0223_tables': upgraded_reserve_tables,
+            'upgrade_0150_to_0223_tables': upgraded_heating_tables,
+            'upgrade_0151_to_0223_tables': upgraded_draft_tables,
+            'upgrade_0152_to_0223_tables': upgraded_bank_tables,
+            'upgrade_0153_to_0223_tables': upgraded_restoration_tables,
+            'upgrade_0154_to_0223_tables': upgraded_always_guard_tables,
+            'upgrade_0155_to_0223_tables': upgraded_person_retention_tables,
+            'upgrade_0159_to_0223_tables': upgraded_deadline_tables,
+            'upgrade_0160_to_0223_tables': upgraded_reason_erasure_tables,
+            'upgrade_0161_to_0223_tables': upgraded_report_recipient_tables,
+            'upgrade_0162_to_0223_tables': upgraded_successor_dunning_tables,
+            'upgrade_0163_to_0223_tables': upgraded_household_tables,
+            'upgrade_0164_to_0223_tables': upgraded_person_day_bases,
+            'upgrade_0165_to_0223_tables': upgraded_property_state,
+            'upgrade_0166_to_0223_tables': upgraded_register_date,
+            'upgrade_0167_to_0223_tables': upgraded_levy_authority,
+            'upgrade_0168_to_0223_tables': upgraded_commercial_rules,
+            'upgrade_0169_to_0223_tables': upgraded_statement_notes,
+            'upgrade_0170_to_0223_tables': upgraded_bank_cost,
+            'upgrade_0171_to_0223_tables': upgraded_bank_corrections,
+            'upgrade_0172_to_0223_tables': upgraded_bank_evidence,
+            'upgrade_0173_to_0223_tables': upgraded_dunning_policy,
+            'upgrade_0174_to_0223_tables': upgraded_preferences,
+            'upgrade_0175_to_0223_tables': upgraded_advance_mode,
+            'upgrade_0176_to_0223_tables': protected_advance_mode,
+            'upgrade_0177_to_0223_tables': upgraded_ai_settings,
+            'upgrade_0178_to_0223_tables': upgraded_provider_settings,
+            'upgrade_0179_to_0223_tables': upgraded_provider_endpoints,
+            'upgrade_0180_to_0223_tables': upgraded_request_timeout,
+            'upgrade_0181_to_0223_tables': upgraded_weg_reserve_soll,
+            'upgrade_0182_to_0223_tables': upgraded_overlap_guard,
+            'upgrade_0183_to_0223_tables': upgraded_invitation_tables}
 
 
 @pytest.fixture(scope="session", autouse=True)
 def run_migrations(request=None):
+    if not _session_needs_database:
+        yield
+        return
     # Keep the fileConfig patch active for later migration rehearsals during the session.
     with patch("logging.config.fileConfig"):
         yield migrate_test_database(request)
@@ -741,22 +832,115 @@ def isolate_diagnostics_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, 'diagnostics_dir', str(tmp_path / 'diagnostics'))
 
 
+@pytest.fixture(autouse=True)
+def discard_inbox_model_data():
+    """A test that built the providers of the inbox's model path (``tests/intake_model_support.py``) made metering records
+    and model-read proposals. The 0198 downgrade refuses to discard them and the chain-wide downgrade tests meet them on a
+    database that earlier tests have used, so they are removed (with the owner's rights) after such a test."""
+    yield
+    support = sys.modules.get('tests.intake_model_support')
+    if support is not None and support.dirty:
+        support.dirty = False
+        from tests.invoice_model_support import discard_now
+        discard_now()
+
+
+def discard_user_invitations(*emails):
+    """Delete the invitations a test committed to ``emails``, as the owner.
+
+    The 0184 downgrade refuses to discard an invitation, and the whole-chain downgrade rehearsals of later modules
+    (``test_m7_dunning.py``, ``test_session_review_access.py``) run on a database that earlier modules have used."""
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+        with connection, connection.cursor() as cursor:
+            require_disposable_rehearsal_cursor(cursor)
+            cursor.execute('DELETE FROM public.user_invitation WHERE email=ANY(%s)', (list(emails),))
+
+
+@contextmanager
+def discarding_new_user_invitations():
+    """Delete, as the owner, the invitations that were committed while the block ran, and only those (#425).
+
+    For a module that cannot name its addresses. A row that exists when the block starts belongs to someone else and
+    stays, so the cleanup of one module never takes another module's rows with it."""
+    before = [str(row) for row in _row_ids('user_invitation')]
+    try:
+        yield
+    finally:
+        with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+            with connection, connection.cursor() as cursor:
+                require_disposable_rehearsal_cursor(cursor)
+                cursor.execute('DELETE FROM public.user_invitation WHERE NOT (id = ANY(%s::uuid[]))', (before,))
+
+
+# Tables in which a module leaves no row of its own behind (#425): a whole-chain downgrade rehearsal of a later
+# module refuses to discard the row, and the CI shards hide that order dependence. A module that commits such
+# rows removes them in its own teardown. Not listed: evidence the rehearsals project away themselves (levy
+# allocations, supersession markers, corrected ownership rows) and tables whose rows only count where they sit
+# in the shared organizations' budget window (AI runs); a table-wide check cannot tell a leftover from them.
+LEAVE_NO_ROWS_IN = ('user_invitation',)
+
+
+def _row_ids(table):
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT to_regclass(%s)', (f'public.{table}',))
+        if cursor.fetchone()[0] is None:
+            return set()
+        cursor.execute(f'SELECT id FROM public.{table}')
+        return {row[0] for row in cursor}
+
+
+@pytest.fixture(scope='module', autouse=True)
+def modules_leave_no_rows_that_break_later_modules(request):
+    """Fail at the end of the module that committed a row of ``LEAVE_NO_ROWS_IN`` and did not remove it."""
+    if target_url() or not _session_needs_database:
+        yield
+        return
+    before = {table: _row_ids(table) for table in LEAVE_NO_ROWS_IN}
+    yield
+    left = {table: len(_row_ids(table) - before[table]) for table in LEAVE_NO_ROWS_IN}
+    left = {table: count for table, count in left.items() if count}
+    if left:
+        pytest.fail(
+            f'{request.module.__name__} left committed rows behind ({left}); a later whole-chain downgrade rehearsal '
+            'refuses them. Remove them in the module\'s own teardown (#425).', pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def declaration_pages_with_text_use_the_text_layer():
+    """Since #499 a page whose text layer has fewer than ``declaration_text_min_chars`` characters goes to the
+    reading model. The pipeline tests that are not about reading use short synthetic pages: they keep the text
+    layer, and a test that wants a scan brings an image-only PDF or its own preflight.
+
+    No ``monkeypatch`` here: an autouse fixture that requests it would be set up before the engine fixture, so a
+    test's own patches would outlive that fixture's teardown."""
+    previous = settings.declaration_text_min_chars
+    settings.declaration_text_min_chars = 1
+    try:
+        yield
+    finally:
+        settings.declaration_text_min_chars = previous
+
+
 @pytest.fixture
 def configured_ai(seed_data):
     from tests.ai_settings_support import configure_ai
     for key in ('org_a_id', 'org_b_id'):
-        configure_ai(seed_data[key], model="gpt-5.6-luna", import_enabled=True, qa_enabled=True, monthly_limit_usd=None)
+        configure_ai(seed_data[key], model="gpt-5.6-luna", document_model="gpt-5.4-mini", import_enabled=True, qa_enabled=True, monthly_limit_usd=None)
     return configure_ai
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def inject_test_engine(run_migrations):
+async def inject_test_engine(request, run_migrations):
     """Replace the app's DB engine with a fresh one per test function.
 
     This avoids asyncpg event-loop mismatch: each test function gets
     its own event loop (pytest-asyncio default), so the engine must be
-    recreated to use the current loop.
+    recreated to use the current loop. Tests marked `no_db` never touch
+    the database, so no engine is injected for them.
     """
+    if request.node.get_closest_marker('no_db'):
+        yield
+        return
     global _test_app_rw_engine
     _test_app_rw_engine = create_async_engine(
         APP_RW_URL, pool_pre_ping=True, pool_size=10, max_overflow=5
@@ -776,6 +960,7 @@ async def inject_test_engine(run_migrations):
         with connection, connection.cursor() as cursor:
             cursor.execute("SELECT to_regclass('public.organization_ai_settings')")
             if cursor.fetchone()[0]:
+                cursor.execute('DELETE FROM public.organization_ai_confirmation')
                 cursor.execute('DELETE FROM public.organization_ai_settings')
     await review_engine.dispose()
     override_review_engine(None)
@@ -977,6 +1162,67 @@ async def client_unauth() -> AsyncGenerator[httpx.AsyncClient, None]:
     async with _api_test_client(
     ) as client:
         yield client
+
+
+# The authenticator secret of every factor that confirmed_second_factor gives out,
+# so a scenario can answer the code step of a later password sign-in.
+CONFIRMED_FACTOR_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+
+def confirm_second_factors(organization_id, *user_ids) -> list[tuple[str, str]]:
+    """Insert a confirmed factor (secret CONFIRMED_FACTOR_SECRET) for each user without one.
+
+    Returns the (organization, user) pairs it inserted, for release_second_factors.
+    """
+    import psycopg2
+
+    from app.services.second_factor_service import encrypt_secret
+
+    given: list[tuple[str, str]] = []
+    secret = encrypt_secret(uuid.UUID(str(organization_id)), CONFIRMED_FACTOR_SECRET)
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        for user_id in user_ids:
+            cursor.execute(
+                "INSERT INTO public.user_second_factor"
+                " (organization_id, user_id, secret_encrypted, confirmed, confirmed_at)"
+                " VALUES (%s, %s, %s, true, now())"
+                " ON CONFLICT (organization_id, user_id) DO NOTHING RETURNING id",
+                (str(organization_id), str(user_id), secret),
+            )
+            if cursor.fetchone():
+                given.append((str(organization_id), str(user_id)))
+    return given
+
+
+def release_second_factors(given: list[tuple[str, str]]) -> None:
+    import psycopg2
+
+    if given:
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+            for organization_id, user_id in given:
+                cursor.execute(
+                    "DELETE FROM public.user_second_factor WHERE organization_id = %s AND user_id = %s",
+                    (organization_id, user_id),
+                )
+
+
+@pytest.fixture
+def confirmed_second_factor():
+    """Give users a confirmed second factor for the length of one test.
+
+    Hosted mode lets an account without one reach only the enrolment routes
+    (issue #208). A test that acts as a seeded or world user in hosted mode
+    calls the returned function with the organization id and the user ids.
+    The rows it inserted are removed when the test ends, so the shared seed
+    users keep signing in with the password alone in every other test.
+    """
+    given: list[tuple[str, str]] = []
+
+    def confirm(organization_id, *user_ids) -> None:
+        given.extend(confirm_second_factors(organization_id, *user_ids))
+
+    yield confirm
+    release_second_factors(given)
 
 
 # ---------------------------------------------------------------------------

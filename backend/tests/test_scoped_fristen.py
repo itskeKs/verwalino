@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from sqlalchemy import text
 
-from tests.test_financial_scope_boundary import worker_tenant, scope_seed  # noqa: F401
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant, scope_seed as scope_seed
 from tests.test_scoped_account_statements import statement_fixture, client, mutate
 
 pytestmark = pytest.mark.asyncio
@@ -33,7 +33,11 @@ async def test_rental_monitor_limits_type_units_and_obligation_period(migrator_s
         assert bk[0]['due_date'] == '2026-12-31'
         assert not any(row['kind'].startswith('WEG') or row['kind'] == 'WIRTSCHAFTSPLAN' for row in rows)
         overdue = next(row for row in rows if row['kind'] == 'OFFENE_POSTEN')
-        assert overdue['detail'].startswith('24 '), overdue  # 12 rental + 12 advance months, one scoped unit
+        # 12 rental + 12 advance months of one scoped unit, less June's rent (100.00 + 900.00 were paid for it, one into
+        # each rental scope's account, and the lease's debt counts both) and less January's rent, which the 500.00 over
+        # June's rent settle (the oldest due open rent of 2025, #806): 24 - 2 = 22. (The lease runs since 1 January 2024;
+        # a surplus is set off within its calendar year, so 2024 takes none of it.)
+        assert overdue['detail'].startswith('22 '), overdue
         assert (await api.get('/api/fristen', params={'reference_date': '2026-12-31'})).status_code == 409
 
 
@@ -57,10 +61,12 @@ async def add_monitor_plan(ids, sphere, day=3, amount='600.00', *, start='2025-0
     params = {**ids, 'plan': uuid.uuid4(), 'sphere': ids[sphere], 'day': day, 'amount': amount,
         'start': date.fromisoformat(start), 'end': date.fromisoformat(end)}
     params['year'] = params['start'].year
+    # The plan line carries the plan's whole amount: the monthly amount for each calendar month of the period.
+    params['months'] = min(12, (params['end'].year - params['start'].year) * 12 + params['end'].month - params['start'].month + 1)
     await mutate(text("""INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,monthly_due_day,status,engine_version)
         VALUES (:plan,:org,:property,:year,:start,:end,:day,'draft','fixture')"""), params)
     await mutate(text("""INSERT INTO economic_plan_line(id,organization_id,economic_plan_id,line_type,owner_profile_id,unit_id,label,planned_amount,monthly_amount)
-        VALUES (gen_random_uuid(),:org,:plan,'OWNER_ADVANCE',:profile,:unit,'Resolved Hausgeld',CAST(:amount AS numeric) * 12,CAST(:amount AS numeric))"""), params)
+        VALUES (gen_random_uuid(),:org,:plan,'OWNER_ADVANCE',:profile,:unit,'Resolved Hausgeld',CAST(:amount AS numeric) * :months,CAST(:amount AS numeric))"""), params)
     await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,economic_plan_id,origin,reason,reviewed_by) VALUES (:org,:property,:sphere,:plan,'REVIEWED','Resolved monthly due day',:actor)"), params)
     await mutate(text("UPDATE economic_plan SET status='finalized' WHERE id=:plan"), params)
     return params['plan']
@@ -117,7 +123,8 @@ async def test_monitor_blocks_unclassified_inputs(migrator_session, scope_seed):
     async with client(ids) as api:
         response = await api.get('/api/fristen', params={'reference_date': '2025-12-31', 'accounting_scope_id': str(ids['scope'])})
         assert response.status_code == 409
-        assert 'unclassified' in response.json()['detail']
+        assert response.json()['detail']['code'] == 'SCOPE_ACCOUNT_UNCLASSIFIED'
+        assert '„Unreviewed“' in response.json()['detail']['message']
 
 
 async def test_partial_fiscal_year_requires_reviewed_coverage(migrator_session, scope_seed):

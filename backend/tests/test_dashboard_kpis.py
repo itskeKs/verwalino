@@ -1,14 +1,15 @@
 """T52: monthly assigned rent, historical arrears and explicit vacancy date."""
 import asyncio
 import uuid
+from decimal import Decimal
 
 import pytest
 import pytest_asyncio
 
 from tests.test_deposits import pay
-from tests.test_financial_scope_boundary import scope_seed, worker_tenant  # noqa: F401
+from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 
-from tests.test_rent_changes import rent_db, rent_world, api_client, post_change  # noqa: F401
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client, post_change
 
 ROOT = '/api/reports/dashboard-kpis'
 
@@ -107,7 +108,7 @@ async def test_dashboard_kpis_invalid_month_and_year(rent_world, values):
 async def kpi_world(rent_world):
     async with api_client(rent_world) as api:
         response = await api.post('/api/bank-accounts', json={
-            'property_id': str(rent_world['property']), 'account_type': 'LAUFEND', 'label': 'T52 rent'})
+            'property_id': str(rent_world['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'T52 rent'})
         assert response.status_code == 201, response.text
         rent_world['bank'] = response.json()['id']
     return rent_world
@@ -241,6 +242,154 @@ async def test_dashboard_kpis_mixed_property_with_complete_miet_scope_is_support
             'month': 10, 'accounting_scope_id': str(ids['scope'])})
         assert response.status_code == 200, response.text
         assert (response.json()['expected_rent'], response.json()['arrears']) == ('850.00', '8500.00')
+
+
+# ---------------------------------------------------------------------------
+# The arrears of a lease count every booked rent payment of it, whichever accounting scope's account received it
+# (#805, the rule of #803). The lease of `scoped_kpi_world` owes 700.00 rent and 150.00 advance a month from
+# January 2026: 8.500,00 by the end of October. June's rent was paid 100.00 into the account of `scope` and 900.00
+# into the account of `second_scope`.
+# ---------------------------------------------------------------------------
+async def two_scope_kpi_world(session, seed, *, grant_second=False):
+    """`scoped_kpi_world` plus a second rental scope of the whole property with its own account, committed."""
+    from datetime import date
+    from sqlalchemy import text
+    from tests.test_scoped_account_statements import add_payments, mutate
+    ids = await scoped_kpi_world(session, seed)
+    ids.update(profile=ids['tenant'], second_scope=uuid.uuid4(), second_bank=uuid.uuid4())
+    for statement in (
+        "INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,valid_to,whole_property,origin,created_by) VALUES (:second_scope,:org,:property,'MIET','Second statement sphere','2025-01-01','2026-12-31',true,'REVIEWED',:actor)",
+        "INSERT INTO bank_account(id,organization_id,property_id,account_type,label) VALUES (:second_bank,:org,:property,'LAUFEND','Second account')",
+        "INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,bank_account_id,origin,reason,reviewed_by) VALUES (:org,:property,:second_scope,:second_bank,'REVIEWED','KPI fixture',:actor)",
+    ) + (("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:second_scope,:clerk,ARRAY['read'],:actor,'Read the second scope')",)
+         if grant_second else ()):
+        await mutate(text(statement), ids)
+    june = {'year': 2026, 'month': 6, 'value_date': date(2026, 6, 1)}
+    await add_payments(ids,
+        {**june, 'amount': '100.00', 'bank': ids['bank'], 'scope': ids['scope']},
+        {**june, 'amount': '900.00'})
+    return ids
+
+
+def kpi_params(ids, key='scope', month=10):
+    return {'property_id': str(ids['property']), 'year': 2026, 'month': month, 'accounting_scope_id': str(ids[key])}
+
+
+@pytest.mark.asyncio
+async def test_dashboard_arrears_count_a_payment_made_into_another_scope_and_equal_the_open_items(migrator_session, scope_seed, seed_data):
+    from tests.test_property_year_report import client
+    ids = await two_scope_kpi_world(migrator_session, scope_seed, grant_second=True)
+    # A lease of another organization with its own payment never changes this organization's figures.
+    from tests.test_lease_payments_outside_scope import foreign_lease
+    await foreign_lease(ids, seed_data['org_b_id'])
+    period = {'period_start': '2026-01-01', 'period_end': '2026-10-31'}
+    async with client(ids) as api:
+        for key in ('scope', 'second_scope'):
+            response = await api.get(ROOT, params=kpi_params(ids, key))
+            assert response.status_code == 200, response.text
+            # 10 x (700.00 + 150.00) owed, 100.00 + 900.00 paid for June: 7.500,00, whichever scope is read.
+            assert (response.json()['expected_rent'], response.json()['arrears'], response.json()['arrears_count']) == ('850.00', '7500.00', 1), key
+            items = await api.get(f"/api/payments/open-items/lease/{ids['lease']}",
+                                  params={**period, 'accounting_scope_id': str(ids[key])})
+            assert items.status_code == 200, items.text
+            assert sum(Decimal(row['open_amount']) for row in items.json()) == Decimal(response.json()['arrears']), key
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('booked_in', ['scope', 'second_scope'])
+async def test_dashboard_arrears_follow_the_rules_of_a_statement_whichever_scope_booked_a_payment(migrator_session, scope_seed, booked_in):
+    from datetime import date
+    from tests.test_property_year_report import client
+    from tests.test_scoped_account_statements import add_payments
+    ids = await two_scope_kpi_world(migrator_session, scope_seed)
+    where = {'bank': ids['bank'] if booked_in == 'scope' else ids['second_bank'], 'scope': ids[booked_in]}
+    june = {'year': 2026, 'month': 6, 'value_date': date(2026, 6, 1)}
+    original, storno = uuid.uuid4(), uuid.uuid4()
+    await add_payments(
+        ids,
+        {**where, **june, 'amount': '200.00', 'direction': 'OUT'},                                            # a refund reduces what was paid
+        {**where, **june, 'amount': '777.00', 'status': 'draft'},                                             # not booked
+        {**where, **june, 'id': original, 'amount': '333.00', 'reversed_by': storno},                         # a reversed payment ...
+        {**where, **june, 'id': storno, 'amount': '333.00', 'direction': 'OUT', 'reverses': original},        # ... and its reversal
+        {**where, **june, 'amount': '3000.00', 'type': 'KAUTION'},                                            # deposit
+        {**where, **june, 'amount': '888.00', 'type': 'NACHZAHLUNG'},                                         # not rent
+        {**where, 'year': 2026, 'month': 11, 'value_date': date(2026, 11, 1), 'amount': '444.00'},            # a month after October
+        {**where, 'year': None, 'month': None, 'value_date': date(2026, 6, 2), 'amount': '555.00'},           # no assigned month
+    )
+    async with client(ids) as api:
+        response = await api.get(ROOT, params=kpi_params(ids))
+        assert response.status_code == 200, response.text
+        # 8.500,00 owed; paid 100.00 + 900.00 - 200.00 = 800.00 for June; nothing else counts: 7.700,00.
+        assert response.json()['arrears'] == '7700.00'
+
+
+@pytest.mark.asyncio
+async def test_dashboard_gives_a_member_without_a_grant_for_the_other_scope_nothing_but_the_figures(migrator_session, scope_seed):
+    from tests.test_property_year_report import client
+    from tests.test_scoped_account_statements import fetch
+    from app.services.dashboard_kpi_service import DashboardKpis
+    ids = await two_scope_kpi_world(migrator_session, scope_seed)
+    hidden = await fetch('SELECT id::text FROM payment WHERE bank_account_id=:second_bank', ids)
+    async with client(ids) as api:
+        response = await api.get(ROOT, params=kpi_params(ids))
+        assert response.status_code == 200, response.text
+        assert set(response.json()) == set(DashboardKpis.model_fields)
+        for secret in (hidden, str(ids['second_bank']), str(ids['second_scope']), 'Second account', 'Second statement sphere', '2026-06-01'):
+            assert secret not in response.text, secret
+        assert response.json()['arrears'] == '7500.00'
+        # The second scope itself stays closed to this member.
+        assert (await api.get(ROOT, params=kpi_params(ids, 'second_scope'))).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_dashboard_shows_no_arrears_for_money_no_scope_classifies_instead_of_counting_it_as_zero(migrator_session, scope_seed):
+    from tests.test_property_year_report import client
+    from tests.test_scoped_account_statements import add_payments, mutate
+    from sqlalchemy import text
+    ids = await two_scope_kpi_world(migrator_session, scope_seed)
+    ids['legacy_bank'] = uuid.uuid4()
+    await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label) VALUES (:legacy_bank,:org,:property,'LAUFEND','Legacy account')"), ids)
+    await add_payments(ids, {'amount': '250.00', 'scope': None, 'bank': ids['legacy_bank'], 'year': 2026})
+    async with client(ids) as api:
+        response = await api.get(ROOT, params=kpi_params(ids))
+        assert response.status_code == 409, response.text
+        assert 'arrears' not in response.json()
+
+
+@pytest.mark.asyncio
+async def test_dashboard_reads_the_payments_of_other_scopes_in_one_query_whatever_the_number_of_leases(migrator_session, scope_seed):
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+    from tests.test_property_year_report import client
+    from tests.test_scoped_account_statements import mutate
+    from sqlalchemy import text
+    ids = await two_scope_kpi_world(migrator_session, scope_seed)
+    statements = []
+
+    def record(connection, cursor, statement, *rest):
+        statements.append(statement)
+
+    async def outside_reads():
+        statements.clear()
+        event.listen(Engine, 'before_cursor_execute', record)
+        try:
+            async with client(ids) as api:
+                response = await api.get(ROOT, params=kpi_params(ids))
+        finally:
+            event.remove(Engine, 'before_cursor_execute', record)
+        assert response.status_code == 200, response.text
+        return response.json(), sum('lease_payments_outside_scope' in statement for statement in statements)
+
+    one, reads = await outside_reads()
+    assert (one['arrears'], reads) == ('7500.00', 1)
+    # Five more units with a lease each, vacant of payments: still one read of other scopes' payments.
+    for number in range(5):
+        params = {**ids, 'extra_unit': uuid.uuid4(), 'number': f'E{number}'}
+        await mutate(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:extra_unit,:org,:property,:number,'WOHNUNG')"), params)
+        await mutate(text("""INSERT INTO lease_agreement(organization_id,unit_id,tenant_profile_id,valid_from,base_rent,advance_payment)
+            VALUES (:org,:extra_unit,:tenant,'2026-01-01',100,0)"""), params)
+    six, reads = await outside_reads()
+    assert (six['arrears'], reads) == ('12500.00', 1)
 
 
 @pytest.mark.asyncio

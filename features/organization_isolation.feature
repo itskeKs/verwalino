@@ -13,6 +13,11 @@ Feature: Organization isolation
     When Verwaltung Alpha changes its personal design
     Then Verwaltung Beta keeps its personal design
 
+  Scenario: Reusing another organization's sign-in address is refused exactly like an own-organization duplicate
+    When the administrator of "Verwaltung Beta" tries to create one user with an own-organization address and one with Alpha's administrator address
+    Then both attempts are refused with the same generic receipt
+    And Alpha's administrator can still sign in
+
   Scenario: Another organization cannot read or replace household history
     Given a unit with saved household history belongs to Verwaltung Alpha
     When Verwaltung Beta tries to read or replace that unit's households
@@ -27,6 +32,11 @@ Feature: Organization isolation
     Given a payment, economic plan and annual WEG settlement belong to Verwaltung Alpha
     When Verwaltung Beta opens those financial details and their input-owner list
     Then the foreign financial records have the same German explanation as missing records
+
+  Scenario: Another organization cannot read or book the Hausgeld of a finalized plan
+    Given a payment, economic plan and annual WEG settlement belong to Verwaltung Alpha
+    When Verwaltung Beta tries to read and book the monthly Hausgeld of Alpha's plan
+    Then the plan looks missing for both requests and Alpha has no booked Hausgeld month
 
   Scenario: Another organization cannot read an owner's due-date schedule
     Given a payment, economic plan and annual WEG settlement belong to Verwaltung Alpha
@@ -134,6 +144,33 @@ Feature: Organization isolation
     And the old session is no longer valid
     And the other organization's administrator remains signed in
 
+  Scenario: An invitation stays inside its own organization
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a test mailbox for invitations
+    When the administrator invites "kollegin@example.test" as "CLERK"
+    Then the test mailbox receives an invitation with a single-use link valid for 72 hours
+    When the administrator of "Verwaltung Beta" lists the pending invitations
+    Then they see no invitation for the invited address
+    When they try to revoke and resend the invitation
+    Then the invitation is not found either way
+    When the administrator of "Verwaltung Alpha" lists the pending invitations
+    Then the invited address is still pending
+
+  Scenario: An invitation refuses an address that belongs to another organization
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And a test mailbox for invitations
+    When the administrator invites the address of "Verwaltung Beta"'s administrator
+    Then the invitation is refused like an address of the own organization
+    And no invitation is pending and no mail is sent
+
+  Scenario: An organization cannot tell from its answers that another organization invited an address
+    Given a test mailbox for invitations
+    When the administrator of "Verwaltung Alpha" invites a new address and sends the invitation again twice
+    Then the address has received 3 invitation mails
+    When the administrator of "Verwaltung Beta" invites that address and, for comparison, an address nobody invited
+    Then both invitations are answered and listed alike
+    And the address receives no fourth invitation mail
+
   Scenario: An organization archive cannot be downloaded by another organization
     Given a separate organization has rental records and an original for export
     When its administrator downloads the organization archive
@@ -141,7 +178,7 @@ Feature: Organization isolation
     And the archive contains no credentials or data of the other organization
 
   Scenario: Import and deletion cancellation affect only the destination organization
-    Given a separate organization has rental records and an original for export
+    Given a separate organization has rental records for export
     When its administrator downloads the organization archive
     And the archive is imported into an empty organization
     And the destination administrator confirms and revokes deletion
@@ -157,6 +194,11 @@ Feature: Organization isolation
     When the manager creates the roof repair levy due on 1 July 2026
     And Verwaltung Beta tries to create, read and link that special levy
     Then the special levy authority is not found and its frozen obligation is unchanged
+
+  Scenario: Another organization cannot link a resolution to an annual WEG statement
+    Given Verwaltung Alpha has finalized an annual WEG statement and its owners' meeting accepted it
+    When Verwaltung Beta tries to link that resolution to the statement
+    Then the statement looks missing to Verwaltung Beta and still has no resolution
 
   Scenario: A bank debit cannot cover another organization's cost
     Given each organization has a confirmed cost and an outgoing bank debit
@@ -179,3 +221,18 @@ Feature: Organization isolation
     Given Verwaltung Alpha has configured its own AI model
     When Verwaltung Beta tries to read and change Alpha's AI settings
     Then the AI settings are reported missing and Alpha keeps its model
+
+  Scenario: Another organization cannot correct or end an ownership entry
+    Given an owner's ownership entry for a unit belongs to Verwaltung Alpha
+    When Verwaltung Beta tries to correct that ownership entry
+    Then the ownership entry is not found and Verwaltung Alpha's entry stays as entered
+
+  Scenario: Another organization cannot read legal document assents
+    Given a hosted signup's legal document assent belongs to Verwaltung Alpha
+    When Verwaltung Beta asks for the legal document assents
+    Then Verwaltung Beta sees none of Alpha's assents and Alpha keeps its own
+
+  Scenario: Non-administrators do not read legal document assents
+    Given a hosted signup's legal document assent belongs to Verwaltung Alpha
+    When a clerk of Verwaltung Alpha asks for the legal document assents
+    Then the clerk is refused and the administrator still sees the assents

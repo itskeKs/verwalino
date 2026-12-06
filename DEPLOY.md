@@ -165,15 +165,19 @@ those bytes. No background deletion or retention override is added.
 Monthly model costs reuse the Q&A reservation ledger and declaration extraction
 runs. Running imports reserve their entire existing per-import ceiling; completed
 runs use their recorded cost. Active or expired Q&A reservations retain their
-worst-case charge until trustworthy final accounting. A shared organization lock
+worst-case charge until trustworthy final accounting, except that a question whose
+request provably never left the host (the name did not resolve, the endpoint guard
+refused the address or the connection could not be made) is finalized at zero: an
+unreachable provider does not use up the allowance. A timeout or any failure after the
+request may have been written keeps the reservation. A shared organization lock
 serializes admission across properties, processes, and both features. Crashed
 work can therefore conservatively consume the allowance until reconciled by the
 existing worker lifecycle; restarting does not reset it. Calendar-month accounting
 includes work that crosses into the current month. Old-month reservations whose
 leases expired before this month do not consume the new month's allowance. Existing per-call/token limits
 continue to bound actual requests. Refusals return **409** with “Das monatliche
-KI-Budget ist ausgeschöpft. Bitte wenden Sie sich an den Betreiber.” Worker-side
-and HTTP refusals use `ORGANIZATION_AI_BUDGET_EXCEEDED`.
+KI-Budget Ihrer Organisation ist ausgeschöpft. Bitte passen Sie das Limit in den
+Einstellungen an.” Worker-side and HTTP refusals use `ORGANIZATION_AI_BUDGET_EXCEEDED`.
 
 Before enabling hosted quotas on an existing document store, apply **0146** and
 run this one-time reconciliation for each existing organization, with its usual
@@ -253,7 +257,7 @@ read, rotate, provision and clean up requests and refuse tenant-context calls.
 SMTP failure keeps the pending request,
 returns the same response and permits retry after the cooldown; SMTP acceptance
 is not proof of recipient delivery. Hosted signup acceptance submits over real SMTP
-to a digest-pinned Mailpit service in the test compose and in every CI backend shard. Its shared
+to a digest-pinned Mailpit service in the test compose and in every CI backend shard and hosted scenario job. Its shared
 BDD fixture reads back recipient, sender, subject and the link's token through the
 HTTP API, then confirms with the emailed token. Missing Mailpit fails acceptance;
 FakeSMTP remains in unit tests. See [test setup](features/README.md#running).
@@ -263,6 +267,33 @@ name-reuse behavior. Successful confirmation deletes the pending signup data;
 the address can register again if its organization and user have been removed.
 Every 100th signup per worker opportunistically deletes at most 100 requests
 expired for more than seven days, in a separate best-effort transaction.
+Independently of that traffic, the always-deployed hosted declaration worker
+(`declaration-worker`) calls the same bounded cleanup at most once every 60
+seconds per worker process, only in hosted mode: one bounded call
+(`lock_timeout` 100 ms, `statement_timeout` 1 s, at most 100 rows with
+`FOR UPDATE SKIP LOCKED`) after each import cycle. A failure logs one bounded
+line without addresses, does not delay import work and is retried after the
+same interval. Eligibility is unchanged: a request becomes eligible after its 24-hour token
+validity plus seven more days. Token validity is never reported as physical
+erasure and no deletion on a specific day is promised; the guarantee is that a
+quiet hosted instance no longer retains never-confirmed addresses indefinitely.
+
+## Hosted retention limits
+
+The hosted privacy notice promises concrete retention limits. The product
+enforces the sign-up row itself; the remaining rows are operations duties on
+the host:
+
+| Data | Limit | Enforced by | Where to read the effective value | Checked by | Last checked |
+| --- | --- | --- | --- | --- | --- |
+| Never-confirmed sign-up request | automatic deletion | Product: bounded cleanup in the hosted declaration worker (see above), at most 100 rows per call, 24 h token validity plus 7 days | worker log (`result=SIGNUP_CLEANUP removed=…`), unit tests | product tests in CI | each CI run |
+| Server and container logs | 14 days from creation | Operations: today the compose `local` log driver is size-bound only (`max-size 10m`, `max-file 3`, `infra/docker-compose.yml:5-9`), so age is not enforced and quiet-instance logs outlive 14 days. Hosted requirement: run the hosted services with the `journald` log driver and set `MaxRetentionSec=14day` in a drop-in under `/etc/systemd/journald.conf.d/`, so journald vacuuming enforces the age (restart `systemd-journald` to apply; `docker logs` is then unavailable for those services, read with `journalctl CONTAINER_NAME=…`) | `systemd-analyze cat-config systemd/journald.conf` shows the configured value; `journalctl --vacuum-time=14day` deletes older entries at once | owner, at every hosted release | not yet |
+| Error reports in the tracker | 30 days from creation | Operations: event retention configured in the tracker project behind `HV_ERROR_TRACKING_DSN`; the product sends no personal data (scrubber) | tracker project retention setting | owner, at every hosted release | not yet |
+| Closed support requests | 90 days after closure | Operations: the support mailbox policy; the product stores no support requests | support mailbox retention setting | owner, at every hosted release | not yet |
+
+Nothing in this repository configures the journald driver or rotates logs by
+age: the journald drop-in is a host-side setup step. Until the log row above is
+checked on the host, the 14-day statement must not be published.
 
 ## Login lockout and proxy trust
 
@@ -293,6 +324,16 @@ A WARNING includes the HMAC key hash and a server-generated request id, never ra
 email/IP. HMAC-SHA256 uses a pepper derived from the existing `HV_SESSION_SECRET`;
 rotating that secret clears effective throttling state (old rows age out), as
 well as invalidating existing session cookies. No new secret setting is needed.
+
+The second factor derives its storage key from the same `HV_SESSION_SECRET`
+(like the organization AI key): rotating the secret, or restoring a backup or
+staging copy under different secrets, makes every stored TOTP secret
+undecryptable and every recovery-code hash unmatchable. Sign-in with the code
+then receives the same generic refusal as a wrong code (no 500), and every
+affected account needs its second factor reset: an OWNER_ADMIN resets a
+colleague's factor in the user administration, and the operator resets a sole
+administrator with the [`reset-second-factor` command](#second-factor-reset-by-the-operator);
+each person enrols again. There is no recovery of the old factor material.
 The German login message is unchanged.
 
 Native IPv6 addresses share a /64 throttle key; IPv4-mapped IPv6 maps to IPv4.
@@ -341,18 +382,88 @@ bots without effects on both signup and resend; confirmation has no honeypot.
 `downgrade()` of 0142 refuses while rows exist; operators must
 delete the `auth_throttle` rows first.
 
+## Second-factor reset by the operator
+
+A sole `OWNER_ADMIN` who lost the authenticator **and** the recovery codes cannot
+sign in, and no administrator inside the organization can reset the factor. The
+same happens to a sole administrator after the deployment's secret changed
+(see above). The operator removes the factor on the host with the admin CLI; no
+web route exists. The command needs only the **migrator** connection
+(`HV_DATABASE_URL_SYNC`), not the session secret. The `bootstrap` service of the
+installer's Compose project already starts `python -m app.admin_cli`, so its
+arguments follow the service name. Compose requires three values for the
+`app` service even when only `bootstrap` runs; the installer exports them the
+same way. On a portable installation in local HTTP mode, from the checkout
+(`.env.selfhost`, or the file named by `VERWALINO_CONFIG`):
+
+```sh
+VERWALINO_ALLOWED_HOSTS=localhost,127.0.0.1 VERWALINO_COOKIE_SECURE=false \
+VERWALINO_COOKIE_NAME=hv_session \
+docker compose --project-name verwalino --env-file .env.selfhost \
+  -f infra/docker-compose.yml --profile ops \
+  run --rm --no-deps -T bootstrap reset-second-factor \
+  --email admin@example.org --reason "<date, channel, ticket>"
+```
+
+With HTTPS mode use `VERWALINO_ALLOWED_HOSTS=<domain>,localhost,127.0.0.1`,
+`VERWALINO_COOKIE_SECURE=true` and `VERWALINO_COOKIE_NAME=__Host-hv_session`.
+On the hosted server (production project `verwalino`, checkout
+`/srv/verwalino/app`):
+
+```sh
+cd /srv/verwalino/app
+VERWALINO_ALLOWED_HOSTS=app.verwalino.de,localhost,127.0.0.1 \
+VERWALINO_COOKIE_SECURE=true VERWALINO_COOKIE_NAME=__Host-hv_session \
+docker compose --project-name verwalino \
+  --env-file /srv/verwalino/config/.env.selfhost \
+  -f infra/docker-compose.yml --profile ops \
+  run --rm --no-deps -T bootstrap reset-second-factor \
+  --email admin@example.org --reason "<date, channel, ticket>"
+```
+
+Inside a backend container or checkout whose `HV_DATABASE_URL_SYNC` names the
+migrator, the same command is
+`python -m app.admin_cli reset-second-factor --email ... --reason ...`, like the
+`unlock` calls above.
+
+The address is normalized like at sign-in. In one transaction the command
+removes the account's second factor (also an unfinished enrolment) and its
+recovery codes, raises the account's `session_version` so that every session
+opened before it ends, and writes one audit event `OPERATOR_RESET_SECOND_FACTOR`
+for the account's organization, without an acting user, with the time and the
+stated reason. The reason names the request (date, channel, ticket reference),
+never a person's name or contact detail, a code, a secret or a password: the
+audit event is retained after the organization is erased, and erasure scrubs only
+identifiers it knows, not free text. It has 1 to 500 characters and no control
+characters (newline, tab, escape); the command refuses such a value before it
+connects.
+An unknown address changes nothing and exits with status 1; an account without a
+second factor is reported and left unchanged, without an event. The audited
+reset function of the application accepts only the interactive runtime, which is
+why the operator path is the migrator, like the other admin commands; no grant
+is widened.
+
+In the hosted offer the account has to enrol again before it reaches the
+application; self-hosted, the password alone signs in again (the factor stays
+optional). Hosted operators run the command only after the request came from the
+account's own sign-in address and was confirmed through the second contact stated
+in the legal notice; self-hosted, whoever has shell access to the host decides.
+An account that is also locked by failed attempts additionally needs
+`unlock --email` (see [Login lockout and proxy trust](#login-lockout-and-proxy-trust)).
+
 ## Install in one command
 
 For a **new** Linux server or macOS/Linux laptop with Bash, OpenSSL, Docker
-Engine/Desktop, Compose **v2 >= 2.24**, `curl` or `wget`, and `sha256sum` or
+Engine/Desktop, Compose **>= 2.24**, `curl` or `wget`, and `sha256sum` or
 `shasum`. Docker must already be running and accessible to your user. The
 script does not use sudo or install system packages. Choose a Docker context
 without an existing Verwalino installation; only one installation per context
 is supported. Do not run this on an existing production host.
 
-**Release preparation:** these commands work once the maintainer publishes the
-first stable tag with installer assets and enables anonymous repository/release
-and GHCR access. No published version or fresh-VM success is claimed here.
+**Release status:** this command is the intended way to self-host. Published releases
+carry the installer assets, and the image on GHCR can be pulled without a login. The clean-host acceptance of this path, started
+from `install.sh` on a fresh VM and carried through browser setup, sign-in and
+restart, is not claimed here (#6).
 
 On a laptop, open Docker Desktop first, then run:
 
@@ -420,7 +531,11 @@ bash scripts/self-host.sh stop   # Keeps all data.
 ### Release assets and manual verification
 
 Each stable GitHub Release carries flat assets; the installer arranges them
-into the directory layout the unchanged helper and Compose file require:
+into the directory layout the helper and Compose file require. The helper reads
+nothing else from the installation directory except what it creates itself (the
+private configuration and `backups/`); `backup`, `update` and `restore` run their
+archive code from the app image. The helper of v0.1.0 to v0.5.0 did not: see
+[Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
 | Release asset | Installed path | Verification |
 | --- | --- | --- |
@@ -469,9 +584,9 @@ cosign runs. The online path lets cosign obtain its trust roots online.
 asset or registry-discovery requests from the wrapper. The subsequent `start`
 still uses Compose's pull and needs registry access, including GHCR for the
 app and the PostgreSQL/optional Caddy image sources. The unchanged helper does
-not provide fully air-gapped image provisioning. The first
-release publication, anonymous downloads/pulls, fresh-VM setup/login/restart,
-and real domain/TLS run remain maintainer acceptance steps.
+not provide fully air-gapped image provisioning. The fresh-VM
+setup/login/restart run from `install.sh` and the real domain/TLS run remain
+maintainer acceptance steps (#6).
 
 ## Install matrix
 
@@ -543,7 +658,7 @@ artifacts with run URL/OS provenance in a separately authorized issue-writing
 context. No issue-filing step is active yet.
 
 To reproduce locally, use a **new disposable Linux VM**, with Bash 5, Python 3,
-OpenSSL, curl, netcat-openbsd, Docker and Compose v2 >= 2.24. Never use the
+OpenSSL, curl, netcat-openbsd, Docker and Compose >= 2.24. Never use the
 production host or this project's test database. In the VM console, check out
 the revision to test and execute the workflow's native image build and
 runner-local TLS registry steps (substitute a private temporary directory for
@@ -587,10 +702,9 @@ bash scripts/self-host.sh start
 No host Python, Node, uv, API key, external proxy network or SMTP account is
 required. By default, `start` builds the checked-out Dockerfile (including its
 frontend checks). The release workflow publishes to `ghcr.io/itskeks/verwalino`
-for `linux/amd64` and `linux/arm64`; the first published release and native arm64
-installation still need maintainer acceptance. Once a release is available,
-[find and verify its digest](#published-image-verification) before selecting it
-on first init:
+for `linux/amd64` and `linux/arm64`; the native arm64 installation still needs
+maintainer acceptance. [Find and verify a release's digest](#published-image-verification)
+before selecting it on first init:
 
 ```bash
 bash scripts/self-host.sh init --image 'ghcr.io/itskeks/verwalino@sha256:<64-hex-digest>'
@@ -645,7 +759,9 @@ loopback diagnostic listener remains published, but use the HTTPS URL to log
 in. Uvicorn trusts forwarded headers only from the dedicated private proxy
 subnet (default `172.30.97.0/28`). If it conflicts with a host/VPN/Docker route,
 choose an unused aligned private /24 through /28 at init with
-`--proxy-subnet 192.168.240.0/28`. The script reports certificate provisioning
+`--proxy-subnet 192.168.240.0/28`; `doctor` reports an overlap with an existing
+Docker network before `start`, and an installation that exists already follows
+[Changing the proxy subnet](#changing-the-proxy-subnet). The script reports certificate provisioning
 as pending, not as a successful TLS/Internet reachability check. The stock
 Caddy configuration relies on the persistent application login limiter described
 above; it does not replicate Traefik's separate alpha middleware.
@@ -739,6 +855,60 @@ Configure SPF, DKIM and DMARC for the sender domain with your mail provider;
 SMTP acceptance does not prove delivery. See [document SMTP](#optional-document-smtp-t47-no-deployment-authorization)
 for the application's mail behavior and local synthetic testing limits.
 
+### Changing the proxy subnet
+
+The proxy subnet (`VERWALINO_PROXY_SUBNET`, default `172.30.97.0/28`) is the range of
+the dedicated Docker network `verwalino_proxy`, the only range from which the app trusts
+forwarded headers. Docker refuses to create that network when another network already
+holds an overlapping range, and `start` finds out only after the migration, with
+`Pool overlaps with other one on this address space`. `doctor` compares the range with
+every other Docker network first and reports `FEHLER Proxy-Subnetz` with the name and
+range of the overlapping network.
+
+`init --proxy-subnet` applies only when `init` writes a new configuration, and `init`
+never changes an existing one. Every other command reads the key `VERWALINO_PROXY_SUBNET`
+from the private configuration (`.env.selfhost`), so a new range for an existing
+installation is a one-line edit of that file (keep its mode 0600). Choose an
+aligned private IPv4 /24 through /28 inside `10.0.0.0/8`, `172.16.0.0/12` or
+`192.168.0.0/16` that no Docker network, VPN or route of the host uses, for example
+`192.168.240.0/28`. The ranges Docker holds:
+
+```bash
+docker network ls -q | xargs docker network inspect --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
+
+**The installation has never been started** (Docker has no `verwalino_proxy` network yet):
+
+1. Set `VERWALINO_PROXY_SUBNET` in `.env.selfhost` to the free range.
+2. Run `bash scripts/self-host.sh doctor`; it no longer reports `FEHLER Proxy-Subnetz`.
+3. Run `bash scripts/self-host.sh start`.
+
+**The installation has been started before** (the network `verwalino_proxy` exists with
+the range it was created with; `doctor` leaves that network out of the comparison, so it
+does not notice that the key and the existing network differ):
+
+1. Run `bash scripts/self-host.sh stop`, so that no container uses the network.
+2. Set `VERWALINO_PROXY_SUBNET` in `.env.selfhost` to the free range.
+3. Run `bash scripts/self-host.sh doctor`. It compares the range with every Docker
+   network except `verwalino_proxy`, including the installation's other networks
+   (`verwalino_backend`, `verwalino_egress`). When it reports `FEHLER Proxy-Subnetz`,
+   repeat step 2 with another range and run `doctor` again; go on only after
+   `OK Proxy-Subnetz`. The installation stays stopped meanwhile.
+4. Remove the old network with `docker network rm verwalino_proxy`, so that `start`
+   creates it with the new range. Compose 5.5.0 also replaces a network whose range
+   changed by itself; older releases down to the supported 2.24 were not tested for that,
+   and removing the network first works either way.
+5. Run `bash scripts/self-host.sh start`.
+6. `docker network inspect verwalino_proxy --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'`
+   prints the new range and the app answers at the URL `start` printed.
+
+These steps were run in local mode with Docker 29.8.2 and Compose 5.5.0; `start`
+recreated the app container on the new network. They were not run in HTTPS mode.
+
+None of these steps touches the database, documents or certificate volumes. The range
+is part of the configuration fingerprint, so restoring a backup made before the change
+asks for the usual confirmation.
+
 ### Portable troubleshooting: start with doctor
 
 Run `bash scripts/self-host.sh doctor` first when installation or startup fails.
@@ -755,6 +925,7 @@ reported explicitly; a warning is not proof that the installation works.
 | Port occupancy | Foreign listener on the configured HTTP port, or on 80/443 in HTTPS mode | Install `ss`, `lsof` or `nc` when inspection is unavailable; identify conflicting services before changing their listeners |
 | Free disk | Less than **2 GiB** available | Less than **10 GiB**: free space before backups/updates. Both thresholds use binary GiB (1,048,576 KiB); exactly 2 GiB warns, exactly 10 GiB passes |
 | Containers (`db`, `app`, HTTPS `caddy`) | Restarting, unhealthy, dead or paused | Missing, exited, starting, missing healthcheck or status unavailable: use the printed `start` and scoped `logs` commands |
+| Proxy subnet | An IPv4 range of another Docker network overlaps `VERWALINO_PROXY_SUBNET`; the installation's own `proxy` network is not compared | Docker's networks or the subnet cannot be read: compare `docker network ls` ranges by hand. A change of range: [Changing the proxy subnet](#changing-the-proxy-subnet) |
 | Migration state | Database revision newer than the configured image's release target | Behind: back up, then `start` migrates. Empty/missing version table: not initialized yet, run `start`. Unknown/ambiguous/query failure or unavailable image target: inspect config/image/logs |
 | First organization | — | Count zero: `bash scripts/self-host.sh admin --org NAME --email EMAIL`. An unreadable database/count also warns |
 | HTTPS domain and DNS | Invalid domain or no A/AAAA records | Missing DNS tools, unknown public host address or any address mismatch: compare A/AAAA and the public destination manually; proxies, NAT/elastic IPs and `/etc/hosts` can explain a mismatch. Check for stale AAAA records |
@@ -769,6 +940,11 @@ Port checks try `ss`, `lsof`, then `nc`. An existing listener is accepted as own
 only when the running service belongs to this checkout's Compose file and
 publishes the expected port. HTTPS checks inspect ports 80/443; HTTP checks
 inspect the configured `VERWALINO_PORT`.
+
+The proxy subnet check reads Docker's networks with one `docker network ls -q` and one
+`docker network inspect` and compares IPv4 ranges. It identifies the installation's own
+network by its Compose labels (project `verwalino`, network `proxy`), not by its name.
+Host routes, VPNs and IPv6 ranges are not compared.
 
 DNS uses `getent` (A/AAAA), `dig`, or `host`, in that availability order. Public
 host addresses come from `ip` or `ifconfig`; private/NAT addresses cannot prove
@@ -799,6 +975,9 @@ bash scripts/self-host.sh restore /private/backups/verwalino-backup-20261030T120
 bash scripts/self-host.sh start
 ```
 
+An installation made by `install.sh` from a release up to v0.5.0 needs its script or a workaround
+first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
+
 `backup` works with the app and database running. It writes one private (0600)
 `verwalino-backup-YYYYMMDDTHHMMSSZ.tar`, prints its absolute path and size in
 bytes, and never overwrites a same-named archive. Its three members are:
@@ -806,8 +985,9 @@ bytes, and never overwrites a same-named archive. Its three members are:
 - `db.dump`: a consistent PostgreSQL custom-format snapshot (`pg_dump -Fc`),
   executed inside this installation's `db` container as `app_migrator`.
 - `documents.tar.gz`: the documents volume copied **after** the database dump.
-  A one-shot app-image helper overrides the web entrypoint, starts no dependent
-  services, and uses the existing project-owned documents volume. Concurrent
+  A one-shot app-image helper (`python -m app.selfhost_backup`, run from the image,
+  not from a file of the installation directory) overrides the web entrypoint,
+  starts no dependent services, and uses the existing project-owned documents volume. Concurrent
   uploads can add later files; deletions between the dump and the documents copy
   can leave restored database rows pointing at missing files. Run backup when no
   one uploads or deletes documents. For a cold backup, stop the app first, then
@@ -823,10 +1003,10 @@ bytes, and never overwrites a same-named archive. Its three members are:
 The helper runs as root with only `CHOWN` and `DAC_OVERRIDE` added to the app's
 otherwise dropped capabilities, so it can access the private staging bind and
 restore app-owned files (UID/GID 10001). It uses the app image's Python; host
-Python is not required. An image without the document helpers fails with an
-update instruction. If rootless Docker or user-namespace remapping prevents host
-ownership changes, the helper warns; publication copies the archive privately
-if hard-linking is refused. The archive contains application data, including account
+Python is not required. An image without the archive module or the document
+helpers fails with `image predates backup support; update the image first`. If
+rootless Docker or user-namespace remapping prevents host ownership changes, the
+helper warns; publication copies the archive privately if hard-linking is refused. The archive contains application data, including account
 and session data; protect it accordingly. Installation passwords, session signing
 secret and the private configuration file are **not** included. Neither are
 PostgreSQL roles/passwords, container images, Caddy state/certificates or external
@@ -913,10 +1093,11 @@ The source receives the released migrations and synthetic records; both owned
 databases are dropped on exit. The shared database is neither reset nor seeded.
 Ordinary test runs skip it with a reason; it also skips when Docker is missing.
 
-The portable stack starts the declaration worker with no configured AI credentials. Administrators enable declaration import and Q&A per organization in Einstellungen. SMTP and the ordinary invoice worker remain disabled by default. The optional [inbox worker](#inbox-worker) processes
-intake documents locally; it requires scanner signatures and, for scans, German
-OCR. The T10 worker is configured in the local production Compose file. The
-first tag publication and native arm64 image installation,
+The portable stack starts the declaration worker with no configured AI credentials. Administrators enable declaration import and Q&A per organization in Einstellungen. SMTP stays disabled by default. The declaration worker also processes invoices, after the organization's own opt-in
+([invoice processing in the portable stack](#invoice-processing-in-the-portable-stack)), and runs the reading and extraction stage of
+the inbox. The optional [inbox worker](#inbox-worker) inspects
+intake documents locally and requires scanner signatures; it reaches no provider and reads no document with a model. The T10 worker is configured in the local production Compose file. The
+native arm64 image installation,
 complete clean-host setup/login/restart and real domain/TLS acceptance still
 need operator checks; do not treat the mock installer tests as
 proof of those behaviors. Run the portable tests without Docker using
@@ -924,6 +1105,47 @@ proof of those behaviors. Run the portable tests without Docker using
 runs these before pytest. Real Caddyfile validation and the complete portable
 stack smoke test require a separately authorized clean Docker host. Unattended update
 automation remains outstanding; this is not yet a general production release.
+
+#### Installations made with a release up to v0.5.0
+
+In an installation made by the `install.sh` of any release from v0.1.0 to v0.5.0,
+`backup`, `update` and `restore` do not work. The `scripts/self-host.sh` of these
+releases reads `backend/app/selfhost_backup.py` from the installation directory, and
+no release ships that file. `backup` ends with `Could not copy backup for publication.`
+and writes no archive; `restore` ends with `Cannot read the image release target.`
+before it changes anything; `update` stops the app and then fails at its automatic
+backup, leaving configuration and data unchanged and the app stopped until
+`bash scripts/self-host.sh start`. Do not run `update` before the script is replaced
+or the workaround below is in place. Later releases run `python -m app.selfhost_backup`
+from the app image instead, so the archive code always matches the image; the image
+of every release up to v0.5.0 already contains that module, so no image change is
+needed.
+
+`update` does not replace `scripts/self-host.sh` itself. What to do depends on the
+release the installation was made from:
+
+- **v0.4.0 and v0.5.0:** their Compose file defines every service the fixed script
+  addresses. Take `self-host.sh`, `SHA256SUMS` and `SHA256SUMS.sigstore.json` from a
+  release whose notes say it carries the fix, verify the signature of `SHA256SUMS` as in
+  [Release assets and manual verification](#release-assets-and-manual-verification),
+  check the script against it, and replace the installed copy:
+
+  ```bash
+  # On macOS, replace sha256sum -c with shasum -a 256 -c.
+  grep '  self-host.sh$' SHA256SUMS | sha256sum -c - &&
+  install -m 755 self-host.sh /path/to/verwalino/scripts/self-host.sh
+  ```
+
+- **v0.1.0 to v0.3.0:** do not replace the script alone. The Compose file of these
+  releases has no `declaration-worker` service, which the fixed script names in
+  `start`, `restore` and `update`, so those commands would fail. Use the workaround
+  below. Replacing the Compose file as well is not covered here: it also sets the
+  environment of the running app, which differs between releases.
+
+The workaround, for every installation of these releases until the script is replaced:
+copy `/app/app/selfhost_backup.py` out of the image the installation runs to
+`backend/app/selfhost_backup.py` in the installation directory. The script of these
+releases then works.
 
 ### Portable update and recovery
 
@@ -933,6 +1155,8 @@ certificate identity and OIDC issuer. Digest pinning in the installer does not
 verify signatures or publisher identity. Pause external writers before confirming
 the update and keep them paused until the final diagnostics are accepted.
 The installer stops app writes and uploads before taking its backup.
+An installation made by `install.sh` from a release up to v0.5.0 must not run `update`
+first: see [Installations made with a release up to v0.5.0](#installations-made-with-a-release-up-to-v050).
 
 ```bash
 bash scripts/self-host.sh update --image registry.example.org/verwalino@sha256:<64-hex-digest>
@@ -1156,7 +1380,7 @@ in the PR. A local cross-platform build alone does not prove installation.
    `IMAGE_DIGEST`, `SHA256SUMS` and `SHA256SUMS.sigstore.json`. Compare `IMAGE_DIGEST`
    and the release notes with the image job's index digest. Verify the checksum
    signature and all seven payload checksums as above; test anonymous asset
-   downloads after the repository/release is made public by the maintainer.
+   downloads.
 6. On a fresh VM, run the one-line command through browser setup, sign-in and
    stop/start persistence. Repeat with a real domain for DNS/TLS acceptance.
    Record the tag, digest, host and result in the PR; fake-Docker contracts do
@@ -1164,9 +1388,8 @@ in the PR. A local cross-platform build alone does not prove installation.
 7. Copy the successful release tag and index digest into the examples in this
    section.
 
-The **first tag with installer assets, fresh-VM run and arm64 installation
-check remain acceptance steps for the maintainer**. This preparation does not
-close #7 or #12. Full `make test`
+The **fresh-VM run from `install.sh` and the arm64 installation check remain
+acceptance steps for the maintainer** (#6). Full `make test`
 remains a pre-merge gate; the local workflow/installer checks need no database.
 
 ## Diagnostics and reporting a problem
@@ -1508,8 +1731,9 @@ and volumes `pgdata_staging`/`documents_staging`. Its app and hosted Caddy share
 The declaration worker uses the staging worker database credentials and shares
 the app's image digest, session secret and documents volume. It joins the private backend and its own
 project-scoped `egress` network for provider access, never the proxy network, and
-publishes no ports. Invoice extraction remains disabled
-(`HV_INVOICE_EXTRACTION_ENABLED: "false"`).
+publishes no ports. The declaration worker also processes invoices, under the same
+`HV_INVOICE_EXTRACTION_ENABLED` switch as `staging-app` (default on), so staging processes invoices after its next deploy
+([invoice processing in the portable stack](#invoice-processing-in-the-portable-stack)).
 Staging runs hosted mode and restricts every SMTP submission (including document mail and signup confirmations)
 to the single required `CANARY_EMAIL` via `HV_MAIL_ALLOWLIST`, checked at the shared submission boundary
 before any SMTP connection. Empty/malformed allow-lists block all submissions; refusals log no address.
@@ -1542,6 +1766,10 @@ production checkout and starts the staging database. When the exported Compose f
 worker, it stops the staging app and worker together before migration; otherwise it stops only the app
 through Compose and stops any running newer worker by its staging project and service labels before
 migration. It then migrates, recreates the app, waits for health and probes readiness inside the container.
+The probe is repeated up to 24 times (3 s timeout, 3 s pause, 141 s at most), because the first answer right
+after "healthy" can be slow. When no check answers, the deploy fails at "staging health check" with a message
+naming the bound and the last error (`timeout`, `connection refused` or `HTTP <status>`), before the worker
+start and before `.env.staging` changes.
 If defined, it starts the declaration worker and waits for health before recording the digest and SHA
 in `.env.staging`; an absent worker is not restarted. An unhealthy defined worker fails the deploy without changing that file and releases
 the deploy lock; no config lock is acquired. The log prints the previous successful
@@ -1643,11 +1871,11 @@ run `docker compose down -v` or delete the volumes.
 A deploy workflow that was disabled by hand during a release is re-enabled in the same release,
 before that release is declared done.
 
-## Migration compatibility: 0029–0181
+## Migration compatibility: 0029–0223
 
 | Revisions | Effect on existing data and runtime compatibility |
 | --- | --- |
-| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0181 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
+| 0029–0122 | Adds financial, declaration, source custody and review data structures and guards. The 0028 runtime cannot interpret the new schema or enforce its later security rules. The 0028→0223 rehearsal preserves all old columns and rows with synthetic organization, user, document, draft/failed import and failed extraction-run data, but does not prove every live-data combination. |
 | 0123 | Adds nullable replacement evidence and changes exception-completion functions/outcomes. Existing rows retain their old disposition; old clients cannot interpret new replacement outcomes. Downgrade refuses retained evidence. |
 | 0124–0125 | Adds bank transactions and a nullable payment link, then enforces tenant/account coherence and immutable booked links. A 0122 database has no pre-existing links; inconsistent intermediate data is not silently repaired. |
 | 0126–0127 | Adds append-only rent history and frozen special levies; replaces financial/source/report adapters. No old financial rows are rewritten. Older runtimes do not understand the new obligations/history. Their downgrades can drop populated new tables; they are not a safe recovery path. |
@@ -1694,17 +1922,112 @@ before that release is declared done.
 | 0178 (parent 0177) | Adds encrypted organization AI settings under RLS and serialized tenant monthly accounting. Extends safe pass metadata with `default` for an omitted reasoning parameter. Downgrade refuses existing settings or passes using the new metadata value. |
 | 0179 (parent 0178) | Adds compatible API destinations and provider selection without changing existing encrypted keys. Runtime reservations distinguish provider origins. Downgrade refuses configured non-OpenAI destinations. |
 | 0180 (parent 0179) | Adds a nullable administrator request timeout per configured provider endpoint (1–3600 seconds). Existing settings keep their function defaults; compatible endpoints default to 180 seconds. Downgrade refuses explicit configured timeouts. |
-| 0181 (head; parent 0180) | Allows `RESERVE_SOLL` owner statement lines for the planned reserve contribution. Existing finalized statements remain unchanged; downgrade explicitly refuses retained `RESERVE_SOLL` rows with "Retain planned reserve statement evidence; populated downgrade refused" before changing the CHECK; without those rows it restores the prior line types. |
+| 0181 (parent 0180) | Allows `RESERVE_SOLL` owner statement lines for the planned reserve contribution. Existing finalized statements remain unchanged; downgrade explicitly refuses retained `RESERVE_SOLL` rows with "Retain planned reserve statement evidence; populated downgrade refused" before changing the CHECK; without those rows it restores the prior line types. |
+| 0182 (parent 0181) | Adds a trigger on `settlement_run` that refuses a non-identical overlap between a new or moved lease run and another active run of the same lease and type that belongs to a different accounting scope, including runs the acting user cannot read (a legacy run without a scope counts as its own context; row security off, no row data returned, per-lease advisory lock). Identical bounds, superseded runs, runs of one scope and runs without a lease are unaffected. Also adds the integer-only `financial_property_settlement_start_month(org, property)` reader (current organization and live member only, `app_rw` execute). No rows are read or rewritten, so existing overlaps are retained. Downgrade drops the trigger and both functions. |
+| 0183 (parent 0182) | Makes the sign-in address globally unique across organizations with a unique index on `lower(btrim(email))`; the per-organization canonical expression index it subsumes is dropped. No rows are rewritten. Upgrade refuses pre-existing cross-organization duplicates by naming a bounded sample of canonical addresses and never rewrites rows; resolve them by hand before the upgrade as described in [Migration 0183: duplicate sign-in addresses](#migration-0183-duplicate-sign-in-addresses); downgrade restores the 0027 per-organization canonical index exactly. Grants `app_rw` EXECUTE on the existing definer lookup `signup_email_registered(text)` (0144), so the runtime import can keep archived placeholders off live addresses without a global read grant; downgrade takes the grant back. |
+| 0184 (parent 0183) | Adds the tenant-scoped `user_invitation` table (RLS, hashed single-use tokens, audit) and the `accept_user_invitation` definer that creates user and membership at acceptance; invitation rows are excluded from import admission and the retention catalog classifies them for erasure; finished invitations (accepted, revoked or expired) can be deleted seven days after they finished by the shared `cleanup_password_reset_requests` run (at most 100 invitations per run), which the app starts after each invitation an administrator creates and after every 100th password-reset request per web process; there is no scheduled worker. The revision also lets that cleanup delete (only DELETE) invitation rows of an organization in its erasure period through `organization_lifecycle_guard`, as it already does for reset requests; invitation inserts and updates stay refused. Downgrade refuses retained invitation rows with "Cannot discard retained invitation state" and restores the previous catalog, admission, cleanup and guard bodies. |
+| 0185 (parent 0184) | Adds two nullable version columns to `signup_request` and the new definer `request_signup_assented` storing them; the hosted sign-up API refuses a request without both current versions before any state or mail. Adds the tenant-scoped `legal_document_assent` table (RLS read-only for the runtime, composite user key, lifecycle guard) recording terms and AV-Vertrag version, time and administrator; a trigger on `signup_request` DELETE writes both rows in the provisioning transaction (identified by the administrator created in the same transaction), so the 0144 definer remains byte-identical for rehearsals. The retention catalog classifies the table as retained contract-conclusion evidence and excludes it from import admission; the import accepts archives carrying the entity but never restores its rows (they are evidence the installation collected at its own sign-up), and the runtime EXECUTE on the legacy four-argument `request_signup` is revoked (0144's own upgrade re-grants it, so rehearsals lift the grant around the roundtrip). Downgrade re-grants `request_signup` and drops the trigger, the new definer, the table and the columns; it refuses retained assent rows with "Cannot discard retained assent state". 0144's `request_signup(text×4)` stays as the rehearsed accepted source. |
 
+| 0186 (parent 0185) | Adds the tenant-scoped `organization_ai_confirmation` table recording the organization's provider confirmation (confirmer, time, text version and the provider or base-URL destination) before its own AI key is stored or replaced; storing or replacing the key without the confirmation is refused with a structured code, and a stored key without a matching confirmation stays unused because the AI entry points resolve effective settings through the confirmation check. Removing the key ends the instruction and keeps the record; destination changes join the `ai_settings.updated` audit diff. The runtime reads and writes confirmations through RLS like the settings row; the table is excluded from import admission and its rows are export-only evidence that an archive can carry but never plant back; the retention catalog erases it with the organization. Downgrade refuses populated rows with "Cannot discard recorded AI provider confirmations". 0185 stays as the rehearsed accepted source. |
+| 0187 (accepted source; parent 0186) | Grants the worker role `EXECUTE` on the 0144 definer `cleanup_signup_requests()` so the always-deployed hosted declaration worker deletes never-confirmed sign-up requests on its own bounded cadence (at most once every 60 seconds per worker, `lock_timeout` 100 ms, `statement_timeout` 1 s) without sign-up traffic; the function takes no input and deletes only `signup_request` rows expired more than seven days, so the 0144 `app_rw` boundary moves for exactly this one function and the grant states the authorization independent of role inheritance. Downgrade revokes the grant. 0186 stays as the rehearsed accepted source. |
+| 0188 (accepted source; parent 0187) | Adds the tenant-scoped `user_second_factor` and `user_recovery_code` tables of the staff-account second factor (issue #208): the TOTP secret is stored Fernet-encrypted (domain-separated like the AI key), recovery codes only as keyed hashes; RLS restricts a factor and its codes to their user with no admin read or direct-delete path, the audited reset runs through the definer `reset_second_factor(org,target)` that requires the interactive `app_rw` session (the 0147 `session_user` guard) and re-verifies the active OWNER_ADMIN actor and the target's organization (a deactivated target is allowed), the rows bind `(organization_id,user_id)` to the user like 0145, and a transaction-local GUC names the reset account to the 0138 trigger so the hosted reset advances exactly that user's `session_version` and ends the target's sessions. The retention catalog classifies both tables as deleted with the organization, and the 0147 import admission ignores both (every hosted staff account has a factor, so they must not make an organization non-empty for archive import; like invitations, assents and confirmations); a populated downgrade refuses to discard retained second-factor state and restores the 0138 trigger body. 0187 stays as the rehearsed accepted source. |
+| 0189 (accepted source; parent 0188) | Lets the writes of second-factor enrolment, its confirmation and sign-in pass the 0147 lifecycle guard while the organization is in the cooling-off period of its deletion (issue #659): the guard body is replaced, not edited, and exempts only INSERT and UPDATE on `user_second_factor` (secret, confirmation, `last_totp_step`) and INSERT, UPDATE and DELETE on `user_recovery_code` (the new set, `used_at`, the old set replaced at confirmation), and only while the deletion is in `cooling_off`. A DELETE on `user_second_factor`, the factor reset, stays refused in cooling-off, every other table stays read-only, and after the erasure both tables are refused like every other table. An account whose factor was reset can therefore enrol again, which cancelling the deletion needs in hosted mode, and an account with a factor can sign in. Downgrade restores the previous guard body exactly and needs no data check. 0188 stays as the rehearsed accepted source. |
+| 0190 (accepted source; parent 0189) | Lets a mistaken `mea_share` or start date of an `ownership_history` row be corrected without rewriting it (issue #668): adds the nullable `corrected_at` and `corrected_by` (composite foreign key to `"user"(organization_id,id)`, both set or both NULL) to the row that is corrected, and the API inserts a replacement row with the corrected values. The `excl_ownership_no_overlap` constraint of 0003 becomes a partial exclusion over rows with `corrected_at IS NULL`, so a replacement for the same person can coexist with the corrected row; every calculation reads only uncorrected rows, and the four SQL functions that decide on the dates of an ownership row are replaced with bodies that skip corrected rows: `reserve_contribution_headroom` (0149), `validate_sev_owner` (0033), `payment_computation_context_valid` (0036) and `validate_dunning_context` (0039, extended by 0128 and 0163); the downgrade restores each exact old body. Existing rows are untouched and uncorrected. Downgrade refuses while a corrected row exists ("Cannot discard corrected ownership rows"), because the old schema would count the mistaken row again. 0189 stays as the rehearsed accepted source. |
+| 0191 (accepted source; parent 0190) | Lets the allocation of a special levy follow the owners of its due date (issue #681) without rewriting a row: adds the append-only `special_levy_allocation_supersession` table (allocation, organization, `superseded_by` with a composite foreign key to `"user"(organization_id,id)`, `superseded_at`, the superseding transaction), RLS-forced like the allocation, `app_rw` may only SELECT and INSERT, and a guard refuses UPDATE and DELETE. A row counts when it has no marker. The allocation gains the nullable `creation_xid` (set by the guard) and a unique key `(organization_id,id)`; the unique key `(levy, unit, owner)` is replaced by the deferred check, because a sale and a buy-back give one owner two rows over time. The 0127 guard now accepts a new allocation row for an existing levy only in the transaction that supersedes rows of the same levy and unit and only for an uncorrected ownership row. The deferred check sums the counting rows to the levy amount, refuses two counting rows of one owner and unit, keeps for every unit a transaction supersedes rows of the exact amount the unit had, and checks at commit that every row written in the transaction names an owner of the due date, also one superseded at once (the row-level ownership check of 0127 moves there; only while the levy itself is created or restored in the transaction may a superseded row keep an ownership row that has ended, which is what lets an organization archive restore one). The marker's `superseded_at` is forced to the transaction time unless the levy is created in the transaction. The definer `special_levy_unit_allocations(org,unit)` shows the counting rows that name a unit of the caller's organization even when the actor may not read the levy, so that only a levy that would actually move through an ownership write can refuse it. Existing rows are untouched and no marker is created. A levy that is already allocated to a seller is not rewritten (the annual settlement refuses it); any later write to that unit's ownership history runs the move, also a `PATCH` with an unchanged end date, and moves it when the owners or shares of the due date differ. Downgrade refuses while a marker exists ("Cannot discard superseded special levy allocations") and restores the 0168 guard text, the 0127 total check and the unique key. 0190 stays as the rehearsed accepted source. |
+| 0192 (accepted source; parent 0191) | Makes the reversal link of a booked payment immutable once set (issue #688): replaces only the function `trg_payment_immutability()` of 0018 (the trigger is unchanged). On a booked row `reversed_by_id` may now change only from NULL to the id of a booked payment of the same organization whose `reverses_id` is the row's id (`PaymentService.reverse_payment` and the organization import set it exactly so, after the Storno is inserted booked); re-pointing it, clearing it and any other target are refused with a `GoBD: ...` exception like the function's other refusals, and every other check keeps its behaviour. The function now runs with the owner's rights, `search_path=pg_catalog,pg_temp` and row security off, so the lookup of the Storno does not depend on what the acting role may read; it compares the organization of both rows itself. `EXECUTE` is revoked from PUBLIC (a trigger fires without it), so the runtime role cannot attach the function to a table of its own to learn which payment is the Storno of which in another organization. No row is read or rewritten by the migration, and rows already linked unchanged stay as they are (a link that was forged before this revision is not detected or repaired). Downgrade restores the 0018 function exactly (body, invoker rights, no settings, `EXECUTE` for PUBLIC again) and needs no data check. 0191 stays as the rehearsed accepted source. |
+| 0193 (accepted source; parent 0192) | Limits the refusal of a special levy for an unscoped read to what classified data refuses (issue #739): adds the overload `report_scope_source_access(org, sphere, capability, lease, owner)` next to the three-argument function of 0127, which stays as it is for every caller that names neither (the organization-wide overviews, exports, SEPA, the policies of 0075). For an unscoped read that names exactly one lease or one owner, the overload answers as the function did before 0127 when none of the properties that lease or owner touches has classified finance (`property_has_classified_finance`, which counts the levy's property); the properties are resolved inside the function from the row ids, only among rows of the caller's organization (lease: its unit; owner: the units of its ownership entries that were not corrected, its payments, the lines of its plans, its levy allocations), so an unknown id or one of another organization concerns no property. In every other case it is the three-argument function. The overload has the same attributes (definer rights, `search_path=pg_catalog,pg_temp`, row security off, `EXECUTE` revoked from PUBLIC and granted to `app_rw`). No row is read or rewritten by the migration and no data can be lost: downgrade drops the overload and needs no data check. 0192 stays as the accepted source. |
+| 0194 (accepted source; parent 0193) | The debt of a lease counts every booked payment of that lease for the period, whichever accounting scope's account received it (issue #803): adds the function `lease_payments_outside_scope(org, lease, listed)`. A rent statement of one scope used to count the lease's full rent as owed but only the payments row security let that scope read, so two rental scopes that cover one lease each showed the other scope's payments as unpaid. The function returns the booked payments of the one lease the request names that the caller did not read (`listed` holds the ids it did read, so none counts twice): type, direction, amount, assigned month, value date and booking time, never an id, account, counterparty, text or scope. It answers only where the statement is admitted: for the caller's organization and where `payment_computation_context_valid` (0036) accepts the lease, which for a selected scope also asks for the caller's live `read` grant, a scope whose financial inputs are classified and a lease whose unit the scope covers, so an unknown id, a lease of another organization, a lease outside the selected scope and a caller without a grant get no rows. The function has definer rights, `search_path=pg_catalog,pg_temp`, row security off, `EXECUTE` revoked from PUBLIC and granted to `app_rw`. No row is read or rewritten by the migration and no data can be lost: downgrade drops the function and needs no data check; the statement then counts only the payments of the selected scope again. Existing payments, scope bindings and statements of single-scope leases are unchanged. 0193 stays as the accepted source. |
+| 0195 (accepted source; parent 0194) | The organization import restores a dunning notice that another user prepared, with the archived preparer as its preparer (issue #694, ADR 0016): replaces only the function `protect_dunning_context()` of 0039 (`CREATE OR REPLACE`; definer rights, `search_path=pg_catalog,pg_temp`, both advisory locks and the ACL stay). Its condition that `created_by` of a new context is the signed-in user gets one alternative: the transaction-local setting `app.organization_import_dunning_context`, which only the import sets around the insert of one context, names this context's notice and its `created_by`, and `created_by` is an inactive account of the same organization with the unusable password `!` (the placeholder the import writes for an archived user; a colleague deactivated in the user list keeps their password and is none). Every other condition stays for the signed-in user (organization, selected scope, live `prepare` grant, a context that precedes its notice), and a context stays immutable (UPDATE and DELETE are refused, setting or not). No row is read or rewritten by the migration and no data can be lost: downgrade restores the text of 0039 and needs no data check; an import then refuses a notice another user prepared again at `dunning_scope_context`. Existing contexts and notices are unchanged. 0194 stays as the accepted source. |
+| 0196 (accepted source; parent 0195) | Two model roles and the reading stage's persistence (issue #499, ADR 0017). Adds the nullable `organization_ai_settings.document_model`, the organization's document reading model (the existing `model` stays the extraction and property Q&A model), the nullable `declaration_extraction_run.document_model_name` (the reading model a run used beside `model_name`) and the table `declaration_page_reading` (the transcript of every page the reading model finished, so that a resumed import neither reads nor pays for it again): forced row-level security, composite foreign keys to the import's document with cascade, insert and delete only by the worker role with each insert fenced to the live lease by the worker effect receipt, `SELECT, INSERT, DELETE` granted to `app_rw` and nothing to `app_worker` or `app_review` (the retention catalog classifies the table `delete`). Two installed functions change: the ledger validator `declaration_import_pass_safe_metadata_is_valid` accepts the pass id `read_page`, and `organization_ai_monthly_usage` holds a RUNNING run at its cap when its extraction model or its reading model is priced (it asked only for the extraction model). No existing row is read or rewritten: `document_model` is NULL for every organization after the upgrade and is never filled in on an administrator's behalf, so the declaration import refuses to run (`DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING`) until an administrator chooses a reading model, while uploaded originals stay. Downgrade refuses while any organization has chosen a reading model ("Configured document reading models require this release") and while a reading pass record exists ("Reading pass records require this release"); otherwise it restores both functions, drops the table and the two columns. The transcripts are working data that the older runtime cannot use: a resumed job reads its pages again. They are kept as long as the import's documents (until the organization is erased) and are not part of the organization export, so after a restore the evidence re-check of a scanned import is unavailable. 0195 stays as the accepted source. |
+| 0197 (accepted source; parent 0196) | The metering ledger of the model-assisted invoice path (issue #500, ADR 0017). Adds the table `invoice_model_call`: one row per model request of an unstructured invoice (its attempt, its stage `read_page` or `extract_invoice`, the page it read, the model that served it, the reservation made before the request and, once it finished, the usage it consumed and the stable code of a failure): forced row-level security, a composite foreign key to the invoice attempt, rows inserted and settled only by the worker role (a trigger lets a RESERVED row become SETTLED once and change nothing else), `SELECT, INSERT, UPDATE, DELETE` granted to `app_rw` and nothing to `app_worker` or `app_review` (the retention catalog classifies the table `delete`); it is not part of the organization export. Three installed definitions change: `organization_ai_monthly_usage` adds the table as a third charge (a RESERVED call counts at its reservation, a SETTLED call at its consumed cost), the CHECK `extraction_revision_typed_attempt` and the function `record_invoice_extraction_revision` accept the processor version `invoice-model-v1` beside `invoice-local-v1` for an invoice attempt (the intake version is untouched); the same function also accepts the optional tenth key `vendor_iban` of an invoice proposal (a string of IBAN shape or null) and a certainty of that key, and the inbox's function stays as it was. No row is read or rewritten and nothing is sent anywhere because of the upgrade: whether an organization's unstructured invoices reach its provider stays governed by its own AI import switch, confirmed key and models. Downgrade refuses while a call record exists ("Invoice model call records require this release") and while a `invoice-model-v1` proposal or attempt exists ("Model-read invoice proposals require this release"); otherwise it restores the three definitions and drops the table. 0196 stays as the accepted source. |
+| 0198 (accepted source; parent 0197) | The inbox reads and extracts through the organization's two models (issue #501, ADR 0017). The model call ledger `invoice_model_call` serves the inbox as well: a row belongs to an invoice attempt or to an inbox extraction attempt (new column `intake_attempt_id`, exactly one of the two, composite foreign key, same forced row-level security, worker-only insert and settle-once guard; the monthly total already sums the whole table, no DELETE trigger is added). A document of an original of more than one page waits until a person has decided how the original divides: the job status gains `awaiting_split` (CHECK extended); `intake_split_state` (internal, no role may call it) says for one logical document whether that decision is made (`decided`: a single page, or the latest confirmed source partition lists it; `awaiting`: no partition is confirmed; `excluded`: the latest partition leaves it out); `hold_intake_extraction` (worker role) parks a claimed job that is not `decided` (`awaiting_split` with the reason `awaiting_split` or `not_in_split`) and queues it again when the decision was made after the claim. Other new functions: `renew_intake_extraction` (extends the lease of a live claim before every paid request, re-checks the initiator and is true only while the attempt holds the fence and its document is still part of the decision) and `intake_model_usage` (the ledger rows of one logical document over all its attempts for the people who may read it). Changed functions: `intake_extraction_context` carries `split_state`; `review_source_partition` queues the parked documents a confirmed partition lists and marks the other parked ones `not_in_split`; `intake_batch_status` counts a parked job as neither active nor failed (stage `split`); `complete_intake_extraction` accepts the processor version `intake-model-v1`, the optional tenth proposal key `vendor_iban`, the page method `reading_model` and a blank page, and `field_evidence` accepts the method `reading_model` for a located field. The limit of three attempts counts only the attempts that made a provider request: `intake_attempts_used` (internal) counts an attempt when the ledger holds a request of it that left the host (not settled as `PROVIDER_REQUEST_NOT_SENT`) or when its lease ran out, and `claim_intake_extraction`, `retry_intake_extraction` and `intake_extraction_status` read it, so a park, a refusal before the first request and an unreachable provider use none of the three (a retry stays the user's act); the claims of a job are numbered without end, so the CHECKs `intake_extraction_job_attempt_number_check` and `intake_extraction_attempt_attempt_number_check` no longer end at three. No row is read or rewritten and nothing is sent because of the upgrade. `downgrade()` refuses while a ledger row of an inbox attempt, an `intake-model-v1` proposal, located evidence of a model-read page or a document claimed more than three times exists; it queues every parked job again, restores the older function texts and the older CHECKs and drops the new functions and the status. |
+| 0199 (accepted source; parent 0198) | Lets a property without classified finance and without an accounting scope be read without a scope while the organization holds a special levy (issue #816): replaces the five-argument function `report_scope_source_access(org, sphere, capability, lease, owner)` of 0193 by one with a sixth argument, `property uuid DEFAULT NULL`, the one property an unscoped read concerns (the annual overview `GET /api/reports/property-year` and the readers that share it, the matching of the bank transactions of an unscoped bank account). For an unscoped read that names that property alone, the function answers as it did before 0127 when the property has no classified finance (`property_has_classified_finance`, which counts the levy's property) and no `accounting_scope` of its own; in every other case it is what the five-argument function was: a lease or an owner as 0193 resolves it, and otherwise the three-argument function of 0127, which stays as it is for the organization-wide overviews, exports, SEPA, the levy's own property, a property with classified finance or a scope, a read that names two subjects and every read of a scope. A caller that names no property (`DunningScopeService`) is unchanged through the default. The function has the same attributes (definer rights, `search_path=pg_catalog,pg_temp`, row security off, `EXECUTE` revoked from PUBLIC and granted to `app_rw`). No row is read or rewritten by the migration and no data can be lost: downgrade drops the six-argument function and creates the five-argument one of 0193 again and needs no data check. A runtime of 0198 keeps calling the function with five arguments, which the default serves; it then refuses the unscoped annual overview and bank matching of such a property again while a levy exists. 0198 stays as the accepted source. |
+| 0200 (accepted source; parent 0199) | The organization import restores a scope binding that another user reviewed, with the archived reviewer as its reviewer (issue #716, ADR 0016): adds the function `import_restores_scope_binding(binding, org, reviewer)` (definer rights, `search_path=pg_catalog,pg_temp`, `EXECUTE` revoked from PUBLIC and granted to `app_rw`) and replaces only the insert policy `scope_insert` of `accounting_scope_binding` (`ALTER POLICY`; command, roles and every other policy stay). Its condition that `reviewed_by` of a new binding is the signed-in user gets one alternative: the transaction-local setting `app.organization_import_scope_binding`, which only the import sets around the insert of one binding, names this binding and its `reviewed_by`, `reviewed_by` is an inactive account of the same organization with the unusable password `!` (the placeholder the import writes for an archived user; a colleague deactivated in the user list keeps their password and is none), and the signed-in user is an active administrator of the organization. A missing, empty or malformed setting, or one of another shape, is false and never raises. Every other condition of the policy stays for the signed-in user (organization, live `prepare` grant on the scope, origin `REVIEWED`), and a binding stays immutable (no UPDATE or DELETE grant, the evidence trigger). No row is read or rewritten by the migration and no data can be lost: downgrade restores the text of the policy of 0032 and drops the function and needs no data check; an import then refuses a binding another user reviewed again at `accounting_scope_binding`. Existing bindings are unchanged. 0199 stays as the accepted source. |
+| 0201 (accepted source; parent 0200) | The organization import restores a contact data domain and a grant that another administrator made, with the archived creator and grantor (issue #817, ADR 0016): adds the function `import_restores_person_data(kind, row, org, actor)` (definer rights, `search_path=pg_catalog,pg_temp`, `row_security=off`, `EXECUTE` revoked from PUBLIC and granted to nobody else: only the trigger function, which runs with its owner's rights, calls it) and replaces only the trigger function `protect_person_data_setup()` of 0068 (`CREATE OR REPLACE`; definer rights, search path, owner, ACL and both triggers stay). Its condition that `created_by` of a new `person_data_domain` (`granted_by` of a new `person_data_grant`) is the signed-in user gets one alternative each: the transaction-local setting `app.organization_import_person_data_domain` (`domain_id`, `created_by`) or `app.organization_import_person_data_grant` (`grant_id`, `granted_by`), which only the import sets around the insert of one row, names this row and its actor, the actor is an inactive account of the same organization with the unusable password `!` (the placeholder the import writes for an archived user; a colleague deactivated in the user list keeps their password and is none), and the signed-in user is an active administrator of the organization. A missing, empty or malformed setting, or one of another shape, is false and never raises. Every other condition of the trigger stays (organization, active administrator, and for a grant an unrevoked grant for an active member), and UPDATE and DELETE stay as they were. No row is read or rewritten by the migration and no data can be lost: downgrade restores the text of 0068 and drops the function and needs no data check; an import then refuses a domain or a grant another administrator made again at `person_data_domain`. Existing rows are unchanged. 0200 stays as an accepted source. |
+| 0202 (accepted source; parent 0201) | The organization import restores a contact data grant as the archive has it (issue #851, ADR 0016): a grant to a member who is a placeholder after the import (a clerk), a revoked grant and a grant whose expiry has passed, which the trigger refused at `person_data_grant`. Replaces only the function `import_restores_person_data(kind, row, org, actor)` of 0201 and the trigger function `protect_person_data_setup()` (`CREATE OR REPLACE`; definer rights, search path, `row_security`, owner, ACL and both triggers stay; the check stays executable by its owner only). The setting `app.organization_import_person_data_grant`, which only the import sets around the insert of one row, now names the grant, its grantor and its grantee (`grant_id`, `granted_by`, `user_id`) and is set for every grant. The check gets two kinds beside `domain` and `grant`: `grantee` (the setting names this grant and this grantee, the grantee is an inactive account of the same organization with the unusable password `!`, and the signed-in user is an active administrator) and `history` (the setting names this grant and the signed-in user is an active administrator). The trigger's conditions "the grantee is an active member", "the insert is unrevoked" and "`created_at` is stamped with the clock" get exactly one alternative each, for the named row only: a placeholder grantee, a revocation (`revoked_at`, `revoked_by`) and the archived `created_at`, which keeps the table's `expires_at > created_at` true for a grant whose expiry has passed (the table is unchanged). A missing, empty or malformed setting is false and never raises. A grant the import does not name is checked and stamped exactly as before, and UPDATE and DELETE stay as they were. The access function `has_person_data_capability` is untouched, so a grant to a placeholder gives no access until an administrator reactivates the account, and a revoked or expired grant gives none. No row is read or rewritten by the migration and no data can be lost: downgrade restores the text of 0201 and needs no data check; an import then refuses these grants again at `person_data_grant`. Existing rows are unchanged. 0201 stays as an accepted source. |
+| 0203 (accepted source; parent 0202) | The level of a tenant notice counts the demands of a lease across its accounting scopes (issue #818, owner decision of 2026-11-22): adds the function `lease_item_demand_count(org, lease, item_vars)`. Since #803 two rental scopes that cover one lease show the same open months, but the level of a notice counted only the notices of the selected scope, because row security hides the notices of every other scope, so each scope could send a first-level reminder without a fee for months the other scope had already demanded. The function takes the items the new notice would demand (`item_vars`, an array of the variables of the matching rule: type, year, month, due date, joint advance) and returns one integer: how often the most often demanded of them was already demanded in an issued, not cancelled notice that belongs to the lease through its scope context, whichever scope that is, each notice once. It returns no notice id, scope, date or text. It answers only where the statement itself is admitted: for the caller's organization and where `payment_computation_context_valid` (0036) accepts the lease, which for a selected scope also asks for the caller's live `read` grant, a scope whose financial inputs are classified and a lease whose unit the scope covers, so an unknown id, a lease of another organization, a lease outside the selected scope and a caller without a grant get 0. The function has definer rights, `search_path=pg_catalog,pg_temp`, row security off, `EXECUTE` revoked from PUBLIC and granted to `app_rw`. No row is read or rewritten by the migration and no data can be lost: downgrade drops the function and needs no data check; a scope's notice then counts only the notices of its own scope again. Existing notices, levels and fees are unchanged. 0202 stays as an accepted source. |
+| 0204 (accepted source; parent 0203) | An index for the read of a user's open imports, the Meldungen of the application frame (issue #871): adds `ix_declaration_import_org_initiator_status` on `declaration_import (organization_id, initiated_by, status)`. `GET /api/meldungen` runs on every navigation of every user and reads the imports of one organization that one user started and that have an open status; the table had no index on `initiated_by`, so the read took every import of the organization and its cost grew with every import ever created. The index is not partial: which statuses are open is decided in one place (`MELDUNG_STATES` in `declarations/progress.py`) and a predicate would restate that list in SQL. The migration takes `LOCK TABLE public.declaration_import IN SHARE MODE NOWAIT` (contention aborts the upgrade; writers of the table wait for the build only, readers do not) and builds the index inside the migration transaction, as every revision here builds its indexes; it is not built `CONCURRENTLY`. No row is read or changed and no data can be lost: downgrade drops the index and needs no data check. 0203 stays as an accepted source. |
+| 0205 (accepted source; parent 0204) | One read of what the files of a user's Posteingang batches are doing, for the Meldungen of the application frame (issue #872): adds the function `intake_batch_progress(org, take)`, which answers for the caller's newest `take` batches in one statement with the number of their files in each state (`status` and `stage` as `intake_batch_status` gives a file, the reason code of a failure, a count and, for a failed state, when a file of it last failed: the `updated_at` of its job or the `finished_at` of its delivery) and names no file, error text or document. The intake tables are private to `app_rw`, so `GET /api/meldungen` cannot select from them, and `intake_batch_status` walks the files of one batch and queries three tables for each, while the frame asks on every navigation. The function takes the organization and the user from the session's tenant context and raises for another organization, returns only batches the caller uploaded and may read (a batch of a scope the caller may no longer read is left out, as in the Posteingang's list) and an empty answer for a caller without a membership. No table, column, index or row changes: the newest batches come from `ix_intake_batch_owner` and the files from the keys `intake_batch_status` uses. `downgrade()` drops the function and needs no data check; the 0204 runtime does not call it. 0204 stays as an accepted source. |
+| 0206 (accepted source; parent 0205) | The reversal links of a payment carry the organization in their key (issue #718): replaces the plain self-references `fk_payment_reverses_id_payment` and `fk_payment_reversed_by_id_payment` (0016, both `REFERENCES payment(id)`) with `fk_payment_reverses_id_tenant` on `(organization_id, reverses_id)` and `fk_payment_reversed_by_id_tenant` on `(organization_id, reversed_by_id)`, both `REFERENCES payment(organization_id, id)` (the unique key `uq_reserve_payment_org` of 0149) with `ON DELETE RESTRICT`, not deferrable and `MATCH SIMPLE` like the keys they replace, so a payment without a reversal link stays valid. Foreign key checks run without row-level security, so a statement of the runtime role under one organization could insert a payment naming a payment of another organization in `reverses_id` or `reversed_by_id`: accepted when the id existed, refused when it did not, an existence probe for foreign payment ids; the application never wrote such a row, the database now refuses it with SQLSTATE 23503 whether the id exists or not. The upgrade refuses, naming the number of rows (the error's hint carries the query that lists them), when an existing payment names a payment of another organization (`Cannot upgrade 0206`): such a row is not repaired, so the operator decides what it is and re-runs. It locks `payment` `ACCESS EXCLUSIVE ... NOWAIT` first like the revisions that change a table (contention aborts the upgrade); the keys are added validated, not `NOT VALID`, because the whole upgrade is one transaction and the lock lasts until it commits either way. No row changes, no column and no index. `downgrade()` restores the two simple keys with their names and definition and needs no data check; the 0205 runtime does not depend on the composite keys. 0205 stays as an accepted source. |
+| 0207 (accepted source; parent 0206) | The reversal link of a payment is checked on every way a payment becomes booked (issue #720): the rule of 0192 (#717) held only for the UPDATE of a row that was already booked, because `trg_payment_immutability()` fired on UPDATE and DELETE only, so a booked payment could still carry a forged `reversed_by_id` when the link was set before or while the row became booked (inserted as booked, linked as a draft and then booked, or booked and linked in one UPDATE). A booked payment of that kind looks reversed: it drops out of the DATEV export and the dunning and answers 409 to a later reversal. The function now applies one rule at one place: a row that is booked after the statement carries `reversed_by_id` NULL or the id of a booked payment of the same organization whose `reverses_id` is the row's id, with the message and SQLSTATE `P0001` of 0192 (`GoBD: reversed_by_id of booked payment must name its booked Storno`). Re-pointing or clearing a set link on a booked row keeps its own refusal; a draft may carry any link its keys allow until it is booked. Because the keys of 0206 are not deferrable, an insert can name a Storno only when its own statement inserts the Storno ahead of the original; the application and the organization import insert the original unlinked and set the link after the Storno exists, and are unchanged. The revision replaces the function (`CREATE OR REPLACE`: owner, definer rights, `search_path`, `row_security = off` and the ACL, executable by its owner only, stay) and adds the trigger `trg_payment_immutability_insert` (`BEFORE INSERT`, same function); `trg_payment_immutability` (`BEFORE UPDATE OR DELETE`) is not touched, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. It locks `payment` `ACCESS EXCLUSIVE ... NOWAIT` first like the revisions that change a table (contention aborts the upgrade) after running the deferred checks that earlier revisions of the same upgrade queued. No row is read or changed and existing rows are not re-checked: a booked payment with a link made before this revision stays as it is. `downgrade()` drops the INSERT trigger, then restores the function of 0192 exactly; the 0206 runtime does not depend on the check. 0206 stays as an accepted source. |
+| 0208 (accepted source; parent 0207) | A booked Storno mirrors the payment it reverses, and only one booked payment reverses a payment (issue #721). `PaymentService.reverse_payment` always writes a Storno that equals its original in the columns it copies (`REVERSAL_COPIED_COLUMNS`) with the opposite direction, and the organization import accepts only such pairs, but the database accepted any booked payment as the Storno of another booked payment (in the direction of its original, for another amount) and several booked payments naming one original: the reversal does not neutralise, a wrong amount in the books. Two rules. The function `trg_payment_immutability()` (replaced with `CREATE OR REPLACE`; owner, definer rights, `search_path`, `row_security = off` and the ACL stay) now requires of a row that is booked after the statement and has `reverses_id` an original that is a booked, other payment of the same organization with the opposite direction and the same value in every copied column (`IS NOT DISTINCT FROM`: NULL equals NULL), refused with SQLSTATE `P0001` (`GoBD: a booked Storno must mirror the payment it reverses`); it is checked on INSERT as booked and on the UPDATE of a draft to booked, the two moments 0207 checks the link, and a draft Storno is not checked until it is booked. The mandate is the one exception: the original has none, or the same one, exactly the pairs the import accepts (the database derives the mandate from the account's scope when a payment is inserted, so a Storno booked after the account was classified may carry a mandate that an older original lacks). The unique index `uq_payment_booked_storno` on `(organization_id, reverses_id)` for booked rows that name an original refuses a second one with SQLSTATE `23505`; a draft is outside it until it is booked. An INSERT of a Storno ahead of its original in one statement, which 0207 let through, is refused now. No trigger is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. The upgrade refuses, naming only the number of rows (the error's hint carries the query that lists the originals), when existing booked payments name an original that another booked payment also names (`Cannot upgrade 0208`): booked rows cannot be edited or deleted, so they are not repaired by the revision; the application never wrote them (a second reversal answers 409, the import validates its pairs), so the operator runs the hint query, decides with the owner of the data what the books say, and re-runs the upgrade; existing rows that do not mirror their original are not re-checked. It locks `payment` `ACCESS EXCLUSIVE ... NOWAIT` first like the revisions that change a table (contention aborts the upgrade) after running the deferred checks that earlier revisions of the same upgrade queued. `downgrade()` drops the index and restores the function of 0207 exactly; the 0207 runtime does not depend on the rules. 0207 stays as an accepted source. |
+| 0209 (accepted source; parent 0208) | The original of a booked Storno is no Storno itself (issue #912). Revision 0208 required of a booked payment that names an original (`reverses_id`) that the original is a booked, other payment of the same organization with the opposite direction and the same value in every copied column, but not that the original is not a Storno itself: as the runtime role, a booked payment O, a mirrored booked Storno S linked through `reversed_by_id`, then a booked SS that mirrors S (so it has O's direction and O's amount) with `S.reversed_by_id = SS` were all accepted, and the books showed O as reversed while the three rows summed to O's amount, a wrong amount. The application cannot write it (`reverse_payment` answers 409 for a Storno, the organization import requires an original without `reverses_id`); it takes raw SQL. The function `trg_payment_immutability()` (replaced with `CREATE OR REPLACE`; owner, definer rights, `search_path`, `row_security = off` and the ACL stay) now also requires that the original of a row that is booked after the statement has `reverses_id` NULL, at the two moments 0208 checks the mirror (INSERT as booked and the UPDATE of a draft to booked) and with the same refusal, SQLSTATE `P0001` (`GoBD: a booked Storno must mirror the payment it reverses`); a draft Storno of a Storno may exist and is refused when it is booked. The rest of the function is the text of 0208. No trigger, index, table or column is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. The upgrade refuses, naming only the number of rows (the error's hint carries the query that lists them), when existing booked payments name a booked original that itself names an original (`Cannot upgrade 0209`): booked rows cannot be edited or deleted, so they are not repaired by the revision; the application never wrote them, so the operator runs the hint query, decides with the owner of the data what the books say, and re-runs the upgrade; existing rows that do not mirror their original are not re-checked. It locks `payment` `ACCESS EXCLUSIVE ... NOWAIT` first like the revisions that change a table (contention aborts the upgrade). `downgrade()` restores the function of 0208 exactly; the 0208 runtime does not depend on the rule. 0208 stays as an accepted source. |
+| 0210 (accepted source; parent 0209) | A booked payment keeps its id (issue #910). The function `trg_payment_immutability()` compared a fixed list of columns between `OLD` and `NEW` for a booked payment, and `id` was not in it: as the runtime role, `UPDATE payment SET id = gen_random_uuid() WHERE id = <booked>` was accepted for a booked payment that no other row references (the foreign keys to `payment` stop the change only for a referenced row), so the audit trail, exports and documents that name the old id no longer found the payment, and two statements, one that moved a row to a free value and one that moved another row onto the first id, moved a recorded id to another payment's content. The application cannot write it (the organization import inserts payments with the archive's ids and later updates only `reversed_by_id`); it takes raw SQL. The function (replaced with `CREATE OR REPLACE`; owner, definer rights, `search_path`, `row_security = off` and the ACL stay) now refuses the UPDATE of a booked payment that changes `id`, first in the booked UPDATE branch, with the wording of every other frozen column, SQLSTATE `P0001` (`GoBD: Cannot change id on booked payment`); a referenced booked payment, which the foreign keys refused with `23503`, is now refused by the function. A draft's `id` is not checked, nor is the UPDATE that books a draft. The rest of the function is the text of 0209. The rule constrains future updates only, so existing rows are not changed or re-checked and the upgrade needs no preflight. No trigger, index, table or column is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. It locks `payment` `ACCESS EXCLUSIVE ... NOWAIT` first like the revisions that change a table (contention aborts the upgrade). `downgrade()` restores the function of 0209 exactly; the 0209 runtime does not depend on the rule. 0209 stays as an accepted source. |
+| 0211 (accepted source; parent 0210) | No role but the owner executes a `SECURITY DEFINER` trigger function (issue #719). Three trigger functions that run with their owner's rights and row security off could be executed by the runtime role: `guard_reserve_ledger()` and `guard_reserve_payment_evidence()` (0149) kept the default ACL, EXECUTE for PUBLIC, and `sepa_identity_guard()` (0133) was granted to `app_rw` by name together with the access helpers of the SEPA policies. A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege bought only a probe: as the runtime role of organization B, a temporary table with the columns the function reads, the function attached as a trigger and rows that name organization A's ids got an answer that depended on A's rows (a draft settlement run, a new bank movement and a tenant of A were each accepted when real and refused when guessed; one bit per guess). The revision revokes EXECUTE on the three functions from PUBLIC and `app_rw`; creating such a trigger is now refused with SQLSTATE `42501` for a real row and a guess alike. No function, trigger, table, column, index or row changes, so no DELETE trigger changes and the retention catalog of 0147 sees the same tables; the functions keep their owner, definer rights, `search_path` and `row_security = off`, and their triggers keep firing for the runtime role. `downgrade()` grants EXECUTE again to PUBLIC (the two reserve guards) and to `app_rw` (the SEPA guard); Postgres stores a granted default as an explicit ACL equal to the default instead of NULL, so the stored `proacl` of the two reserve guards differs in form, not in grantees. The catalog tests in `backend/tests/test_definer_function_acl.py` fail for any later revision that leaves a definer function executable by PUBLIC or a definer trigger function executable by a runtime role (a `DROP` and `CREATE` resets an ACL, `CREATE OR REPLACE` keeps it). The 0210 runtime does not depend on the revoke; 0210 stays as an accepted source. |
+| 0212 (accepted source; parent 0211) | The attempts of an invoice are numbered without end (issue #860). The CHECK `invoice_attempt_budget` (`attempt_no BETWEEN 1 AND 3`, 0030; named `ck_invoice_processing_attempt_invoice_attempt_budget` by the naming convention) held an original to three attempt rows, so an attempt that sent no request (the provider was unreachable, the AI was not set up, a confirmation, model or key was missing) used one of the three attempts and „Verarbeitung erneut starten“ ended after three such starts. The limit bounds paid work, so the service now counts the attempts of an original that sent a request to a provider or whose worker was lost (`InvoiceProcessingRepository.attempts_used`, the rule the inbox got in 0198) and refuses the restart and the takeover of a lost worker at three. The revision replaces the CHECK by `ck_invoice_processing_attempt_positive_attempt_no` (`attempt_no >= 1`); a row stays unique per organization, document and number (`uq_invoice_processing_attempt`) and immutable (0035). The upgrade finds the old check by its definition and aborts when none exists. Existing rows satisfy the new condition: nothing is read, rewritten or sent because of the upgrade, and no function, trigger, index or column is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same table. It locks `invoice_processing_attempt` `ACCESS EXCLUSIVE ... NOWAIT` first (contention aborts the upgrade). `downgrade()` locks the same way and refuses, naming only the number of rows (`Cannot downgrade 0212: invoice processing attempts numbered beyond the third exist (count: N); ...`), while a row is numbered beyond the third, because the older release numbers its attempts from one to three and counts every row against the limit; otherwise it restores the CHECK `attempt_no BETWEEN 1 AND 3` as `ck_invoice_processing_attempt_invoice_attempt_budget`. The 0211 runtime does not depend on the new schema: it writes attempt numbers one to three at most and refuses the restart of an original that holds three rows; 0211 stays as an accepted source. |
+| 0213 (accepted source; parent 0212) | The sign-up assent trigger records assent only for the delete that provisioning names (issue #744). 0185's `record_signup_assent()` took a `signup_request` DELETE for the provisioning one when a user with the request's address had `created_at >= transaction_timestamp()`; since `user.created_at` is the inserting transaction's `now()`, a same-address user that another transaction committed after the expiry cleanup's transaction began, and before its delete of an old request, received assent rows with that request's versions. `provision_organization()` (0144) now sets the transaction-local setting `app.signup_provisioning` to `<request id>:<organization id>` right before its delete and clears it right after; the trigger records TERMS and AV only when the setting names the request being deleted, for the user with the request's address in the named organization, and refuses ("Signup refused") if that user is missing. Every other delete (expiry cleanup, rehearsals) passes without a row. The runtime roles can set the setting but cannot learn a request id (no privilege on `signup_request`, no definer returns one). Both bodies are patched in place from `pg_get_functiondef`, so owner, definer rights, `search_path`, `row_security = off` and ACL stay; no trigger, table or row changes, so the retention catalog of 0147 sees the same tables. `downgrade()` restores both previous bodies exactly and refuses nothing, because it discards no state. 0220 stays as an accepted source. |
+| 0214 (accepted source; parent 0213) | A finalized WEG annual statement links the accepted resolution of the owners' meeting that resolved its Abrechnungsspitze (issue #900). A finalized `settlement_run` is frozen by `trg_settlement_run_immutability`, so the link is the new organization-scoped table `settlement_run_resolution`: one row per statement (`settlement_run_id` is the key), composite foreign keys to `settlement_run` and to `resolution` (which gains `UNIQUE(organization_id,id)`), row-level security (a link is visible with its statement; writing one needs an administrator or clerk with the `approve` capability of the statement's scope who may read the resolution, checked through the invoker function `settlement_run_resolution_readable()`, whose body calls 0066's `property_meeting_access()` so that the policy does not depend on it and 0066's downgrade can still drop it) and the guard `guard_settlement_run_resolution()` (definer, EXECUTE revoked from PUBLIC). The guard accepts only a row of the signed-in organization that names a finalized `WEG_JAHRESABRECHNUNG` and an adopted (`ANGENOMMEN`) resolution of a meeting of the same property whose day is settled (the meeting was held, or the resolution is entered in the Beschluss-Sammlung; the date of a planned meeting can still change, so a resolution of a planned meeting without an entry is refused with the same error), sets `resolution_date` to the date of the resolution's Beschluss-Sammlung entry or, without one, of its meeting, and refuses every UPDATE and DELETE with the same error. Because it refuses DELETE, the retention catalog of 0147 classifies the new table as `retain`; no existing table gains a trigger, and the table has no text column. No existing row changes. `downgrade()` refuses while a link exists and otherwise drops the table, its two functions and the unique constraint. The 0213 runtime does not read the table; 0213 stays as an accepted source. |
+| 0215 (accepted source; parent 0214) | Signing out ends the presented session on the server (issue #741). A session cookie is a signed token that stayed valid until its maximum age after the browser dropped it, so a copy of it kept its access. Adds the tenant-scoped `session_revocation` table: one row per signed-out session with the SHA-256 digest of the token's random id (never the token), the user, and the moment the token stops verifying anyway plus a fixed five-minute clock margin; primary key `(organization_id, token_digest)`, composite key to the user (the rows go with the user), row-level security (the runtime role reads the organization's rows, inserts a row only for the current user and deletes only expired rows, so no request path can sign a revoked token back in) and the lifecycle guard trigger. The 0147 lifecycle guard body is replaced, not edited: while the deletion is in `cooling_off` the writes of this table pass, so a user can still sign out and the revocation is recorded; after the erasure it is refused like every table (the application then writes nothing: those sessions are unusable). The 0147 import admission ignores the table (everyone who ever signed out has a row), the retention catalog classifies it `delete` so organization erasure removes the rows, and the organization export leaves it out (it is on the exclusion list of `inventory()` with the other credential tables, so an archive never names it and its import is never refused for it). Session cookies issued from this release carry a random token id; cookies issued before carry none, stay valid until they expire (at most the session maximum age, 7200 s by default; nobody is signed out by the upgrade) and are revoked by the digest of their signed part (payload and timestamp), the same for every text of the cookie that verifies as that token (extra `=` padding and the other values of the signature's last character included). `get_current_user` refuses a revoked session in the statement that already reads the deletion state and the second factor (one primary-key lookup, no round trip); the user's `session_version` is not touched, so the user's other sessions, password-change and deactivation behaviour and the cooling-off rules are unchanged. `downgrade()` refuses while a revocation is live (`0215 downgrade would resurrect signed-out sessions`, since dropping the table would make the signed-out token valid again), discards only expired rows with the table and restores the 0147-owned guard and import-admission bodies exactly. The 0214 runtime does not read the table; 0214 stays as an accepted source. |
+| 0216 (accepted source; parent 0215) | The advance credit of a Nebenkosten statement is reconciled with what the lease's finalized statements froze in every accounting scope (issue #805): adds the function `lease_frozen_advance_credits(org, leases, advance_type, from_day, to_day)`. Since #805 a statement credits the advances of its lease whichever scope's account received them, so the statements of two scopes share each advance; row security shows a session the finalized statements of the selected scope only, so a refund after the other scope finalized, a lease end shortened after it and two statements of identical bounds in two scopes (0182 allows them) credited the same advance twice. For each of the given leases that the statement is admitted for, the function returns one row per active (not superseded) finalized tenant statement of the organization whose period shares a calendar year with `from_day` to `to_day` and whose advance of `advance_type` (`NK_VORAUSZAHLUNG` or `HK_VORAUSZAHLUNG`) was derived: its period and the credit it froze per assigned year and month (year, month, amount, combined and unallocated amount), and for a snapshot that recorded no breakdown the lease end and the total it froze. It returns no statement id, scope, result, cost position, tenant or text, so a caller without a grant for the other scope learns the credit figures it has to reconcile with and nothing else. It answers only where the statement itself is admitted: for the caller's organization and, per lease, where `payment_computation_context_valid` (0036) accepts the lease, so an unknown id, a lease of another organization, a lease outside the selected scope and a caller without a grant get no rows. The function has definer rights, `search_path=pg_catalog,pg_temp`, row security off, `EXECUTE` revoked from PUBLIC and granted to `app_rw`. No row is read or rewritten by the migration and no data can be lost: downgrade drops the function and needs no data check; a statement then reconciles with the statements of its own scope only again. Existing statements, credits and snapshots are unchanged. The 0215 runtime does not call the function; 0215 stays as an accepted source. |
+| 0217 (accepted source; parent 0216) | The count of earlier demands of a lease does not depend on whether the inputs of its property are classified (issue #755). `lease_item_demand_count(org, lease, item_vars)` (0203) returned 0 whenever `payment_computation_context_valid` (0036) refused the lease, and that function refuses as soon as one bank account, payment, cost entry, settlement run or plan of the lease's property has no accounting scope. Creating a draft refuses that state before it counts, but issuing a draft does not, and since the issue of a draft counts again the 0 was read as "nobody demanded these items before": a stale draft of a tenant's accounting scope was issued at level 1 without its fee, and a correct level-2 draft was refused with a wrong sentence. The revision replaces the function (`CREATE OR REPLACE`) and removes that one condition: the number now reads the issued, not cancelled notices of the lease in every accounting scope and nothing else. What stays: the argument organization must be the organization of the session (otherwise 0, so organization B gets 0 for organization A's lease ids), an `item_vars` that is no array gets 0, the match of an item, each notice counted once, and one integer as the only answer. What goes with the condition is the second admission of 0203 (the caller's live `read` grant for the selected scope, a lease the selected scope covers, an unscoped session only for a property without scopes) and the two advisory locks the context function took: the two callers that pass a lease and a scope, creating a draft and issuing one, enter the scope and hold the organization's `financial-inputs` lock themselves. Signature, language, `VOLATILE`, definer rights, `search_path=pg_catalog,pg_temp`, `row_security=off`, owner and grants (`EXECUTE` revoked from PUBLIC, granted to `app_rw`) are those of 0203. No row is read or rewritten by the migration and no data can be lost: `downgrade()` replaces the function with the body of 0203 again, and the count of a state with an unclassified input is then 0 once more. 0216 stays as an accepted source. |
+| 0218 (accepted source; parent 0217) | The owners of a unit on the day of the resolution receive its Abrechnungsspitze, frozen beside the link of 0214 (issue #901). From the link on, the Spitze of each unit of a finalized WEG annual statement belongs to the owners of the unit on the day of the resolution instead of the owners of the statement's key date; they are frozen in the same transaction as the link in the new organization-scoped table `settlement_run_recipient`: one row per statement, unit and owner with the owner's name on that day and the owner's cent-exact share (`amount`) of the unit's Spitze. Composite foreign keys point to the link of 0214 (which gains `UNIQUE(organization_id, settlement_run_id)` for it), `unit` and `owner_profile`. The guard `guard_settlement_run_recipient()` (definer, EXECUTE revoked from PUBLIC) accepts only an INSERT of the signed-in organization that names a unit of the linked, finalized `WEG_JAHRESABRECHNUNG` (a unit of its frozen `result.units`) and an owner who owns that unit on the day of the resolution (an uncorrected `ownership_history` row, `valid_to` exclusive), and refuses every UPDATE and DELETE with the same error. The deferred constraint trigger `settlement_run_recipients_complete` (on the recipients and on the link, `check_settlement_run_recipients()`, definer, EXECUTE revoked from PUBLIC) fails the transaction unless every unit of a linked statement with a Spitze per unit has recipients whose shares add up to the unit's frozen Abrechnungsspitze, so a link of such a statement cannot be committed without its recipients, and unless every recipient was written by the same transaction as its link (the same `xmin`), so the recipients are closed once the link exists and a later transaction adds none; a statement of an engine before `m4.14.0` has no `result.units` and freezes none. Row-level security: recipients are visible with their statement, and writing one needs the roles and the `approve` capability of the statement's scope that the link needs, and the link. The retention catalog of 0147 classifies the table as `retain` (the guard refuses DELETE; no existing table gains a trigger), and the recipients are bound like the addressees of a dated document (0162): `person_retention_categories()` gains a second `FINALIZED_OWNERSHIP` row for `settlement_run` whose recipient join is the new table with the statement's source deadline (the previous body is kept privately as `person_retention_categories_before0215()`, EXECUTE revoked from every runtime role), and `organization_retention_plan()` gains an edge that carries each recipient's owner profile with the statement's deadline. The table holds a text column (the frozen name). No existing row changes and links written by 0214 get no recipients. `downgrade()` refuses while a recipient exists and otherwise drops the table, its two functions, the trigger on the link and the unique constraint of the link, and restores both retention function bodies. The 0214 runtime does not read the table; 0214 stays as an accepted source. |
+| 0219 (accepted source; parent 0218) | A special levy is not allocated to an ownership row that was corrected before it (issue #765). An ownership row that is corrected (0190) stays in the history beside its replacement and every calculation reads the uncorrected rows; the levy service allocates from the uncorrected rows of the due date only, and a moved allocation (0191) must name an uncorrected row, but the deferred check `validate_special_levy_total()` accepted a counting allocation on a corrected row in the transaction that creates the levy, so only the service stopped one. The check now accepts a corrected row only when its correction came at or after the creation of the levy (`ownership_history.corrected_at >= special_levy.created_at`), which is the row a restored levy was calculated from; a counting row on a row that was already corrected when the levy was created is refused at commit with SQLSTATE `23514` (`Allocation does not match due-date ownership`). The function is replaced with `CREATE OR REPLACE` from its stored definition, one expression changed (the upgrade and the downgrade abort when the stored text is not the one of 0191); owner, definer rights, `search_path` and `row_security = off` stay. The rule applies to the rows a transaction writes from now on, so no existing row is read, rewritten or re-checked and the upgrade needs no preflight; an archive of an earlier state restores as before, because it carries the time of the levy and of the correction. No table, column, index, trigger or policy is created, dropped or changed, so no DELETE trigger changes and the retention catalog of 0147 sees the same tables. `downgrade()` restores the expression of 0191 and refuses nothing. The 0218 runtime does not depend on the new rule: its service already allocates from uncorrected rows only; 0218 stays as an accepted source. |
+| 0220 (accepted source; parent 0219) | A scope binding cannot give overlapping statements of one lease to two accounting scopes (issue #546). 0182 refuses a new or moved lease statement that overlaps an active statement of another scope, but an administrator could still classify two existing, unclassified statements of one lease into two different scopes afterwards (`POST /api/accounting-scopes/{scope_id}/bindings` with `resource_type` `settlement_run`), because the binding table had no period check. The trigger `guard_binding_settlement_period_overlap` on `accounting_scope_binding` (after each insert of a binding of a settlement run; `SECURITY DEFINER`, row security off, EXECUTE revoked from PUBLIC) refuses a binding when another active (non-superseded) statement of the same lease and run type overlaps the bound statement's period without identical bounds and is bound to a different scope: SQLSTATE `23P01`, constraint `settlement_run_active_period`, no row data; the binding endpoint answers 409 `settlement_period_conflict` with the German message of 0182. It takes the advisory lock of 0182 for the lease and run type, so concurrent classifications and creations serialize. A statement without a binding does not count, so unclassified statements can still be classified one after the other and an archive restore stays independent of row order (the import inserts every statement before its bindings); a new statement is bound before its row exists and stays with 0182; superseded statements, identical bounds, statements without a lease (WEG annual statements) and other leases or run types are not compared. An archive that already holds overlapping statements of one lease in two scopes is therefore refused at its second binding (`IMPORT_INTEGRITY_REFUSAL`). Existing rows are neither read nor rewritten, so an overlap that already exists stays readable and usable; no column, index or table changes and no DELETE trigger is added, so the retention catalog of 0147 sees the same tables. It locks `accounting_scope_binding` first like the revisions that change a table (contention aborts the upgrade). `downgrade()` drops the trigger and the function and needs no data check. The 0219 runtime does not depend on the guard; 0219 stays as an accepted source. |
+| 0221 (accepted source; parent 0220) | A receipt version can move past a confirmed correction (issue #947). `guard_invoice_custody()` (0082, re-read by 0109) let a new version of a receipt change its cost item only to the direct correction of the previous version's cost item. A correction of a confirmed cost item needs no receipt to be confirmed, so it can be confirmed while the receipt still hangs on the original and be corrected again; the open end of that chain was then two or more steps away, and every attempt failed with `Invoice successor must retain cost or its correction`, so the receipt could not be attached to any cost item. The revision replaces the function in place (`CREATE OR REPLACE`: owner, definer rights, `search_path`, `row_security = off` and the ACL that 0211 closed stay) and widens that one condition: the cost item of the new version must be the previous version's cost item or a later item of the chain that starts at it (`superseded_by_id` followed inside the organization, a cycle ends the walk). An unrelated item, an earlier item of the chain and another organization's item are refused as before; the status of an item is not looked at, as before. No table is read or changed and nothing can be lost; the trigger checks a successor only when it is inserted, so `downgrade()` restores the previous body and leaves every stored version where it is. The 0220 runtime keeps working on 0221 (it only ever asked for the direct correction); 0220 stays as an accepted source. |
+| 0222 (accepted source; parent 0221) | A split payer's manual reserve contribution is capped by what the ledger correction leaves (issue #463). `reserve_contribution_headroom` (0149) bounds the manual `CONTRIBUTION` entries of a unit in the service and in the definer ledger guard. It measured only the reserve share of the unit's Hausgeld against what was credited to the unit, so for a payer whose separate `RUECKLAGENANTEIL` covers her Hausgeld-Soll (#447) a payment assigned by hand below its plan share, even to zero, still left room for a manual entry that counted the same euros twice. The revision replaces the two aggregates of the stored function text (the technique of 0190) and limits the reserve share per payer and unit to the credited share plus the room that the planned reserve leaves after the covered reserve payment, `max(0, planned reserve - R_c - credited shares)`, distributed to her units by the plan cells. A payer without plan Soll, without reserve cash or with `R_c = 0`, and a run without a plan of exactly its period, keep the previous headroom. No table, column, index, trigger, privilege or row changes, so no retained data is rewritten, no DELETE trigger changes and the retention catalog of 0147 sees the same tables; the function keeps its owner, privileges, signature and volatility. A draft correction entered before the revision that exceeds the new headroom is reported as unsupported (computation and finalization of that draft refuse until it is reduced or deleted); finalized periods keep their frozen figures. `downgrade()` restores the body of 0149 as patched by 0190 and refuses to run when the stored text is not the one this chain produced; the function holds no data. The 0221 runtime keeps working on a 0222 database (the guard only refuses more); 0221 stays an accepted source. |
+| 0223 (head; parent 0222) | The reserve history guard checks the standing statement of each period (issue #1067). `reserve_history_access` (0149) refuses a reserve computation with 42501 (answered as `RESERVE_NOT_FOUND`) when the caller cannot read one of the finalized statements the history is made of, so that a period the caller may not see never becomes an opening balance of zero. It listed them by `superseded_by_id IS NULL`, which a correction sets on the statement it corrects when it is created as a draft, so a statement whose correction was only a draft dropped out of the check. The revision replaces that one condition by `NOT EXISTS (SELECT 1 FROM public.settlement_run s WHERE s.organization_id=r.organization_id AND s.id=r.superseded_by_id AND s.status='finalized')`: a finalized statement stands unless a finalized run follows it, which is the rule the reserve ledger, the previous-statement read and the WEG period check apply (`app/repositories/weg_statement_chain.py`). The revision patches the stored function text in place (the technique of 0190 and 0222; `CREATE OR REPLACE` keeps owner, privileges, signature, volatility, `SECURITY DEFINER`, `search_path` and `row_security = off`). No table, column, index, trigger, privilege or row changes, so no retained data is rewritten, no DELETE trigger changes and the retention catalog of 0147 sees the same tables. `downgrade()` restores the body of 0149 verbatim and refuses to run when the stored text is not the one this revision wrote; the function holds no data. The 0222 runtime keeps working on a 0223 database (the guard only refuses more); 0222 stays an accepted source. |
 DDL uses the existing PostgreSQL/Alembic transaction; 0123 also takes financial
 and ACL locks with NOWAIT table locks. Contention or unexpected data/function
 definitions must abort, not trigger repair/deletion. A rollback-only synthetic
-0028→0181 rehearsal compares every old table column/row and retained RLS flags;
-the 0122→0181, 0139→0181 and accepted-source 0140→0181, 0141→0181 and
-0142→0181, 0143→0181, 0144→0181, 0145→0181, 0146→0181, 0147→0181, 0148→0181, 0149→0181, 0150→0181, 0151→0181, 0152→0181, 0153→0181, 0154→0181, 0155→0181, 0159→0181, 0160→0181, 0161→0181, 0162→0181, 0163→0181, 0164→0181, 0165→0181, 0166→0181, 0167→0181, 0168→0181, 0169→0181, 0170→0181, 0171→0181, 0172→0181, 0173→0181, 0174→0181, 0175→0181, 0176→0181, 0177→0181, 0178→0181, 0179→0181 and 0180→0181 (accepted sources) rehearsals also
+0028→0223 rehearsal compares every old table column/row and retained RLS flags;
+the 0122→0223, 0139→0223 and accepted-source 0140→0223, 0141→0223 and
+0142→0223, 0143→0223, 0144→0223, 0145→0223, 0146→0223, 0147→0223, 0148→0223, 0149→0223, 0150→0223, 0151→0223, 0152→0223, 0153→0223, 0154→0223, 0155→0223, 0159→0223, 0160→0223, 0161→0223, 0162→0223, 0163→0223, 0164→0223, 0165→0223, 0166→0223, 0167→0223, 0168→0223, 0169→0223, 0170→0223, 0171→0223, 0172→0223, 0173→0223, 0174→0223, 0175→0223, 0176→0223, 0177→0223, 0178→0223, 0179→0223, 0180→0223, 0181→0223 and 0182→0223 (accepted sources), 0183→0223, 0184→0223 and 0185→0223 rehearsals, and the 0187→0188 rehearsal of the new tables, also
 compare existing ACLs, allowing only the explicit organization INSERT/reserve UPDATE revocations and the capability-checked
 0159 binding adapter and the 0168 column-level resolution-link grant;
 it does not prove live data validity or cross-version runtime compatibility.
+
+### Migration 0183: duplicate sign-in addresses
+
+0183 makes the sign-in address unique across all organizations. While two
+accounts of different organizations share one canonical address
+(`lower(btrim(email))`), the upgrade refuses, names up to five of the addresses
+and changes nothing. It never rewrites rows itself: duplicates are resolved by
+hand, as the `app_migrator` role (`compose exec db psql -U app_migrator -d
+hausverwaltung`), before the upgrade. Take a backup first
+([Backups](#backups)). An instance that imported an organization archive while
+the source organization still existed holds such duplicates, because earlier
+releases restored every archived account as an inactive placeholder with its
+archived address. Deactivating an account does not resolve a duplicate (the
+index covers inactive rows too), and no API changes an address.
+
+1. List every duplicate (read-only):
+
+   ```sql
+   SELECT lower(btrim(u.email)) AS address, u.id AS user_id, u.organization_id,
+          u.is_active, u.password_hash = '!' AS no_credentials, m.role
+     FROM "user" u
+     LEFT JOIN membership m ON m.user_id = u.id AND m.organization_id = u.organization_id
+    WHERE lower(btrim(u.email)) IN (
+            SELECT lower(btrim(email)) FROM "user" GROUP BY 1 HAVING count(*) > 1)
+    ORDER BY 1, u.organization_id, u.id;
+   ```
+
+2. An inactive imported placeholder (`is_active` false and `no_credentials`
+   true) cannot sign in and holds no credentials. It gets the non-sign-in form
+   `<user id>-<organization id>@imported.archive.invalid` that the import writes
+   today. Run this once, in one transaction, as the migrator role:
+
+   ```sql
+   BEGIN;
+   UPDATE "user" u
+      SET email = u.id::text || '-' || u.organization_id::text || '@imported.archive.invalid'
+    WHERE u.password_hash = '!' AND u.is_active = false
+      AND lower(btrim(u.email)) IN (
+            SELECT lower(btrim(email)) FROM "user" GROUP BY 1 HAVING count(*) > 1);
+   COMMIT;
+   ```
+
+3. Two real accounts of different organizations (active, or with credentials)
+   need the owner's decision which organization keeps the address. The other
+   account gets a new address chosen with its person; the old address no longer
+   signs in to it and password reset mail goes to the new one. One statement per
+   account:
+
+   ```sql
+   UPDATE "user" SET email = 'new.address@example.test' WHERE id = '<user id from the listing>';
+   ```
+
+4. Run the listing again; it must return no rows. Then run the upgrade again.
 
 ### Release-target checklist
 
@@ -1724,10 +2047,10 @@ When adding a migration, update these together in the same release:
 
 ## Deployment boundary and accepted head
 
-The reviewed code targets **0181**. `backend/app/deployment.py` retains `TARGET`,
+The reviewed code targets **0223**. `backend/app/deployment.py` retains `TARGET`,
 `SUPPORTED`, `release_head()` and the read-only schema/role/runtime checks used
-by the migration rehearsals. Those checks accept measured **0028 → 0181**,
-**0122 → 0181**, **0139 → 0181**, **0140 → 0181**, **0141 → 0181**, **0142 → 0181**, **0143 → 0181**, **0144 → 0181**, **0145 → 0181**, **0146 → 0181**, **0147 → 0181**, **0148 → 0181**, **0149 → 0181**, **0150 → 0181**, **0151 → 0181**, **0152 → 0181**, **0153 → 0181**, **0154 → 0181**, **0155 → 0181**, **0159 → 0181**, **0160 → 0181**, **0161 → 0181**, **0162 → 0181**, **0163 → 0181**, **0164 → 0181**, **0165 → 0181**, **0166 → 0181** (accepted sources), **0167 → 0181** (accepted source), **0168 → 0181** (accepted source), **0169 → 0181** (accepted source), **0170 → 0181** (accepted source), **0171 → 0181** (accepted source), **0172 → 0181** (accepted source), **0173 → 0181** (accepted source), **0174 → 0181** (accepted source), **0175 → 0181** (accepted source), **0176 → 0181** (accepted source), **0177 → 0181**, **0178 → 0181**, **0179 → 0181**, or **0180 → 0181**; unknown,
+by the migration rehearsals. Those checks accept measured **0028 → 0223**,
+**0122 → 0223**, **0139 → 0223**, **0140 → 0223**, **0141 → 0223**, **0142 → 0223**, **0143 → 0223**, **0144 → 0223**, **0145 → 0223**, **0146 → 0223**, **0147 → 0223**, **0148 → 0223**, **0149 → 0223**, **0150 → 0223**, **0151 → 0223**, **0152 → 0223**, **0153 → 0223**, **0154 → 0223**, **0155 → 0223**, **0159 → 0223**, **0160 → 0223**, **0161 → 0223**, **0162 → 0223**, **0163 → 0223**, **0164 → 0223**, **0165 → 0223**, **0166 → 0223** (accepted sources), **0167 → 0223** (accepted source), **0168 → 0223** (accepted source), **0169 → 0223** (accepted source), **0170 → 0223** (accepted source), **0171 → 0223** (accepted source), **0172 → 0223** (accepted source), **0173 → 0223** (accepted source), **0174 → 0223** (accepted source), **0175 → 0223** (accepted source), **0176 → 0223** (accepted source), **0177 → 0223**, **0178 → 0223**, **0179 → 0223**, **0180 → 0223**, **0181 → 0223**, **0182 → 0223**, **0183 → 0223**, **0184 → 0223**, **0185 → 0223** or **0186 → 0223**; unknown,
 missing, multiple or intermediate revisions are rejected. These are code and
 rehearsal boundaries, not a measurement of a running installation.
 
@@ -1802,17 +2125,36 @@ docker compose --project-name verwalino --env-file .env.selfhost \
 ```
 
 Error reporting is **off by default**, including self-host. These optional keys
-are read from the API process environment (or its `.env`):
+are read from the process environment of the API and of every worker (or its `.env`):
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `HV_ERROR_TRACKING_DSN` | empty | Empty disables SDK initialization and tracker transport. A nonempty Sentry-compatible project DSN opts in. Keep it in operator-managed secrets. |
 | `HV_ERROR_TRACKING_ENVIRONMENT` | `selfhost` | Deployment label, e.g. `hosted-production`; never a person's or organization's name. |
 
-The portable installer keeps tracking disabled and does not accept/forward these
-keys in `.env.selfhost`. The existing production Compose configuration also needs
-separately reviewed environment wiring before opting in; adding keys to the
-host's dotenv file alone does not forward them into a container.
+`docker-compose.prod.yml` and `infra/docker-compose.yml` forward both keys, with the
+defaults above, to the API and to every worker service (production: `worker`,
+`invoice-worker`, `inbox-worker`; portable: `declaration-worker`, `inbox-worker`).
+Production reads them from its protected env file or the invoking environment. The
+portable installer does not accept them in `.env.selfhost`; export them in the shell
+that runs `scripts/self-host.sh`, like `HV_RELEASE_ID`. Compose applies a changed value
+when it recreates the services.
+
+A worker reports a job at most once, on its first failure: a job recorded as
+`processor_failed` or `inspector_failed` (the isolated child crashed or returned
+unusable output, or its wrapper raised), a declaration `PIPELINE_ERROR` or unexpected
+worker error, or any other exception that aborts the job. Tags are `worker`
+(`intake_inspection`, `intake_extraction`, `outbox`, `invoice_extraction` or
+`declaration_import`), `job_id` and, for the two processor codes, `error_code`;
+`request_id` carries the same job ID as in the log lines. The event holds the exception
+type and stack but not the exception message or any breadcrumb, because parsers,
+providers and libraries can put document fragments there, and no job payload. A retried
+job reports again for each failed attempt with the same `job_id`. Timeouts, unsupported
+or invalid documents, integrity mismatches and failures before a job is claimed
+(database outage, organization discovery, readiness) stay in the logs and the job record.
+The inbox worker runs only on the internal `backend` network because it handles untrusted
+documents; its events arrive only if the DSN host is reachable from that network. The API, the
+declaration worker and the production invoice worker (network `egress`) deliver otherwise.
 
 For the hosted offer, use **self-hosted GlitchTip** as the Sentry-compatible
 tracker. Provision its project, access controls, retention and TLS separately,
@@ -1842,8 +2184,13 @@ objects, stack locals and source snippets. Request headers are dropped except
 tags, `extra`, contexts and breadcrumb messages/data at every level. Postgres `DETAIL:`, `HINT:`,
 `Failing row contains (...)` and `Key (...)=(...)` lines are removed while the
 constraint name and SQLSTATE in the error summary remain.
-It masks email addresses, compact/space/hyphen-grouped IBANs (either case), phone
-shapes (international prefix, leading zero or separators), recognizable German
+It masks email addresses, compact/space/hyphen-grouped IBANs (either case; also IBANs with
+dots between the groups or glued to a preceding word, which are masked only when the country code
+is in the SWIFT IBAN registry, the length is that country's and the ISO 13616 checksum holds),
+phone shapes (international prefix, leading zero or separators, also right before a
+sentence-final period or after a period that follows a letter, such as `Tel.`; a run of
+phone characters is masked to its end however long it is; a
+decimal or version number such as `1.2345678` is no phone shape), recognizable German
 street addresses (`straße`, `strasse`, `str.` plus house number), surname-first
 names, names with particles and accented capitals, and structured owner/key
 values. Generic capitalized multiword names are masked only in error contexts;
@@ -1905,8 +2252,9 @@ Both Compose files define `inbox-worker`, using the same app image, isolated
 `app_worker` connection (`HV_DATABASE_URL_WORKER`), `restart: unless-stopped`
 and worker entrypoint pattern as `invoice-worker`. `HV_WORKER_KIND=workflow_runner`
 selects the existing runner; `--all-organizations` schedules only its default
-intake inspection, internal delivery and logical extraction stages. It has no
-provider key/egress, exposed port, web/review role or migrator credential.
+intake inspection (with the malware gate) and internal delivery stages: it has no extraction stage and never reads a
+document with a model (the declaration worker runs that, [below](#inbox-documents-and-the-organizations-models)). It has no
+provider key/egress, session secret, exposed port, web/review role or migrator credential.
 Documents and ClamAV signatures are read-only; the root filesystem is read-only,
 capabilities are dropped and processing uses bounded temporary storage. The
 130-second stop grace period allows bounded processing to drain. The inbox
@@ -1919,7 +2267,7 @@ scanner/storage or worker-role/queue access is unavailable. Healthchecks use
 engine alongside a job; startup additionally scans a synthetic XML probe through
 the bounded inspector. Neither claims work. See the [flow and review commands](docs/operations/inbox-review-chain.md).
 
-The image includes ClamAV, Poppler and German Tesseract. **Before enabling the
+The image includes ClamAV and Poppler. **Before enabling the
 worker**, provision a host directory of official, current ClamAV signatures
 (using the host's `freshclam` installation), readable by uid 10001. Maintain
 updates on the host; the worker has no network updater. Set
@@ -1960,48 +2308,145 @@ Compose/config selection and `--profile inbox stop inbox-worker`.
 The production definition is not profiled; provision its signatures and start
 the service only as part of a separately reviewed deployment. Adding the service
 to a file does not start it on an existing deployment. The local launcher starts
-the invoice worker and, when its healthcheck passes, the inbox worker on the test
+the invoice worker, the declaration worker (which runs the inbox's extraction stage, with its invoice switch off like
+production's) and, when its healthcheck passes, the inbox worker on the test
 DB; the inbox worker uses the host ClamAV installation.
 No new configuration switch or provider setting is introduced.
+
+### Inbox documents and the organization's models
+
+**Unstructured inbox documents are no longer read locally (0198, issue #501).** Earlier releases read a scanned PDF, a PNG or a
+JPEG of the inbox with Tesseract and a local pattern matcher. Now such an original is read by the organization's own two models
+(„Dokumente einlesen“ and „Informationen extrahieren“), page by page of each logical document, exactly as an invoice is
+([Invoice worker](#invoice-worker-t10)): only after the organization's AI import switch, key, both models and a provider
+confirmation that **names inbox documents** (text version 3; on an installation whose operator set `HV_INVOICE_EXTRACTION_ENABLED=false`, version 4, which names
+declarations and the inbox but no invoices). Nothing is turned on by the upgrade. An
+organization that confirmed an earlier text keeps what that text named (its declaration import, and its invoices if the text
+named them) and is asked **once more, without entering its key again**, in Einstellungen; until then its inbox documents are
+retained with the reason `ai_inbox_confirmation_missing`, nothing is sent, and the established retry (**Auswertung erneut
+anfordern**) works once the cause is removed. Without opt-in, models, key or budget, or on a provider failure, the original is
+kept, nothing is applied and the screen says what happened in German; people enter the values by hand. XRechnung and ZUGFeRD
+originals are still read locally and never sent. Requests are metered in `invoice_model_call` (0198 adds its inbox attempt
+column) and count towards the organization's monthly limit; what a document consumed is on its source page („Verbrauch der
+KI-Verarbeitung“).
+
+**Which process runs it.** In every stack the **declaration worker** runs the inbox's extraction stage and no other process does
+(`core/invoice_claimant.py`, the same place that decides which worker claims invoices): `worker` in `docker-compose.prod.yml`
+(whose invoice switch is fixed to `false` because that stack has a dedicated invoice worker; the inbox stage does not depend on
+the switch), `declaration-worker` in `infra/docker-compose.yml` (self-hosted installations and the hosted server) and in
+`infra/docker-compose.staging.yml`. It already had everything the stage needs, so **no Compose file, network, key or limit
+changed**: the documents volume it reads, the worker database role, the session secret the organization's key is stored under,
+the route to the provider and the PDF renderer. The `inbox-worker` keeps its privileges: no session secret, no egress, documents
+read-only; its runner has no extraction stage. Operationally this means: while no declaration worker runs, an inbox document
+stays queued (nothing fails and nothing is sent), and the inbox worker alone never ends a document with `ai_key_unreadable`.
+The local launcher (`scripts/dev-local.sh`) now also starts a declaration worker for this stage.
+
+**A multipage original waits for the division.** An upload of more than one page is not sent as a whole: after the file
+inspection and, for an unstructured original, the local parse, its documents wait (status `awaiting_split`, no provider is
+built, nothing is sent) until a reviewer has divided the original into documents or confirmed it as one document on the source
+page („Seiten zu Belegen zusammenstellen“, the existing source partition); then each document is read and extracted on its own,
+with only its own pages, and the unsplit whole is never sent after the split. A single page is processed at once; a structured
+e-invoice needs no such decision. The wait uses none of the three attempts of the document (an attempt counts only when it made a
+provider request). Migration 0198 (the one revision of
+this change) holds the new status and its functions; downgrading it queues a waiting document again. The image
+no longer contains Tesseract ([#502](https://github.com/itskeKs/verwalino/issues/502), [below](#tesseract-is-removed-issue-502)), and no
+new configuration key exists.
 
 ## Invoice worker (T10)
 
 The `invoice-worker` service in `docker-compose.prod.yml` belongs to the owner's
 local production configuration and is covered by
-`tests/test_invoice_extraction_worker.py`. It adds no migration of its own.
-The portable stack, including the hosted server, does not start this worker;
-automatic invoice extraction is disabled there.
+`tests/test_invoice_extraction_worker.py`. It adds no migration of its own (the ledger of its model
+requests is revision 0197; since 0198 the same ledger serves the inbox).
+**The portable stack, including the hosted server, and staging do not start this worker: there the declaration worker
+processes invoices** ([below](#invoice-processing-in-the-portable-stack)). In this file the declaration worker `worker`
+has `HV_INVOICE_EXTRACTION_ENABLED` fixed to `false`, so this service is the only process that claims invoices here.
 
 The service uses the same immutable app image and existing `documents` volume,
-mounted **read-only**. It receives only `HV_DATABASE_URL_WORKER` (`app_worker`),
+mounted **read-only**. It receives `HV_DATABASE_URL_WORKER` (`app_worker`),
 local storage/worker settings and `HV_INVOICE_EXTRACTION_ENABLED` (default true,
-shared with the API). It has only the internal `backend` network: no published
-ports, Traefik, provider egress/key, web/review connection or migration credential.
+shared with the API), and, to call the organization's provider like the declaration worker,
+`HV_SESSION_SECRET` (the organization's key is stored encrypted under it). It joins
+the networks of the declaration worker and no others: `backend` for the database and the non-internal
+`egress` network for provider HTTPS, with the same gateway priorities, so its egress is not wider than the
+declaration worker's. No provider key is configured on the service: the key is the organization's, read from
+the database and used only when the organization's AI import switch, confirmed key and models allow it
+(structured invoices never reach a provider). It has no published ports, Traefik, web/review connection or
+migration credential.
 Non-root/read-only execution, dropped capabilities, bounded tmpfs/memory/processes
 and `no-new-privileges` remain enforced. Init plus a 130-second stop grace period
 allow the bounded extractor to drain on SIGTERM; a canceled job retains its lease
 for the existing fenced recovery path. Original bytes are never rewritten.
 
 `python -m app.workers.invoice_extraction --healthcheck` checks the isolated worker
-role, queue access, readable document storage, temporary storage and German local
-OCR without consuming jobs or calling a provider. Startup fails closed if the
+role, queue access, readable document storage, temporary storage and the PDF renderer
+(`pdftoppm`) without consuming jobs or calling a provider; it needs **no Tesseract**. Startup fails closed if the
 check fails. Normal processing discovers organization IDs each polling round;
 source/principal RLS checks still apply to every claim and completion. A failure
 in one organization is logged without source content and does not stop the others.
 `--organization UUID` may be repeated to restrict processing; `--once` returns
 nonzero on an iteration failure. Retry/lease budgets and human review are unchanged.
 
-For a **local synthetic test only**, use the launcher and required OCR dependencies
+**What an invoice costs and when it is sent.** An unstructured PDF is sent to the organization's provider
+only when its AI import switch, key and extraction model allow it and its provider confirmation names invoices (text
+version 2 or 3; an organization that confirmed version 1 keeps its declaration import and is asked once more for invoices,
+and nothing is sent until then; an installation with `HV_INVOICE_EXTRACTION_ENABLED=false` shows and records version 4, which names
+the inbox but no invoices, so a confirmation given there does not cover them if processing is switched on later). The switch,
+key and confirmation are read again before every request, so turning them off stops a running invoice before its next
+request. **On upgrade, an organization without the opt-in no longer gets a locally read proposal for a PDF with a text
+layer: it ends without one and is entered by hand; structured invoices (XRechnung, ZUGFeRD/Factur-X) are unaffected.**
+A scan also needs the reading model „Dokumente einlesen“. Per attempt an invoice is
+bounded to 10 pages, 60,000 characters (no further page is read once the text so far passes it), 300,000 input and
+64,000 output tokens and 0.25 USD (documented constants, no keys), every request is reserved and settled in `invoice_model_call` and counts towards the organization's monthly
+limit, and a retry reads and pays for the pages again because page transcripts are not stored. The ledger is not part of
+the organization export. See [invoice extraction](docs/operations/invoice-extraction.md).
+
+For a **local synthetic test only**, use the launcher and the dependencies
 documented in the [development environment setup](CONTRIBUTING.md#development-environment).
 
 In another terminal run `node scripts/acceptance/t10_invoice_worker_browser.cjs`
 with `HV_PLAYWRIGHT_PACKAGE`/`HV_CHROMIUM_EXECUTABLE` pointing to installed tools
 when necessary. It logs in as the synthetic local test admin, uploads a generated
-PDF through the UI, waits for real worker extraction and checks **119.00 EUR /
-2025-06-01**, unchanged source identity and no cost adoption/release. It blocks
-external requests and non-login/upload writes. `HV_T10_INVOICE_PDF` may point to a
-synthetic image-only PDF with those exact values to exercise OCR instead. No
+structured invoice (XRechnung XML) through the UI, waits for real worker extraction and checks **119.00 EUR /
+2025-06-01**, unchanged source identity and no cost adoption/release. A structured invoice needs no provider, key or
+model; reading an unstructured PDF does and is covered by the offline-provider twin
+([invoice_model_processing.feature](features/journeys/invoice_model_processing.feature)). The script blocks
+external requests and non-login/upload writes. No
 extraction override, API/SQL fixture write or saved report is used by the check.
+
+## Invoice processing in the portable stack
+
+The portable stack (`infra/docker-compose.yml`: self-hosted installations and the hosted server) and staging
+(`infra/docker-compose.staging.yml`) start no invoice worker. Their `declaration-worker` also processes invoices: after
+each step of the declaration import it claims and processes at most one waiting invoice, with the code, leases, bounds
+and metering of the [invoice worker](#invoice-worker-t10). No new service, network or key: the worker already had the
+worker database role, the documents volume, the session secret, the PDF renderer and the provider route, and keeps its
+limits (768 MiB, one CPU), and the same loop gives the inbox's extraction stage its turn
+([inbox documents](#inbox-documents-and-the-organizations-models)). Which process processes invoices is decided once, in `core/invoice_claimant.py`
+([invoice extraction](docs/operations/invoice-extraction.md#worker-and-deployment)).
+
+The one switch is `HV_INVOICE_EXTRACTION_ENABLED`, **on** by default; the app and the declaration worker read the same
+value. To switch invoice processing off, export `HV_INVOICE_EXTRACTION_ENABLED=false` in the shell that runs
+`scripts/self-host.sh` (it is not a `.env.selfhost` key, like `HV_RELEASE_ID`; export it on every run that recreates the
+services, `start` and `update`; the staging Compose file reads the same variable from the environment it is run with). Then nothing is claimed, an uploaded invoice
+says the automatic processing is switched off, and the settings card names no invoices.
+
+What an operator who upgrades needs to know:
+
+- Nothing is sent because of the upgrade. An unstructured PDF reaches an organization's provider only after that
+  organization's own opt-in: its AI import switch („Teilungserklärungen importieren sowie Rechnungen und Dokumente im
+  Posteingang auswerten“), key, models and the provider confirmation with the text that names invoices (text version 3, which
+  names the inbox as well).
+- An organization that confirmed the earlier text (version 1, declarations only) keeps its declaration import; its
+  invoices stay on the host (`ai_invoice_confirmation_missing`) until an administrator confirms once more in
+  Einstellungen. Structured invoices (XRechnung, ZUGFeRD) are read locally and never sent, and now also get a proposal
+  here.
+- Invoices uploaded before the upgrade keep the status they have (processing switched off); they are not queued
+  retroactively. **Verarbeitung erneut starten** on the invoice page queues one.
+- Without the opt-in a PDF with a text layer ends without a proposal (`ai_import_disabled`) and the amounts are entered
+  by hand; nothing is read by a local pattern matcher any more.
+- An invoice and a declaration import never run at the same time in one worker; each delays the other by at most its own
+  duration (an invoice is bounded to 10 pages and 120 seconds of local work).
 
 ## Optional document SMTP (T47; no deployment authorization)
 
@@ -2216,24 +2661,30 @@ Production changes follow the [deployment boundary](#deployment-boundary-and-acc
 
 ## Declaration-worker network boundary
 
-The portable stack, including the hosted server, has no declaration-worker
-service and disables import/Q&A. In the retained local production configuration,
+The portable stack, including the hosted server, ships the `declaration-worker`
+service; import and Q&A stay off for an organization until its administrator
+enables them in Einstellungen. In the retained local production configuration,
 PostgreSQL stays on the internal `backend` network. Migration and bootstrap
 services attach only there; the API additionally attaches to the external
-`traefik` proxy network. The declaration worker alone additionally attaches to
+`traefik` proxy network. Only the two workers that call the organization's provider, the
+declaration worker and the invoice worker, additionally attach to
 the project-local, non-internal `egress` network, without proxy attachment or a
-published host port. Its explicit Docker gateway priorities are `backend: 0`
+published host port. Their explicit Docker gateway priorities are `backend: 0`
 and `egress: 1`, keeping database traffic private and routing external traffic
-through the egress gateway.
+through the egress gateway. The inbox worker stays on `backend` only.
 
 That worker uses the fixed `https://api.openai.com/v1` SDK origin. The extraction
 harness has no URL, browser or tool capability: provider calls use structured
-outputs. The optional `python -m app.workers.declaration_provider_smoke` command
-checks the configured primary/escalation model IDs through the non-billable
-Models API with a short timeout and one bounded SDK retry. It consumes no jobs
-and sends no prompt, PDF, document content or Responses API request. Its key is
-read only from the worker environment and never printed. This probe is not part
-of the portable installer or hosted deploy workflow.
+outputs. The optional
+`python -m app.workers.declaration_provider_smoke --organization-id <uuid>`
+command requires that option (without it the command prints a message and exits
+2). Run in the worker environment, it reads that organization's stored provider,
+key, base URL and model through the worker database role and checks that the
+model appears in the provider's model list. The organization needs import
+enabled, a key and a model; otherwise the command exits 1. It consumes no jobs
+and sends no prompt, PDF, document content or Responses API request. The key is
+never printed. This probe is not part of the portable installer or hosted deploy
+workflow.
 
 Docker's non-internal network is **not** a domain firewall. The fixed client
 origin and tool-free harness prevent application-configured alternate destinations;
@@ -2343,9 +2794,10 @@ process, and schedule the command using their existing operations mechanism.
 Hosted and self-hosted organizations bring their own provider key. An `OWNER_ADMIN`
 opens **Einstellungen → KI für Ihre Organisation**, selects the provider and optional
 compatible base URL (0179), enters the key, loads that provider's model list,
-chooses one model and enables import and/or property questions. Existing 0178
+chooses the models and enables import and/or property questions. Existing 0178
 settings retain their OpenAI destination when upgraded. The
-same model handles extraction, escalation and Q&A. Every provider-listed model is
+extraction model handles extraction, escalation and Q&A; since 0196 a second model
+reads documents (see below). Every provider-listed model is
 selectable; a provider may reject a model that lacks required capabilities. A
 rejected key or unavailable list produces a German error. There is currently no
 verified model-promotion evidence in this release, so no model is marked „geprüft“;
@@ -2362,7 +2814,11 @@ Keys are encrypted with a tenant-separated key derived from the existing
 containers receive the same secret. Preserve it with the private deployment
 configuration and database backup. Changing it makes previously stored AI keys
 unreadable; administrators can replace or remove them on the page. Read responses
-contain only key presence. Product organization archives exclude AI runtime
+contain only key presence. Every save that sets, replaces or removes the key or
+changes the import or Q&A switch appends an `ai_settings.updated` audit event
+(`entity_type=organization_ai_settings`, actor: the administrator) whose payload
+records only `set`/`replaced`/`removed` and the switch from/to values, never the
+key. Product organization archives exclude AI runtime
 configuration and credentials; destination organizations configure their own key.
 Organization erasure deletes this mutable settings record.
 
@@ -2433,5 +2889,73 @@ a numeric ledger placeholder is never displayed as free usage.
 Migration 0179 preserves existing encrypted settings and adds the optional compatible
 endpoint and provider constraint. Downgrade refuses configured non-OpenAI destinations
 rather than silently losing their configuration. Existing rows keep their OpenAI
-origin and credentials. 0179 is an accepted source for upgrades to 0181 alongside the
+origin and credentials. 0180 is an accepted source for upgrades to 0223 alongside the
 previous sources; production moves only through a reviewed release.
+
+### Document reading and extraction models (0196)
+
+An organization chooses two models of its one provider: **Dokumente einlesen**
+(`document_model`, reads the pages of a document) and **Informationen extrahieren**
+(`model`, extraction, assignments, rechecks and property questions). Both come from the
+same provider model list and use the same endpoint, request timeout and key; the same
+model may serve both roles, and saving one choice keeps the other. The settings read
+model reports the price status of each (`price_known`, `document_price_known`); the
+monthly limit is not enforced for an unpriced model. Changing provider or API address
+clears both choices. Neither model change is part of the `ai_settings.updated` audit
+diff. See [ADR 0017](docs/adr/0017-model-document-reading-replaces-tesseract.md).
+
+**Upgrade action:** 0196 leaves `model` as it was and sets no reading model for any
+organization. None is chosen automatically, also not the extraction model, and no
+default or price list picks one. The declaration import needs both models: until an
+administrator chooses „Dokumente einlesen“, creating a draft, uploading a document and
+starting or retrying an import answer 503 `DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING`
+(the import screen says that the administration has to choose a reading model), the
+worker leaves queued imports untouched, and the settings card names what is missing.
+An organization without switch, key or extraction model keeps
+`DECLARATION_IMPORT_DISABLED`. Uploaded originals and their listing stay available;
+property questions need only the extraction model. No restart or `.env` change is needed.
+
+**What the declaration worker needs.** Reading a scan is a model request of the existing
+`declaration-worker`, in the same process, with the same egress to the organization's provider
+and the same memory and CPU limits: no new service, port or volume. The worker renders one page at
+a time with Poppler (`pdftoppm`) and checks PDFs with qpdf; **it no longer needs Tesseract or the
+German language pack**, and its healthcheck (`python -m app.workers.declaration_import
+--healthcheck`) no longer asks for them (it checks qpdf, `pdftoppm`, the database role and the
+document storage). The invoice worker no longer needs it either (#500). The inbox worker reads with a model too since 0198 (#501), and the image no longer contains
+Tesseract ([#502](#tesseract-is-removed-issue-502)). The reading model must accept image input: otherwise
+the job ends with `PROVIDER_IMAGE_INPUT_UNSUPPORTED` and the import screen says so in German;
+the original is kept and nothing is applied. Reading and extraction are both metered and count
+together against the per-import limits (`HV_DECLARATION_MAX_*`; they default to 2,500,000 input tokens,
+500,000 output tokens and 3.00 USD, sized for the 200 scanned A4 pages the page limit permits) and the
+organization's monthly limit. The `HV_DECLARATION_OCR_*` keys keep their names and now bound the page
+rendering (800,000,000 pixels per import; the temporary bound of 256 MiB applies to one page render). The
+upload limit of 25 MiB per PDF (`HV_DECLARATION_MAX_PDF_BYTES`) bounds a large scan first: a scan of 200
+pages in high resolution can exceed it before the page limit is reached.
+
+**Version defaults.** The extraction prompt version is `declaration-v5`, the schema version `3` and the harness version
+`7` (compatible endpoints `9`, Anthropic fingerprint `v6`); the reading prompt is `reading-v1`
+with schema `reading-1`; the invoice extraction prompt is `invoice-v2` with schema `invoice-2` (ten fields, the vendor's IBAN among them, and for every stated value the page and passage it was found on; shared by the inbox, #501), and a proposal
+that the models made carries the processor version `invoice-model-v1` (the inbox's `intake-model-v1`; the deterministic parsers keep
+`invoice-local-v1` and `intake-local-v1`). The reading and invoice versions are constants, not settings. `docker-compose.prod.yml` and `.env.example` carry the new defaults.
+A protected env file that still pins `HV_DECLARATION_PROMPT_VERSION=declaration-v3` or `declaration-v4`,
+`HV_DECLARATION_SCHEMA_VERSION=2` or `HV_DECLARATION_HARNESS_VERSION=3`, `4`, `5` or `6` keeps recording the old labels
+on new runs: remove the pins when upgrading.
+
+### Tesseract is removed (issue #502)
+
+**Nothing to install, nothing to configure, no migration.** The runtime image no longer contains Tesseract, its German
+language data or the Python binding (`pytesseract`), and no worker, import path or installer asks for them: the declaration
+import (#499), the invoice worker (#500) and the inbox (#501) read a document through the organization's two models, so no path
+needs a local text recognition any more. A host that ran Tesseract only for this application can drop it. Upgrading
+changes no `.env` key (the `HV_DECLARATION_OCR_*` keys keep their names and bound the page rendering) and no data.
+
+- **Scans, PNG and JPEG** are read only by the organization's models, and only after its AI import switch, key, both models and the
+  provider confirmation that names the kind of document (see the sections above). Without that opt-in the original is kept and the
+  document or attempt shows the structured reason; there is no local fallback and nothing leaves the host.
+- **Structured e-invoices** (XRechnung, ZUGFeRD/Factur-X) are still parsed locally without a provider call.
+- **PDF tools stay.** The image keeps Poppler (`pdftoppm`) and qpdf; pages are rendered and PDFs checked with them in bounded child
+  processes, and the worker health checks require `pdftoppm` (and qpdf for the declaration worker), not Tesseract. The backend
+  dependencies `pdf2image` and `pikepdf` that the rendering and the structural checks import are ordinary dependencies now: the
+  `ocr` extra no longer exists, and a developer installs `uv sync --extra dev --extra ops`.
+- **History is not rewritten.** A result stored by an earlier release may say that Tesseract read the text (processor versions
+  `invoice-local-v1` and `intake-local-v1`, reasons such as `ocr_unavailable`); it keeps its record and its German explanation.

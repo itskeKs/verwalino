@@ -4,8 +4,8 @@ from decimal import Decimal
 import uuid
 import pytest
 from sqlalchemy import text
-from tests.test_financial_scope_boundary import worker_tenant, scope_seed  # noqa: F401
-from tests.test_invoice_source_custody import store, fixture
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant, scope_seed as scope_seed
+from tests.test_invoice_source_custody import store as store, fixture
 from tests.test_scoped_account_statements import client, mutate
 from tests.test_scope_payment_reconciliation import read_value
 from tests.test_visual_extract_artifacts import basis
@@ -19,13 +19,13 @@ async def visual_review(api, ids, monkeypatch):
     from app.core.db import get_worker_session_factory
     from app.core.intake_extraction import extract_logical
     from app.workers.outbox import process_once as deliver
-    from app.workers.intake_extraction import process_once as extract
+    from tests.intake_model_support import extract_all
     import tests.test_assignment_proposals as assignments
     ref, original, logical, _, artifact_body = await basis(api,ids)
     await mutate(text('UPDATE scope_grant SET revoked_at=clock_timestamp(),revoked_by=:actor WHERE organization_id=:org AND scope_id=:scope AND user_id=:clerk AND revoked_at IS NULL'),ids)
     await mutate(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES(:org,:scope,:clerk,ARRAY['read','prepare','confirm','approve','export'],:actor,'Explicit visual financial review')"),ids)
     while await deliver(get_worker_session_factory(),ids['org']): pass
-    while await extract(get_worker_session_factory(),ids['org'],processor=extract_logical): pass
+    await extract_all(ids['org'],processor=extract_logical)
     partition = (await api.get('/api/document-refs/'+ref['id']+'/partition')).json()['current']
     extraction = (await api.get('/api/document-refs/'+ref['id']+'/extractions',params={'logical_document_id':logical['id']})).json()['items'][0]
     async def selected(*args, **kwargs): return ref,logical,partition,extraction

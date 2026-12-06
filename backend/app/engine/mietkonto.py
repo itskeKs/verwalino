@@ -39,18 +39,20 @@ rate-days per month/component before a single final cent rounding.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from app.engine.fristen import FederalState, owner_due_date, public_holidays, third_working_day
+from app.engine.fristen import FederalState, owner_installment_due_date, public_holidays, third_working_day
 
-from app.engine.periods import day_count, owner_at, build_owner_cover
+from app.engine.periods import (
+    PLAN_MAX_INSTALMENTS, build_owner_cover, day_count, owner_at, plan_instalment_count,
+)
 from app.engine.types import OwnerPeriodInput
 from app.engine.rounding import (
     CENT, advance_attributions_through, annual_advance_share_for_period,
-    distribute_amount, monthly_advance_share_for_period,
+    distribute_amount, monthly_advance_share_for_period, round_money as _money,
 )
 
 AdvanceMode = Literal["COMBINED", "SEPARATE"]
@@ -79,10 +81,6 @@ PT_RUECKLAGENANTEIL = "RUECKLAGENANTEIL"
 PT_SONDERZAHLUNG = "SONDERZAHLUNG"
 PT_NACHZAHLUNG = "NACHZAHLUNG"
 PT_KAUTION = "KAUTION"
-
-
-def _money(value: Decimal) -> Decimal:
-    return value.quantize(CENT)
 
 
 def _months_in_period(period_start: date, period_end: date) -> list[tuple[int, int]]:
@@ -158,9 +156,10 @@ class LeaseChargeInput:
 class OwnerAdvanceChargeInput:
     """Frozen copy of an OWNER_ADVANCE economic_plan_line (m6 section 2.2).
 
-    annual_amount is the frozen planned_amount, split into twelve cent-exact
-    installments (ADR-0007 E4-3b). One line per (owner, unit); the owner Soll
-    per month sums the installments over their units (m6 section 2.2).
+    annual_amount is the frozen planned_amount, split into cent-exact installments,
+    one per calendar month of the plan period and at most twelve (ADR-0007 E4-3b,
+    #602). One line per (owner, unit); the owner Soll per month sums the
+    installments over their units (m6 section 2.2).
     """
 
     owner_profile_id: uuid.UUID
@@ -177,7 +176,7 @@ class PaymentInput:
     has no notion of the DB lifecycle (it just filters on the two booleans).
     """
 
-    payment_id: uuid.UUID
+    payment_id: uuid.UUID | None  # None only for other_scope: known by its amounts, not by an id (#803)
     payment_type: str
     direction: str  # 'IN' | 'OUT'
     amount: Decimal  # always positive; direction carries the sign
@@ -192,6 +191,9 @@ class PaymentInput:
     value_date: date | None = None
     combined_advance: bool = False
     unallocated_advance: bool = False
+    # Paid into an account of another accounting scope than the one the statement reads: counted like any payment
+    # of the lease, and summed up in MietkontoResult.other_scope_ist (#803).
+    other_scope: bool = False
 
     @property
     def signed_amount(self) -> Decimal:
@@ -285,6 +287,13 @@ def _sum_rate_segments(segments: list[tuple[Decimal, int]], days_in_month: int) 
         return _split_partial_month(first_rate, sum(days for _rate, days in segments), days_in_month)
     numerator = sum((rate * days for rate, days in segments), Decimal(0))
     return _money(numerator / Decimal(days_in_month))
+
+
+# The payment types of a lease that have a Soll in its statement: exactly the types `tenant_expected_charges` charges
+# (guarded by a test). Only their positions take part in the set-off of a surplus (#806), each type within itself;
+# a payment of any other type on a lease (a settlement balance, NACHZAHLUNG, or a deposit, KAUTION) has no Soll to be
+# paid beyond and settles nothing.
+TENANT_SOLL_TYPES = frozenset({PT_KALTMIETE, PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG})
 
 
 def tenant_expected_charges(
@@ -396,21 +405,31 @@ def owner_expected_charges(
     period_end: date,
     *, owner_periods: list[OwnerPeriodInput] | None = None,
     plan_start: date | None = None,
+    plan_end: date | None = None,
     monthly_due_day: int | None = None,
     federal_state: FederalState | None = None,
 ) -> list[ExpectedCharge]:
     """Monthly owner Hausgeld Soll over the period (m6 section 2.2).
 
-    Each annual advance yields twelve largest-remainder installments, indexed
-    from the plan's first calendar month. The volume stays with its unit.
-    Dated ownership assigns each month's installment
-    to that month's owners, splitting a transfer month by inclusive owner-days
-    and concurrent successors by positive mea_share. Continuing co-owners retain
-    their frozen cents; only departed owners' rates pass to successors. Ambiguous
-    transfers fail instead of moving other shares. Each holder carries one rate
-    per installment, so one walk from the plan's beginning applies every
-    transfer to all twelve installments and month k uses installment k.
-    Largest-remainder rounding preserves the unit total.
+    Each annual advance yields largest-remainder installments, one per calendar
+    month of the plan period [plan_start, plan_end] and at most twelve, indexed
+    from the plan's first calendar month (`plan_instalment_count`, the number the
+    Wirtschaftsplan engine splits into as well, so a short plan charges its whole
+    amount, #602). Without plan_end the plan period is unknown, not short: the
+    twelve installments of a full year apply. The volume stays with its unit.
+
+    An installment is owed in full by whoever owns the unit on its due date (#898): the
+    regular due date of its month (`owner_due_date`), moved to the plan's first working
+    day when it lies before the plan and to the plan's last day when it lies after it
+    (`owner_installment_due_date`). That date is also the `due_date` of the charge.
+    Nothing is split by days; an owner who sold before the date owes nothing of the
+    installment, one who sold after it owes all of it. Concurrent co-owners owe what
+    their own frozen advance and the shares passed to them make. Continuing co-owners
+    retain their frozen cents; only departed owners' rates pass to successors. Ambiguous
+    transfers fail instead of moving other shares, and so does a unit without an owner on
+    a day of the plan months, whether a due date falls on it or not. Each holder carries
+    one rate per installment, so one walk from the plan's beginning applies every
+    transfer to all installments and installment k is read at the due date of month k.
     Without history, retain each frozen owner's own installments.
 
     [F6-5] no finalized plan => caller passes no advance_lines => empty Soll
@@ -418,8 +437,12 @@ def owner_expected_charges(
     not invent a Soll.
     """
     charges: list[ExpectedCharge] = []
-    installments = [(ln, distribute_amount(ln.annual_amount, [Decimal(1)] * 12)) for ln in advance_lines]
-    months = _months_in_period(plan_start or period_start, period_end)[:12]
+    first_month = plan_start or period_start
+    count = PLAN_MAX_INSTALMENTS if plan_end is None else plan_instalment_count(first_month, plan_end)
+    installments = [(ln, distribute_amount(ln.annual_amount, [Decimal(1)] * count)) for ln in advance_lines]
+    months = _months_in_period(first_month, period_end)[:count]
+    due_dates = [owner_installment_due_date(year, month, monthly_due_day, plan_start=plan_start, plan_end=plan_end,
+                                            federal_state=federal_state) for year, month in months]
     monthly_totals = [Decimal("0.00")] * len(months)
     if owner_periods is None:
         for k in range(len(months)):
@@ -433,58 +456,64 @@ def owner_expected_charges(
                 raise ValueError("Hausgeld plan line has no unit")
             unit_lines.setdefault(ln.unit_id, []).append((ln.owner_profile_id, amounts))
         for unit, lines_here in sorted(unit_lines.items(), key=lambda pair: str(pair[0])):
-            unit_totals = [sum((amounts[k] for _, amounts in lines_here), Decimal(0)) for k in range(len(months))]
-            nonzero = [k for k, total in enumerate(unit_totals) if total]
+            nonzero = [k for k in range(len(months)) if any(amounts[k] for _, amounts in lines_here)]
             if not nonzero:
                 continue
-            # Each holder carries one rate per installment index, so one walk
-            # from the plan start applies every transfer to all installments.
+            last = nonzero[-1]
+            # The days of the plan months up to the last installment need an owner (the unit is never
+            # owner-less); the plan days only, and a due date a weekend pushed into the next month too.
+            first_day = _month_bounds(*months[0])[0]
+            last_day = _month_bounds(*months[last])[1]
+            if plan_start is not None:
+                first_day = max(first_day, plan_start)
+            if plan_end is not None:
+                last_day = min(last_day, plan_end)
+            last_day = max(last_day, *due_dates[:last + 1])
+            cover = build_owner_cover(unit, first_day, last_day, owner_periods)
+            boundaries = sorted({first_day, *(p.start for p in cover),
+                *(date.fromordinal(p.end.toordinal() + 1) for p in cover if p.end < last_day)})
+            # Each holder carries one rate per installment index, so one walk from the plan
+            # start applies every transfer to all installments.
             previous = {oid: list(amounts) for oid, amounts in lines_here}
-            for k, (year, month) in enumerate(months[:nonzero[-1] + 1]):
-                m_first, m_last = _month_bounds(year, month)
-                cover = build_owner_cover(unit, m_first, m_last, owner_periods)
-                boundaries = sorted({m_first, *(p.start for p in cover),
-                    *(date.fromordinal(p.end.toordinal() + 1) for p in cover if p.end < m_last)})
-                weights: dict[uuid.UUID, Decimal] = {}
-                for i, start in enumerate(boundaries):
-                    end = boundaries[i + 1].toordinal() - 1 if i + 1 < len(boundaries) else m_last.toordinal()
-                    owners = owner_at(owner_periods, unit, start)
-                    if len(owners) > 1 and any(o.mea_share is None or o.mea_share <= 0 for o in owners):
-                        raise ValueError("Co-ownership requires positive shares for Hausgeld")
-                    active = {o.owner_profile_id for o in owners}
-                    rates = {oid: vector for oid, vector in previous.items() if oid in active}
-                    departed = set(previous) - active
-                    successors = [o for o in owners if o.owner_profile_id not in previous]
-                    # A sole remaining co-owner is an unambiguous full buyer.
-                    if departed and not successors and len(owners) == 1:
-                        successors = owners
-                    if bool(departed) != bool(successors):
-                        raise ValueError("Ownership does not identify successors of the frozen advances")
-                    if len(departed) > 1 and len(successors) > 1:
-                        raise ValueError("Several concurrent transfers do not identify individual successors")
-                    if successors:
-                        shares = [o.mea_share if len(successors) > 1 else Decimal(1) for o in successors]
-                        received = {o.owner_profile_id: list(rates.get(o.owner_profile_id, [Decimal(0)] * 12))
-                            for o in successors}
-                        for c in range(12):
-                            transferred = sum((previous[oid][c] for oid in departed), Decimal(0))
-                            for op, amount in zip(successors, distribute_amount(transferred, shares)):
-                                received[op.owner_profile_id][c] += amount
-                        rates.update(received)
-                    previous = rates
-                    for oid, vector in rates.items():
-                        weights[oid] = weights.get(oid, Decimal(0)) + vector[k] * (end - start.toordinal() + 1)
-                if unit_totals[k]:
-                    ids = sorted(weights, key=str)
-                    amounts = distribute_amount(unit_totals[k], [weights[oid] for oid in ids])
-                    monthly_totals[k] += dict(zip(ids, amounts)).get(owner_profile_id, Decimal(0))
-    for (year, month), monthly_total in zip(months, monthly_totals):
+            held: list[tuple[date, dict[uuid.UUID, list[Decimal]]]] = []
+            for start in boundaries:
+                owners = owner_at(owner_periods, unit, start)
+                if len(owners) > 1 and any(o.mea_share is None or o.mea_share <= 0 for o in owners):
+                    raise ValueError("Co-ownership requires positive shares for Hausgeld")
+                active = {o.owner_profile_id for o in owners}
+                rates = {oid: vector for oid, vector in previous.items() if oid in active}
+                departed = set(previous) - active
+                successors = [o for o in owners if o.owner_profile_id not in previous]
+                # A sole remaining co-owner is an unambiguous full buyer.
+                if departed and not successors and len(owners) == 1:
+                    successors = owners
+                if bool(departed) != bool(successors):
+                    raise ValueError("Ownership does not identify successors of the frozen advances")
+                if len(departed) > 1 and len(successors) > 1:
+                    raise ValueError("Several concurrent transfers do not identify individual successors")
+                if successors:
+                    shares = [o.mea_share if len(successors) > 1 else Decimal(1) for o in successors]
+                    received = {o.owner_profile_id: list(rates.get(o.owner_profile_id, [Decimal(0)] * count))
+                        for o in successors}
+                    for c in range(count):
+                        transferred = sum((previous[oid][c] for oid in departed), Decimal(0))
+                        for op, amount in zip(successors, distribute_amount(transferred, shares)):
+                            received[op.owner_profile_id][c] += amount
+                    rates.update(received)
+                previous = rates
+                held.append((start, rates))
+            for k in range(last + 1):
+                # The holders on the due date of installment k, each with the rate of installment k.
+                rates = next((holders for since, holders in reversed(held) if since <= due_dates[k]), held[0][1])
+                if owner_profile_id in rates:
+                    monthly_totals[k] += rates[owner_profile_id][k]
+    for (year, month), monthly_total, due in zip(months, monthly_totals, due_dates):
         days_in_month = day_count(*_month_bounds(year, month))
         if monthly_total and (year, month) >= (period_start.year, period_start.month):
             charges.append(ExpectedCharge(period_year=year, period_month=month,
                 payment_type=PT_HAUSGELD_VORSCHUSS, amount=monthly_total,
                 owner_profile_id=owner_profile_id, days_occupied=days_in_month, days_in_month=days_in_month,
-                due_date=owner_due_date(year, month, monthly_due_day, federal_state=federal_state)))
+                due_date=due))
     return charges
 
 
@@ -497,6 +526,8 @@ class OpenItem:
 
     open = Soll - zugeordnetes Ist.
       open > 0 -> Rueckstand (owes); open < 0 -> Guthaben; 0 -> ausgeglichen.
+    On a lease the Ist of a position includes what the surplus of another position of the same calendar year and
+    payment type settled on it (`_set_off_surplus`, #806); the sum of Ist over those positions stays what was paid.
     NOT persisted (ADR-0009): purely computed and returned read-only.
     """
 
@@ -529,6 +560,9 @@ class MietkontoResult:
     separate due dates for frozen one-off obligations. Totals are cent-exact
     sums (no re-round).
     `balance` = soll_total - ist_total (>0 = owes; <0 = overpaid/credit).
+    `other_scope_ist` is the part of `ist_total` that came from payments marked `other_scope`
+    (a lease's debt counts every booked payment of the lease whichever accounting scope's account
+    received it, #803); None when no such payment counts.
     """
 
     open_items: tuple[OpenItem, ...]
@@ -537,16 +571,184 @@ class MietkontoResult:
     balance: Decimal
     due_balance: Decimal | None = None
     not_yet_due_balance: Decimal | None = None
+    other_scope_ist: Decimal | None = None
 
 
 def _ist_key(p: PaymentInput) -> tuple[int | None, int | None, str]:
     return (p.period_year, p.period_month, p.payment_type)
 
 
+def _in_period(
+    year: int | None, month: int | None, period: tuple[date, date] | None, value_date: date | None = None,
+) -> bool:
+    """Whether a position or a payment of (year, month) belongs to the period (None: every one does).
+
+    By the month it names, by the year when it names no month, exactly as a payment's assigned period is read
+    for a statement (`PaymentService._scope_payments_to_period`); a booking without a year is read by its value date
+    (one without a value date is in).
+    """
+    if period is None:
+        return True
+    start, end = period
+    if year is None:
+        return value_date is None or start <= value_date <= end
+    if month is None:
+        return start.year <= year <= end.year
+    return (start.year, start.month) <= (year, month) <= (end.year, end.month)
+
+
+def _unassigned_groups(
+    ist: Decimal, changes: list[tuple[date, Decimal]], period: tuple[date, date] | None,
+) -> list[tuple[Decimal, list[tuple[date, Decimal]], bool]]:
+    """The money booked without a year of one type as (Ist, dated changes, outside the period) groups.
+
+    A booking without a year counts in the calendar year of its value date, so the bookings of two years are two
+    positions; the bookings of one year that the period holds and those it does not hold are two positions as well,
+    because the period lists only the money whose value date it holds. Money without a value date is one group
+    of its own, first, and is in.
+    """
+    groups: dict[tuple[int, bool], list[tuple[date, Decimal]]] = {}
+    for day, delta in changes:
+        groups.setdefault((day.year, period is not None and not period[0] <= day <= period[1]), []).append((day, delta))
+    undated = _money(ist - sum((delta for _, delta in changes), Decimal("0.00")))
+    result = [(undated, [], False)] if undated or not groups else []
+    for (year, outside) in sorted(groups):
+        result.append((_money(sum((delta for _, delta in groups[year, outside]), Decimal("0.00"))),
+                       groups[year, outside], outside))
+    return result
+
+
+def _due_on(item: OpenItem) -> date:
+    """The day a position of a month falls due."""
+    return item.due_date or date(item.period_year, item.period_month or 1, 1)
+
+
+def _surplus_lots(item: OpenItem) -> list[list]:
+    """What a credit position holds as [value date or None, amount] lots, the oldest money first.
+
+    The booked payments of the position, in the order of their value dates, cover its Soll first; what exceeds it
+    after a payment is a lot of that payment's value date. A payment paid back (OUT) takes the latest lots back
+    first. Money without a known value date (a booking without one) comes first as one lot without a date, so the
+    lots always add up to the credit.
+    """
+    credit = -item.open_amount
+    lots: list[list] = []
+    paid = held = Decimal("0.00")
+    for day, delta in sorted(item.payment_changes):
+        paid += delta
+        change = max(paid - item.soll, Decimal("0.00")) - held
+        held += change
+        if change > 0:
+            lots.append([day, change])
+        while change < 0 and lots:
+            take = min(-change, lots[-1][1])
+            lots[-1][1] -= take
+            change += take
+            if not lots[-1][1]:
+                lots.pop()
+    known = sum((amount for _, amount in lots), Decimal("0.00"))
+    if known < credit:
+        lots.insert(0, [None, credit - known])
+    while known > credit:
+        take = min(known - credit, lots[-1][1])
+        lots[-1][1] -= take
+        known -= take
+        if not lots[-1][1]:
+            lots.pop()
+    return lots
+
+
+def _set_off_surplus(items: list[OpenItem], as_of: date) -> list[OpenItem]:
+    """Settle the oldest due open positions with the surplus other positions hold (owner decision of #806).
+
+    A credit position (open < 0) is money paid beyond what that position owed. Its lots settle the open
+    positions of the same calendar year and the same payment type that are due at `as_of`, the oldest due date
+    first and, on one due date, in the order of the open items; the oldest money is used first. Nothing is set off
+    across the year end or between payment types. A position that is not yet due is never settled, so a surplus
+    larger than the due debt of its year and type stays a credit. The positions keep their Soll; Ist and open
+    amount move, the settled part of a payment is named on the position it settles with the value date of the
+    payment that produced the surplus, so that interest on it ends there and not before. Totals stay as they are.
+    The year of a position is the year of its month; a payment without an assigned year counts in the year of its
+    value date (one without a value date in no year), a refund without a year is no position of a year and is not
+    settled.
+    Only positions of the types that have a Soll on a lease (`TENANT_SOLL_TYPES`) take part, as a surplus or as
+    a debt: a payment of another type is no money paid beyond a charge, and a position of another type is no
+    charge that a surplus of rent or advances was meant for.
+    """
+    pools: dict[tuple[int, str], list[list]] = {}
+    dues: dict[tuple[int, str], list[int]] = {}
+    for index, item in enumerate(items):
+        if item.payment_type not in TENANT_SOLL_TYPES:
+            continue
+        if item.open_amount < 0:
+            for day, amount in _surplus_lots(item):
+                year = item.period_year if item.period_year is not None else day.year if day is not None else None
+                if year is not None:
+                    pools.setdefault((year, item.payment_type), []).append([day, index, amount])
+        elif item.open_amount > 0 and item.period_year is not None and _due_on(item) <= as_of:
+            dues.setdefault((item.period_year, item.payment_type), []).append(index)
+    settled = [Decimal("0.00")] * len(items)
+    moved = [Decimal("0.00")] * len(items)
+    changes: list[dict[date, Decimal]] = [{} for _ in items]
+    for key in pools.keys() & dues.keys():
+        pool = sorted(pools[key], key=lambda lot: (lot[0] or date.min, lot[1]))
+        pending = iter(pool)
+        lot = next(pending, None)
+        for target in sorted(dues[key], key=lambda index: (_due_on(items[index]), index)):
+            need = items[target].open_amount
+            while need > 0 and lot is not None:
+                day, source, amount = lot
+                take = min(need, amount)
+                need -= take
+                settled[target] += take
+                moved[source] += take
+                if day is not None:
+                    changes[target][day] = changes[target].get(day, Decimal("0.00")) + take
+                    changes[source][day] = changes[source].get(day, Decimal("0.00")) - take
+                lot[2] -= take
+                if not lot[2]:
+                    lot = next(pending, None)
+    result = []
+    for index, item in enumerate(items):
+        if not (settled[index] or moved[index]):
+            result.append(item)
+            continue
+        merged = dict(item.payment_changes)
+        for day, delta in changes[index].items():
+            merged[day] = merged.get(day, Decimal("0.00")) + delta
+        result.append(replace(
+            item, ist=_money(item.ist + settled[index] - moved[index]),
+            open_amount=_money(item.open_amount - settled[index] + moved[index]),
+            payment_changes=tuple(sorted((day, delta) for day, delta in merged.items() if delta))))
+    return result
+
+
+def _show_period_soll(items: list[OpenItem], period_charges: list[ExpectedCharge]) -> list[OpenItem]:
+    """The listed positions with the Soll of the period itself instead of that of the whole month.
+
+    The set-off reads every month in full; a statement over a period that starts or ends inside a month has always
+    shown that month day-accurate. A position the period has no charge for (the lease ends before the period starts
+    inside the month) is shown with no Soll, and not at all when nothing was paid on it.
+    """
+    shown: dict[tuple[int, int | None, str], Decimal] = {}
+    for charge in period_charges:
+        key = (charge.period_year, charge.period_month, charge.payment_type)
+        shown[key] = shown.get(key, Decimal("0.00")) + _money(charge.amount)
+    listed = []
+    for item in items:
+        key = (item.period_year, item.period_month, item.payment_type)
+        if key not in shown and item.soll and not item.ist:
+            continue
+        soll = shown.get(key, Decimal("0.00"))
+        listed.append(item if soll == item.soll else replace(item, soll=soll, open_amount=_money(soll - item.ist)))
+    return listed
+
+
 def account_statement(
     expected_charges: list[ExpectedCharge],
     payments: list[PaymentInput],
-    *, as_of: date | None = None, include_payment_dates: bool = False,
+    *, as_of: date | None = None, include_payment_dates: bool = False, set_off_surplus: bool = False,
+    period: tuple[date, date] | None = None, period_charges: list[ExpectedCharge] | None = None,
 ) -> MietkontoResult:
     """Soll vs Ist per (period, type) -> offene Posten + Saldo (m6 section 3.1).
 
@@ -562,8 +764,29 @@ def account_statement(
     With as_of, partition the signed open amounts by their existing due dates,
     inclusive of the cutoff. Undated buckets fall back to their period start;
     bookings without a period are due. No payment allocation or total changes.
+
+    set_off_surplus (a lease's statement, #806; needs as_of, the reference date): what a position was paid
+    beyond its Soll settles the oldest due open positions of the same calendar year and the same payment type
+    (`_set_off_surplus`, only the types in `TENANT_SOLL_TYPES` take part), never across the year end and never
+    between rent and advances. Only the split of the same Ist over the positions changes, never a total.
+
+    period (the lease's statement): the charges and payments given are those of the complete calendar years the
+    period touches, and all of them take part in the set-off, so that a month the period starts or ends in is read
+    in full and a payment of the whole month is never taken for a surplus; the statement lists only the positions
+    of the months the period names (`_in_period`), as they stand after the set-off. Its totals and its due and not
+    yet due balances add up those listed positions, so the rows, the balance and the due balance always agree. For
+    the whole of the years touched they are what was charged and paid. The period selects what is shown, it never
+    changes what a position owes.
+
+    period_charges (with the period): the charges of the period itself, `tenant_expected_charges` over the period
+    as every statement shows them, day-accurate in a month the period starts or ends in. The listed positions show
+    this Soll; the Ist they hold is the one the set-off over the complete years left on them.
     """
+    if set_off_surplus and as_of is None:
+        raise ValueError("The set-off of a surplus needs the reference date (as_of)")
     payments = [p for p in payments if p.is_booked and not p.is_reversed and not p.is_reversal]
+    elsewhere = [p.signed_amount for p in payments
+                 if p.other_scope and _in_period(p.period_year, p.period_month, period, p.value_date)]
     heating_periods = {(c.period_year, c.period_month) for c in expected_charges if c.payment_type == PT_HK_VORAUSZAHLUNG}
     combined_prepayments = {(p.period_year, p.period_month) for p in payments if p.combined_advance}
     reconciled_periods = heating_periods & combined_prepayments
@@ -594,12 +817,16 @@ def account_statement(
         ]
     # Otherwise a joint receipt covers the same-day components together.
     if reconciled_periods:
-        expected_charges = [
-            replace(c, payment_type=PT_NK_VORAUSZAHLUNG, combined_advance=True)
-            if c.payment_type in (PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG)
-            and (c.period_year, c.period_month) in reconciled_periods else c
-            for c in expected_charges
-        ]
+        def joint(charges):
+            return [
+                replace(c, payment_type=PT_NK_VORAUSZAHLUNG, combined_advance=True)
+                if c.payment_type in (PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG)
+                and (c.period_year, c.period_month) in reconciled_periods else c
+                for c in charges
+            ]
+        expected_charges = joint(expected_charges)
+        if period_charges is not None:
+            period_charges = joint(period_charges)
     combined_periods = {(c.period_year, c.period_month) for c in expected_charges if c.combined_advance}
     if combined_periods:
         # Also credit separately booked heating when the assigned month now
@@ -623,18 +850,20 @@ def account_statement(
 
     # Dunning can retain the dates of the same allocations for interest.
     # Neither the allocation order nor the resulting open balances change.
+    # The set-off needs them too: it places a payment without a year by its value date.
     dated_ist: dict[tuple[int | None, int | None, str], dict[date, Decimal]] = {}
     # Aggregate Ist per key (booked, not reversed, not a reversal-of -> net).
     ist_by_key: dict[tuple[int | None, int | None, str], Decimal] = {}
     for p in payments:
         key = _ist_key(p)
-        if include_payment_dates and p.value_date is not None:
+        if (include_payment_dates or set_off_surplus) and p.value_date is not None:
             daily = dated_ist.setdefault(key, {})
             daily[p.value_date] = daily.get(p.value_date, Decimal("0")) + p.signed_amount
         ist_by_key[key] = ist_by_key.get(key, Decimal("0.00")) + p.signed_amount
 
     all_keys = set(soll_by_key) | set(ist_by_key)
     items: list[OpenItem] = []
+    outside_period: set[int] = set()  # the positions (by index) of bookings without a year that the period does not hold
     soll_total = Decimal("0.00")
     ist_total = Decimal("0.00")
     for key in sorted(all_keys, key=lambda k: (k[0] or 0, k[1] or 0, k[2])):
@@ -647,7 +876,8 @@ def account_statement(
         if dates:
             # Payments have a month, not a levy ID: consume that month's money
             # oldest due first, exactly once. Future levies must not accelerate
-            # arrears, and surplus credit remains on the last dated position.
+            # arrears, and surplus credit remains on the last dated position
+            # (until `_set_off_surplus` moves it, where the statement asks for that).
             remaining = ist
             dated_amounts = sorted(dates.items())
             undated = soll - sum(dates.values(), Decimal("0.00"))
@@ -680,8 +910,27 @@ def account_statement(
                     payment_changes=tuple(paid_changes), combined_advance=key in combined_keys,
                     reconciled_advance=key in combined_keys and key[:2] in reconciled_periods))
         else:
-            items.append(OpenItem(period_year=key[0], period_month=key[1], payment_type=key[2],
-                soll=soll, ist=ist, open_amount=_money(soll - ist), payment_changes=tuple(changes)))
+            # A booking without a year is positioned by the calendar year of its value date and by whether the
+            # period holds it (`_unassigned_groups`); the set-off reads all of them, the period lists those it holds.
+            groups = _unassigned_groups(ist, changes, period) if set_off_surplus and key[0] is None else [(ist, changes, False)]
+            for held, dated, outside in groups:
+                if outside:
+                    outside_period.add(len(items))
+                items.append(OpenItem(period_year=key[0], period_month=key[1], payment_type=key[2],
+                    soll=soll, ist=held, open_amount=_money(soll - held), payment_changes=tuple(dated)))
+    if set_off_surplus:
+        items = _set_off_surplus(items, as_of)
+        if not include_payment_dates:
+            items = [replace(item, payment_changes=()) for item in items]
+    if period is not None:
+        # A position of money outside the period is no row of it; one that holds nothing any more (its money settled
+        # other positions) changes no figure and stays listed, as it always was.
+        items = [item for index, item in enumerate(items) if _in_period(item.period_year, item.period_month, period)
+                 and (index not in outside_period or not (item.ist or item.open_amount))]
+        if period_charges is not None:
+            items = _show_period_soll(items, period_charges)
+        soll_total = sum((item.soll for item in items), Decimal("0.00"))
+        ist_total = sum((item.ist for item in items), Decimal("0.00"))
     due_balance = None
     not_yet_due_balance = None
     if as_of is not None:
@@ -696,6 +945,7 @@ def account_statement(
         balance=_money(soll_total - ist_total),
         due_balance=due_balance,
         not_yet_due_balance=not_yet_due_balance,
+        other_scope_ist=_money(sum(elsewhere, Decimal("0.00"))) if elsewhere else None,
     )
 
 
@@ -793,6 +1043,7 @@ def derive_advance_credits_for_period(
     period_end: date,
     *, lease_start: date | None = None, lease_end: date | None = None,
     finalized_credits: tuple[AdvanceCredit, ...] = (),
+    finalized_windows: tuple[tuple[date, date], ...] = (),
 ) -> tuple[AdvanceCredit, ...]:
     """Select stable month shares, substituting already frozen credits after edits.
 
@@ -800,19 +1051,46 @@ def derive_advance_credits_for_period(
     their snapshots actually credited. Open drafts may share an outstanding
     adjustment until one finalizes; the final window receives the remainder.
     With fixed lease dates and payments each substitution is zero.
+
+    A bucket whose booked net fell below what the finalized windows credited for it (an advance reversed after
+    another statement froze its month, down to a net of zero) is reconciled like a refunded one: the statement
+    derived next takes the difference, below zero if need be, and the finalized statements are never recomputed.
+    Every other bucket keeps the zero floor.
+
+    `finalized_windows` names the bounds of every finalized statement that froze a breakdown of its credits, which
+    lists a bucket only when the bucket held a booked advance. A bucket such a statement lists no credit for was
+    credited 0.00 by it: an advance booked for that month afterwards is reconciled like one that was reversed, the
+    statement derived next takes the share of the days that statement covered. A window that never overlapped the
+    month, or whose lease days do not include it, shares nothing of it, so such a month behaves as without the window.
+
+    A finalized window of the same bounds (another accounting scope's: the
+    database allows identical periods across scopes) credited these very days:
+    what it froze, summed over all such windows, is credited already, so this
+    statement credits the share of its days less that, and the credits of
+    all statements of one lease add up to what was paid.
     """
     if not period_start.year <= filt.year <= period_end.year:
         return ()
     active = [p for p in payments if filt.matches(p)]
-    frozen = [credit for credit in finalized_credits if credit.year == filt.year
-              and (credit.period_end < period_start or credit.period_start > period_end)]
-    signed_buckets = tenant_refund_buckets(active, frozen) if filt.types & _TENANT_ADVANCE_TYPES else set()
+
+    def comparable(start, end):
+        return end < period_start or start > period_end or (start, end) == (period_start, period_end)
+
+    frozen = [credit for credit in finalized_credits
+              if credit.year == filt.year and comparable(credit.period_start, credit.period_end)]
+    recorded = {(start, end) for start, end in finalized_windows
+                if start.year <= filt.year <= end.year and comparable(start, end)}
+    tenant = bool(filt.types & _TENANT_ADVANCE_TYPES)
+    signed_buckets = tenant_refund_buckets(active, frozen) if tenant else set()
     year_start = date(filt.year, 1, 1)
     credits = []
     for month in [*range(1, 13), None]:
         bucket = [p for p in active if p.period_month == month]
         total = _sum_advances(bucket)
-        signed = (filt.year, month) in signed_buckets
+        # A reversal removes the payment and its Storno from `active`, so the bucket shows no sign of it: what
+        # finalized statements credited more than the bucket nets to is the trace.
+        credited = sum((credit.amount for credit in frozen if credit.month == month), Decimal("0.00"))
+        signed = (filt.year, month) in signed_buckets or (tenant and credited > total)
         if not total and not signed:
             continue
         combined = _sum_advances([p for p in bucket if p.combined_advance])
@@ -845,12 +1123,22 @@ def derive_advance_credits_for_period(
 
         amount = share(total, period_start, period_end)
         combined_amount, unallocated_amount = attributions(period_start, period_end)
+        # What the statements of one window froze for this month, summed: several can share their bounds. A window
+        # that lists no credit for the month froze 0.00 of it.
+        windows: dict[tuple[date, date], list[Decimal]] = {bounds: [Decimal("0.00")] * 3 for bounds in recorded}
         for previous in frozen:
             if previous.month == month:
-                amount += share(total, previous.period_start, previous.period_end) - previous.amount
-                prior_combined, prior_unallocated = attributions(previous.period_start, previous.period_end)
-                combined_amount += prior_combined - previous.combined_amount
-                unallocated_amount += prior_unallocated - previous.unallocated_amount
+                sums = windows.setdefault((previous.period_start, previous.period_end), [Decimal("0.00")] * 3)
+                sums[0] += previous.amount
+                sums[1] += previous.combined_amount
+                sums[2] += previous.unallocated_amount
+        for (start, end), (credited, credited_combined, credited_unallocated) in windows.items():
+            # The share of this statement's own days is the one above: only what is credited is taken from it.
+            own = (start, end) == (period_start, period_end)
+            prior_combined, prior_unallocated = (Decimal("0.00"),) * 2 if own else attributions(start, end)
+            amount += (Decimal("0.00") if own else share(total, start, end)) - credited
+            combined_amount += prior_combined - credited_combined
+            unallocated_amount += prior_unallocated - credited_unallocated
         # Freeze even a zero refund credit so a later reversal can reconcile it.
         if not signed:
             amount = max(Decimal("0.00"), amount)

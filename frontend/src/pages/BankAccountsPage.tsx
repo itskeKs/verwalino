@@ -8,6 +8,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
+import { formatIban } from "../lib/format";
 import {
   listBankAccounts,
   createBankAccount,
@@ -18,10 +19,11 @@ import { PropertySelector } from "../components/PropertySelector";
 import { ApiError } from "../api/client";
 import { MasterDataEditor } from "../components/MasterDataEditor";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
+import { BankAccountScopeAssignment } from "../components/BankAccountScopeAssignment";
 
 const ACCOUNT_TYPE_LABELS: Record<string, string> = {
   LAUFEND: "Laufendes Konto",
-  RUECKLAGE: "Ruecklage",
+  RUECKLAGE: "Rücklage",
   KAUTION: "Kaution",
 };
 
@@ -33,7 +35,7 @@ const ACCOUNT_TYPE_CSS: Record<string, string> = {
 
 const ACCOUNT_TYPE_OPTIONS: { value: BankAccountType; label: string }[] = [
   { value: "LAUFEND", label: "Laufendes Konto" },
-  { value: "RUECKLAGE", label: "Ruecklage" },
+  { value: "RUECKLAGE", label: "Rücklage" },
   { value: "KAUTION", label: "Kaution" },
 ];
 
@@ -56,6 +58,7 @@ export function BankAccountsPage() {
 function BankAccounts() {
   const { session } = useAuth();
   const canImport = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
+  const canAssignScope = session?.role === "OWNER_ADMIN";
   const [searchParams, setSearchParams] = useSearchParams();
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -64,12 +67,15 @@ function BankAccounts() {
   const [success, setSuccess] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<BankAccountCreate>(makeEmptyForm());
+  const [ibanError, setIbanError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const requestVersion = useRef(0);
   const busyRef = useRef(false);
 
   const propertyFilter = searchParams.get("property_id") ?? "";
+  const withoutScope = searchParams.get("ohne_abrechnungskreis") === "1";
+  const shown = withoutScope ? accounts.filter(account => !account.accounting_scope_label) : accounts;
 
   const reload = useCallback(() => {
     const version = ++requestVersion.current;
@@ -108,6 +114,7 @@ function BankAccounts() {
   function openCreate() {
     if (busyRef.current) return;
     setError(null);
+    setIbanError(null);
     setForm(makeEmptyForm());
     setShowForm(true);
   }
@@ -127,6 +134,7 @@ function BankAccounts() {
     setSuccess(null);
     setSaving(true);
     setError(null);
+    setIbanError(null);
     try {
       await createBankAccount(form);
       if (version !== requestVersion.current) return;
@@ -135,7 +143,9 @@ function BankAccounts() {
       reload();
     } catch (err) {
       if (version !== requestVersion.current) return;
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && (err.payload as { field?: string } | undefined)?.field === "iban") {
+        setIbanError(err.message);
+      } else if (err instanceof ApiError) {
         setError(err.message);
       } else {
         setError(String(err));
@@ -174,6 +184,7 @@ function BankAccounts() {
         }}
       >
         <PropertySelector label="Nach Objekt filtern" value={propertyFilter} onChange={value => setFilter("property_id", value)} />
+        <label className="scope-check"><input type="checkbox" checked={withoutScope} onChange={e => setFilter("ohne_abrechnungskreis", e.target.checked ? "1" : "")} /> Nur Konten ohne Abrechnungskreis</label>
       </div>
 
       {error && <p role="alert" className="error-text">{error} <button className="btn" onClick={reload}>Neu laden</button></p>}
@@ -212,17 +223,23 @@ function BankAccounts() {
                 placeholder="z.B. Girokonto Mietobjekt"
               />
             </label>
-            <label>
-              IBAN
-              <input
-                type="text"
-                value={form.iban ?? ""}
-                onChange={(e) =>
-                  setForm({ ...form, iban: e.target.value || null })
-                }
-                placeholder="DE89370400440532013000"
-              />
-            </label>
+            <div>
+              <label>
+                {form.account_type === "LAUFEND" ? "IBAN *" : "IBAN"}
+                <input
+                  type="text"
+                  aria-invalid={ibanError !== null}
+                  aria-describedby={ibanError ? "bank-account-iban-error" : undefined}
+                  value={form.iban ?? ""}
+                  onChange={(e) => {
+                    setIbanError(null);
+                    setForm({ ...form, iban: e.target.value || null });
+                  }}
+                  placeholder="DE89 3704 0044 0532 0130 00"
+                />
+              </label>
+              {ibanError && <p id="bank-account-iban-error" role="alert" className="error-text mt-1">{ibanError}</p>}
+            </div>
             <label>
               BIC
               <input
@@ -270,8 +287,8 @@ function BankAccounts() {
       {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
       {loading && !loaded ? (
         <p>Lade...</p>
-      ) : accounts.length === 0 ? (
-        !error && <p className="empty-hint">Keine Bankkonten vorhanden.</p>
+      ) : shown.length === 0 ? (
+        !error && <p className="empty-hint">{accounts.length === 0 ? "Keine Bankkonten vorhanden." : "Alle Bankkonten haben einen Abrechnungskreis."}</p>
       ) : (
         <div className="card paged-table">
           <table className="data-table">
@@ -280,13 +297,14 @@ function BankAccounts() {
                 <th>Bezeichnung</th>
                 <th>Objekt</th>
                 <th>Kontotyp</th>
+                <th>Abrechnungskreis</th>
                 <th>IBAN</th>
                 <th>Bank</th>
                 <th>Aktionen</th>
               </tr>
             </thead>
             <tbody>
-              {accounts.map((a) => (
+              {shown.map((a) => (
                 <tr key={a.id}>
                   <td><strong>{a.label}</strong>{a.is_active === false && <span className="badge">Beendet</span>}</td>
                   <td>{a.property_name ?? "Objekt nicht verfügbar"}</td>
@@ -295,8 +313,9 @@ function BankAccounts() {
                       {ACCOUNT_TYPE_LABELS[a.account_type] ?? a.account_type}
                     </span>
                   </td>
+                  <td>{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
                   <td style={{ fontFamily: "var(--mono)", fontSize: "0.85rem" }}>
-                    {a.iban ?? "-"}
+                    {a.iban ? formatIban(a.iban) : "-"}
                   </td>
                   <td>{a.bank_name ?? "-"}</td>
                   <td>
@@ -308,6 +327,8 @@ function BankAccounts() {
                       active={a.is_active !== false} endLabel="Bankkonto beenden" setActive={is_active => saveAccount(a.id, { is_active })}
                       description="Bezeichnung und Bankdaten bearbeiten. Bereits verwendete IBAN/BIC können nicht geändert werden; eine Umbenennung ändert keine SEPA-Daten." />}
 
+                    {canAssignScope && !a.accounting_scope_label && <BankAccountScopeAssignment account={a}
+                      onAssigned={() => { setSuccess("Abrechnungskreis zugeordnet."); reload(); }} />}
                     {canImport && a.is_active !== false && <Link className="btn" to={`/bankkonten/${a.id}/umsaetze?import=1`}>Kontoauszug importieren</Link>}
                   </td>
                 </tr>

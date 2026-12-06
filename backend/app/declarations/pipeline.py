@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import math
+import time
 import uuid
 from collections import defaultdict
 from contextlib import AbstractAsyncContextManager
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import partial
-from typing import Any, Callable, Generic, Sequence, TypeVar
+from typing import Any, Callable, Sequence, TypeVar
 
 from sqlalchemy import select
 
@@ -33,14 +33,19 @@ from app.declarations.batching import PageBatch, PageBatcher
 from app.declarations.evidence import EvidenceTextIndex
 from app.declarations.policy import CandidateContext, classify_candidate
 from app.declarations.preflight import (
+    IMAGE_PAGE_SOURCE,
     DocumentIntegrityError,
     ImportPreflightBudget,
+    PageArtifact,
     PdfPreflight,
 )
 from app.declarations.routing import PageRoutingSignal, route_escalation
 from app.declarations.provider import (
+    READING_IMAGE_MEDIA_TYPE,
     DeclarationExtractionProvider,
     DocumentInput,
+    DocumentReadingProvider,
+    PageImage,
     PageInput,
     ProviderCallResult,
     ProviderFailure,
@@ -53,18 +58,21 @@ from app.declarations.schemas import (
     CoreExtractionOutput,
     DocumentInventoryOutput,
     FactPayload,
+    PageTranscript,
+    ReadingBlock,
     ReconciliationOutput,
     RuleExtractionOutput,
     RulePayload,
     TargetedRecheckOutput,
     core_subject_prefix,
+    transcript_text,
 )
 from app.declarations.validation import (
     ValidationIssue,
     validate_evidence_items,
     validate_reconciliation,
 )
-from app.models.declaration_import import DeclarationExtractionRun, DeclarationImport
+from app.models.declaration_import import DeclarationExtractionRun
 from app.models.property import Property
 from app.models.property_document import PropertyDocument
 from app.models.unit import Unit
@@ -121,7 +129,11 @@ class _Ledger:
         *,
         escalation: bool = False,
         reserved_input_tokens: int | None = None,
+        model: str | None = None,
+        price_provider: str | None = None,
     ) -> _Reservation:
+        # ``model`` and ``price_provider`` name the model of this one call when it is not the ledger's
+        # extraction model: the reading stage reserves at the reading model's price, in the same ledger.
         # Generic providers do not have the OpenAI adapter's request wrappers.
         # Their fallback remains conservative: two possible schema attempts.
         reserved_input = (
@@ -136,7 +148,7 @@ class _Ledger:
             raise PipelineFailure("IMPORT_TOKEN_BUDGET_EXCEEDED")
         if self.input_tokens + reserved_input > self.max_input_tokens:
             raise PipelineFailure("IMPORT_TOKEN_BUDGET_EXCEEDED")
-        price = model_price(self.model or ('gpt-5.4-mini' if escalation else 'gpt-5.6-luna'), self.price_provider)
+        price = model_price(model or self.model or ('gpt-5.4-mini' if escalation else 'gpt-5.6-luna'), price_provider or self.price_provider)
         in_rate = max(price.input, price.cached, price.input * (price.cache_write_multiplier or 1)) if price else Decimal('0')
         out_rate = price.output if price else Decimal('0')
         cost = (Decimal(reserved_input) * in_rate + Decimal(output) * out_rate) / Decimal(1_000_000)
@@ -185,6 +197,15 @@ class _Ledger:
         ):
             raise PipelineFailure("IMPORT_TOKEN_BUDGET_EXCEEDED")
 
+    def release_reservation(self, reservation: _Reservation) -> None:
+        """Give back a durable charge: its request never left the host (``ProviderFailure.not_sent``), so nothing was consumed.
+
+        The attempt itself stays counted and on record; only what it was charged is returned.
+        """
+        self.input_tokens -= reservation.input_tokens
+        self.output_tokens -= reservation.output_tokens
+        self.cost_usd -= reservation.cost_usd
+
     def retain_reservation_for_incomplete_usage(
         self,
         usage: ProviderUsage | None,
@@ -223,10 +244,25 @@ class _Ledger:
         return self.cost_usd - self.initial_cost_usd
 
 
+@dataclass(frozen=True, slots=True)
+class _SavedReading:
+    """A page transcript to persist in the same transaction as the call's settled usage."""
+
+    document_id: uuid.UUID
+    pdf_page: int
+    model_name: str
+    blocks: list[dict[str, object]]
+
+
 T = TypeVar("T")
 
 
 class DeclarationPipeline:
+    # Without a reading provider (also on a pipeline that was not constructed with one) a page that needs reading
+    # ends the job with DOCUMENT_MODEL_NOT_CONFIGURED.
+    _reading_provider: DocumentReadingProvider | None = None
+    _reading_model: str | None = None
+
     def __init__(
         self,
         provider: DeclarationExtractionProvider,
@@ -235,8 +271,14 @@ class DeclarationPipeline:
         preflight: PdfPreflight | None = None,
         configured: Settings = settings,
         tenant_session_factory: Callable[[uuid.UUID], AbstractAsyncContextManager] = get_worker_tenant_session,
+        reading_provider: DocumentReadingProvider | None = None,
+        reading_model: str | None = None,
     ) -> None:
         self._provider = provider
+        # The reading stage (ADR 0017): pages without a text layer are read by this provider with this model, the
+        # job's reading model identity. Without one a page that needs reading ends the job.
+        self._reading_provider = reading_provider
+        self._reading_model = reading_model
         self._store = store or get_store()
         self._settings = configured
         self._preflight = preflight or PdfPreflight(
@@ -311,7 +353,7 @@ class DeclarationPipeline:
                 preflight_issues,
                 source_pdf_bytes,
                 preflight_budget,
-            ) = await self._preflight_documents(lease, documents)
+            ) = await self._preflight_documents(lease, documents, ledger)
             evidence_index = EvidenceTextIndex.from_pages(page_inputs)
             stage = "extract"
             await self._transition(lease, {"PREFLIGHT"}, "EXTRACTING", {"current_stage": "extracting"})
@@ -326,12 +368,18 @@ class DeclarationPipeline:
             # pass before every inventory batch has completed.
             for batch in batches:
                 inventories.append(await self._call("inventory", batch.as_documents(), ledger, DocumentInventoryOutput))
+            # The inventory is complete: an answer that cannot belong to this import is refused here, before any
+            # extraction call is reserved or paid for.
+            inventory, relation_hints = _validate_inventory_documents(
+                _merge_inventory(inventories),
+                document_ids,
+                page_counts,
+                {_document_key(document): document.title or document.original_filename for _link, document in documents},
+            )
             for batch in batches:
                 cores.append(await self._call("extract_core", batch.as_documents(), ledger, CoreExtractionOutput))
             for batch in batches:
                 rulesets.append(await self._call("extract_rules", batch.as_documents(), ledger, RuleExtractionOutput))
-            inventory = _merge_inventory(inventories)
-            _validate_inventory_documents(inventory, document_ids)
             core = _merge_core(cores)
             rules = _merge_rules(rulesets)
             stage = "reconcile"
@@ -412,7 +460,7 @@ class DeclarationPipeline:
 
             stage = "convert"
             drafts, draft_issues = await self._convert(
-                imported, inventory, reconciliation, issues, document_ids, lease
+                imported, inventory, reconciliation, [*issues, *relation_hints], document_ids, lease
             )
             if len(drafts) > self._settings.declaration_max_candidates:
                 raise PipelineFailure("CANDIDATE_LIMIT_EXCEEDED")
@@ -449,7 +497,7 @@ class DeclarationPipeline:
                 raise PipelineFailure("LEASE_LOST")
             return item, tuple(await imports.list_documents(lease.import_id))
 
-    async def _preflight_documents(self, lease, documents):
+    async def _preflight_documents(self, lease, documents, ledger: _Ledger):
         budget = self._preflight.new_import_budget()
         pages: list[PageInput] = []
         counts: dict[str, int] = {}
@@ -459,6 +507,11 @@ class DeclarationPipeline:
         # renderer. Never attach source bytes to a page, evidence, ledger or
         # durable model.
         source_pdf_bytes: dict[str, bytes] = {}
+        # Transcripts an earlier run of this import finished; loaded once, when the first page needs reading.
+        saved_readings: dict[tuple[uuid.UUID, int], list[dict[str, object]]] | None = None
+        # Every document is validated and its page and pixel bounds are reserved first, so that a refusal of a later
+        # document costs no paid reading of an earlier one. Reading starts only when all of them passed.
+        prepared = []
         for _link, document in documents:
             key = _document_key(document)
             try:
@@ -481,19 +534,150 @@ class DeclarationPipeline:
             source_pdf_bytes[key] = data
             counts[key] = result.page_count
             ids[key] = document.id
-            pages.extend(
-                PageInput(
-                    document_key=key,
-                    pdf_page=artifact.page_number,
-                    text=artifact.text,
-                    quality=_page_quality(artifact.source),
-                )
-                for artifact in result.pages
-            )
+            prepared.append((key, document, data, result))
+        for key, document, data, result in prepared:
             for artifact in result.pages:
+                text, source = artifact.text, artifact.source
+                if source == IMAGE_PAGE_SOURCE:
+                    if saved_readings is None:
+                        saved_readings = await self._load_page_readings(lease)
+                    text = await self._read_page(
+                        ledger, budget, document, data, artifact, saved_readings
+                    )
+                    source = "READING"
+                pages.append(
+                    PageInput(
+                        document_key=key,
+                        pdf_page=artifact.page_number,
+                        text=text,
+                        quality=_page_quality(source),
+                    )
+                )
                 for code in artifact.issues:
                     issues.append(ValidationIssue(code=code, severity="WARNING", message="Eine PDF-Seite konnte nicht vollständig maschinell gelesen werden."))
         return tuple(pages), counts, ids, tuple(issues), source_pdf_bytes, budget
+
+    async def _load_page_readings(self, lease) -> dict[tuple[uuid.UUID, int], list[dict[str, object]]]:
+        async with self._tenant_session_factory(lease.organization_id) as session:
+            repo = DeclarationImportRepository(session, lease.organization_id)
+            if await repo.lock_current_lease(lease, {"PREFLIGHT"}) is None:
+                raise PipelineFailure("LEASE_LOST")
+            return await repo.load_page_readings(lease.import_id)
+
+    async def _read_page(
+        self,
+        ledger: _Ledger,
+        budget: ImportPreflightBudget,
+        document: PropertyDocument,
+        data: bytes,
+        artifact: PageArtifact,
+        saved_readings: dict[tuple[uuid.UUID, int], list[dict[str, object]]],
+    ) -> str:
+        """The page's text for the extraction passes: a finished transcript is reused, any other page is read.
+
+        A page an earlier run finished costs no request and no charge. A new page is rendered here, one at a
+        time, reserved before the call, metered in the shared ledger and saved with its settled usage. The reading
+        has no fallback: a missing model or a failed call ends the job with its structured code.
+        """
+        saved = saved_readings.get((document.id, artifact.page_number))
+        if saved is not None:
+            return transcript_text([ReadingBlock.model_validate(block) for block in saved])
+        if self._reading_provider is None or not self._reading_model:
+            raise PipelineFailure("DOCUMENT_MODEL_NOT_CONFIGURED")
+        png = await run_bounded_processor(
+            partial(self._preflight.render_page_for_reading, data, artifact, budget=budget)
+        )
+        image = PageImage(
+            document_key=_document_key(document),
+            pdf_page=artifact.page_number,
+            media_type=READING_IMAGE_MEDIA_TYPE,
+            data=png,
+        )
+        transcript = await self._read_one(ledger, budget, image, document.id)
+        return transcript_text(transcript.blocks)
+
+    async def _read_one(
+        self, ledger: _Ledger, budget: ImportPreflightBudget, image: PageImage, document_id: uuid.UUID
+    ) -> PageTranscript:
+        reservation = await self._reserve_reading(ledger, image)
+        started = time.monotonic()
+        try:
+            raw = await self._reading_provider.read_page(
+                image, model=self._reading_model, max_output_tokens=reservation.output_tokens
+            )
+        except ProviderFailure as exc:
+            budget.exclude_wait(time.monotonic() - started)
+            await self._charge_failed_call(ledger, exc, reservation)
+            raise
+        except Exception as exc:
+            await self._checkpoint(ledger)
+            raise PipelineFailure("PROVIDER_UNEXPECTED_FAILURE") from exc
+        budget.exclude_wait(time.monotonic() - started)
+        try:
+            transcript = _unwrap(raw, PageTranscript, ledger, reservation, reservation_already_charged=True)
+            if (transcript.document_key, transcript.pdf_page) != (image.document_key, image.pdf_page):
+                raise PipelineFailure("PROVIDER_RESULT_INVALID")
+        except PipelineFailure:
+            await self._checkpoint(ledger)
+            raise
+        await self._checkpoint(
+            ledger,
+            reading=_SavedReading(
+                document_id=document_id,
+                pdf_page=image.pdf_page,
+                model_name=self._reading_model,
+                blocks=[block.model_dump(mode="json") for block in transcript.blocks],
+            ),
+        )
+        return transcript
+
+    async def _reserve_reading(self, ledger: _Ledger, image: PageImage) -> _Reservation:
+        """Durably reserve one page's reading at the reading model's price before the request leaves."""
+        if ledger.output_allowance() <= 0:
+            raise PipelineFailure("IMPORT_TOKEN_BUDGET_EXCEEDED")
+        estimator = getattr(self._reading_provider, "estimate_reservation", None)
+        if not callable(estimator):
+            raise PipelineFailure("PROVIDER_RESERVATION_ESTIMATE_INVALID")
+        try:
+            estimate = estimator("read_page", max_output_tokens=ledger.output_allowance(), page=image)
+        except ProviderFailure:
+            raise  # A structured provider code (rate, image input, budget) stays the job's code.
+        except Exception as exc:
+            raise PipelineFailure("PROVIDER_RESERVATION_ESTIMATE_INVALID") from exc
+        if not isinstance(estimate, ProviderReservationEstimate):
+            raise PipelineFailure("PROVIDER_RESERVATION_ESTIMATE_INVALID")
+        reservation = ledger.reserve(
+            "",
+            reserved_input_tokens=estimate.input_tokens,
+            model=self._reading_model,
+            price_provider=getattr(self._reading_provider, "_price_provider", "openai"),
+        )
+        ledger.charge_reservation(reservation)
+        await self._checkpoint(ledger)
+        return reservation
+
+    async def _charge_failed_call(
+        self, ledger: _Ledger, exc: ProviderFailure, reservation: _Reservation
+    ) -> None:
+        """Keep the attempt's evidence and the consumed (or, when unknown, the reserved) usage of a failed call."""
+        try:
+            _append_failure_attempt_metadata(ledger, exc)
+            if exc.not_sent:
+                ledger.release_reservation(reservation)
+            elif not exc.usage_complete:
+                ledger.retain_reservation_for_incomplete_usage(
+                    exc.usage if isinstance(exc.usage, ProviderUsage) else None,
+                    exc.attempt_count,
+                    reservation,
+                )
+            elif isinstance(exc.usage, ProviderUsage):
+                ledger.settle_reservation(exc.usage, reservation)
+            elif exc.usage is not None:
+                raise PipelineFailure("PROVIDER_USAGE_INVALID")
+        except PipelineFailure:
+            await self._checkpoint(ledger)
+            raise
+        await self._checkpoint(ledger)
 
     def _render_recheck_pages(
         self,
@@ -567,7 +751,9 @@ class DeclarationPipeline:
             except PipelineFailure:
                 await self._checkpoint(ledger)
                 raise
-            if not exc.usage_complete:
+            if exc.not_sent:
+                ledger.release_reservation(reservation)
+            elif not exc.usage_complete:
                 try:
                     ledger.retain_reservation_for_incomplete_usage(
                         exc.usage if isinstance(exc.usage, ProviderUsage) else None,
@@ -619,7 +805,9 @@ class DeclarationPipeline:
             except PipelineFailure:
                 await self._checkpoint(ledger)
                 raise
-            if not exc.usage_complete:
+            if exc.not_sent:
+                ledger.release_reservation(reservation)
+            elif not exc.usage_complete:
                 try:
                     ledger.retain_reservation_for_incomplete_usage(
                         exc.usage if isinstance(exc.usage, ProviderUsage) else None,
@@ -960,7 +1148,9 @@ class DeclarationPipeline:
             except PipelineFailure:
                 await self._checkpoint(ledger)
                 raise
-            if not exc.usage_complete:
+            if exc.not_sent:
+                ledger.release_reservation(reservation)
+            elif not exc.usage_complete:
                 try:
                     ledger.retain_reservation_for_incomplete_usage(
                         exc.usage if isinstance(exc.usage, ProviderUsage) else None,
@@ -1174,6 +1364,9 @@ class DeclarationPipeline:
             from fastapi import HTTPException
             try:
                 await require_organization_ai_budget(session, lease.organization_id, imported.max_cost_usd, model=getattr(self._provider, "_primary_model", None), provider=getattr(self._provider, "_price_provider", "openai"))
+                if self._reading_model:
+                    # The reading model's price counts against the monthly limit as well as the extraction model's.
+                    await require_organization_ai_budget(session, lease.organization_id, imported.max_cost_usd, model=self._reading_model, provider=getattr(self._reading_provider, "_price_provider", "openai"))
             except HTTPException as error:
                 raise PipelineFailure("ORGANIZATION_AI_BUDGET_EXCEEDED") from error
             run = DeclarationExtractionRun(
@@ -1182,6 +1375,7 @@ class DeclarationPipeline:
                 status="RUNNING",
                 provider=type(self._provider).__name__,
                 model_name=getattr(self._provider, "_primary_model", "gpt-5.6-luna"),
+                document_model_name=self._reading_model,
                 prompt_version=self._settings.declaration_prompt_version,
                 schema_version=self._settings.declaration_schema_version,
                 harness_version=getattr(self._provider, "_harness_version", self._settings.declaration_harness_version),
@@ -1193,7 +1387,7 @@ class DeclarationPipeline:
             await session.flush()
             return run.id
 
-    async def _checkpoint(self, ledger: _Ledger) -> None:
+    async def _checkpoint(self, ledger: _Ledger, *, reading: _SavedReading | None = None) -> None:
         lease = getattr(self, "_active_lease", None)
         if lease is None:
             return
@@ -1217,6 +1411,11 @@ class DeclarationPipeline:
                 run.input_tokens = ledger.run_input_tokens
                 run.output_tokens = ledger.run_output_tokens
                 run.estimated_cost_usd = ledger.run_cost_usd
+            if reading is not None:
+                # With the call's settled usage, in one transaction: a page is never paid for without its text.
+                await repo.save_page_reading(
+                    lease.import_id, reading.document_id, reading.pdf_page, reading.model_name, reading.blocks
+                )
             if not await repo.transition_with_lease(
                 lease,
                 {item.status},
@@ -1501,7 +1700,7 @@ def _document_key(document: PropertyDocument) -> str:
 
 
 def _page_quality(source: str) -> float:
-    return {"TEXT_LAYER": 1.0, "OCR": 0.85}.get(source, 0.0)
+    return {"TEXT_LAYER": 1.0, "READING": 0.85}.get(source, 0.0)
 
 
 def _routing_evidence_page_keys(
@@ -1559,17 +1758,65 @@ def _merge_inventory(values: Sequence[DocumentInventoryOutput]) -> DocumentInven
     return DocumentInventoryOutput(documents=list(sorted(items.values(), key=lambda item: (item.document_key, _stable_json(item.model_dump(mode="json"))))))
 
 
-def _validate_inventory_documents(inventory: DocumentInventoryOutput, document_ids: dict[str, uuid.UUID]) -> None:
-    seen: set[str] = set()
-    for item in inventory.documents:
-        if item.document_key not in document_ids:
-            raise PipelineFailure("UNKNOWN_INVENTORY_DOCUMENT")
-        seen.add(item.document_key)
-        for relation in item.relations:
-            if relation.target_document_key not in document_ids:
-                raise PipelineFailure("UNKNOWN_INVENTORY_DOCUMENT")
-    if set(document_ids) != seen:
+# The issue of a relation that was left out of the inventory, and how that relation reads in it, by its type.
+_RELATION_HINT_CODE = "DOCUMENT_RELATION_TARGET_UNMATCHED"
+_RELATION_PHRASES = {"AMENDS": "ändert", "SUPPLEMENTS": "ergänzt", "REFERENCES": "verweist auf"}
+
+
+def _validate_inventory_documents(
+    inventory: DocumentInventoryOutput,
+    document_ids: dict[str, uuid.UUID],
+    page_counts: dict[str, int],
+    document_titles: dict[str, str],
+) -> tuple[DocumentInventoryOutput, list[ValidationIssue]]:
+    """Fail an inventory that cannot belong to the import; leave out the relations whose target is no document of it.
+
+    An entry for a document outside the import, or no entry for a document of it, fails the import. A relation whose
+    target is not a document of the import does not: a declaration regularly names documents that were not uploaded
+    (a plan, an earlier deed), and the name the model gave the target may match none of the uploaded ones. That
+    relation is dropped from the inventory that every later step reads, and one hint per relation is returned for
+    the review.
+    """
+    seen = {item.document_key for item in inventory.documents}
+    if not seen <= set(document_ids):
+        raise PipelineFailure("UNKNOWN_INVENTORY_DOCUMENT")
+    if seen != set(document_ids):
         raise PipelineFailure("MISSING_INVENTORY_DOCUMENT")
+    hints: dict[tuple[str, str, str], ValidationIssue] = {}
+    kept = []
+    for item in inventory.documents:
+        relations = [relation for relation in item.relations if relation.target_document_key in document_ids]
+        for relation in item.relations:
+            if relation.target_document_key in document_ids:
+                continue
+            # The page the relation was read on, where the answer names one of this import's pages.
+            evidence = next(
+                (
+                    value for value in relation.evidence
+                    if 1 <= value.pdf_page <= page_counts.get(value.document_key, 0)
+                ),
+                None,
+            )
+            page = f" (Seite {evidence.pdf_page})" if evidence is not None else ""
+            hints.setdefault(
+                (item.document_key, relation.relation_type, relation.target_document_key),
+                ValidationIssue(
+                    code=_RELATION_HINT_CODE,
+                    severity="INFO",
+                    message=(
+                        f"Das Dokument „{document_titles[item.document_key]}“ {_RELATION_PHRASES[relation.relation_type]} "
+                        f"„{relation.target_document_key}“{page}. Der Verweis konnte keinem hochgeladenen Dokument "
+                        "zugeordnet werden; die Beziehung wurde nicht übernommen."
+                    ),
+                    document_key=evidence.document_key if evidence is not None else None,
+                    pdf_page=evidence.pdf_page if evidence is not None else None,
+                ),
+            )
+        kept.append(item.model_copy(update={"relations": relations}))
+    if not hints:
+        return inventory, []
+    # Entries of one document that differed only by a left-out relation are one entry now.
+    return _merge_inventory([DocumentInventoryOutput(documents=kept)]), list(hints.values())
 
 
 def _validate_inventory_evidence(
@@ -1913,11 +2160,13 @@ def _candidate_drafts(imported, inventory, output, validation_issues, document_i
                 details_json,
             )
         )
-    unique_issues: dict[tuple[str, str, str, str | None], DraftIssue] = {}
-    for issue in draft_issues:
-        unique_issues.setdefault(
-            (issue.code, issue.severity, issue.message, issue.candidate_stable_key), issue
-        )
+    unique_issues: dict[tuple[str | int | None, ...], DraftIssue] = {}
+    for position, issue in enumerate(draft_issues):
+        key = (issue.code, issue.severity, issue.message, issue.candidate_stable_key)
+        if issue.code == _RELATION_HINT_CODE:
+            # One issue per left-out relation, even where the hints of two relations read the same.
+            key += (position,)
+        unique_issues.setdefault(key, issue)
     return (
         tuple(sorted(drafts, key=lambda item: item.stable_key)),
         tuple(unique_issues[key] for key in sorted(unique_issues, key=str)),

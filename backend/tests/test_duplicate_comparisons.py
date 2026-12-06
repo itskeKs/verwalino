@@ -4,8 +4,8 @@ import uuid
 import pytest
 from sqlalchemy import text
 from tests.migration_rehearsal import rewind_bank_allocation_functions
-from tests.test_financial_scope_boundary import worker_tenant,scope_seed  # noqa: F401
-from tests.test_invoice_source_custody import store,fixture
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant,scope_seed as scope_seed
+from tests.test_invoice_source_custody import store as store,fixture
 from tests.test_scoped_account_statements import client,mutate
 from tests.test_scope_payment_reconciliation import read_value
 from tests.test_invoice_reviews import proposal,command as review_command
@@ -97,7 +97,7 @@ async def source_reviews(api,ids,data,pages,ranges,**changes):
     from app.core.intake_extraction import extract_logical
     from app.workers.workflow import process_once as inspect_once
     from app.workers.outbox import process_once as deliver_once
-    from app.workers.intake_extraction import process_once
+    from tests.intake_model_support import extract_all
     from tests.test_intake_batches import receive
     from tests.test_source_partitions import command as partition_command
     from tests.test_assignment_proposals import command as proposal_command
@@ -123,10 +123,11 @@ async def source_reviews(api,ids,data,pages,ranges,**changes):
             assert reply.status_code==201,reply.text
             children.append(reply.json())
         while await deliver_once(get_worker_session_factory(),ids['org']):pass
-    while await process_once(get_worker_session_factory(),ids['org'],processor=extract_logical):pass
+    # An original of more than one page is read only after its division is confirmed.
     reply=await api.post('/api/document-refs/'+ref['id']+'/partition',**partition_command(children))
     assert reply.status_code==201,reply.text
     partition=reply.json();reviews=[]
+    await extract_all(ids['org'],processor=extract_logical)
     for child in children:
         extraction=(await api.get('/api/document-refs/'+ref['id']+'/extractions',params={'logical_document_id':child['id']})).json()['items'][0]
         reply=await api.post('/api/logical-documents/'+child['id']+'/assignment-proposals',**proposal_command(partition,extraction,ids['scope']))

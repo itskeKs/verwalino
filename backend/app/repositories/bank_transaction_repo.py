@@ -46,7 +46,7 @@ class BankTransactionRepository(TenantRepository[BankTransaction]):
         )
         if status is not None:
             stmt = stmt.where(BankTransaction.status == status)
-        stmt = stmt.order_by(BankTransaction.value_date, BankTransaction.created_at)
+        stmt = stmt.order_by(BankTransaction.value_date, BankTransaction.created_at, BankTransaction.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
@@ -76,7 +76,7 @@ class BankTransactionRepository(TenantRepository[BankTransaction]):
         stmt = (
             self._base_query()
             .where(BankTransaction.status == "NEU")
-            .order_by(BankTransaction.value_date, BankTransaction.created_at)
+            .order_by(BankTransaction.value_date, BankTransaction.created_at, BankTransaction.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

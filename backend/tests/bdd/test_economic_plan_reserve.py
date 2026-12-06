@@ -5,7 +5,8 @@ from pathlib import Path
 from playwright.async_api import Page, expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
-from tests.settlement_period_support import period_data_cleanup  # noqa: F401
+from tests.bdd.steps.browser_common import capture_amount_form
+from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 from tests.settlement_period_support import period_property
 
 scenarios(str(Path(__file__).resolve().parents[3] / "features/journeys/economic_plan_reserve.feature"))
@@ -33,11 +34,12 @@ def compute_draft(browser_world, plan_property, width):
         await page.get_by_label("Wirtschaftsjahr *", exact=True).fill("2026")
         await expect(page.get_by_label("Zeitraum von *", exact=True)).to_have_value("2026-01-01")
         reserve = page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)
-        await expect(reserve).to_have_value("0.00")
+        await capture_amount_form(page, "plan-create", width)
+        await expect(reserve).to_have_value("0,00")
         await page.get_by_role("button", name="Anlegen", exact=True).click()
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Entwurf")).to_be_visible()
-        await expect(page.get_by_role("row", name="Rücklagenzuführung 0.00 EUR", exact=True)).to_be_visible()
-        await expect(reserve).to_have_value("0.00")
+        await expect(page.get_by_role("row", name="Rücklagenzuführung 0,00 €", exact=True)).to_be_visible()
+        await expect(reserve).to_have_value("0,00")
         await page.get_by_role("button", name="+ Position", exact=True).click()
         await b.select("Kategorie 1", "GARTENPFLEGE")
         await page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$")).fill("7200.00")
@@ -53,9 +55,9 @@ def verify_advance(browser_world):
 
     async def run():
         page = b.page
-        await expect(page.get_by_role("cell", name="600.00 EUR", exact=True)).to_be_visible()
-        await expect(page.get_by_role("row", name="Rücklagenzuführung 0.00 EUR", exact=True)).to_be_visible()
-        await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0.00")
+        await expect(page.get_by_role("cell", name="600,00 €", exact=True)).to_be_visible()
+        await expect(page.get_by_role("row", name="Rücklagenzuführung 0,00 €", exact=True)).to_be_visible()
+        await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0,00")
 
     b.run(run())
 
@@ -82,9 +84,9 @@ def reopen_plan(browser_world):
 
 
 async def expect_reopened_inputs(page: Page):
-    await expect(page.get_by_role("cell", name="600.00 EUR", exact=True)).to_be_visible()
-    await expect(page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$"))).to_have_value(re.compile(r"^7200(?:\.00)?$"))
-    await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0.00")
+    await expect(page.get_by_role("cell", name="600,00 €", exact=True)).to_be_visible()
+    await expect(page.get_by_role("textbox", name=re.compile(" – Jahresbetrag$"))).to_have_value("7.200,00")
+    await expect(page.get_by_label("Rücklagenzuführung (Jahr)", exact=True)).to_have_value("0,00")
 
 
 @then("the editable annual cost is still 7200 euros and the monthly advance is still 600 euros")
@@ -110,7 +112,7 @@ def verify_saved_plan(browser_world):
         page = browser_world.page
         await page.reload()
         await expect(page.get_by_role("heading", name="Wirtschaftsplan 2026 Finalisiert")).to_be_visible()
-        advance = page.get_by_role("row").filter(has=page.get_by_role("cell", name="600.00 EUR", exact=True))
-        await expect(advance.get_by_role("cell", name="7200.00 EUR", exact=True)).to_be_visible()
+        advance = page.get_by_role("row").filter(has=page.get_by_role("cell", name="600,00 €", exact=True))
+        await expect(advance.get_by_role("cell", name="7.200,00 €", exact=True)).to_be_visible()
 
     browser_world.run(run())

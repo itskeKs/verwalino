@@ -15,10 +15,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.evals import declaration_knowledge as harness
 from app.core import storage
-from app.core.db import get_tenant_session
 from app.evals.recorded_import import RecordedCaptureUnavailable, compare_recorded_reports, load_recorded_report, validate_recorded_report
 from app.models.declaration_candidate import DeclarationCandidate, DeclarationCandidateEvidence, DeclarationCandidateIssue
-from app.models.declaration_import import DeclarationImport, DeclarationExtractionRun
+from app.models.declaration_import import DeclarationExtractionRun, DeclarationImport, DeclarationImportPass
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).parent / 'fixtures/declaration_eval_cases.json'
@@ -102,12 +101,15 @@ async def recorded_run(client_a_admin, configured_ai, seed_data, recorded_store,
     from app.declarations.pipeline import DeclarationPipeline
     from app.workers.declaration_import import DeclarationImportWorker
     from tests.bdd.steps.browser_declaration import fictional_provider
-    from tests.test_declaration_openai_provider import FixedTokenEncoder, _sdk_response
+    from tests.test_declaration_openai_provider import FixedTokenEncoder, _cut_off, _sdk_response
 
     job = await new_uploaded_draft(client_a_admin)
     documents = (await client_a_admin.get(f'/api/declaration-imports/{job}/documents')).json()
     fake = fictional_provider(documents[0]['id'])
-    outputs = {'DocumentInventoryOutput': fake._inventory_output, 'CoreExtractionOutput': fake._core_output,
+    from app.declarations.schemas import PageReadingOutput
+    from tests.declaration_fixtures import lindenallee_reading_blocks
+    outputs = {'PageReadingOutput': PageReadingOutput(blocks=lindenallee_reading_blocks()),
+               'DocumentInventoryOutput': fake._inventory_output, 'CoreExtractionOutput': fake._core_output,
                'RuleExtractionOutput': fake._rules_output, 'ReconciliationOutput': fake._reconciliation_output,
                'TargetedRecheckOutput': fake._recheck_output}
     requests = []
@@ -118,6 +120,16 @@ async def recorded_run(client_a_admin, configured_ai, seed_data, recorded_store,
         payload = outputs[wire['text']['format']['name']].model_dump(mode='json')
         if getattr(request, 'param', None) == 'schema_failure' and wire['text']['format']['name'] == 'CoreExtractionOutput':
             payload['facts'][0]['field'] = 'synthetic_unsupported_core_field'
+        if (getattr(request, 'param', None) == 'reasoning_rejected' and wire['text']['format']['name'] == 'CoreExtractionOutput'
+                and 'reasoning' in wire and not any(r.get('reasoning_rejected') for r in requests[:-1])):
+            # The provider does not take the reasoning parameter of the core pass: its 400 names the field.
+            wire['reasoning_rejected'] = True
+            return httpx2.Response(400, json={'error': {'message': 'synthetic', 'type': 'invalid_request_error',
+                                                        'param': 'reasoning.effort', 'code': 'unsupported_value'}})
+        if getattr(request, 'param', None) == 'cut_off' and wire['text']['format']['name'] == 'CoreExtractionOutput':
+            # The provider stopped the core pass in the middle of its JSON and reports what it produced.
+            return httpx2.Response(200, headers={'x-request-id': 'req_cut_off'},
+                                   json=_cut_off(_sdk_response(payload, wire['model'], output_tokens=777)))
         return httpx2.Response(200, json=_sdk_response(payload, wire['model']))
 
     started = await client_a_admin.post(f'/api/declaration-imports/{job}/start', headers={'Idempotency-Key': str(uuid.uuid4())})
@@ -125,14 +137,26 @@ async def recorded_run(client_a_admin, configured_ai, seed_data, recorded_store,
     async with AsyncOpenAI(api_key='synthetic-sdk-key', base_url='https://api.openai.com/v1', max_retries=0,
                            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond))) as client:
         provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(1000))
-        worker = DeclarationImportWorker(DeclarationPipeline(provider, store=recorded_store))
+        reader = OpenAiDeclarationProvider(client=client, primary_model='gpt-5.4-mini', escalation_model='gpt-5.4-mini',
+                                           token_encoder=FixedTokenEncoder(1000))
+        worker = DeclarationImportWorker(DeclarationPipeline(provider, store=recorded_store,
+                                                             reading_provider=reader, reading_model='gpt-5.4-mini'))
         result = await worker.run_once(organization_id=seed_data['org_a_id'])
         assert result.import_id == job, 'worker claimed a different import in the shared test organization'
     state = await client_a_admin.get(f'/api/declaration-imports/{job}')
     if getattr(request, 'param', None) == 'schema_failure':
         assert state.json()['status'] == 'FAILED', state.text
         assert state.json()['error_code'] == 'PROVIDER_SCHEMA_FAILURE'
-        assert len(requests) == 2
+        assert len(requests) == 4  # the page reading, the inventory, the core pass that fails and its one schema repair
+    elif getattr(request, 'param', None) == 'reasoning_rejected':
+        assert state.json()['status'] == 'NEEDS_REVIEW', state.text
+        # The page reading, the inventory, the rejected core request, the core request without the parameter, the rules, the reconciliation.
+        assert [(wire['text']['format']['name'], 'reasoning' in wire) for wire in requests][2:4] == [
+            ('CoreExtractionOutput', True), ('CoreExtractionOutput', False)]
+    elif getattr(request, 'param', None) == 'cut_off':
+        assert state.json()['status'] == 'FAILED', state.text  # final: the same allowance would cut the identical requests again
+        assert state.json()['error_code'] == 'PROVIDER_INCOMPLETE'
+        assert len(requests) == 3  # the page reading, the inventory and the core pass that is cut off: no repair
     else:
         assert state.json()['status'] == 'NEEDS_REVIEW', state.text
         assert state.json()['attempt_count'] >= 4
@@ -346,6 +370,40 @@ async def test_sdk_schema_failure_preserves_stage_failure_and_unknown_usage(reco
     assert outcome(report, 'final_output', 'core_facts') == 'NOT_REACHED'
     assert report['accounting']['usage_status'] == 'UNKNOWN'
     assert 'synthetic_unsupported_core_field' not in json.dumps(report)
+
+
+@pytest.mark.parametrize('recorded_run', ['reasoning_rejected'], indirect=True)
+async def test_sdk_rejection_of_the_reasoning_parameter_costs_one_more_request_and_no_booking(recorded_run, migrator_session):
+    run = await migrator_session.scalar(select(DeclarationExtractionRun).where(DeclarationExtractionRun.import_id == recorded_run))
+    passes = (await migrator_session.scalars(select(DeclarationImportPass).where(
+        DeclarationImportPass.declaration_extraction_run_id == run.id).order_by(DeclarationImportPass.created_at))).all()
+    rows = [row.safe_metadata for row in passes]
+    # One ledger row per answered request: the rejected one reported no usage and has no row of its own.
+    assert [row['pass_id'] for row in rows].count('extract_core') == 1
+    assert all(row['failure_class'] is None for row in rows)
+    core, = [row for row in rows if row['pass_id'] == 'extract_core']
+    assert core['reasoning_effort'] == 'default'
+    assert [row['attempt_no'] for row in rows] == list(range(1, len(rows) + 1)), 'the rejected request left no attempt of its own'
+    assert {row['reasoning_effort'] for row in rows if row['pass_id'] != 'extract_core'} <= {'medium', 'none'}
+    # The run is booked at the usage the answered requests reported, once.
+    assert run.input_tokens == sum(row['input_tokens'] for row in rows) and run.output_tokens == sum(row['output_tokens'] for row in rows)
+
+
+@pytest.mark.parametrize('recorded_run', ['cut_off'], indirect=True)
+async def test_sdk_cut_off_answer_is_booked_at_its_reported_usage_with_its_request_id(recorded_run, migrator_session):
+    runs = (await migrator_session.scalars(select(DeclarationExtractionRun).where(DeclarationExtractionRun.import_id == recorded_run))).all()
+    run, = runs  # one run: the import is not set to RETRY_WAIT and no later run repeats and pays the identical requests
+    assert (run.status, run.error_code) == ('FAILED', 'PROVIDER_INCOMPLETE')
+    item = await migrator_session.scalar(select(DeclarationImport).where(DeclarationImport.id == recorded_run))
+    assert (item.status, item.next_attempt_at, item.output_tokens) == ('FAILED', None, 5 + 5 + 777)  # the usage is booked once
+    # The page reading and the inventory report 5 output tokens each, the cut-off core pass 777: not the reservation of
+    # the per-call allowance that a call without reported usage is booked at.
+    assert run.output_tokens == 5 + 5 + 777
+    passes = (await migrator_session.scalars(select(DeclarationImportPass).where(
+        DeclarationImportPass.declaration_extraction_run_id == run.id).order_by(DeclarationImportPass.created_at))).all()
+    core, = [row.safe_metadata for row in passes if row.safe_metadata['pass_id'] == 'extract_core']
+    assert (core['failure_class'], core['request_id'], core['output_tokens'], core['stage']) == (
+        'PROVIDER_INCOMPLETE', 'req_cut_off', 777, 'provider')
 
 
 @pytest.mark.parametrize('origin,needs_clarification,expected', [('rule', True, 'FAIL'), ('additional-rule', True, 'FAIL'), ('additional-rule', False, 'PASS')])

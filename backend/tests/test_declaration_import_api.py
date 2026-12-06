@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
 from io import BytesIO
 import os
@@ -46,7 +46,7 @@ from app.declarations.schemas import (
 )
 from app.workers.declaration_import import DeclarationImportWorker
 from tests.declaration_fixtures import make_text_pdf
-from tests.test_invoice_extraction_worker import worker_tenant  # noqa: F401
+from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
 from tests.ai_settings_support import configure_ai as configured_ai
 
 
@@ -56,7 +56,7 @@ async def test_ai_settings_encrypt_key_and_hide_foreign_and_non_admin_access(
     path = f"/api/organizations/{seed_data['org_a_id']}/ai-settings"
     body = {'provider': 'openai', 'api_key': 'synthetic-secret-never-returned',
             'model': 'gpt-5.6-luna', 'import_enabled': True, 'qa_enabled': True,
-            'monthly_limit_usd': '0.50'}
+            'monthly_limit_usd': '0.50', 'confirmation': True}
     response = await client_a_admin.put(path, json=body)
     assert response.status_code == 200, response.text
     assert response.json()['key_set'] is True
@@ -109,7 +109,6 @@ async def test_ai_settings_invalid_input_never_echoes_key(client_a_admin, seed_d
 async def test_ai_settings_monthly_budget_applies_to_known_prices_only(client_a_admin, seed_data):
     from app.core.db import get_tenant_session
     from app.services.ai_settings_service import require_organization_ai_budget
-    from app.core.tenant import AuthContext
     path = f"/api/organizations/{seed_data['org_a_id']}/ai-settings"
     for model, denied in [('gpt-5.6-luna', True), ('future-model', False)]:
         assert (await client_a_admin.put(path, json={'model':model, 'monthly_limit_usd':'0.00'})).status_code == 200
@@ -145,7 +144,7 @@ async def test_unpriced_running_import_does_not_reserve_the_next_known_models_mo
     from app.services.ai_settings_service import require_organization_ai_budget
     org = seed_data['org_a_id']
     path = f'/api/organizations/{org}/ai-settings'
-    assert (await client_a_admin.put(path,json={'model':'future-model','import_enabled':True,'monthly_limit_usd':'1.00'})).status_code==200
+    assert (await client_a_admin.put(path,json={'model':'future-model','document_model':'gpt-5.4-mini','import_enabled':True,'monthly_limit_usd':'1.00'})).status_code==200
     created = await client_a_admin.post('/api/declaration-imports',json={'mode':'NEW_PROPERTY'})
     assert created.status_code==201,created.text
     await _set_organization(migrator_session,org)
@@ -971,6 +970,51 @@ async def test_start_is_idempotent_and_queues_without_extraction(client_a_admin)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["start", "retry"])
+@pytest.mark.parametrize(("extraction_model", "reading_model", "refused"), [
+    ("unpriced-extraction-model", "gpt-5.4-mini", True),  # only the reading model is priced: it counts like the other
+    ("gpt-5.6-luna", "unpriced-vision-model", True),  # as before: a priced extraction model
+    ("unpriced-extraction-model", "unpriced-vision-model", False),  # as before: nothing priced, nothing held
+])
+async def test_start_and_retry_check_the_monthly_limit_for_the_extraction_and_the_reading_model(
+    client_a_admin, seed_data, operation, extraction_model, reading_model, refused
+) -> None:
+    from tests.test_scoped_account_statements import fetch, mutate
+    org = seed_data["org_a_id"]
+    created = await client_a_admin.post("/api/declaration-imports", json={"mode": "NEW_PROPERTY"})
+    import_id = created.json()["id"]
+    if operation == "start":
+        uploaded = await client_a_admin.post(
+            f"/api/declaration-imports/{import_id}/documents",
+            files={"file": ("teilung.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
+            data={"document_role": "DECLARATION", "sequence_no": "1"},
+        )
+        assert uploaded.status_code == 201
+    else:
+        await mutate(text("UPDATE declaration_import SET status='FAILED', error_code='PROVIDER_TIMEOUT' WHERE id=:job"),
+                     {"job": uuid.UUID(import_id)})
+    configured_ai(org, model=extraction_model, document_model=reading_model, monthly_limit_usd=Decimal("0.00"))
+    headers = {"Idempotency-Key": str(uuid.uuid4())}
+
+    response = await client_a_admin.post(f"/api/declaration-imports/{import_id}/{operation}", headers=headers)
+
+    if not refused:
+        assert response.status_code == 200 and response.json()["status"] == "QUEUED", response.text
+        return
+    # The worker would refuse it terminally; the request is refused up front, with the existing code.
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "ORGANIZATION_AI_BUDGET_EXCEEDED"
+    params = {"job": uuid.UUID(import_id)}
+    assert await fetch("SELECT count(*) FROM declaration_extraction_run WHERE import_id=:job", params) == 0
+    assert await fetch("SELECT count(*) FROM declaration_queue_request WHERE import_id=:job", params) == 0
+    assert await fetch("SELECT status FROM declaration_import WHERE id=:job", params) == ("DRAFT" if operation == "start" else "FAILED")
+    # Raising the limit makes the same import, with the same request key, startable again.
+    configured_ai(org, model=extraction_model, document_model=reading_model, monthly_limit_usd=None)
+    again = await client_a_admin.post(f"/api/declaration-imports/{import_id}/{operation}", headers=headers)
+    assert again.status_code == 200 and again.json()["status"] == "QUEUED", again.text
+
+
+@pytest.mark.asyncio
 async def test_upload_rejects_duplicate_sequence_and_non_draft_update(client_a_admin) -> None:
     created = await client_a_admin.post(
         "/api/declaration-imports", json={"mode": "NEW_PROPERTY"}
@@ -1516,7 +1560,6 @@ async def test_property_document_service_rejects_direct_oversized_bytes(
 async def test_declaration_import_disabled_blocks_create_upload_and_start(
     client_a_admin, monkeypatch, seed_data, configured_ai
 ) -> None:
-    from app.core.config import settings
 
     created = await client_a_admin.post(
         "/api/declaration-imports", json={"mode": "NEW_PROPERTY"}
@@ -1538,6 +1581,61 @@ async def test_declaration_import_disabled_blocks_create_upload_and_start(
     )
 
     for response in (blocked_create, blocked_upload, blocked_start):
+        assert response.status_code == 503
+        assert response.json()["detail"] == "DECLARATION_IMPORT_DISABLED"
+
+
+@pytest.mark.asyncio
+async def test_declaration_import_needs_the_document_reading_model_and_keeps_the_originals(
+    client_a_admin, seed_data, configured_ai
+) -> None:
+    created = await client_a_admin.post(
+        "/api/declaration-imports", json={"mode": "NEW_PROPERTY"}
+    )
+    assert created.status_code == 201
+    import_id = created.json()["id"]
+    uploaded = await client_a_admin.post(
+        f"/api/declaration-imports/{import_id}/documents",
+        files={"file": ("teilung.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
+        data={"document_role": "DECLARATION", "sequence_no": "1"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    document_id = uploaded.json()["id"]
+
+    # The extraction model alone, as after the upgrade, no longer lets an import run.
+    configured_ai(seed_data["org_a_id"], document_model=None)
+    blocked = [
+        await client_a_admin.post("/api/declaration-imports", json={"mode": "NEW_PROPERTY"}),
+        await client_a_admin.post(
+            f"/api/declaration-imports/{import_id}/documents",
+            files={"file": ("teilung.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")},
+            data={"document_role": "DECLARATION", "sequence_no": "2"},
+        ),
+        await client_a_admin.post(
+            f"/api/declaration-imports/{import_id}/start", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"}
+        ),
+    ]
+    for response in blocked:
+        assert response.status_code == 503
+        assert response.json()["detail"] == "DECLARATION_IMPORT_DOCUMENT_MODEL_MISSING"
+
+    # The uploaded original stays readable and listed while the configuration is incomplete.
+    assert (await client_a_admin.get(f"/api/declaration-imports/{import_id}")).status_code == 200
+    listed = await client_a_admin.get(f"/api/declaration-imports/{import_id}/documents")
+    assert [item["id"] for item in listed.json()] == [document_id]
+
+    # Choosing the reading model is all that is missing.
+    configured_ai(seed_data["org_a_id"], document_model="gpt-5.4-mini")
+    assert (await client_a_admin.post("/api/declaration-imports", json={"mode": "NEW_PROPERTY"})).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_declaration_import_without_key_model_or_switch_is_still_reported_as_not_set_up(
+    client_a_admin, seed_data, configured_ai
+) -> None:
+    for updates in ({"import_enabled": False, "document_model": None}, {"model": None, "import_enabled": False, "qa_enabled": False}):
+        configured_ai(seed_data["org_a_id"], **updates)
+        response = await client_a_admin.post("/api/declaration-imports", json={"mode": "NEW_PROPERTY"})
         assert response.status_code == 503
         assert response.json()["detail"] == "DECLARATION_IMPORT_DISABLED"
 
@@ -1725,3 +1823,137 @@ async def test_parallel_upload_and_start_are_serialized(client_a_admin, monkeypa
     cancelled = await client_a_admin.post(f"/api/declaration-imports/{import_id}/cancel")
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "CANCELLED"
+
+
+# ---- the status page of a started import (issue #870) -------------------------------------------------------------
+
+_WAITING_STEPS = [("Dateien prüfen", "WAITING"), ("Angaben auslesen", "WAITING"),
+                  ("Angaben abgleichen", "WAITING"), ("Zur Prüfung bereit", "WAITING")]
+
+
+async def _import_with_one_document(client, name: str = "teilungserklaerung.pdf") -> tuple[str, str]:
+    created = await client.post("/api/declaration-imports", json={"mode": "NEW_PROPERTY"})
+    assert created.status_code == 201
+    import_id = created.json()["id"]
+    uploaded = await client.post(
+        f"/api/declaration-imports/{import_id}/documents",
+        files={"file": (name, make_text_pdf("Teilungserklärung", "Hauptstraße 1", "Einheit 1"), "application/pdf")},
+        data={"document_role": "DECLARATION", "sequence_no": "1"},
+    )
+    assert uploaded.status_code == 201
+    return import_id, uploaded.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_a_started_import_says_that_it_waits_and_when_it_was_started(client_a_admin) -> None:
+    from datetime import datetime, timezone
+
+    import_id, _document = await _import_with_one_document(client_a_admin)
+    path = f"/api/declaration-imports/{import_id}"
+    draft = (await client_a_admin.get(path)).json()
+    assert (draft["status_label"], draft["steps"], draft["started_at"]) == ("Dokumente vorbereiten", [], None)
+
+    started = await client_a_admin.post(f"{path}/start", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})
+    assert started.status_code == 200
+    try:
+        for body in (started.json(), (await client_a_admin.get(path)).json()):
+            assert body["status"] == "QUEUED" and body["status_label"] == "Wartet auf Verarbeitung"
+            assert [(step["label"], step["state"]) for step in body["steps"]] == _WAITING_STEPS
+            assert all(step["detail"] is None and step["elapsed_seconds"] is None for step in body["steps"])
+            assert abs((datetime.now(timezone.utc) - datetime.fromisoformat(body["started_at"])).total_seconds()) < 120
+            # The page reads the steps; no percentage and no raw stage name leaves the server any more.
+            assert "progress_percent" not in body and "current_stage" not in body
+    finally:
+        assert (await client_a_admin.post(f"{path}/cancel")).status_code == 200
+
+
+class _HeldCall:
+    """A provider whose call of one kind stays open until the test lets it end."""
+
+    def __init__(self, inner, method: str) -> None:
+        self._inner, self._method = inner, method
+        self.reached, self.release = asyncio.Event(), asyncio.Event()
+
+    def __getattr__(self, name):
+        target = getattr(self._inner, name)
+        if name != self._method:
+            return target
+
+        async def held(*args, **kwargs):
+            self.reached.set()
+            await self.release.wait()
+            return await target(*args, **kwargs)
+
+        return held
+
+
+@pytest.mark.asyncio
+async def test_a_running_import_shows_the_step_the_server_is_in_and_the_calls_it_finished(
+    isolated_declaration_worker,
+) -> None:
+    client_a_admin, _tenant_session = isolated_declaration_worker
+    import_id, document_id = await _import_with_one_document(client_a_admin)
+    path = f"/api/declaration-imports/{import_id}"
+    assert (await client_a_admin.post(f"{path}/start", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})).status_code == 200
+    provider = _HeldCall(_provider_for_uploaded_documents(document_id), "extract_core")
+    worker = DeclarationImportWorker(DeclarationPipeline(provider, store=get_store()))
+    processing = asyncio.create_task(worker.run_once())
+    try:
+        await asyncio.wait_for(provider.reached.wait(), timeout=30)
+        running = (await client_a_admin.get(path)).json()
+        # The inventory call has ended and is recorded; the extraction call is open and not counted.
+        assert (running["status"], running["status_label"]) == ("EXTRACTING", "Angaben auslesen")
+        assert [(step["label"], step["state"], step["detail"]) for step in running["steps"]] == [
+            ("Dateien prüfen", "DONE", None),
+            ("Angaben auslesen", "RUNNING", "1 Modellanfrage abgeschlossen"),
+            ("Angaben abgleichen", "WAITING", None),
+            ("Zur Prüfung bereit", "WAITING", None),
+        ]
+        assert [step["elapsed_seconds"] for step in running["steps"]][1] is not None
+        assert [step["elapsed_seconds"] for step in running["steps"]][0::2] == [None, None]
+    finally:
+        provider.release.set()
+        outcome = await processing
+    assert outcome.code == "PROCESSED"
+
+    finished = (await client_a_admin.get(path)).json()
+    assert (finished["status"], finished["status_label"]) == ("NEEDS_REVIEW", "Fachliche Prüfung")
+    assert [(step["label"], step["state"]) for step in finished["steps"]] == [
+        ("Dateien prüfen", "DONE"), ("Angaben auslesen", "DONE"), ("Angaben abgleichen", "DONE"), ("Zur Prüfung bereit", "DONE")]
+    assert all(step["elapsed_seconds"] is None for step in finished["steps"])
+    extraction, reconciliation = finished["steps"][1]["detail"], finished["steps"][2]["detail"]
+    assert extraction == "3 Modellanfragen abgeschlossen"
+    # Every reserved call of the import ended as a finished call of one of the two steps.
+    assert 3 + int(reconciliation.split()[0]) == finished["attempt_count"]
+
+
+@pytest.mark.asyncio
+async def test_the_start_time_and_the_saved_pages_are_read_inside_the_organization(
+    client_a_admin, seed_data, migrator_session
+) -> None:
+    from app.core.db import get_tenant_session
+    from app.models.declaration_import import DeclarationPageReading
+    from app.repositories.declaration_import_repo import DeclarationImportRepository
+
+    import_id, document_id = await _import_with_one_document(client_a_admin)
+    path = f"/api/declaration-imports/{import_id}"
+    started = await client_a_admin.post(f"{path}/start", headers={"Idempotency-Key": "11111111-1111-4111-8111-111111111111"})
+    assert started.status_code == 200
+    request_id = uuid.UUID(started.json()["queue_request_id"])
+    org_a, org_b = seed_data["org_a_id"], seed_data["org_b_id"]
+    try:
+        # The worker saves a page transcript with the usage of its call; the owner role stands in for it here.
+        await _set_organization(migrator_session, org_a)
+        migrator_session.add(DeclarationPageReading(
+            organization_id=org_a, import_id=uuid.UUID(import_id), document_id=uuid.UUID(document_id),
+            pdf_page=1, model_name="gpt-5.4-mini", blocks=[]))
+        await migrator_session.commit()
+        for organization, expected_time, expected_pages in ((org_a, True, 1), (org_b, False, 0)):
+            async with get_tenant_session(organization) as session:
+                repository = DeclarationImportRepository(session, organization)
+                assert (await repository.queue_request_time(request_id) is not None) is expected_time
+                assert await repository.count_page_readings(uuid.UUID(import_id)) == expected_pages
+        assert (await client_a_admin.get(path)).json()["steps"][1] == {
+            "label": "Seiten lesen", "state": "WAITING", "detail": "1 Seite gelesen", "elapsed_seconds": None}
+    finally:
+        assert (await client_a_admin.post(f"{path}/cancel")).status_code == 200

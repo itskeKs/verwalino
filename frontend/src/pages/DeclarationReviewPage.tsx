@@ -13,6 +13,8 @@ import {
 import type { DeclarationImport, ApprovalPreview, DeclarationApprovalRequest, DeclarationCandidate, DeclarationDocument } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { ApprovalSummary } from "../components/declarations/ApprovalSummary";
+import type { DecisionLock } from "../components/declarations/CandidateDecision";
+import { issuePrefix } from "../components/declarations/issuePrefix";
 import { ReviewGroup } from "../components/declarations/ReviewGroup";
 import { SourceSecurityNotice } from "../components/SourceSecurityNotice";
 
@@ -67,6 +69,8 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const approvalInFlight = useRef(false);
   const bulkRequest = useRef<{ fingerprint: string; key: string } | null>(null);
   const bulkInFlight = useRef(false);
+  const decisionInFlight = useRef(false);
+  const [decisionPending, setDecisionPending] = useState(false);
   const submittedApproval = useRef<DeclarationApprovalRequest | null>(null);
   const [audienceEnabled, setAudienceEnabled] = useState(false);
   const [audienceLabel, setAudienceLabel] = useState("Gebäudedaten");
@@ -124,6 +128,11 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   }, [showConfirmation]);
 
   const documentTitles = useMemo(() => new Map(documents.map((document) => [document.id, document.title])), [documents]);
+  // Open issues that belong to no proposal (a relation to a document that matches none of the upload was left out, a page could not be read).
+  const importHints = useMemo(
+    () => (preview?.issues ?? []).filter((issue) => issue.candidate_id === null && issue.resolution_status === "OPEN"),
+    [preview],
+  );
   const grouped = useMemo(() => {
     const initial: Record<GroupKey, DeclarationCandidate[]> = { master: [], units: [], assignments: [], rules: [], clarifications: [] };
     for (const candidate of candidates) initial[groupFor(candidate)].push(candidate);
@@ -133,6 +142,20 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
   const handleSaved = useCallback(async () => {
     await reload();
   }, [reload]);
+
+  // Every decision changes the draft revision, so the next one may be sent only once the page has reloaded the revision this one produced.
+  const decisionLock = useMemo<DecisionLock>(() => ({
+    pending: decisionPending,
+    acquire: () => {
+      if (decisionInFlight.current) return null;
+      decisionInFlight.current = true;
+      setDecisionPending(true);
+      return () => {
+        decisionInFlight.current = false;
+        setDecisionPending(false);
+      };
+    },
+  }), [decisionPending]);
 
   const handleBulkAccept = useCallback(async (ids: string[]) => {
     if (!importId || !preview || ids.length === 0 || bulkPending || bulkInFlight.current) return;
@@ -225,6 +248,12 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
       {error && <p className="error-text" role="alert">{error}</p>}
       {loading ? <p aria-live="polite">Review-Daten werden geladen.</p> : (
         <>
+          {importHints.length > 0 && (
+            <section className="declaration-review-group card" aria-labelledby="declaration-import-hints-heading">
+              <h2 id="declaration-import-hints-heading">Hinweise zum Import</h2>
+              <ul className="declaration-issues">{importHints.map((issue) => <li key={issue.id}>{issuePrefix(issue.severity)}: {issue.message}</li>)}</ul>
+            </section>
+          )}
           {GROUPS.map(([title, key]) => grouped[key].length > 0 && preview && (
             <ReviewGroup
               key={key}
@@ -232,6 +261,7 @@ function DeclarationReviewImportPage({ importId }: { importId: string | undefine
               importId={importId}
               candidates={grouped[key]}
               draftRevision={preview.draft_revision}
+              decisionLock={decisionLock}
               documentTitles={documentTitles}
               onSaved={handleSaved}
               onStale={reload}

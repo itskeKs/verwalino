@@ -17,7 +17,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import DBAPIError
@@ -40,10 +40,12 @@ from app.services.render_names import (
 from app.services.vermoegensbericht_pdf import render_vermoegensbericht_pdf
 from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
 from app.services.weg_owner_balance import owner_balance_results
+from app.services.weg_statement_resolution import WegStatementResolutionService, resolution_links, resolution_recipients
 from app.services.weg_settlement_service import (
     AssetItemEntry,
     AssetReportInputs,
     BankBalanceEntry,
+    CostPaymentDeclaration,
     ManualOwnerAdvance,
     WegComputeExtras,
     WegSettlementService,
@@ -91,11 +93,27 @@ class PaidAdvanceIn(BaseModel):
     paid_total: str
 
 
+class CostPaymentIn(BaseModel):
+    """The declared payment of a cost that no bank line evidences (#903): a date and a community account, or neither."""
+
+    model_config = ConfigDict(extra='forbid')
+    cost_entry_id: uuid.UUID
+    paid_on: date | None = None
+    bank_account_id: uuid.UUID | None = None
+
+    @model_validator(mode='after')
+    def date_and_account_belong_together(self):
+        if (self.paid_on is None) != (self.bank_account_id is None):
+            raise ValueError('A declared payment names its date and its account, or neither')
+        return self
+
+
 class WegComputeRequest(BaseModel):
     reserve_opening_balance: str | None = None
     reserve_withdrawals_total: str | None = None
     reserve_override_reason: str = Field(default='', max_length=2000)
     paid_advances: list[PaidAdvanceIn]
+    cost_payments: list[CostPaymentIn] = Field(default_factory=list, max_length=500)
 
 
 class AssetReportCreate(BaseModel):
@@ -151,15 +169,43 @@ class OwnerBalancePeriodOut(BaseModel):
     valid_to: str
 
 
+class OwnerUnitSpitzeOut(BaseModel):
+    """The Abrechnungsspitze of one unit and this owner's share of it (#899)."""
+
+    unit_number: str
+    key_date: str
+    cost_total: str
+    plan_reserve_soll: str
+    plan_advance: str
+    levy_soll: str
+    abrechnungsspitze: str
+    amount: str
+
+
 class OwnerBalanceOut(BaseModel):
     owner_profile_id: str
     owner_cost_total: str
     abrechnungsspitze: str
-    plan_soll: str
-    paid: str
-    account_balance: str
+    # Absent only for an owner of the day of the resolution who owned no unit in the statement period (#901): the
+    # statement has no Hausgeld figure of the period for them.
+    plan_soll: str | None
+    paid: str | None
+    account_balance: str | None
     payment_amount: str
+    levy_soll: str | None = None
+    levy_paid: str | None = None
+    levy_balance: str | None = None
+    # The units whose Abrechnungsspitze the owner receives as owner on the key date; absent in statements of
+    # engines before m4.14.0, whose Spitze is the owner's own.
+    units: list[OwnerUnitSpitzeOut] | None = None
     ownership_periods: list[OwnerBalancePeriodOut]
+
+
+class PaymentTransitionOut(BaseModel):
+    """The previous statement that counted owner payments by the assigned month, which this one counted against (#907, engine m4.16.0)."""
+
+    previous_period_start: date
+    previous_period_end: date
 
 
 class WegRunOut(BaseModel):
@@ -178,9 +224,18 @@ class WegRunOut(BaseModel):
     engine_version: str
     finalized_at: str | None
     superseded_by_id: str | None
+    # The accepted resolution that resolved the Abrechnungsspitze and its day, once linked (#900).
+    resolution_id: str | None = None
+    resolution_date: date | None = None
     lines: list[WegLineOut] = []
     owner_results: list[OwnerBalanceOut] = []
+    payment_transition: PaymentTransitionOut | None = None
     delete_restriction: dict[str, str] | None = None
+
+
+class StatementResolutionReference(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    resolution_id: uuid.UUID
 
 
 def _dec(value: str | None, field: str) -> Decimal | None:
@@ -208,7 +263,13 @@ async def _weg_extras(body: WegComputeRequest | None, svc: WegSettlementService,
         except (InvalidOperation, ValueError):
             await svc.reject_paid_amount(run_id, owner_id, missing=not item.paid_total.strip(), capability=capability)
         paid.append(ManualOwnerAdvance(owner_profile_id=owner_id, paid_total=amount))
+    declared = [CostPaymentDeclaration(cost_entry_id=item.cost_entry_id, paid_on=item.paid_on,
+                                       bank_account_id=item.bank_account_id) for item in body.cost_payments]
+    if len({item.cost_entry_id for item in declared}) != len(declared):
+        raise HTTPException(422, {'code': 'weg_cost_payment_duplicate',
+            'message': 'Für eine Kostenposition ist nur eine Zahlungserklärung möglich.'})
     return WegComputeExtras(
+        cost_payments=sorted(declared, key=lambda item: str(item.cost_entry_id)),
         reserve_override_reason=body.reserve_override_reason,
         reserve_opening_balance=_dec(body.reserve_opening_balance, "reserve_opening_balance"),
         reserve_withdrawals_total=_dec(body.reserve_withdrawals_total, "reserve_withdrawals_total"),
@@ -255,10 +316,21 @@ def _line_out(ln: SettlementLine) -> WegLineOut:
     )
 
 
-def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None) -> WegRunOut:
+def _payment_transition(payload: dict | None) -> PaymentTransitionOut | None:
+    frozen = ((payload or {}).get("inputs") or {}).get("payment_transition")
+    if not frozen:
+        return None
+    period = frozen["previous_period"]
+    return PaymentTransitionOut(previous_period_start=period["start"], previous_period_end=period["end"])
+
+
+def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
+             recipients=None) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
-        owner_results=owner_balance_results(run.snapshot_payload),
+        owner_results=owner_balance_results(run.snapshot_payload, recipients,
+                                            resolution.resolution_date if resolution else None),
+        payment_transition=_payment_transition(run.snapshot_payload),
         id=str(run.id),
         organization_id=str(run.organization_id),
         property_id=str(run.property_id),
@@ -273,6 +345,8 @@ def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restrict
         engine_version=run.engine_version,
         finalized_at=str(run.finalized_at) if run.finalized_at else None,
         superseded_by_id=str(run.superseded_by_id) if run.superseded_by_id else None,
+        resolution_id=str(resolution.resolution_id) if resolution else None,
+        resolution_date=resolution.resolution_date if resolution else None,
         lines=[_line_out(ln) for ln in lines],
         delete_restriction=delete_restriction,
     )
@@ -401,11 +475,10 @@ async def list_weg_runs(
     runs = await (
         runs_repo.list_by_property(property_id) if property_id else runs_repo.list_active()
     )
-    return [
-        _run_out(r, [])
-        for r in runs
-        if r.run_type == run_type and r.superseded_by_id is None
-    ]
+    runs = [r for r in runs if r.run_type == run_type and r.superseded_by_id is None]
+    links = await resolution_links(db, auth.organization_id, [r.id for r in runs])
+    frozen = await resolution_recipients(db, auth.organization_id, [r.id for r in runs])
+    return [_run_out(r, [], resolution=links.get(r.id), recipients=frozen.get(r.id)) for r in runs]
 
 
 @router.get("/{run_id}", response_model=WegRunOut)
@@ -421,7 +494,9 @@ async def get_weg_run(
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run_id)
-    return _run_out(run, list(lines), delete_restriction=restriction)
+    link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
+    frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
+    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen)
 
 
 @router.delete('/{run_id}', status_code=204)
@@ -526,6 +601,22 @@ async def finalize_weg_run(
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)
     return await _checked_run_out(db, auth, run, list(lines))
+
+
+@router.put("/{run_id}/resolution", response_model=WegRunOut)
+async def link_weg_resolution(
+    run_id: uuid.UUID,
+    body: StatementResolutionReference,
+    auth: AuthContext = Depends(require_write_dep),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Link the finalized statement once to the accepted resolution that resolved its Abrechnungsspitze (#900)."""
+    run, link = await WegStatementResolutionService(db, auth.organization_id, auth.user_id).link(
+        run_id, body.resolution_id)
+    lines = await SettlementLineRepository(db, auth.organization_id).list_for_run(run.id)
+    restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
+    frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
+    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen)
 
 
 # ---------------------------------------------------------------------------
@@ -634,7 +725,10 @@ async def get_weg_pdf(
     # Anzeige-Namen: eingefroren aus dem Snapshot (finalisiert), sonst live.
     dn = await weg_render_names(db, auth.organization_id, run)
 
-    pdf_bytes = render_weg_jahresabrechnung_pdf(run, list(lines), dn)
+    link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
+    frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
+    pdf_bytes = render_weg_jahresabrechnung_pdf(run, list(lines), dn,
+                                                resolution_date=link.resolution_date if link else None, recipients=frozen)
     return StreamingResponse(
         iter([pdf_bytes]),
         media_type="application/pdf",

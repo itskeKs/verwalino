@@ -3,20 +3,25 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.financial_scope_service import FinancialScopeService
+from app.services.special_levy_service import SpecialLevyService
 
 from app.core.tenant import (
     AuthContext,
     get_current_user,
     require_write_dep,
 )
+from app.core.database_refusal import violates
+from app.core.mea_notation import THOUSANDS_DOT
 from app.core.live_principal import get_live_member_db, get_live_writer_db
 from app.services.history_source_access import require_history_prepare
 from app.core.temporal import (
@@ -27,8 +32,11 @@ from app.repositories.ownership_history_repo import OwnershipHistoryRepository
 from app.repositories.unit_repo import UnitRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.models.ownership_history import OwnershipHistory
+from app.models.user import User
 
 router = APIRouter(prefix="/api/ownership", tags=["ownership"])
+
+OVERLAP_CONSTRAINT = "excl_ownership_no_overlap"
 
 
 class OwnershipOut(BaseModel):
@@ -38,6 +46,8 @@ class OwnershipOut(BaseModel):
     valid_from: date
     valid_to: date | None
     mea_share: str | None
+    corrected_at: datetime | None = None
+    corrected_by_name: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -64,7 +74,8 @@ async def list_ownership(
         items = await repo.list_by_unit(unit_id)
     else:
         items = await repo.list_all()
-    return [_to_out(o) for o in items]
+    names = await _correctors(db, auth.organization_id, items)
+    return [_to_out(o, names.get(o.corrected_by)) for o in items]
 
 
 @router.post("", response_model=OwnershipOut, status_code=201)
@@ -73,8 +84,8 @@ async def create_ownership(
     auth: AuthContext = Depends(require_write_dep),
     db: AsyncSession = Depends(get_live_writer_db),
 ):
-    from decimal import Decimal
-
+    # Match financial computations and T23: ACL/input locks precede parent locks.
+    await FinancialScopeService(db, auth.organization_id, auth.user_id).lock_inputs()
     repo = OwnershipHistoryRepository(db, auth.organization_id)
     unit_id = uuid.UUID(body.unit_id)
     owner_profile_id = uuid.UUID(body.owner_profile_id)
@@ -92,20 +103,18 @@ async def create_ownership(
         owner_profile_id=owner_profile_id,
         valid_from=body.valid_from,
         valid_to=inclusive_last_day_to_db_exclusive(body.valid_to),
-        mea_share=Decimal(body.mea_share) if body.mea_share else None,
+        mea_share=_corrected_share(body.mea_share, "ownership_share"),
     )
     await require_history_prepare(db, auth.organization_id, "ownership_history", oh)
-    try:
-        oh = await repo.create(oh)
-    except Exception as e:
-        # EXCLUDE constraint violation surfaces as IntegrityError
-        if "excl_ownership_no_overlap" in str(e):
-            raise HTTPException(
-                status_code=409,
-                detail="Overlapping ownership period for this unit/owner combination",
-            )
-        raise
+    # An overlapping period is refused by the database (EXCLUDE constraint) and answered 409
+    # by the central mapping (app/core/database_refusal.py).
+    oh = await repo.create(oh)
+    await SpecialLevyService(db, auth.organization_id, auth.user_id).follow_ownership(unit_id)
     return _to_out(oh)
+
+
+def _correction_refusal(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status, {"code": code, "message": message})
 
 
 class OwnershipEnd(BaseModel):
@@ -135,23 +144,120 @@ async def end_ownership(
     if existing is None:
         raise HTTPException(404, "Ownership history not found")
     await require_history_prepare(db, auth.organization_id, "ownership_history", existing)
+    if existing.corrected_at is not None:
+        raise _correction_refusal(409, "ownership_corrected",
+            "Dieser Eintrag wurde korrigiert und kann nicht mehr geändert werden. "
+            "Bitte verwenden Sie den aktuellen Eintrag.")
     if body.valid_to < existing.valid_from:
         raise HTTPException(422, "Ownership end must not precede its start")
     exclusive_end = inclusive_last_day_to_db_exclusive(body.valid_to)
     if existing.valid_to != exclusive_end:
         existing.valid_to = exclusive_end
-        try:
-            await db.flush()
-        except IntegrityError as exc:
-            if "excl_ownership_no_overlap" in str(exc):
-                raise HTTPException(
-                    409, "Overlapping ownership period for this unit/owner combination"
-                ) from exc
-            raise
+        await db.flush()
+    await SpecialLevyService(db, auth.organization_id, auth.user_id).follow_ownership(existing.unit_id)
     return _to_out(existing)
 
 
-def _to_out(o: OwnershipHistory) -> OwnershipOut:
+class OwnershipCorrection(BaseModel):
+    """The corrected values of a mistaken row: the start date and the share, both stated in full."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    valid_from: date
+    mea_share: str | None = None
+
+
+SHARE_STEP = Decimal("0.000001")  # NUMERIC(12,6): the stored share is rounded to six decimals
+
+
+def _corrected_share(value: str | None, code: str = "ownership_correction_share") -> Decimal | None:
+    """The share as the database will store it; blank means none. Positive and within NUMERIC(12,6).
+    The decimal comma is read as typed in the form; `code` names the refusal of the route that asks.
+
+    The checks run on the rounded value: 999999,9999999 would store as 1000000, 0,0000001 as 0, and
+    50,0000001 on a row of 50 changes nothing. A dot that can be a thousands dot ("1.000") is refused.
+    """
+    if value is None or not value.strip():
+        return None
+    typed = value.strip()
+    if THOUSANDS_DOT.fullmatch(typed):
+        raise _correction_refusal(422, code,
+            f"Der MEA-Anteil „{typed}“ ist nicht eindeutig. Schreiben Sie {typed.replace('.', '')}, "
+            f"wenn der Punkt ein Tausenderpunkt ist, oder {typed.replace('.', ',')} mit Dezimalkomma, "
+            "wenn er ein Dezimalpunkt ist.")
+    try:
+        share = Decimal(typed.replace(",", "."))
+        share = share.quantize(SHARE_STEP, rounding=ROUND_HALF_UP) if share.is_finite() and share.adjusted() < 7 else None
+    except InvalidOperation:
+        share = None
+    if share is None or share <= 0 or share >= Decimal(10) ** 6:
+        raise _correction_refusal(422, code,
+            "Der MEA-Anteil muss eine positive Zahl sein, zum Beispiel 50 oder 0,5.")
+    return share
+
+
+@router.post("/{ownership_id}/correction", response_model=OwnershipOut, status_code=201)
+async def correct_ownership(
+    ownership_id: uuid.UUID,
+    body: OwnershipCorrection,
+    auth: AuthContext = Depends(require_write_dep),
+    db: AsyncSession = Depends(get_live_writer_db),
+):
+    """Mark a mistaken row as corrected and insert its replacement (#668).
+
+    The mistaken row keeps its values, who corrected it and when; calculations read only
+    uncorrected rows, so finalized results (their frozen snapshots) never change.
+    """
+    # Match financial computations and T23: ACL/input locks precede parent locks.
+    await FinancialScopeService(db, auth.organization_id, auth.user_id).lock_inputs()
+    repo = OwnershipHistoryRepository(db, auth.organization_id)
+    existing = await repo.get_by_id_for_update(ownership_id)
+    if existing is None:
+        raise HTTPException(404, "Ownership history not found")
+    await require_history_prepare(db, auth.organization_id, "ownership_history", existing)
+    if existing.corrected_at is not None:
+        raise _correction_refusal(409, "ownership_already_corrected",
+            "Dieser Eintrag wurde bereits korrigiert. Bitte korrigieren Sie den aktuellen Eintrag.")
+    share = _corrected_share(body.mea_share)
+    if body.valid_from == existing.valid_from and share == existing.mea_share:
+        raise _correction_refusal(422, "ownership_correction_unchanged",
+            "Es wurde nichts geändert. Bitte geben Sie einen anderen MEA-Anteil oder Beginn ein.")
+    if existing.valid_to is not None and body.valid_from >= existing.valid_to:
+        raise _correction_refusal(422, "ownership_correction_period",
+            "Das Eigentum muss vor seinem Ende beginnen. Bitte wählen Sie einen früheren Beginn.")
+    replacement = OwnershipHistory(
+        id=uuid.uuid4(), unit_id=existing.unit_id, owner_profile_id=existing.owner_profile_id,
+        valid_from=body.valid_from, valid_to=existing.valid_to, mea_share=share,
+    )
+    await require_history_prepare(db, auth.organization_id, "ownership_history", replacement)
+    existing.corrected_at = datetime.now(timezone.utc)
+    existing.corrected_by = auth.user_id
+    try:
+        # The mistaken row leaves the no-overlap constraint first; the replacement may then
+        # only collide with another uncorrected row of the same person and unit.
+        await db.flush()
+        replacement = await repo.create(replacement)
+    except IntegrityError as exc:
+        if violates(exc, OVERLAP_CONSTRAINT):
+            raise _correction_refusal(409, "ownership_correction_overlap",
+                "Die Korrektur überschneidet sich mit einem anderen Eintrag derselben Person in dieser "
+                "Einheit. Bitte wählen Sie einen anderen Beginn oder beenden Sie den anderen Eintrag zuerst.",
+            ) from exc
+        raise
+    await SpecialLevyService(db, auth.organization_id, auth.user_id).follow_ownership(existing.unit_id)
+    return _to_out(replacement)
+
+
+async def _correctors(db: AsyncSession, org_id: uuid.UUID, rows) -> dict[uuid.UUID, str]:
+    """Display names of the staff who corrected the given rows, within the organization."""
+    ids = {o.corrected_by for o in rows if o.corrected_by is not None}
+    if not ids:
+        return {}
+    users = (await db.scalars(select(User).where(User.organization_id == org_id, User.id.in_(ids)))).all()
+    return {u.id: u.display_name or u.email for u in users}
+
+
+def _to_out(o: OwnershipHistory, corrected_by_name: str | None = None) -> OwnershipOut:
     # API display edge (ADR-0006): storage holds the EXCLUSIVE upper bound; return
     # the INCLUSIVE last day (bound - 1) so a GET shows what the user entered.
     # Applies to list, detail, and the owners_at_date path. NULL stays open-ended.
@@ -162,4 +268,6 @@ def _to_out(o: OwnershipHistory) -> OwnershipOut:
         valid_from=o.valid_from,
         valid_to=db_exclusive_to_api_inclusive(o.valid_to),
         mea_share=str(o.mea_share) if o.mea_share is not None else None,
+        corrected_at=o.corrected_at,
+        corrected_by_name=corrected_by_name,
     )

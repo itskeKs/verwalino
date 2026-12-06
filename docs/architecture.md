@@ -14,22 +14,58 @@ Status: **Draft for confirmation by the human — no code yet, no commit**
 
 ## Local Invoice Worker (T10)
 
-Invoice extraction runs as its own process, independent of the declaration-of-division
-provider. The API stores the original and durably enqueues the job;
+Invoice extraction runs as its own process (`docker-compose.prod.yml`: `invoice-worker`) or, where a stack
+starts no invoice worker (the portable stack, staging, the hosted server), as a step in the loop of the
+declaration-of-division worker; one process per installation claims invoices
+(`core/invoice_claimant.py`, [invoice extraction](operations/invoice-extraction.md#worker-and-deployment)).
+The API stores the original and durably enqueues the job;
 `invoice_extraction` by default determines the organization IDs in every round and
 processes them serially under the isolated `app_worker` role. `--organization`
 restricts the selection. Claim and result completion remain short, separate
 transactions with the existing principal/source RLS, lease and fencing checks;
-PDF/XML/OCR runs outside the DB transaction in the time-limited child process.
+parsing and page rendering run outside the DB transaction in the time-limited child process.
 Proposals change neither costs nor manual inputs or approvals.
 
-The dedicated healthcheck verifies local OCR, storage and DB role without queue consumption
+The worker first inspects the original locally (`core/invoice_pdf.py`). A valid structured invoice
+(XRechnung, or a PDF with embedded ZUGFeRD/Factur-X data) goes to the deterministic parser and never
+to a model. An unstructured PDF goes to the organization's two models (ADR 0017, `declarations/invoice_pipeline.py`):
+pages without a text layer are rendered with Poppler and read by the document reading model, then the
+extraction model fills the ten invoice fields (the vendor's IBAN among them, kept only when valid) and proposes one cost category. There is no Tesseract step
+or fallback in this path. The path is opt-in per organization (AI import switch, key, models and a provider
+confirmation that names invoices). Each request is reserved before it leaves and settled in the ledger
+`invoice_model_call` (0197), outside any transaction, within documented per-invoice bounds (10 pages, 60,000
+characters, 300,000 input and 64,000 output tokens, 0.25 USD); the monthly organization limit counts both
+stages. Details and outcomes: [invoice extraction](operations/invoice-extraction.md).
+
+The inbox reads on the same shared core (ADR 0017, issue #501; `workers/intake_extraction.py`, `declarations/intake_pipeline.py`
+on `InvoiceModelPipeline`, processor `intake-model-v1`, versions `invoice-v2`/`invoice-2`). The isolated local stage
+(`core/intake_extraction.py`) parses a structured original (XRechnung XML, a PDF with valid ZUGFeRD/Factur-X data), which
+never reaches a model, and hands the page texts and sizes of an unstructured PDF, PNG or JPEG to the worker. Only the selected
+pages of that logical document are sent, with the original's page numbers, under the same opt-in and bounds, and only after a
+confirmation that names inbox documents; a value counts as located only if its page is one of the document's pages, its
+quotation occurs in the text read from that page and the quotation shows the value. A PNG or JPEG is decoded for the
+reading model in a killable child with an address-space limit (`core/image_reading.py`), never in the worker. Requests are reserved and settled in `invoice_model_call` (0198, column
+`intake_attempt_id`) and count towards the monthly limit. Without opt-in, model, key or budget, or on a provider failure, the
+original is retained with a structured reason in the state the established manual and retry workflow expects; Tesseract is not
+used (it is no longer in the image, #502). Which confirmation text versions name which kinds of document is one table
+(`CONFIRMATION_TEXTS` in `services/ai_settings_service.py`: 1 declarations, 2 declarations and invoices, 3 all three, 4
+declarations and the inbox), which the settings card, a new confirmation and every path read. In every stack the declaration
+worker runs this stage in its loop and no other process does (`core/invoice_claimant.py` is the one place that says which worker
+kind runs which model work; the inbox worker keeps inspection and delivery and has neither the session secret nor a route to a
+provider). A document of an original of more than one page is sent only after a person has confirmed how the original divides
+(the source partition, one of its documents or the whole as one document): until then its job waits as `awaiting_split` and
+nothing is requested; a single page is processed at once, a structured original needs no decision. See the
+[inbox flow](operations/inbox-review-chain.md).
+
+The dedicated healthcheck verifies storage, the worker role, queue access and the PDF renderer
+(`pdftoppm`; no Tesseract) without queue consumption
 or a provider call. SIGTERM lets a running bounded extraction run out, without
 adopting results after an abort; the existing lease recovery applies.
 The local launcher manages API, UI and worker with a shared, isolated
 `/tmp` document storage and exclusively the test DB `:55432`. The owner's local
-production Compose service uses only the internal network and a readable original
-volume; no provider, web, review or migrator credentials. The portable and hosted
+production Compose service reads originals from a read-only volume and, to reach the organization's
+provider, joins the same `backend` and `egress` networks as the declaration worker and takes the session
+secret that decrypts the organization's key; it has no web, review or migrator credentials. The portable and hosted
 stack does not start this worker and disables automatic extraction.
 Operating details and release boundaries: [DEPLOY.md](../DEPLOY.md).
 No schema/RLS change.
@@ -121,8 +157,10 @@ ledger row is updated or deleted.
 
 Owner decision #223 permits restoration, including from zero, through a new
 reasoned counter-entry. The remaining amount may not exceed the original amount
-or raw `reserve_contribution_headroom` plus the current remainder. The existing
-headroom formula is unchanged. Service validation and migration `0154`'s guard
+or raw `reserve_contribution_headroom` plus the current remainder. The headroom formula
+is unchanged except for the split-payer limit of revision 0222 (the reserve share of a payer
+whose separate reserve payment covers her Soll is capped at what the ledger correction leaves,
+see `docs/m4-weg-abrechnung.md`). Service validation and migration `0154`'s guard
 apply this same cap under the organization financial-input lock; a concurrent
 Hausgeld booking/reversal cannot make the check and insert observe different
 backing. For example, 300.00 → 100.00 → 300.00 retains -200.00 and +200.00;
@@ -153,7 +191,7 @@ before migration. Web app, private PostgreSQL DB and one-off migration/admin job
 use the existing image; only Ops receives migrator rights. The default is
 loopback HTTP; optionally Caddy takes over HTTPS on a separate proxy network.
 Secrets are generated locally and not loaded as shell code. AI, SMTP and
-invoice OCR are disabled here. The explicit `update` command stops app writers,
+automatic invoice processing are disabled here. The explicit `update` command stops app writers,
 one-off migration/admin jobs and any existing optional inbox worker,
 backs up database/documents, migrates and checks readiness, automatically restoring
 the previous image and backup on failure. See
@@ -225,8 +263,9 @@ uses the default self-hosted policy and does not forward an arbitrary caller's e
 
 `core/quotas.py` is the single source of plan limits and the pure inclusive
 `check_quota(usage, plan, kind, delta)` decision. Hosted uses the free plan:
-2 GiB retained storage, 25 MiB per file, 20 properties, 200 units, USD 0 per
-calendar month (UTC). Selfhost selects unlimited through `quota_enforcement`.
+2 GiB retained storage, 25 MiB per file, 20 properties, 200 units. Model calls
+are not capped by the plan but by each organization's optional monthly USD limit
+(see AI admission below). Selfhost selects unlimited through `quota_enforcement`.
 One shared plan applies to all hosted organizations; individual overrides and
 paid plans are deferred. `core/document_limits.py:MAX_UPLOAD_BYTES` supplies
 the shared file safety cap to plans, upload readers, declaration defaults, intake
@@ -308,13 +347,24 @@ per-import ceiling before any provider call; Q&A reserves its bounded worst case
 before its provider call. Both acquire the same monthly organization lock, across
 properties and processes, in addition to existing per-call controls. Finalized
 costs and conservative unresolved reservations count against the calendar month;
-expired Q&A reservations are not free credit. Work crossing a month boundary is
-included. Abandoned reservations from earlier months with expired leases do not
-consume the new month's allowance. Default USD 0 prevents both Q&A and declaration provider calls, with
-“Das monatliche KI-Budget ist ausgeschöpft. Bitte wenden Sie sich an den
-Betreiber.” HTTP admission uses 409; workers record
+expired Q&A reservations are not free credit. A Q&A request that provably never
+left the host (the name did not resolve, the endpoint guard refused the address or
+the connection could not be made: `ProviderUnavailable.not_sent`, decided by the
+knowledge providers from the phase of the request and never from message text, with
+the same test as `ProviderFailure.not_sent`) is finalized at zero, so repeated
+questions at an unreachable provider do not use up the limit; the ledger row still
+records the failed question as `PROVIDER_UNAVAILABLE`. A timeout and every failure
+after the request may have been written keep the reservation. Work crossing a month
+boundary is included. Abandoned reservations from earlier months with expired
+leases do not consume the new month's allowance. The cap is the organization's optional
+monthly limit (`require_organization_ai_budget` in `services/ai_settings_service.py`);
+with no limit, or with a model whose price is unknown, nothing is capped. A
+Q&A or declaration provider call whose reservation would exceed the limit, or
+that finds it already reached, is refused with “Das monatliche KI-Budget Ihrer
+Organisation ist ausgeschöpft. Bitte passen Sie das Limit in den Einstellungen
+an.” HTTP admission uses 409; workers record
 `ORGANIZATION_AI_BUDGET_EXCEEDED`. Existing feature switches and reviewed Q&A
-budgets remain additional requirements, not overrides of the hosted cap.
+budgets remain additional requirements, not overrides of the limit.
 
 Any authenticated member can read `GET /api/organizations/quota`, including
 source-restricted and read-only members. It accepts no organization identifier.
@@ -346,20 +396,33 @@ deterministic manager**, not a freely autonomous agent. The
 `DeclarationPipeline` owns the fixed pass order, budgets, deadlines,
 reservations, retry limits, local validation, and publication. A
 model receives no tools, no hand-offs, and no action sink. PDF text,
-OCR, and image pages are untrusted data: they may propose facts, but
+page transcripts, and image pages are untrusted data: they may propose facts, but
 may not determine the flow, permissions, or canonical data.
 
+An organization chooses two models of its one provider (ADR 0017): the reading model
+(„Dokumente einlesen“, `document_model`) and the extraction model („Informationen
+extrahieren“, `model`). Both are required for the import; neither is ever chosen for
+the organization, and there is no Tesseract step or fallback in this path.
+
 ```text
-approved PDF -> local pre-check/OCR -> Luna structured outputs
+approved PDF -> local pre-check (text layer, limits)
+  -> pages without a text layer: render locally, one page at a time
+     -> reading model -> page transcript (text, tables, [unreadable])
+  -> extraction model structured outputs on text-layer text and transcripts
   -> exact local evidence-quote validation + domain checks
   -> deterministic RouterDecision
-  -> optional: render selected page locally as PNG -> mini recheck
+  -> optional: render selected page locally as PNG -> recheck with the extraction model
   -> validate again -> NEEDS_REVIEW -> Human Approval
 ```
 
-Luna runs in the product with `reasoning.effort="medium"`. The recheck is limited to
-`gpt-5.4-mini` with `reasoning.effort="none"` and exclusively to
-router-selected pages. Luna `low`, Terra, and the variant with a
+The extraction passes run with the organization's extraction model, which also does the
+recheck, exclusively on router-selected pages. Reading and extraction are metered in one
+ledger by the model that made each call (reserve before, settle after, usage of failed calls
+kept), count together against the import and monthly budgets, and are shown apart per run
+in the cost view. A finished page transcript is saved per import (`declaration_page_reading`; kept as long as the
+import's documents and not exported, see the runbook)
+so that a resumed job does not read or pay for it again; a job keeps the two model identities
+of its first run. Luna `low`, Terra, and the variant with a
 mini router are eval configurations, not productive auto-promotion. Each
 pass is independent: there is no `previous_response_id` and no
 carried-over reasoning state. The provider uses Responses API Structured
@@ -401,6 +464,43 @@ Routing research such as [RouteLLM](https://proceedings.iclr.cc/paper_files/pape
 and [RouterEval](https://aclanthology.org/2025.findings-emnlp.208.pdf) supports
 the decision to measure and compare variants; it does not replace
 representative domain labels.
+
+### Meldungen: what a user is asked to look at (issues #871, #872)
+
+`GET /api/meldungen` (`api/meldungen.py`, `services/meldungen_service.py`) returns the signed-in user's Meldungen as `{items}`:
+kind, text parts, state, time and the path of the page they lead to. It reads rows that already exist and stores nothing (no table, no
+read state; the count in the application frame is the number of items). Each kind has one source in the service and its rows join the
+same answer, newest first, at most 50 in all. The first kind is the Teilungserklärung import: a started import that has not ended, waits
+for the starter's review or failed, belonging to the user who started it (`initiated_by`) and to nobody else. Isolation is explicit and
+tested at three levels: the organization (row-level security, which the route sweep probe in `tests/route_isolation/access.py` exercises,
+and the repository's own `organization_id` filter, which `tests/test_meldungen.py` exercises on a session the policies do not apply to),
+the user (`initiated_by` is part of the query, so another user of the same organization, an administrator included, gets nothing) and the
+import's own read access (`property_import_runtime_access`, the check of the import page); the same-organization cases are in
+`tests/test_meldungen.py`. The import query is served by `ix_declaration_import_org_initiator_status` (migration 0204;
+`tests/test_declaration_import_open_index.py` asserts the plan on thousands of imports). Which import status is a Meldung, and the words it
+says, are one table in `declarations/progress.py` ([runbook](operations/declaration-imports.md)).
+
+The second kind is the Posteingang batch: one with a file that is received and waits for the inspection, is being processed or has failed,
+belonging to the user who uploaded it (`intake_batch.initiated_by`) and to nobody else; a batch whose files are all at rest (their documents
+wait for review, a file is still missing, they wait for the decision how an original divides, or the extraction waits for the organization's
+AI setup, which may never come: nothing runs and nothing failed) is none, and a batch that only failed is one for 14 days from its latest
+failure (`FAILED_LISTED_FOR`, owner decision on #872) and then leaves the list and stays on its batch page. The intake tables are private to `app_rw` (a restrictive policy refuses every read; the commands check the actor), so the
+source is a database function: `intake_batch_progress(org, take)` (migration 0205, `repositories/intake_batch_repo.py`) states the
+caller's newest `take` batches in one statement, per batch the number of its files in each state, the state being the `status` and `stage`
+that `intake_batch_status` (the batch page) gives a file. It takes the organization and the user from the session's tenant context and raises for
+another organization, returns only batches the caller uploaded and may read (the Posteingang list's own rule: a batch of a scope the
+caller may no longer read is left out), and names no file, error text or document. It reads the keys the batch page's function reads and no
+table scan, however many batches an organization holds (`tests/test_meldungen_intake.py` asserts the scans of a database with thousands of a
+colleague's batches); the batches considered are the newest 50 of the user. Which state of a file is a Meldung (`INTAKE_FILE_STATES`, one
+decision for every status and stage the database names, and `EXTRACTION_STOPS`, one for every reason the inbox's extraction stores, each with a
+guard test) and how long a failure is listed are decided in the service, not in SQL (the function returns, per state of files, when a file of it
+last failed: the latest `updated_at` of its failed job, `finished_at` of its delivery); the batch is in the most urgent state of its files that
+count (a file at rest does not) and names the least advanced stage in it. The words of the stages and statuses are the batch page's own
+table, `frontend/src/lib/intakeStages.ts`, which the batch page and the row of the Meldung both read, so that the route sends the stage as a
+key (`stage`) and the badge's state word only. Isolation is tested in `tests/test_meldungen_intake.py` (the uploader alone, another user of
+the organization, another organization, a scope the uploader may no longer read, a call that names another organization). The frame asks on
+navigation and, while a Meldung waits or runs, every 20 seconds until a request fails or the answer has not changed for 15 minutes
+([runbook](operations/inbox-review-chain.md#meldungen-of-a-batch)).
 
 > This document covers M0 (and the preparatory data model for M1). It makes the load-bearing architecture decisions that can hardly be retrofitted later (organization isolation, GoBD immutability). It contains **no** application code and **no** migration implementation — only design, rationale, and an actionable scaffolding plan for the implementer.
 >
@@ -524,15 +624,57 @@ bound parameters. Canonical hexadecimal UUID spans (`8-4-4-4-12`, case-insensiti
 are excluded from IBAN and phone matching so diagnostic identifiers, including
 all-numeric UUIDs, remain complete. Phone matching treats excluded UUID edges as
 token boundaries and retains surrounding phone-grammar separators, including
-whitespace, while masking adjacent phone numbers. Other
-IBAN-shaped candidates are conservatively redacted even with an invalid country,
-length or checksum; the filter does not validate bank details. UUID-shaped values
+whitespace, while masking adjacent phone numbers. IBAN-shaped
+candidates with spaces, hyphens or nothing between the groups are conservatively redacted even
+with an invalid country, length or checksum. A candidate with dots between the groups, or glued to a
+preceding word, is redacted only for a country of the SWIFT IBAN registry, with that country's length
+and a valid ISO 13616 checksum, and every such candidate is tried on its own start, so a token in
+front of an IBAN cannot end a mask inside it. The IBAN, address and phone masks are decided on one text
+that keeps its length until they become tags, and a checked IBAN is applied on top of them at the end, so it
+never changes what the phone rule sees: a phone number or date behind an IBAN is masked as before.
+A phone number is read in steps of at most 65 characters; a masked number that ends before more phone
+characters goes on in further steps, so a run is masked to its end whatever its length. The
+`Key (...)=(...)` rule takes the same text and judges its caps (128 for the key, 512 for the value) as
+main did on the text with the tags in it: a run of one mask counts as its tag, at most as its own length,
+so the masks of this scrubber cannot push a detail over a cap.
+The filter does not look up bank details. UUID-shaped values
 in credentials or URL queries still follow the normal secret/query redaction.
 Text filtering remains bounded to the first 8192 characters per string.
 No person directory is loaded: names are matched heuristically,
 so this is not a guarantee for arbitrary names or unrecognized free text.
+Each worker entry point (`workers/error_tracking.py`) initializes the same tracker and
+reports a job at most once, on its first failure, tagged with the worker name and the
+durable job ID and carrying the exception type and stack without message or breadcrumbs;
+failures before a job is claimed stay in the logs.
 Transport tests stay offline. Configuration, hosted GlitchTip and log lookup are
 documented in [DEPLOY.md](../DEPLOY.md#request-ids-and-optional-error-tracking).
+
+### 1.4 Database refusals of user input (#642)
+
+User input never answers 500. `app/core/database_refusal.py` classifies a `DBAPIError` that leaves a route by its
+SQLSTATE and, where a rule has its own message, by the violated constraint's name read from the driver error
+(`error.orig.__cause__.constraint_name`), never by message text, and answers `detail: {code, message}` with a German
+message: a violated constraint of class 23 answers 409 (foreign key, unique, exclusion, restrict) or 422 (check), a
+missing value (23502) answers 422, and a data exception of class 22 (too long, out of range, a date that is not one, a
+value the driver cannot encode) answers 422. The answer names no field, value or table: the database text carries the
+offending key values, and a 409 must not tell a caller more than a 404 would. Everything else stays as it was: a
+serialization failure, a deadlock, a lock timeout (the lock middleware's), a refused definer function, a lost connection
+and, deliberately, what our own trigger and definer functions raise to refuse an action from the inside, an integrity
+code without a constraint name (the migrations raise 23514 and 23505 that way) and 22023. Such an error that leaves a
+route means the route lacks its own translation, and it should reach the error tracker as a 500, not be answered with
+a vague 422. The middleware sits inside the organization lifecycle middleware and answers only before the response has
+started; its log line is a warning that carries the codes and the status, never the error text. A refusal answered
+this way is not sent to the error tracker: a 4xx is not reported and the tracker turns log records into no events
+(`LoggingIntegration(event_level=None)`, `app/core/error_tracking.py`). A database error of class 23 that names a
+constraint (or is 23502) and one of class 22 except 22023 is therefore answered 4xx and seen only in the log, also
+when it is a defect of our own SQL (a foreign-key error from a wrong deletion order, a division by zero 22012, a bad
+cast of stored JSON 22P02). Errors without a constraint name and every other class still answer 500 and reach the
+tracker. A rule the user can recognise gets a row
+in `CONSTRAINT_REFUSALS` (ownership overlap, a second Storno of one payment); a route that wants a field or a message of
+its own raises its own `HTTPException` before the database is reached (the meeting, payment value date and postal code
+checks), and the mapping is the net below them. `tests/test_database_refusal.py` enumerates every class 22 and 23 code of
+the driver, so a code the mapping would miss fails a test, and `tests/test_user_input_refusals.py` is the table of the
+places that answered 500 before.
 
 ---
 
@@ -591,6 +733,7 @@ The invariant must not be bypassable by accident. It is enforced at three comple
 - There is **no** direct table access from domain services; all tenant data access goes through a narrow repository/data-access layer that works only via the org-bound session context.
 - Additionally (not instead of RLS, but for performance and meaningful errors), the repository filters explicitly on `organization_id`. RLS is the safety net; the explicit filter ensures sensible index use and makes it visible in the code that this is a tenant query.
 - A **lint/review gate** (CI): tenant-scoped tables are kept in a central list; a test checks that RLS is enabled and a policy exists for each of these tables (see Section 7, migration test). This way a newly added table cannot accidentally reach production without RLS.
+- Every list a repository returns has a **deterministic order**: the last sort key is unique among the rows the query returns, in practice the primary key of the listed entity appended after the business keys. Rows that tie on every other key (the same unit number, the same booking time of one transaction) come back by ascending id on every read, so a list, an export or a computation that follows list order (the spare cent that `distribute_amount` hands out) does not change between two reads of unchanged data. `backend/tests/test_repository_order_unique_last_key.py` (no database) reads every ordering (an `order_by(...)` call or `order_by=` keyword, a raw `ORDER BY`) in `backend/app/repositories/` and fails, naming file and line, for one whose last key can tie among the rows its statement returns: a key that a join repeats, or a composite key whose other column is fixed by anything but an equality in the statement's own filter, does not count; where it cannot decide, the place is listed with its reason in `EXEMPT`.
 
 ### 2.4 Why three levels instead of RLS alone
 
@@ -704,6 +847,91 @@ Role enforcement takes place in the authorization layer (policy check per endpoi
 - **Password hashing:** Argon2id (or bcrypt as a fallback), never plaintext, never reversible.
 - **Tenant binding:** The user's `organization_id` lives in the server-side session and is the *only* source for the tenant context (Section 2.3, Level 2). No org switch via request parameter.
 - **MFA:** not mandatory for M0; note as a hardening option for M9 (back office with personal + financially relevant data).
+
+**Sign-out (revision 0215, issue #741):** the session cookie is a signed token
+(`uid`, `oid`, the user's `session_version` when it is not 0, and a random token
+id `jti` of 128 bits). `POST /api/auth/logout` ends exactly the presented session
+on the server and then clears the cookie. It verifies the cookie and records the
+SHA-256 digest of the token id, never the token, in the tenant table
+`session_revocation` (`organization_id`, `user_id`, `token_digest`, `expires_at`;
+primary key `(organization_id, token_digest)`, composite key to the user, RLS,
+lifecycle guard). The revocation is in the database (design rule 3), so it survives
+a restart and holds for every application process. A cookie that names no session
+(missing, malformed, signed with another secret, expired) and a second sign-out of
+the same session answer 204 as well; if the revocation cannot be written the answer
+is an error and the cookie stays, so the user is never told that a session ended
+that did not. `get_current_user` reads "revoked?" in the statement that already
+reads the deletion state and the confirmed factor, a lookup by the table's primary
+key: one index probe per authenticated request, no extra round trip, nothing held in
+memory. A revoked token is answered 401 exactly like an unknown one, on every route.
+The user's `session_version` is deliberately not used: advancing it would end every
+session of the user (a second browser stays signed in after one signs out) and would
+reset what password change, deactivation and the cooling-off rules read it for.
+A revocation only matters until its token would expire anyway, so `expires_at` is
+the token's own expiry plus a fixed five-minute clock margin, and the sign-out of an
+organization deletes that organization's expired rows in the same transaction (the
+delete policy lets the runtime role remove expired rows only, so no request path can
+sign a revoked token back in; a dormant organization keeps at most the sign-outs of
+its last session window until its erasure; no worker or timer is added). Tokens
+issued before the revision carry no token id: nobody is signed out by the upgrade,
+they stay valid until they expire (at most `session_max_age_seconds`, 7200 s by
+default) and are identified by the digest of their signed part (payload and
+timestamp). The signature is decoded leniently, so one token has several cookie
+texts that verify (extra `=` padding, the other values of the signature's last
+character); the signed part is the same for all of them, so a sign-out revokes
+them as well and a second sign-out with another text adds no row. While the
+organization is in the cooling-off period of its deletion the lifecycle guard lets
+the writes of this table pass (signing out stays possible and is recorded); after
+the erasure nothing is written, because the sessions of an erased organization are
+unusable, and the retention catalog erases the rows with the organization. The
+table is credential infrastructure like the second-factor tables: it is on the
+exclusion list of `inventory()` in `organization_export_service.py`, so the
+organization export never carries it, and the import admission ignores its rows
+(everyone who ever signed out has one).
+
+**Second factor (revision 0188, issue #208):** staff accounts can enrol a TOTP
+authenticator (RFC 6238, 30-second step, 6 digits, tolerance one step each way,
+per-step replay protection). The secret is stored Fernet-encrypted like the AI
+key with its own domain string; ten one-time recovery codes are shown once and
+stored only as keyed hashes. Login is two-step: a correct password of an
+enrolled account answers with a short-lived signed pending token, and
+`POST /api/auth/login/second-factor` accepts either the TOTP code or a recovery
+code (exactly once, answering how many remain). A wrong answer counts toward the
+same throttle lockout as a wrong password and is refused with the same generic
+message. An OWNER_ADMIN resets another user's factor through
+`/api/users/{id}/reset-second-factor`; the action is audited, and in hosted mode
+a transaction-local GUC names the reset account to the 0138 trigger so exactly
+that user's `session_version` advances and the target's sessions end. A sole
+administrator who lost the device and the recovery codes is reset by the operator
+on the host: `python -m app.admin_cli reset-second-factor --email ADDRESS --reason TEXT`
+(issue #657) runs as the migrator, because the definer function accepts only the
+interactive `app_rw` runtime; it deletes the factor and the recovery codes, advances
+the account's `session_version` through the same GUC, and writes one
+`OPERATOR_RESET_SECOND_FACTOR` audit event without an actor, carrying the stated
+reason (see [operator guidance](../DEPLOY.md#second-factor-reset-by-the-operator)).
+Hosted mode (owner decision, 5 Nov 2026) makes the factor mandatory for every staff
+role: `get_current_user` derives the enrolment obligation from the database
+(the confirmed factor, read in the same statement as the deletion state, so no
+cookie issuer can hand out an unrestricted hosted session) and lets an
+unenrolled account reach only the second-factor enrolment routes,
+`/api/auth/session` and logout; `/api/auth/session` reports the restriction, so
+a browser reload returns to the wizard. While the organization is in the
+seven-day cooling-off period of its deletion (read-only, see Organization
+transfer and erasure), enrolment and sign-in stay possible and nothing else
+does (revision 0189, issue #659): the cooling-off gate reads the same path
+list, and the database lifecycle guard lets exactly the writes of enrolment,
+its confirmation and sign-in through while the deletion is in `cooling_off`:
+INSERT and UPDATE on `user_second_factor` (secret, confirmation,
+`last_totp_step`) and INSERT, UPDATE and DELETE on `user_recovery_code` (the
+new set, `used_at`, the old set replaced at confirmation). A DELETE on
+`user_second_factor`, the factor reset, stays refused. An account whose factor
+was reset can therefore enrol and then cancel the deletion, which hosted mode
+only allows with a confirmed factor, and an account with a factor can sign in
+with a code or a recovery code. Every other write stays refused, and after
+the erasure nothing is writable. Self-hosted mode keeps the factor optional. The tenant tables `user_second_factor` and `user_recovery_code`
+carry RLS (a row belongs to its user; an OWNER_ADMIN has no read access to a colleague's factor, and a DELETE policy alone would not let the admin remove it, because a DELETE with a WHERE clause also needs a SELECT policy to see the rows, which is documented PostgreSQL behaviour. The audited admin reset therefore runs through the `reset_second_factor` definer function: it requires the interactive `app_rw` session, re-verifies the active OWNER_ADMIN actor and the target's organization, accepts a deactivated target, and removes the factor and the recovery codes in one transaction), bind
+`(organization_id,user_id)` to the user like 0145, and are erased with the
+organization.
 - **Audit:** login, logout, failed logins, role changes → `audit_event`.
 
 **First-run bootstrap (accepted source revision 0141):** in self-hosted mode, `GET /api/setup` reports
@@ -783,13 +1011,56 @@ remain counted; success calls the shared limiter's `reset()` to refund admission
 Downgrade refuses retained signup requests and otherwise removes the new objects
 exactly. The released 0142 auth-throttle migration remains unchanged.
 
+Hosted sign-up additionally records a versioned assent (issue #633, owner decision
+Q14 on #26). The current version identifiers of the terms and the AV-Vertrag are
+documented constants in `app/core/legal_documents.py` and are served publicly by
+`GET /api/meta` as `legal_documents`; the sign-up page links to exactly those
+versions and submits them. `POST /api/signup` refuses a request whose versions
+differ from the constants with a structured 422 (`code: legal_assent_refused`)
+before any pending state or mail; resend requests stay email-only. The accepted
+versions are stored on `signup_request`; the definer
+`request_signup_assented(email, org_name, admin_name, password_hash, terms_version, av_version)`
+stores them (0144's `request_signup` stays byte-identical as a rehearsed accepted
+source). Revision 0185's trigger `record_signup_assent` fires on the provisioning
+DELETE of `signup_request` and writes two `legal_document_assent` rows — document
+kind TERMS/AV, version, database time and the administrator — in the same
+transaction. Since revision 0213 (issue #744) provisioning names its delete:
+`provision_organization` sets the transaction-local setting
+`app.signup_provisioning` to `<request id>:<organization id>` right before the
+DELETE and clears it right after, and the trigger records assent only when the
+setting names the request being deleted, for the user with the request's
+normalized address in the named organization (it refuses the provisioning if
+that user is missing). Every other delete — the expiry cleanup, rehearsals —
+records nothing, even when a user with the same address was created meanwhile;
+the runtime roles can set the setting but cannot learn a request id. The table is
+tenant-scoped (RLS read-only for the runtime, composite user key, lifecycle
+guard), classified as retained contract-conclusion evidence by the retention
+catalog and excluded from import admission. `GET /api/organizations/legal-assents` (OWNER_ADMIN only) returns the latest
+assent per document with time and display name for the settings page, and the
+organization export includes the table. An import never restores assent rows:
+they are evidence this installation collected at its own sign-up, and an
+archive must not be able to plant them; an archive carrying them still imports
+with 200 and the rows are skipped (docs/operations/organization-export.md).
+The table stays writable only by the sign-up provisioning trigger, and the
+runtime role keeps no EXECUTE on the legacy four-argument `request_signup`,
+which nothing calls any more (0144's own upgrade re-grants it, so the release
+rehearsal lifts the grant around the roundtrip like the 0183 grant). The
+`legal_documents` metadata is returned only in hosted mode, the only mode whose
+sign-up page reads it. The sub-processor
+notice (30 days ahead, 21-day objection from receipt, Q14) is the operator command
+`python -m app.operator_notice subprocessor-notice --notice-id … --subprocessor …
+--effective-date … [--dry-run]`: it sends the existing `operator_notice` template
+to every organization's OWNER_ADMINs and writes one audit event per organization
+(notice id, effective date, objection deadline); a second run for the same notice
+id sends nothing.
+
 Mail uses the shared SMTP transport after the HTTP response body. Hosted startup
 requires SMTP and a valid `HV_PUBLIC_HOST`; confirmation links always use HTTPS
 and never derive their origin from request headers. The public routing hostname
 also configures deployment routing; no second public URL setting is introduced.
 Failed mail submission retains pending state and the generic response. The
 `self_service_signup.feature` journey submits over real SMTP to the digest-pinned
-Mailpit service in the test compose and each isolated CI backend shard. A shared BDD fixture clears
+Mailpit service in the test compose and each isolated CI backend shard and hosted scenario job. A shared BDD fixture clears
 the inbox, reads messages over Mailpit's HTTP API, and checks recipient, sender,
 subject and the confirmation link's token before confirming with that emailed token.
 An unavailable Mailpit API fails acceptance; FakeSMTP remains in unit tests.
@@ -797,10 +1068,24 @@ See [test setup](../features/README.md#running).
 
 Every 100th signup per worker schedules one separate transaction after the response
 to delete at most 100 requests expired for more than seven days, using
-`FOR UPDATE SKIP LOCKED`. Cleanup is best effort; no worker or scheduler is needed.
-Confirmed requests are deleted immediately, so removing an organization and its
-users allows the address to register again. Replaying a used token finds no row
-and receives the same generic refusal.
+`FOR UPDATE SKIP LOCKED`. That web-path cleanup stays best effort; independently,
+the always-deployed hosted declaration worker calls the same bounded definer at
+most once every 60 seconds per worker process (issue #634), only when the
+deployment policy enables sign-up (hosted mode). The worker session is
+fail-closed with the nil-organization context, so the call clears
+`app.current_org_id` locally for this one deliberate global statement; revision
+0187 grants `app_worker` EXECUTE on `cleanup_signup_requests()` only, stating
+the authorization independent of role inheritance. The call carries the same
+bounds as the web path (`lock_timeout` 100 ms, `statement_timeout` 1 s); a
+failure logs one bounded line without addresses, advances the cadence too (so a
+persistent failure logs at most once per interval) and never stops the import
+loop. Eligibility is
+unchanged (24-hour token validity plus seven days): token validity is never
+reported as physical erasure and no deletion on a specific day is promised, but
+a quiet hosted instance no longer retains never-confirmed addresses
+indefinitely. Confirmed requests are deleted immediately, so removing an
+organization and its users allows the address to register again. Replaying a
+used token finds no row and receives the same generic refusal.
 
 Submit, resend and confirm use separate scopes: `signup`, `signup_resend` and
 `signup_confirm`. Submit/resend count only their scoped IP buckets for flood
@@ -884,6 +1169,9 @@ with expiry or use time older than seven days using `SKIP LOCKED`.
 Revision 0145 materializes the selected batch once before deleting it: a nested-loop
 semi-join can rescan an `IN` subquery and otherwise exceed its inner limit.
 The cadence is best effort; retained security state remains in PostgreSQL.
+Since revision 0184 the same definer also deletes at most 100 finished user
+invitations per run (accepted, revoked or expired more than seven days ago), and
+each created invitation schedules this cleanup too; no worker runs it on a timer.
 
 The recovery page reads `/passwort-zuruecksetzen?token=…`, saves the token in
 sessionStorage before replacing the query and POSTs on explicit submit only.
@@ -949,6 +1237,90 @@ finalizes a failure's lockout or refunds a successful reservation: the email key
 and its history are cleared, and the IP reservation is decremented while previous
 IP failures remain. Refusals from a locked IP also count against the email key.
 The handler commits outcomes before raising an HTTP refusal.
+
+**User creation refusals (issue #562):** `POST /api/users` answers an address that
+is already a sign-in address, of the own or of any other organization, with the
+same generic `409 {"detail":"Diese E-Mail-Adresse kann nicht verwendet werden."}`.
+Because `uq_user_signin_email` is global, repeating that request is an oracle for
+which addresses exist on the instance, so refused creations are counted twice in
+`auth_throttle` (scope `user_create_refusal`, one `email` key each): per acting
+administrator (derived from the administrator's user id) and per organization
+(issue #974; derived from the organization of the session, never from the request),
+never from the address and never shared by two organizations. Administrators of one
+organization share the organization's count, so that further administrator accounts
+do not multiply the bound. The 21st creation within ten minutes after 20 refusals of
+either count is answered `429 {"detail":"Zu viele abgelehnte Versuche, einen Benutzer anzulegen. Bitte versuchen Sie es später erneut."}`
+with `Retry-After` (seconds until the lock ends, 600 at most; the longest when both
+counts refuse), whatever the address is, and creates nothing; after ten minutes the
+count starts again. The numbers are the constants `USER_CREATE_REFUSAL_RULES` (per
+administrator) and `USER_CREATE_ORGANIZATION_REFUSAL_RULES` (per organization, its own
+constant with the same numbers: 20 refusals within ten minutes, a wait of ten
+minutes) in `api/users.py`, not configuration, and identical in both deployment
+modes. The handler counts on the request's own connection, under the organization's
+exclusive lock that already serializes the creations of all its administrators (so
+both reservations happen under that one lock), and never asks the pool for a second
+connection while it holds one (with as many concurrent creations as the pool has
+connections, that would leave every request waiting for the lock holder's second
+connection). It reserves one count in each before the lookup and either records the
+refusal in both (409 paths: the own-organization lookup and the unique index) or
+refunds both reservations; a success refunds without clearing earlier refusals, so
+successful creations neither count nor reset the counts. A request answered with a
+429 is no refusal of a taken address: it gives back the reservation of the count that
+still had room and leaves only the count that refused it, so an administrator who
+keeps asking while waiting uses up neither the organization's count nor, while the
+organization waits, their own. A refusal is answered, not raised, so that the request
+transaction commits and keeps the counts; the answer has the body and headers the
+error handler builds. The 429 never depends on the address and the 409 body is
+unchanged below the bound. No migration: the table and its grants are the ones of 0142.
+
+**Invitation refusals (issue #940):** `POST /api/users/invitations` asks
+`public.signup_email_registered` across organizations and answers a taken address, of
+the own or of any other organization, with the same generic `409` as the user creation
+(no lookup tells the own organization apart, so the answer cannot either). Its refusals
+use the mechanism above unchanged: `admit_address_attempt` reserves one count in each of
+the two counts (administrator and organization, issue #974) in scope `user_create_refusal`
+on the request's connection, `record_failure` keeps them on a refusal,
+`refund_reservation` gives them back for a free address, and the refusal is answered, not
+raised. Both routes therefore fill the same counts of the same constants
+`USER_CREATE_REFUSAL_RULES` and `USER_CREATE_ORGANIZATION_REFUSAL_RULES` in both
+deployment modes; the 21st attempt of either route by the administrator or by the
+organization's administrators together answers `429` with `Retry-After`, worded for the
+route (`USER_INVITE_WAIT` in `api/user_invitations.py` for invitations). The counts are
+taken before the recipient and IP windows (scopes `user_invitation_organization`,
+`user_invitation_recipient` and `user_invitation`) reserve anything:
+a refusal sends no mail and must not spend those windows (the hosted IP window is 10),
+and a request that fails later (an open invitation for the address, a window) is rolled
+back with its reservations, so only taken addresses count. No migration.
+
+**Invitation mails per address (issue #969):** `POST /api/users/invitations` and
+`POST /api/users/invitations/{id}/resend` limit the mails a recipient gets, without
+telling one organization about another's invitations. Two windows of the constant
+`RECIPIENT_RULES` (`api/password_reset.py`: three sends, a window and a lock of one
+hour, the partial count kept until a full quiet hour) apply, in this order after the IP
+window (scope `user_invitation`). (1) Scope `user_invitation_organization`, key: the
+organization of the session and the normalized address, never taken from the request:
+an organization may send an address its invitation and two resends within an hour, the
+fourth send is answered `429` „Zu viele Einladungen für diese Adresse. Bitte versuchen
+Sie es später erneut.“ (raised, so nothing of the request stays), whatever other
+organizations did. What the caller is told therefore depends on its own organization
+alone. (2) Scope `user_invitation_recipient`, key: the address alone, serialized across
+organizations by an advisory lock on its hash: at most three invitation mails per hour
+reach one address across all organizations. When this window is full the request is
+answered exactly like an accepted one: the same status, body and headers (no
+`Retry-After`), the invitation row is created or rotated, listed, audited and shows
+`last_sent_at`, and only the mail is not submitted (a generic log line without address
+or request data of the caller). The reservation is taken in a savepoint and rolled back
+when it refuses, so a held-back send is no mail, leaves no count and does not prolong the
+hold: the window frees one hour after the third mail, not after the last request. The
+organization's own window counts every accepted send, mailed or held back. Nothing
+queues the held-back mail: no worker or table sends it later, and the invitation row
+holds only the hash of its token, so the administrator's „Erneut senden“ after the hour
+issues a new link, which replaces the link that no one ever received, and sends it.
+The administrator cannot see that a mail was held back (owner decision on #969,
+2026-12-03: the mail is dropped, not delayed); the resend follows the invited person's
+report that nothing arrived.
+No migration: the table and its grants are the ones of 0142.
+
 `Depends(throttled("login"))` supplies request metadata and deployment rules.
 Signup uses the same reserve/hash/outcome phases under its three independent scopes,
 with IP-only submit/resend accounting and failure-only confirmation accounting
@@ -1047,7 +1419,7 @@ This section refines the SDD entities (§11/§13) with (a) tenant scoping, (b) t
 ```
 
 **Constraints (M0 core):**
-- `user`: `UNIQUE (organization_id, email)` — email unique per organization (not globally, since under A-2 one user = one org; different orgs could use the same property manager email domain). RLS active.
+- `user`: `UNIQUE (organization_id, email)` and a globally unique canonical sign-in address (`uq_user_signin_email` on `lower(btrim(email))`, migration 0183): one sign-in address belongs to exactly one organization, so login, password reset and signup resolve exactly one account per address. RLS active.
 - `membership`: `UNIQUE (organization_id, user_id)` under A-2 (one role per user per org); FK to `user` and `organization`. RLS active.
 - `management_mandate`: `CHECK (end_date IS NULL OR end_date >= start_date)`; `mandate_type` as an enum. RLS active.
 - `audit_event`: INSERT grant only for the app role; RLS active; `occurred_at` set by the server.
@@ -1098,8 +1470,8 @@ invalid area receives a field-specific 422 after the property or unit access che
 
 **`person`** (SDD §6.2): `organization_id`, contact data, optional bank data. **GDPR fields (Section 3.3):** `deletion_requested_at`, `processing_restricted`, `anonymized_at`. RLS active. Owner/tenant/vendor as separate logics (SDD §6.2) — either specializations of `person` (`owner_profile`, `tenant_profile`, `vendor`) or separate tables with a person reference; **[DECISION] for M1**, proposed here as 1:1 profiles, since one person can have several roles (e.g., owner *and* also a tenant themselves).
 
-**`ownership_history`** (SDD §6.2, §14 — *core of chronological integrity*): `organization_id`, `unit_id` FK, `owner_profile_id` FK, **`valid_from DATE NOT NULL`**, **`valid_to DATE NULL`**, **`mea_share NUMERIC(12,6)`** (this owner's share of the unit, in case of shared ownership). RLS active.
-- **Non-overlap constraint:** Per `unit_id`, the `[valid_from, valid_to)` intervals of an ownership strand must **not overlap**. Recommended via a PostgreSQL **EXCLUDE constraint** with `daterange` and the `&&` operator (btree_gist), which includes the org and unit reference. This is the DB-side guarantee for the M1 exit criterion (“gapless and overlap-free”). *(The exact form — whether a single owner strand per unit or several fractional co-owners with a sum condition on the shares — is an M1 detail question; the EXCLUDE mechanism is recorded here as the means.)*
+**`ownership_history`** (SDD §6.2, §14 — *core of chronological integrity*): `organization_id`, `unit_id` FK, `owner_profile_id` FK, **`valid_from DATE NOT NULL`**, **`valid_to DATE NULL`**, **`mea_share NUMERIC(12,6)`** (this owner's share of the unit, in case of shared ownership), **`corrected_at`/`corrected_by`** (set on a row that was corrected, #668: a correction never rewrites a row, it marks it and the API inserts a replacement; calculations read only rows with `corrected_at IS NULL`). RLS active.
+- **Non-overlap constraint:** Per `unit_id`, the `[valid_from, valid_to)` intervals of an ownership strand must **not overlap**. Recommended via a PostgreSQL **EXCLUDE constraint** with `daterange` and the `&&` operator (btree_gist), which includes the org and unit reference. This is the DB-side guarantee for the M1 exit criterion (“gapless and overlap-free”). Since migration 0190 the constraint is partial (`WHERE corrected_at IS NULL`), so a replacement row can coexist with the corrected row it replaces. *(The exact form — whether a single owner strand per unit or several fractional co-owners with a sum condition on the shares — is an M1 detail question; the EXCLUDE mechanism is recorded here as the means.)*
 
 **`lease_agreement`** (SDD §6.2, §14): `organization_id`, `unit_id` FK, `tenant_profile_id` FK, **`valid_from`/`valid_to`** (lease start/end), **`base_rent NUMERIC(14,2)`** (base rent), **`advance_payment NUMERIC(14,2)`** (advance payment toward operating costs (Nebenkosten), “NK-Vorauszahlung”), optionally **`deposit NUMERIC(14,2)`** (security deposit), notes. RLS active. Same **EXCLUDE constraint** logic against overlapping rental periods per unit (with a view to vacancy: gaps are *allowed* — vacancy —, overlaps are not).
 
@@ -1148,7 +1520,11 @@ remains permanently recognizable; never an automatic retry or claim of delivery.
 The exact PDF attachment is stored content-addressed in the existing document storage;
 audit reference, hash, contact ID and message ID are preserved. The protected
 history PDF endpoint additionally checks the **original** contact export approval,
-even if the invitation recipient list later changes. No schema change,
+even if the invitation recipient list later changes. The history
+answers `{recipients, attempts, blocker}`; for an invitation whose recipients are incomplete
+`blocker` is a structured reason (`owner_address_missing` with the owners to name,
+`no_owner_at_meeting_date` with the property), classified by `code`, never by message text,
+while the send and the PDF keep refusing with 422. No schema change,
 no update of issued letters or final snapshots; TLS remains verified,
 SMTP credentials exclusively from the environment and `plain` only for loopback without login.
 
@@ -1354,11 +1730,20 @@ An automated test that **prevents accidentally unprotected tables** (level-3 gat
 - Maintain a central list `TENANT_TABLES` (tenant-scoped) and `GLOBAL_TABLES` (deliberate exceptions per Section 2.5).
 - The test queries `pg_class.relrowsecurity`/`relforcerowsecurity` and `pg_policies` and asserts: **every** table in `TENANT_TABLES` has RLS enabled **and** `FORCE` **and** at least one policy with `USING`+`WITH CHECK`. Every table in the DB schema is either in `TENANT_TABLES` or in `GLOBAL_TABLES` — an unknown table makes the test **fail** (forces deliberate classification).
 
+### 7.3a Definer function ACL test (`backend/tests/test_definer_function_acl.py`)
+
+A `SECURITY DEFINER` function in `public` runs with its owner's rights and row security off. `CREATE FUNCTION` grants EXECUTE to PUBLIC, so every definer function revokes it explicitly, and a `DROP` and `CREATE` resets an ACL while `CREATE OR REPLACE` keeps it. The test reads `pg_proc` at the head schema and fails when
+
+- any definer function in `public` is executable by PUBLIC, or
+- any definer **trigger** function in `public` is executable by `app_rw`, `app_worker` or `app_review`.
+
+A trigger fires without the caller holding EXECUTE and a trigger function cannot be called directly, so the privilege on such a function buys only a probe: the runtime role has the TEMP privilege, can attach the function to a temporary table with the columns it reads and feed it another organization's ids, and the function (cross-organization lookups, row security off) answers pass or refuse for each guess. For that reason the trigger rule has no allow-list. The other definer functions that `app_rw` executes are the runtime's database API, granted by name by the revision that introduced each; which of them the application calls is not checked there. The same file probes the three functions that were open before revision 0211 (`guard_reserve_ledger`, `guard_reserve_payment_evidence`, `sepa_identity_guard`) as `app_rw` under organization B and requires SQLSTATE `42501` for a real row of organization A and a guess alike.
+
 ### 7.4 The concrete isolation test (`test_tenant_isolation.py`) — core of the M0 exit
 
 Every client-supplied parent ID, including a parent changed by PATCH or PUT, is resolved through the session's organization-scoped repository or session before writing or checking overlaps/conflicts. Foreign and unknown parents return an identical 404 response, so neither existence nor an overlap is disclosed. Composite foreign keys `(organization_id, parent_id) → parent(organization_id, id)` enforce parent ownership as defence in depth, because PostgreSQL foreign-key checks bypass RLS. The parent-constraint migration rejects existing invalid references before replacing the affected constraints; it never repairs data silently.
 
-Financial creation checks PAUSED mode first, then organization ownership of property and mandate, then the exact accounting scope. Its property repository uses `financial_property_exists`, a boolean-only definer constrained to the current organization and a live member, so an accounting PREPARE grant does not also require property master read access. Property data visibility remains governed by its existing policies. Asset-report bank balances and payment transaction links use their organization-scoped repositories before financial validation or writes.
+Financial creation checks PAUSED mode first, then organization ownership of property and mandate, then the exact accounting scope. Its property repository uses `financial_property_exists`, a boolean-only definer constrained to the current organization and a live member, so an accounting PREPARE grant does not also require property master read access. `financial_property_settlement_start_month` is its integer-only sibling for the property's settlement start month under the same organization and live-member binding (no caller yet; it serves the scope-only creation paths of #68). Property data visibility remains governed by its existing policies. Asset-report bank balances and payment transaction links use their organization-scoped repositories before financial validation or writes.
 
 Setup (fixtures): test DB; **two organizations** `org_a`, `org_b`; one user with a role each; one `management_mandate` each; one sample row each in at least one tenant table. Two API clients, each logged in as a user of the respective org (real login flow, real tenant context).
 
@@ -1380,6 +1765,8 @@ Tests 1–6 cover selected resources; the sweep covers every API route. It enume
 - a request carrying another organization's ids answers 404 (another status only with the reason written in the probe) and exactly what the unknown ids answer, so the answer cannot reveal that the record exists; a write carrying them is never accepted;
 - no answer contains an id of another organization's record that the request did not send;
 - after a write no row of another organization changed (row count and newest row version per table of `TENANT_TABLES`).
+
+Organization B and what the sweep creates as B stay in the test database, except its second-factor state: the enrolment probe stores an unconfirmed factor for B's administrator, and the downgrade of revision 0188 refuses to discard any row of `user_second_factor` or `user_recovery_code`, which would make a later downgrade test of the same session fail. The sweep's fixture deletes B's rows in these two tables when the sweep ends; `test_sweep_leaves_no_second_factor_state_behind` fails if one is left.
 
 Limits: a probe does not combine an own parent with a foreign child id, and foreign data that leaks without an id (a name, a sum in a report) is not detected. Run it with `make test-backend PYTEST_ARGS="-q tests/test_route_isolation_sweep.py"`.
 
@@ -1454,8 +1841,12 @@ live/source/contact rights and the existing financial lock. The existing pure
 tenant ledger (Mietkonto) computes expected amount (Soll) and net balance separately per lease with rent history and
 exclusive database end dates. Actual (Ist) follows exclusively the assigned rent month
 of active booked KALTMIETE/NK (IN minus OUT); unassigned amounts are reported
-separately. Credit balances from other leases are not offset. The scope must cover the entire
-relevant history; incoherent sources yield 409 instead of partial figures.
+separately. Credit balances from other leases are not offset. The cumulative arrears of a lease count
+every booked rent payment of it, whichever accounting scope's account received it, like the open items (#805,
+#803): the payments of other scopes come from the database function `lease_payments_outside_scope` (0194) as
+amounts only, for all leases in one query (`PaymentRepository.list_outside_scope_for_leases`), never one query
+per lease. The month's receipts and the unassigned amount stay what the selected scope itself received. The
+scope must cover the entire relevant history; incoherent sources yield 409 instead of partial figures.
 Vacancy uses current units and the occupancy at month end. No new
 persistence, migration, rebooking or reconstruction of historical unit versions.
 
@@ -1581,6 +1972,7 @@ date. The organization's additional generic FK dependencies and historical
 owner-name fallback remain private.
 
 Seven-day cooling-off is enforced in both HTTP authentication and database write
-triggers. Final erasure invalidates every account/session; retained records have
+triggers; only the writes of second-factor enrolment and sign-in stay possible
+(see Second factor, revision 0189). Final erasure invalidates every account/session; retained records have
 an operator-only path described in [DEPLOY.md](../DEPLOY.md#organization-erasure-and-retained-record-access).
 Files are cleaned only after the database commit, with retry on later CLI runs.

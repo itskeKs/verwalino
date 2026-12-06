@@ -218,7 +218,7 @@ async def test_parent_foreign_keys_roundtrip_and_reject_existing_invalid_referen
         foreign = await _seed_m1_scenario(setup, str(seed_data["org_b_id"]))
         await setup.commit()
     bank = await client_a_admin.post("/api/bank-accounts", json={
-        "property_id": own["prop_id"], "account_type": "LAUFEND", "label": "Migration test",
+        "property_id": own["prop_id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Migration test",
     })
     assert bank.status_code == 201, bank.text
     period = {"property_id": own["prop_id"], "period_start": "2026-01-01", "period_end": "2026-12-31"}
@@ -260,16 +260,18 @@ async def test_parent_foreign_keys_roundtrip_and_reject_existing_invalid_referen
         with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
             retained = _chain_snapshot(db)
             # PostgreSQL must reject removing a unique parent still referenced
-            # by the newer household FK; the refusal itself changes no state.
+            # by the newer household and statement-recipient FKs; the refusal itself changes no state.
             with pytest.raises(DBAPIError, match='uq_unit_org_id'):
                 with db.begin_nested():
                     migration.downgrade()
             assert _chain_snapshot(db) == retained
             point = db.begin_nested()
             try:
-                # The historical round trip predates this FK. Its original
-                # rows and constraint are restored by the enclosing savepoint.
+                # The historical round trip predates these FKs (0164 household, 0218 statement recipients). Their
+                # original rows and constraints are restored by the enclosing savepoint.
                 db.execute(text('ALTER TABLE unit_household DROP CONSTRAINT fk_unit_household_unit_org'))
+                db.execute(text('ALTER TABLE settlement_run_recipient '
+                                'DROP CONSTRAINT settlement_run_recipient_organization_id_unit_id_fkey'))
                 tables = sorted(set(rows) | {"unit", "tenant_profile", "vendor"})
 
                 def constraints():

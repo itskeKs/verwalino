@@ -1,11 +1,14 @@
 """Wirtschaftsplan PDF rendering (M4, m4 section 8.2).
 
 STRICTLY separated from the engine: READS the finalized economic_plan +
-economic_plan_line, computes NOTHING (a test asserts PDF values == line values).
-Renders only a finalized plan.
+economic_plan_line, computes NO plan figure (a test asserts PDF values == line values);
+the number of monthly rates named in the hint is read from the frozen snapshot.
+The monthly Hausgeld column shows the installments of the stored annual advance, split by the
+engine's own helpers exactly as the owner account charges them (#461), because the stored
+monthly_amount is only the first installment. Renders only a finalized plan.
 
 Shows: Planbetrag je Kategorie (+ Subtotals), je-Eigentuemer-Jahresvorschuss +
-monthly Hausgeldbetrag, Ruecklagenzufuehrung separat; the note "Vorschlag/
+monthly Hausgeld installments, Ruecklagenzufuehrung separat; the note "Vorschlag/
 Unterlage fuer die Beschlussfassung, kein Beschluss" (SDD section 10). Names,
 not UUIDs.
 """
@@ -18,6 +21,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.core.pdf import render_pdf
+from app.engine.periods import is_twelve_month_period, plan_instalment_count
+from app.engine.rounding import distribute_amount
 from app.services.document_addressee_pdf import addressed_copies
 from app.models.economic_plan import EconomicPlan
 from app.models.economic_plan_line import EconomicPlanLine
@@ -34,6 +39,13 @@ class WirtschaftsplanDisplayNames:
     owner_names: dict[str, str] = field(default_factory=dict)
 
 
+def _frozen_rate_count(plan: EconomicPlan) -> int:
+    """Monthly rates per owner as frozen in the plan snapshot; twelve without them (legacy)."""
+    owners = ((plan.snapshot_payload or {}).get("result") or {}).get("owners") or []
+    counts = [len(o["monthly_rates"]) for o in owners if o.get("monthly_rates")]
+    return counts[0] if counts else 12
+
+
 def _eur(value: Decimal | None) -> str:
     if value is None:
         return "-"
@@ -45,6 +57,48 @@ def _eur(value: Decimal | None) -> str:
 
 def _esc(text: str | None) -> str:
     return html.escape(text or "")
+
+
+def _amount_labels(plan: EconomicPlan) -> tuple[str, str]:
+    """Header of the plan amount and the name of the owner advance: „Jahr“ only for a twelve-month plan.
+
+    The wording of a twelve-month plan is the original one, character for character (GoBD); any
+    shorter plan names its amounts after its period (#751). Page and PDF decide alike (frontend
+    `planAdvanceLabel`).
+    """
+    if is_twelve_month_period(plan.period_start, plan.period_end):
+        return "Planbetrag (Jahr)", "Jahresvorschuss"
+    return "Planbetrag (Zeitraum)", "Vorschuss im Zeitraum"
+
+
+_MONTH_NAMES = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+
+
+def _monthly_installments(plan: EconomicPlan, line: EconomicPlanLine) -> str:
+    """The monthly Hausgeld cell: one amount when all installments are equal, otherwise one line per
+    run of equal installments with its calendar months, counted from the plan's first month (#461).
+
+    The split is the owner account's: the annual advance over one installment per plan month, the
+    spare cents to the first ones. The stored monthly_amount is only the first installment.
+    """
+    count = plan_instalment_count(plan.period_start, plan.period_end)
+    rates = distribute_amount(line.planned_amount, [Decimal(1)] * count)
+    runs: list[list] = []
+    for index, rate in enumerate(rates):
+        if runs and runs[-1][0] == rate:
+            runs[-1][2] = index
+        else:
+            runs.append([rate, index, index])
+    if len(runs) == 1:
+        return _eur(rates[0])
+
+    def month(index: int) -> str:
+        return _MONTH_NAMES[(plan.period_start.month - 1 + index) % 12]
+
+    return "<br/>".join(
+        f"{_eur(rate)} ({month(first) if first == last else f'{month(first)}–{month(last)}'})"
+        for rate, first, last in runs
+    )
 
 
 def build_wirtschaftsplan_html(
@@ -86,7 +140,7 @@ def build_wirtschaftsplan_html(
         advance_rows.append(
             f"<tr><td>{_esc(owner_name)}</td>"
             f"<td class='num'>{_eur(ln.planned_amount)}</td>"
-            f"<td class='num'>{_eur(ln.monthly_amount)}</td></tr>"
+            f"<td class='num'>{_monthly_installments(plan, ln)}</td></tr>"
         )
 
     property_display = _esc(dn.property_name)
@@ -99,6 +153,18 @@ def build_wirtschaftsplan_html(
             f"<div class='integrity'>Snapshot-Pruefsumme (SHA-256): "
             f"{_esc(plan.snapshot_sha256)}<br>Engine-Version: {_esc(plan.engine_version)}</div>"
         )
+
+    count = _frozen_rate_count(plan)
+    cost_header, advance_name = _amount_labels(plan)
+    # For twelve rates of a twelve-month plan this is the original wording, character for character: a
+    # finalized document keeps its content (GoBD); a shorter plan names its own number of rates (#602)
+    # and its amounts after its period (#751).
+    rates_hint = (
+        f"{count} gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der {count}\n"
+        f"    Raten ergibt exakt den {advance_name})."
+        if count > 1 else
+        f"1 Monatsrate umgelegt (die Rate ergibt exakt\n    den {advance_name})."
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="de">
@@ -114,21 +180,20 @@ def build_wirtschaftsplan_html(
 
   <h2>Geplante Kosten je Kostenart</h2>
   <table class="lines">
-    <thead><tr><th>Kostenart</th><th class="num">Planbetrag (Jahr)</th></tr></thead>
+    <thead><tr><th>Kostenart</th><th class="num">{cost_header}</th></tr></thead>
     <tbody>{''.join(cost_rows)}</tbody>
   </table>
 
   <h2>Hausgeldvorschuesse je Eigentuemer</h2>
   <table class="lines">
-    <thead><tr><th>Eigentuemer</th><th class="num">Jahresvorschuss</th>
+    <thead><tr><th>Eigentuemer</th><th class="num">{advance_name}</th>
       <th class="num">Monatlich (Hausgeld)</th></tr></thead>
     <tbody>{''.join(advance_rows)}</tbody>
   </table>
 
   <div class="hint">
     Die Hausgeldvorschuesse sind nach Miteigentumsanteilen (MEA) verteilt und in
-    12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12
-    Raten ergibt exakt den Jahresvorschuss). Die Zufuehrung zur
+    {rates_hint} Die Zufuehrung zur
     Erhaltungsruecklage ist Vermoegensbildung und keine Kostenumlage.
   </div>
   <div class="disclaimer">

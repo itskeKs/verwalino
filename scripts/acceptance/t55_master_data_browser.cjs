@@ -176,7 +176,7 @@ let browser;
     await page.goto(`${base}/bankkonten`); await button(page, '+ Neues Bankkonto').click();
     await field(page.getByRole('group', { name: 'Objekt *', exact: true }), 'Objekte durchsuchen').fill(propertyName);
     await selectId(page, 'Objekt *', property.id); await selectId(page, 'Kontotyp *', 'LAUFEND');
-    await field(page, 'Bezeichnung *').fill(originalLabel); await field(page, 'IBAN').fill(TEST_IBAN);
+    await field(page, 'Bezeichnung *').fill(originalLabel); await field(page, 'IBAN *').fill(TEST_IBAN);
     await field(page, 'BIC').fill('COBADEFFXXX'); await field(page, 'Bank').fill(`${prefix} Synthetische Bank`);
     const bankBody = { property_id: property.id, account_type: 'LAUFEND', label: originalLabel,
       iban: TEST_IBAN, bic: 'COBADEFFXXX', bank_name: `${prefix} Synthetische Bank`, accounting_scope_id: null };

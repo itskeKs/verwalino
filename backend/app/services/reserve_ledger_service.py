@@ -1,4 +1,5 @@
 """Reserve funding is cash; budgets and administrator adjustments stay explicit."""
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 
@@ -6,7 +7,10 @@ from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
 
 from app.core.rbac import ScopeCapability
-from app.engine.reserve_ledger import money, planned_reserve_per_owner, reserve_contribution_correction, reserve_totals
+from app.engine.reserve_ledger import (
+    money, planned_reserve_per_owner, reserve_contribution_correction, reserve_credited_in_full,
+    reserve_totals,
+)
 from app.models.audit_event import AuditEvent
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
 from app.repositories.audit_repo import AuditRepository
@@ -17,6 +21,8 @@ from app.services.financial_scope_service import FinancialScopeService
 
 ZERO = Decimal('0.00')
 SPLIT_RESERVE_CORRECTION_REASON = 'Rücklagenanteil bereits im Hausgeld-Soll enthalten'
+# The same marker for a payer without a unit in the period, whose reserve share the statement credits in full (#917).
+FORMER_OWNER_CORRECTION_REASON = 'Rücklagenanteil in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben'
 # Structured marker of split-payer correction rows; readers never match the display text.
 SPLIT_RESERVE_CORRECTION = 'SPLIT_RESERVE'
 OPENING_IMPORT_ONLY = {'code': 'RESERVE_OPENING_IMPORT_ONLY', 'message': 'Ein Import des Anfangsbestands ist nur im ersten Rücklagenjahr vor der Finalisierung zulässig und nur, wenn kein anderer, abweichender Rücklagenzeitraum besteht.'}
@@ -70,6 +76,72 @@ class ReserveLedgerService:
         if await self.repo.has_later_opening_import(run, scope_id):
             raise HTTPException(422, OPENING_IMPORT_EXISTS)
 
+    async def _dated_plan_soll(self, plan, period_start, period_end):
+        """The dated Hausgeld Soll per owner, the same derivation the settlement shows."""
+        from app.services.payment_service import PaymentService, dated_plan_soll
+        pay_svc = PaymentService(self.session, self.org_id, self.user_id)
+        shares = await pay_svc.owner_plan_charge_totals(plan, period_start, period_end)
+        return {str(owner): amount for owner, amount in dated_plan_soll(shares).items()}
+
+    async def _reserve_credited_in_full(self, run, scope_id, payers, soll):
+        """What the statement credits in full of the reserve shares of each payer without a unit and without Soll (#917).
+
+        `payers` are the owners with a separately paid reserve share in the ledger's window, `soll` the period's dated
+        Soll. The decision is the one the paid Hausgeld of the statement takes (`reserve_credited_in_full`, per
+        accounting scope), and so is the amount (`PaymentService.derive_reserve_credited_in_full`, also after a year
+        counted by the assigned month), so that the reserve loses exactly what the statement credits, no more and no
+        less. Owner -> (credited, of it her own cash of the period), signed: a refund is a credit taken back; only a
+        payer the statement credits something, or who pays something in the period that it credits (what a take-back
+        nets against it may leave the credit at 0,00), is named. A year finalized by an engine before m4.4.0 gives no figure of
+        what it credited: the statement refuses (`weg_previous_year_payments_unknown`), there is no credit, and so no
+        correction to book; the ledger shows what it showed before the rule instead of refusing.
+        """
+        payers = [owner for owner in sorted(payers) if not soll.get(owner)]
+        if not payers:
+            return {}
+        from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+        from app.services.payment_service import PaymentService
+        held = await CoverageDeclarationRepository(self.session, self.org_id).unit_owners(run)
+        owners = [owner for owner in payers if reserve_credited_in_full(
+            holds_unit=held.get(owner, False), ever_owned=owner in held, plan_soll=soll.get(owner, ZERO))]
+        if not owners:
+            return {}
+        pay_svc = PaymentService(self.session, self.org_id, self.user_id)
+        try:
+            previous = await pay_svc.previous_assigned_month_statement(run.property_id, scope_id, run.period_start)
+        except HTTPException as exc:
+            if exc.detail.get('code') != 'weg_previous_year_payments_unknown':
+                raise
+            return {}
+        amounts = {owner: await pay_svc.derive_reserve_credited_in_full(
+            uuid.UUID(owner), run.period_start, run.period_end, property_id=run.property_id, previous=previous)
+            for owner in owners}
+        return {owner: amount for owner, amount in amounts.items() if any(amount)}
+
+    @staticmethod
+    def _require_one_statement_per_period(compatible):
+        """Two standing WEG statements of one period cannot both be in the history of a reserve (#1067).
+
+        Of two chains of one period in one accounting scope the reader (`ReserveLedgerRepository.finalized`) leaves
+        only the counting chain, so what is left of one period comes from two whole-property WEG scopes of one mandate.
+        Neither statement can be corrected away, so no history can be computed on top of them. `compatible` is
+        ordered newest period first; the refusal names the newest.
+        """
+        seen = set()
+        for statement, _ in compatible:
+            if statement.run_type != 'WEG_JAHRESABRECHNUNG':
+                continue
+            period = (statement.period_start, statement.period_end)
+            if period in seen:
+                raise HTTPException(409, {
+                    'code': 'RESERVE_PERIOD_CONFLICT',
+                    'previous_period_start': statement.period_start.isoformat(),
+                    'previous_period_end': statement.period_end.isoformat(),
+                    'message': (f'Für den Zeitraum {statement.period_start:%d.%m.%Y} bis {statement.period_end:%d.%m.%Y} gibt es '
+                                'finalisierte WEG-Abrechnungen zweier Abrechnungskreise dieses Objekts. '
+                                'Die Rücklagenentwicklung lässt sich darauf nicht berechnen.')})
+            seen.add(period)
+
     async def read(self, run):
         if run.status == 'finalized':
             ledger = (run.snapshot_payload or {}).get('reserve_ledger')
@@ -90,13 +162,17 @@ class ReserveLedgerService:
             raise
         current_scope = await self.repo.current_scope(run)
         current_id = current_scope.id if current_scope else None
-        same = [r for r, sphere in finalized if (sphere.id if sphere else None) == current_id
-                and r.period_start == run.period_start and r.period_end == run.period_end]
-        if same:
-            return await self.read(same[0])
         compatible = [(r, sphere) for r, sphere in finalized if (sphere.id if sphere else None) == current_id or (
             sphere is not None and current_scope is not None and sphere.whole_property and current_scope.whole_property
             and sphere.scope_type == current_scope.scope_type == 'WEG' and r.management_mandate_id == run.management_mandate_id)]
+        self._require_one_statement_per_period(compatible)
+        # Only an asset report copies a ledger, the one of the standing WEG statement of its period: a WEG statement,
+        # root or correction, computes its own, so that a correction books what its own figures give (#1067).
+        same = [r for r, sphere in finalized if run.run_type == 'VERMOEGENSBERICHT' and r.run_type == 'WEG_JAHRESABRECHNUNG'
+                and (sphere.id if sphere else None) == current_id
+                and r.period_start == run.period_start and r.period_end == run.period_end]
+        if same:
+            return await self.read(same[0])
         prior = next((r for r, sphere in compatible if r.period_end < run.period_start), None)
         opening = ZERO
         if prior:
@@ -201,20 +277,23 @@ class ReserveLedgerService:
                              'reason': (link.reason if link else payment.note) if backed else 'Kostenbeleg und Beschluss noch nicht verknüpft'})
                 if not backed and not (payment.reversed_by_id in payment_ids or payment.reverses_id in payment_ids):
                     unlinked.append(str(payment.id))
-        if plan and reserve_cash:
-            soll = {str(owner): amount for owner, amount in (
-                await EconomicPlanLineRepository(self.session, self.org_id).advance_totals_per_owner(plan.id)).items()}
+        reserve_payers = {str(p.owner_profile_id) for p in payment_by_id.values() if p.payment_type == 'RUECKLAGENANTEIL'}
+        credited_in_full = {}
+        if plan and reserve_payers:
+            soll = await self._dated_plan_soll(plan, run.period_start, run.period_end)
             planned = planned_reserve_per_owner(rows)
-            for owner, reserve in sorted(reserve_cash.items()):
-                if owner not in soll:
-                    continue
-                correction = reserve_contribution_correction(hausgeld_cash.get(owner, ZERO), reserve, soll[owner],
-                    hausgeld_contributions.get(owner, ZERO), planned.get(owner, ZERO))
-                if correction > ZERO:
+            credited_in_full = await self._reserve_credited_in_full(run, current_id, reserve_payers, soll)
+            corrections = {owner: (own, FORMER_OWNER_CORRECTION_REASON) for owner, (_, own) in credited_in_full.items()}
+            for owner, reserve in reserve_cash.items():
+                if owner in soll and owner not in corrections:
+                    corrections[owner] = (reserve_contribution_correction(hausgeld_cash.get(owner, ZERO), reserve, soll[owner],
+                        hausgeld_contributions.get(owner, ZERO), planned.get(owner, ZERO)), SPLIT_RESERVE_CORRECTION_REASON)
+            for owner, (correction, reason) in sorted(corrections.items()):
+                if correction != ZERO:
                     contributions -= correction
                     rows.append({'kind': 'CONTRIBUTION', 'date': str(run.period_end),
                                  'amount': format(-correction, '.2f'), 'owner_profile_id': owner,
-                                 'reason': SPLIT_RESERVE_CORRECTION_REASON, 'correction': SPLIT_RESERVE_CORRECTION})
+                                 'reason': reason, 'correction': SPLIT_RESERVE_CORRECTION})
         late_shares = {row['payment_id']: Decimal(row['amount']) for row in rows
                        if row['kind'] == 'LATE_CASH' and row.get('component') == 'CONTRIBUTION'}
         correction_history = {}
@@ -224,7 +303,7 @@ class ReserveLedgerService:
             for row in (historical.snapshot_payload or {}).get('reserve_ledger', {}).get('entries', [])
             if not row.get('payment_id') and row.get('correction') == SPLIT_RESERVE_CORRECTION
             and (row['kind'] == 'CONTRIBUTION' or row['kind'] == 'LATE_CASH' and row.get('component') == 'CONTRIBUTION')]
-        corrected_periods = set()
+        corrected_periods, late_deltas = set(), {}
         for historical in history:
             source_id = (historical.snapshot_payload or {}).get('reserve_ledger', {}).get('economic_plan_id')
             period = (historical.period_start, historical.period_end)
@@ -239,8 +318,17 @@ class ReserveLedgerService:
             historical_plan = next((p for p in cash_plans if str(p.id) == source_id), None)
             if historical_plan is None:
                 raise HTTPException(404, {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenabrechnung nicht gefunden.'})
-            soll = {str(owner): amount for owner, amount in (
-                await EconomicPlanLineRepository(self.session, self.org_id).advance_totals_per_owner(historical_plan.id)).items()}
+            # The finalized year's Soll comes from data frozen with that year, never
+            # from today's ownership history: a later edit must not re-decide it (#402).
+            # Snapshots frozen before the Soll was part of them (asset reports) were
+            # decided with the finalized plan's undated line totals, which cannot change.
+            frozen_advances = ((historical.snapshot_payload or {}).get('inputs') or {}).get('plan_advances')
+            if frozen_advances is not None:
+                soll = {row['owner_profile_id']: Decimal(row['plan_advance_total'])
+                        for row in frozen_advances}
+            else:
+                soll = {str(owner): amount for owner, amount in (
+                    await EconomicPlanLineRepository(self.session, self.org_id).advance_totals_per_owner(historical_plan.id)).items()}
             planned = planned_reserve_per_owner(await self.repo.plan_rows(historical_plan))
             frozen_states = {str(p.owner_profile_id): {'hausgeld': ZERO, 'reserve': ZERO, 'hausgeld_share': ZERO}
                              for p in late_payments if str(p.owner_profile_id) in soll}
@@ -273,9 +361,32 @@ class ReserveLedgerService:
                     **new_states[owner], plan_soll=soll[owner], planned_reserve=planned.get(owner, ZERO))
                 if delta:
                     late_cash += delta
+                    late_deltas[owner] = late_deltas.get(owner, ZERO) + delta
                     rows.append({'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': str(historical.period_end),
                                  'amount': format(delta, '.2f'), 'owner_profile_id': owner,
                                  'reason': SPLIT_RESERVE_CORRECTION_REASON, 'correction': SPLIT_RESERVE_CORRECTION})
+        for owner, (credited, own) in sorted(credited_in_full.items()):
+            # What the statement credits beyond the shares received in the period itself, it caught up from a finalized year
+            # counted by the assigned month (#907): shares of that year that it could not count or never saw. They sit in
+            # that year's frozen ledger or came as late cash, so they leave as a late-cash row; as a contribution row they
+            # would show on the statement as a reserve contribution of the payer. No more leaves than the reserve still
+            # holds of the payer's shares from before the period: what the cover of that year, or its late cash above, took
+            # out of them already is not taken out twice. What the credit holds below zero beyond her own cash is a credit of
+            # that year taken back (a share reversed after its finalization): the Storno and the recomputed cover above
+            # already book what it took out of the reserve, so it needs no row, and none that would raise the reserve; her
+            # own cash left the reserve by the contribution row above whatever the take-back nets against it.
+            carried = credited - own
+            if carried > ZERO:
+                held = sum((p.amount if p.direction == 'IN' else -p.amount for p in payment_by_id.values()
+                            if p.payment_type == 'RUECKLAGENANTEIL' and str(p.owner_profile_id) == owner
+                            and p.value_date < run.period_start), ZERO)
+                held += sum((Decimal(row['amount']) for row in stored_corrections if row.get('owner_profile_id') == owner), ZERO)
+                carried = min(carried, max(held + late_deltas.get(owner, ZERO), ZERO))
+                if carried:
+                    late_cash -= carried
+                    rows.append({'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': str(run.period_end),
+                                 'amount': format(-carried, '.2f'), 'owner_profile_id': owner,
+                                 'reason': FORMER_OWNER_CORRECTION_REASON, 'correction': SPLIT_RESERVE_CORRECTION})
         reversed_amounts = {}
         for entry in entries:
             if entry.reverses_entry_id:

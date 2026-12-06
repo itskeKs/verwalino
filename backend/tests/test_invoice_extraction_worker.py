@@ -1,19 +1,23 @@
 """Durable ordinary-invoice extraction, synthetic sources only."""
 import io
+import json
 import uuid
 import pytest
 import pytest_asyncio
 from reportlab.pdfgen import canvas
-from app.core.invoice_ocr import extract_invoice, run_isolated_extraction
+from app.core.extraction import ExtractionResult
+from app.core.invoice_pdf import inspect_invoice, outcome, run_isolated_inspection
+from tests.test_error_tracking import offline_tracker as offline_tracker
 
 
 @pytest_asyncio.fixture
-async def worker_tenant():
+async def worker_tenant(confirmed_second_factor):
     """A dedicated queue, independent of queued originals in other test modules."""
     import os
     import psycopg2
     import httpx
     from app.core.config import settings
+    from app.core.deployment_policy import get_deployment_policy
     from app.core.security import create_session_token
     from app.main import app
     org, user = uuid.uuid4(), uuid.uuid4()
@@ -23,6 +27,9 @@ async def worker_tenant():
                     (str(user), str(org), f"{user}@invoice-test.invalid", "unused-fixture-password", "Invoice worker test"))
         cur.execute("INSERT INTO membership (id,organization_id,user_id,role) VALUES (%s,%s,%s,'OWNER_ADMIN')",
                     (str(uuid.uuid4()), str(org), str(user)))
+    if get_deployment_policy().deployment_mode == "hosted":
+        # Hosted mode refuses an account without a confirmed second factor (issue #208).
+        confirmed_second_factor(org, user)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                                 cookies={settings.session_cookie_name: create_session_token(user, org)}) as client:
         yield client, {"org_a_id": org, "user_a_admin_id": user}
@@ -40,40 +47,33 @@ def pdf_bytes(pages=1, *, encrypted=False):
     return out.getvalue()
 
 
-def test_text_and_xml_bypass_ocr(monkeypatch):
+def local_outcome(data, mime_type):
+    """The finished local proposal for the synthetic invoice of ``pdf_bytes()``.
+
+    The tests that use it exercise the durable machinery around a proposal (claims, fencing, history, custody, review),
+    not a reading: reading a page is the organization's models' work and is tested with their fakes.
+    """
+    return outcome("succeeded", payload={**ExtractionResult(
+        vendor_name="Stadtwerke Test GmbH", invoice_date="2025-06-01", gross_amount="119.00", confidence=0.6,
+        field_confidences={"vendor_name": 0.5, "invoice_date": 0.8, "gross_amount": 0.85},
+        raw_text="Stadtwerke Test GmbH\nRechnungsdatum: 01.06.2025\nGesamtbetrag: 119,00 EUR").to_dict(), "source_pages": [1]})
+
+
+def test_xml_is_parsed_directly_and_a_text_pdf_is_left_to_the_models():
     from tests.test_m5_einvoice import UBL
-    def forbidden(*args, **kwargs):
-        raise AssertionError("OCR must not run for text/XML")
-    monkeypatch.setattr("app.core.invoice_ocr.ocr_page", forbidden)
-    for data, mime in [(pdf_bytes(), "application/pdf"), (UBL, "application/xml")]:
-        outcome = extract_invoice(data, mime)
-        assert outcome["status"] == "succeeded"
-        assert outcome["payload"]["gross_amount"] == "119.00"
+    parsed = inspect_invoice(UBL, "application/xml")
+    assert parsed["status"] == "succeeded"
+    assert parsed["payload"]["gross_amount"] == "119.00"
+    unread = inspect_invoice(pdf_bytes(), "application/pdf")
+    assert unread["status"] == "unstructured" and unread["page_count"] == 1
+    assert "Gesamtbetrag: 119,00 EUR" in unread["pages"][0]["text"]
 
 
 @pytest.mark.parametrize("data,error", [(b"broken", "invalid_pdf"), (pdf_bytes(encrypted=True), "encrypted_pdf"), (pdf_bytes(201), "pdf_page_limit")], ids=["corrupt", "encrypted", "page-limit"])
 def test_invalid_documents_keep_explicit_outcome(data, error):
-    result = extract_invoice(data, "application/pdf")
+    result = inspect_invoice(data, "application/pdf")
     assert result["error_code"] == error
     assert result["payload"] is None
-
-
-def test_real_image_only_invoice():
-    from PIL import Image, ImageDraw, ImageFont
-    image = Image.new("RGB", (1654, 2339), "white")
-    draw = ImageDraw.Draw(image)
-    # Use a platform-independent font shipped with reportlab.
-    import reportlab
-    from pathlib import Path
-    font = ImageFont.truetype(str(Path(reportlab.__file__).parent / "fonts" / "Vera.ttf"), 36)
-    for y, line in enumerate(["Stadtwerke Test GmbH", "Rechnungsdatum: 01.06.2025", "Gesamtbetrag: 119,00 EUR"]):
-        draw.text((100, 150+y*90), line, fill="black", font=font)
-    out = io.BytesIO()
-    image.save(out, format="PDF", resolution=200)
-    result = run_isolated_extraction(out.getvalue(), "application/pdf")
-    assert result["status"] == "succeeded", result
-    assert result["payload"]["gross_amount"] == "119.00"
-    assert result["payload"]["source_pages"] == [1]
 
 
 @pytest.mark.asyncio
@@ -84,7 +84,7 @@ async def test_upload_is_durable_before_processing(worker_tenant, tmp_path):
     from app.workers.invoice_extraction import process_once
     set_store(LocalFsDocumentStore(str(tmp_path)))
     try:
-        uploaded = await client_a_admin.post("/api/invoice-documents/upload", files={"file": ("scan.pdf", pdf_bytes(), "application/pdf")})
+        uploaded = await client_a_admin.post("/api/invoice-documents/upload", files={"file": ("zugferd.pdf", zugferd_pdf(), "application/pdf")})
         assert uploaded.status_code == 201
         doc = uploaded.json()
         assert doc["processing_status"] == "queued"
@@ -92,11 +92,11 @@ async def test_upload_is_durable_before_processing(worker_tenant, tmp_path):
         called = []
         def processor(data, mime):
             called.append(data)
-            return extract_invoice(data, mime)
+            return inspect_invoice(data, mime)
         assert await process_once(get_worker_session_factory(), seed_data["org_a_id"], processor=processor)
         ready = (await client_a_admin.get(f"/api/invoice-documents/{doc['id']}")).json()
         assert ready["processing_status"] == "succeeded"
-        assert ready["extraction_payload"]["gross_amount"] == "119.00"
+        assert ready["extraction_payload"]["gross_amount"] == "476.00"
         assert ready["cost_entry_id"] is None
         assert len(called) == 1
         assert not await process_once(get_worker_session_factory(), seed_data["org_a_id"], processor=processor)
@@ -104,33 +104,8 @@ async def test_upload_is_durable_before_processing(worker_tenant, tmp_path):
         set_store(None)
 
 
-def empty_pdf(pages=1):
-    output = io.BytesIO()
-    c = canvas.Canvas(output)
-    for _ in range(pages):
-        c.showPage()
-    c.save()
-    return output.getvalue()
-
-
-@pytest.mark.parametrize("failure,code", [(FileNotFoundError(), "ocr_unavailable"), (__import__('subprocess').TimeoutExpired('ocr', 10), "ocr_timeout")], ids=["dependency", "timeout"])
-def test_ocr_failure_discards_proposals(monkeypatch, failure, code):
-    def fail(*args):
-        raise failure
-    monkeypatch.setattr("app.core.invoice_ocr.ocr_page", fail)
-    result = extract_invoice(empty_pdf(), "application/pdf")
-    assert result["error_code"] == code
-    assert result["payload"] is None
-
-
-def test_page_limit_never_truncates():
-    result = extract_invoice(empty_pdf(21), "application/pdf")
-    assert result["error_code"] == "ocr_page_limit"
-    assert result["payload"] is None
-
-
 def test_process_timeout_is_bounded():
-    result = run_isolated_extraction(pdf_bytes(), "application/pdf", timeout=0.001)
+    result = run_isolated_inspection(pdf_bytes(), "application/pdf", timeout=0.001)
     assert result["error_code"] == "extraction_timeout"
 
 
@@ -158,7 +133,7 @@ async def test_restart_fencing_and_retry_access(worker_tenant, client_b_admin, t
                             {"past": datetime.now(timezone.utc)-timedelta(seconds=1), "id": first["attempt_id"]})
         second = await claim()
         assert second["token"] != first["token"]
-        result = extract_invoice(pdf_bytes(), "application/pdf")
+        result = local_outcome(pdf_bytes(), "application/pdf")
         async with factory() as s, s.begin():
             await set_tenant_context(s, seed_data["org_a_id"])
             svc = InvoiceProcessingService(s, seed_data["org_a_id"])
@@ -214,14 +189,19 @@ async def test_disabled_worker_still_stores_manual_review_source(client_a_admin,
         set_store(None)
 
 
-def test_embedded_xml_bypasses_ocr(monkeypatch):
+def zugferd_pdf(cii=None, pages=1):
+    """A PDF with an embedded Factur-X invoice (CII): the structured data that replaces any reading of its pages."""
     from tests.test_m5_einvoice import CII
+    CII = cii or CII
+    extra = [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << >> >>"] * (pages - 1)
+    kids = " ".join(["3 0 R"] + [f"{number} 0 R" for number in range(6, 6 + len(extra))])
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(factur-x.xml) 4 0 R] >> >> >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {pages} >>".encode(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << >> >>",
         b"<< /Type /Filespec /F (factur-x.xml) /EF << /F 5 0 R >> >>",
         b"<< /Type /EmbeddedFile /Length " + str(len(CII)).encode() + b" >>\nstream\n" + CII + b"\nendstream",
+        *extra,
     ]
     data = b"%PDF-1.7\n"
     offsets = []
@@ -232,10 +212,11 @@ def test_embedded_xml_bypasses_ocr(monkeypatch):
     data += f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode()
     data += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
     data += f"trailer\n<< /Size {len(objects)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    def forbidden(*args):
-        raise AssertionError("Embedded XML must bypass OCR")
-    monkeypatch.setattr("app.core.invoice_ocr.ocr_page", forbidden)
-    result = extract_invoice(data, "application/pdf")
+    return data
+
+
+def test_embedded_xml_is_parsed_directly():
+    result = inspect_invoice(zugferd_pdf(), "application/pdf")
     assert result["status"] == "succeeded"
     assert result["payload"]["is_einvoice"]
     assert result["payload"]["gross_amount"] == "476.00"
@@ -335,14 +316,26 @@ async def test_worker_healthcheck_cli_does_not_consume_queue(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_worker_readiness_checks_ocr_and_database(tmp_path, monkeypatch):
+async def test_worker_readiness_checks_the_renderer_and_database_and_needs_no_text_recognition(tmp_path, monkeypatch):
     from app.core.config import settings
     from app.workers import invoice_extraction as worker
     monkeypatch.setattr(settings, "document_storage_root", str(tmp_path))
     await worker.check_readiness()
+    # Pages without a text layer are rendered for the reading model; nothing else is required.
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/pdftoppm" if name == "pdftoppm" else None)
+    await worker.check_readiness()
     monkeypatch.setattr("shutil.which", lambda _: None)
-    with pytest.raises(RuntimeError, match="ocr_unavailable"):
+    with pytest.raises(RuntimeError, match="pdf_renderer_unavailable"):
         await worker.check_readiness()
+
+
+def test_the_inbox_readiness_needs_the_pdf_renderer_and_no_text_recognition(monkeypatch):
+    from app.workers import intake_extraction as worker
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/pdftoppm" if name == "pdftoppm" else None)
+    worker.check_readiness()
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    with pytest.raises(RuntimeError, match="pdf_renderer_unavailable"):
+        worker.check_readiness()
 
 
 def test_local_launcher_owns_worker_and_isolated_storage():
@@ -358,21 +351,31 @@ def test_local_launcher_owns_worker_and_isolated_storage():
     assert '"$INVOICE_WORKER_PID"' in launcher
 
 
-def test_invoice_compose_service_is_offline_and_least_privilege():
+def test_invoice_compose_service_reaches_the_provider_like_the_declaration_worker_and_is_least_privilege():
     from pathlib import Path
     import yaml
     compose = yaml.safe_load((Path(__file__).resolve().parents[2] / "docker-compose.prod.yml").read_text())
     services = compose["services"]
     worker = services["invoice-worker"]
+    declaration_worker = services["worker"]
     environment = worker["environment"]
     assert worker["image"] == services["app"]["image"]
     assert worker["entrypoint"] == ["/usr/local/bin/worker-entrypoint.sh"]
     assert environment["HV_WORKER_KIND"] == "invoice_extraction"
-    assert environment["HV_DATABASE_URL_WORKER"] == services["worker"]["environment"]["HV_DATABASE_URL_WORKER"]
+    assert environment["HV_DATABASE_URL_WORKER"] == declaration_worker["environment"]["HV_DATABASE_URL_WORKER"]
     assert environment["HV_INVOICE_EXTRACTION_ENABLED"] == services["app"]["environment"]["HV_INVOICE_EXTRACTION_ENABLED"]
     assert "HV_DECLARATION_IMPORT_ENABLED" not in environment
-    assert not {"HV_DATABASE_URL", "HV_DATABASE_URL_SYNC", "HV_DATABASE_URL_REVIEW", "HV_OPENAI_API_KEY", "HV_SESSION_SECRET"} & environment.keys()
-    assert worker["networks"] == ["backend"]
+    # The organization's key is stored encrypted under the session secret: the worker needs it to call the provider,
+    # exactly as the declaration worker takes it. Nothing else is added; in particular HV_DATA_REGION has no reader
+    # in the invoice worker, so it is not set there.
+    assert environment["HV_SESSION_SECRET"] == declaration_worker["environment"]["HV_SESSION_SECRET"]
+    assert "HV_DATA_REGION" not in environment
+    assert not {"HV_DATABASE_URL", "HV_DATABASE_URL_SYNC", "HV_DATABASE_URL_REVIEW", "HV_OPENAI_API_KEY"} & environment.keys()
+    # The same route to the provider as the declaration worker has, and no other network: the egress is not wider.
+    assert worker["networks"] == declaration_worker["networks"] == {"backend": {"gw_priority": 0}, "egress": {"gw_priority": 1}}
+    assert compose["networks"]["egress"] == {"internal": False}
+    assert compose["networks"]["backend"] == {"internal": True}
+    assert [name for name, service in services.items() if "egress" in service.get("networks", ())] == ["worker", "invoice-worker"]
     assert worker["volumes"] == ["documents:/data/documents:ro"]
     assert not worker.get("ports")
     assert worker["read_only"] is True
@@ -406,7 +409,7 @@ async def test_worker_retries_finished_output_after_lock_timeout_without_extract
         return await original(self, claim, result)
     def processor(data, mime):
         extractions.append(data)
-        return extract_invoice(data, mime)
+        return local_outcome(data, mime)
     monkeypatch.setattr(InvoiceProcessingService, 'finish', contended_finish)
     try:
         uploaded = await api.post('/api/invoice-documents/upload',
@@ -420,3 +423,37 @@ async def test_worker_retries_finished_output_after_lock_timeout_without_extract
         assert sessions[0] is not sessions[1]
     finally:
         set_store(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["child_crash", "raises"])
+async def test_failing_invoice_job_is_one_tracker_event_with_the_attempt_id(failure, worker_tenant, tmp_path, monkeypatch, offline_tracker):
+    import shutil
+    from app.core.storage import LocalFsDocumentStore, set_store
+    from app.core.db import get_worker_session_factory
+    from app.workers.invoice_extraction import process_once
+
+    events, tracker = offline_tracker
+    api, ids = worker_tenant
+    set_store(LocalFsDocumentStore(str(tmp_path)))
+    try:
+        uploaded = await api.post("/api/invoice-documents/upload", files={"file": ("scan.pdf", pdf_bytes(), "application/pdf")})
+        assert uploaded.status_code == 201, uploaded.text
+        options = {}
+        if failure == "child_crash":
+            # The production path: the isolated child exits non-zero and the worker records processor_failed.
+            monkeypatch.setattr("sys.executable", shutil.which("false"))
+        else:
+            def processor(data, mime):
+                raise RuntimeError("Synthetic invoice text: Max Mustermann DE89 3704 0044 0532 0130 00")
+            options["processor"] = processor
+        assert await process_once(get_worker_session_factory(), ids["org_a_id"], **options)
+        attempts = (await api.get(f"/api/invoice-documents/{uploaded.json()['id']}/processing-attempts")).json()
+        assert [(item["status"], item["error_code"]) for item in attempts] == [("failed", "processor_failed")]
+    finally:
+        set_store(None)
+    tracker.flush()
+    assert len(events) == 1
+    assert events[0]["tags"] == {"worker": "invoice_extraction", "job_id": attempts[0]["id"], "request_id": attempts[0]["id"], "error_code": "processor_failed"}
+    assert [value["type"] for value in events[0]["exception"]["values"]] == (["JobFailed"] if failure == "child_crash" else ["RuntimeError"])
+    assert "Mustermann" not in json.dumps(events[0]) and "DE89" not in json.dumps(events[0])

@@ -7,8 +7,8 @@ import uuid
 
 import pytest
 import psycopg2
-from tests.test_rent_changes import rent_db, rent_world, api_client  # noqa: F401
-from tests.test_sepa_export import sepa_world, configure, account_url, export_body  # noqa: F401
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
+from tests.test_sepa_export import sepa_world as sepa_world, configure, account_url, export_body
 
 SYNC_URL = os.environ.get(
     "HV_DATABASE_URL_SYNC",
@@ -115,7 +115,7 @@ async def test_foreign_and_unknown_properties_create_no_bank_account(client_a_ad
     responses = []
     for parent in (ba_seed["prop_b_org"], uuid.uuid4()):
         response = await client_a_admin.post("/api/bank-accounts", json={
-            "property_id": str(parent), "account_type": "LAUFEND", "label": "Rejected parent",
+            "property_id": str(parent), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Rejected parent",
         })
         assert response.status_code == 404, response.text
         responses.append(response.json())
@@ -162,10 +162,102 @@ async def test_create_readonly_forbidden(client_a_readonly, ba_seed):
         json={
             "property_id": str(ba_seed["prop_a"]),
             "account_type": "LAUFEND",
+            "iban": "DE89370400440532013000",
             "label": "Blocked",
         },
     )
     assert r.status_code == 403
+
+
+def bank_account_count():
+    with psycopg2.connect(SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM bank_account")
+        return cur.fetchone()[0]
+
+
+IBAN_REQUIRED = "Ein laufendes Konto braucht eine IBAN."
+IBAN_BLANK = "Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das Konto keine IBAN hat."
+
+
+def iban_refusal(response, message):
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["field"] == "iban" and detail["message"] == message, detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fields", [{}, {"iban": None}, {"iban": ""}, {"iban": "   "}, {"iban": "\t\n "}])
+async def test_laufend_account_needs_an_iban(client_a_admin, ba_seed, fields):
+    before = bank_account_count()
+    response = await client_a_admin.post("/api/bank-accounts", json={
+        "property_id": str(ba_seed["prop_a"]), "account_type": "LAUFEND", "label": "Ohne IBAN", **fields,
+    })
+    iban_refusal(response, IBAN_REQUIRED)
+    assert bank_account_count() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account_type", ["RUECKLAGE", "KAUTION"])
+@pytest.mark.parametrize("fields", [{}, {"iban": None}])
+async def test_other_account_types_stay_without_iban(client_a_admin, ba_seed, account_type, fields):
+    response = await client_a_admin.post("/api/bank-accounts", json={
+        "property_id": str(ba_seed["prop_a"]), "account_type": account_type, "label": "Ohne IBAN", **fields,
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["iban"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account_type", ["LAUFEND", "RUECKLAGE", "KAUTION"])
+@pytest.mark.parametrize("blank", ["", "   ", "  \t"])
+async def test_blank_iban_is_refused_on_create_for_every_type(client_a_admin, ba_seed, account_type, blank):
+    before = bank_account_count()
+    response = await client_a_admin.post("/api/bank-accounts", json={
+        "property_id": str(ba_seed["prop_a"]), "account_type": account_type, "label": "Leere IBAN", "iban": blank,
+    })
+    iban_refusal(response, IBAN_REQUIRED if account_type == "LAUFEND" else IBAN_BLANK)
+    assert bank_account_count() == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account_type", ["LAUFEND", "RUECKLAGE", "KAUTION"])
+async def test_iban_is_stored_without_surrounding_whitespace(client_a_admin, ba_seed, account_type):
+    response = await client_a_admin.post("/api/bank-accounts", json={
+        "property_id": str(ba_seed["prop_a"]), "account_type": account_type, "label": "IBAN mit Rand",
+        "iban": "  DE89370400440532013000\t ",
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["iban"] == "DE89370400440532013000"
+    assert (await client_a_admin.get(f"/api/bank-accounts/{response.json()['id']}")).json()["iban"] == "DE89370400440532013000"
+
+
+@pytest.mark.asyncio
+async def test_update_refuses_a_blank_iban_and_trims_a_given_one(client_a_admin, ba_seed):
+    original = await t55_account(client_a_admin, ba_seed)
+    url = f"/api/bank-accounts/{original['id']}"
+    for blank in ("", "   "):
+        iban_refusal(await client_a_admin.patch(url, json={"iban": blank}), IBAN_BLANK)
+        assert (await client_a_admin.get(url)).json() == original
+    trimmed = await client_a_admin.patch(url, json={"iban": " DE02120300000000202051 "})
+    assert trimmed.status_code == 200, trimmed.text
+    assert trimmed.json()["iban"] == "DE02120300000000202051"
+
+
+@pytest.mark.asyncio
+async def test_account_saved_before_the_rule_stays_readable_and_editable(client_a_admin, ba_seed):
+    legacy = uuid.uuid4()
+    with psycopg2.connect(SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO bank_account (id, organization_id, property_id, account_type, label) VALUES (%s,%s,%s,'LAUFEND','Altes Konto')",
+            (str(legacy), str(ba_seed["org_a"]), str(ba_seed["prop_a"])),
+        )
+    url = f"/api/bank-accounts/{legacy}"
+    assert (await client_a_admin.get(url)).json()["iban"] is None
+    renamed = await client_a_admin.patch(url, json={"label": "Altes Konto umbenannt", "bank_name": "Testbank"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["iban"] is None and renamed.json()["label"] == "Altes Konto umbenannt"
+    ended = await client_a_admin.patch(url, json={"is_active": False})
+    assert ended.status_code == 200, ended.text
 
 
 async def t55_account(client, ba_seed):

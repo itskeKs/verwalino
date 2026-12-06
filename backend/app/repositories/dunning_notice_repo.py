@@ -5,16 +5,44 @@ Extends TenantRepository with queries for the Mahnwesen (M7).
 
 from __future__ import annotations
 
+import json
 import uuid
-from typing import Sequence
+from typing import Any, Mapping, Sequence
 
-from sqlalchemy import and_, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import Boolean, and_, cast, func, or_, select, text
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
 
-from app.models.dunning_notice import LEASE_SOURCE_KEY, DunningNotice
+from app.engine.mietkonto import PT_HK_VORAUSZAHLUNG, PT_NK_VORAUSZAHLUNG
+from app.models.dunning_notice import LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
 from app.models.dunning_scope_context import DunningScopeContext
 from app.models.lease_agreement import LeaseAgreement
 from app.repositories.base import TenantRepository
+
+
+# Item count columns per statement; PostgreSQL allows 1664 select-list entries.
+ITEM_KEYS_PER_STATEMENT = 500
+
+# A stored item of an issued notice demands the item with the given key when its period is the
+# same, its payment type is the same (or it is the joint operating advance that also demanded
+# the heating advance, $joint_advance) and, when the key has a due date (item_key adds it only
+# for special levies), its due date is the same. An item stored without a due date matches every
+# due date of its month and type; so does a key without one.
+_DEMANDED_ITEM = cast(
+    "$[*] ? (@.period_year == $period_year && @.period_month == $period_month"
+    " && (@.payment_type == $payment_type"
+    " || (@.payment_type == $joint_advance && @.combined_advance == true))"
+    " && ($due_date == null || !exists(@.due_date) || @.due_date == $due_date))",
+    JSONPATH,
+)
+
+
+def _item_vars(key: Mapping[str, Any]) -> dict[str, Any]:
+    """The variables of `_DEMANDED_ITEM` for one item key; `lease_item_demand_count` (0203) reads the same ones."""
+    return {
+        "payment_type": key["payment_type"], "period_year": key["period_year"],
+        "period_month": key["period_month"], "due_date": key.get("due_date"),
+        "joint_advance": PT_NK_VORAUSZAHLUNG if key["payment_type"] == PT_HK_VORAUSZAHLUNG else None,
+    }
 
 
 class DunningNoticeRepository(TenantRepository[DunningNotice]):
@@ -22,7 +50,7 @@ class DunningNoticeRepository(TenantRepository[DunningNotice]):
 
     async def list_all_ordered(self) -> Sequence[DunningNotice]:
         stmt = self._base_query().order_by(
-            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc()
+            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc(), DunningNotice.id
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -47,7 +75,7 @@ class DunningNoticeRepository(TenantRepository[DunningNotice]):
         elif status is not None:
             stmt = stmt.where(DunningNotice.status == status, DunningNotice.cancelled_at.is_(None))
         stmt = stmt.order_by(
-            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc()
+            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc(), DunningNotice.id
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -74,29 +102,85 @@ class DunningNoticeRepository(TenantRepository[DunningNotice]):
         ).order_by(DunningNotice.issue_date.desc(), DunningNotice.id)
         return (await self._session.execute(stmt)).mappings().all()
 
-    async def count_issued_for_tenant(self, tenant_profile_id: uuid.UUID) -> int:
-        """Count issued dunning notices for a tenant (for escalation level)."""
-        stmt = (
-            select(func.count())
-            .select_from(DunningNotice)
-            .where(DunningNotice.organization_id == self._org_id)
-            .where(DunningNotice.tenant_profile_id == tenant_profile_id)
-            .where(DunningNotice.status == "issued")
-        )
-        result = await self._session.execute(stmt)
-        return result.scalar_one()
+    async def highest_item_demand_count(
+        self,
+        *,
+        item_keys: Sequence[Mapping[str, Any]],
+        tenant_profile_id: uuid.UUID | None = None,
+        owner_profile_id: uuid.UUID | None = None,
+        lease_id: uuid.UUID | None = None,
+        scope_id: uuid.UUID | None = None,
+        property_id: uuid.UUID | None = None,
+    ) -> int:
+        """How often the most often demanded of the given items was already demanded.
 
-    async def count_issued_for_owner(self, owner_profile_id: uuid.UUID) -> int:
-        """Count issued dunning notices for an owner (for escalation level)."""
-        stmt = (
-            select(func.count())
-            .select_from(DunningNotice)
-            .where(DunningNotice.organization_id == self._org_id)
-            .where(DunningNotice.owner_profile_id == owner_profile_id)
-            .where(DunningNotice.status == "issued")
+        An item was demanded once per already-issued notice of the same person (the
+        same lease for tenants, in every accounting scope of it, see below; the same property for owners)
+        whose frozen included_items contain it -- identity is the engine's item_key (payment_type + period_year +
+        period_month, plus the due date of a special levy), so part payments, corrected or
+        reversed postings and a moved due date stay the same item while two levies of one
+        month stay apart. An item stored without a due date matches every item of its
+        month and type. The
+        heating advance also counts a demand made inside the joint operating advance
+        (combined_advance) of its month, because it reappears as its own item once the
+        joint receipt is reversed. Drafts count nothing; an item without earlier notices
+        counts 0. The level of a new notice is one more than this number
+        (next_dunning_level). An unscoped tenant notice without any lease link (issued
+        before the link existed) matches on the tenant and the item alone.
+
+        An owner holds units in several WEGs, and one month of the same payment type (a Hausgeld
+        instalment, a levy due on the same day) exists once per WEG: with a property_id only the
+        owner's notices of that property count (PROPERTY_SOURCE_KEY in the first stored item). A
+        notice issued before the key existed stores no property and counts for every property;
+        without a property_id every notice of the owner counts.
+
+        A tenant notice of an accounting scope counts the demands of the lease in every scope (#818): the debt
+        belongs to the lease, and the other scopes' notices are hidden from this session by row security, so
+        `lease_item_demand_count` (0203) counts them all, the selected scope's included, and returns the number only.
+        """
+        if not item_keys:
+            return 0
+        if lease_id is not None and scope_id is not None:
+            return await self._session.scalar(text(
+                'SELECT lease_item_demand_count(:org, :lease, CAST(:items AS jsonb))'),
+                {'org': self._org_id, 'lease': lease_id,
+                 'items': json.dumps([_item_vars(key) for key in item_keys])})
+        if len(item_keys) > ITEM_KEYS_PER_STATEMENT:
+            return max([await self.highest_item_demand_count(
+                item_keys=item_keys[start:start + ITEM_KEYS_PER_STATEMENT],
+                tenant_profile_id=tenant_profile_id, owner_profile_id=owner_profile_id,
+                lease_id=lease_id, scope_id=scope_id, property_id=property_id,
+            ) for start in range(0, len(item_keys), ITEM_KEYS_PER_STATEMENT)])
+        demanded = [func.jsonb_path_exists(DunningNotice.included_items, _DEMANDED_ITEM, cast(
+            _item_vars(key), JSONB), type_=Boolean) for key in item_keys]
+        # One pass over the person's issued notices, one count column per item.
+        stmt = select(*(func.count().filter(item) for item in demanded)).select_from(DunningNotice)
+        if lease_id is not None:
+            context = DunningScopeContext
+            stmt = stmt.outerjoin(context, and_(
+                context.organization_id == DunningNotice.organization_id,
+                context.dunning_notice_id == DunningNotice.id,
+            ))
+        stmt = stmt.where(
+            DunningNotice.organization_id == self._org_id,
+            DunningNotice.status == "issued",
+            DunningNotice.cancelled_at.is_(None),
+            or_(*demanded),
         )
-        result = await self._session.execute(stmt)
-        return result.scalar_one()
+        if tenant_profile_id is not None:
+            stmt = stmt.where(DunningNotice.tenant_profile_id == tenant_profile_id)
+        else:
+            stmt = stmt.where(DunningNotice.owner_profile_id == owner_profile_id)
+            if property_id is not None:
+                linked_property = DunningNotice.included_items[0][PROPERTY_SOURCE_KEY].astext
+                stmt = stmt.where(or_(linked_property.is_(None), linked_property == str(property_id)))
+        if lease_id is not None:
+            # An unscoped notice issued before the lease link existed carries neither
+            # the link nor a scope context; it counts for the tenant as it always did.
+            linked_lease = DunningNotice.included_items[0][LEASE_SOURCE_KEY].astext
+            stmt = stmt.where(
+                context.scope_id.is_(None), or_(linked_lease == str(lease_id), linked_lease.is_(None)))
+        return max((await self._session.execute(stmt)).one())
 
     async def update(self, entity: DunningNotice) -> DunningNotice:
         """Flush changes on an already-tracked entity (trigger blocks issued)."""

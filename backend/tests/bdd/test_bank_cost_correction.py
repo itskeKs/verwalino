@@ -8,12 +8,12 @@ from pytest_bdd import given, scenario, then, when
 
 from app.core.config import settings
 from app.core.storage import LocalFsDocumentStore, set_store
-from tests.bdd.steps.browser_common import browser_step
+from tests.bdd.steps.browser_common import PageRequests, browser_step, hosted_stack
 from tests.conftest import _make_session_cookie
 from tests.test_allocation_adoptions import confirm_grant
 from tests.test_allocation_correction_preview import prepared
 from tests.test_allocation_corrections import split_debit
-from tests.test_financial_scope_boundary import scope_seed, worker_tenant  # noqa: F401
+from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_invoice_source_custody import fixture
 from tests.test_scoped_account_statements import client
 
@@ -25,8 +25,10 @@ def test_reviewed_cost_correction():
 
 
 @pytest_asyncio.fixture
-async def covered_allocation(migrator_session, scope_seed, browser_storage):
+async def covered_allocation(migrator_session, scope_seed, browser_storage, confirmed_second_factor):
     ids = await fixture(migrator_session, scope_seed)
+    if hosted_stack():
+        confirmed_second_factor(ids['org'], ids['clerk'])
     await confirm_grant(ids)
     set_store(LocalFsDocumentStore(browser_storage))
     try:
@@ -52,9 +54,15 @@ async def open_review(browser_world, covered_allocation):
         'value': _make_session_cookie(ids['clerk'], ids['org']),
         'url': browser_world.session.base_url,
     }])
+    page = browser_world.page
+    requests = PageRequests(page)
     await browser_world.visit(f"/posteingang/belege/{proposal['document_ref_id']}")
-    await expect(browser_world.page.get_by_role('heading', name='Belege und Vorschläge')).to_be_visible()
-    await browser_world.page.get_by_role('button', name='Korrekturvorschau laden', exact=True).click()
+    await expect(page.get_by_role('heading', name='Belege und Vorschläge')).to_be_visible()
+    await expect(page.get_by_role('status').filter(has_text='Kostenübernahme bestätigt')).to_be_visible()
+    # The review panels are nested and each fetches again when the panel above has answered. Such a refresh drops a
+    # preview that was requested meanwhile, and the button is enabled between two of them: wait until the page is at rest.
+    await requests.settled()
+    await page.get_by_role('button', name='Korrekturvorschau laden', exact=True).click()
 
 
 @when('the manager assigns that coverage to the third proposed part at desktop and mobile widths')

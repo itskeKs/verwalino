@@ -65,9 +65,10 @@ def m7_seed(seed_data):
             (str(ids["prop_m7"]), org_a, "Mahnhaus", "MIET"),
         )
         cur.execute(
-            "INSERT INTO bank_account (id, organization_id, property_id, account_type, label) "
-            "VALUES (%s,%s,%s,%s,%s)",
-            (str(ids["acct_m7"]), org_a, str(ids["prop_m7"]), "LAUFEND", "Konto M7"),
+            "INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
+            (str(ids["acct_m7"]), org_a, str(ids["prop_m7"]), "LAUFEND", "Konto M7",
+             "DE02200505501015871393"),
         )
 
         # Unit
@@ -260,7 +261,7 @@ async def test_batch_policy_change_requires_refresh_and_same_policy_is_saved(iso
     body = batch_request()
     old = await batch_preview(client, body)
     path = "/api/dunning/settings"
-    settings = (await client.get(path)).json()
+    settings = _mutable_settings((await client.get(path)).json())
     answer = await client.put(path, json={**settings, "fee_level_1": "3.00", "default_interest_enabled": True})
     assert answer.status_code == 200, answer.text
 
@@ -299,7 +300,7 @@ async def test_batch_readonly_cannot_prepare(client_a_readonly, m7_seed):
 
 
 # Fresh organizations isolate concurrency and history from session-shared M7 data.
-from tests.test_rent_changes import rent_db, rent_world, api_client, post_change  # noqa: E402,F401
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client, post_change  # noqa: E402,F401
 
 
 def fresh_batch_request(**changes):
@@ -411,7 +412,7 @@ async def test_batch_foreign_selection_cannot_create_partial_result(rent_world):
         assert (await api.get("/api/dunning")).json() == []
 
 
-from tests.test_financial_scope_boundary import worker_tenant, scope_seed  # noqa: E402,F401
+from tests.test_financial_scope_boundary import worker_tenant, scope_seed as scope_seed  # noqa: E402,F401
 
 
 @pytest.mark.asyncio
@@ -422,11 +423,15 @@ async def test_batch_scope_members_and_revoked_replay_fail_closed(migrator_sessi
     ids = await statement_fixture(migrator_session, scope_seed, "lease")
     await grant(ids, ["read", "prepare"])
     body = batch_request(period_end="2025-12-31", reference_date="2026-01-15",
-                         threshold="7000.00", accounting_scope_id=str(ids["scope"]))
+                         threshold="6000.00", accounting_scope_id=str(ids["scope"]))
     async with client(ids) as api:
         preview = await batch_preview(api, body)
         assert [r["lease_agreement_id"] for r in preview["candidates"]] == [str(ids["lease"])]
-        assert Decimal(preview["candidates"][0]["principal_amount"]) == Decimal("7100.00")
+        # 12 x (500.00 rent + 100.00 advance) = 7200.00 owed in 2025; 1000.00 were paid for June's rent (100.00 + 900.00
+        # into the accounts of two scopes). The 500.00 it did not need settle the oldest due open rent of 2025, January's
+        # (#806): 7200.00 - 1000.00 = 6200.00, below the threshold of 6500.00 of the main branch's test, so the threshold
+        # is 6000.00 here. (A surplus is set off within its calendar year: the lease's 2024 takes none of it.)
+        assert Decimal(preview["candidates"][0]["principal_amount"]) == Decimal("6200.00")
         request = selected_batch(body, preview, [ids["lease"]])
         created = await api.post("/api/dunning/batch", json=request)
         assert created.status_code == 201, created.text
@@ -569,8 +574,16 @@ async def test_batch_receipt_is_actor_scoped_and_immutable(rent_world):
 
 
 @pytest.mark.asyncio
-async def test_batch_escalation_change_invalidates_basis_and_preserves_issued_notice(rent_world):
+async def test_batch_escalation_change_invalidates_basis_and_preserves_issued_notice(rent_world, rent_db):
     w = rent_world
+    # Issuance freezes the payment destination: one eligible account.
+    await _set_org(rent_db, w["org"])
+    await rent_db.execute(
+        text("INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+             "VALUES (:id, :org, :property, 'LAUFEND', 'T23 Mietkonto', 'DE36302501010002042407')"),
+        {"id": uuid.uuid4(), "org": w["org"], "property": w["property"]},
+    )
+    await rent_db.commit()
     body = fresh_batch_request()
     async with api_client(w) as api:
         old = await batch_preview(api, body)
@@ -1306,6 +1319,7 @@ class TestT35Interest:
         assert notice["interest_amount"] == "6.70"
         assert notice["total_amount"] == "606.70"
         assert [item["days"] for item in notice["interest_snapshot"]["items"]] == [56, 56]
+        assert (notice["interest_snapshot"]["premium"], notice["interest_snapshot"]["premium_rule"]) == (5, "unit_usage")
         response = await client_a_admin.post(f'/api/dunning/{notice["id"]}/issue')
         assert response.status_code == 200, response.text
         response = await client_a_admin.get(f'/api/dunning/{notice["id"]}/pdf')
@@ -1314,6 +1328,7 @@ class TestT35Interest:
             text = "\n".join(page.extract_text() for page in pdf.pages)
         for value in ("Basiszinssatz", "2,27", "7,27", "30.04.2025", "56", "6,70", "606,70"):
             assert value in text
+        assert "deshalb wurden 5 Prozentpunkte angewendet" in " ".join(text.split())
 
     @pytest.mark.asyncio
     async def test_missing_rate_returns_conflict_without_creating_a_draft(
@@ -1373,6 +1388,286 @@ class TestT35Interest:
                 assert connection.scalar(text("SELECT interest_amount FROM dunning_notice WHERE id=:id"), {"id": notice["id"]}) == Decimal("6.70")
         finally:
             engine.dispose()
+
+
+M7_IBAN = "DE02200505501015871393"
+
+
+def _pdf_text(content: bytes) -> str:
+    import io
+
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(content)) as pdf:
+        return "\n".join(page.extract_text() or "" for page in pdf.pages)
+
+
+def _m7_draft_body(seed, **extra):
+    return {
+        "tenant_profile_id": str(seed["tenant_m7"]),
+        "lease_agreement_id": str(seed["lease_m7"]),
+        "period_start": "2025-03-01", "period_end": "2025-03-31",
+        "reference_date": "2025-04-30", "override_fee": "0.00", **extra,
+    }
+
+
+@pytest.mark.asyncio
+async def test_issue_autoselects_single_eligible_account_and_freezes_destination(
+    client_a_admin, m7_seed, rent_db,
+):
+    created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+    assert created.status_code == 201, created.text
+    notice_id = created.json()["id"]
+
+    issued = await client_a_admin.post(f"/api/dunning/{notice_id}/issue")
+    assert issued.status_code == 200, issued.text
+
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    values = await rent_db.scalar(
+        text("SELECT frozen_display_names->'values' FROM dunning_notice WHERE id=:id"),
+        {"id": uuid.UUID(notice_id)},
+    )
+    assert values["bank_iban"] == M7_IBAN
+    assert values["property_name"] == "Mahnhaus"
+    assert values["unit_label"] == "M7-1"
+
+    pdf = await client_a_admin.get(f"/api/dunning/{notice_id}/pdf")
+    assert pdf.status_code == 200
+    page_text = _pdf_text(pdf.content)
+    assert "Mahnhaus" in page_text and "M7-1" in page_text and M7_IBAN in page_text
+
+
+@pytest.mark.asyncio
+async def test_issue_requires_explicit_selection_with_several_eligible_accounts(
+    client_a_admin, m7_seed, rent_db,
+):
+    second = uuid.uuid4()
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    await rent_db.execute(
+        text("INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+             "VALUES (:id, :org, :property, 'LAUFEND', 'Zweites Mietkonto', 'DE44120300000000202052')"),
+        {"id": second, "org": m7_seed["org_a_id"], "property": m7_seed["prop_m7"]},
+    )
+    # A foreign-organization account with an IBAN must never be offered.
+    await rent_db.execute(
+        text("UPDATE bank_account SET iban='DE89370400440532013000' WHERE id=:id"),
+        {"id": m7_seed["acct_b_m7"]},
+    )
+    await rent_db.commit()
+
+    # The seed organization is session-scoped; remove the extra account again
+    # so tests after this one keep exactly one eligible account.
+    try:
+        created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+        assert created.status_code == 201, created.text
+        notice_id = created.json()["id"]
+
+        refused = await client_a_admin.post(f"/api/dunning/{notice_id}/issue")
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "dunning_bank_selection_required"
+        offered = {row["id"]: row for row in detail["bank_accounts"]}
+        assert set(offered) == {str(m7_seed["acct_m7"]), str(second)}
+        assert offered[str(second)]["iban"] == "DE44120300000000202052"
+
+        chosen = await client_a_admin.post(
+            f"/api/dunning/{notice_id}/issue", json={"bank_account_id": str(second)},
+        )
+        assert chosen.status_code == 200, chosen.text
+        page_text = _pdf_text((await client_a_admin.get(f"/api/dunning/{notice_id}/pdf")).content)
+        assert "DE44120300000000202052" in page_text and M7_IBAN not in page_text
+    finally:
+        await _set_org(rent_db, m7_seed["org_a_id"])
+        await rent_db.execute(
+            text("DELETE FROM bank_account WHERE id=:id"), {"id": second},
+        )
+        await rent_db.execute(
+            text("UPDATE bank_account SET iban=NULL WHERE id=:id"),
+            {"id": m7_seed["acct_b_m7"]},
+        )
+        await rent_db.commit()
+
+
+@pytest.mark.asyncio
+async def test_issue_refused_without_eligible_account_and_recovers(
+    client_a_admin, m7_seed, rent_db,
+):
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    await rent_db.execute(
+        text("UPDATE bank_account SET is_active=false WHERE id=:id"),
+        {"id": m7_seed["acct_m7"]},
+    )
+    await rent_db.commit()
+
+    created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+    assert created.status_code == 201, created.text
+    notice_id = created.json()["id"]
+
+    refused = await client_a_admin.post(f"/api/dunning/{notice_id}/issue")
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["code"] == "dunning_bank_account_missing"
+    assert "Konto" in detail["message"]
+    current = await client_a_admin.get(f"/api/dunning/{notice_id}")
+    assert current.json()["status"] == "draft"
+
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    await rent_db.execute(
+        text("UPDATE bank_account SET is_active=true WHERE id=:id"),
+        {"id": m7_seed["acct_m7"]},
+    )
+    await rent_db.commit()
+    assert (await client_a_admin.post(f"/api/dunning/{notice_id}/issue")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_issue_rejects_unknown_or_ineligible_selected_account(
+    client_a_admin, m7_seed, rent_db,
+):
+    reserve = uuid.uuid4()
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    await rent_db.execute(
+        text("INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+             "VALUES (:id, :org, :property, 'RUECKLAGE', 'Ruecklage', 'DE89370400440532013000')"),
+        {"id": reserve, "org": m7_seed["org_a_id"], "property": m7_seed["prop_m7"]},
+    )
+    await rent_db.commit()
+
+    created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+    assert created.status_code == 201, created.text
+    notice_id = created.json()["id"]
+
+    ineligible = await client_a_admin.post(
+        f"/api/dunning/{notice_id}/issue", json={"bank_account_id": str(reserve)},
+    )
+    assert ineligible.status_code == 409, ineligible.text
+    assert ineligible.json()["detail"]["code"] == "dunning_bank_account_ineligible"
+    assert (await client_a_admin.post(
+        f"/api/dunning/{notice_id}/issue", json={"bank_account_id": str(m7_seed["acct_b_m7"])},
+    )).status_code == 404
+    assert (await client_a_admin.post(
+        f"/api/dunning/{notice_id}/issue", json={"bank_account_id": str(uuid.uuid4())},
+    )).status_code == 404
+    # The refused notice is untouched and issues with the auto-selected account.
+    assert (await client_a_admin.post(f"/api/dunning/{notice_id}/issue")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_issue_treats_whitespace_iban_as_no_eligible_account(
+    client_a_admin, m7_seed, rent_db,
+):
+    """A whitespace-only IBAN is not "an IBAN": the account is not eligible,
+    and with no other eligible account issuance stops with guidance."""
+    blank = uuid.uuid4()
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    # The used seed account cannot be rewritten (trigger), so it is deactivated
+    # (allowed) and a fresh account with a blank IBAN takes its place.
+    await rent_db.execute(
+        text("UPDATE bank_account SET is_active=false WHERE id=:id"),
+        {"id": m7_seed["acct_m7"]},
+    )
+    await rent_db.execute(
+        text("INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+             "VALUES (:id, :org, :property, 'LAUFEND', 'Blankes Konto', '   ')"),
+        {"id": blank, "org": m7_seed["org_a_id"], "property": m7_seed["prop_m7"]},
+    )
+    await rent_db.commit()
+    try:
+        created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+        assert created.status_code == 201, created.text
+        notice_id = created.json()["id"]
+
+        refused = await client_a_admin.post(f"/api/dunning/{notice_id}/issue")
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "dunning_bank_account_missing"
+        assert (await client_a_admin.get(f"/api/dunning/{notice_id}")).json()["status"] == "draft"
+    finally:
+        await _set_org(rent_db, m7_seed["org_a_id"])
+        await rent_db.execute(text("DELETE FROM bank_account WHERE id=:id"), {"id": blank})
+        await rent_db.execute(
+            text("UPDATE bank_account SET is_active=true WHERE id=:id"),
+            {"id": m7_seed["acct_m7"]},
+        )
+        await rent_db.commit()
+
+
+@pytest.mark.asyncio
+async def test_issued_notice_keeps_frozen_destination_after_master_data_changes(
+    client_a_admin, m7_seed, rent_db,
+):
+    """The frozen notice is self-supporting: later Stammdaten changes and even
+    deactivating or re-IBANing the destination account must not change the
+    issued PDF. The destination is a fresh unused account, so its IBAN may be
+    rewritten (the used-account trigger does not apply)."""
+    chosen = uuid.uuid4()
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    await rent_db.execute(
+        text("INSERT INTO bank_account (id, organization_id, property_id, account_type, label, iban) "
+             "VALUES (:id, :org, :property, 'LAUFEND', 'Zweites Konto', 'DE44120300000000202052')"),
+        {"id": chosen, "org": m7_seed["org_a_id"], "property": m7_seed["prop_m7"]},
+    )
+    await rent_db.commit()
+
+    created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+    assert created.status_code == 201, created.text
+    notice_id = created.json()["id"]
+    # Two eligible accounts: pick the fresh one explicitly.
+    issued = await client_a_admin.post(
+        f"/api/dunning/{notice_id}/issue", json={"bank_account_id": str(chosen)},
+    )
+    assert issued.status_code == 200, issued.text
+    original = (await client_a_admin.get(f"/api/dunning/{notice_id}/pdf")).content
+    assert "DE44120300000000202052" in _pdf_text(original)
+
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    await rent_db.execute(
+        text("UPDATE bank_account SET iban='DE89370400440532013000', is_active=false "
+             "WHERE id=:id"),
+        {"id": chosen},
+    )
+    await rent_db.execute(
+        text("UPDATE property SET name='Umbenannt' WHERE id=:id"),
+        {"id": m7_seed["prop_m7"]},
+    )
+    await rent_db.execute(
+        text("UPDATE unit SET number='M7-99' WHERE id=:id"),
+        {"id": m7_seed["unit_m7"]},
+    )
+    await rent_db.execute(
+        text("UPDATE person SET last_name='Ungenannt' WHERE id=:id"),
+        {"id": m7_seed["person_m7"]},
+    )
+    await rent_db.commit()
+    try:
+        current = await client_a_admin.get(f"/api/dunning/{notice_id}/pdf")
+        assert current.status_code == 200
+        assert current.content == original
+        text_after = _pdf_text(current.content)
+        assert "Mahnhaus" in text_after and "M7-1" in text_after
+        assert "DE44120300000000202052" in text_after
+        assert "Max Mahner" in text_after
+        assert "Umbenannt" not in text_after
+        assert "M7-99" not in text_after
+        assert "Ungenannt" not in text_after
+    finally:
+        await _set_org(rent_db, m7_seed["org_a_id"])
+        await rent_db.execute(
+            text("DELETE FROM bank_account WHERE id=:id"), {"id": chosen},
+        )
+        await rent_db.execute(
+            text("UPDATE property SET name='Mahnhaus' WHERE id=:id"),
+            {"id": m7_seed["prop_m7"]},
+        )
+        await rent_db.execute(
+            text("UPDATE unit SET number='M7-1' WHERE id=:id"),
+            {"id": m7_seed["unit_m7"]},
+        )
+        await rent_db.execute(
+            text("UPDATE person SET last_name='Mahner' WHERE id=:id"),
+            {"id": m7_seed["person_m7"]},
+        )
+        await rent_db.commit()
 
 
 @pytest.mark.asyncio
@@ -1463,13 +1758,28 @@ DUNNING_DEFAULT_SETTINGS = {
     "default_interest_enabled": False,
 }
 
+# Read-only on the GET response; the PUT body forbids it (extra=forbid).
+BASE_RATE_COVERED_UNTIL = "base_rate_covered_until"
+
+
+def _mutable_settings(response_json):
+    return {key: value for key, value in response_json.items()
+            if key != BASE_RATE_COVERED_UNTIL}
+
+
+@pytest.mark.asyncio
+async def test_dunning_settings_report_base_rate_coverage(client_a_admin):
+    response = await client_a_admin.get("/api/dunning/settings")
+    assert response.status_code == 200, response.text
+    assert response.json()[BASE_RATE_COVERED_UNTIL] == "2026-12-31"
+
 
 @pytest.mark.asyncio
 async def test_organization_dunning_settings_require_a_live_admin(
     client_a_admin, client_a_clerk, client_a_readonly, client_b_admin, seed_data,
 ):
     path = "/api/dunning/settings"
-    assert (await client_a_readonly.get(path)).json() == DUNNING_DEFAULT_SETTINGS
+    assert _mutable_settings((await client_a_readonly.get(path)).json()) == DUNNING_DEFAULT_SETTINGS
     updated = {**DUNNING_DEFAULT_SETTINGS, "fee_level_2": "3.00",
                "fee_level_3": "4.00", "default_interest_enabled": True}
     for client in (client_a_clerk, client_a_readonly):
@@ -1479,8 +1789,8 @@ async def test_organization_dunning_settings_require_a_live_admin(
     try:
         response = await client_a_admin.put(path, json=updated)
         assert response.status_code == 200, response.text
-        assert (await client_a_readonly.get(path)).json() == updated
-        assert (await client_b_admin.get(path)).json() == DUNNING_DEFAULT_SETTINGS
+        assert _mutable_settings((await client_a_readonly.get(path)).json()) == updated
+        assert _mutable_settings((await client_b_admin.get(path)).json()) == DUNNING_DEFAULT_SETTINGS
     finally:
         await client_a_admin.put(path, json=DUNNING_DEFAULT_SETTINGS)
 
@@ -1489,7 +1799,7 @@ async def test_organization_dunning_settings_require_a_live_admin(
 @pytest_asyncio.fixture
 async def enabled_dunning_interest(client_a_admin):
     path = "/api/dunning/settings"
-    original = (await client_a_admin.get(path)).json()
+    original = _mutable_settings((await client_a_admin.get(path)).json())
     response = await client_a_admin.put(path, json={**original, "default_interest_enabled": True})
     assert response.status_code == 200, response.text
     try:
@@ -1508,7 +1818,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
     from alembic import command
     from alembic.config import Config
     from sqlalchemy.exc import DBAPIError
-    from tests.migration_rehearsal import project_legacy_advance_modes
+    from tests.migration_rehearsal import project_legacy_advance_modes, project_superseded_levy_allocations
 
     client, seed = isolated_batch_seed
     payload = TestT35Interest.tenant_body(seed)
@@ -1542,6 +1852,10 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                     connection.execute(text('ALTER TABLE public.settlement_line DISABLE TRIGGER USER'))
                     connection.execute(text("DELETE FROM public.settlement_line WHERE line_type='RESERVE_SOLL'"))
                     connection.execute(text('ALTER TABLE public.settlement_line ENABLE TRIGGER USER'))
+                    project_superseded_levy_allocations(connection)
+                    # Schemas before 0190 cannot represent a corrected ownership row (#668). Earlier tests of the session
+                    # leave some (frozen evidence); they go after the levy allocations that name them.
+                    connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))
                     command.downgrade(cfg, "0176")
                     connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
                     project_legacy_advance_modes(connection)
@@ -1556,7 +1870,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0181"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0223"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:
@@ -1678,3 +1992,1558 @@ async def test_unscoped_ledger_requires_exact_lease_provenance(isolated_batch_se
     assert {row["id"] for row in history.json()} == {notice_id, str(legacy_id)}
     assert (await client.get(legacy_path)).json() == legacy.json()
     assert (await client.get(f"{legacy_path}/pdf")).content == legacy_pdf.content
+
+# ===========================================================================
+# Escalation anchors on the currently overdue items (#407)
+# ===========================================================================
+from tests.test_special_levy import levy_db as levy_db, levy_fixture as levy_fixture  # noqa: E402,F401
+from tests.test_ownership_change import ownership_world as ownership_world  # noqa: E402,F401
+
+
+async def _escalation_lease(api, w, property_key, number):
+    unit = await api.post("/api/units", json={
+        "property_id": str(w[property_key]), "number": number, "usage_type": "WOHNUNG"})
+    assert unit.status_code == 201, unit.text
+    response = await api.post("/api/leases", json={
+        "unit_id": unit.json()["id"], "tenant_profile_id": str(w["tenant"]),
+        "valid_from": "2026-01-01", "base_rent": "700.00", "advance_payment": "0.00"})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _escalation_account(api, w, property_key):
+    response = await api.post("/api/bank-accounts", json={
+        "property_id": str(w[property_key]), "account_type": "LAUFEND",
+        "label": "Mahnkonto", "iban": "DE36302501010002042407"})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+async def _tenant_notice(api, w, lease_id, period_start, period_end, reference_date):
+    response = await api.post("/api/dunning/tenant", json={
+        "tenant_profile_id": str(w["tenant"]), "lease_agreement_id": str(lease_id),
+        "period_start": period_start, "period_end": period_end, "reference_date": reference_date})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _issue_notice(api, notice_id):
+    response = await api.post(f"/api/dunning/{notice_id}/issue")
+    assert response.status_code == 200, response.text
+
+
+async def _pay_rent(api, w, lease_id, account_id, period_month, value_date, amount="700.00"):
+    response = await api.post("/api/payments", json={
+        "bank_account_id": str(account_id), "direction": "IN", "amount": amount,
+        "value_date": value_date, "payment_type": "KALTMIETE",
+        "tenant_profile_id": str(w["tenant"]), "lease_agreement_id": str(lease_id),
+        "period_year": 2026, "period_month": period_month})
+    assert response.status_code == 201, response.text
+    payment_id = response.json()["id"]
+    response = await api.post(f"/api/payments/{payment_id}/book")
+    assert response.status_code == 200, response.text
+    return payment_id
+
+
+@pytest.mark.asyncio
+async def test_paid_earlier_arrears_do_not_raise_new_notice_level(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        account = await _escalation_account(api, w, "hidden_property")
+        first = await _tenant_notice(api, w, lease, "2026-01-01", "2026-01-31", "2026-02-20")
+        assert (first["level"], first["fee_amount"], first["total_amount"]) == (1, "0.00", "700.00")
+        await _issue_notice(api, first["id"])
+        await _pay_rent(api, w, lease, account, 1, "2026-02-21")
+        second = await _tenant_notice(api, w, lease, "2026-03-01", "2026-03-31", "2026-04-20")
+        assert (second["level"], second["fee_amount"], second["total_amount"]) == (1, "0.00", "700.00")
+
+
+@pytest.mark.asyncio
+async def test_notice_for_second_lease_starts_at_level_one(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        first_lease = await _escalation_lease(api, w, "property", "Esc 1")
+        second_lease = await _escalation_lease(api, w, "property", "Esc 2")
+        await _escalation_account(api, w, "property")
+        first = await _tenant_notice(api, w, first_lease, "2026-01-01", "2026-01-31", "2026-02-20")
+        assert first["level"] == 1
+        await _issue_notice(api, first["id"])
+        second = await _tenant_notice(api, w, second_lease, "2026-01-01", "2026-01-31", "2026-02-20")
+        assert (second["level"], second["fee_amount"], second["total_amount"]) == (1, "0.00", "700.00")
+
+
+@pytest.mark.asyncio
+async def test_same_arrears_escalate_levels_one_two_three(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        account = await _escalation_account(api, w, "hidden_property")
+        first = await _tenant_notice(api, w, lease, "2026-03-01", "2026-03-31", "2026-04-20")
+        assert (first["level"], first["fee_amount"]) == (1, "0.00")
+        await _issue_notice(api, first["id"])
+        second = await _tenant_notice(api, w, lease, "2026-03-01", "2026-03-31", "2026-05-05")
+        assert (second["level"], second["fee_amount"], second["total_amount"]) == (2, "2.50", "702.50")
+        await _issue_notice(api, second["id"])
+        third = await _tenant_notice(api, w, lease, "2026-03-01", "2026-03-31", "2026-05-20")
+        assert (third["level"], third["fee_amount"], third["total_amount"]) == (3, "2.50", "702.50")
+
+
+# The level counts per item (#615): one more than the number of earlier issued notices that
+# demanded the most-demanded item of the new notice, capped at MAX_LEVEL; the whole notice
+# carries that level and its fee. Rent 700.00 per month, so every total is written by hand.
+JANUARY = ("2026-01-01", "2026-01-31", "2026-02-20")
+JANUARY_AGAIN = ("2026-01-01", "2026-01-31", "2026-03-05")
+JANUARY_THIRD = ("2026-01-01", "2026-01-31", "2026-03-20")
+JANUARY_FOURTH = ("2026-01-01", "2026-01-31", "2026-04-05")
+FEBRUARY = ("2026-02-01", "2026-02-28", "2026-03-20")
+MARCH = ("2026-03-01", "2026-03-31", "2026-04-20")
+JANUARY_TO_FEBRUARY = ("2026-01-01", "2026-02-28", "2026-03-25")
+JANUARY_TO_MARCH = ("2026-01-01", "2026-03-31", "2026-04-25")
+# Level 2 and 3 fees that differ from each other and from the 2.50 defaults, so a wrong level
+# shows in the amount as well.
+FEES_5_AND_10 = ("5.00", "10.00")
+
+
+async def _set_dunning_fees(api, level_2, level_3):
+    response = await api.put("/api/dunning/settings", json={
+        **DUNNING_DEFAULT_SETTINGS, "fee_level_2": level_2, "fee_level_3": level_3})
+    assert response.status_code == 200, response.text
+
+
+async def _notice(api, w, lease, period, expected, *, issue=True):
+    """Create a tenant notice, compare (level, fee, total) with the hand-written values, issue it."""
+    notice = await _tenant_notice(api, w, lease, *period)
+    assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == expected, notice
+    if issue:
+        await _issue_notice(api, notice["id"])
+    return notice
+
+
+@pytest.mark.asyncio
+async def test_two_single_month_notices_raise_a_combined_notice_by_one_level(rent_world):
+    """Issue #615: January and February were each demanded once; together they are level 2."""
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, FEBRUARY, (1, "0.00", "700.00"))
+        # Default fees: level 2 costs 2.50, so 1400.00 + 2.50. (Level 3 costs 2.50 as well, which is
+        # why the next test makes the fees differ; here the level is what the old rule got wrong.)
+        await _notice(api, w, lease, JANUARY_TO_FEBRUARY, (2, "2.50", "1402.50"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_combined_notice_takes_the_fee_of_its_level_in_every_output(rent_world):
+    """Preview, draft, issued notice, list and letter all show level 2 with the level-2 fee."""
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, FEBRUARY, (1, "0.00", "700.00"))
+
+        period_start, period_end, reference_date = JANUARY_TO_FEBRUARY
+        body = batch_request(period_start=period_start, period_end=period_end,
+                             reference_date=reference_date, threshold="100.00")
+        preview = await batch_preview(api, body)
+        row = next(row for row in preview["candidates"] if row["lease_agreement_id"] == lease)
+        assert (row["level"], row["principal_amount"], row["fee_amount"], row["total_amount"]) == (
+            2, "1400.00", "5.00", "1405.00")
+        created = await api.post("/api/dunning/batch", json=selected_batch(body, preview, [lease]))
+        assert created.status_code == 201, created.text
+        draft = created.json()[0]
+        assert (draft["level"], draft["fee_amount"], draft["total_amount"]) == (2, "5.00", "1405.00")
+        await _issue_notice(api, draft["id"])
+
+        detail = (await api.get(f"/api/dunning/{draft['id']}")).json()
+        assert (detail["level"], detail["fee_amount"], detail["total_amount"]) == (2, "5.00", "1405.00")
+        listed = (await api.get("/api/dunning", params={"tenant_profile_id": str(w["tenant"])})).json()
+        assert sorted((r["level"], r["fee_amount"]) for r in listed) == [(1, "0.00"), (1, "0.00"), (2, "5.00")]
+        pdf = await api.get(f"/api/dunning/{draft['id']}/pdf")
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+
+    from types import SimpleNamespace
+    from app.services.dunning_pdf import build_dunning_html
+
+    html = build_dunning_html(SimpleNamespace(
+        level=detail["level"], principal_amount=Decimal(detail["principal_amount"]),
+        fee_amount=Decimal(detail["fee_amount"]), interest_amount=Decimal(detail["interest_amount"]),
+        interest_snapshot=detail["interest_snapshot"], total_amount=Decimal(detail["total_amount"]),
+        issue_date=date.fromisoformat(detail["issue_date"]), due_date=date.fromisoformat(detail["due_date"]),
+        included_items=detail["included_items"]))
+    assert "1. Mahnung" in html and "(Stufe 2)" in html
+
+
+@pytest.mark.asyncio
+async def test_three_single_month_notices_make_a_level_two_combined_notice(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        for period in (JANUARY, FEBRUARY, MARCH):
+            await _notice(api, w, lease, period, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, JANUARY_TO_MARCH, (2, "5.00", "2105.00"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_same_item_chain_escalates_one_two_three_and_stops_at_the_cap(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, JANUARY_AGAIN, (2, "5.00", "705.00"))
+        await _notice(api, w, lease, JANUARY_THIRD, (3, "10.00", "710.00"))
+        # The fourth demand of the same item stays at the highest level that exists.
+        await _notice(api, w, lease, JANUARY_FOURTH, (3, "10.00", "710.00"))
+
+
+@pytest.mark.asyncio
+async def test_notice_takes_the_highest_level_among_its_items_and_never_counts_drafts(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, JANUARY_AGAIN, (2, "5.00", "705.00"))
+        # February was never demanded; a draft for it is not a demand either.
+        await _notice(api, w, lease, FEBRUARY, (1, "0.00", "700.00"), issue=False)
+        # January twice demanded + February never: the whole notice is level 3 with the level-3 fee.
+        await _notice(api, w, lease, JANUARY_TO_FEBRUARY, (3, "10.00", "1410.00"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_an_item_first_demanded_in_a_combined_notice_counts_one_demand(rent_world):
+    """February's first demand was the level-2 notice: its next notice is its second demand."""
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, JANUARY_TO_FEBRUARY, (2, "5.00", "1405.00"))
+        await _notice(api, w, lease, FEBRUARY, (2, "5.00", "705.00"))
+        # Now January was demanded twice and February twice: level 3.
+        await _notice(api, w, lease, JANUARY_TO_FEBRUARY, (3, "10.00", "1410.00"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_partly_paid_item_stays_the_same_item(rent_world):
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        account = await _escalation_account(api, w, "hidden_property")
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _pay_rent(api, w, lease, account, 1, "2026-02-25", amount="300.00")
+        # January (400.00 still open) was demanded once, February never: 400.00 + 700.00 + 5.00.
+        await _notice(api, w, lease, JANUARY_TO_FEBRUARY, (2, "5.00", "1105.00"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_reopened_item_after_a_reversed_payment_keeps_its_demand_history(rent_world):
+    """Paid in full, then the payment is reversed: the same month is open again and was demanded once."""
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        account = await _escalation_account(api, w, "hidden_property")
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        payment_id = await _pay_rent(api, w, lease, account, 1, "2026-02-25")
+        reversal = await api.post(f"/api/payments/{payment_id}/reverse", json={"note": "returned debit"})
+        assert reversal.status_code == 201, reversal.text
+        await _notice(api, w, lease, JANUARY_AGAIN, (2, "5.00", "705.00"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_other_leases_tenants_and_organizations_never_count_as_an_earlier_demand(rent_world):
+    w = rent_world
+    async with api_client(w) as api, api_client(w, foreign=True) as foreign:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        other_lease = await _escalation_lease(api, w, "hidden_property", "Esc 2")
+        await _escalation_account(api, w, "hidden_property")
+        await _escalation_account(foreign, w, "foreign_property")
+        # Same tenant, other lease: its January and February are level 1.
+        await _notice(api, w, other_lease, JANUARY_TO_FEBRUARY, (1, "0.00", "1400.00"))
+        # Another tenant on the same property demanded the same months, rent and advance.
+        period_start, period_end, reference_date = JANUARY_TO_FEBRUARY
+        hidden = await api.post("/api/dunning/tenant", json={
+            "tenant_profile_id": str(w["hidden_tenant"]), "lease_agreement_id": str(w["hidden_lease"]),
+            "period_start": period_start, "period_end": period_end, "reference_date": reference_date})
+        assert hidden.status_code == 201, hidden.text
+        await _issue_notice(api, hidden.json()["id"])
+        # The same months in another organization.
+        other_org = await foreign.post("/api/dunning/tenant", json={
+            "tenant_profile_id": str(w["foreign_tenant"]), "lease_agreement_id": str(w["foreign_lease"]),
+            "period_start": period_start, "period_end": period_end, "reference_date": reference_date})
+        assert other_org.status_code == 201, other_org.text
+        await _issue_notice(foreign, other_org.json()["id"])
+        await _notice(api, w, lease, JANUARY_TO_FEBRUARY, (1, "0.00", "1400.00"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_notice_issued_under_the_former_rule_keeps_its_level_and_letter(rent_world, rent_db):
+    """Issued notices are frozen: only new notices use the per-item rule."""
+    import json
+    from app.models.dunning_notice import LEASE_SOURCE_KEY
+
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        # The former rule gave a notice for January and February level 3 after one notice per month.
+        items = [{"period_year": 2026, "period_month": month, "payment_type": "KALTMIETE",
+                  "soll": "700.00", "ist": "0.00", "open_amount": "700.00"} for month in (1, 2)]
+        items[0][LEASE_SOURCE_KEY] = lease
+        legacy_id = uuid.uuid4()
+        await _set_org(rent_db, w["org"])
+        await rent_db.execute(text(_insert_dunning_sql()), {
+            "id": str(legacy_id), "org": str(w["org"]), "tenant": str(w["tenant"]), "owner": None,
+            "level": 3, "issue_date": date(2026, 3, 25), "due_date": date(2026, 4, 8),
+            "principal": "1400.00", "fee": "2.50", "total": "1402.50", "items": json.dumps(items),
+            "status": "issued", "issued_at": datetime(2026, 3, 25, 10, 0, tzinfo=_tz.utc),
+            "issued_by": str(w["admin"])})
+        await rent_db.commit()
+        legacy = await api.get(f"/api/dunning/{legacy_id}")
+        assert legacy.status_code == 200, legacy.text
+        assert (legacy.json()["level"], legacy.json()["fee_amount"]) == (3, "2.50")
+        legacy_pdf = await api.get(f"/api/dunning/{legacy_id}/pdf")
+        assert legacy_pdf.status_code == 200 and legacy_pdf.content.startswith(b"%PDF")
+        # It demanded each month once; the new rule makes the next notice level 2.
+        await _notice(api, w, lease, JANUARY_TO_FEBRUARY, (2, "2.50", "1402.50"))
+        assert (await api.get(f"/api/dunning/{legacy_id}")).json() == legacy.json()
+        assert (await api.get(f"/api/dunning/{legacy_id}/pdf")).content == legacy_pdf.content
+
+
+@pytest.mark.asyncio
+async def test_an_issued_notice_is_not_recomputed_when_a_later_payment_changes_what_a_new_notice_demands(rent_world):
+    """Issued notices are frozen (GoBD): the set-off of a surplus (#806) reaches new notices only."""
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Set-off 1")
+        account = await _escalation_account(api, w, "hidden_property")
+        # January and February are unpaid on 20 March: 2 x 700.00 demanded and issued.
+        first = await _tenant_notice(api, w, lease, "2026-01-01", "2026-02-28", "2026-03-20")
+        assert (first["level"], first["principal_amount"]) == (1, "1400.00")
+        await _issue_notice(api, first["id"])
+        issued = await api.get(f"/api/dunning/{first['id']}")
+        letter = await api.get(f"/api/dunning/{first['id']}/pdf")
+        assert issued.status_code == letter.status_code == 200
+        # March is paid 1000.00 for 700.00 owed: the 300.00 left settle part of January. A new notice for the same
+        # months demands 3 x 700.00 owed - 1000.00 paid = 1100.00, January with 400.00 and February with 700.00.
+        await _pay_rent(api, w, lease, account, 3, "2026-03-25", amount="1000.00")
+        second = await _tenant_notice(api, w, lease, "2026-01-01", "2026-03-31", "2026-04-20")
+        assert [(row["period_month"], row["open_amount"]) for row in second["included_items"]] == [
+            (1, "400.00"), (2, "700.00")]
+        assert (second["level"], second["principal_amount"], second["total_amount"]) == (2, "1100.00", "1102.50")
+        # The issued notice and its letter stay as they were issued.
+        assert (await api.get(f"/api/dunning/{first['id']}")).json() == issued.json()
+        assert (await api.get(f"/api/dunning/{first['id']}/pdf")).content == letter.content
+
+
+@pytest.mark.asyncio
+async def test_highest_item_demand_count_with_many_items_none_and_no_demand(rent_world):
+    from app.core.db import get_tenant_session
+    from app.repositories.dunning_notice_repo import DunningNoticeRepository
+
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, JANUARY_AGAIN, (2, "2.50", "702.50"))
+    # More keys than one statement may select columns for; only January 2026 was demanded (twice).
+    keys = [{"payment_type": "KALTMIETE", "period_year": year, "period_month": month}
+            for year in range(1990, 2100) for month in range(1, 13)]
+    scope = {"tenant_profile_id": w["tenant"], "lease_id": uuid.UUID(lease), "scope_id": None}
+    async with get_tenant_session(w["org"]) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"), {"actor": str(w["admin"])})
+        repo = DunningNoticeRepository(db, w["org"])
+        assert len(keys) > 1000
+        assert await repo.highest_item_demand_count(item_keys=keys, **scope) == 2
+        assert await repo.highest_item_demand_count(item_keys=keys[:12], **scope) == 0
+        assert await repo.highest_item_demand_count(item_keys=[], **scope) == 0
+
+
+async def _grant_levy_actor(levy_db, ids):
+    await levy_db.execute(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) "
+        "VALUES (:org,:scope,:actor,ARRAY['read','prepare','approve','confirm','export'],:actor,'Levy escalation lifecycle test')"), ids)
+    await levy_db.commit()
+
+
+@pytest.mark.asyncio
+async def test_owner_notices_for_two_levies_raise_a_combined_notice_by_one_level(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await create(api, ids, due_date="2026-07-15")
+
+        async def notice(period_start, period_end, reference_date, expected, *, issue=True):
+            response = await api.post("/api/dunning/owner", json={
+                "owner_profile_id": str(ids["owners"][0]), "period_start": period_start,
+                "period_end": period_end, "reference_date": reference_date,
+                "accounting_scope_id": str(ids["scope"])})
+            assert response.status_code == 201, response.text
+            created = response.json()
+            assert (created["level"], created["fee_amount"], created["total_amount"]) == expected, created
+            if issue:
+                assert (await api.post(f"/api/dunning/{created['id']}/issue")).status_code == 200
+
+        await notice("2026-06-01", "2026-06-30", "2026-06-16", (1, "0.00", "3000.00"))
+        await notice("2026-07-01", "2026-07-31", "2026-07-16", (1, "0.00", "3000.00"))
+        await notice("2026-06-01", "2026-07-31", "2026-07-20", (2, "2.50", "6002.50"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_paid_levy_notice_does_not_raise_later_levy_notice_level(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+
+        def body(period_start, period_end, reference_date):
+            return {"owner_profile_id": str(ids["owners"][0]), "period_start": period_start,
+                    "period_end": period_end, "reference_date": reference_date,
+                    "accounting_scope_id": str(ids["scope"])}
+
+        first = await api.post("/api/dunning/owner", json=body("2026-06-01", "2026-06-30", "2026-06-16"))
+        assert first.status_code == 201, first.text
+        first = first.json()
+        assert (first["level"], first["fee_amount"], first["total_amount"]) == (1, "0.00", "3000.00")
+        issued = await api.post(f"/api/dunning/{first['id']}/issue")
+        assert issued.status_code == 200, issued.text
+        payment = await api.post("/api/payments", json={
+            "bank_account_id": str(ids["bank"]), "direction": "IN", "amount": "3000.00",
+            "value_date": "2026-06-20", "payment_type": "SONDERZAHLUNG",
+            "owner_profile_id": str(ids["owners"][0]), "period_year": 2026, "period_month": 6})
+        assert payment.status_code == 201, payment.text
+        assert (await api.post(f"/api/payments/{payment.json()['id']}/book")).status_code == 200
+        await create(api, ids, due_date="2026-09-15")
+        second = await api.post("/api/dunning/owner", json=body("2026-09-01", "2026-09-30", "2026-09-16"))
+        assert second.status_code == 201, second.text
+        second = second.json()
+        assert (second["level"], second["fee_amount"], second["total_amount"]) == (1, "0.00", "3000.00")
+
+
+# Two special levies of one owner that fall due in the same month are two items (#666): the item
+# key carries the due date. Property 1000 MEA, owner 1 holds 300 of it, so a levy of 10000.00 is
+# a share of 3000.00; owner 3 holds 400 (4000.00). Every expected value is written by hand.
+LEVY_JUNE = ("2026-06-01", "2026-06-30")
+
+
+async def _levy_notice(api, ids, owner, reference_date, expected, *, issue=True):
+    """Create an owner notice for the levies, compare (level, fee, total) with the hand-written values."""
+    response = await api.post("/api/dunning/owner", json={
+        "owner_profile_id": str(ids["owners"][owner]), "period_start": LEVY_JUNE[0], "period_end": LEVY_JUNE[1],
+        "reference_date": reference_date, "accounting_scope_id": str(ids["scope"])})
+    assert response.status_code == 201, response.text
+    notice = response.json()
+    assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == expected, notice
+    if issue:
+        issued = await api.post(f"/api/dunning/{notice['id']}/issue")
+        assert issued.status_code == 200, issued.text
+    return notice
+
+
+async def _pay_levy_share(api, ids, owner, amount, value_date):
+    payment = await api.post("/api/payments", json={
+        "bank_account_id": str(ids["bank"]), "direction": "IN", "amount": amount, "value_date": value_date,
+        "payment_type": "SONDERZAHLUNG", "owner_profile_id": str(ids["owners"][owner]),
+        "period_year": 2026, "period_month": 6})
+    assert payment.status_code == 201, payment.text
+    assert (await api.post(f"/api/payments/{payment.json()['id']}/book")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_levy_never_demanded_does_not_inherit_the_demands_of_the_other_levy_of_the_month(
+        levy_db, levy_fixture):
+    """The issue's example: A due 5 June and B due 25 June, 3000.00 each; A reminded twice, then paid."""
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-05")
+        await create(api, ids, due_date="2026-06-25")
+        # Another owner's two notices for the same levy A are not owner 1's demands.
+        await _levy_notice(api, ids, 2, "2026-06-10", (1, "0.00", "4000.00"))
+        await _levy_notice(api, ids, 2, "2026-06-12", (2, "2.50", "4002.50"))
+        await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
+        second = await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "3002.50"))
+        frozen = (await api.get(f"/api/dunning/{second['id']}")).json()
+        frozen_pdf = (await api.get(f"/api/dunning/{second['id']}/pdf")).content
+        await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-20")
+
+        # B was never demanded: level 1, no fee (the old key made it level 3 with 2.50 fee, total 3002.50).
+        await _levy_notice(api, ids, 0, "2026-06-28", (1, "0.00", "3000.00"))
+        # Now B was demanded once.
+        await _levy_notice(api, ids, 0, "2026-06-29", (2, "2.50", "3002.50"), issue=False)
+
+        assert (await api.get(f"/api/dunning/{second['id']}")).json() == frozen
+        assert (await api.get(f"/api/dunning/{second['id']}/pdf")).content == frozen_pdf
+
+
+@pytest.mark.asyncio
+async def test_a_levy_demanded_twice_is_level_three_and_a_discarded_draft_counts_nothing(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-05")
+        await create(api, ids, due_date="2026-06-25")
+        await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
+        draft = await _levy_notice(api, ids, 0, "2026-06-11", (2, "2.50", "3002.50"), issue=False)
+        assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
+        await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "3002.50"))
+        await _levy_notice(api, ids, 0, "2026-06-14", (3, "2.50", "3002.50"))
+
+
+@pytest.mark.asyncio
+async def test_each_levy_keeps_its_own_count_across_reminders_and_a_combined_notice(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        for due in ("2026-06-05", "2026-06-25", "2026-06-29"):
+            await create(api, ids, due_date=due)
+        await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
+        await _levy_notice(api, ids, 0, "2026-06-12", (2, "5.00", "3005.00"))
+        # A was demanded twice and B never: the combined notice takes A's level 3 and its fee.
+        await _levy_notice(api, ids, 0, "2026-06-28", (3, "10.00", "6010.00"))
+        await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-29")
+        # B was demanded once (in the combined notice, whatever its level), C never: level 2.
+        await _levy_notice(api, ids, 0, "2026-06-30", (2, "5.00", "6005.00"))
+        # B twice now, C once.
+        await _levy_notice(api, ids, 0, "2026-07-01", (3, "10.00", "6010.00"), issue=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paid, expected", [
+    # A keeps 2000.00 open and was demanded once, B never: level 2, 2000.00 + 3000.00 + 5.00.
+    ("1000.00", (2, "5.00", "5005.00")),
+    # 3000.00 settle A, the remaining 1000.00 reduce B to 2000.00; B was never demanded.
+    ("4000.00", (1, "0.00", "2000.00")),
+])
+async def test_a_part_payment_keeps_the_identity_of_the_levy_it_reduces(levy_db, levy_fixture, paid, expected):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    async with client(ids, "actor") as api:
+        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await create(api, ids, due_date="2026-06-05")
+        await create(api, ids, due_date="2026-06-25")
+        await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
+        await _pay_levy_share(api, ids, 0, paid, "2026-06-20")
+        await _levy_notice(api, ids, 0, "2026-06-28", expected, issue=False)
+
+
+@pytest.mark.asyncio
+async def test_two_units_of_one_owner_are_one_item_per_levy(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    # Owner 1 holds units 1 and 2 (300 + 300 MEA) from 1 February: every levy of 10000.00 allocates 6000.00.
+    await levy_db.execute(text("UPDATE ownership_history SET valid_to='2026-02-01' WHERE id=:history"),
+                          {"history": ids["histories"][1]})
+    await levy_db.execute(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from) "
+                               "VALUES (:org,:unit,:owner,'2026-02-01')"),
+                          {"org": ids["org"], "unit": ids["units"][1], "owner": ids["owners"][0]})
+    await levy_db.commit()
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-05")
+        await create(api, ids, due_date="2026-06-25")
+        await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "6000.00"))
+        await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "6002.50"))
+        await _pay_levy_share(api, ids, 0, "6000.00", "2026-06-20")
+        await _levy_notice(api, ids, 0, "2026-06-28", (1, "0.00", "6000.00"))
+
+
+@pytest.mark.asyncio
+async def test_co_owners_of_a_levy_each_count_their_own_demands(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    # From 1 February owners 2 and 3 co-own unit 1 (300 MEA) in the ratio 1 : 3, so a levy of 10000.00 allocates
+    # 750.00 and 2250.00 of it: owner 2 owes 3000.00 + 750.00 = 3750.00, owner 3 owes 4000.00 + 2250.00 = 6250.00.
+    await levy_db.execute(text("UPDATE ownership_history SET valid_to='2026-02-01' WHERE id=:history"),
+                          {"history": ids["histories"][0]})
+    for owner, share in ((ids["owners"][1], 1), (ids["owners"][2], 3)):
+        await levy_db.execute(text(
+            "INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,mea_share) "
+            "VALUES (:org,:unit,:owner,'2026-02-01',:share)"),
+            {"org": ids["org"], "unit": ids["units"][0], "owner": owner, "share": share})
+    await levy_db.commit()
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-05")
+        await create(api, ids, due_date="2026-06-25")
+        await _levy_notice(api, ids, 2, "2026-06-10", (1, "0.00", "6250.00"))
+        await _levy_notice(api, ids, 2, "2026-06-12", (2, "2.50", "6252.50"))
+        # Owner 2 never was reminded: the co-owner's two notices for the same levy are not owner 2's demands.
+        await _levy_notice(api, ids, 1, "2026-06-10", (1, "0.00", "3750.00"))
+        await _pay_levy_share(api, ids, 1, "3750.00", "2026-06-20")
+        await _levy_notice(api, ids, 1, "2026-06-28", (1, "0.00", "3750.00"))
+
+
+@pytest.mark.asyncio
+async def test_rent_level_survives_a_moved_due_date(rent_world):
+    """January rent falls due on 6 January; once the property is in Bavaria (Epiphany) it falls due on 7 January."""
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+        await _escalation_account(api, w, "hidden_property")
+        await _notice(api, w, lease, JANUARY, (1, "0.00", "700.00"))
+        await _notice(api, w, lease, JANUARY_AGAIN, (2, "2.50", "702.50"))
+        moved = await api.put(f"/api/properties/{w['hidden_property']}", json={"federal_state": "BY"})
+        assert moved.status_code == 200, moved.text
+        # The same January rent, demanded twice: level 3, not a first demand because its due date moved.
+        await _notice(api, w, lease, JANUARY_THIRD, (3, "2.50", "702.50"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_hausgeld_level_survives_a_moved_due_date(ownership_world):
+    """Hausgeld of 400.00 per month, due on the 6th: 6 January, 7 January once the property is in Bavaria."""
+    from tests.financial_coverage_helpers import attest_fixture
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        plan = await api.post("/api/economic-plans", json={
+            "property_id": w["property"], "plan_year": 2026, "period_start": "2026-01-01",
+            "period_end": "2026-12-31", "monthly_due_day": 6})
+        assert plan.status_code == 201, plan.text
+        plan = plan.json()["id"]
+        values = {"planned_costs": [{"category_code": "WEG_VERWALTERKOSTEN", "label": "Annual cost",
+                  "planned_amount": "4800.00", "cost_group": "NICHT_UMLAGEFAEHIG"}],
+                  "reserve_contribution_total": "0.00"}
+        await attest_fixture(api, "economic_plan", plan, values)
+        finalized = await api.post(f"/api/economic-plans/{plan}/finalize", json=values)
+        assert finalized.status_code == 200, finalized.text
+
+        async def notice(reference_date, expected, *, issue=True):
+            response = await api.post("/api/dunning/owner", json={
+                "owner_profile_id": w["seller"], "economic_plan_id": plan, "period_start": "2026-01-01",
+                "period_end": "2026-01-31", "reference_date": reference_date})
+            assert response.status_code == 201, response.text
+            created = response.json()
+            assert (created["level"], created["fee_amount"], created["total_amount"]) == expected, created
+            assert [(row["period_month"], row["due_date"]) for row in created["included_items"]] == [
+                (1, expected_due[0])]
+            if issue:
+                assert (await api.post(f"/api/dunning/{created['id']}/issue")).status_code == 200
+
+        expected_due = ["2026-01-06"]
+        await notice("2026-02-20", (1, "0.00", "400.00"))
+        await notice("2026-03-05", (2, "2.50", "402.50"))
+        moved = await api.put(f"/api/properties/{w['property']}", json={"federal_state": "BY"})
+        assert moved.status_code == 200, moved.text
+        expected_due[0] = "2026-01-07"
+        await notice("2026-03-20", (3, "2.50", "402.50"), issue=False)
+
+
+async def _insert_issued_notice(db, w, lease, items, *, level=1):
+    import json
+    from app.models.dunning_notice import LEASE_SOURCE_KEY
+
+    items = [dict(item) for item in items]
+    items[0][LEASE_SOURCE_KEY] = lease
+    await db.execute(text(_insert_dunning_sql()), {
+        "id": str(uuid.uuid4()), "org": str(w["org"]), "tenant": str(w["tenant"]), "owner": None,
+        "level": level, "issue_date": date(2026, 6, 30), "due_date": date(2026, 7, 14),
+        "principal": "1.00", "fee": "0.00", "total": "1.00", "items": json.dumps(items), "status": "issued",
+        "issued_at": datetime(2026, 6, 30, 10, 0, tzinfo=_tz.utc), "issued_by": str(w["admin"])})
+
+
+def _stored(payment_type, month, due=None, *, year=2026, **extra):
+    row = {"period_year": year, "period_month": month, "payment_type": payment_type,
+           "soll": "1.00", "ist": "0.00", "open_amount": "1.00", **extra}
+    if due is not None:
+        row["due_date"] = due
+    return row
+
+
+def _key(payment_type, month, due=None, *, year=2026):
+    """The key the engine builds for an overdue item of this type, period and due date."""
+    from app.engine.dunning import OverdueItem, item_key
+
+    return item_key(OverdueItem(year, month, payment_type, Decimal("1.00"), Decimal("0.00"), Decimal("1.00"),
+                                due_date=date.fromisoformat(due) if due is not None else None))
+
+
+@pytest.mark.asyncio
+async def test_demands_count_per_due_date_and_an_old_item_without_one_counts_for_its_whole_month(
+        rent_world, rent_db):
+    from app.core.db import get_tenant_session
+    from app.repositories.dunning_notice_repo import DunningNoticeRepository
+
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+    await _set_org(rent_db, w["org"])
+    # Levy A (due 5 June) demanded in two notices, levy B (due 25 June) with a Hausgeld instalment in a
+    # third, and a July item stored before items carried a due date.
+    for items in (
+        [_stored("SONDERZAHLUNG", 6, "2026-06-05")],
+        [_stored("SONDERZAHLUNG", 6, "2026-06-05")],
+        [_stored("SONDERZAHLUNG", 6, "2026-06-25"), _stored("HAUSGELD_VORSCHUSS", 6, "2026-06-03")],
+        [_stored("SONDERZAHLUNG", 7)],
+        [_stored("SONDERZAHLUNG", None, "2026-01-01", year=0)],
+        [_stored("KALTMIETE", 1, "2026-01-06")],
+    ):
+        await _insert_issued_notice(rent_db, w, lease, items)
+    await rent_db.commit()
+
+    scope = {"tenant_profile_id": w["tenant"], "lease_id": uuid.UUID(lease), "scope_id": None}
+    async with get_tenant_session(w["org"]) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"), {"actor": str(w["admin"])})
+        repo = DunningNoticeRepository(db, w["org"])
+
+        async def count(*keys):
+            return await repo.highest_item_demand_count(item_keys=list(keys), **scope)
+
+        assert await count(_key("SONDERZAHLUNG", 6, "2026-06-05")) == 2
+        assert await count(_key("SONDERZAHLUNG", 6, "2026-06-25")) == 1
+        assert await count(_key("SONDERZAHLUNG", 6, "2026-06-15")) == 0
+        assert await count(_key("SONDERZAHLUNG", 6, "2026-06-05"), _key("SONDERZAHLUNG", 6, "2026-06-25")) == 2
+        # An item without a due date of its own matches every item of its month and type, as before.
+        assert await count(_key("SONDERZAHLUNG", 6)) == 3
+        # An old item without a due date counts for each due date of its month.
+        assert await count(_key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
+        assert await count(_key("SONDERZAHLUNG", 7, "2026-07-20")) == 1
+        # An item without a year or month is matched on its null month, whatever fallback date it stored.
+        assert await count(_key("SONDERZAHLUNG", None, year=0)) == 1
+        assert await count(_key("SONDERZAHLUNG", None, year=0), _key("SONDERZAHLUNG", 7, "2026-07-10")) == 1
+        # Another payment type of the same month is another item. A monthly obligation has one item per
+        # month and type: it counts whatever due date it was stored with, and a moved due date changes nothing.
+        assert await count(_key("HAUSGELD_VORSCHUSS", 6, "2026-06-03")) == 1
+        assert await count(_key("HAUSGELD_VORSCHUSS", 6, "2026-06-04")) == 1
+        assert await count(_key("KALTMIETE", 1, "2026-01-07")) == 1
+        assert await count(_key("KALTMIETE", 6, "2026-06-03")) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_heating_advance_counts_a_demand_made_inside_the_joint_advance_item(rent_world, rent_db):
+    from app.core.db import get_tenant_session
+    from app.repositories.dunning_notice_repo import DunningNoticeRepository
+
+    w = rent_world
+    async with api_client(w) as api:
+        lease = await _escalation_lease(api, w, "hidden_property", "Esc 1")
+    await _set_org(rent_db, w["org"])
+    # April: operating and heating advance demanded as one joint item. May: the operating advance alone.
+    await _insert_issued_notice(rent_db, w, lease, [
+        _stored("NK_VORAUSZAHLUNG", 4, "2026-04-07", combined_advance=True, soll="240.00")])
+    await _insert_issued_notice(rent_db, w, lease, [_stored("NK_VORAUSZAHLUNG", 5, "2026-05-07")])
+    await rent_db.commit()
+
+    scope = {"tenant_profile_id": w["tenant"], "lease_id": uuid.UUID(lease), "scope_id": None}
+    async with get_tenant_session(w["org"]) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"), {"actor": str(w["admin"])})
+        repo = DunningNoticeRepository(db, w["org"])
+
+        async def count(*keys):
+            return await repo.highest_item_demand_count(item_keys=list(keys), **scope)
+
+        # After the joint receipt is reversed, the heating advance of April is its own item again, demanded once.
+        assert await count(_key("HK_VORAUSZAHLUNG", 4, "2026-04-07")) == 1
+        assert await count(_key("NK_VORAUSZAHLUNG", 4, "2026-04-07")) == 1
+        # Not another month, and an operating advance demanded alone is no heating demand.
+        assert await count(_key("HK_VORAUSZAHLUNG", 5, "2026-05-07")) == 0
+        assert await count(_key("NK_VORAUSZAHLUNG", 5, "2026-05-07")) == 1
+
+
+@pytest.mark.asyncio
+async def test_notice_without_lease_link_still_escalates_the_same_arrears(isolated_batch_seed, rent_db):
+    client, seed = isolated_batch_seed
+    await _set_org(rent_db, seed["org_a_id"])
+    await TestDunningImmutability()._insert_issued(rent_db, seed)
+    await rent_db.commit()
+    body = TestT35Interest.tenant_body(seed)
+    del body["override_fee"]
+    response = await client.post("/api/dunning/tenant", json=body)
+    assert response.status_code == 201, response.text
+    notice = response.json()
+    assert (notice["level"], notice["fee_amount"]) == (2, "2.50")
+
+
+@pytest.mark.asyncio
+async def test_notice_without_lease_link_does_not_escalate_other_months_of_another_lease(
+        isolated_batch_seed, rent_db):
+    client, seed = isolated_batch_seed
+    unit = await client.post("/api/units", json={
+        "property_id": str(seed["prop_m7"]), "number": "M7-3", "usage_type": "WOHNUNG"})
+    assert unit.status_code == 201, unit.text
+    lease = await client.post("/api/leases", json={
+        "unit_id": unit.json()["id"], "tenant_profile_id": str(seed["tenant_m7"]),
+        "valid_from": "2025-01-01", "base_rent": "550.00", "advance_payment": "50.00"})
+    assert lease.status_code == 201, lease.text
+    await _set_org(rent_db, seed["org_a_id"])
+    await TestDunningImmutability()._insert_issued(rent_db, seed)
+    await rent_db.commit()
+    body = TestT35Interest.tenant_body(
+        seed, lease_agreement_id=lease.json()["id"],
+        period_start="2025-04-01", period_end="2025-04-30", reference_date="2025-05-31")
+    del body["override_fee"]
+    response = await client.post("/api/dunning/tenant", json=body)
+    assert response.status_code == 201, response.text
+    notice = response.json()
+    assert (notice["level"], notice["fee_amount"]) == (1, "0.00")
+
+
+# ===========================================================================
+# An owner's notice in one WEG never counts in another WEG (#616)
+# ===========================================================================
+# Owner 1 of the levy fixture holds 300 of the 1000 MEA of WEG A, so a levy of 10000.00 there is a
+# share of 3000.00. The second WEG B has one unit of 1000 MEA, so a levy of 7000.00 there is
+# 7000.00 for its only owner. Both levies fall due on 15 June, so the item key (type, month, due date)
+# is the same in both WEGs. The default fees are 0.00, 2.50 and 2.50; a notice adds its level's fee.
+async def _second_weg(levy_db, ids, holders):
+    """A second WEG of the organization: own property, scope, bank account and levy resolution, with one
+    unit of 1000 MEA held by the (owner index, share) pairs of holders."""
+    from tests.test_scope_grants import scope_fixture, bind
+
+    other = await scope_fixture(levy_db, {
+        "org_a_id": ids["org"], "user_a_admin_id": ids["actor"], "user_a_clerk_id": ids["clerk"]})
+    await bind(levy_db, other)
+    other.update(owners=ids["owners"], unit=uuid.uuid4(), meeting=uuid.uuid4(), resolution=uuid.uuid4())
+    await levy_db.execute(text(
+        "INSERT INTO owners_meeting(id,organization_id,property_id,meeting_date,location,meeting_type,status) "
+        "VALUES (:meeting,:org,:property,'2026-05-15','','ORDENTLICH','HELD')"), other)
+    await levy_db.execute(text(
+        "INSERT INTO resolution(id,organization_id,meeting_id,wording,votes_yes,votes_no,votes_abstain,result) "
+        "VALUES (:resolution,:org,:meeting,'Second WEG levy',1,0,0,'ANGENOMMEN')"), other)
+    await levy_db.execute(text(
+        "INSERT INTO unit(id,organization_id,property_id,number,usage_type,mea) "
+        "VALUES (:unit,:org,:property,'B1','WOHNUNG',1000)"), other)
+    for owner, share in holders:
+        await levy_db.execute(text(
+            "INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,mea_share) "
+            "VALUES (:org,:unit,:owner,'2024-01-01',:share)"),
+            {"org": other["org"], "unit": other["unit"], "owner": ids["owners"][owner], "share": share})
+    await levy_db.commit()
+    await _grant_levy_actor(levy_db, other)
+    return other
+
+
+async def _weg_notice(api, ids, owner, reference_date, expected, *, period=LEVY_JUNE, issue=True):
+    """Create an owner notice for the levies of one WEG, compare (level, fee, total) with the hand-written values."""
+    response = await api.post("/api/dunning/owner", json={
+        "owner_profile_id": str(ids["owners"][owner]), "period_start": period[0], "period_end": period[1],
+        "reference_date": reference_date, "accounting_scope_id": str(ids["scope"])})
+    assert response.status_code == 201, response.text
+    notice = response.json()
+    assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == expected, notice
+    if issue:
+        issued = await api.post(f"/api/dunning/{notice['id']}/issue")
+        assert issued.status_code == 200, issued.text
+    return notice
+
+
+def _stored_property(notice):
+    """The property a stored owner notice belongs to, as its first frozen item holds it; the API hides it."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    assert not [key for row in notice["included_items"] for key in row if key.startswith("_dunning")]
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute("SELECT included_items->0->>'_dunning_property_id' FROM dunning_notice WHERE id=%s",
+                    (notice["id"],))
+        return cur.fetchone()[0]
+
+
+async def _issued_letter(api, notice):
+    """The stored notice and its PDF bytes: what an issued notice must keep forever."""
+    return ((await api.get(f"/api/dunning/{notice['id']}")).json(),
+            (await api.get(f"/api/dunning/{notice['id']}/pdf")).content)
+
+
+@pytest.mark.asyncio
+async def test_an_owner_notice_in_one_weg_never_raises_the_level_of_a_notice_in_another_weg(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    other = await _second_weg(levy_db, ids, [(0, 1)])
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await create(api, other, due_date="2026-06-15", amount="7000.00")
+        first_a = await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"))
+        # B was never demanded: level 1 without a fee (level 2 with 2.50 before: A's notice counted for B).
+        first_b = await _weg_notice(api, other, 0, "2026-06-16", (1, "0.00", "7000.00"))
+        assert (_stored_property(first_a), _stored_property(first_b)) == (str(ids["property"]), str(other["property"]))
+        letters = [await _issued_letter(api, first_a), await _issued_letter(api, first_b)]
+        # A was demanded once, whatever happened in B (level 3 before: B's notice counted for A) ...
+        await _weg_notice(api, ids, 0, "2026-06-17", (2, "2.50", "3002.50"))
+        # ... and B was demanded once (A's two notices do not count).
+        await _weg_notice(api, other, 0, "2026-06-18", (2, "2.50", "7002.50"), issue=False)
+        assert [await _issued_letter(api, first_a), await _issued_letter(api, first_b)] == letters
+
+
+@pytest.mark.asyncio
+async def test_a_paid_levy_in_one_weg_and_a_part_payment_in_the_other_keep_their_own_levels(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    other = await _second_weg(levy_db, ids, [(0, 1)])
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await create(api, other, due_date="2026-06-15", amount="7000.00")
+        await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"))
+        await _weg_notice(api, ids, 0, "2026-06-17", (2, "2.50", "3002.50"))
+        await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-20")
+        # A is paid; its two demands are not B's: level 1, the whole 7000.00 (level 3 with 7002.50 before).
+        await _weg_notice(api, other, 0, "2026-06-28", (1, "0.00", "7000.00"))
+        # 2000.00 of B are paid: the remaining 5000.00 are the same item, demanded once.
+        await _pay_levy_share(api, other, 0, "2000.00", "2026-06-29")
+        await _weg_notice(api, other, 0, "2026-06-30", (2, "2.50", "5002.50"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_a_combined_notice_counts_only_the_demands_of_its_own_weg(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    other = await _second_weg(levy_db, ids, [(0, 1)])
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await create(api, ids, due_date="2026-07-15")
+        await create(api, other, due_date="2026-06-15", amount="7000.00")
+        await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"))
+        await _weg_notice(api, other, 0, "2026-06-16", (1, "0.00", "7000.00"))
+        # June of A was demanded once, July never: level 2 for both (level 3 before: B's June notice counted).
+        await _weg_notice(api, ids, 0, "2026-07-20", (2, "2.50", "6002.50"),
+                          period=("2026-06-01", "2026-07-31"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_two_units_of_an_owner_in_one_weg_stay_one_item_next_to_another_weg(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    # Owner 1 holds units 1 and 2 (300 + 300 MEA) of WEG A from 1 February: a levy of 10000.00 is 6000.00.
+    await levy_db.execute(text("UPDATE ownership_history SET valid_to='2026-02-01' WHERE id=:history"),
+                          {"history": ids["histories"][1]})
+    await levy_db.execute(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from) "
+                               "VALUES (:org,:unit,:owner,'2026-02-01')"),
+                          {"org": ids["org"], "unit": ids["units"][1], "owner": ids["owners"][0]})
+    await levy_db.commit()
+    other = await _second_weg(levy_db, ids, [(0, 1)])
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await create(api, other, due_date="2026-06-15", amount="7000.00")
+        await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "6000.00"))
+        await _weg_notice(api, other, 0, "2026-06-16", (1, "0.00", "7000.00"))
+        await _weg_notice(api, ids, 0, "2026-06-17", (2, "2.50", "6002.50"), issue=False)
+
+
+@pytest.mark.asyncio
+async def test_co_owners_of_a_unit_count_their_own_demands_in_each_weg(levy_db, levy_fixture):
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    # Owners 0 and 1 co-own the unit of WEG B in the ratio 1 : 3, so a levy of 8000.00 is 2000.00 and 6000.00;
+    # owner 1 also holds unit 2 (300 of 1000 MEA) of WEG A: 3000.00 of a levy of 10000.00.
+    other = await _second_weg(levy_db, ids, [(0, 1), (1, 3)])
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await create(api, other, due_date="2026-06-15", amount="8000.00")
+        await _weg_notice(api, ids, 1, "2026-06-16", (1, "0.00", "3000.00"))
+        await _weg_notice(api, ids, 1, "2026-06-17", (2, "2.50", "3002.50"))
+        # Owner 1 demanded twice in A, never in B; owner 0 never at all.
+        await _weg_notice(api, other, 1, "2026-06-18", (1, "0.00", "6000.00"))
+        await _weg_notice(api, other, 0, "2026-06-18", (1, "0.00", "2000.00"))
+        await _weg_notice(api, other, 1, "2026-06-19", (2, "2.50", "6002.50"), issue=False)
+
+
+def _add_second_weg(w):
+    """A second WEG property with one unit of 1000 MEA in the organization of ownership_world."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    ids = {"property_b": str(uuid.uuid4()), "unit_b": str(uuid.uuid4())}
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO property(id,organization_id,name,management_type) VALUES (%s,%s,'T26 second WEG','WEG')",
+                    (ids["property_b"], str(w["org_a_id"])))
+        cur.execute("""INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea)
+            VALUES (%s,%s,%s,'1','WOHNUNG',100,100,1000)""", (ids["unit_b"], str(w["org_a_id"]), ids["property_b"]))
+    return ids
+
+
+async def _finalized_hausgeld_plan(api, property_id, yearly):
+    """A finalized 2026 plan whose only owner pays yearly / 12 a month, due on the 6th."""
+    from tests.financial_coverage_helpers import attest_fixture
+
+    plan = await api.post("/api/economic-plans", json={
+        "property_id": property_id, "plan_year": 2026, "period_start": "2026-01-01",
+        "period_end": "2026-12-31", "monthly_due_day": 6})
+    assert plan.status_code == 201, plan.text
+    plan = plan.json()["id"]
+    values = {"planned_costs": [{"category_code": "WEG_VERWALTERKOSTEN", "label": "Annual cost",
+              "planned_amount": yearly, "cost_group": "NICHT_UMLAGEFAEHIG"}],
+              "reserve_contribution_total": "0.00"}
+    await attest_fixture(api, "economic_plan", plan, values)
+    finalized = await api.post(f"/api/economic-plans/{plan}/finalize", json=values)
+    assert finalized.status_code == 200, finalized.text
+    return plan
+
+
+IBAN_A, IBAN_B = "DE02200505501015871393", "DE36302501010002042407"
+
+
+def _insert_account(w, property_id, iban):
+    """A current account of the property in the organization of ownership_world."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    account = str(uuid.uuid4())
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban)
+            VALUES (%s,%s,%s,'LAUFEND','T26 account',%s)""", (account, str(w["org_a_id"]), property_id, iban))
+    return account
+
+
+def _insert_owner_payment(w, account, property_id, direction, amount):
+    """A booked payment (IN = receipt, OUT = refund) on the Hausgeld of March 2026 of the owner, on an account of
+    the property; returns its id."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    payment = str(uuid.uuid4())
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO payment(id,organization_id,bank_account_id,property_id,direction,amount,value_date,
+            payment_type,owner_profile_id,period_year,period_month,status,booked_at,booked_by)
+            VALUES (%s,%s,%s,%s,%s,%s,'2026-03-10','HAUSGELD_VORSCHUSS',%s,2026,3,'booked',now(),%s)""",
+                    (payment, str(w["org_a_id"]), account, property_id, direction, amount, w["seller"],
+                     str(w["user_a_admin_id"])))
+    return payment
+
+
+def _insert_owner_refund(w, property_id, iban):
+    """A booked refund (OUT) of 100.00 on the Hausgeld of March 2026 of the owner, on a new account of the property.
+    Without a charge the statement shows it as an open item of 100.00."""
+    _insert_owner_payment(w, _insert_account(w, property_id, iban), property_id, "OUT", "100.00")
+
+
+MARCH_NOTICE = {"period_start": "2026-03-01", "period_end": "2026-03-31", "reference_date": "2026-03-20"}
+
+
+@pytest.mark.asyncio
+async def test_a_notice_without_scope_and_plan_takes_the_property_of_the_payments_it_consists_of(ownership_world):
+    """No plan and no scope: the only open item is a refund of 100.00 booked in WEG A. The notice takes WEG A from
+    that payment, so the first notice of WEG B for the same month is level 1 (level 2 with 2.50 before: the refund's
+    notice stored no property and counted for every property)."""
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    second = _add_second_weg(w)
+    _insert_owner_refund(w, w["property"], "DE02200505501015871393")
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        await create_owner(api, {**w, "unit": second["unit_b"]})
+        plan_b = await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")
+        refund = await api.post("/api/dunning/owner", json={"owner_profile_id": w["seller"], **MARCH_NOTICE})
+        assert refund.status_code == 201, refund.text
+        refund = refund.json()
+        assert (refund["level"], refund["fee_amount"], refund["total_amount"]) == (1, "0.00", "100.00"), refund
+        assert _stored_property(refund) == w["property"]
+        assert (await api.post(f"/api/dunning/{refund['id']}/issue")).status_code == 200
+        other = await api.post("/api/dunning/owner", json={
+            "owner_profile_id": w["seller"], "economic_plan_id": plan_b, **MARCH_NOTICE})
+        assert other.status_code == 201, other.text
+        # The refund of WEG A is not part of the notice of WEG B: its Hausgeld of March is demanded as it is, 200.00
+        # (300.00 before #675: the refund lowered the Ist of WEG B).
+        assert (other.json()["level"], other.json()["fee_amount"], other.json()["total_amount"]) == (
+            1, "0.00", "200.00"), other.json()
+        assert _stored_property(other.json()) == second["property_b"]
+
+
+@pytest.mark.asyncio
+async def test_a_notice_whose_payments_belong_to_two_properties_is_refused_without_scope_and_plan(ownership_world):
+    from tests.test_ownership_change import ownership_client
+
+    w = ownership_world
+    second = _add_second_weg(w)
+    _insert_owner_refund(w, w["property"], "DE02200505501015871393")
+    _insert_owner_refund(w, second["property_b"], "DE36302501010002042407")
+    async with ownership_client(w) as api:
+        response = await api.post("/api/dunning/owner", json={"owner_profile_id": w["seller"], **MARCH_NOTICE})
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == (
+            "Die offenen Beträge des Eigentümers gehören zu mehreren Objekten. "
+            "Bitte einen Wirtschaftsplan oder Abrechnungskreis auswählen.")
+        assert (await api.get("/api/dunning", params={"owner_profile_id": w["seller"]})).json() == []
+
+
+@pytest.mark.asyncio
+async def test_a_hausgeld_notice_in_one_weg_never_raises_the_level_of_a_notice_in_another_weg(ownership_world):
+    """The issue's case: one owner, a unit and a finalized plan in each of two WEGs, March 2026 unpaid in both."""
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    second = _add_second_weg(w)
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        await create_owner(api, {**w, "unit": second["unit_b"]})
+        # Hausgeld of March: 4800.00 / 12 = 400.00 in WEG A, 2400.00 / 12 = 200.00 in WEG B.
+        plans = {"a": await _finalized_hausgeld_plan(api, w["property"], "4800.00"),
+                 "b": await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")}
+
+        async def notice(weg, reference_date, expected, *, issue=True):
+            response = await api.post("/api/dunning/owner", json={
+                "owner_profile_id": w["seller"], "economic_plan_id": plans[weg], "period_start": "2026-03-01",
+                "period_end": "2026-03-31", "reference_date": reference_date})
+            assert response.status_code == 201, response.text
+            created = response.json()
+            assert (created["level"], created["fee_amount"], created["total_amount"]) == expected, created
+            if issue:
+                assert (await api.post(f"/api/dunning/{created['id']}/issue")).status_code == 200
+            return created
+
+        first_a = await notice("a", "2026-03-20", (1, "0.00", "400.00"))
+        # The first notice of WEG B is a Zahlungserinnerung without a fee (level 2 with 2.50 before).
+        first_b = await notice("b", "2026-03-20", (1, "0.00", "200.00"))
+        assert (_stored_property(first_a), _stored_property(first_b)) == (w["property"], second["property_b"])
+        letters = [await _issued_letter(api, first_a), await _issued_letter(api, first_b)]
+        # The same arrears in the same WEG still escalate, and B's notice does not count for A (level 3 before).
+        await notice("a", "2026-03-25", (2, "2.50", "402.50"))
+        await notice("b", "2026-03-26", (2, "2.50", "202.50"), issue=False)
+        assert [await _issued_letter(api, first_a), await _issued_letter(api, first_b)] == letters
+
+
+@pytest.mark.asyncio
+async def test_demands_count_per_property_and_an_old_notice_without_one_counts_for_every_property(
+        ownership_world, rent_db):
+    import json
+    from app.core.db import get_tenant_session
+    from app.models.dunning_notice import PROPERTY_SOURCE_KEY
+    from app.repositories.dunning_notice_repo import DunningNoticeRepository
+
+    w = ownership_world
+    property_a, property_b, property_c = w["property"], str(uuid.uuid4()), str(uuid.uuid4())
+    await _set_org(rent_db, w["org_a_id"])
+    # The Hausgeld of March demanded in three issued notices: one stored before notices carried their property,
+    # one of WEG A and one of WEG B.
+    for linked in (None, property_a, property_b):
+        items = [_stored("HAUSGELD_VORSCHUSS", 3, "2026-03-06")]
+        if linked is not None:
+            items[0][PROPERTY_SOURCE_KEY] = linked
+        await rent_db.execute(text(_insert_dunning_sql()), {
+            "id": str(uuid.uuid4()), "org": str(w["org_a_id"]), "tenant": None, "owner": w["seller"],
+            "level": 1, "issue_date": date(2026, 3, 20), "due_date": date(2026, 4, 3),
+            "principal": "1.00", "fee": "0.00", "total": "1.00", "items": json.dumps(items),
+            "status": "issued", "issued_at": datetime(2026, 3, 20, 10, 0, tzinfo=_tz.utc),
+            "issued_by": str(w["user_a_admin_id"])})
+    await rent_db.commit()
+
+    key = _key("HAUSGELD_VORSCHUSS", 3, "2026-03-06")
+    async with get_tenant_session(w["org_a_id"]) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),
+                         {"actor": str(w["user_a_admin_id"])})
+        repo = DunningNoticeRepository(db, w["org_a_id"])
+
+        async def count(property_id):
+            return await repo.highest_item_demand_count(
+                item_keys=[key], owner_profile_id=uuid.UUID(w["seller"]),
+                property_id=uuid.UUID(property_id) if property_id is not None else None)
+
+        # A property sees the notices of its own WEG and the old one: two each; a third WEG only the old one.
+        assert await count(property_a) == 2
+        assert await count(property_b) == 2
+        assert await count(property_c) == 1
+        # Without a property (a notice whose items belong to several WEGs) everything counts, as before.
+        assert await count(None) == 3
+        # Another owner of the same organization has none of them.
+        assert await repo.highest_item_demand_count(
+            item_keys=[key], owner_profile_id=uuid.UUID(w["buyer"]), property_id=uuid.UUID(property_a)) == 0
+    # Another organization never counts the notices of this one, whatever owner and property it names.
+    async with get_tenant_session(w["org_b_id"]) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),
+                         {"actor": str(w["user_b_admin_id"])})
+        repo = DunningNoticeRepository(db, w["org_b_id"])
+        assert await repo.highest_item_demand_count(
+            item_keys=[key], owner_profile_id=uuid.UUID(w["seller"]), property_id=uuid.UUID(property_a)) == 0
+
+
+async def _march_statement(api, w, plan):
+    """The owner statement of the seller for March 2026 under a plan: its balance and the open amount of each item."""
+    response = await api.get(f"/api/payments/mietkonto/owner/{w['seller']}", params={
+        "period_start": "2026-03-01", "period_end": "2026-03-31", "economic_plan_id": plan})
+    assert response.status_code == 200, response.text
+    statement = response.json()
+    return statement["balance"], [row["open_amount"] for row in statement["open_items"]]
+
+
+async def _march_notice(api, w, plan):
+    return await api.post("/api/dunning/owner", json={
+        "owner_profile_id": w["seller"], "economic_plan_id": plan, **MARCH_NOTICE})
+
+
+@pytest.mark.asyncio
+async def test_a_payment_for_one_weg_never_reduces_the_hausgeld_demanded_in_another_weg(ownership_world):
+    """The issue's case: Hausgeld of March 400.00 in WEG A and 200.00 in WEG B, no Abrechnungskreis, and a receipt of
+    400.00 booked for WEG A. The notice of WEG B demands its own 200.00 and so does the owner statement of WEG B (the
+    receipt made WEG B overpaid, -200.00, and the notice refused, before #675)."""
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    second = _add_second_weg(w)
+    _insert_owner_payment(w, _insert_account(w, w["property"], IBAN_A), w["property"], "IN", "400.00")
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        await create_owner(api, {**w, "unit": second["unit_b"]})
+        plans = {"a": await _finalized_hausgeld_plan(api, w["property"], "4800.00"),
+                 "b": await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")}
+        assert await _march_statement(api, w, plans["b"]) == ("200.00", ["200.00"])
+        notice = await _march_notice(api, w, plans["b"])
+        assert notice.status_code == 201, notice.text
+        created = notice.json()
+        assert (created["level"], created["fee_amount"], created["principal_amount"],
+                created["total_amount"]) == (1, "0.00", "200.00", "200.00"), created
+        assert _stored_property(created) == second["property_b"]
+        # WEG A is paid in full: nothing open in its statement, nothing to demand.
+        assert await _march_statement(api, w, plans["a"]) == ("0.00", ["0.00"])
+        paid = await _march_notice(api, w, plans["a"])
+        assert paid.status_code == 422, paid.text
+        assert paid.json()["detail"] == (
+            "Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.")
+
+
+@pytest.mark.asyncio
+async def test_a_notice_counts_only_the_booked_payments_of_its_own_weg(ownership_world):
+    """Part payment, refund and reversal around the issue's case. WEG A: receipt 400.00 and refund 100.00. WEG B
+    (Hausgeld 200.00): a part payment of 150.00 and a receipt of 200.00 that is reversed (its Storno is a payment of
+    WEG B as well). Only the 150.00 of WEG B count, so 50.00 are open there."""
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    second = _add_second_weg(w)
+    account_a = _insert_account(w, w["property"], IBAN_A)
+    account_b = _insert_account(w, second["property_b"], IBAN_B)
+    _insert_owner_payment(w, account_a, w["property"], "IN", "400.00")
+    _insert_owner_payment(w, account_a, w["property"], "OUT", "100.00")
+    _insert_owner_payment(w, account_b, second["property_b"], "IN", "150.00")
+    reversed_receipt = _insert_owner_payment(w, account_b, second["property_b"], "IN", "200.00")
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        await create_owner(api, {**w, "unit": second["unit_b"]})
+        plan_b = await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")
+        reversal = await api.post(f"/api/payments/{reversed_receipt}/reverse", json={"note": "returned debit"})
+        assert reversal.status_code == 201, reversal.text
+        assert await _march_statement(api, w, plan_b) == ("50.00", ["50.00"])
+        notice = await _march_notice(api, w, plan_b)
+        assert notice.status_code == 201, notice.text
+        created = notice.json()
+        assert (created["level"], created["fee_amount"], created["total_amount"]) == (1, "0.00", "50.00"), created
+        assert _stored_property(created) == second["property_b"]
+
+
+@pytest.mark.asyncio
+async def test_two_units_of_the_owner_in_one_weg_are_one_demand_whatever_was_paid_in_another_weg(ownership_world):
+    """The owner holds both units of WEG B (Hausgeld 2400.00 a year, so 200.00 a month over the two lines) and has paid
+    400.00 for WEG A: the notice of WEG B demands the 200.00 of both units once."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    second = _add_second_weg(w)
+    unit_b2 = str(uuid.uuid4())
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea)
+            VALUES (%s,%s,%s,'2','WOHNUNG',100,100,1000)""", (unit_b2, str(w["org_a_id"]), second["property_b"]))
+    _insert_owner_payment(w, _insert_account(w, w["property"], IBAN_A), w["property"], "IN", "400.00")
+    async with ownership_client(w) as api:
+        for unit in (second["unit_b"], unit_b2):
+            await create_owner(api, {**w, "unit": unit})
+        plan_b = await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")
+        assert await _march_statement(api, w, plan_b) == ("200.00", ["200.00"])
+        notice = await _march_notice(api, w, plan_b)
+        assert notice.status_code == 201, notice.text
+        created = notice.json()
+        assert (created["level"], created["fee_amount"], created["total_amount"]) == (1, "0.00", "200.00"), created
+
+
+@pytest.mark.asyncio
+async def test_a_refund_booked_in_another_weg_is_not_part_of_a_notice_with_a_plan_of_this_weg(ownership_world):
+    """The case of review round 2 of #674: no scope, a draft plan of WEG A for 2027, a refund of 100.00 on the Hausgeld
+    of March 2026 booked for WEG B, and one earlier issued notice of March in A. A notice with the plan of A has no
+    item of A: it is refused (level 2 with 2.50 and 102.50, attributed to A, before #675). The notice for B is the
+    first one there: level 1 without a fee over 100.00."""
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    second = _add_second_weg(w)
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        plan_2026 = await _finalized_hausgeld_plan(api, w["property"], "4800.00")
+        earlier = await _march_notice(api, w, plan_2026)
+        assert earlier.status_code == 201, earlier.text
+        assert (earlier.json()["level"], earlier.json()["total_amount"]) == (1, "400.00"), earlier.json()
+        assert (await api.post(f"/api/dunning/{earlier.json()['id']}/issue")).status_code == 200
+        draft_2027 = await api.post("/api/economic-plans", json={
+            "property_id": w["property"], "plan_year": 2027, "period_start": "2027-01-01",
+            "period_end": "2027-12-31", "monthly_due_day": 6})
+        assert draft_2027.status_code == 201, draft_2027.text
+        _insert_owner_refund(w, second["property_b"], IBAN_B)
+
+        refused = await _march_notice(api, w, draft_2027.json()["id"])
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"] == (
+            "Für den ausgewählten Eigentümer gibt es im gewählten Zeitraum zum Stichtag keine überfälligen Beträge.")
+
+        other = await api.post("/api/dunning/owner", json={"owner_profile_id": w["seller"], **MARCH_NOTICE})
+        assert other.status_code == 201, other.text
+        created = other.json()
+        assert (created["level"], created["fee_amount"], created["total_amount"]) == (1, "0.00", "100.00"), created
+        assert _stored_property(created) == second["property_b"]
+
+
+@pytest.mark.asyncio
+async def test_the_scoped_notice_and_the_owner_statement_of_a_weg_show_the_same_open_amount(levy_db, levy_fixture):
+    """With an Abrechnungskreis per WEG: levy 3000.00 in A paid in full, levy 7000.00 in B part-paid with 2000.00."""
+    from tests.test_special_levy import client, create
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    other = await _second_weg(levy_db, ids, [(0, 1)])
+    async with client(ids, "actor") as api:
+        await create(api, ids, due_date="2026-06-15")
+        await create(api, other, due_date="2026-06-15", amount="7000.00")
+        await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-20")
+        await _pay_levy_share(api, other, 0, "2000.00", "2026-06-29")
+        balances = []
+        for weg in (ids, other):
+            statement = await api.get(f"/api/payments/mietkonto/owner/{ids['owners'][0]}", params={
+                "accounting_scope_id": str(weg["scope"]), "period_start": LEVY_JUNE[0], "period_end": LEVY_JUNE[1]})
+            assert statement.status_code == 200, statement.text
+            balances.append(statement.json()["balance"])
+        assert balances == ["0.00", "5000.00"]
+        notice = await _weg_notice(api, other, 0, "2026-06-30", (1, "0.00", "5000.00"), issue=False)
+        assert notice["principal_amount"] == balances[1]
+
+
+@pytest.mark.no_db
+def test_the_property_an_owner_account_reads_payments_for_comes_from_the_request_then_the_scope_then_the_plan():
+    from types import SimpleNamespace
+    from app.services.payment_service import PaymentService
+
+    asked, scope, plan = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    read = PaymentService.owner_payments_property
+    # A property asked for is read when the scope and the plan name the same one, or when they name none.
+    assert read(SimpleNamespace(property_id=asked), SimpleNamespace(property_id=asked), asked) == asked
+    assert read(SimpleNamespace(property_id=asked), None, asked) == asked
+    assert read(None, SimpleNamespace(property_id=asked), asked) == asked
+    assert read(None, None, asked) == asked
+    assert read(SimpleNamespace(property_id=scope), SimpleNamespace(property_id=plan)) == scope
+    assert read(None, SimpleNamespace(property_id=plan)) == plan
+    # Without a property, a scope and a plan the account is the owner's over every property.
+    assert read(None, None) is None
+
+
+@pytest.mark.no_db
+def test_an_owner_account_refuses_a_property_that_differs_from_its_scope_or_its_plan():
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    from app.services.payment_service import PaymentService
+
+    asked, other = uuid.uuid4(), uuid.uuid4()
+    read = PaymentService.owner_payments_property
+    for sphere, plan, detail in (
+        (SimpleNamespace(property_id=other), None, "Property differs from accounting scope"),
+        (SimpleNamespace(property_id=other), SimpleNamespace(property_id=asked), "Property differs from accounting scope"),
+        (None, SimpleNamespace(property_id=other), "Property differs from economic plan"),
+        (SimpleNamespace(property_id=asked), SimpleNamespace(property_id=other), "Property differs from economic plan"),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            read(sphere, plan, asked)
+        assert (refused.value.status_code, refused.value.detail) == (422, detail)
+
+
+@pytest.mark.no_db
+def test_an_owner_notice_takes_the_property_its_payments_were_read_for_or_else_the_one_of_the_payments_it_consists_of():
+    from fastapi import HTTPException
+    from types import SimpleNamespace as Row
+    from app.services.dunning_service import DunningService
+
+    a, b = uuid.uuid4(), uuid.uuid4()
+    march = [Row(period_year=2026, period_month=3, payment_type="HAUSGELD_VORSCHUSS")]
+
+    def payment(property_id, *, month=3, status="booked", reversed_by_id=None, reverses_id=None):
+        return Row(property_id=property_id, period_year=2026, period_month=month, payment_type="HAUSGELD_VORSCHUSS",
+                   status=status, reversed_by_id=reversed_by_id, reverses_id=reverses_id)
+
+    owned = DunningService._owner_notice_property
+    # A property the payments were read for is the property of the notice, whatever the payments are.
+    assert owned(a, march, [payment(b)]) == a
+    # Without one, the booked payments that make up the overdue items name it; the others name nothing.
+    assert owned(None, march, [payment(b)]) == b
+    ignored = [payment(a, month=4), payment(a, status="draft"), payment(a, reversed_by_id=uuid.uuid4()),
+               payment(a, reverses_id=uuid.uuid4())]
+    assert owned(None, march, [payment(b), *ignored]) == b
+    # Payments of several properties, or none, belong to no one property: refused.
+    for payments in ([payment(a), payment(b)], ignored, []):
+        with pytest.raises(HTTPException) as refused:
+            owned(None, march, payments)
+        assert refused.value.status_code == 422
+
+
+# ===========================================================================
+# An owner notice names its creditor and the administrator who writes for it (#799)
+# ===========================================================================
+async def _owner_creditor_letter(api, levy_db, ids):
+    """An issued owner notice of the levy fixture's WEG in Gartenstraße 5 (owner Erika Meier) and its PDF text."""
+    from tests.test_special_levy import create
+
+    await levy_db.execute(text("UPDATE property SET name='Gartenstraße 5', street='Gartenstraße 5', "
+                               "zip_code='10115', city='Berlin' WHERE id=:property"), ids)
+    await levy_db.execute(text("UPDATE person SET first_name='Erika', last_name='Meier' "
+                               "WHERE id=(SELECT person_id FROM owner_profile WHERE id=:owner)"),
+                          {"owner": ids["owners"][0]})
+    await levy_db.commit()
+    await create(api, ids, due_date="2026-06-15")
+    notice = await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"))
+    pdf = await api.get(f"/api/dunning/{notice['id']}/pdf")
+    assert pdf.status_code == 200, pdf.text
+    return notice, " ".join(_pdf_text(pdf.content).split())
+
+
+@pytest.mark.asyncio
+async def test_an_issued_owner_notice_names_the_community_and_the_organization_that_represents_it(levy_db, levy_fixture):
+    from tests.test_special_levy import client
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    organization = await levy_db.scalar(text("SELECT name FROM organization WHERE id=:org"), ids)
+    assert organization
+    async with client(ids, "actor") as api:
+        notice, letter = await _owner_creditor_letter(api, levy_db, ids)
+    # The community is the property; the administrator who writes for it is the organization that issued.
+    assert "Gemeinschaft der Wohnungseigentümer Gartenstraße 5, 10115 Berlin" in letter
+    assert f"vertreten durch {organization}" in letter
+    assert "Erika Meier" in letter
+
+
+@pytest.mark.asyncio
+async def test_an_issued_owner_notice_keeps_its_creditor_when_the_property_or_the_organization_is_renamed(
+        levy_db, levy_fixture):
+    from tests.test_special_levy import client
+    ids = levy_fixture
+    await _grant_levy_actor(levy_db, ids)
+    organization = await levy_db.scalar(text("SELECT name FROM organization WHERE id=:org"), ids)
+    try:
+        async with client(ids, "actor") as api:
+            notice, letter = await _owner_creditor_letter(api, levy_db, ids)
+            assert "Gemeinschaft der Wohnungseigentümer Gartenstraße 5, 10115 Berlin" in letter
+            assert f"vertreten durch {organization}" in letter
+            await levy_db.execute(text("UPDATE property SET name='Birkenweg 1', street='Birkenweg 1', "
+                                       "zip_code='80331', city='München' WHERE id=:property"), ids)
+            await levy_db.execute(text("UPDATE organization SET name='Neue Verwaltung KG' WHERE id=:org"), ids)
+            await levy_db.commit()
+            again = await api.get(f"/api/dunning/{notice['id']}/pdf")
+        assert " ".join(_pdf_text(again.content).split()) == letter
+        assert "Birkenweg" not in letter and "Neue Verwaltung" not in letter
+    finally:
+        await levy_db.execute(text("UPDATE organization SET name=:name WHERE id=:org"), {**ids, "name": organization})
+        await levy_db.commit()
+
+
+@pytest.mark.asyncio
+async def test_an_issued_tenant_notice_names_neither_a_community_nor_a_representative(client_a_admin, m7_seed, rent_db):
+    created = await client_a_admin.post("/api/dunning/tenant", json=_m7_draft_body(m7_seed))
+    assert created.status_code == 201, created.text
+    notice_id = created.json()["id"]
+    assert (await client_a_admin.post(f"/api/dunning/{notice_id}/issue")).status_code == 200
+
+    await _set_org(rent_db, m7_seed["org_a_id"])
+    values = await rent_db.scalar(
+        text("SELECT frozen_display_names->'values' FROM dunning_notice WHERE id=:id"), {"id": uuid.UUID(notice_id)})
+    assert not values.get("weg_property") and not values.get("organization_name")
+    letter = " ".join(_pdf_text((await client_a_admin.get(f"/api/dunning/{notice_id}/pdf")).content).split())
+    assert "Gemeinschaft der Wohnungseigentümer" not in letter and "vertreten durch" not in letter
+    assert "auf das folgende Konto" in letter and M7_IBAN in letter
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("management_type,has_community", [
+    ("WEG", True), ("MISCH", True), ("SEV", False), ("MIET", False)])
+async def test_an_owner_notice_names_a_community_only_for_a_property_managed_as_one(
+        ownership_world, management_type, has_community):
+    """Owner payments can be booked on any property, so an owner notice can belong to a rental or a single-owner
+    (SEV) property: only a WEG or a mixed property has a community of owners to name as creditor."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.test_ownership_change import create_owner, ownership_client
+
+    w = ownership_world
+    async with ownership_client(w) as api:
+        await create_owner(api, w)
+        with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+            cur.execute("UPDATE property SET management_type=%s, name='Haus Birke', street='Gartenstraße 5', "
+                        "zip_code='10115', city='Berlin' WHERE id=%s", (management_type, w["property"]))
+        _insert_owner_refund(w, w["property"], IBAN_A)
+        created = await api.post("/api/dunning/owner", json={"owner_profile_id": w["seller"], **MARCH_NOTICE})
+        assert created.status_code == 201, created.text
+        notice = created.json()
+        assert _stored_property(notice) == w["property"]
+        assert (await api.post(f"/api/dunning/{notice['id']}/issue")).status_code == 200
+        pdf = await api.get(f"/api/dunning/{notice['id']}/pdf")
+    assert pdf.status_code == 200, pdf.text
+    letter = " ".join(_pdf_text(pdf.content).split())
+    assert "seller T26 synthetic" in letter and "100,00" in letter
+    if has_community:
+        assert "Gemeinschaft der Wohnungseigentümer Haus Birke, Gartenstraße 5, 10115 Berlin" in letter
+        assert "vertreten durch T26 synthetic" in letter
+    else:
+        assert "Gemeinschaft der Wohnungseigentümer" not in letter
+        assert "vertreten durch" not in letter and "Gläubiger" not in letter
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frozen", [
+    # Issued before the creditor was frozen: the block holds the addressee only.
+    {"schema_version": 1, "values": {"person_name": "Erika Meier", "person_address": "", "organization_name": ""}},
+    # Issued before names were frozen at all: they are read live, and the live values never name a creditor.
+    None,
+])
+async def test_an_owner_notice_issued_before_the_creditor_was_frozen_renders_without_one(frozen):
+    from types import SimpleNamespace
+    from app.services.dunning_service import DunningService
+
+    service = DunningService(None, uuid.uuid4(), uuid.uuid4())
+
+    async def name(notice):
+        return "Erika Meier"
+
+    async def address(notice):
+        return ""
+
+    service.resolve_person_name, service.resolve_person_address = name, address
+    names = await service.render_display_names(SimpleNamespace(status="issued", frozen_display_names=frozen))
+    assert (names.person_name, names.weg_property, names.organization_name) == ("Erika Meier", "", "")
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("name,street,zip_code,city,expected", [
+    ("Birkenhof", "Gartenstraße 5", "10115", "Berlin", "Birkenhof, Gartenstraße 5, 10115 Berlin"),
+    # A property named after its street is not said twice.
+    ("Gartenstraße 5", "Gartenstraße 5", "10115", "Berlin", "Gartenstraße 5, 10115 Berlin"),
+    ("Gartenstraße 5", "Gartenstraße 5", "", "", "Gartenstraße 5"),
+    # A name that only begins like the street keeps its place: it names the property, not the street.
+    ("Garten", "Gartenstraße 5", "10115", "Berlin", "Garten, Gartenstraße 5, 10115 Berlin"),
+    ("Gartenstraße", "Gartenstraße 5", "", "", "Gartenstraße, Gartenstraße 5"),
+    ("Birkenhof", "", "10115", "Berlin", "Birkenhof, 10115 Berlin"),
+    ("Birkenhof", "", "", "", "Birkenhof"),
+])
+def test_the_community_is_designated_by_the_name_and_the_address_of_its_property(name, street, zip_code, city, expected):
+    from types import SimpleNamespace
+    from app.services.dunning_service import DunningService
+
+    prop = SimpleNamespace(name=name, street=street, zip_code=zip_code, city=city)
+    assert DunningService._weg_designation(prop) == expected

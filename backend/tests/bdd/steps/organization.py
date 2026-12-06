@@ -7,11 +7,13 @@ created for that organization.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 from pytest_bdd import given, parsers, then, when
 
+from tests.bdd.steps.second_factor import finish_sign_in
 from tests.bdd.steps.records import (
     create_bank_account,
     create_person,
@@ -190,6 +192,42 @@ def user_opens_periods(world, organization):
     world.act("GET", f"/api/properties/{record.id}/settlement-periods", params={"year": 2025})
 
 
+@when(parsers.parse('the administrator of "{organization}" tries to create one user with an own-organization address and one with Alpha\'s administrator address'))
+def reuse_signin_addresses(world, organization):
+    def owner_address(administrator):
+        staff = world.send(administrator, "GET", "/api/users")
+        assert staff.status_code == 200, world.describe_response()
+        return next(user["email"] for user in staff.json() if user["role"] == "OWNER_ADMIN")
+
+    beta = world.administrator_of(organization)
+    world.data["alpha_signin_address"] = owner_address(world.administrator_of("Verwaltung Alpha"))
+    world.data["reused_receipts"] = []
+    for address in (owner_address(beta), world.data["alpha_signin_address"]):
+        answer = world.send(beta, "POST", "/api/users", json={
+            "email": address, "password": "reused-address-password",
+            "display_name": "Reused address", "role": "CLERK",
+        })
+        world.data["reused_receipts"].append((answer.status_code, answer.json()))
+
+
+@then("both attempts are refused with the same generic receipt")
+def reused_addresses_refused_generically(world):
+    own, foreign = world.data["reused_receipts"]
+    assert own[0] == 409, own
+    assert foreign == own, (
+        "The cross-organization attempt must be indistinguishable from an "
+        f"own-organization duplicate: {foreign} != {own}"
+    )
+
+
+@then("Alpha's administrator can still sign in")
+def alpha_administrator_still_signs_in(world):
+    answer = world.send(world.anonymous, "POST", "/api/auth/login", json={
+        "email": world.data["alpha_signin_address"], "password": "testpass1234",
+    })
+    assert answer.status_code == 200, world.describe_response()
+
+
 @when("the administrator signs in again")
 def administrator_signs_in_again(world):
     session = world.act("GET", "/api/auth/session")
@@ -198,6 +236,7 @@ def administrator_signs_in_again(world):
     assert users.status_code == 200, world.describe_response()
     email = next(user["email"] for user in users.json() if user["id"] == session.json()["user_id"])
     answer = world.send(world.anonymous, "POST", "/api/auth/login", json={"email": email, "password": "testpass1234"})
+    answer = finish_sign_in(world, world.anonymous, answer)
     assert answer.status_code == 200, world.describe_response()
     world.actor = world.anonymous
 
@@ -261,3 +300,83 @@ def household_retained(world):
     assert all(r.status_code == 404 for r in world.data['household_refusals'])
     response = world.look(world.administrator_of('Verwaltung Alpha'), f"/api/units/{world.data['household_unit']}/household")
     assert response.json() == ANNA_HOUSEHOLD
+
+
+@given("an owner's ownership entry for a unit belongs to Verwaltung Alpha")
+def ownership_entry_alpha(world):
+    from tests.settlement_period_support import create
+    api = world.administrator_of('Verwaltung Alpha')
+    parent = world.run(create(api, '/api/properties', {'name': 'Ownership isolation', 'management_type': 'WEG', 'mea_denominator': 1000}))
+    unit = world.run(create(api, '/api/units', {'property_id': parent['id'], 'number': '1', 'usage_type': 'WOHNUNG', 'mea': '1000'}))
+    person = world.run(create(api, '/api/persons', {'first_name': 'Olga', 'last_name': 'Eigentuemer'}))
+    owner = world.run(create(api, '/api/owner-profiles', {'person_id': person['id']}))
+    entry = world.run(create(api, '/api/ownership', {'unit_id': unit['id'], 'owner_profile_id': owner['id'],
+                                                     'valid_from': '2026-01-01', 'mea_share': '30'}))
+    world.data['ownership_entry'] = (unit['id'], entry)
+
+
+@when("Verwaltung Beta tries to correct that ownership entry")
+def ownership_entry_foreign(world):
+    _, entry = world.data['ownership_entry']
+    beta = world.administrator_of('Verwaltung Beta')
+    world.data['ownership_refusals'] = [
+        world.send(beta, 'POST', f"/api/ownership/{entry['id']}/correction", json={'valid_from': '2026-01-01', 'mea_share': '50'}),
+        world.send(beta, 'PATCH', f"/api/ownership/{entry['id']}", json={'valid_to': '2026-06-30'})]
+
+
+@then("the ownership entry is not found and Verwaltung Alpha's entry stays as entered")
+def ownership_entry_unchanged(world):
+    unit, entry = world.data['ownership_entry']
+    assert all(response.status_code == 404 for response in world.data['ownership_refusals'])
+    rows = world.look(world.administrator_of('Verwaltung Alpha'), f'/api/ownership?unit_id={unit}').json()
+    assert [(row['id'], row['valid_to'], Decimal(row['mea_share']), row['corrected_at']) for row in rows] == [
+        (entry['id'], None, Decimal(30), None)]
+
+
+@given("a hosted signup's legal document assent belongs to Verwaltung Alpha")
+def alpha_legal_assent(world):
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT u.id, o.id FROM "user" u JOIN organization o ON o.id=u.organization_id '
+                       "WHERE u.email='admin@alpha.de'")
+        user_id, org_id = cursor.fetchone()
+        cursor.execute("INSERT INTO legal_document_assent(organization_id,user_id,document,version,assented_at)"
+                       " VALUES (%s,%s,'TERMS','2026-11-13','2026-11-13T10:00:00+00'),"
+                       " (%s,%s,'AV','2026-11-13','2026-11-13T10:00:00+00')", (org_id, user_id, org_id, user_id))
+    world.data['alpha_assent_admin'] = 'Admin Alpha'
+
+
+@when("Verwaltung Beta asks for the legal document assents")
+def beta_reads_legal_assents(world):
+    world.data['beta_assents'] = world.look(world.administrator_of('Verwaltung Beta'), '/api/organizations/legal-assents')
+
+
+@then("Verwaltung Beta sees none of Alpha's assents and Alpha keeps its own")
+def beta_sees_no_assents(world):
+    answer = world.data['beta_assents']
+    assert answer.status_code == 200, world.describe_response()
+    assert answer.json() == [], answer.json()
+    own = world.look(world.administrator_of('Verwaltung Alpha'), '/api/organizations/legal-assents')
+    assert own.status_code == 200, world.describe_response()
+    entries = {entry['document']: entry for entry in own.json()}
+    assert set(entries) == {'TERMS', 'AV'}
+    assert all(entry['version'] == '2026-11-13' and entry['admin_name'] == 'Admin Alpha' for entry in entries.values())
+    assert world.data['alpha_assent_admin'] not in answer.text
+
+
+@when("a clerk of Verwaltung Alpha asks for the legal document assents")
+def clerk_reads_legal_assents(world):
+    from tests.bdd.steps.browser_common import signed_in_client
+    clerk = signed_in_client(world, 'clerk@alpha.de', 'testpass1234')
+    try:
+        world.data['clerk_assents'] = world.look(clerk, '/api/organizations/legal-assents')
+    finally:
+        world.run(clerk.aclose())
+
+
+@then("the clerk is refused and the administrator still sees the assents")
+def clerk_refused(world):
+    assert world.data['clerk_assents'].status_code == 403, world.describe_response()
+    own = world.look(world.administrator_of('Verwaltung Alpha'), '/api/organizations/legal-assents')
+    assert own.status_code == 200 and len(own.json()) == 2, own.text

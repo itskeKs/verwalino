@@ -3,7 +3,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from tests.test_financial_scope_boundary import worker_tenant, scope_seed, financial_fixture  # noqa: F401
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant, scope_seed as scope_seed, financial_fixture
 from tests.test_scoped_account_statements import client, mutate
 from tests.test_scope_payment_reconciliation import read_value
 
@@ -94,7 +94,7 @@ async def test_pause_fences_scoped_invoice_jobs_but_retains_unclassified_compati
     from app.core.db import get_worker_session_factory, set_tenant_context
     from app.services.invoice_processing_service import InvoiceProcessingService as LiveInvoiceProcessingService
     from app.core.extraction import ExtractionResult
-    from app.core.invoice_ocr import outcome
+    from app.core.invoice_pdf import outcome
 
     class InvoiceProcessingService(LiveInvoiceProcessingService):
         async def finish(self, claim, result):

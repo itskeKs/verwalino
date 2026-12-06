@@ -27,7 +27,7 @@ imports run in the declaration worker, using
 the same image digest, staging documents and independent worker database credentials
 and session secret. The worker joins the private backend and its own project-scoped
 `egress` network for provider access, never the proxy network; it publishes no ports.
-Invoice extraction remains disabled (`HV_INVOICE_EXTRACTION_ENABLED: "false"`).
+The declaration worker also processes invoices, under the same `HV_INVOICE_EXTRACTION_ENABLED` switch as the app (default on).
 Both databases are named `hausverwaltung` **inside separate
 containers**; this is not the legacy Compose project of that name.
 
@@ -184,7 +184,11 @@ checkout or changing its config. It starts the staging database and, when the ex
 file defines a declaration worker, stops the app and worker together before migration.
 Otherwise, it stops only the app through Compose and stops any running newer worker by its
 staging project and service labels before migration; that worker is not restarted.
-It then migrates, recreates the app, waits for health and probes readiness inside the container.
+It then migrates, recreates the app, waits for health and probes readiness inside the container,
+repeating the probe up to 24 times (3 s timeout, 3 s pause, 141 s at most) because the first answer
+right after "healthy" can be slow; without an answer in that time the deploy fails at
+"staging health check", names the bound and the last error (`timeout`, `connection refused` or
+`HTTP <status>`) and neither starts the worker nor records the digest.
 If defined, it starts the declaration worker and waits for its health. Only after the app and
 any defined worker are healthy does it atomically record the digest and SHA in
 `.env.staging`. Logs print the previous successful staging SHA/image and live in

@@ -41,7 +41,7 @@ Status: **Draft for confirmation by the human — no application code, no migrat
 | `bank_account` (M1 anchor): `organization_id`, `property_id`, `account_type` (`LAUFEND`/`RUECKLAGE`/`KAUTION`), IBAN/BIC/bank — **no** balance/booking columns (model comment: "model anchor: schema + FK only; full implementation in M6") | **Pivot of the segregation of funds** (ADR-0010). M6 adds **no** balance field to `bank_account` — balances stay **derived** from `payment` (§1.1). |
 | `settlement_run.advance_payments_total` (`NUMERIC(14,2)`) + `advance_payments_source` (`String(12)`, `MANUAL`\|`DERIVED`, listed as a frozen column in the immutability trigger, migration `0011`) | **The prepared bridge.** M6 sets `DERIVED` and fills `advance_payments_total` from payments (§6). **No schema break** — the columns exist and are frozen from `finalized` on. |
 | `lease_agreement` (temporal, EXCLUDE per unit, `base_rent`, `advance_payment`, `valid_from`/`valid_to`) | **Expected-amount source for tenants** (base rent + operating cost advance payment), monthly basis, day-accurate partial months (§2). |
-| `economic_plan_line(line_type='OWNER_ADVANCE')` with `owner_profile_id`, `unit_id`, `planned_amount` (annual), `monthly_amount` (monthly, ADR-0007 E4-3b) | **Expected-amount source for owners** (Hausgeld advance (Hausgeld-Vorschuss)) from the **finalized** economic plan (Wirtschaftsplan): annual `planned_amount` split into twelve installments (§2.2); `monthly_amount` remains a stored plan value, not the expected-amount source. |
+| `economic_plan_line(line_type='OWNER_ADVANCE')` with `owner_profile_id`, `unit_id`, `planned_amount` (annual), `monthly_amount` (monthly, ADR-0007 E4-3b) | **Expected-amount source for owners** (Hausgeld advance (Hausgeld-Vorschuss)) from the **finalized** economic plan (Wirtschaftsplan): annual `planned_amount` split into one installment per plan month, at most twelve (§2.2); `monthly_amount` remains a stored plan value, not the expected-amount source. |
 | WEG service: `WegComputeExtras.paid_advances: list[ManualOwnerAdvance]` (per owner, **informational**, MANUAL) and `OwnerAdvanceInput(plan_advance_total)` (expected amount from plan); balance = `actual − expected(plan)` (ADR-0007), `paid_advances` **separate** | M6 replaces the **MANUAL** `paid_advances` with **DERIVED** ones from payments (§6.3). **The settlement balance remains `actual−expected(plan)` — payments do NOT flow into it** (informational payment status only). |
 | `cost_entry` pattern: `status` (`draft`→`confirmed`) + `superseded_by_id` (forward pointer) + ADR-0003 trigger (`status='confirmed'` freezes) + reversal as a new version | **1:1 template for `payment`**: `status` (`draft`→`booked`), `reversed_by_id`, ADR-0003 trigger (`status='booked'` freezes), correction = reversal + rebooking (ADR-0009). |
 | RLS pattern (`ENABLE`+`FORCE`, four policies, `NULLIF(current_setting('app.current_org_id', true),'')::uuid`, fail-closed, migration `0010`/`0014`) | `payment` gets exactly this pattern (analogous migration). |
@@ -108,9 +108,9 @@ A `payment` row is **one recorded money movement** (inflow or outflow) against a
 | `status` | `String(12) NOT NULL DEFAULT 'draft'` | `draft` (recording, editable) \| `booked` (booked, frozen). CHECK. Freeze condition: `booked`. |
 | `booked_at` | `TIMESTAMPTZ NULL` | Time of booking. |
 | `booked_by` | `UUID NULL` FK→`user` (`SET NULL`) | Who booked (audit). |
-| `reverses_id` | `UUID NULL` FK self (`RESTRICT`) | for a **reversal payment**: points to the reversed original payment. |
-| `reversed_by_id` | `UUID NULL` FK self (`RESTRICT`) | for the **reversed** payment: points to the reversal row (forward pointer, E-4 convention like `superseded_by_id`). |
-| `retention_until` | `DATE NULL` | Retention anchor (8 years, architecture.md §3.3 / ADR-0003 #3) — booking voucher retention; GDPR (DSGVO) interlocking (§5). |
+| `reverses_id` | `UUID NULL` composite FK self `(organization_id, reverses_id)` → `payment(organization_id, id)` (`RESTRICT`, migration 0206) | for a **reversal payment**: points to the reversed original payment of the same organization. |
+| `reversed_by_id` | `UUID NULL` composite FK self `(organization_id, reversed_by_id)` → `payment(organization_id, id)` (`RESTRICT`, migration 0206) | for the **reversed** payment: points to the reversal row of the same organization (forward pointer, E-4 convention like `superseded_by_id`). |
+| `retention_until` | `DATE NULL` | Retention anchor (8 years, architecture.md §3.3 / ADR-0003 #3) — booking voucher retention; GDPR (DSGVO) interlocking (§5). Set once when the row becomes `booked`: 31 December of the anchor year + 8 years. The anchor of a booked payment is its `value_date`; the anchor of a reversal row is the later of the original's `value_date` and its own booking date (`booked_at`, UTC), see §5. |
 | `note` | `String(500) NULL` | Payment reference/note (e.g. original transfer text, where entered manually). |
 | `created_at`/`updated_at` | `TIMESTAMPTZ` | as everywhere. |
 
@@ -156,6 +156,16 @@ open_item(person, period, type) = expected(person, period, type)  −  Σ assign
 ```
 
 - **Soll** (expected amount) is itself derived (§2): from `lease_agreement`/`economic_plan`, monthly basis. **Ist** (actual) is `Σ amount` of the `booked`, **non-reversed** `payment` rows with the same type/period/person.
+- **Accounting scopes and a lease's Ist (#803):** a rent statement (`PaymentService.tenant_statement_in_current_scope`, which the lease statement, open items, tenant dunning, bank matching and the deadline monitor all call) counts **every** booked payment of the lease for the period, whichever accounting scope's account received it (the payments of the complete calendar years the period touches take part in the set-off of a surplus, see the next point). The selected scope still decides whether the caller may open the lease and the period; it does not decide what the lease owes. The payments the caller cannot read through the scope come from the database function `lease_payments_outside_scope` (0194) as amounts with their type, direction, assigned month and value date, never with id, account, counterparty or text, and are shown as one summed amount (`other_scope_ist`, “davon Zahlungen aus anderen Abrechnungskreisen” in Mietkonto, absent when none counts). They follow the same rules as any payment of the lease: booked, not reversed and not a reversal, no deposit (`KAUTION`), assigned to a month of a calendar year the requested period touches, `OUT` reducing. A booked payment of the lease that belongs to no scope counts the same way. Hausgeld payments belong to owners and never reach a lease. Overlapping rental scopes are not refused. Owner accounts and WEG statements keep their own property's payments (#675). The same rule holds for the other two places that compute an amount of a lease (#805): the **cumulative arrears of the dashboard** (`DashboardKpiService`, which reads the payments of other scopes for all its leases in one query through `PaymentRepository.list_outside_scope_for_leases`, the same function) equal the open items of the same scope and date, and the **advance credit of a Nebenkosten statement** (`PaymentService._nk_advance_inputs`, NK and HK advances) credits an advance booked into another scope's account by the month it is assigned to and is reconciled with what every finalized statement of the lease froze, whichever scope it belongs to (`PaymentService.nk_advance_credits_for_period`, which reads the frozen credits through `lease_frozen_advance_credits`, 0216, as amounts per year and month only), so no advance is credited twice across scopes or left uncredited: not by statements of disjoint periods after a refund, a reversal, a payment booked after the statement froze its month at 0.00 (#995) or a changed lease end, and not by statements of identical bounds, where the second credits only what the first did not freeze (a database guard refuses overlapping, non-identical periods across scopes, 0182). The dashboard's receipts of the month and its unassigned amount remain what the selected scope itself received. A test (`test_every_lease_amount_of_the_services_counts_the_payments_of_every_scope`) fails when a service reads a lease's payments through the selected scope only and does not also ask for those of other scopes. A second test (`test_no_other_code_reads_the_frozen_advance_credits_of_the_snapshots`) fails when code other than the statement that writes the frozen breakdown reads it, which would reconcile a credit with the statements of one scope only.
+- **Set-off of a surplus on a lease (#806):** what a position was paid beyond its Soll settles the oldest due open position **of the same calendar year and the same payment type** (owner decision of 2026-11-23, „Je Jahr und Art“; it narrows the one of 2026-11-22), so that the open items, the rent account, the bank matching, the deadline monitor and a tenant dunning notice read the same positions. A surplus of rent settles the oldest due open rent of that year, a surplus of an operating advance the oldest due open operating advance of that year, a surplus of a heating advance the oldest due open heating advance of that year. The pure engine does it in `account_statement(…, set_off_surplus=True, period=…)` after the allocation per month and type; only the tenant statement asks for it. The operating-cost settlement does not read the statement (it sums the booked advance payments per type) and is untouched: the money a surplus moves stays within its type and year, so the settlement's advance sums and this set-off never count the same money differently.
+  - **Which types take part:** only the payment types that have a Soll in the tenant statement, the lease's periodic rent and advance payments: `KALTMIETE`, `NK_VORAUSZAHLUNG` and `HK_VORAUSZAHLUNG` (`TENANT_SOLL_TYPES` in `engine/mietkonto.py`, next to `tenant_expected_charges` that charges exactly these; a test fails when the two differ), each type within itself. A payment of any other type on a lease, a `NACHZAHLUNG` (the balance of a settlement) or a `KAUTION`, has no Soll in the statement: it is no money paid beyond a charge, so it never feeds a surplus, and a refund of such a type is no charge a surplus was meant for, so it is never settled by one. A `NACHZAHLUNG` stays a position of its own (a credit of what was paid); a deposit is not part of the statement at all.
+  - **Which year:** the year of a position is the calendar year of its month. A payment without an assigned year counts in the year of its value date (one without a value date in no year and settles nothing). A payment assigned to a year without a month is a credit of that year. A statement reads the complete calendar years its period touches, the positions of the lease as the lease defines them (a lease that begins or ends inside a month shortens it, the edge of the requested period does not), and every booked payment assigned to those years. It computes no other year: the Soll and the payments it works on are those of the years of the period, so the work of a statement grows with the years the period names and not with the age of the lease (the payments of the lease are loaded by the one query they always were, and only filtered in memory).
+  - **What is not set off, and what the manager does:** nothing is set off across the year end, between rent and advance payments, or between operating and heating advances. A surplus that is larger than the due debt of its year and type, or that finds no due open position of its type in its year, stays visible as a credit (negative open amount) of the position that holds it, and no position goes below zero by a set-off. Example: December 2025 rent unpaid and 1.000,00 EUR paid for January 2026 (500,00 EUR owed): the 500,00 EUR over stay a credit of January 2026 and a notice over 2025 still demands December's 500,00 EUR; the manager rebooks the payment if it was meant for December (a booked payment is reversed and booked again for the month and type it was meant for), or refunds the credit (a payment with direction `OUT`). The sentence that a notice never demands more than the lease owes therefore holds per calendar year and payment type, not over the lease.
+  - **Which positions:** the open positions of that year and type that are due at the reference date of the calculation (`as_of`: the cutoff of the rent account, the reference date of a notice or of the deadline monitor, otherwise today), the oldest due date first. A position that is not yet due is not settled early and does not become arrears earlier. Every reader passes its own reference date; a reading at today's date instead of the reference date settles nothing that is due only between the two (tests: `test_dunning_lease_set_off.py`).
+  - **Which surplus:** a negative open amount of a position of a type that takes part, the oldest money first, by the value date of the payment that produced it. A refund (`OUT`) reduces what was paid on its position and with it the surplus, the latest money first; a surplus that a refund takes back settles nothing. A refund booked for a month where nothing is owed is itself an open position (soll 0,00, open > 0) that a surplus of its type and year can settle; a refund without an assigned year is no position of a year and is not settled.
+  - **What the period shows:** the requested period only selects which of the positions are listed: the months it names, and the positions it lists are the ones left open after the set-off. The set-off reads every month in full, so a payment of a whole month is never taken for a surplus because the period ends or starts inside that month; the row of such an edge month shows the Soll of the period itself, day-accurate as a statement over a part of a month always showed it (§2.1), against the Ist the set-off left on the month. Soll stays; Ist and the open amount move from the position that was paid too much to the position it settles, so `open = Soll − Ist` holds on every listed row. The totals of the statement (`soll_total`, `ist_total`, `balance`) and the due and not yet due balance add up the listed rows, so the rows, „Saldo“ and „Rückstand“ always agree; for the whole of the years touched they are what was charged and paid. A view of one calendar year depends on no month of another year. For 500,00 EUR rent and 100,00 EUR advance a month in 2025 and 1.000,00 EUR booked as Kaltmiete for June, the open items of 2025 show 6.200,00 EUR (12 × 600,00 − 1.000,00): January's rent and June's rent read „ausgeglichen“, January's advance and the other months stay open; the notices over January to May (2.500,00 EUR) and June to December (3.700,00 EUR) add up to the notice over the year. With 850,00 EUR rent and no advance they show 9.200,00 EUR; January stays open with 700,00 EUR. The same lease since January 2024 with nothing paid for 2024 shows the same 6.200,00 EUR for 2025: 2024 takes nothing of it. The dashboard and the owner statements (Hausgeld, special levies) do not set off: the dashboard reads totals only, and an owner's credit stays on its position. A payment without an assigned year counts in the set-off in the year of its value date, whichever period is read, and is listed only with a period that holds its value date: the payments of one year that the period holds are one position, those it does not hold and those of another year are positions of their own, so the notices over the parts of a year add up for a refund without a year too (rent 500,00 EUR a month in 2025, every month paid, 300,00 EUR paid back without a year on 10.06.2025: the year demands 300,00 EUR, January to May nothing, June to December 300,00 EUR).
+  - **Interest** runs on what is left after the set-off. A position that a surplus settled bears interest on the settled part only until the value date of the payment that produced the surplus, as on a partial payment on that day; a surplus that was there before the due date causes no interest at all. Notices over parts of a year bear together the interest of one notice over the year.
+  - **Issued notices** keep their stored amounts, positions and PDF; only notices and previews made afterwards use the set-off.
 - `open_item` is computed as a **pure function** (`app/engine/mietkonto.py`) and delivered via a **read-only API endpoint** (list per person/property). No row is materialized per month, there is no generation job, and no second truth that could drift.
 - **M7 delimitation (no anticipation):** Dunning levels/history (M7) need a per-item anchor (a dunning status "sticks" to a specific overdue item). M6 supplies the *computed* overdue items as input; whether M7 materializes a small persisted dunning/status record from them (referencing person/period/type) is **[§18/domain F6-1]** and M7's concern. **M6 does not decide the dunning persistence.**
 
@@ -174,7 +184,7 @@ monthly expected without rate change = valid base rent + valid operating and hea
                                        (lease_agreement + lease_rent_change)
 ```
 
-- **Effective-date changes (Phase 2, T23):** `lease_rent_change` adds complete base rent/operating/heating rates without overwriting the original contract amounts. Each rate applies from its effective date inclusive; the last previous rate also continues to apply when a query begins later. Several daily segments are summed exactly per month/component and only then rounded; constant rates keep the existing largest-remainder partial-month logic. Example March 2026: 700 EUR through March 14, 750 EUR from March 15 yields 727.42 EUR base rent, operating costs 150 EUR unchanged. History append-only, effective dates unique per lease; organization/parent RLS and prepare permissions apply, financial lock before lease lock. Existing bookings/final snapshots remain unchanged.
+- **Effective-date changes (Phase 2, T23):** `lease_rent_change` adds complete base rent/operating/heating rates without overwriting the original contract amounts. Each rate applies from its effective date inclusive; the last previous rate also continues to apply when a query begins later. Several daily segments are summed exactly per month/component and only then rounded to the cent, commercially (a half cent rounds up, `round_money`, ADR-0005); constant rates keep the existing largest-remainder partial-month logic. Example March 2026: 700 EUR through March 14, 750 EUR from March 15 yields 727.42 EUR base rent, operating costs 150 EUR unchanged. Example February 2026: 650.00 EUR through February 14 and 700.01 EUR from February 15 gives (14 × 650.00 + 14 × 700.01) / 28 = 675.005, so the Soll is 675.01 EUR. The Soll is derived on every read (ADR-0009), so a statement shows the rounded value for every month at once; stored documents (dunning notices, finalized settlements) keep the figures they were issued with. History append-only, effective dates unique per lease; organization/parent RLS and prepare permissions apply, financial lock before lease lock. Existing bookings/final snapshots remain unchanged.
 - **Operation (Phase 2, T24):** Every lease history in the unit shows original rates and changes with their source; "Miete ändern ab …" ("Change rent from …") records the full valid base rent/operating/heating rate. The date must lie within the contract limits displayed inclusively, cent-exact strings up to `Numeric(14,2)`, no floating-point arithmetic. Write roles can add entries, READ_ONLY can only read; load/server errors are visible, inputs are kept and the dialog is locked against double actions/closing during the POST. The browser acceptance run demonstrates unchanged original data after reload and 24 tenant ledger items with an annual expected amount of 10,650 EUR for +50 EUR from April 1, 2026.
 - **Letters and lease documents (#219):** The shared `rate_on` resolver supplies the base rent and both advances valid on the document date, inclusive of that day's change. The built-in contract and `vertrag.mietaufstellung` show separate **Betriebskosten-Vorauszahlung** and **Heizkosten-Vorauszahlung** lines for explicit separate rates or legacy rates with positive heating, plus **Monatliche Gesamtmiete** (750 + 150 + 90 = 990 EUR). Existing `vertrag.vorauszahlung` templates also expand to those advance/total lines for positive heating. A legacy rate with zero heating keeps its single-amount text; unchanged leases preserve their previous contract text and rendered PDF bytes. A changed rate is dated rather than called “Originalvertrag”. Issued originals and request replays remain stored bytes; source/contact/export checks are unchanged. See [document usage](operations/tasks-and-documents.md#lease-contracts-and-handovers-37).
   A document at the end of a tenancy uses the last inclusive tenancy day as the latest rate date.
@@ -184,7 +194,7 @@ monthly expected without rate change = valid base rent + valid operating and hea
   historical rule leaves the original single-advance rendering in place for unchanged rates
   before the last tenancy day and for open leases.
 - **Advance mode (#311):** “Vorauszahlungsart” records the choice on the original lease or the full effective-dated rate. “Gemeinsam inkl. Heizkosten” uses one `NK_VORAUSZAHLUNG` amount, displayed as including heating in the account and contract. “Betriebs- und Heizkosten getrennt” uses `NK_VORAUSZAHLUNG` for operating costs and `HK_VORAUSZAHLUNG` for a positive heating charge. Omitted mode on a dated change inherits the effective rate's mode. A missing mode on an existing rate keeps its legacy interpretation, including zero heating. The original mode can be corrected before bookings or finalization. Later changes go into the rent history.
-- **Prepayment across a mode change:** The immutable booking audit captures the advance modes in effect over the assigned period at booking. Later tenancy end edits preserve that booking-time evidence. If that month later has separate charges, the account and dunning reconcile the two advance obligations against the joint payment under their common due date. Named payments stay on their original component, including any overpayment. If a named overpayment leaves only the other component due, the joint receipt credits that remaining obligation. Otherwise any unresolved joint balance stays joint, and bank matching leaves a new payment's component assignment to the manager. The recorded payment types and amounts stay frozen.
+- **Prepayment across a mode change:** The immutable booking audit captures the advance modes in effect over the assigned period at booking. Later tenancy end edits preserve that booking-time evidence. If that month later has separate charges, the account and dunning reconcile the two advance obligations against the joint payment under their common due date. Named payments stay on their original component, including any overpayment. If a named overpayment leaves only the other component due, the joint receipt credits that remaining obligation. Otherwise any unresolved joint balance stays joint, and bank matching leaves a new payment's component assignment to the manager. The recorded payment types and amounts stay frozen. What a named overpayment then still holds as a surplus settles the oldest due open position of its calendar year and type like any surplus (§1.4, #806): a surplus of the operating advance settles an earlier operating advance of the year and never the heating advance or the rent.
 - **Mid-year start/end (day-accurate partial months):** If the lease begins/ends in the middle of a month, the expected amount of the partial month is **pro rata**. Basis: monthly, the partial month computed day-accurately via the same `app/engine/periods.py` arithmetic as M3 (day-inclusive, ADR-0004/0006). **[§18/domain F6-4]** whether a partial month is computed day-accurately (`days_occupied_in_month / days_in_month`) or as a flat full/half month — handled differently under leases/in practice. **Provisional assumption:** day-accurate partial month (consistent with M3); clearly marked, requires domain sign-off.
 - **Read boundary:** `lease_agreement.valid_to` is stored half-open; the expected-amount function reads via `db_exclusive_to_engine_inclusive` (ADR-0006) — the **same** read boundary as M3, **one** definition. This way the last rental month counts correctly (no off-by-one at lease end).
 - **Due date:** `KALTMIETE` and both advance types use the statutory third working day (§ 556b(1) BGB), excluding Saturdays, Sundays and the property's statewide holidays. A missing federal state means nationwide holidays only. Count inclusively from the actual rental interval's start: the later of month start and lease start, including holidays across month/year boundaries. Reporting-period clipping and rent changes never restart the count. Day-exact amounts are unchanged. See [holiday coverage](operations/bank-and-payments.md#rent-due-dates-and-holiday-coverage).
@@ -192,19 +202,22 @@ monthly expected without rate change = valid base rent + valid operating and hea
 ### 2.2 Owner expected amount (per owner, from the finalized economic plan)
 
 ```
-installments(line) = distribute_amount(line.planned_amount, [Decimal(1)] * 12)
+n = plan_instalment_count(plan.period_start, plan.period_end)   # calendar months, at most 12
+installments(line) = distribute_amount(line.planned_amount, [Decimal(1)] * n)
 monthly expected(owner, month k) = sum of the owner's line installments[k]
                                   (from the FINALIZED economic_plan)
 ```
 
-- The source is each `OWNER_ADVANCE.planned_amount`, the annual advance from the finalized plan. The central largest-remainder split (ADR-0005/0007 E4-3b) yields twelve cent installments whose sum equals that annual advance exactly: 1000.00 EUR becomes four installments of 83.34 EUR followed by eight of 83.33 EUR. Index `k = 0` is the plan's first calendar month, including a mid-month start; a later reporting window retains this index. Months with `k >= 12` have no installment, even when a mid-month plan touches thirteen calendar months. Stored `monthly_amount`, plan PDFs and finalized snapshots remain unchanged.
+- The source is each `OWNER_ADVANCE.planned_amount`, the annual advance from the finalized plan. The central largest-remainder split (ADR-0005/0007 E4-3b) yields `n` cent installments whose sum equals that annual advance exactly, for every accepted plan period (#602): a twelve-month plan of 1000.00 EUR becomes four installments of 83.34 EUR followed by eight of 83.33 EUR; a plan of 3000.00 EUR from 01.07. to 30.09. becomes three of 1000.00 EUR. `n` is the number of calendar months the plan period touches, at most twelve, and comes from the same function the Wirtschaftsplan engine splits with, so the plan page, the PDF and this ledger show the same amount; a month the plan covers only partly is a whole installment, and the count belongs to the plan, not to the reporting window. Index `k = 0` is the plan's first calendar month, including a mid-month start; a later reporting window retains this index. Months with `k >= n` have no installment, even when a mid-month plan touches thirteen calendar months. Without a plan end the engine assumes the twelve installments of a full year. Finalized plans, their stored `monthly_amount`, finalized snapshots and finalized settlements are not recomputed. See [M4 §5.3a](m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602).
 - **Only finalized plans** yield a binding monthly Hausgeld expected amount (a `draft` plan is not a resolved expected amount). Without a finalized plan, no Hausgeld advance is invented. Since Phase 2 (T32), explicitly created, frozen special levies (Sonderumlagen) can be added independently of this as a one-time owner expected amount.
 - **Multiple units per owner:** The plan has one `OWNER_ADVANCE` row per (owner, unit); the owner's expected amount per month is the **sum** of installment `k` over their units (exact, no further rounding — cent + cent = cent, m3 §4.3).
-- **Resolved due date (#206):** The finalized plan's `monthly_due_day` selects a calendar day, default 1. `engine.fristen.owner_due_date` shifts Saturday, Sunday or a public holiday forward to the next working day, using the property's state or nationwide holidays when it has no state. This selects a calendar day; it does not count the tenant's third working day. Day 3 gives 03.07.2026 and 05.10.2026; the default gives 02.03.2026. Owner charges, ledger rows, dunning and the deadline monitor share that date. One-off levy dates and owner-period allocation remain unchanged.
+- **Resolved due date (#206):** The finalized plan's `monthly_due_day` selects a calendar day, default 1. `engine.fristen.owner_due_date` shifts Saturday, Sunday or a public holiday forward to the next working day, using the property's state or nationwide holidays when it has no state. This selects a calendar day; it does not count the tenant's third working day. Day 3 gives 03.07.2026 and 05.10.2026; the default gives 02.03.2026. Owner charges, ledger rows, dunning and the deadline monitor share that date. It lies inside the plan's period (#898, owner decision of 2026-11-28): a plan that begins after the due day of its first month (plan 15.07.–10.09.2026, due day 1) has its first installment due on the plan's first day, moved to the next working day when that day is a Saturday, a Sunday or a holiday (a plan beginning on Saturday 15.08.2026 gives Monday 17.08.2026); the last installment of a plan whose regular due date lies after the plan's last day (due day 25, plan ending 10.09.2026) is due on that last day, which is not shifted. One-off levy dates remain unchanged.
 - **Cutoff and full balance:** The owner account accepts `as_of` independently of the full reporting period and defaults it to the current date. `due_balance` and `not_yet_due_balance` partition signed open amounts, including credits, using the existing #170 classification. Due dates at the cutoff are due; dunning includes unpaid amounts only after their due date. The full Soll, Ist, Saldo and payment allocation do not change. New owner notices name the monthly due date; old included-item snapshots and issued output are not recomputed from the current plan.
 - **Historical compatibility:** Existing explicit days 29–31 remain stored and visible as resolved. If the day is absent from a month, the derived date first clamps to that month's final calendar day, then shifts to the next working day. A historical day 31 therefore gives 02.03.2026 for February 2026 (28 February is a Saturday). Historical NULL is read as day 1. No frozen column, snapshot or issued PDF is rewritten; new input still accepts only 1–28.
 - **Deadline monitor:** Owner arrears use the statement and overdue filter within the selected WEG scope (or the complete unclassified organization). The scoped monitor counts frozen levies for each recipient, including levies outside any active finalized plan. Levies for the same owner, property and month share the existing payment allocation, even when a plan starts or ends that month. If active finalized plans for the same property share a billing month, the monitor returns a conflict (`hausgeld_plan_ambiguous`). This covers overlapping dates and disjoint plan periods within one month. The existing correction chain resolves which plan applies.
-- **Dated ownership and dunning:** The account and owner dunning share the same calculation, limited to the finalized plan's period. Ownership transitions are applied in one walk from the plan's beginning to all twelve installments of each line, and month `k` charges installment `k` (at most twelve calendar months per unit). Continuing co-owners retain their own installment cents; a full departing share passes to its unambiguous successor, including a sole remaining co-owner. Transfer months split by inclusive owner-days; concurrent successors split by positive MEA shares. Zero-rate shares stay zero. Ambiguous transfers are refused. For Karl through June and Lena from July at 400 EUR per month, each account and dunning principal is 2400 EUR for the year. The annual settlement's frozen plan basis remains unchanged.
+- **Dated ownership and dunning:** The account and owner dunning share the same calculation, limited to the finalized plan's period. **An installment is owed in full by whoever is the owner of its unit on its due date** (#898, owner decisions on #788 of 2026-11-22 and 2026-11-23): month `k` charges installment `k` (at most twelve calendar months per unit) to the owners on the due date of month `k` above, and nothing is split by days; the owner on that date owes the whole installment, the other owner nothing of it. The due date is also the `due_date` of the row. Karl until 15.07.2026 and Lena from 16.07.2026 at 400 EUR per month (due day 1): Karl owes January to July (July is due on 01.07.), Lena August to December (August is due on Monday 03.08., the 1st is a Saturday); 2800 EUR and 2000 EUR for the year, 4800 EUR with the unit. Karl until 01.07. and Lena from 02.07. leaves July with Karl (400 EUR; the day split gave 12.90 EUR and 387.10 EUR), Lena from 01.07. gives it to Lena. A plan that begins after the due day of its first month moves that due date to its first working day, so the buyer owes every installment of plan 15.07.–10.09.2026 of 3000 EUR when the unit was sold with effect from 10.07. or 15.07. (3 × 1000 EUR, the first due 15.07.), and the seller owes July when it was sold with effect from 20.07. (1000 EUR; the day split gave 294.12 EUR); see [M4 §5.3a](m4-weg-abrechnung.md#53a-plans-shorter-than-twelve-months-602). Ownership transitions are still applied in one walk from the plan's beginning to all installments of each line, so a later reporting window replays them. Continuing co-owners retain their own installment cents; a full departing share passes to its unambiguous successor, including a sole remaining co-owner; concurrent successors split a passed share by positive MEA shares. Zero-rate shares stay zero. Ambiguous transfers are refused, and so is a unit without an owner on any day of the plan months, whether a due date falls on it or not (`hausgeld_ownership_invalid`). Payments stay with the payer: Lena paying 400 EUR for July is a credit on her account, Karl's July stays open, and nothing moves between owners. A draft owner notice of a scoped plan whose Hausgeld months no longer equal the owner's charges (a sale or an ownership correction recorded after the draft) is refused at issue with 409 `dunning_hausgeld_moved`, like the levy guard of #681; issued notices are documents and stay. For Karl through June and Lena from July at 400 EUR per month, each account and dunning principal is 2400 EUR for the year. The annual settlement's frozen plan basis remains unchanged.
+- **Payments per property (#675):** The owner account and the owner dunning notice subtract the owner's booked payments of one property only: the one asked for (`property_id`, which the deadline monitor and the bank assignment pass), otherwise the property of the selected accounting scope, otherwise the property of the selected economic plan (`PaymentService.owner_payments_property`, one function for both). A receipt booked for WEG A therefore never reduces what WEG B shows as open: with a Hausgeld of March of 400,00 EUR in A and 200,00 EUR in B and a receipt of 400,00 EUR for A, the account and the notice of B both show 200,00 EUR open and A shows 0,00 EUR. Without scope and plan the account is the owner's over every property, as before (a notice then belongs to the one property of the payments that make up its items, see "Escalation levels"). Rent and the other tenant accounts are not affected.
+- **Owner view without a plan, and one wording for the due date (#753):** In **Mietkonto** → “Eigentümer (Hausgeld)” the option without a plan reads “Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)”. Such an account has no Hausgeld Soll: only frozen special levies are Soll, and every booked payment of the read property is Ist. A note says so, under the form until “Abrufen” loads the account and then under “Kontoauszug”: “Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“ bucht Zahlungen, nicht das Soll.” followed by “Als Ist zählen nur die Zahlungen für das Objekt des gewählten Abrechnungskreises.” when an Abrechnungskreis is chosen, otherwise “Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis nur die seines Objekts.” Which payments count is the rule of the previous point; the page does not read a property of its own. A property asked for in a service call that differs from the property of the selected scope or plan is refused with 422 (`Property differs from accounting scope`, `Property differs from economic plan`) by `PaymentService.owner_payments_property`, instead of being read over them. With a plan chosen the plan page and the account word the due date alike: “Fälligkeit: jeweils zum N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach dem Ende des Plans, gilt der letzte Tag des Plans.” (the plan page shows the due day and the rule in two lines, the account as one note under the form), and a Hausgeld row whose due date is not the plan's due day of that month adds “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a levy row never does. Due day 1 in 2026: January is moved off New Year's Day to “Fällig am 02.01.2026” (“Verschoben vom 01.01.2026”), February and March from the Sundays 01.02. and 01.03. to 02.02. and 02.03., May from Friday the 1st (a holiday) to 04.05.; April stays 01.04. and has no such line. The words are those of [DESIGN.md](../DESIGN.md#rent-and-owner-account-due-date-split).
 
 #### Special levies since Phase 2 (T32)
 
@@ -267,7 +280,20 @@ owners, or 9 for a unit with usage type `GEWERBE`. Each segment accrues
 `principal × annual rate × calendar days / 36500`. Round the sum per item to cents with
 `ROUND_HALF_UP`, then sum the rounded items. Displayed segment amounts use differences between
 rounded running totals so they reconcile to the frozen item amount. Interest accrues on the
-overdue principal only.
+overdue principal only, the principal that is left after a surplus of its calendar year and payment type was set off (§1.4): 600,00 EUR rent due 4 March 2026 and an April rent paid with 1.000,00 EUR on 10 April 2026 leave 200,00 EUR open and accrue 600,00 EUR for 36 days and 200,00 EUR for 22 days to 1 May at 6.27%, 4,47 EUR.
+
+The premium follows from the usage of the unit, not from the tenant. Decision #30 allows 9 points
+only for a debtor who is not a consumer, and the software takes a unit of usage `GEWERBE` to mean
+exactly that; every other unit gets 5 points (owner decision of 2026-11-22 on #815). There is no
+consumer flag on tenants, so a consumer who rents a commercial unit is charged 9 points. A tenant
+notice stores the rule beside the premium (`interest_snapshot.premium_rule` is `unit_usage`), and
+its detail page and its PDF state it: for a commercial unit "Die Einheit wird gewerblich genutzt,
+deshalb wurden 9 Prozentpunkte angewendet (Annahme: kein Verbraucher)", for any other unit
+"Die Einheit wird nicht gewerblich genutzt, deshalb wurden 5 Prozentpunkte angewendet", each with
+the other premium as the alternative. Owner notices always use 5 points and state no rule. The PDF
+is rendered again from the frozen notice on every download and mail dispatch, so a notice issued
+before the rule was stored has no `premium_rule` and is rendered exactly as before, without the
+sentence.
 
 Migration 0174 seeds the global `base_interest_rate` catalog with the January and July rates
 from 2002 through July 2026. Verify future entries against the
@@ -279,7 +305,7 @@ When a required half-year is missing, the API returns 409 and the user sees whic
 For 100 EUR due 7 April 2026, the residential notice through 31 October records 84 days
 at 6.27% (1.44 EUR) and 123 days at 6.52% (2.20 EUR), totaling 3.64 EUR in interest.
 The stored snapshot supplies the detail and PDF with dates, principal, days, base and annual
-rates, premium, and interest amounts. Existing issued notices retain their stored fees,
+rates, premium, the rule of the premium, and interest amounts. Existing issued notices retain their stored fees,
 interest and single-rate snapshots. The tenant ledger displays the fees and interest of
 issued notices for the selected lease separately from Soll, Ist and Saldo. For an unscoped
 notice, the frozen snapshot records its source lease. Historical tenant notices without a
@@ -300,6 +326,104 @@ drafts after renewed prepare/source admission. This includes an exact retry of a
 legacy request that used the former rate field. New applies and all previews use the saved
 policy. No M6 payments are added, old issued
 letters/PDFs are not changed and nothing is sent.
+
+### Escalation levels (M7)
+
+The level counts per item. For each item that is overdue now, the service counts the
+already-issued notices of the same person -- for tenants restricted to the same lease, whichever
+accounting scope made them (below) -- whose frozen `included_items` contain that item; item identity is
+`payment_type + period_year + period_month` (the engine's `item_key`, which a notice stores in
+its items and the next notice counts with), plus the due date for a special levy
+(`SONDERZAHLUNG`), because one month can hold several levies and only their due dates tell
+them apart. A corrected or reversed payment, a part payment, and a moved due date of rent, an
+advance or Hausgeld (it follows the property's federal state and holidays) do not make a new
+item. The level of the new notice is one more than the highest of these counts, capped at the
+highest level (3).
+The whole notice carries that level and that level's fee from the organization's fee table;
+items are not levelled separately. Drafts count nothing, and notices for paid-off or
+unrelated arrears do not raise the level of a later notice.
+
+Examples with a monthly rent: a notice for January only and a notice for February only
+(both issued) make a combined January and February notice level 2, because each month was
+demanded once. If January was demanded twice and February never, the combined notice is
+level 3; a notice for February alone is still level 1. A further notice for the same
+single item escalates 1 -> 2 -> 3 and then stays at 3. An item first demanded inside a
+combined notice has been demanded once, whatever level that notice had. The batch preview
+and individual creation use the same count. The level and fee are frozen with the notice;
+issued notices and their PDFs keep what they were issued with.
+
+A tenant notice counts the demands of its lease across all the accounting scopes that cover the lease
+(#818). The debt belongs to the lease, not to a scope (§2.2, accounting scopes and a lease's Ist, #803), so a
+notice for months that another scope already demanded escalates exactly like a second notice inside one
+scope; only the count crosses the scopes, while amounts, interest and the months a scope may demand stay
+with the scope of the notice. Two rental scopes of 2025 cover one lease with a rent of 600,00 EUR and June is
+open in both: the first scope issues a Zahlungserinnerung for June (level 1, no fee), and the second scope's
+notice for the same June is level 2 with the level-2 fee of the organization (2,50 EUR by default), with a
+principal of 600,00 EUR in both. A draft, a discarded draft, a demand for other months and a demand for
+another lease of the same tenant raise nothing, as inside one scope, and a notice of the selected scope is
+counted once. A member with a grant for one scope still sees no notice of the other: its notices are hidden by
+row security, so the count comes from the database function `lease_item_demand_count` (0203, 0217), which answers
+for the caller's own organization and returns one number, never a notice id, scope, date or text. It reads issued
+notices, not money, so it does not depend on whether the inputs of the lease's property are classified: while a bank
+account, a payment or another input of the property has no accounting scope, a new draft is refused, and the issue of
+an existing tenant draft is refused too, because the paid amounts it demands cannot be read (the sentence names the
+account to assign, #973); the count of earlier demands does not depend on it and finds a level that moved first
+(#755, 0217).
+The second scope's notice, list, PDF and rent account therefore show nothing of the first scope's notice, only
+a level that counts it. Owner notices (below, #670, #675) and notices without a scope count as before.
+
+Two special levies of one owner that fall due in the same month are two items, told apart by
+their due dates; payments carry a month, not a levy, so they settle the earlier due date first.
+Levy A due 5 June and levy B due 25 June with 3.000,00 EUR each, A reminded on 10 and 12 June and
+then paid: a notice for B on 28 June is level 1 with no fee and 3.000,00 EUR, because B was never
+demanded; a notice for A alone after the two reminders is level 3. The shares of one owner's
+several units in one levy are one item. Two levies due on the same day are still one item (the
+statement sums their amounts), so a levy never demanded inherits the demands of the same-day
+levy; that needs the levy carried down to the item and is tracked in #670. An item stored
+without a due date counts for every item of its month and type, as before. A joint operating
+advance (`combined_advance`) demands the heating advance of its month too: after the joint
+receipt is reversed, `HK_VORAUSZAHLUNG` is an item of its own again and counts the demand made
+in the joint item.
+
+An owner's notices count only within the same property (the WEG the notice belongs to): an
+owner with a unit in WEG A and one in WEG B who was reminded about the Hausgeld of March in A
+gets a Zahlungserinnerung (level 1) without a fee for the Hausgeld of March in B, and the next
+notice for A is level 2, not level 3, because both WEGs have the same payment type and month.
+Owner notices of a selected accounting scope are already kept apart by that scope (while a scope is
+selected, only its own notices are visible, so special levies, which are always scoped, never
+collide across WEGs); the property separates the notices of an organization without scopes. A new owner
+notice stores its property in the first row of its frozen items as `_dunning_property_id`, hidden
+from the API like `_dunning_lease_id`, and the next notice of the owner counts earlier demands of
+that property only. The property is the one whose payments the notice reads (§2.2, payments per
+property): the selected accounting scope, otherwise the economic plan; without both, the items are
+booked payments of the owner of every property (a refund without a charge is an open item) and the
+property is the one of the payments that make up the overdue items. If those payments belong to
+several properties the notice is refused (422, choose a plan or an Abrechnungskreis), so every new
+owner notice carries a property. An owner
+notice issued before this rule carries none and counts for every property, as it always did.
+Issued notices are not changed. Rent and the other tenant notices are not affected.
+
+**Creditor of an owner notice (#799):** the letter of an owner notice whose property is managed as a community
+of owners (`management_type` WEG or MISCH) names who demands the Hausgeld in a row
+**Gläubigerin**: „Gemeinschaft der Wohnungseigentümer“ followed by the name and the address of the
+notice's property (`Birkenhof, Gartenstraße 5, 10115 Berlin`; a property named after its street, `Gartenstraße 5`
+at `Gartenstraße 5, 10115 Berlin`, shows the address once) and, below it, „vertreten durch“ and the name of the
+organization that issued the notice. Issuing freezes both next to the addressee's name in
+`frozen_display_names` (`weg_property`, `organization_name`; ADR-0012), so a later rename of the property or the
+organization does not change an issued PDF. The property is the one the notice stores in its first frozen item
+(`_dunning_property_id`, above). An owner notice of a rental (MIET) or single-owner (SEV) property has no
+community of owners to name and issues without the row, as does a tenant notice (owner payments can be booked on any
+property, so such a notice exists). A notice issued before, and a draft created before the
+notice stored its property, has no creditor values: it renders without the row, as it always did, and the mail
+copies already sent keep their stored PDF. The payment destination of an owner notice is a separate decision
+(#578); the letter still says „auf unser Konto“.
+
+Notices issued before the lease link was stored carry neither `_dunning_lease_id` in
+their frozen items nor a scope context. When a new unscoped tenant notice is created, such
+an old notice counts for the tenant, whichever lease it was for, as long as its frozen
+items contain the item. A notice that carries a lease link keeps the
+same-lease rule, and scoped tenant notices are matched on their lease in every scope. Issued
+notices are not changed.
 
 ### 2.3 Expected-amount engine as a pure function
 
@@ -332,11 +456,13 @@ Each tenant statement row includes `is_due`, computed by the same engine
 classification used for the aggregate. Owner statements also expose the signed
 balance split and per-row `is_due` for their cutoff (see §2.2). The separate
 open-items endpoint retains its existing response. Credits and partial payments
-retain their existing period and type allocation. The engine computes the split
-with an explicit cutoff.
+retain their existing period and type allocation, except that a lease's surplus is
+set off as §1.4 says. The engine computes the split with an explicit cutoff.
 
-The cutoff never clips `period_end`: full-year `soll_total`, `ist_total`, `balance`
-and individual open amounts stay unchanged, including at a mid-month cutoff.
+The cutoff never clips `period_end`: full-year `soll_total`, `ist_total` and `balance`
+stay unchanged, including at a mid-month cutoff. So do the individual open amounts of an owner statement; on a
+lease the cutoff is the reference date of the set-off (§1.4): a surplus settles only the positions of its year and
+type that are due on or before it.
 All currently booked payments assigned to the reporting period count, even when
 their value/booking date is later than the cutoff. This is a due-date view of
 the current statement, not a reconstruction of the historical ledger.
@@ -354,13 +480,13 @@ See §2.2 for the owner statement, owner dunning and the deadline monitor.
 
 ### 3.2 Partial payment → open item
 
-If the tenant pays less than the expected amount (e.g. expected 850.00 €, payment 600.00 €), an **open item** of 250.00 € remains (open > 0). Several partial payments add up (Σ actual). No automatic "offsetting order" across periods in the MVP — the assignment follows the **explicit** `period_year`/`period_month`/`lease_agreement_id` of the payment (assigned manually), not a guessed order of application.
+If the tenant pays less than the expected amount (e.g. expected 850.00 €, payment 600.00 €), an **open item** of 250.00 € remains (open > 0). Several partial payments add up (Σ actual). No automatic "offsetting order" across periods in the MVP — the assignment follows the **explicit** `period_year`/`period_month`/`lease_agreement_id` of the payment (assigned manually), not a guessed order of application. What a payment was paid beyond its month and type is a surplus and is set off against the oldest due open position of the same calendar year and type, see §1.4 and §3.3; there is no order of application across the year end or between types.
 
 > **[§18/domain F6-6] Order of application / offsetting.** With several open periods and a payment without an exact month reference, the offsetting order (oldest debt first? § 366 BGB?) is a domain question. **Provisional assumption:** Payments carry their period reference **explicitly** (assigned manually when recorded); no automatic order of application in the MVP. Whether a § 366 BGB offsetting is needed requires domain sign-off.
 
 ### 3.3 Overpayment → credit balance
 
-If the person pays more than the expected amount (e.g. expected 850.00 €, payment 1000.00 €), the open item is **negative** (−150.00 €) = **credit balance**. The credit balance appears as a negative open item/balance; a **refund** to the person is its own `payment` row with `direction='OUT'` (no negative `amount`).
+If the person pays more than the expected amount (e.g. expected 850.00 €, payment 1000.00 €), the open item is **negative** (−150.00 €) = **credit balance**. On a lease the surplus of rent or advance payments does not stay on its position while a due position of its calendar year and type is open: it settles the oldest due open positions of that year and type first (§1.4, #806), and only what no due position of that year and type can take stays a negative open item; the manager rebooks a payment that was meant for another year or type. A payment of another type (`NACHZAHLUNG`, `KAUTION`) has no Soll and takes no part. Owner accounts keep a credit on its position. The credit balance appears as a negative open item/balance; a **refund** to the person is its own `payment` row with `direction='OUT'` (no negative `amount`).
 
 ### 3.4 Security deposit / deposit account [§18/domain]
 
@@ -388,11 +514,12 @@ M0 explicitly **deferred this decision to M6** (architecture.md A-4, ADR-0001 §
 Payments are **booking vouchers** (GoBD, SDD §6.6/§17, 8-year retention). M6 applies the **existing ADR-0003 pattern** — **nothing is reinvented**:
 
 - **`draft` → `booked` two-step** (analogous to `cost_entry.draft→confirmed`): In status `draft` the payment is freely editable/deletable (pure recording correction, not a GoBD event). With the deliberate **booking** (`booked`) it is frozen. **[DECISION E6-3]** whether the two-step is used (recommended) or a payment is `booked` immediately — recommendation: two-step, because it mirrors the established pattern and does not force typo corrections into reversals.
-- **Status-aware `BEFORE UPDATE/DELETE` trigger** (freeze condition `status='booked'`, pattern `0011`/`trg_settlement_run_immutability`): Content-bearing columns (`amount`, `direction`, `value_date`, `bank_account_id`, `property_id`, `management_mandate_id`, `tenant_profile_id`, `owner_profile_id`, `payment_type`, `lease_agreement_id`, `period_year`, `period_month`, `settlement_run_id`, `status`) are locked after `booked` via `IS DISTINCT FROM`; the **only permitted** mutation of a `booked` row: setting `reversed_by_id` (reversal chain) + `updated_at`. DELETE of a `booked` row → always an exception. `draft` rows are free (the trigger lets them through). Full CRUD grant + trigger as the sole status-dependent lock (E3-5 line like `cost_entry`/`settlement_*`, because an editable `draft` state exists).
+- **Status-aware `BEFORE UPDATE/DELETE` trigger** (freeze condition `status='booked'`, pattern `0011`/`trg_settlement_run_immutability`): Content-bearing columns (`amount`, `direction`, `value_date`, `bank_account_id`, `property_id`, `management_mandate_id`, `tenant_profile_id`, `owner_profile_id`, `payment_type`, `lease_agreement_id`, `period_year`, `period_month`, `settlement_run_id`, `status`) are locked after `booked` via `IS DISTINCT FROM`; the **only permitted** mutation of a `booked` row: setting `reversed_by_id` (reversal chain) + `updated_at`; `reversed_by_id` may change only from NULL to the id of a booked payment of the same organization whose `reverses_id` is the row's id (migration `0192`), so a set link is never re-pointed or cleared and a payment that does not reverse the row is refused. The same rule holds for every way a row becomes booked (migration `0207`, which also fires the trigger function on `INSERT`): a payment inserted as `booked`, a `draft` booked while it already carries the link and a `draft` booked by an UPDATE that sets the link are refused unless `reversed_by_id` is NULL or names the booked Storno of the same organization whose `reverses_id` is the row's id; a draft may carry any link its keys allow until it is booked. The application and the import insert the original without a link and set it afterwards, because a row cannot become booked with a link: its Storno would have to be booked first, and a booked Storno needs a booked original. A booked payment that names an original (`reverses_id`) is that original's Storno and must mirror it (migration `0208`): the original is another booked payment of the same organization, the Storno has the opposite `direction` and the same value in every column `reverse_payment` copies (`REVERSAL_COPIED_COLUMNS`; NULL equals NULL), and only the mandate may differ, by being set on the Storno when the original has none (the database derives it from the account's scope when a payment is inserted). The rule is checked on INSERT as `booked` and on the booking of a draft, refused with `GoBD: a booked Storno must mirror the payment it reverses`; a draft Storno is checked when it is booked. Only one booked payment may name an original: the unique index `uq_payment_booked_storno` on `(organization_id, reverses_id)` for booked rows refuses a second one with SQLSTATE `23505`, and a second reversal through the application answers **409** before it. The original must not be a Storno itself (migration `0209`): a booked payment whose original has `reverses_id` set is refused with the same message, so a Storno of a Storno cannot be booked, on INSERT as `booked` or on the booking of a draft, and `reverse_payment` answers **409** for a Storno before it. A `booked` payment keeps its `id` (migration `0210`): an UPDATE that changes it is refused with `GoBD: Cannot change id on booked payment` (SQLSTATE `P0001`), also for a payment that other rows reference and for a statement that moves the ids of several payments; a `draft`'s `id` is not checked. DELETE of a `booked` row → always an exception. `draft` rows are free (the trigger lets them through). Full CRUD grant + trigger as the sole status-dependent lock (E3-5 line like `cost_entry`/`settlement_*`, because an editable `draft` state exists).
 - **Correction = reversal + rebooking:** Reversal = new `payment` row with opposite `direction`, `reverses_id` → original; the original is pointed to via `reversed_by_id` and stays unchanged (GoBD, SDD §14). The correct booking is another new row. In the service as a guided `reverse_payment(...)` operation (analogous to `create_correction_run`, settlement_service).
 - **Interlocking with finalized settlements (the actual reason):** A finalized settlement freezes its `advance_payments_total`/actual as a **copy** in the snapshot (M3 §1.2, M4 §1.5). A later reversal does **not** change the **finalized** settlement (snapshot stays immutable); it only affects a new (reversal/correction) settlement. This keeps the chain consistent: immutable payment → immutable settlement snapshot → correction always as a new version.
 - **Audit trail:** `payment.created`, `payment.booked`, `payment.reversed` via the existing `AuditRepository` (append-only `audit_event`, M0).
 - **Retention/GDPR:** `payment.retention_until` is the retention anchor (8 years, architecture.md §3.3); a payment as a booking voucher falls under statutory retention — a GDPR erasure request leads (as with vouchers) to **blocking/restriction of processing**, not hard delete, as long as `retention_until` is running (M9 mechanics, only the anchor here).
+- **Retention anchor of a reversal:** the reversal row is a new booking record, so its retention counts from its own booking, not from the older `value_date` it copies from the original for the accounting period. `reverse_payment` stores `retention_until` = 31 December of the year of `max(original.value_date, reversal booking date)` + 8 years (booking date = UTC date of `booked_at`); a future value date therefore keeps the reversal no earlier than its original. Example: a payment with value date 15.03.2016 reversed on 08.11.2026 gives the reversal `value_date` 2016-03-15 and `retention_until` 2034-12-31, while the original keeps its own stored 2024-12-31. Both dates stay frozen by the `trg_payment_immutability` trigger. Reversals stored before this rule keep their stored date (booked rows are not rewritten); the same question for `book()` on a draft with an old value date is open in ADR-0012 §2.
 
 ---
 
@@ -437,9 +564,24 @@ and a 70-euro standalone refund assigned to the same period give a derived
 total of −20 euros for that component (#216). Year/month buckets, lease bounds,
 reversals and frozen credits apply separately to each type. A later derivation
 uses the signed difference for buckets with active standalone refunds or negative
-frozen credits, including when the booked net is zero. Finalization records
+frozen credits, and for buckets whose booked net fell below what finalized
+statements credited for them because an advance was reversed afterwards (#966),
+including when the booked net is zero: twelve 100-euro advances with July to
+December finalized at 600 euros and July reversed afterwards credit 500 euros to
+January to June, so the statements never credit more than was paid. Finalization records
 zero refund credits so a later reversal can reconcile them. Previously omitted
-buckets in known breakdowns count as zero when reconciling refunds. If an
+buckets in known breakdowns count as zero when reconciling refunds and advances
+booked afterwards (#995): a breakdown lists a month only when it held a booked
+advance, so a statement that credited 0.00 for a month has no entry for it, and
+that month counts as frozen with 0.00 for the days the statement covered. With
+11 advances of 100 euros paid and the statement for February finalized at 0.00,
+the February advance of 100 euros booked afterwards is credited by the statement
+derived next: January credits 200 euros (its own month and the late one), the
+finalized February statement still shows 0.00, and the statement derived after
+January credits nothing of February again. A late payment that is reversed
+afterwards nets to nothing; a month no finalized statement covered, a month
+before the lease began or after it ended, and a statement of MANUAL advances
+behave as before. If an
 affected finalized statement lacks its breakdown,
 derivation returns `advance_credit_history_missing`. Finalized snapshots retain
 their amounts.
@@ -481,7 +623,9 @@ formula with the draft reserve ledger (§6.4). Only the formula is shared: this
 paid total retains assigned-period attribution; the ledger uses in-period cash
 value dates.
 
-An owner without a plan Soll receives no reserve credit, including when `H` is negative.
+An owner without a plan Soll receives no reserve credit, including when `H` is negative; the WEG annual
+statement credits the reserve share in full to a payer who holds no unit in its period but owned one at another time
+(m4 §2.4, #917), and the reserve ledger takes that credit out of the reserve.
 Hausgeld overpayments keep their full credit; a negative reserve net adds nothing.
 Assigned years/months use the existing calendar-month and boundary-day allocation;
 yearless payments use their value date. OUT refunds reduce the corresponding net;
@@ -702,6 +846,17 @@ panel shows the server amounts as `1.234,56 €`, including zero lines, exclusio
 and unknown categories. A changed selection removes the old panel and download;
 loading, retry and export failures are shown inline without discarding the overview.
 
+Anlage V is the tax form of an owner who lets a unit, not of the community (owner
+decision on #472, implemented in #579): `offers_anlage_v` in `engine/anlage_v.py` is the
+one place that says which management types get it, every type but WEG. Both endpoints
+(`/property-year/anlage-v` and `.csv`) depend on the year report and then refuse a WEG
+property with 422 and the German reason „Die Anlage V ist das Steuerformular eines
+Eigentümers, der seine Einheit vermietet, nicht der Gemeinschaft. Für ein WEG-Objekt wird
+sie nicht angeboten.“; unknown or foreign properties, scopes and missing rights answer as
+before (the refusal comes last). `/berichte` shows no panel for a WEG property and does
+not request the summary; the year overview, its tables and its CSV are unchanged. An
+Anlage V per owner share is deferred to the owner portal.
+
 The separate `GET /api/reports/property-year/anlage-v.csv` keeps the existing year
 CSV contract unchanged. It requires the same additional scope and source export
 permissions, rechecked after rendering. Its seven German columns are `Objekt`,
@@ -751,8 +906,9 @@ calendar year and complete authorized scope do not enter the mapping. Every amou
 eligible for the section total is counted once: **mapped + unassigned = report total**.
 The visible unassigned list also retains deposits and non-WEG owner receipts with
 their original amounts; those non-income rows are excluded from the income
-reconciliation's unassigned total. WEG owner receipts remain counted but unassigned
-for Anlage V. Excluded expense categories still count in expense reconciliation. Refunds/credits keep
+reconciliation's unassigned total. WEG owner receipts count as income of the year
+overview only; no Anlage V is offered for a WEG property. Excluded expense categories
+still count in expense reconciliation. Refunds/credits keep
 their signs. No redistribution or sub-cent rounding is needed; the source is already
 cent-exact. An inconsistent input total is refused. Tables are validated at import
 (duplicate categories cannot silently overwrite each other); organization-specific

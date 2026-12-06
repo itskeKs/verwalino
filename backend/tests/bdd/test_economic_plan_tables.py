@@ -1,5 +1,6 @@
 """Real calculation and geometry for the economic-plan output tables."""
 import os
+from datetime import datetime
 from pathlib import Path
 
 from playwright.async_api import expect
@@ -21,7 +22,25 @@ def two_unit_plan(world, seed_data):
     return create_table_plan(world, seed_data, shared_owner=True)
 
 
-def create_table_plan(world, seed_data, shared_owner=False):
+@given("one WEG owner holds a single unit with planned costs of 1000 euros", target_fixture="table_plan")
+def single_unit_plan(world, seed_data):
+    return create_table_plan(world, seed_data, single_unit=True)
+
+
+@given(parsers.parse("one WEG owner holds a single unit with planned costs of 3000 euros for the plan {period}"),
+       target_fixture="table_plan")
+def period_plan(world, seed_data, period):
+    first, last = period.split("-")
+    start = datetime.strptime(first + last.rsplit(".", 1)[1], "%d.%m.%Y").date().isoformat()
+    end = datetime.strptime(last, "%d.%m.%Y").date().isoformat()
+    # M4 section 5.3a: 3.000,00 is 3 x 1.000,00 over three months and 12 x 250,00 over a year.
+    first_installment = {"01.07.-30.09.2026": "1000.00", "01.01.-31.12.2026": "250.00"}[period]
+    return create_table_plan(world, seed_data, single_unit=True, cost="3000.00", period=(start, end),
+                             first_installment=first_installment)
+
+
+def create_table_plan(world, seed_data, shared_owner=False, single_unit=False, cost=None,
+                      period=("2026-01-01", "2026-12-31"), first_installment="83.34"):
     world.actor = world.administrator_of("Verwaltung Alpha")
     world.actor_organization = "Verwaltung Alpha"
     user = str(seed_data["user_a_admin_id"])
@@ -34,6 +53,7 @@ def create_table_plan(world, seed_data, shared_owner=False):
     owner = None
     units = []
     unit_specs = [("01", "Vorderhaus", "250"), ("02", "Hinterhaus", "750")] if shared_owner else [
+        ("01", "Vorderhaus", "1000")] if single_unit else [
         (f"Wohnung {number:02}", "", "125") for number in range(1, 9)]
     for number, location, mea in unit_specs:
         unit = create(world, "/api/units", {"property_id": home["id"], "number": number,
@@ -50,10 +70,12 @@ def create_table_plan(world, seed_data, shared_owner=False):
         "capabilities": ["read", "prepare", "approve", "confirm", "export"],
         "reason": "Synthetic economic plan"}, keyed=True)
     plan = create(world, "/api/economic-plans", {"property_id": home["id"], "accounting_scope_id": scope["id"],
-        "plan_year": 2026, "period_start": "2026-01-01", "period_end": "2026-12-31"})
+        "plan_year": 2026, "period_start": period[0], "period_end": period[1]})
     category = next(row for row in world.act("GET", "/api/cost-categories").json() if row["code"] == "GRUNDSTEUER")
     return {"id": plan["id"], "category": category, "units": units, "shared_owner": shared_owner,
-            "cost": "1200.00" if shared_owner else "12345.67", "reserve": "0" if shared_owner else "12345.67"}
+            "single_unit": single_unit, "first_installment": first_installment,
+            "cost": cost or ("1200.00" if shared_owner else "1000.00" if single_unit else "12345.67"),
+            "reserve": "0" if shared_owner or single_unit else "12345.67"}
 
 
 @when(parsers.parse("I calculate and display their {state} economic plan"))
@@ -84,6 +106,9 @@ def display_plan(browser_world, world, table_plan, state):
     assert response.status_code == 200, response.text
     w.update(state=state, saved=response.json())
     owners = [line for line in w["saved"]["lines"] if line["owner_profile_id"]]
+    if w["single_unit"]:
+        assert [(line["planned_amount"], line["monthly_amount"]) for line in owners] == [(w["cost"], w["first_installment"])]
+        return
     if w["shared_owner"]:
         assert {line["unit_id"]: (line["planned_amount"], line["monthly_amount"]) for line in owners} == {
             w["units"][0]["id"]: ("300.00", "25.00"), w["units"][1]["id"]: ("900.00", "75.00")}
@@ -132,7 +157,7 @@ def contained_tables(browser_world, world, table_plan):
             rows = [await table.locator("tbody tr").all_text_contents() for table in tables]
             assert len(rows[0]) == 8 and len(rows[1]) == 2
             assert any("Friedrich-Wilhelm Muster-Beispielhausen-05" in row for row in rows[0])
-            assert all("12345.67 EUR" in row for row in rows[1])
+            assert all("12.345,67 €" in row for row in rows[1])
             assert len(await tables[0].get_by_role("columnheader").all()) == 4
             assert len(await tables[1].get_by_role("columnheader").all()) == 3
             if expected_rows is None:
@@ -192,6 +217,40 @@ def contained_tables(browser_world, world, table_plan):
     assert world.act("GET", f"/api/economic-plans/{w['id']}").json() == w["saved"], "Viewing changed the saved plan"
 
 
+@then("the monthly Hausgeld reads 83,34 € for January to April and 83,33 € for May to December on desktop and phone")
+def installment_split(browser_world, table_plan):
+    b, w = browser_world, table_plan
+
+    async def check():
+        console_errors, failures = [], []
+        b.page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+        table = b.page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True).locator("..").locator("table")
+        for width in (1280, 360):
+            await b.page.set_viewport_size({"width": width, "height": 900})
+            if width == 360:
+                await b.page.wait_for_function("() => { const aside = document.querySelector('aside'); return !aside || aside.getBoundingClientRect().right <= 0; }")
+            await table.evaluate("el => el.closest('.card').scrollIntoView({block: 'start'})")
+            if width == 360:
+                await table.locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+            phase = os.environ.get("VERWALINO_CAPTURE_INSTALLMENTS")
+            if phase in ("before", "after"):
+                directory = Path(__file__).resolve().parents[3] / "docs/assets/design/economic-plan-installments"
+                directory.mkdir(parents=True, exist_ok=True)
+                await b.page.screenshot(path=str(directory / f"{w['state']}-{phase}-{width}.png"), animations="disabled")
+            rows = await table.locator("tbody tr").all_inner_texts()
+            text = " ".join(" ".join(rows).split())
+            for expected in ("1.000,00 €", "83,34 € (Jan–Apr)", "83,33 € (Mai–Dez)"):
+                if len(rows) != 1 or expected not in text:
+                    failures.append(f"{width}: {len(rows)} rows, {expected!r} not in {text!r}")
+            geometry = await b.page.locator("main").evaluate("el => ({width: el.clientWidth, content: el.scrollWidth})")
+            if geometry["content"] > geometry["width"]:
+                failures.append(f"{width}: main content overflows: {geometry}")
+        assert not failures, "\n".join(failures)
+        assert not console_errors and not b.errors, (console_errors, b.errors)
+
+    b.run(check())
+
+
 @then("each unit identifies its own annual and monthly advance on desktop and phone")
 def identified_advances(browser_world, world, table_plan):
     b, w = browser_world, table_plan
@@ -201,7 +260,7 @@ def identified_advances(browser_world, world, table_plan):
         b.page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
         table = b.page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True).locator("..").locator("table")
         failures = []
-        expected = [("01 – Vorderhaus", "300.00 EUR", "25.00 EUR"), ("02 – Hinterhaus", "900.00 EUR", "75.00 EUR")]
+        expected = [("01 – Vorderhaus", "300,00 €", "25,00 €"), ("02 – Hinterhaus", "900,00 €", "75,00 €")]
         for width in (1280, 360):
             await b.page.set_viewport_size({"width": width, "height": 900})
             if width == 360:
@@ -240,3 +299,39 @@ def identified_advances(browser_world, world, table_plan):
 
     b.run(check())
     assert world.act("GET", f"/api/economic-plans/{w['id']}").json() == w["saved"], "Viewing changed the saved plan"
+
+
+@then(parsers.parse("the owner advance column is headed {heading} on desktop and phone"))
+def advance_heading(browser_world, table_plan, heading):
+    b, w = browser_world, table_plan
+
+    async def check():
+        console_errors, failures = [], []
+        b.page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+        table = b.page.get_by_role("heading", name="Hausgeld-Vorschüsse je Eigentümer", exact=True).locator("..").locator("table")
+        for width in (1280, 360):
+            await b.page.set_viewport_size({"width": width, "height": 900})
+            if width == 360:
+                await b.page.wait_for_function("() => { const aside = document.querySelector('aside'); return !aside || aside.getBoundingClientRect().right <= 0; }")
+            await table.evaluate("el => el.closest('.card').scrollIntoView({block: 'start'})")
+            if width == 360:
+                await table.locator("..").evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+            phase = os.environ.get("VERWALINO_CAPTURE_PLAN_PERIOD_LABELS")
+            if phase in ("before", "after"):
+                directory = Path(__file__).resolve().parents[3] / "docs/assets/design/economic-plan-period-labels"
+                directory.mkdir(parents=True, exist_ok=True)
+                kind = "year" if heading == "Jahresvorschuss" else "period"
+                await b.page.screenshot(path=str(directory / f"{kind}-{phase}-{width}.png"), animations="disabled")
+            headers = await table.get_by_role("columnheader").all_text_contents()  # raw text: the CSS upper-cases what is shown
+            if headers != ["Eigentümer / Einheit", "Anteilsbasis", heading, "monatlich"]:
+                failures.append(f"{width}: columns {headers!r}")
+            rows = await table.locator("tbody tr").all_inner_texts()
+            if len(rows) != 1 or "3.000,00 €" not in rows[0]:
+                failures.append(f"{width}: rows {rows!r}")
+            geometry = await b.page.locator("main").evaluate("el => ({width: el.clientWidth, content: el.scrollWidth})")
+            if geometry["content"] > geometry["width"]:
+                failures.append(f"{width}: main content overflows: {geometry}")
+        assert not failures, "\n".join(failures)
+        assert not console_errors and not b.errors, (console_errors, b.errors)
+
+    b.run(check())

@@ -4,10 +4,16 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenarios
 
+from tests.bdd.steps.browser_common import capture_amount_form
 from tests.bdd.steps.browser_setup import create
+from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
+from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
+# Each scenario builds a WEG of its own; with the browser scenarios they exceed the hosted allowance of
+# 20 properties, so the records are released after every scenario instead of once per feature.
+pytestmark = pytest.mark.usefixtures('period_data_cleanup')
 scenarios(str(Path(__file__).resolve().parents[3] / 'features/maintenance_reserve_ledger.feature'))
 
 
@@ -193,7 +199,8 @@ def reserve_correction_property(world, seed_data, *, scoped=True, actor=None):
         basis['accounting_scope_id'] = scope['id']
     for key, kind, label in [('bank_giro', 'LAUFEND', 'Girokonto'),
                              ('bank_ruecklage', 'RUECKLAGE', 'Ruecklagenkonto')]:
-        account = create(world, '/api/bank-accounts', {**basis, 'account_type': kind, 'label': label})
+        account = create(world, '/api/bank-accounts', {**basis, 'account_type': kind, 'label': label,
+                                                    **({'iban': 'DE89370400440532013000'} if kind == 'LAUFEND' else {})})
         w[key] = account['id']
     categories = world.act('GET', '/api/cost-categories')
     assert categories.status_code == 200, categories.text
@@ -208,6 +215,8 @@ def reserve_correction_property(world, seed_data, *, scoped=True, actor=None):
             'tenant_distribution_key': 'MEA', 'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
         response = world.act('POST', f"/api/cost-entries/{cost['id']}/confirm")
         assert response.status_code == 200, response.text
+        if code != 'ERHALTUNGSRUECKLAGE':
+            pay_cost(world, w['bank_giro'], cost['id'], amount, '2025-06-03')  # charged in the year it was paid (#903)
     return w
 
 
@@ -267,6 +276,7 @@ def positive_adjustment(world, reserve_scenario):
         'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31',
         'gross_amount': '1200.00', 'tenant_apportionable': 'UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    pay_cost(world, w['bank_giro'], cost['id'], '1200.00', '2025-06-03')  # charged in the year it was paid (#903)
     w['ce_garten'] = cost['id']
     evidence = world.run(reserve_evidence(world.actor, w))
     w['adjustment_refusal'] = world.act('POST', f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
@@ -427,6 +437,9 @@ def opening_and_release_forms(world, reserve_scenario, browser_world, request):
             assert await page.title()
             current = page.get_by_text('Aktueller Anfangsbestand:', exact=False)
             await expect(current).not_to_contain_text('Wird geladen')
+            if prefix == 'asset':
+                form = page.locator('.card').filter(has=page.get_by_role('heading', name='Vermögenswerte erfassen', exact=True)).last
+                await capture_amount_form(page, 'asset-report', width, form)
             if prefix == 'weg':
                 await page.get_by_label('Tatsächlich gezahltes Hausgeld · Mustereigentümer mit langem Nachnamen', exact=True).fill('6000.00')
             else:
@@ -494,7 +507,7 @@ def reserve_scenario(world, seed_data):
     create(world, f"/api/accounting-scopes/{scope['id']}/grants", {'user_id': user,
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic reserve journey'}, keyed=True)
     account = create(world, '/api/bank-accounts', {'property_id': home['id'], 'accounting_scope_id': scope['id'],
-        'account_type': 'LAUFEND', 'label': 'WEG Girokonto'})
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Girokonto'})
     plan = create(world, '/api/economic-plans', {'property_id': home['id'], 'accounting_scope_id': scope['id'],
         'plan_year': 2025, 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
     plan_values = {'planned_costs': [], 'reserve_contribution_total': '6000.00'}
@@ -591,6 +604,7 @@ def finalize_plain_asset_report(world, reserve_scenario):
         'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31',
         'gross_amount': '50.00', 'tenant_apportionable': 'UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    pay_cost(world, w['bank_giro'], cost['id'], '50.00', '2025-06-03')  # charged in the year it was paid (#903)
     evidence = world.run(reserve_evidence(world.actor, {**w, 'ce_garten': cost['id']}))
     response = world.act('POST', f"/api/weg-settlements/{report['id']}/reserve-ledger/overrides", json={
         'component': 'ADJUSTMENT', 'amount': '-50.00', 'reason': 'Begründete Rücklagenkorrektur',
@@ -812,6 +826,7 @@ def evidence_forms(world, reserve_scenario, browser_world, request, tmp_path):
         'gross_amount': '1200.00', 'tenant_apportionable': 'UMLAGEFAEHIG', 'source': 'MANUAL'})
     response = world.act('POST', f"/api/cost-entries/{cost['id']}/confirm")
     assert response.status_code == 200, response.text
+    pay_cost(world, w['bank_giro'], cost['id'], '1200.00', '2025-06-03')  # charged in the year it was paid (#903)
     meeting = create(world, '/api/meetings', {'property_id': w['property'], 'meeting_date': '2025-01-15', 'meeting_type': 'ORDENTLICH'})
     assert world.act('POST', f"/api/meetings/{meeting['id']}/hold").status_code == 200
     resolution = create(world, '/api/meetings/resolutions', {'meeting_id': meeting['id'],

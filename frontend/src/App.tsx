@@ -14,8 +14,10 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { useAuth } from "./auth/useAuth";
 import { AppShell } from "./components/AppShell";
 import { LoginPage } from "./pages/LoginPage";
+import { SecondFactorEnrolmentPage } from "./pages/SecondFactorEnrolmentPage";
 import { PasswordResetRequestPage } from "./pages/PasswordResetRequestPage";
 import { PasswordResetPage } from "./pages/PasswordResetPage";
+import { InvitationAcceptPage } from "./pages/InvitationAcceptPage";
 import { SignupPage, SignupConfirmPage } from "./pages/SignupPage";
 import { SetupPage } from "./pages/SetupPage";
 import { useDeploymentMode } from "./auth/useDeploymentMode";
@@ -75,6 +77,7 @@ import { FristenmonitorPage } from "./pages/FristenmonitorPage";
 import { MandateDetailPage } from "./pages/MandateDetailPage";
 import { DeclarationImportPage } from "./pages/DeclarationImportPage";
 import { DeclarationReviewPage } from "./pages/DeclarationReviewPage";
+import { MeldungenPage } from "./pages/MeldungenPage";
 import { PropertyKnowledgePage } from "./pages/PropertyKnowledgePage";
 
 import { PermissionsLayout, PermissionsOverview, PermissionsReviews } from "./pages/PermissionsPage";
@@ -88,6 +91,10 @@ function PublicAuthRoutes() {
   const deployment = useDeploymentMode();
   const location = useLocation();
 
+  // The enrolment wizard exists only for a restricted session; without one (after
+  // "Abmelden" or an ended session) the address returns to the sign-in at "/".
+  if (location.pathname === "/zweiter-faktor") return <Navigate to="/" replace />;
+
   if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade...</main>;
 
   if (location.pathname === "/signup" || location.pathname === "/signup/confirm") {
@@ -97,6 +104,7 @@ function PublicAuthRoutes() {
 
   if (location.pathname === "/passwort-vergessen") return <PasswordResetRequestPage />;
   if (location.pathname === "/passwort-zuruecksetzen") return <PasswordResetPage />;
+  if (location.pathname === "/einladung") return <InvitationAcceptPage />;
 
   return <LoginPage signupEnabled={deployment.mode === "hosted"} mailAvailable={deployment.mailAvailable} />;
 }
@@ -128,9 +136,19 @@ export function AppRoutes() {
     location.pathname === "/signup" ||
     location.pathname === "/signup/confirm" ||
     location.pathname === "/passwort-vergessen" ||
-    location.pathname === "/passwort-zuruecksetzen"
+    location.pathname === "/passwort-zuruecksetzen" ||
+    location.pathname === "/einladung"
   ) {
     return <PublicAuthRoutes />;
+  }
+
+  // Issue #208 (hosted): a restricted session reaches only the enrolment
+  // wizard until the second factor is confirmed.
+  if (session.second_factor_enrolment_required) {
+    return <Routes>
+      <Route path="/zweiter-faktor" element={<SecondFactorEnrolmentPage />} />
+      <Route path="*" element={<Navigate to="/zweiter-faktor" replace />} />
+    </Routes>;
   }
 
   const canWriteDeclarations = session.role === "OWNER_ADMIN" || session.role === "CLERK";
@@ -140,6 +158,7 @@ export function AppRoutes() {
       <Routes>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/einstellungen" element={<SettingsPage />} />
+        <Route path="/meldungen" element={<MeldungenPage />} />
         <Route path="/aufgaben" element={<TasksPage />} />
         <Route path="/briefe" element={<LettersPage />} />
         <Route path="/mandate" element={<MandatePage />} />

@@ -9,12 +9,12 @@ import uuid
 from datetime import date
 from typing import Sequence
 
-from sqlalchemy import func, select, Select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func
 
 from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
 from app.repositories.base import TenantRepository
+from app.repositories.cost_chain import countable, counted_statement, predecessor_for_update
 
 
 class CostEntryRepository(TenantRepository[CostEntry]):
@@ -34,6 +34,17 @@ class CostEntryRepository(TenantRepository[CostEntry]):
         stmt = self._base_query().where(CostEntry.id.in_(entry_ids)).with_only_columns(CostEntry.id)
         return set((await self._session.execute(stmt)).scalars())
 
+    async def predecessor_for_update(self, entry_id: uuid.UUID) -> CostEntry | None:
+        """The item that points at `entry_id` (the one it corrects), locked; None for the first item of a chain."""
+        return await predecessor_for_update(self._session, self._org_id, entry_id)
+
+    async def counted_entry_ids(self, entry_ids) -> dict[uuid.UUID, uuid.UUID | None]:
+        """For each visible item the countable item of its correction chain (``cost_chain``); None: nothing counts."""
+        if not entry_ids:
+            return {}
+        rows = await self._session.execute(counted_statement(), {"org": self._org_id, "ids": list(entry_ids)})
+        return {row.id: row.counted_id for row in rows}
+
     async def list_by_filters(self, *, status: str | None = None,
                               property_id: uuid.UUID | None = None) -> Sequence[CostEntry]:
         stmt = self._base_query()
@@ -41,20 +52,19 @@ class CostEntryRepository(TenantRepository[CostEntry]):
             stmt = stmt.where(CostEntry.status == status)
         if property_id is not None:
             stmt = stmt.where(CostEntry.property_id == property_id)
-        if status is not None:
-            stmt = stmt.order_by(CostEntry.created_at.desc())
-        elif property_id is not None:
-            stmt = stmt.order_by(CostEntry.invoice_date.desc())
+        if status is None and property_id is not None:
+            stmt = stmt.order_by(CostEntry.invoice_date.desc(), CostEntry.id)
+        else:
+            stmt = stmt.order_by(CostEntry.created_at.desc(), CostEntry.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
     async def list_active(self) -> Sequence[CostEntry]:
-        """List only active (non-superseded) confirmed entries."""
+        """List the countable entries: the last confirmed item of each correction chain (``cost_chain``)."""
         stmt = (
             self._base_query()
-            .where(CostEntry.status == "confirmed")
-            .where(CostEntry.superseded_by_id.is_(None))
-            .order_by(CostEntry.invoice_date.desc())
+            .where(countable())
+            .order_by(CostEntry.invoice_date.desc(), CostEntry.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -63,7 +73,7 @@ class CostEntryRepository(TenantRepository[CostEntry]):
         stmt = (
             self._base_query()
             .where(CostEntry.status == status)
-            .order_by(CostEntry.created_at.desc())
+            .order_by(CostEntry.created_at.desc(), CostEntry.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -72,18 +82,17 @@ class CostEntryRepository(TenantRepository[CostEntry]):
         stmt = (
             self._base_query()
             .where(CostEntry.property_id == property_id)
-            .order_by(CostEntry.invoice_date.desc())
+            .order_by(CostEntry.invoice_date.desc(), CostEntry.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
     async def property_year_totals(self, property_id: uuid.UUID, start: date, end: date):
-        """Each current confirmed invoice contributes its gross amount exactly once."""
+        """Each countable invoice (the last confirmed item of its correction chain) contributes its gross amount exactly once."""
         stmt = (self._base_query()
             .join(CostCategory, (CostCategory.id == CostEntry.cost_category_id)
                   & (CostCategory.plan_version == CostEntry.cost_category_plan_version))
-            .where(CostEntry.property_id == property_id, CostEntry.status == 'confirmed',
-                   CostEntry.superseded_by_id.is_(None),
+            .where(CostEntry.property_id == property_id, countable(),
                    CostEntry.invoice_date >= start, CostEntry.invoice_date <= end)
             .with_only_columns(CostCategory.id.label('category_id'),
                 CostCategory.code.label('category_code'), CostCategory.label.label('category_name'),

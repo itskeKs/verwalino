@@ -50,8 +50,8 @@ def commercial_tenancy_persisted(browser_world):
     async def check():
         await b.page.reload()
         await button(b.page, "Bearbeiten / beenden").click()
-        await expect(field(b.page, "Kaltmiete (EUR) *")).to_have_value("750.00")
-        await expect(field(b.page, "Kaution (EUR)")).to_have_value("2400.00")
+        await expect(field(b.page, "Kaltmiete (EUR) *")).to_have_value("750,00")
+        await expect(field(b.page, "Kaution (EUR)")).to_have_value("2.400,00")
     b.run(check())
 
 
@@ -94,8 +94,8 @@ def tenancy_persisted(browser_world):
     async def check():
         await b.page.reload()
         await button(b.page, "Bearbeiten / beenden").click()
-        for label, value in (("Kaltmiete (EUR) *", "750.00"), ("Betriebskosten-Vorauszahlung (EUR) *", "150.00"),
-                             ("Heizkosten-Vorauszahlung (EUR) *", "90.00"), ("Kaution (EUR)", "2250.00")):
+        for label, value in (("Kaltmiete (EUR) *", "750,00"), ("Betriebskosten-Vorauszahlung (EUR) *", "150,00"),
+                             ("Heizkosten-Vorauszahlung (EUR) *", "90,00"), ("Kaution (EUR)", "2.250,00")):
             await expect(field(b.page, label)).to_have_value(value)
         await b.page.get_by_role("heading", name="Mietvertrag bearbeiten / beenden", exact=True).scroll_into_view_if_needed()
         await capture(b.page, "lease", b.page.viewport_size["width"])
@@ -147,9 +147,9 @@ def cost_persisted(browser_world):
     async def check():
         await b.page.reload()
         await b.select("Objektfilter", b.world.data["property"]["id"])
-        await expect(b.page.get_by_label("Listensumme Brutto", exact=True)).to_have_text("60,00 EUR")
+        await expect(b.page.get_by_label("Listensumme Brutto", exact=True)).to_have_text("60,00 €")
         row = b.page.get_by_role("row").filter(has=b.page.get_by_role("cell", name=b.world.data["property"]["name"], exact=True))
-        await expect(row.get_by_role("cell", name="60.00", exact=True)).to_be_visible()
+        await expect(row.get_by_role("cell", name="60,00 €", exact=True)).to_be_visible()
         await b.page.get_by_role("heading", name="Kostenpositionen", exact=True).scroll_into_view_if_needed()
         await capture(b.page, "cost", b.page.viewport_size["width"])
     b.run(check())

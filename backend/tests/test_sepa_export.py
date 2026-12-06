@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
-from tests.test_rent_changes import rent_db, rent_world, api_client, post_change  # noqa: F401
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client, post_change
 
 IBAN = 'DE89370400440532013000'
 CREDITOR = 'DE98ZZZ09999999999'
@@ -31,6 +31,15 @@ def test_sepa_invalid_iban(value):
     from app.services.sepa_export import validate_iban
     with pytest.raises(ValueError):
         validate_iban(value)
+
+
+def test_the_sepa_export_and_the_invoice_proposals_share_one_iban_validator():
+    """Issue #500 reads the vendor's IBAN with the check of the SEPA export; a second validator would drift."""
+    from app.core import iban
+    from app.declarations.schemas import InvoiceIbanField
+    from app.services import sepa_export
+    assert sepa_export.validate_iban is iban.validate_iban
+    assert InvoiceIbanField(value='de89 3704 0044 0532 0130 00', confidence=1).value == sepa_export.validate_iban(IBAN)
 
 
 def test_sepa_creditor_checksum_excludes_business_code():

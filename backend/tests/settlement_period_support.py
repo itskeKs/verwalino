@@ -43,7 +43,7 @@ async def period_property(client, month=4):
         "base_rent": "700.00", "advance_payment": "100.00",
     })
     account = await create(client, "/api/bank-accounts", {
-        "property_id": prop["id"], "account_type": "LAUFEND", "label": "Periodenkonto",
+        "property_id": prop["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Periodenkonto",
     })
     return {"property": prop, "unit": unit, "lease": lease, "tenant": tenant, "owner": owner, "account": account}
 
@@ -53,9 +53,9 @@ def statement(data, start="2025-04-01", end="2026-03-31"):
         "period_start": start, "period_end": end}
 
 
-async def booked(client, data, year, month, *, hausgeld=False, amount="100.00"):
+async def booked(client, data, year, month, *, hausgeld=False, amount="100.00", value_date="2026-07-05"):
     payload = {"bank_account_id": data["account"]["id"], "direction": "IN", "amount": amount,
-        "value_date": "2026-07-05", "payment_type": "HAUSGELD_VORSCHUSS" if hausgeld else "NK_VORAUSZAHLUNG",
+        "value_date": value_date, "payment_type": "HAUSGELD_VORSCHUSS" if hausgeld else "NK_VORAUSZAHLUNG",
         "period_year": year, "period_month": month}
     if hausgeld:
         payload["owner_profile_id"] = data["owner"]["id"]

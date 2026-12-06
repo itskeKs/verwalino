@@ -33,9 +33,10 @@ from app.declarations.pipeline import (
     _values_semantically_equal,
 )
 from app.declarations.openai_provider import OpenAiDeclarationProvider
-from app.declarations.preflight import DocumentIntegrityError, PdfPreflight, TesseractOcrEngine
+from app.declarations.fake_provider import FakeDocumentReadingProvider
+from app.declarations.preflight import DocumentIntegrityError, PdfPreflight
 from app.declarations.observability import ProviderPassMetadata
-from app.declarations.provider import DocumentInput, PageInput, ProviderCallResult, ProviderFailure, ProviderReservationEstimate, ProviderUsage
+from app.declarations.provider import DocumentInput, PageImage, PageInput, ProviderCallResult, ProviderFailure, ProviderReservationEstimate, ProviderUsage
 from app.declarations.schemas import (
     AdditionalFactPayload,
     CoreExtractionOutput,
@@ -45,6 +46,7 @@ from app.declarations.schemas import (
     IntegerValue,
     MeaFraction,
     ReconciliationOutput,
+    ReadingBlock,
     RuleExtractionOutput,
     RulePayload,
     TargetedRecheckOutput,
@@ -409,6 +411,125 @@ async def test_call_rejects_invalid_failure_contract_before_usage_branch() -> No
     assert ledger.pass_entries == []
 
 
+# ---- a failed request is booked by whether it can have left the host (issue #833) ---------------------------
+#
+# The import reserves a request durably before it leaves (the reservation is part of the checkpointed totals) and, once
+# it failed, keeps that reservation when the request may have been sent without usage being reported. A request that
+# provably never left (``not_sent``) consumed nothing: its reservation is given back, so that a retried import does
+# not pile up spending for requests nobody received.
+
+_PAGE = PageImage(document_key="d", pdf_page=1, media_type="image/png", data=b"png")
+_DOCUMENT_INVENTORY = DocumentInventoryOutput(documents=[{"document_key": "d", "document_type": "DECLARATION", "title": "D"}])
+
+
+def _failed_call_site(site: str, failure: ProviderFailure):
+    """The pipeline with one provider that fails every request with ``failure``, the ledger and the checkpoints it wrote."""
+    checkpoints: list[tuple[int, int, Decimal, int]] = []
+
+    async def checkpoint(ledger, *, reading=None) -> None:
+        checkpoints.append((ledger.input_tokens, ledger.output_tokens, ledger.cost_usd, ledger.attempts))
+
+    async def fail(*_args, **_kwargs):
+        raise failure
+
+    estimate = lambda *_args, **_kwargs: ProviderReservationEstimate(1, 1, (1,))  # noqa: E731
+    pipeline = object.__new__(DeclarationPipeline)
+    pipeline._settings = settings
+    pipeline._checkpoint = checkpoint
+    pipeline._provider = SimpleNamespace(inventory=fail, reconcile=fail, recheck=fail, estimate_reservation=estimate)
+    pipeline._reading_provider = SimpleNamespace(read_page=fail, estimate_reservation=estimate)
+    pipeline._reading_model = "gpt-5.4-mini"
+    ledger = _Ledger(0, 0, Decimal("0"), 0, 500_000, 60_000, Decimal("1"), settings)
+    runs = {
+        "call": lambda: pipeline._call("inventory", (), ledger, DocumentInventoryOutput),
+        "reconcile": lambda: pipeline._call_reconcile(
+            _DOCUMENT_INVENTORY, CoreExtractionOutput(facts=[]), RuleExtractionOutput(rules=[]), ledger),
+        "recheck": lambda: pipeline._call_recheck_batch((), ("LOW_PAGE_QUALITY",), ("rule:heating",), ledger),
+        "reading": lambda: pipeline._read_one(
+            ledger, SimpleNamespace(exclude_wait=lambda _seconds: None), _PAGE, uuid.uuid4()),
+    }
+    return ledger, checkpoints, runs[site]
+
+
+def _failure(code: str = "PROVIDER_CONNECTION_ERROR", *, pass_id: str = "inventory", **options) -> ProviderFailure:
+    metadata = _safe_attempt_metadata(failure_class=code, pass_id=pass_id)
+    return ProviderFailure(code, True, "safe", attempt_metadata=(metadata,), **options)
+
+
+_SITES = ["call", "reconcile", "recheck", "reading"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_a_request_that_never_left_gives_its_reservation_back(site) -> None:
+    ledger, checkpoints, run = _failed_call_site(site, _failure(not_sent=True))
+    with pytest.raises(ProviderFailure):
+        await run()
+    # The reservation was durable before the request (the first checkpoint) and is gone from the last one; the attempt
+    # stays on record, as does its pass-ledger entry.
+    assert checkpoints[0][0] == 1 and checkpoints[0][1] > 0 and checkpoints[0][2] > 0
+    assert checkpoints[-1] == (0, 0, Decimal("0"), 1)
+    assert (ledger.input_tokens, ledger.output_tokens, ledger.cost_usd) == (0, 0, Decimal("0"))
+    assert [entry.failure_class for entry in ledger.pass_entries] == ["PROVIDER_CONNECTION_ERROR"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", _SITES)
+async def test_a_request_that_may_have_been_sent_keeps_its_reservation(site) -> None:
+    ledger, checkpoints, run = _failed_call_site(site, _failure("PROVIDER_TIMEOUT"))
+    with pytest.raises(ProviderFailure):
+        await run()
+    # Unknown is not zero: what the request consumed is not known, so the durable reservation stays booked.
+    assert checkpoints[0] == checkpoints[-1] and checkpoints[-1][0] == 1 and checkpoints[-1][2] > 0
+    assert (ledger.input_tokens, ledger.cost_usd) == (checkpoints[-1][0], checkpoints[-1][2])
+
+
+@pytest.mark.asyncio
+async def test_repeated_requests_that_never_left_do_not_accumulate_in_the_ledger() -> None:
+    ledger, checkpoints, run = _failed_call_site("call", _failure(not_sent=True))
+    for _ in range(3):
+        with pytest.raises(ProviderFailure):
+            await run()
+    assert (ledger.input_tokens, ledger.output_tokens, ledger.cost_usd) == (0, 0, Decimal("0"))
+
+
+@pytest.mark.asyncio
+async def test_a_failure_that_reports_usage_is_never_released_even_if_it_claims_not_to_have_been_sent() -> None:
+    usage = ProviderUsage(1, 5, Decimal("0.00001"), 1)
+    ledger, checkpoints, run = _failed_call_site("call", _failure("PROVIDER_REFUSAL", usage=usage, not_sent=True, usage_complete=True))
+    with pytest.raises(ProviderFailure) as raised:
+        await run()
+    assert raised.value.not_sent is False
+    assert (ledger.input_tokens, ledger.output_tokens, ledger.cost_usd) == (1, 5, Decimal("0.00001"))
+
+
+@pytest.mark.asyncio
+async def test_a_connection_refused_by_a_real_transport_gives_the_import_its_reservation_back() -> None:
+    from tests.local_provider_endpoints import closed_port, provider_for
+
+    provider = provider_for("openai_compatible", f"http://127.0.0.1:{closed_port()}/v1")
+    checkpoints: list[Decimal] = []
+
+    async def checkpoint(ledger, *, reading=None) -> None:
+        checkpoints.append(ledger.cost_usd)
+
+    pipeline = object.__new__(DeclarationPipeline)
+    pipeline._settings = settings
+    pipeline._checkpoint = checkpoint
+    pipeline._provider = provider
+    ledger = _Ledger(0, 0, Decimal("0"), 0, 500_000, 60_000, Decimal("1"), settings)
+    document = DocumentInput("d", (PageInput("d", 1, "Teilungserklärung", 1.0),))
+    try:
+        with pytest.raises(ProviderFailure) as raised:
+            await pipeline._call("inventory", (document,), ledger, DocumentInventoryOutput)
+    finally:
+        await provider._client.close()
+    assert raised.value.not_sent is True
+    assert checkpoints[0] > 0, "the request was reserved before it was tried"
+    assert ledger.input_tokens == 0 and ledger.output_tokens == 0 and ledger.cost_usd == 0
+    assert len(ledger.pass_entries) == 1
+
+
 def test_output_allowances_descend_exactly_across_logical_calls() -> None:
     configured = settings.model_copy(
         update={"declaration_provider_max_output_tokens_per_call": 10}
@@ -421,6 +542,84 @@ def test_output_allowances_descend_exactly_across_logical_calls() -> None:
         ledger.charge_reservation(reservation)
     assert reservations == [10, 10, 5]
     assert ledger.output_allowance() == 0
+
+
+@pytest.fixture
+def default_limits():
+    """The shipped per-import and per-call limits, whatever the test environment sets."""
+    fields = type(settings).model_fields
+    names = (
+        "declaration_max_input_tokens",
+        "declaration_max_output_tokens",
+        "declaration_max_cost_usd",
+        "declaration_provider_max_output_tokens_per_call",
+    )
+    return settings.model_copy(update={name: fields[name].default for name in names})
+
+
+def _default_ledger(configured, *, cost_cap=None) -> _Ledger:
+    return _Ledger(
+        0, 0, Decimal("0"), 0, configured.declaration_max_input_tokens, configured.declaration_max_output_tokens,
+        configured.declaration_max_cost_usd if cost_cap is None else cost_cap, configured, model="gpt-5.6-luna",
+    )
+
+
+def test_default_allowance_settles_a_metered_answer_above_twelve_thousand_tokens(default_limits) -> None:
+    ledger = _default_ledger(default_limits)
+    reservation = ledger.reserve("synthetic", reserved_input_tokens=100)
+    ledger.charge_reservation(reservation)
+
+    ledger.settle_reservation(ProviderUsage(100, 12_001, Decimal("0.0144212"), 1), reservation)
+
+    assert reservation.output_tokens == 24_000
+    assert ledger.output_tokens == 12_001
+
+
+def test_default_allowance_final_call_is_bounded_by_what_the_import_has_left(default_limits) -> None:
+    ledger = _default_ledger(default_limits)
+    reservations = []
+    while ledger.output_allowance() > 0:
+        reservation = ledger.reserve("synthetic")
+        reservations.append(reservation.output_tokens)
+        ledger.charge_reservation(reservation)
+
+    # 500,000 output tokens per import: twenty full calls and a last one of the 20,000 that remain.
+    assert reservations == [24_000] * 20 + [20_000]
+    assert ledger.output_tokens == default_limits.declaration_max_output_tokens
+    with pytest.raises(PipelineFailure, match="IMPORT_TOKEN_BUDGET_EXCEEDED"):
+        ledger.reserve("synthetic")
+
+
+@pytest.mark.asyncio
+async def test_default_allowance_worst_case_over_the_cost_cap_is_refused_before_any_provider_request(default_limits) -> None:
+    pipeline = object.__new__(DeclarationPipeline)
+    pipeline._settings = default_limits
+    called = False
+
+    async def checkpoint(_ledger) -> None:
+        return None
+
+    async def should_not_run(*_args, **_kwargs) -> None:
+        nonlocal called
+        called = True
+
+    pipeline._checkpoint = checkpoint
+    pipeline._provider = SimpleNamespace(
+        inventory=should_not_run,
+        estimate_reservation=lambda *_args, **_kwargs: ProviderReservationEstimate(100, 1, (100,)),
+    )
+    # 24,000 output tokens at 1.20 USD per million alone reserve 0.0288 USD, 12,000 would reserve 0.0144 USD.
+    cap = Decimal("0.02")
+    ledger = _default_ledger(default_limits, cost_cap=cap)
+
+    with pytest.raises(PipelineFailure, match="IMPORT_COST_BUDGET_EXCEEDED"):
+        await pipeline._call("inventory", (), ledger, DocumentInventoryOutput)
+
+    assert called is False
+    assert (ledger.input_tokens, ledger.output_tokens, ledger.cost_usd) == (0, 0, Decimal("0"))
+    # The allowance, not the cap or the request, is what makes it too dear: at the former 12,000 it fits.
+    former = default_limits.model_copy(update={"declaration_provider_max_output_tokens_per_call": 12_000})
+    assert _default_ledger(former, cost_cap=cap).reserve("synthetic", reserved_input_tokens=100).output_tokens == 12_000
 
 
 @pytest.mark.asyncio
@@ -1496,7 +1695,10 @@ async def _seed_pipeline_import(
     status: str = "QUEUED",
     mode: str = "NEW_PROPERTY",
     target_property_id: uuid.UUID | None = None,
+    second_pdf: bytes | None = None,
+    second_title: str = "Nachtrag 1",
 ) -> tuple[WorkerLease, str, _MemoryStore]:
+    """Seed a queued import of one document; ``second_pdf`` adds a second one, titled ``second_title`` (sequence 2)."""
     org_id = organization_id or seed_data["org_a_id"]
     initiated_by = (
         seed_data["user_a_admin_id"]
@@ -1548,6 +1750,37 @@ async def _seed_pipeline_import(
             )
         )
         await session.flush()
+        stored = {key: pdf}
+        if second_pdf is not None:
+            second_id = uuid.uuid4()
+            stored[f"memory/{second_id}.pdf"] = second_pdf
+            session.add(
+                PropertyDocument(
+                    id=second_id,
+                    organization_id=org_id,
+                    doc_type="AMENDMENT",
+                    title=second_title,
+                    original_filename="nachtrag.pdf",
+                    mime_type="application/pdf",
+                    content_byte_size=len(second_pdf),
+                    content_sha256=compute_sha256(second_pdf),
+                    storage_uri=f"memory/{second_id}.pdf",
+                    storage_backend="TEST",
+                    page_count=1,
+                    uploaded_by=initiated_by,
+                )
+            )
+            await session.flush()
+            session.add(
+                DeclarationImportDocument(
+                    organization_id=org_id,
+                    import_id=import_id,
+                    document_id=second_id,
+                    sequence_no=2,
+                    document_role="AMENDMENT",
+                )
+            )
+            await session.flush()
         item = await session.get(DeclarationImport, import_id)
         request = await queue_fixture(session, item, initiated_by)
         item.status = status
@@ -1558,7 +1791,7 @@ async def _seed_pipeline_import(
     return (
         WorkerLease(org_id, import_id, 1, token, datetime.now(timezone.utc) + timedelta(minutes=30), request),
         str(document_id),
-        _MemoryStore({key: pdf}),
+        _MemoryStore(stored),
     )
 
 
@@ -1575,15 +1808,19 @@ def slow_declaration_stage(request, monkeypatch, tmp_path):
             return [str(image_path)]
 
         monkeypatch.setattr("pdf2image.convert_from_bytes", render_page)
-        monkeypatch.setattr("pytesseract.image_to_string", lambda *args, **kwargs: "Teilungserklärung Hauptstraße 1")
         provider = _RecordingProvider(document_key)
         if stage == "recheck":
             provider.reconciliation_output.facts[0].evidence[0].quote = "nicht vorhandene Formulierung"
         preflight = PdfPreflight(
             text_min_chars=1000 if stage == "preflight" else 1,
-            ocr_engine=TesseractOcrEngine(temporary_root=tmp_path),
+            temporary_root=tmp_path,
         )
-        pipeline = DeclarationPipeline(provider, store=store, preflight=preflight)
+        reader = FakeDocumentReadingProvider(
+            transcripts={(document_key, 1): [ReadingBlock(kind="TEXT", text="Teilungserklärung Hauptstraße 1")]}
+        )
+        pipeline = DeclarationPipeline(
+            provider, store=store, preflight=preflight, reading_provider=reader, reading_model="gpt-5.4-mini"
+        )
         return pipeline, provider, gate
 
     return prepare
@@ -1605,7 +1842,8 @@ async def test_slow_declaration_processing_renews_the_lease_and_publishes_once(
             DeclarationExtractionRun.import_id == lease.import_id,
         ))).all()
     assert item.status == "NEEDS_REVIEW" and item.error_code is None
-    assert item.attempt_count == len(provider.calls)
+    # The reading of a page without a text layer is an attempt of the job beside the extraction passes.
+    assert item.attempt_count == len(provider.calls) + len(pipeline._reading_provider.reads)
     assert [(run.status, run.error_code) for run in runs] == [("SUCCEEDED", None)]
 
 
@@ -2080,7 +2318,7 @@ async def test_vision_render_failure_never_calls_recheck_and_persists_page_block
     provider.reconciliation_output.facts[0].evidence[0].quote = "nicht vorhandene Formulierung"
 
     await DeclarationPipeline(
-        provider, store=store, preflight=_FailingVisionPreflight()
+        provider, store=store, preflight=_FailingVisionPreflight(text_min_chars=1)
     ).run(lease)
 
     assert provider.calls == ["inventory", "extract_core", "extract_rules", "reconcile"]
@@ -2678,6 +2916,298 @@ async def test_invented_inventory_relation_quote_remains_bound_after_recheck(see
     assert item is not None and item.status == "NEEDS_REVIEW"
     assert len(blockers) == 1
     assert blockers[0].candidate_id is not None
+
+
+class _InventoryRelationProvider(_RecordingProvider):
+    """An inventory answer that lists the given documents; the first one relates to each (type, target) pair.
+
+    With ``every_document_relates`` each listed document does, citing its own first page. The inventory that
+    reconcile is sent is kept, so a test sees what the later steps work with.
+    """
+
+    def __init__(
+        self,
+        keys: list[str],
+        relations: list[tuple[str, str]] = (),
+        *,
+        own_keys: list[str] | None = None,
+        every_document_relates: bool = False,
+    ) -> None:
+        super().__init__(keys[0])
+        self.reconcile_inventory: DocumentInventoryOutput | None = None
+        entries = [
+            {"document_key": key, "document_type": "DECLARATION", "title": "Teilung"}
+            for key in (own_keys if own_keys is not None else keys)
+        ]
+        for entry in entries if every_document_relates else entries[:1]:
+            entry["relations"] = [
+                {
+                    "relation_type": kind,
+                    "target_document_key": target,
+                    "evidence": [{"document_key": entry["document_key"], "pdf_page": 1, "quote": "Teilungserklärung"}],
+                }
+                for kind, target in relations
+            ]
+        self.inventory_output = DocumentInventoryOutput(documents=entries)
+
+    async def reconcile(self, inventory, core, rules, *, max_output_tokens):
+        self.reconcile_inventory = inventory
+        return await super().reconcile(inventory, core, rules, max_output_tokens=max_output_tokens)
+
+
+async def _import_state(lease: WorkerLease):
+    """The import row, its run, its relation candidates and the issues of the import."""
+    async with get_tenant_session(lease.organization_id) as session:
+        item = await session.scalar(select(DeclarationImport).where(DeclarationImport.id == lease.import_id))
+        run = await session.scalar(
+            select(DeclarationExtractionRun).where(DeclarationExtractionRun.import_id == lease.import_id)
+        )
+        relation_candidates = (
+            await session.execute(
+                select(DeclarationCandidate)
+                .where(DeclarationCandidate.import_id == lease.import_id)
+                .where(DeclarationCandidate.candidate_type == "DOCUMENT_RELATION")
+            )
+        ).scalars().all()
+        issues = (
+            await session.execute(
+                select(DeclarationCandidateIssue)
+                .where(DeclarationCandidateIssue.import_id == lease.import_id)
+            )
+        ).scalars().all()
+    return item, run, relation_candidates, issues
+
+
+async def _second_document_key(lease: WorkerLease) -> str:
+    """The document key (its id) of the import's second document."""
+    async with get_tenant_session(lease.organization_id) as session:
+        return str(
+            await session.scalar(
+                select(DeclarationImportDocument.document_id)
+                .where(DeclarationImportDocument.import_id == lease.import_id)
+                .where(DeclarationImportDocument.sequence_no == 2)
+            )
+        )
+
+
+_UNMATCHED = "DOCUMENT_RELATION_TARGET_UNMATCHED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("relation_type", "sentence"),
+    [
+        ("REFERENCES", "verweist auf „Aufteilungsplan“ (Seite 1)."),
+        ("AMENDS", "ändert „Aufteilungsplan“ (Seite 1)."),
+        ("SUPPLEMENTS", "ergänzt „Aufteilungsplan“ (Seite 1)."),
+    ],
+)
+async def test_a_relation_to_a_document_outside_the_import_is_left_out_and_reaches_the_review_as_a_hint(
+    seed_data, relation_type, sentence
+) -> None:
+    lease, document_key, store = await _seed_pipeline_import(
+        seed_data, make_text_pdf("Teilungserklärung\nHauptstraße 1")
+    )
+    provider = _InventoryRelationProvider([document_key], [(relation_type, "Aufteilungsplan")])
+
+    await DeclarationPipeline(provider, store=store).run(lease)
+
+    item, _run, relation_candidates, issues = await _import_state(lease)
+    assert item is not None and (item.status, item.error_code) == ("NEEDS_REVIEW", None)
+    assert provider.calls == ["inventory", "extract_core", "extract_rules", "reconcile"]
+    # No candidate for the relation; one import-level hint that names the document, the relation and the page.
+    assert relation_candidates == []
+    assert [(issue.code, issue.severity, issue.candidate_id, issue.resolution_status) for issue in issues] == [
+        (_UNMATCHED, "INFO", None, "OPEN")
+    ]
+    assert issues[0].message == (
+        f"Das Dokument „Teilung“ {sentence} Der Verweis konnte keinem hochgeladenen Dokument "
+        "zugeordnet werden; die Beziehung wurde nicht übernommen."
+    )
+    assert issues[0].details_json == {"document_key": document_key, "pdf_page": 1}
+    # The inventory that the later steps use no longer contains the relation.
+    assert provider.reconcile_inventory is not None
+    assert [document.relations for document in provider.reconcile_inventory.documents] == [[]]
+
+
+@pytest.mark.asyncio
+async def test_two_left_out_relations_give_two_hints_and_a_relation_between_uploaded_documents_stays(seed_data) -> None:
+    lease, first_key, store = await _seed_pipeline_import(
+        seed_data,
+        make_text_pdf("Teilungserklärung\nHauptstraße 1"),
+        second_pdf=make_text_pdf("Nachtrag\nHauptstraße 1"),
+    )
+    second_key = await _second_document_key(lease)
+    provider = _InventoryRelationProvider(
+        [first_key, second_key],
+        [("SUPPLEMENTS", second_key), ("REFERENCES", "Aufteilungsplan"), ("AMENDS", "Nachtrag 7")],
+    )
+
+    await DeclarationPipeline(provider, store=store).run(lease)
+
+    item, _run, relation_candidates, issues = await _import_state(lease)
+    assert item is not None and item.status == "NEEDS_REVIEW"
+    assert [candidate.stable_key for candidate in relation_candidates] == [
+        f"relation:{first_key}:SUPPLEMENTS:{second_key}"
+    ]
+    assert [(issue.code, issue.candidate_id) for issue in issues] == [(_UNMATCHED, None)] * 2
+    assert sorted(issue.message.split(" (Seite")[0] for issue in issues) == [
+        "Das Dokument „Teilung“ verweist auf „Aufteilungsplan“",
+        "Das Dokument „Teilung“ ändert „Nachtrag 7“",
+    ]
+    # The inventory is sorted by document id, which is random: compare by document, not by position.
+    assert provider.reconcile_inventory is not None
+    assert {
+        document.document_key: [(relation.relation_type, relation.target_document_key) for relation in document.relations]
+        for document in provider.reconcile_inventory.documents
+    } == {first_key: [("SUPPLEMENTS", second_key)], second_key: []}
+
+
+@pytest.mark.asyncio
+async def test_two_left_out_relations_stay_two_issues_when_their_hint_text_is_the_same(seed_data) -> None:
+    # Two uploaded documents with the same title each refer to the same name on page 1: the hints read the same.
+    lease, first_key, store = await _seed_pipeline_import(
+        seed_data,
+        make_text_pdf("Teilungserklärung\nHauptstraße 1"),
+        second_pdf=make_text_pdf("Nachtrag\nHauptstraße 1"),
+        second_title="Teilung",
+    )
+    second_key = await _second_document_key(lease)
+    provider = _InventoryRelationProvider(
+        [first_key, second_key], [("REFERENCES", "Aufteilungsplan")], every_document_relates=True
+    )
+
+    await DeclarationPipeline(provider, store=store).run(lease)
+
+    item, _run, relation_candidates, issues = await _import_state(lease)
+    assert item is not None and item.status == "NEEDS_REVIEW"
+    assert relation_candidates == []
+    assert [(issue.code, issue.candidate_id) for issue in issues] == [(_UNMATCHED, None)] * 2
+    assert len({issue.message for issue in issues}) == 1
+    assert sorted(issue.details_json["document_key"] for issue in issues) == sorted([first_key, second_key])
+
+
+@pytest.mark.asyncio
+async def test_an_inventory_entry_of_a_document_outside_the_import_fails_before_any_extraction_call(seed_data) -> None:
+    lease, document_key, store = await _seed_pipeline_import(
+        seed_data, make_text_pdf("Teilungserklärung\nHauptstraße 1")
+    )
+    provider = _InventoryRelationProvider([document_key], own_keys=[document_key, "not-a-document-of-the-import"])
+
+    await DeclarationPipeline(provider, store=store).run(lease)
+
+    item, run, relation_candidates, issues = await _import_state(lease)
+    assert provider.calls == ["inventory"]
+    # Only the inventory call is in the accounting: no extraction reservation was made, none is left.
+    assert item is not None
+    assert (item.status, item.error_code, item.input_tokens, item.output_tokens, item.attempt_count) == (
+        "FAILED", "UNKNOWN_INVENTORY_DOCUMENT", 13, 7, 1
+    )
+    assert run is not None and (run.status, run.input_tokens, run.output_tokens) == ("FAILED", 13, 7)
+    assert (relation_candidates, issues) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_an_inventory_that_misses_a_document_of_the_import_fails_before_any_extraction_call(seed_data) -> None:
+    lease, first_key, store = await _seed_pipeline_import(
+        seed_data,
+        make_text_pdf("Teilungserklärung\nHauptstraße 1"),
+        second_pdf=make_text_pdf("Nachtrag\nHauptstraße 1"),
+    )
+    provider = _InventoryRelationProvider([first_key])
+
+    await DeclarationPipeline(provider, store=store).run(lease)
+
+    item, run, _candidates, _issues = await _import_state(lease)
+    assert provider.calls == ["inventory"]
+    assert item is not None
+    assert (item.status, item.error_code, item.input_tokens, item.output_tokens) == (
+        "FAILED", "MISSING_INVENTORY_DOCUMENT", 13, 7
+    )
+    assert run is not None and (run.input_tokens, run.output_tokens) == (13, 7)
+
+
+@pytest.mark.asyncio
+async def test_a_retry_after_a_version_change_asks_for_the_inventory_again_and_leaves_the_old_run_as_it_was(
+    seed_data,
+) -> None:
+    """An import that ran under the previous prompt, schema and harness versions and is retried after the deploy.
+
+    The versions label the run that made the calls. The retry opens a new run under the current ones and asks for the
+    inventory again (model answers are not stored, so none of the earlier run can be reused); the earlier run and its
+    pass ledger rows keep the versions they ran with (issue #876).
+    """
+    import json
+    from contextlib import closing
+
+    import psycopg2
+
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    lease, document_key, store = await _seed_pipeline_import(
+        seed_data, make_text_pdf("Teilungserklärung\nHauptstraße 1")
+    )
+    old = ("declaration-v4", "2", "6")
+    old_run_id = uuid.uuid4()
+    old_inventory_pass = ProviderPassMetadata.from_values(
+        pass_id="inventory", attempt_no=1, stage="provider", configured_model="gpt-5.6-luna",
+        returned_model_id="gpt-5.6-luna", reasoning_effort="medium", request_id=None,
+        prompt_version=old[0], prompt_sha256="0" * 64, schema_version=old[1], schema_sha256="1" * 64,
+        harness_version=old[2], harness_sha256="2" * 64, input_tokens=17, cached_input_tokens=0,
+        cache_write_input_tokens=0, output_tokens=11, estimated_cost_usd=Decimal("0.000001"), latency_ms=1,
+        retry_count=0, route_action="NONE", route_reason_codes=(), failure_class=None,
+    )
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection, connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO declaration_extraction_run (id, organization_id, import_id, status, provider, model_name, "
+            "prompt_version, schema_version, harness_version, error_code, completed_at) "
+            "VALUES (%s, %s, %s, 'FAILED', 'OpenAiDeclarationProvider', 'gpt-5.6-luna', %s, %s, %s, "
+            "'PROVIDER_TIMEOUT', now())",
+            (str(old_run_id), str(lease.organization_id), str(lease.import_id), *old),
+        )
+        cursor.execute(
+            "INSERT INTO declaration_import_pass (organization_id, declaration_extraction_run_id, attempt_no, safe_metadata) "
+            "VALUES (%s, %s, 1, %s::jsonb)",
+            (str(lease.organization_id), str(old_run_id), json.dumps(old_inventory_pass.as_safe_dict())),
+        )
+    async with get_tenant_session(lease.organization_id) as session:
+        item = await session.scalar(select(DeclarationImport).where(DeclarationImport.id == lease.import_id))
+        assert item is not None
+        item.status = "RETRY_WAIT"
+        item.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        item.error_code = "PROVIDER_TIMEOUT"
+        item.error_message = "PROVIDER_TIMEOUT"
+    provider = _RecordingProvider(document_key)
+
+    await DeclarationPipeline(provider, store=store).run(lease)
+
+    assert provider.calls[0] == "inventory", "the earlier run's inventory answer is not reused"
+    async with get_tenant_session(lease.organization_id) as session:
+        item = await session.scalar(select(DeclarationImport).where(DeclarationImport.id == lease.import_id))
+        runs = (
+            await session.execute(
+                select(DeclarationExtractionRun)
+                .where(DeclarationExtractionRun.import_id == lease.import_id)
+                .order_by(DeclarationExtractionRun.started_at)
+            )
+        ).scalars().all()
+        old_rows = (
+            await session.execute(
+                select(DeclarationImportPass).where(DeclarationImportPass.declaration_extraction_run_id == old_run_id)
+            )
+        ).scalars().all()
+    assert item is not None and item.status == "NEEDS_REVIEW"
+    earlier, current = runs
+    assert earlier.id == old_run_id
+    assert (earlier.status, earlier.prompt_version, earlier.schema_version, earlier.harness_version) == ("FAILED", *old)
+    assert (current.status, current.prompt_version, current.schema_version, current.harness_version) == (
+        "SUCCEEDED", settings.declaration_prompt_version, settings.declaration_schema_version,
+        settings.declaration_harness_version,
+    )
+    assert (settings.declaration_prompt_version, settings.declaration_schema_version,
+            settings.declaration_harness_version) != old
+    assert [(row.attempt_no, row.safe_metadata["prompt_version"], row.safe_metadata["harness_version"])
+            for row in old_rows] == [(1, old[0], old[2])]
 
 
 @pytest.mark.asyncio

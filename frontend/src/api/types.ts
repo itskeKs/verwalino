@@ -11,6 +11,30 @@ export interface LoginResponse {
   user_id: string;
   organization_id: string;
   role: string;
+  /** Issue #208: the password was correct; the login continues with a TOTP code. */
+  second_factor_required?: boolean;
+  /** Issue #208 (hosted): enrolment must be completed before the app opens. */
+  second_factor_enrolment_required?: boolean;
+  /** Issue #208: short-lived token for the second login step. */
+  pending_token?: string | null;
+}
+
+export interface SecondFactorLoginResponse extends LoginResponse {
+  /** How many one-time recovery codes remain, when one was used. */
+  recovery_codes_remaining?: number | null;
+}
+
+export interface SecondFactorStatus {
+  enrolled: boolean;
+}
+
+export interface SecondFactorEnrolment {
+  secret: string;
+  otpauth_uri: string;
+}
+
+export interface SecondFactorEnrolmentConfirmation {
+  recovery_codes: string[];
 }
 
 export interface Organization {
@@ -72,6 +96,15 @@ export interface User {
   display_name: string;
   is_active: boolean;
   role?: string | null;
+}
+
+export interface UserInvitation {
+  id: string;
+  email: string;
+  role: string;
+  created_at: string;
+  expires_at: string;
+  last_sent_at: string;
 }
 
 // --- M1 Stammdaten ---
@@ -172,16 +205,48 @@ export type DeclarationImportStatus =
   | "FAILED"
   | "CANCELLED";
 
+export type DeclarationUsageStatus = 'REPORTED' | 'PARTIAL' | 'RESERVED' | 'UNKNOWN';
+
+/** What one stage of a run consumed: reading the pages ("READING") or extracting the information ("EXTRACTION"). */
+export interface DeclarationRunStage {
+  stage: 'READING' | 'EXTRACTION';
+  model: string;
+  usage_status: DeclarationUsageStatus;
+  reported_input_tokens: number | null;
+  reported_output_tokens: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: string | null;
+}
+
+/** What a run's totals hold beyond its stages: a reservation that no ledger entry attributes to a stage. */
+export interface DeclarationRunUnassigned {
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: string | null;
+}
+
 export interface DeclarationRunBudget {
-  usage_status: 'REPORTED' | 'PARTIAL' | 'RESERVED' | 'UNKNOWN';
+  usage_status: DeclarationUsageStatus;
   reported_input_tokens: number | null;
   reported_output_tokens: number | null;
   id: string;
   model: string;
+  stages: DeclarationRunStage[];
+  unassigned: DeclarationRunUnassigned | null;
   input_tokens: number;
   output_tokens: number;
   runtime_seconds: number;
+  closed: boolean;
   estimated_cost_usd: string | null;
+}
+
+/** One step of a started import with what the server recorded for it; `elapsed_seconds` only for the running step. */
+export interface DeclarationImportStep {
+  label: string;
+  state: "DONE" | "RUNNING" | "WAITING";
+  detail: string | null;
+  elapsed_seconds: number | null;
 }
 
 export interface DeclarationImport {
@@ -193,9 +258,12 @@ export interface DeclarationImport {
   target_property_id: string | null;
   applied_property_id: string | null;
   status: DeclarationImportStatus;
+  /** The server's German status line, from the same table as the step labels. */
+  status_label: string;
+  /** When the start (or the last retry) was recorded; null for a draft. */
+  started_at: string | null;
+  steps: DeclarationImportStep[];
   draft_revision: number;
-  progress_percent: number;
-  current_stage: string | null;
   error_code: string | null;
   error_message: string | null;
   input_tokens: number;
@@ -203,6 +271,27 @@ export interface DeclarationImport {
   estimated_cost_usd: string;
   attempt_count: number;
   max_cost_usd: string;
+}
+
+/** What a Meldung is in: waiting or running (the import is started and not ended), waiting for the user's review, or failed. */
+export type MeldungState = "WAITING" | "RUNNING" | "REVIEW" | "FAILED";
+
+/** One thing the signed-in user is asked to look at: a Teilungserklärung import the user started, or a Posteingang batch the user uploaded. */
+export interface Meldung {
+  kind: "DECLARATION_IMPORT" | "INTAKE_BATCH";
+  id: string;
+  title: string;
+  /** What it is about: the property, or the new property with the titles of its documents; for a batch, the number of its files. */
+  subject: string;
+  state: MeldungState;
+  /** The server's German state text. */
+  state_label: string;
+  /** When the import was started (or last retried), or the batch was uploaded; null when no start was recorded. */
+  at: string | null;
+  /** The path of the application page that shows what the Meldung is about. */
+  target: string;
+  /** How far a Posteingang batch has come, a key of the batch page's table of stage words (`lib/intakeStages.ts`); null for an import. */
+  stage: string | null;
 }
 
 export type DeclarationImportCreate =
@@ -546,10 +635,19 @@ export interface OwnershipRecord {
   valid_from: string;
   valid_to: string | null;
   mea_share: string | null;
+  /** Set when the row was corrected (#668): it stays visible but counts in no calculation. */
+  corrected_at?: string | null;
+  corrected_by_name?: string | null;
 }
 
 export interface OwnershipEndRequest {
   valid_to: string;
+}
+
+/** The corrected values of a mistaken row, both stated in full; an empty share clears it. */
+export interface OwnershipCorrectionRequest {
+  valid_from: string;
+  mea_share: string | null;
 }
 
 export interface OwnershipCreate {
@@ -667,6 +765,8 @@ export interface CostEntry {
   confirmed_at: string | null;
   confirmed_by: string | null;
   superseded_by_id: string | null;
+  /** The item of this item's correction chain that settlements, exports and reports count; null when none does. */
+  counted_entry_id?: string | null;
   bank_open_amount?: string | null;
 }
 
@@ -737,6 +837,8 @@ export interface ExtractionPayload {
   service_period_from: string | null;
   service_period_to: string | null;
   suggested_category_code: string | null;
+  /** The issuer's IBAN as a valid, space-free value; absent on a proposal that was stored before the field existed. */
+  vendor_iban?: string | null;
   confidence: number;
   field_confidences: Record<string, number>;
   raw_text: string | null;
@@ -744,6 +846,8 @@ export interface ExtractionPayload {
   is_einvoice?: boolean;
   /** M5: concrete format, e.g. "XRECHNUNG_UBL", "XRECHNUNG_CII", "ZUGFERD". */
   source_format?: string | null;
+  /** Present only on a proposal a processing attempt made; the empty stub every upload starts with has none. */
+  attempt_id?: string;
 }
 
 export interface InvoiceDocument {
@@ -766,6 +870,17 @@ export interface InvoiceDocument {
   retention_until: string | null;
   superseded_at: string | null;
   extraction_payload: ExtractionPayload | null;
+}
+
+/** What one stage of an invoice's model-assisted processing consumed, over all its attempts (issue #500). */
+export interface InvoiceUsageStage extends DeclarationRunStage {
+  calls: number;
+}
+
+/** `total` is null while no request has been made. Unreported usage is its reservation; an unknown price has no cost. */
+export interface InvoiceModelUsage {
+  stages: InvoiceUsageStage[];
+  total: Omit<DeclarationRunStage, 'stage' | 'model'> | null;
 }
 
 export interface VerifyResult {
@@ -989,6 +1104,22 @@ export interface EconomicPlan {
   } | null;
 }
 
+/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment, `draft` rows a draft that is not booked or discarded yet. */
+export interface HausgeldBookingRow {
+  owner_profile_id: string;
+  period_year: number;
+  period_month: number;
+  amount: string;
+  value_date: string;
+  booked: boolean;
+  draft: boolean;
+}
+
+export interface HausgeldBookingRequest {
+  bank_account_id: string;
+  rows: Omit<HausgeldBookingRow, "booked" | "draft">[];
+}
+
 export interface EconomicPlanCreate {
   accounting_scope_id?: string | null;
   property_id: string;
@@ -1021,6 +1152,8 @@ export type BankAccountType = "LAUFEND" | "RUECKLAGE" | "KAUTION";
 export interface BankAccount {
   is_active?: boolean;
   property_name?: string | null;
+  /** Label of the Abrechnungskreis the account is classified into; null while unclassified. */
+  accounting_scope_label?: string | null;
   id: string;
   organization_id: string;
   property_id: string;
@@ -1245,6 +1378,8 @@ export interface TenantMietkontoResult extends MietkontoResult {
   open_items: (OpenItem & { is_due: boolean; combined_advance?: boolean })[];
   due_balance: string;
   not_yet_due_balance: string;
+  /** The part of ist_total paid into accounts of other accounting scopes, as one amount; null if none. */
+  other_scope_ist: string | null;
 }
 
 export interface OwnerMietkontoResult extends MietkontoResult {
@@ -1283,6 +1418,8 @@ export interface DunningSettings {
   fee_level_2: string;
   fee_level_3: string;
   default_interest_enabled: boolean;
+  /** Read-only on GET /api/dunning/settings; the PUT body forbids it. */
+  base_rate_covered_until: string | null;
 }
 
 export interface DunningInterestSegment {
@@ -1299,6 +1436,8 @@ export interface DunningInterestSnapshot {
   base_interest_rate?: string;
   annual_rate?: string;
   premium?: 5 | 9;
+  /** Stored by tenant notices: the premium follows from the usage of the unit (9 commercial, otherwise 5). */
+  premium_rule?: "unit_usage";
   reference_date: string;
   items: {
     payment_type: string;
@@ -1363,14 +1502,35 @@ export interface WegLine {
   note: string | null;
 }
 
+/** The Abrechnungsspitze of one unit and this owner's share of it (#899, engine m4.14.0). */
+export interface WegOwnerUnitSpitze {
+  unit_number: string;
+  /** The key date: the last day of the settlement period, the day of the linked resolution once the link froze the recipients (#901); the owners of the unit on it receive the Spitze. */
+  key_date: string;
+  cost_total: string;
+  plan_reserve_soll: string;
+  plan_advance: string;
+  levy_soll: string;
+  abrechnungsspitze: string;
+  /** This owner's share of the unit's Spitze (the whole of it for a sole owner). */
+  amount: string;
+}
+
 export interface WegOwnerBalance {
   owner_profile_id: string;
   owner_cost_total: string;
   abrechnungsspitze: string;
-  plan_soll: string;
-  paid: string;
-  account_balance: string;
+  /** Null only for an owner of the day of the resolution who owned no unit in the settlement period: the statement has no Hausgeld figure of it for them (#901). */
+  plan_soll: string | null;
+  paid: string | null;
+  account_balance: string | null;
   payment_amount: string;
+  /** Special levy block (#405); present only when the run froze levy figures for this owner. */
+  levy_soll?: string | null;
+  levy_paid?: string | null;
+  levy_balance?: string | null;
+  /** The units whose Spitze this owner receives as owner on the key date; absent before engine m4.14.0, where the Spitze is the owner's own. */
+  units?: WegOwnerUnitSpitze[] | null;
   ownership_periods: { unit_number: string; valid_from: string; valid_to: string }[];
 }
 
@@ -1390,8 +1550,13 @@ export interface WegRun {
   engine_version: string;
   finalized_at: string | null;
   superseded_by_id: string | null;
+  /** The accepted resolution that resolved the Abrechnungsspitze and its day (ISO date), once linked (#900). */
+  resolution_id?: string | null;
+  resolution_date?: string | null;
   lines: WegLine[];
   owner_results?: WegOwnerBalance[];
+  /** Set when the previous year counted owner payments by the assigned month, which this statement counted against (#907, engine m4.16.0). */
+  payment_transition?: { previous_period_start: string; previous_period_end: string } | null;
   delete_restriction: { code: string; message: string } | null;
 }
 
@@ -1409,10 +1574,28 @@ export interface PaidAdvanceIn {
   paid_total: string;
 }
 
+/** The declared payment of a cost that no bank line evidences (#903): a date and a community account, or neither for „im Jahr nicht gezahlt“. */
+export interface CostPaymentIn {
+  cost_entry_id: string;
+  paid_on: string | null;
+  bank_account_id: string | null;
+}
+
+/** A cost whose payment is unknown (#903): the calculation is refused until a bank line is assigned or the payment is declared. */
+export interface CostPaymentBlocker {
+  cost_entry_id: string;
+  label: string;
+  document_number: string | null;
+  invoice_date: string;
+  gross_amount: string;
+  remainder: string;
+}
+
 export interface WegComputeRequest {
   reserve_opening_balance?: string | null;
   reserve_override_reason?: string;
   paid_advances: PaidAdvanceIn[];
+  cost_payments?: CostPaymentIn[];
 }
 
 export interface AssetReportCreate {
@@ -1906,16 +2089,32 @@ export interface UnitHouseholdRow {
   persons: number;
   is_vacancy: boolean;
 }
+export interface OrganizationAiConfirmation {
+  confirmed_by_name: string;
+  confirmed_at: string;
+}
 export interface OrganizationAiSettings {
   request_timeout_seconds?: number | null;
   provider: 'openai' | 'openai_compatible' | 'anthropic';
   base_url: string | null;
   key_set: boolean;
   model: string | null;
+  document_model: string | null;
   import_enabled: boolean;
   qa_enabled: boolean;
   monthly_limit_usd: string | null;
   price_known: boolean;
+  document_price_known: boolean;
+  confirmation: OrganizationAiConfirmation | null;
+  confirmation_required: boolean;
+  /** The kinds of document this installation sends to the provider decide what the card names and which confirmation text it records (one table in the backend). Invoices only where it processes them. */
+  invoice_processing_enabled: boolean;
+  /** The documents of the inbox, which every installation reads with the organization's models. */
+  inbox_processing_enabled: boolean;
+  /** A stored key whose confirmation does not name invoices (none, or one of a text that does not), where invoices are processed: they stay on the host. */
+  invoice_confirmation_required: boolean;
+  /** The same for the documents of the inbox: a confirmation that does not name them keeps what it named and asks once more for the inbox; no key is entered again. */
+  inbox_confirmation_required: boolean;
 }
 export interface AiModel { id: string; evaluated: boolean; price_known: boolean }
-export type OrganizationAiSettingsBody = Omit<OrganizationAiSettings, 'key_set' | 'price_known'> & { api_key?: string | null };
+export type OrganizationAiSettingsBody = Omit<OrganizationAiSettings, 'key_set' | 'price_known' | 'document_price_known' | 'confirmation' | 'confirmation_required' | 'invoice_processing_enabled' | 'inbox_processing_enabled' | 'invoice_confirmation_required' | 'inbox_confirmation_required'> & { api_key?: string | null; confirmation?: boolean };

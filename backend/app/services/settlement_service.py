@@ -71,7 +71,7 @@ from app.engine.types import (
 from app.models.audit_event import AuditEvent
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.financial_computation_service import begin_computation, record_computation
-from app.services.financial_input_policy import FinancialInputPolicy, rental_values, incomplete
+from app.services.financial_input_policy import FinancialInputPolicy, rental_values
 from app.models.property import Property
 from app.models.settlement_line import SettlementLine
 from app.models.settlement_run import SettlementRun
@@ -85,7 +85,7 @@ from app.repositories.settlement_repo import (
     SettlementRunRepository,
 )
 
-ENGINE_VERSION = "m3.5.0"
+ENGINE_VERSION = "m3.7.0"
 
 
 def frozen_vacancy_attribution(run: SettlementRun, allowed_units: set[str], allowed_costs: set[str]) -> list[dict]:
@@ -117,6 +117,19 @@ class SettlementPeriodConflict(HTTPException):
             "code": "settlement_period_conflict",
             "message": message,
         })
+
+
+# The database also refuses overlaps with runs this user cannot see (other accounting scopes).
+HIDDEN_PERIOD_OVERLAP = "Für diesen Mietvertrag existiert bereits eine Abrechnung mit überschneidendem Zeitraum."
+# A WEG statement, or the correction of one, whose period meets a standing statement of another chain of its reserve (#1067).
+WEG_PERIOD_CONFLICT = "Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts."
+
+
+def refused_period_overlap(error: DBAPIError) -> bool:
+    """The guards of the database (0182 on a run, 0220 on a binding) refused an overlap, by sqlstate and constraint."""
+    cause = getattr(error.orig, "__cause__", None)
+    return (getattr(error.orig, "sqlstate", None), getattr(cause, "constraint_name", None)) == (
+        "23P01", "settlement_run_active_period")
 
 
 @dataclass
@@ -442,7 +455,7 @@ class SettlementService:
             run.heating_advance_payments_total = Decimal("0.00")
         if await self._runs.has_conflicting_period(run):
             raise SettlementPeriodConflict()
-        run = await self._runs.create(run)
+        run = await self._insert_run(run)
 
         await self._audit.create(
             AuditEvent(
@@ -458,6 +471,16 @@ class SettlementService:
             )
         )
         return run
+
+    async def _insert_run(self, run: SettlementRun) -> SettlementRun:
+        """Insert under a savepoint so a refused overlap leaves the transaction usable (batches continue)."""
+        try:
+            async with self._session.begin_nested():
+                return await self._runs.create(run)
+        except DBAPIError as error:
+            if refused_period_overlap(error):
+                raise SettlementPeriodConflict(HIDDEN_PERIOD_OVERLAP) from None
+            raise
 
     async def create_batch(
         self,
@@ -775,12 +798,17 @@ class SettlementService:
             status="draft",
             engine_version=original.engine_version,
         )
-        await scope.prepare_new(new_run)
-        new_run = await self._runs.create(new_run)
+        sphere = await scope.prepare_new(new_run)
+        new_run = await self._insert_run(new_run)
 
         # The single allowed mutation on the finalized original.
         original.superseded_by_id = new_run.id
         await self._runs.update(original)
+        # A correction of a WEG statement has the original's period, which only the counting chain of it may correct; the
+        # original stands while the correction is a draft, so the check runs once the pointer is set (#1067).
+        if new_run.run_type == "WEG_JAHRESABRECHNUNG" and await self._runs.has_conflicting_period(
+                new_run, sphere.id if sphere is not None else None):
+            raise SettlementPeriodConflict(WEG_PERIOD_CONFLICT)
 
         await self._audit.create(
             AuditEvent(

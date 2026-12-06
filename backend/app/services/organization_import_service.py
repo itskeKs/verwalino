@@ -25,6 +25,7 @@ from app.core.uploads import MAX_UPLOAD_BYTES
 from app.deployment import TARGET
 from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes
 from app.services.organization_export_service import inventory
+from app.services.payment_service import REVERSAL_COPIED_COLUMNS
 from app.services.quota_service import lock_quota, require_counts
 
 # Bounded synchronous product import; larger transfers need a worker increment.
@@ -36,11 +37,49 @@ MAX_MEMBERS = 10_000
 MAX_ROWS = 20_000
 MAX_JSON_ROW_BYTES = 2 * 1024**2
 MAX_DECODED_METADATA_BYTES = 64 * 1024**2
+# Entities the archive carries but the import never writes; docs/operations/organization-export.md
+# says why for each. The first two are evidence this installation collected itself. The other two
+# are retry records whose insert policy binds them to the acting user: the archived actor is an
+# inactive placeholder after the import, and the importing administrator did not make the request.
+NOT_RESTORED_ENTITIES = frozenset({
+    'legal_document_assent', 'organization_ai_confirmation', 'property_creation_receipt', 'master_import_batch'})
+# Rows whose insert guard binds an actor column to the signed-in user, although another user made the row. The archived
+# actor stays (ADR 0016): the insert of that one row names the row and its actor in a transaction-local setting, which only
+# the guard of that table reads, and the setting is reset right after the insert. Table: (setting, actor column, (row
+# column, key) naming the row). A test fails when a setting name appears in any other file under `backend/app`.
+ARCHIVED_ACTOR_MARKERS = {
+    'dunning_scope_context': ('app.organization_import_dunning_context', 'created_by', ('dunning_notice_id', 'notice_id')),
+    'accounting_scope_binding': ('app.organization_import_scope_binding', 'reviewed_by', ('id', 'binding_id')),
+    'person_data_domain': ('app.organization_import_person_data_domain', 'created_by', ('id', 'domain_id')),
+    'person_data_grant': ('app.organization_import_person_data_grant', 'granted_by', ('id', 'grant_id')),
+}
+# A grant is restored as the archive has it (ADR 0016): besides its grantor the setting names its grantee, and every grant
+# is named, because a grant by the importing administrator may still be a grant to a placeholder, revoked, or expired.
+# Table: the further columns its setting names, by key.
+ARCHIVED_ROW_MARKERS = {'person_data_grant': {'user_id': 'user_id'}}
 logger = logging.getLogger(__name__)
 
 
 def refuse(message, **details):
     raise HTTPException(422, {'message': message, **details})
+
+
+def archived_actor_marker(name, row, importer):
+    """(setting, JSON) that names the row of `name` about to be inserted and its archived actor; None when the
+    importer is that actor, the table has no such guard or an identifier the setting needs is not valid. The row of a
+    table in `ARCHIVED_ROW_MARKERS` is always named."""
+    setting, column, (identity, key) = ARCHIVED_ACTOR_MARKERS.get(name, (None, None, (None, None)))
+    further = ARCHIVED_ROW_MARKERS.get(name, {})
+    if setting is None or (row.get(column) in (None, str(importer)) and not further):
+        return None
+    try:
+        named = {key: str(uuid.UUID(row[identity])), column: str(uuid.UUID(row[column]))}
+        named.update({setting_key: str(uuid.UUID(row[source])) for setting_key, source in further.items()})
+    except (KeyError, TypeError, ValueError, AttributeError):
+        # A null, missing or malformed identifier names no row. The row is inserted like any other row, the database
+        # refuses it and the import answers with IMPORT_INTEGRITY_REFUSAL, as it did before every grant was named.
+        return None
+    return setting, json.dumps(named)
 
 
 def _metadata_size(value):
@@ -190,6 +229,121 @@ def backfill_legacy_register_dates(entities, schema_head, source_org):
         entry['resolution_date'] = meeting['meeting_date']
 
 
+def payment_reversal_pairs(rows):
+    """Archived Storno links as {Storno id: original id}; anything but whole pairs is refused.
+
+    A pair points both ways (`reverses_id` and `reversed_by_id`), so neither row can be
+    inserted first with both pointers set. The original is inserted unlinked and linked
+    once its Storno exists. A pair is two booked rows that name each other, the Storno
+    reversed by nobody and the original reversing nobody, with opposite directions and
+    the same value in every column `reverse_payment` copies (REVERSAL_COPIED_COLUMNS).
+    The one exception is the mandate: the database derives it from the account's scope
+    when a payment is inserted, so a Storno booked after the account was classified may
+    carry a mandate that an older original lacks. The application books nothing else,
+    so an archive that says otherwise is forged or damaged and must not plant a reversal.
+    """
+    by_id = {row['id']: row for row in rows}
+
+    def pair(storno, original):
+        return (storno.get('status') == original.get('status') == 'booked'
+                and storno.get('reverses_id') == original['id'] and storno.get('reversed_by_id') is None
+                and original.get('reverses_id') is None and original.get('reversed_by_id') == storno['id']
+                and {storno.get('direction'), original.get('direction')} == {'IN', 'OUT'}
+                and original.get('management_mandate_id') in (None, storno.get('management_mandate_id'))
+                and all(storno.get(column) == original.get(column)
+                        for column in REVERSAL_COPIED_COLUMNS if column != 'management_mandate_id'))
+
+    pairs, broken = {}, set()
+    for row in rows:
+        original_id, storno_id = row.get('reverses_id'), row.get('reversed_by_id')
+        if original_id is not None:
+            original = by_id.get(original_id)
+            if original is not None and pair(row, original):
+                pairs[row['id']] = original_id
+            else:
+                broken.add(row['id'])
+        if storno_id is not None:
+            storno = by_id.get(storno_id)
+            if storno is None or not pair(storno, row):
+                broken.add(row['id'])
+    if broken:
+        refuse('Die Stornoverknüpfung von Zahlungen im Archiv ist unvollständig oder nicht eindeutig.',
+               code='IMPORT_PAYMENT_REVERSAL_CHAIN', entity='payment', source_ids=sorted(broken), count=len(broken))
+    return pairs
+
+
+def notices_without_context(entities):
+    """Archived IDs of the dunning notices that belong to a scope but have no `dunning_scope_context` row.
+
+    A scoped notice and its context are one fact; without the row the database reads the notice as an unscoped legacy
+    one. Its native check (`dunning_legacy_subject_clear`, 0039) sees only the bindings already inserted, and the import
+    inserts a notice before the bindings of its property, so a notice that lost its context would be restored and then be
+    unreadable (a bound property) or read as unscoped (a property of a special levy). A notice belongs to a scope when a
+    property its tenant or owner concerns is classified, as `property_has_classified_finance` (0034, 0127) says: named by
+    an accounting scope binding or a special levy. The tenant concerns the properties of its leases, payments and
+    settlement runs, the owner those of its ownership entries, payments, plan lines and levy shares. A consistent export
+    carries every context, because the export leaves out a notice that is not readable.
+    """
+    contexts = {row.get('dunning_notice_id') for row in entities.get('dunning_scope_context', [])}
+    notices = [row for row in entities.get('dunning_notice', []) if row.get('id') not in contexts]
+    classified = {row.get('property_id') for name in ('accounting_scope_binding', 'special_levy')
+                  for row in entities.get(name, [])} - {None}
+    if not notices or not classified:
+        return []
+    property_of = {name: {row.get('id'): row.get('property_id') for row in entities.get(name, [])}
+                   for name in ('unit', 'economic_plan', 'special_levy')}
+    tenants, owners = {}, {}
+
+    def concerns(profiles, profile, property_id):
+        if profile is not None and property_id is not None:
+            profiles.setdefault(profile, set()).add(property_id)
+
+    for row in entities.get('lease_agreement', []):
+        concerns(tenants, row.get('tenant_profile_id'), property_of['unit'].get(row.get('unit_id')))
+    for row in entities.get('settlement_run', []):
+        concerns(tenants, row.get('tenant_profile_id'), row.get('property_id'))
+    for row in entities.get('ownership_history', []):
+        concerns(owners, row.get('owner_profile_id'), property_of['unit'].get(row.get('unit_id')))
+    for row in entities.get('economic_plan_line', []):
+        concerns(owners, row.get('owner_profile_id'), property_of['economic_plan'].get(row.get('economic_plan_id')))
+    for row in entities.get('special_levy_allocation', []):
+        concerns(owners, row.get('owner_profile_id'), property_of['special_levy'].get(row.get('special_levy_id')))
+    for row in entities.get('payment', []):
+        concerns(tenants, row.get('tenant_profile_id'), row.get('property_id'))
+        concerns(owners, row.get('owner_profile_id'), row.get('property_id'))
+    return sorted(row['id'] for row in notices if classified & (
+        tenants.get(row.get('tenant_profile_id'), set()) | owners.get(row.get('owner_profile_id'), set())))
+
+
+def refuse_held_addresses(archived_users, accounts, importer):
+    """Refuse an archive whose user list names the sign-in address of an account of the destination that is not the
+    importing administrator's own (issue #819).
+
+    The importer maps an archived user to the account that holds the same normalized address. For any account but the
+    importing administrator's that meant setting it inactive with the unusable password `!` before the first row was
+    inserted: a living colleague was locked out without a word. Nothing is changed instead. `accounts` maps the normalized
+    address to the account id for the destination organization only, so an address another organization holds is never
+    looked at and the answer cannot tell whether one does. The sentence names the first address (alphabetical order, as the
+    archive writes it) and how many more there are; the archived users are in `source_ids`."""
+    held, written = [], {}
+    for row in archived_users:
+        address = row['email'].strip()
+        holder = accounts.get(address.lower())
+        if holder is not None and holder != str(importer):
+            held.append(row['id'])
+            written.setdefault(address.lower(), address)
+    if not held:
+        return
+    first, others = sorted(written)[0], len(written) - 1
+    if others:
+        message = (f'Das Archiv enthält die Anmeldeadresse {written[first]} und {others} weitere, die bereits zu anderen Konten '
+                   'dieser Organisation gehören. Der Import würde diese Konten sperren und wurde nicht ausgeführt; es wurde nichts geändert.')
+    else:
+        message = (f'Das Archiv enthält die Anmeldeadresse {written[first]}, die bereits zu einem anderen Konto dieser '
+                   'Organisation gehört. Der Import würde dieses Konto sperren und wurde nicht ausgeführt; es wurde nichts geändert.')
+    refuse(message, code='IMPORT_USER_ADDRESS_HELD', entity='user', source_ids=sorted(held), count=len(held))
+
+
 def remap(value, identities):
     """Resolve UUID references, including typed UUIDs embedded in JSON snapshots."""
     if isinstance(value, dict):
@@ -202,6 +356,13 @@ def remap(value, identities):
 async def admission(db, org, identities=None):
     return await db.scalar(text('SELECT organization_import_admission(:org,CAST(:ids AS jsonb))'),
                            {'org': org, 'ids': json.dumps(identities or {})})
+
+
+def without_generated_columns(row, spec):
+    """The database computes generated columns and refuses any statement that names one (sqlstate
+    428C9), so the import never writes them, also when the archive carries them (the export does)."""
+    generated = set(spec['generated_columns'] or [])
+    return {k: v for k, v in row.items() if k not in generated}
 
 
 async def import_organization(db, auth, source):
@@ -242,6 +403,7 @@ async def import_organization(db, auth, source):
                         refuse('Das Archiv enthält doppelte Datensatzkennungen.', entity=name)
                     ids.add(row['id'])
         backfill_legacy_register_dates(entities, manifest['schema_head'], source_org)
+        reversals = payment_reversal_pairs(entities.get('payment', []))
         keys = await foreign_keys(db)
         missing = {}
         categories = (await db.execute(text('SELECT id,code,plan_version FROM cost_category'))).mappings().all()
@@ -291,12 +453,17 @@ async def import_organization(db, auth, source):
             details = [{'entity': name, 'source_ids': sorted(ids), 'count': len(ids)} for name, ids in sorted(missing.items())]
             logger.warning('organization import missing_dependencies=%s', json.dumps(details))
             refuse('Fehlende Abhängigkeiten: Der Export enthält nicht alle benötigten Datensätze.', missing_dependencies=details)
+        if stripped := notices_without_context(entities):
+            refuse('Der Kontext einer Mahnung fehlt im Archiv: Sie gehört zu einem Abrechnungskreis, ihr Kontext ist aber nicht enthalten.',
+                   code='IMPORT_DUNNING_CONTEXT_MISSING', entity='dunning_notice', source_ids=stripped, count=len(stripped))
         identity_rows = {n: [r['id'] for r in rows if r.get('id')] for n, rows in entities.items() if n not in id_map}
         state = await admission(db, auth.organization_id, identity_rows)
         existing_users = (await db.execute(text('SELECT id,email FROM "user" WHERE organization_id=:org'),
                                           {'org': auth.organization_id})).all()
         users_by_email = {email.strip().lower(): str(identity) for identity, email in existing_users}
-        reused_users, reused_other_users = set(), set()
+        refuse_held_addresses(entities.get('user', []), users_by_email, auth.user_id)
+        # Only the importing administrator's own account can match from here on.
+        reused_users = set()
         for name, ids in identity_rows.items():
             collisions = set(state['collisions'].get(name, []))
             id_map[name] = {identity: str(uuid.uuid4()) if identity in collisions else identity for identity in ids}
@@ -305,8 +472,6 @@ async def import_organization(db, auth, source):
             if target:
                 id_map['user'][row['id']] = target
                 reused_users.add(row['id'])
-                if target != str(auth.user_id):
-                    reused_other_users.add(target)
         flat = {}
         for mapping in id_map.values():
             for identity, target in mapping.items():
@@ -367,14 +532,11 @@ async def import_organization(db, auth, source):
                     except OSError:
                         logger.warning('Import rollback file cleanup failed for %s', key, exc_info=True)
 
-        organization = {k: v for k, v in entities['organization'][0].items() if k not in {'id', 'source_id'}}
+        organization = without_generated_columns(
+            {k: v for k, v in entities['organization'][0].items() if k not in {'id', 'source_id'}}, specs['organization'])
         columns = ','.join(f'"{c}"' for c in organization)
         projection = ','.join(f'(v)."{c}"' for c in organization)
         try:
-            if reused_other_users:
-                await db.execute(text("UPDATE \"user\" SET is_active=false,password_hash='!' "
-                    'WHERE organization_id=:org AND id=ANY(CAST(:ids AS uuid[]))'),
-                    {'org': auth.organization_id, 'ids': sorted(reused_other_users)})
             await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
                 'FROM json_populate_record(NULL::public.organization,CAST(:row AS json)) v) WHERE id=:org'),
                 {'org': auth.organization_id, 'row': json_bytes(organization).decode()})
@@ -384,6 +546,14 @@ async def import_organization(db, auth, source):
             if name in {'organization', 'cost_category', 'organization_deletion'}:
                 continue
             for row in rows:
+                if name in NOT_RESTORED_ENTITIES:
+                    # Exported for the customer's own portability, but never
+                    # imported: an assent or provider confirmation is evidence
+                    # this installation collected, and an archive must not be
+                    # able to plant it; a creation receipt or CSV batch is a
+                    # retry record of the archived actor, not of the importer.
+                    # docs/operations/organization-export.md documents this.
+                    continue
                 if name == 'user' and row['id'] in reused_users:
                     inserted.add((name, row['id']))
                     continue
@@ -428,6 +598,34 @@ async def import_organization(db, auth, source):
             bank_dependencies['accounting_scope_binding', row['id']] = [
                 ('accounting_scope_binding', bank_bindings[draft['bank_account_id']])]
             bank_dependencies['payment', draft['id']] = [('accounting_scope_binding', row['id'])]
+        # A payment binding names the binding of its bank account and scope by a composite
+        # foreign key on (bank_account_id, scope_id), which has no `id` column and so no edge below.
+        account_bindings = {(row['bank_account_id'], row['scope_id']): row['id'] for row in bindings if row.get('bank_account_id')}
+        for row in bindings:
+            if row.get('payment_bank_account_id') and (parent := account_bindings.get((row['payment_bank_account_id'], row['scope_id']))):
+                bank_dependencies.setdefault(('accounting_scope_binding', row['id']), []).append(('accounting_scope_binding', parent))
+        # `bind_new_payment_to_account` binds a payment inserted while its account has a binding, with the importer as
+        # reviewer. The archive already holds the binding it made in the source, or none for a payment booked before the
+        # account was classified, so an account's binding waits for every payment on that account. Whichever pass a
+        # payment's parents need (its booking user, the original of a Storno, a settlement run), the trigger then finds
+        # no account binding and adds none, and a Storno is linked to its original before either of them is bound.
+        # A payment that has to follow the account binding keeps that order: a released reserve draft waits for its own
+        # binding above, and a payment of a bank movement whose classified match waits for the account binding.
+        payments_by_account = {}
+        for row in entities.get('payment', []):
+            if ('payment', row['id']) not in bank_dependencies:
+                payments_by_account.setdefault(row.get('bank_account_id'), []).append(row)
+        for row in bindings:
+            if not row.get('bank_account_id'):
+                continue
+            account_binding = ('accounting_scope_binding', row['id'])
+            for payment in payments_by_account.get(row['bank_account_id'], []):
+                if account_binding not in bank_dependencies.get(('bank_transaction', payment.get('bank_transaction_id')), ()):
+                    bank_dependencies.setdefault(account_binding, []).append(('payment', payment['id']))
+        context_notices = {row['dunning_notice_id'] for row in entities.get('dunning_scope_context', [])}
+        # A row without an `id` is known by the row it hangs on: the link of a statement to its resolution, the
+        # context of a notice.
+        hangs_on = {'dunning_scope_context': 'dunning_notice_id', 'settlement_run_resolution': 'settlement_run_id'}
         registrations = {}
         for row in entities.get('document_ref', []):
             kind = row['source_kind']
@@ -440,19 +638,35 @@ async def import_organization(db, auth, source):
                 progress = False
                 for name, original in pending[:]:
                     dependencies = list(bank_dependencies.get((name, original.get('id')), ()))
-                    if name == 'accounting_scope_binding':
-                        # Native binding admission needs the archived live grants.
+                    if name in {'accounting_scope_binding', 'dunning_scope_context'}:
+                        # Native binding and dunning-context admission need the archived live grants.
                         dependencies.extend(('scope_grant', grant['id']) for grant in entities.get('scope_grant', [])
                                             if grant['scope_id'] == original['scope_id'])
+                    if name == 'dunning_notice' and original['id'] in context_notices:
+                        # `protect_dunning_context` refuses a context whose notice already exists,
+                        # so the context goes first and the notice waits for it.
+                        dependencies.append(('dunning_scope_context', original['id']))
                     if name == 'settlement_run':
                         # Snapshot cost references are not foreign keys. Rules
                         # must precede finalized runs even after FK retry passes.
                         dependencies.extend(('commercial_preallocation', rule['id'])
                             for rule in entities.get('commercial_preallocation', []))
+                    if name == 'settlement_run_recipient':
+                        # A frozen recipient names the resolution link of its statement by (organization_id,
+                        # settlement_run_id), a key without an `id` and so no edge below; its guard refuses a row
+                        # whose link does not exist yet (#901).
+                        dependencies.append(('settlement_run_resolution', original['settlement_run_id']))
                     for child, parent, child_columns, parent_columns in keys:
                         if child == name and 'id' in parent_columns and parent not in {'organization', 'cost_category'}:
                             if name == 'accounting_scope_binding' and parent == 'payment' and original['id'] in early_payment_bindings:
                                 # Its payment FKs and semantic validation are deferred.
+                                continue
+                            if name == 'dunning_scope_context' and parent == 'dunning_notice':
+                                # Reversed edge: see the dependency on the context above.
+                                continue
+                            if name == 'payment' and child_columns[parent_columns.index('id')] == 'reversed_by_id':
+                                # The original and its Storno point at each other; the Storno
+                                # comes first and links the original below.
                                 continue
                             value = original.get(child_columns[parent_columns.index('id')])
                             if value is not None:
@@ -471,16 +685,26 @@ async def import_organization(db, auth, source):
                         pending.remove((name, original))
                         progress = True
                         continue
-                    row = remap({k: v for k, v in original.items() if k != 'source_id'}, {**flat, **storage_map})
+                    row = remap(without_generated_columns({k: v for k, v in original.items() if k != 'source_id'}, specs[name]),
+                                {**flat, **storage_map})
                     if row.get('snapshot_payload') is not None and row.get('snapshot_sha256'):
                         from app.engine.canonical import canonical_sha256
                         if canonical_sha256(original['snapshot_payload']) != original['snapshot_sha256']:
                             refuse('Die Prüfsumme eines eingefrorenen Datenstands stimmt nicht.', entity=name)
                         row['snapshot_sha256'] = canonical_sha256(row['snapshot_payload'])
+                    if name == 'payment' and row.get('reversed_by_id'):
+                        row['reversed_by_id'] = None
                     if name == 'user':
                         row.update(password_hash='!', is_active=False)
+                        if await db.scalar(text('SELECT public.signup_email_registered(:email)'), {'email': row['email']}):
+                            row['email'] = f"{row['id']}-{auth.organization_id}@imported.archive.invalid"
                     if name == 'person':
                         row['created_by'] = str(auth.user_id)
+                    if name == 'task':
+                        # The importer performs the insert: `task_insert` binds the creator to the
+                        # signed-in user, and `task_parent_guard` takes only an active member as
+                        # assignee, which an archived user is not after the import.
+                        row['created_by'] = row['assigned_user_id'] = str(auth.user_id)
                     member = documents.get((name, original.get('id')))
                     if row.get('storage_uri') and row.get('content_sha256'):
                         if member is None or members[member][1] != row['content_sha256']:
@@ -509,20 +733,43 @@ async def import_organization(db, auth, source):
                     columns = ','.join(f'"{c}"' for c in row)
                     projection = ','.join(f'(v)."{c}"' for c in row)
                     # Levy INSERT RLS requires an explicit financial context,
-                    # including for historical null-reference headers. Select
-                    # only this archived scope; native source/capability guards
-                    # still decide whether the administrator may restore it.
-                    if name == 'special_levy':
+                    # including for historical null-reference headers, and
+                    # `protect_dunning_context` wants the context's own scope
+                    # selected. Select only this archived scope; native
+                    # source/capability guards still decide whether the
+                    # administrator may restore it.
+                    scope_column = {'special_levy': 'accounting_scope_id', 'dunning_scope_context': 'scope_id'}.get(name)
+                    if scope_column:
                         previous_scope = await db.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
                         await db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"),
-                            {'scope': row['accounting_scope_id']})
+                            {'scope': row[scope_column]})
+                    # A context another user prepared, a binding another user reviewed, and a contact data domain or
+                    # grant another user made keep their archived actor (ADR 0016): `protect_dunning_context`,
+                    # `scope_insert` and `protect_person_data_setup` accept it only for an inactive placeholder of this
+                    # organization that the marker names together with this row. A contact data grant also keeps its
+                    # grantee, its revocation and the time it was made, which the marker of that row opens.
+                    marker = archived_actor_marker(name, row, auth.user_id)
+                    if marker:
+                        await db.execute(text('SELECT set_config(:setting,:marker,true)'),
+                                         {'setting': marker[0], 'marker': marker[1]})
                     await db.execute(text(f'INSERT INTO public."{name}" ({columns}) SELECT {projection} '
                         f'FROM json_populate_record(NULL::public."{name}",CAST(:row AS json)) v'),
                         {'row': json_bytes(row).decode()})
-                    if name == 'special_levy':
+                    if marker:
+                        await db.execute(text("SELECT set_config(:setting,'',true)"), {'setting': marker[0]})
+                    if scope_column:
                         await db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"),
                             {'scope': previous_scope or ''})
-                    inserted.add((name, original.get('id')))
+                    if name == 'payment' and original.get('id') in reversals:
+                        # The one change the payment immutability trigger allows on a booked row.
+                        linked = await db.execute(text('UPDATE public.payment SET reversed_by_id=:storno '
+                            'WHERE organization_id=:org AND id=:original'),
+                            {'storno': uuid.UUID(flat[original['id']]), 'original': uuid.UUID(flat[reversals[original['id']]]),
+                             'org': auth.organization_id})
+                        if linked.rowcount != 1:
+                            refuse('Die Stornoverknüpfung konnte nicht wiederhergestellt werden.',
+                                   code='IMPORT_PAYMENT_REVERSAL_CHAIN', entity=name, source_ids=[original['id']], count=1)
+                    inserted.add((name, original.get(hangs_on.get(name, 'id'))))
                     pending.remove((name, original))
                     progress = True
                 if not progress:

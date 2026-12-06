@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthCtx } from "../auth/useAuth";
 import { PropertyDetailPage } from "./PropertyDetailPage";
 import * as endpoints from "../api/endpoints";
 import { ApiError } from "../api/client";
-import type { ManagementType, MeaScaleStatus, Unit } from "../api/types";
+import type { ManagementType, MeaScaleStatus, PropertyKnowledgeOverview, Unit } from "../api/types";
 
 vi.mock("../components/AttachmentsPanel", () => ({
   AttachmentsPanel: ({ propertyId, unitId, personId, canWrite }: { propertyId?: string; unitId?: string; personId?: string; canWrite: boolean }) =>
@@ -43,7 +43,7 @@ function renderMeaProperty(managementType: ManagementType, mea: (string | null)[
     location: "Gartenflügel", usage_type: "WOHNUNG", area: null, heated_area: null,
     mea: share, building_part: "",
   })));
-  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), logout: vi.fn() }}>
+  return render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
     <MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>
   </AuthCtx.Provider>);
 }
@@ -55,7 +55,7 @@ it.each([
   [new Error("Synthetic network failure"), "Error: Synthetic network failure"],
 ])("renders missing-property load errors in German and preserves auth and fallback: %s", async (error, expected) => {
   vi.mocked(endpoints.getProperty).mockRejectedValue(error);
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), logout: vi.fn() }}>
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
     <MemoryRouter initialEntries={["/objekte/missing"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>
   </AuthCtx.Provider>);
   expect(await screen.findByText(expected, { exact: true })).toHaveTextContent(expected);
@@ -81,12 +81,12 @@ it.each<ManagementType>(["WEG", "MISCH", "SEV"])("shows German MEA confirmation 
   expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toBeVisible();
 });
 
-it.each(["250.000000", "0.000000"])("keeps MEA confirmation and existing MIET share %s editable", async share => {
+it.each([["250.000000", "250"], ["0.000000", "0"]])("keeps MEA confirmation and existing MIET share %s editable as %s", async (share, whole) => {
   renderMeaProperty("MIET", [null, share]);
   expect(await screen.findByRole("heading", { name: "MEA-Skala bestätigen" })).toBeVisible();
   expect(screen.getByText(`${share} (Zähler/Skala unbestätigt)`)).toBeVisible();
   fireEvent.click(screen.getAllByRole("button", { name: "Bearbeiten" })[1]);
-  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue(share);
+  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue(whole); // the form takes a whole number (#1058)
 });
 
 it("keeps confirmed MIET shares editable without asking to confirm again", async () => {
@@ -95,7 +95,7 @@ it("keeps confirmed MIET shares editable without asking to confirm again", async
   expect(screen.queryByRole("heading", { name: "MEA-Skala bestätigen" })).not.toBeInTheDocument();
   expect(screen.getByText("250.000000 / 1.000")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
-  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue("250.000000");
+  expect(screen.getByLabelText("MEA (Miteigentumsanteil)")).toHaveValue("250");
 });
 
 it("confirms the WEG scale through the existing action and refreshes the prompt", async () => {
@@ -124,7 +124,7 @@ it("keeps MEA confirmation and unit editing unavailable to read-only users", asy
 it("keeps the property and panels while a saved unit refreshes", async () => {
   let finish!: (value: never) => void;
   vi.spyOn(endpoints, "createUnit").mockResolvedValue({ id: "new-unit" } as never);
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
   const panel = await screen.findByRole("region", { name: "Zähler" });
   vi.mocked(endpoints.getProperty).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   vi.mocked(endpoints.listUnits).mockResolvedValue([{ id: "new-unit", number: "42", location: "Gartenflügel", usage_type: "WOHNUNG" }] as never);
@@ -237,9 +237,74 @@ it.each([
   expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ [field]: "75,50" }));
 });
 
+// #1058: "1.000" typed for one thousand is refused by the API, which answers with the sentence; the form shows it at the field.
+it("shows a refused MEA of a new unit at its field and saves the number written without the dot", async () => {
+  renderMeaProperty("WEG", [], "CONFIRMED");
+  const message = "Der MEA-Anteil „1.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl ohne Punkt: 1000.";
+  const create = vi.spyOn(endpoints, "createUnit")
+    .mockRejectedValueOnce(new ApiError(422, message, "unit_mea_thousands_dot"))
+    .mockResolvedValueOnce({ id: "new-unit" } as Unit);
+  fireEvent.click(await screen.findByRole("button", { name: "+ Neue Einheit" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Nummer *" }), { target: { value: "1" } });
+  const input = screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" });
+  fireEvent.change(input, { target: { value: "1.000" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getAllByText(message)).toHaveLength(1); // at the field, not again in the line above the page
+  expect(input).toHaveAccessibleDescription(message);
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  expect(input).toHaveValue("1.000");
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ mea: "1.000" }));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+  fireEvent.change(input, { target: { value: "1000" } });
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  expect(input).toHaveAttribute("aria-invalid", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+  expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ mea: "1000" }));
+});
+
+it("shows a refused MEA of an existing unit at its field", async () => {
+  renderMeaProperty("WEG", ["250.000000"], "CONFIRMED");
+  const message = "Der MEA-Anteil „10.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl ohne Punkt: 10000.";
+  const update = vi.spyOn(endpoints, "updateUnit")
+    .mockRejectedValueOnce(new ApiError(422, message, "unit_mea_thousands_dot"))
+    .mockResolvedValueOnce({ id: "unit-0" } as Unit);
+  fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+  const input = screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" });
+  fireEvent.change(input, { target: { value: "10.000" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getAllByText(message)).toHaveLength(1);
+  expect(input).toHaveAccessibleDescription(message);
+  expect(input).toHaveValue("10.000");
+  expect(screen.getByRole("heading", { name: "Einheit bearbeiten" })).toBeVisible();
+
+  fireEvent.change(input, { target: { value: "300" } });
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+  expect(update).toHaveBeenLastCalledWith("unit-0", expect.objectContaining({ mea: "300" }));
+});
+
+// The API lists a stored MEA with six decimals, which it no longer reads back as a typed MEA: the form opens a whole number.
+it.each([["250.000000", "250"], ["1000.000000", "1000"], ["0.000000", "0"], ["250", "250"]])(
+  "opens the stored MEA %s as %s and saves another field with that whole number", async (stored, shown) => {
+    renderMeaProperty("WEG", [stored], "CONFIRMED");
+    const update = vi.spyOn(endpoints, "updateUnit").mockResolvedValue({ id: "unit-0" } as Unit);
+    fireEvent.click(await screen.findByRole("button", { name: "Bearbeiten" }));
+    expect(screen.getByRole("textbox", { name: "MEA (Miteigentumsanteil)" })).toHaveValue(shown);
+    fireEvent.change(screen.getByRole("textbox", { name: "Lage" }), { target: { value: "Vorderhaus" } });
+    fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Einheit gespeichert.");
+    expect(update).toHaveBeenCalledWith("unit-0", expect.objectContaining({ location: "Vorderhaus", mea: shown }));
+  },
+);
+
 it.each([["OWNER_ADMIN", true], ["CLERK", true], ["READ_ONLY", false], ["UNKNOWN", false]] as const)(
   "binds the property meter panel without a unit and with role %s", async (role, canWrite) => {
-    render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), logout: vi.fn() }}>
+    render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "user", organization_id: "org", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
       <MemoryRouter initialEntries={["/objekte/property"]}>
         <Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>
       </MemoryRouter>
@@ -253,7 +318,7 @@ it.each([["OWNER_ADMIN", true], ["CLERK", true], ["READ_ONLY", false], ["UNKNOWN
 
 it.each([["OWNER_ADMIN", true], ["CLERK", true], ["READ_ONLY", false], ["UNKNOWN", false]] as const)("T37 binds loaded property documents for %s", async (role, canWrite) => {
   vi.mocked(endpoints.getProperty).mockResolvedValue({ id: "loaded-property", name: "Loaded", management_type: "MIET", fiscal_year_start_month: 1 } as never);
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), logout: vi.fn() }}>
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
     <MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>
   </AuthCtx.Provider>);
   const panel = await screen.findByRole("region", { name: "Dokumente" });
@@ -263,7 +328,7 @@ it.each([["OWNER_ADMIN", true], ["CLERK", true], ["READ_ONLY", false], ["UNKNOWN
 it("T37 ignores a late property response after changing the route", async () => {
   let resolveOld!: (value: Awaited<ReturnType<typeof endpoints.getProperty>>) => void;
   vi.mocked(endpoints.getProperty).mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; })).mockResolvedValue({ id: "new-property", name: "Neues Haus", management_type: "MIET", fiscal_year_start_month: 1 } as never);
-  render(<AuthCtx.Provider value={{ loading: false, session: null, login: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/objekte/property"]}>
+  render(<AuthCtx.Provider value={{ loading: false, session: null, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/objekte/property"]}>
     <Link to="/objekte/new-property">Anderes Objekt</Link><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes>
   </MemoryRouter></AuthCtx.Provider>);
   fireEvent.click(screen.getByRole("link", { name: "Anderes Objekt" }));
@@ -275,10 +340,73 @@ it("T37 ignores a late property response after changing the route", async () => 
 
 it.each(["CLERK", "OWNER_ADMIN", "READ_ONLY", "UNKNOWN"])("T42 offers context task creation only to writers (%s), with loaded IDs", async role => {
   vi.mocked(endpoints.getProperty).mockResolvedValue({ id: "loaded/p&1", name: "Loaded", management_type: "MIET", fiscal_year_start_month: 1 } as never);
-  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/objekte/route-id"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}><MemoryRouter initialEntries={["/objekte/route-id"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
   await screen.findByRole("heading", { name: "Loaded" });
   const link = screen.queryByRole("link", { name: "Aufgabe anlegen" });
   if (role === "CLERK" || role === "OWNER_ADMIN") {
     expect(link).toHaveAttribute("href", "/aufgaben?property_id=loaded%2Fp%261&create=1");
   } else expect(link).toBeNull();
+});
+
+// The block „Dokumente & Wissen“ counts the knowledge documents of the property (what the answers rest on);
+// the list „Dokumente“ below it holds the files uploaded to the property. A declaration import adds the
+// first and not the second, so one word must not name both.
+function knowledgeOverview(documents: number, rules: number): PropertyKnowledgeOverview {
+  return {
+    property_id: "property",
+    documents: Array.from({ length: documents }, (_, index) => ({
+      id: `document-${index}`, doc_type: "DECLARATION", title: `Teilungserklärung ${index + 1}`,
+      document_date: null, deed_reference: null, page_count: 12, archived_at: null,
+    })),
+    document_relations: [],
+    rules_by_topic: rules ? { HEATING: Array.from({ length: rules }, (_, index) => ({ id: `rule-${index}` })) } as never : {},
+    open_rule_topics: [],
+  };
+}
+
+async function renderKnowledgeBlock(documents: number, rules: number) {
+  vi.mocked(endpoints.getPropertyKnowledge).mockResolvedValue(knowledgeOverview(documents, rules));
+  render(<AuthCtx.Provider value={{ loading: false, session: { user_id: "u", organization_id: "o", role: "CLERK" }, login: vi.fn(), completeSecondFactor: vi.fn(), reloadSession: vi.fn(), logout: vi.fn() }}>
+    <MemoryRouter initialEntries={["/objekte/property"]}><Routes><Route path="/objekte/:propertyId" element={<PropertyDetailPage />} /></Routes></MemoryRouter>
+  </AuthCtx.Provider>);
+  return screen.findByRole("region", { name: "Dokumente & Wissen" });
+}
+
+it.each([
+  [1, 0, "1 Quelldokument · 0 Regeln"],
+  [2, 1, "2 Quelldokumente · 1 Regel"],
+  [0, 0, "0 Quelldokumente · 0 Regeln"],
+  [1, 3, "1 Quelldokument · 3 Regeln"],
+])("counts %i knowledge documents and %i rules in the singular or plural: %s", async (documents, rules, expected) => {
+  const block = await renderKnowledgeBlock(documents, rules);
+  expect(within(block).getByText(expected)).toBeVisible();
+});
+
+it("names the counted documents differently from the list below and says where to find them", async () => {
+  const block = await renderKnowledgeBlock(1, 0);
+  expect(within(block).queryByText(/\d+ Dokumente?\b/)).not.toBeInTheDocument();
+  expect(within(block).getByText(
+    "Die Quelldokumente finden Sie unter „Dokumente & Wissen öffnen“. Die Liste „Dokumente“ weiter unten zeigt die zu diesem Objekt hochgeladenen Dateien.",
+  )).toBeVisible();
+  expect(within(block).getByRole("link", { name: "Dokumente & Wissen öffnen" })).toHaveAttribute("href", "/objekte/property/wissen");
+  const list = screen.getByRole("region", { name: "Dokumente" });
+  expect(block).not.toContainElement(list);
+  expect(block.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// #610: the unit list leads to the unit's ownership form (the page opens it for this address).
+it.each<[ManagementType, string, boolean]>([
+  ["WEG", "CLERK", true], ["MISCH", "OWNER_ADMIN", true], ["SEV", "CLERK", true],
+  ["MIET", "CLERK", false], ["WEG", "READ_ONLY", false],
+])("offers 'Eigentümer zuweisen' per unit of a %s object to %s: %s", async (managementType, role, offered) => {
+  renderMeaProperty(managementType, ["500.000000", "500.000000"], "CONFIRMED", role);
+  await screen.findByRole("heading", { name: "Musterhaus" });
+  const links = screen.queryAllByRole("link", { name: /^Eigentümer zuweisen/ });
+  if (!offered) return expect(links).toHaveLength(0);
+  // The unit is part of the name, so the rows of a long list are told apart by a screen reader.
+  expect(links.map(link => link.getAttribute("aria-label"))).toEqual(["Eigentümer zuweisen, Einheit 1", "Eigentümer zuweisen, Einheit 2"]);
+  expect(links.map(link => link.getAttribute("href"))).toEqual([
+    "/objekte/property/einheiten/unit-0?eigentum=neu", "/objekte/property/einheiten/unit-1?eigentum=neu",
+  ]);
+  expect(screen.getByRole("link", { name: "Eigentümer zuweisen, Einheit 2" })).toHaveTextContent("Eigentümer zuweisen");
 });

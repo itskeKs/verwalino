@@ -19,7 +19,6 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 from PIL import Image
-from pydantic import SecretStr
 from openai import (
     APIConnectionError,
     APIResponseValidationError,
@@ -37,21 +36,27 @@ from openai.lib._parsing._responses import type_to_text_format_param
 
 import app.declarations.openai_provider as openai_provider
 from app.core.config import Settings
-from app.declarations.fake_provider import FakeDeclarationProvider
+from app.declarations.fake_provider import FakeDeclarationProvider, synthetic_invoice_output
 from app.declarations.openai_provider import OpenAiDeclarationProvider
 from app.declarations.provider import (
     DocumentInput,
+    InvoiceCategory,
+    PageImage,
     PageInput,
     ProviderCallResult,
     ProviderFailure,
     ProviderReservationEstimate,
+    ProviderUsage,
 )
 from app.declarations.schemas import (
     CoreExtractionOutput,
     DocumentInventoryOutput,
+    PageReadingOutput,
+    ReadingBlock,
     ReconciliationOutput,
     RuleExtractionOutput,
     TargetedRecheckOutput,
+    inventory_output_type,
 )
 from app.declarations.prompts import (
     CORE_EXTRACTION_PROMPT,
@@ -119,17 +124,15 @@ class MockClient:
 
 
 async def test_arbitrary_listed_model_uses_provider_defaults_and_persistable_unpriced_metadata(text_document_input, migrator_session, seed_data):
-    from sqlalchemy import text
-    from app.core.db import get_tenant_session
     output = DocumentInventoryOutput(documents=[{'document_key':'declaration-main','document_type':'DECLARATION','title':'Synthetic'}])
     client = MockClient([MockResponse(output, _usage(output_tokens=5), model='future-model')])
     provider = OpenAiDeclarationProvider(client=client, primary_model='future-model', escalation_model='future-model', token_encoder=FixedTokenEncoder(10))
     result = await provider.inventory([text_document_input], max_output_tokens=10)
     call = client.responses.calls[0]
-    assert 'reasoning' not in call
+    assert call['reasoning'] == {'effort': 'low'}
     assert call['service_tier'] == 'default'
     assert result.usage.cost_usd == 0
-    assert result.metadata.reasoning_effort == 'default'
+    assert result.metadata.reasoning_effort == 'low'
     await _assert_metadata_persists(migrator_session, seed_data, result.metadata)
 
 
@@ -179,16 +182,31 @@ class RecordingByteTokenEncoder:
         return list(value.encode("utf-8"))
 
 
-def _sdk_response(output: object, model: str) -> dict:
+def _sdk_response(output: object, model: str, *, output_tokens: int = 5) -> dict:
     return {
         "id": "resp_synthetic", "object": "response", "created_at": 0,
         "model": model, "status": "completed",
         "output": [{"id": "msg_synthetic", "type": "message", "role": "assistant", "status": "completed",
                     "content": [{"type": "output_text", "text": json.dumps(output), "annotations": []}]}],
-        "usage": {"input_tokens": 100, "output_tokens": 5, "total_tokens": 105,
+        "usage": {"input_tokens": 100, "output_tokens": output_tokens, "total_tokens": 100 + output_tokens,
                   "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
                   "output_tokens_details": {"reasoning_tokens": 0}},
     }
+
+
+def _cut_off(response: dict) -> dict:
+    """The answer the provider stopped at its output allowance: status incomplete, the JSON ends in the middle."""
+    response["status"] = "incomplete"
+    response["incomplete_details"] = {"reason": "max_output_tokens"}
+    response["output"][0]["status"] = "incomplete"
+    response["output"][0]["content"][0]["text"] = '{"rules":['
+    return response
+
+
+def _malformed(response: dict) -> dict:
+    """A completed answer whose text is not the schema's JSON."""
+    response["output"][0]["content"][0]["text"] = '{"rules":['
+    return response
 
 
 def _schema_nodes(value):
@@ -270,8 +288,11 @@ async def test_real_sdk_wire_schema_matches_reservations_and_fingerprints(
             assert set(node['required']) == set(node['properties'])
     assert all(json.loads(value)['text']['format'] == wire_format for value in encoder.values)
     from app.declarations.observability import fingerprint_static_contract
+    # The fingerprint hashes the static contract. An inventory request also names the keys it may be answered with
+    # (issue #876); those are request data and not part of it.
+    static_format = type_to_text_format_param(DocumentInventoryOutput) if method == 'inventory' else wire_format
     fingerprints = fingerprint_static_contract(
-        developer_prompt=prompt, schema=wire_format, harness=openai_provider._STATIC_HARNESS,
+        developer_prompt=prompt, schema=static_format, harness=openai_provider._STATIC_HARNESS,
     )
     assert result.metadata.schema_sha256 == fingerprints.schema_sha256
     assert result.metadata.prompt_sha256 == fingerprint_static_contract(
@@ -319,7 +340,9 @@ async def test_real_sdk_strict_validation_fails_closed_without_trustworthy_usage
 
     def respond(request):
         requests.append(json.loads(request.content))
-        return httpx2.Response(200, json=_sdk_response(core, requests[-1]['model']))
+        response = _sdk_response(core, requests[-1]['model'])
+        del response['usage']
+        return httpx2.Response(200, json=response)
 
     async with AsyncOpenAI(api_key='synthetic-sdk-key', base_url='https://api.openai.com/v1', max_retries=0,
                            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond))) as client:
@@ -390,6 +413,381 @@ async def test_real_sdk_refusal_keeps_usage_and_never_retries(text_document_inpu
     assert len(requests) == 1
 
 
+def _sdk_client(respond) -> AsyncOpenAI:
+    """The real SDK client over a stubbed transport: no network, no key."""
+    return AsyncOpenAI(api_key='synthetic-sdk-key', base_url='https://api.openai.com/v1', max_retries=0,
+                       http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('output_tokens', [10, 3], ids=['at-the-allowance', 'below-the-allowance'])
+async def test_real_sdk_cut_off_answer_keeps_its_usage_and_is_not_repaired(output_tokens, text_document_input):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json=_cut_off(_sdk_response({}, requests[-1]['model'], output_tokens=output_tokens)),
+                               headers={'x-request-id': 'req_cut_off'})
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(10))
+        with pytest.raises(ProviderFailure) as raised:
+            await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    error = raised.value
+    assert error.code == 'PROVIDER_INCOMPLETE'
+    assert error.retryable is False, 'the same allowance cuts the identical request off again: the failure is final'
+    assert (error.usage.input_tokens, error.usage.output_tokens, error.usage.attempt_count) == (100, output_tokens, 1)
+    assert error.usage_complete is True and error.attempt_count == 1 and not error.not_sent
+    assert len(requests) == 1, 'a cut-off answer is not a schema failure and gets no repair request'
+    metadata = error.metadata.as_safe_dict()
+    assert (metadata['failure_class'], metadata['request_id'], metadata['stage'], metadata['attempt_no']) == (
+        'PROVIDER_INCOMPLETE', 'req_cut_off', 'provider', 1)
+    assert metadata['returned_model_id'] == requests[0]['model'] and metadata['output_tokens'] == output_tokens
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('details', [{'reason': 'content_filter'}, None], ids=['another-reason', 'no-details'])
+async def test_real_sdk_an_incomplete_answer_not_cut_at_the_output_limit_stays_retryable(details, text_document_input):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        response = _cut_off(_sdk_response({}, requests[-1]['model'], output_tokens=3))
+        response['incomplete_details'] = details
+        return httpx2.Response(200, json=response, headers={'x-request-id': 'req_incomplete'})
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(10))
+        with pytest.raises(ProviderFailure) as raised:
+            await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    error = raised.value
+    assert error.code == 'PROVIDER_INCOMPLETE' and error.retryable is True
+    assert (error.usage.output_tokens, error.usage_complete, error.attempt_count) == (3, True, 1)
+    assert error.metadata.as_safe_dict()['request_id'] == 'req_incomplete'
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_real_sdk_cut_off_answer_without_usage_stays_at_the_reservation(text_document_input):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        response = _cut_off(_sdk_response({}, requests[-1]['model']))
+        del response['usage']
+        return httpx2.Response(200, json=response)
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(10))
+        with pytest.raises(ProviderFailure) as raised:
+            await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    assert raised.value.code == 'PROVIDER_INCOMPLETE' and raised.value.retryable is False
+    assert raised.value.usage is None and raised.value.usage_complete is False and raised.value.attempt_count == 1
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_real_sdk_completed_malformed_answer_is_repaired_once_within_the_remaining_allowance(text_document_input):
+    output = RuleExtractionOutput(rules=[])
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            return httpx2.Response(200, json=_malformed(_sdk_response({}, requests[-1]['model'], output_tokens=4)))
+        return httpx2.Response(200, json=_sdk_response(output.model_dump(mode='json'), requests[-1]['model']))
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(10))
+        result = await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    assert len(requests) == 2
+    assert (requests[0]['max_output_tokens'], requests[1]['max_output_tokens']) == (10, 6), 'the repair gets what the first leg left'
+    assert 'Schema-only repair' in requests[1]['input'][0]['content'][0]['text']
+    assert result.output.model_dump() == output.model_dump()
+    assert (result.usage.input_tokens, result.usage.output_tokens, result.usage.attempt_count) == (200, 9, 2)
+    assert result.usage_complete is True and len(result.attempt_metadata) == 2
+
+
+@pytest.mark.asyncio
+async def test_real_sdk_repair_that_is_malformed_again_ends_after_two_requests(text_document_input):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json=_malformed(_sdk_response({}, requests[-1]['model'], output_tokens=4)))
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(10))
+        with pytest.raises(ProviderFailure) as raised:
+            await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    assert len(requests) == 2
+    assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE'
+    assert (raised.value.usage.input_tokens, raised.value.usage.output_tokens, raised.value.attempt_count) == (200, 8, 2)
+    assert raised.value.usage_complete is True
+
+
+@pytest.mark.asyncio
+async def test_real_sdk_completed_malformed_answer_that_used_the_allowance_is_not_repaired(text_document_input):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json=_malformed(_sdk_response({}, requests[-1]['model'], output_tokens=10)))
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(10))
+        with pytest.raises(ProviderFailure) as raised:
+            await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE'
+    assert (raised.value.usage.input_tokens, raised.value.usage.output_tokens) == (100, 10)
+    assert raised.value.usage_complete is True and raised.value.attempt_count == 1
+    assert len(requests) == 1, 'a repair would spend a second full output allowance'
+
+
+@pytest.mark.asyncio
+async def test_real_sdk_completed_malformed_answer_without_usage_is_not_repaired(text_document_input):
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        response = _malformed(_sdk_response({}, requests[-1]['model']))
+        del response['usage']
+        return httpx2.Response(200, json=response)
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, token_encoder=FixedTokenEncoder(10))
+        with pytest.raises(ProviderFailure) as raised:
+            await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE'
+    assert raised.value.usage is None and raised.value.usage_complete is False and raised.value.attempt_count == 1
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('model', ['gpt-5.6-luna', 'gpt-5.4-mini'])
+@pytest.mark.parametrize('method,output_type,output', [
+    ('inventory', DocumentInventoryOutput, DocumentInventoryOutput(documents=[
+        {'document_key': 'declaration-main', 'document_type': 'DECLARATION', 'title': 'Synthetic'}])),
+    ('extract_rules', RuleExtractionOutput, RuleExtractionOutput(rules=[])),
+], ids=['inventory', 'rules'])
+async def test_real_sdk_request_body_is_the_one_the_sdk_parse_method_sent(model, method, output_type, output, text_document_input):
+    bodies = []
+
+    def respond(request):
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=_sdk_response(output.model_dump(mode='json'), model))
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, primary_model=model, escalation_model=model,
+                                             token_encoder=FixedTokenEncoder(10))
+        await getattr(provider, method)([text_document_input], max_output_tokens=10)
+        sent, = bodies
+        bodies.clear()
+        # What this provider sent before the change: the SDK's parse method with the same fields of the request.
+        # An inventory request is answered with the type that allows the keys of its documents (issue #876).
+        parse_type = inventory_output_type([text_document_input.document_key]) if method == 'inventory' else output_type
+        await client.responses.parse(
+            model=sent['model'], input=sent['input'], text_format=openai_provider._sdk_output_type(parse_type),
+            store=sent['store'], service_tier=sent['service_tier'], max_output_tokens=sent['max_output_tokens'], timeout=60,
+            **{key: sent[key] for key in ('prompt_cache_key', 'prompt_cache_options', 'reasoning') if key in sent},
+        )
+        parsed, = bodies
+
+    assert sent == parsed
+    assert sent['store'] is False and sent['service_tier'] == 'default' and sent['max_output_tokens'] == 10
+    assert sent['text']['format']['type'] == 'json_schema' and sent['text']['format']['strict'] is True
+    assert ('prompt_cache_key' in sent) is (model == 'gpt-5.6-luna')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('model,effort', [
+    ('gpt-6.2-sol', 'low'), ('future-model', 'low'), ('gpt-5.6-luna', 'medium'), ('gpt-5.4-mini', 'none'),
+], ids=['unknown-sol', 'unknown-future', 'luna-keeps-medium', 'mini-keeps-none'])
+async def test_real_sdk_request_carries_the_reasoning_effort_of_the_model_and_a_low_one_for_an_unknown_model(model, effort, text_document_input):
+    bodies = []
+
+    def respond(request):
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=_sdk_response(RuleExtractionOutput(rules=[]).model_dump(mode='json'), model))
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, primary_model=model, escalation_model=model, token_encoder=FixedTokenEncoder(10))
+        result = await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    body, = bodies
+    assert body['reasoning'] == {'effort': effort}
+    assert result.metadata.reasoning_effort == effort
+    assert ('prompt_cache_key' in body) is (model == 'gpt-5.6-luna')
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_reasoning_effort_of_the_provider_still_wins_over_the_default(text_document_input):
+    bodies = []
+
+    def respond(request):
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=_sdk_response(RuleExtractionOutput(rules=[]).model_dump(mode='json'), 'gpt-6.2-sol'))
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, primary_model='gpt-6.2-sol', escalation_model='gpt-6.2-sol',
+                                             reasoning_effort='high', token_encoder=FixedTokenEncoder(10))
+        result = await provider.extract_rules([text_document_input], max_output_tokens=10)
+
+    assert bodies[0]['reasoning'] == {'effort': 'high'} and result.metadata.reasoning_effort == 'high'
+
+
+def _rejection(param='reasoning.effort', code='unsupported_parameter', *, status=400, message='Unsupported parameter: synthetic.'):
+    """The provider's error object, as the SDK reads it: ``param`` names the field of the request at fault."""
+    return httpx2.Response(status, headers={'x-request-id': 'req_rejected'}, json={'error': {
+        'message': message, 'type': 'invalid_request_error', 'param': param, 'code': code}})
+
+
+async def _extract_rules_after(responses, text_document_input, *, model='gpt-6.2-sol', method='extract_rules'):
+    """Run one logical call against the real SDK client; ``responses`` answers the requests in order."""
+    bodies = []
+
+    def respond(request):
+        bodies.append(json.loads(request.content))
+        answer = responses[len(bodies) - 1]
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer(bodies[-1]['model']) if callable(answer) else answer
+
+    async with _sdk_client(respond) as client:
+        provider = OpenAiDeclarationProvider(client=client, primary_model=model, escalation_model=model, token_encoder=FixedTokenEncoder(10))
+        try:
+            return bodies, await getattr(provider, method)([text_document_input], max_output_tokens=10), None
+        except ProviderFailure as failure:
+            return bodies, None, failure
+
+
+def _answered(model):
+    return httpx2.Response(200, json=_sdk_response(RuleExtractionOutput(rules=[]).model_dump(mode='json'), model))
+
+
+# The structured fields that say the reasoning parameter or its value is not supported: the ``param`` names the
+# reasoning field and the ``code`` says it is unsupported, unknown or invalid.
+@pytest.mark.asyncio
+@pytest.mark.parametrize('param', ['reasoning.effort', 'reasoning'])
+@pytest.mark.parametrize('code', ['unsupported_parameter', 'unsupported_value', 'invalid_value', 'unknown_parameter'])
+async def test_a_rejection_that_names_the_reasoning_parameter_is_answered_by_one_request_without_it(param, code, text_document_input):
+    bodies, result, failure = await _extract_rules_after([_rejection(param, code), _answered], text_document_input)
+
+    assert failure is None
+    assert len(bodies) == 2
+    assert bodies[0]['reasoning'] == {'effort': 'low'}
+    assert 'reasoning' not in bodies[1]
+    assert bodies[1] == {key: value for key, value in bodies[0].items() if key != 'reasoning'}, 'only the parameter is dropped'
+    assert result.output.model_dump() == RuleExtractionOutput(rules=[]).model_dump()
+    # The rejected request was not processed and reports no usage: the call is settled at the answered request.
+    assert (result.usage.input_tokens, result.usage.output_tokens, result.usage.attempt_count) == (100, 5, 1)
+    assert result.usage_complete is True and len(result.attempt_metadata) == 1
+    metadata = result.metadata.as_safe_dict()
+    assert (metadata['reasoning_effort'], metadata['attempt_no'], metadata['retry_count'], metadata['stage']) == ('default', 1, 0, 'provider')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fields', [
+    {'param': 'max_output_tokens', 'code': 'unsupported_parameter'},
+    {'param': 'text.format', 'code': 'invalid_value'},
+    {'param': None, 'code': 'unsupported_parameter'},
+    {'param': 'reasoning.effort', 'code': 'context_length_exceeded'},
+    {'param': 'reasoning.effort', 'code': None},
+    {'param': 'reasoning_effort', 'code': 'unsupported_parameter'},
+    {'param': None, 'code': None, 'message': "Unsupported parameter: 'reasoning.effort' is not supported with this model."},
+    {'status': 422, 'param': 'reasoning.effort', 'code': 'unsupported_parameter'},
+], ids=['other-parameter', 'other-field', 'no-param', 'other-code', 'no-code', 'chat-style-name', 'message-text-only', 'status-422'])
+async def test_any_other_rejection_is_final_and_sends_no_second_request(fields, text_document_input):
+    bodies, result, failure = await _extract_rules_after([_rejection(**fields), _answered], text_document_input)
+
+    assert result is None and len(bodies) == 1
+    assert (failure.code, failure.retryable) == ('OPENAI_REQUEST_FAILED', False)
+    assert failure.usage is None and len(failure.attempt_metadata) == 1
+    assert failure.metadata.reasoning_effort == 'low', 'the one request carried the effort'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('second', [_rejection(), _rejection('max_output_tokens', 'invalid_value')], ids=['names-the-reasoning-again', 'another-rejection'])
+async def test_a_second_rejection_is_final_and_is_the_second_requests_failure(second, text_document_input):
+    bodies, result, failure = await _extract_rules_after([_rejection(), second, _answered], text_document_input)
+
+    assert result is None and len(bodies) == 2, 'one more request, never a third'
+    assert 'reasoning' not in bodies[1]
+    assert (failure.code, failure.retryable, failure.usage) == ('OPENAI_REQUEST_FAILED', False, None)
+    assert failure.metadata.reasoning_effort == 'default' and len(failure.attempt_metadata) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failure_of_the_second_request_is_classified_as_any_other_failure(text_document_input):
+    server_error = httpx2.Response(500, json={'error': {'message': 'synthetic', 'type': 'server_error', 'param': None, 'code': None}})
+    bodies, result, failure = await _extract_rules_after([_rejection(), server_error], text_document_input)
+
+    assert result is None and len(bodies) == 2
+    assert (failure.code, failure.retryable) == ('PROVIDER_SERVER_ERROR', True)
+    assert failure.metadata.reasoning_effort == 'default'
+
+
+@pytest.mark.asyncio
+async def test_a_second_request_that_never_left_the_host_is_not_a_logical_call_that_never_left(text_document_input):
+    """The rejected first request reached the provider, so the logical call was sent although the second one was not."""
+    refused = httpx2.ConnectError('refused', request=httpx2.Request('POST', 'https://api.openai.com/v1/responses'))
+    bodies, result, failure = await _extract_rules_after([_rejection(), refused], text_document_input)
+
+    assert result is None and len(bodies) == 2
+    assert failure.code == 'PROVIDER_CONNECTION_ERROR' and failure.not_sent is False
+    # The same failure of a first request that never left the host stays "not sent".
+    bodies, result, failure = await _extract_rules_after([refused], text_document_input)
+    assert len(bodies) == 1 and failure.code == 'PROVIDER_CONNECTION_ERROR' and failure.not_sent is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('model,effort', [('gpt-5.6-luna', 'medium'), ('gpt-5.4-mini', 'none')])
+async def test_a_known_model_is_retried_only_when_the_same_structured_rule_applies(model, effort, text_document_input):
+    bodies, result, failure = await _extract_rules_after([_rejection('max_output_tokens', 'unsupported_parameter'), _answered], text_document_input, model=model)
+    assert result is None and len(bodies) == 1 and failure.code == 'OPENAI_REQUEST_FAILED'
+    assert failure.metadata.reasoning_effort == effort
+
+    bodies, result, failure = await _extract_rules_after([_rejection('reasoning.effort', 'unsupported_value'), _answered], text_document_input, model=model)
+    assert failure is None and len(bodies) == 2
+    assert bodies[0]['reasoning'] == {'effort': effort} and 'reasoning' not in bodies[1]
+    assert bodies[1] == {key: value for key, value in bodies[0].items() if key != 'reasoning'}, 'the cache key and the rest stay'
+    assert result.metadata.reasoning_effort == 'default'
+
+
+@pytest.mark.asyncio
+async def test_a_schema_repair_after_the_fallback_does_not_send_the_rejected_parameter_again(text_document_input):
+    def malformed(model):
+        return httpx2.Response(200, json=_malformed(_sdk_response({}, model, output_tokens=4)))
+
+    bodies, result, failure = await _extract_rules_after([_rejection(), malformed, _answered], text_document_input)
+
+    assert failure is None
+    assert len(bodies) == 3, 'the rejected request, the answered one and the one repair'
+    assert bodies[0]['reasoning'] == {'effort': 'low'} and 'reasoning' not in bodies[1] and 'reasoning' not in bodies[2]
+    assert 'Schema-only repair' in bodies[2]['input'][0]['content'][0]['text']
+    assert (result.usage.input_tokens, result.usage.output_tokens, result.usage.attempt_count) == (200, 9, 2)
+    assert [item.reasoning_effort for item in result.attempt_metadata] == ['default', 'default']
+
+
+@pytest.mark.asyncio
+async def test_the_first_attempt_that_was_not_rejected_keeps_its_effort_for_the_repair(text_document_input):
+    def malformed(model):
+        return httpx2.Response(200, json=_malformed(_sdk_response({}, model, output_tokens=4)))
+
+    bodies, result, failure = await _extract_rules_after([malformed, _answered], text_document_input)
+
+    assert failure is None and len(bodies) == 2
+    assert bodies[0]['reasoning'] == bodies[1]['reasoning'] == {'effort': 'low'}
+    assert [item.reasoning_effort for item in result.attempt_metadata] == ['low', 'low']
+
+
 def test_wire_conversion_preserves_original_local_discriminators_and_defaults():
     original = CoreExtractionOutput.model_json_schema()
     OpenAiDeclarationProvider._sdk_text_format(CoreExtractionOutput)
@@ -408,7 +806,7 @@ async def test_real_sdk_parse_failure_logs_only_schema_defined_locations(fake_de
 
     def respond(request):
         calls.append(request)
-        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna'))
+        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna', output_tokens=10))
 
     with caplog.at_level(logging.WARNING, logger='app.declarations.observability'):
         async with AsyncOpenAI(api_key='synthetic-sdk-key', base_url='https://api.openai.com/v1', max_retries=0,
@@ -432,7 +830,7 @@ async def test_real_sdk_parse_failure_logs_only_schema_defined_locations(fake_de
     ]
     assert sorted(data['errors'], key=json.dumps) == sorted(expected, key=json.dumps)
     assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE'
-    assert raised.value.usage is None and raised.value.usage_complete is False
+    assert raised.value.usage.output_tokens == 10 and raised.value.usage_complete is True
     assert len(calls) == 1
     assert len(raised.value.metadata.as_safe_dict()) == 23
     await _assert_metadata_persists(migrator_session, seed_data, raised.value.metadata)
@@ -446,7 +844,7 @@ async def test_real_sdk_fixed_core_guard_diagnostic_is_actionable(fake_declarati
 
     def respond(request):
         calls.append(request)
-        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna'))
+        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna', output_tokens=10))
 
     with caplog.at_level(logging.WARNING, logger='app.declarations.observability'):
         async with AsyncOpenAI(api_key='synthetic-sdk-key', base_url='https://api.openai.com/v1', max_retries=0,
@@ -471,7 +869,7 @@ async def test_real_sdk_rejects_unsupported_subject_field_pairs_unchanged(subjec
 
     def respond(request):
         calls.append(request)
-        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna'))
+        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna', output_tokens=10))
 
     with caplog.at_level(logging.WARNING, logger='app.declarations.observability'):
         async with AsyncOpenAI(api_key='synthetic-sdk-key', base_url='https://api.openai.com/v1', max_retries=0,
@@ -483,7 +881,7 @@ async def test_real_sdk_rejects_unsupported_subject_field_pairs_unchanged(subjec
     data = json.loads(record.getMessage().removeprefix('event=DECLARATION_SCHEMA_VALIDATION data='))
     assert data['errors'] == [{'code': 'fact_core_field_unsupported', 'location': ['facts', 0], 'location_truncated': False}]
     assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE'
-    assert raised.value.usage is None and raised.value.usage_complete is False
+    assert raised.value.usage.output_tokens == 10 and raised.value.usage_complete is True
     assert len(calls) == raised.value.attempt_count == 1
     metadata = raised.value.metadata.as_safe_dict()
     assert len(metadata) == 23 and metadata['failure_class'] == 'PROVIDER_SCHEMA_FAILURE'
@@ -504,7 +902,7 @@ async def test_diagnostic_logging_failure_preserves_sdk_failure_and_usage_guard(
 
     def respond(request):
         requests.append(request)
-        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna'))
+        return httpx2.Response(200, json=_sdk_response(core, 'gpt-5.6-luna', output_tokens=10))
 
     async with AsyncOpenAI(api_key='synthetic-sdk-key', base_url='https://api.openai.com/v1', max_retries=0,
                            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond))) as client:
@@ -513,7 +911,7 @@ async def test_diagnostic_logging_failure_preserves_sdk_failure_and_usage_guard(
 
     assert diagnostic_calls == [True]
     assert raised.value.code == 'PROVIDER_SCHEMA_FAILURE'
-    assert raised.value.usage is None and raised.value.usage_complete is False
+    assert raised.value.usage.output_tokens == 10 and raised.value.usage_complete is True
     assert len(requests) == 1
     assert 'private-' not in str(raised.value)
 
@@ -583,6 +981,214 @@ def test_usage_cost_rejects_mini_cache_write_tokens() -> None:
         )
 
     assert exc_info.value.code == "OPENAI_CACHE_WRITE_UNSUPPORTED"
+
+
+# ---- a model without a price: cache writes are stored as reported and the cost stays unknown (issue #839) ------------
+#
+# Newer models write to the prompt cache on their own and report it. A priced model without a documented cache-write
+# rate would be under-estimated (the writes would count at zero), so it stays refused; a model without any price has no
+# estimate to protect, and its paid answer is accepted with the cost unknown, like every other call of such a model.
+
+UNPRICED_MODEL = "gpt-6.2-sol"  # no entry in the price table
+# 100 input tokens of which 30 were read from the cache and 50 written to it; the other 20 are ordinary input.
+WRITES_CACHE = dict(input_tokens=100, output_tokens=20, cached_tokens=30, cache_write_tokens=50)
+_READING_PAGE = PageImage("scan-1", 7, "image/png", _png_buffer.getvalue())
+_INVOICE_PAGES = (DocumentInput("invoice", (PageInput("invoice", 1, "Rechnung RE-2026-0042, Gesamtbetrag 312,00 EUR", 1.0),)),)
+_INVOICE_CATEGORIES = (InvoiceCategory("GEBAEUDEVERSICHERUNG", "Gebäudeversicherung"),)
+_INVENTORY = DocumentInventoryOutput(documents=[{"document_key": "declaration-main", "document_type": "DECLARATION", "title": "Synthetic"}])
+
+# What each journey asks of a model: the reading stage of the declaration import and of the invoice and inbox path (one
+# method), the extraction stage of the declaration import, and the extraction stage of the invoice and inbox path.
+CALLS = {
+    "read_page": (
+        PageReadingOutput(blocks=[ReadingBlock(kind="TEXT", text="Teilungserklärung, Seite 7")]),
+        lambda provider, model: provider.read_page(_READING_PAGE, model=model, max_output_tokens=50)),
+    "inventory": (
+        _INVENTORY,
+        lambda provider, model: provider.inventory(
+            [DocumentInput("declaration-main", (PageInput("declaration-main", 1, "Teilungserklärung", 1.0),))], max_output_tokens=50)),
+    "extract_invoice": (
+        synthetic_invoice_output(),
+        lambda provider, model: provider.extract_invoice(_INVOICE_PAGES, categories=_INVOICE_CATEGORIES, model=model, max_output_tokens=50)),
+}
+
+
+def _provider_of(model: str, outcomes: list[object]) -> OpenAiDeclarationProvider:
+    return OpenAiDeclarationProvider(
+        client=MockClient(outcomes), primary_model=model, escalation_model=model, token_encoder=LocalTokenEncoder())
+
+
+@pytest.mark.parametrize("call", sorted(CALLS))
+async def test_a_response_of_an_unpriced_model_that_reports_cache_writes_is_accepted_as_reported_at_an_unknown_cost(call):
+    output, make = CALLS[call]
+    provider = _provider_of(UNPRICED_MODEL, [MockResponse(output, _usage(**WRITES_CACHE), model=UNPRICED_MODEL)])
+
+    result = await make(provider, UNPRICED_MODEL)
+
+    # Tokens as reported; the cost is the zero of a call at no known price, which the run budget and the usage
+    # cards show as "kein Preis bekannt" because they read the price of the model, never a booked zero.
+    assert result.usage == ProviderUsage(100, 20, Decimal("0"), 1, 30, 50)
+    assert result.usage_complete is True
+    meta = result.metadata
+    assert meta.failure_class is None
+    assert (meta.input_tokens, meta.cached_input_tokens, meta.cache_write_input_tokens, meta.output_tokens, meta.estimated_cost_usd) == (
+        100, 30, 50, 20, Decimal("0"))
+    assert len(provider._client.responses.calls) == 1
+
+
+@pytest.mark.parametrize("call", sorted(CALLS))
+async def test_a_response_of_a_priced_model_without_a_cache_write_rate_is_still_refused_through_every_call(call):
+    output, make = CALLS[call]
+    provider = _provider_of("gpt-5.4-mini", [MockResponse(output, _usage(**WRITES_CACHE), model="gpt-5.4-mini")])
+
+    with pytest.raises(ProviderFailure) as exc_info:
+        await make(provider, "gpt-5.4-mini")
+
+    # No usage is stored for a refused answer: its reservation stands, which is the conservative booking.
+    assert exc_info.value.code == "OPENAI_CACHE_WRITE_UNSUPPORTED"
+    assert exc_info.value.usage is None
+    assert exc_info.value.metadata.failure_class == "OPENAI_CACHE_WRITE_UNSUPPORTED"
+
+
+@pytest.mark.parametrize("model", [UNPRICED_MODEL, "gpt-5.6-luna", "gpt-5.4-mini"])
+@pytest.mark.parametrize("usage", [
+    _usage(input_tokens=10, cached_tokens=8, cache_write_tokens=3),
+    _usage(input_tokens=10, cached_tokens=11, cache_write_tokens=0),
+    _usage(input_tokens=10, cached_tokens=0, cache_write_tokens=11),
+    _usage(input_tokens=-1),
+    _usage(output_tokens=-1),
+    _usage(cached_tokens=-1),
+    _usage(input_tokens=10, cached_tokens=11, cache_write_tokens=-1),
+    _usage(input_tokens=10.5),
+    _usage(output_tokens="20"),
+    _usage(cached_tokens=1.0),
+    _usage(cached_tokens=True),
+    _usage(cache_write_tokens=None),
+    _usage(cache_write_tokens="1"),
+    _usage(cache_write_tokens=1.5),
+    _usage(cache_write_tokens=True),
+], ids=["cached+written>input", "cached>input", "written>input", "negative-input", "negative-output", "negative-cached",
+        "negative-written", "float-input", "string-output", "float-cached", "bool-cached", "none-written", "string-written",
+        "float-written", "bool-written"])
+def test_inconsistent_usage_is_invalid_for_a_priced_and_an_unpriced_model_alike(model, usage):
+    with pytest.raises(ProviderFailure) as exc_info:
+        _provider_of(model, [])._validated_usage(usage, model, max_output_tokens=10_000)
+
+    assert exc_info.value.code == "OPENAI_USAGE_INVALID"
+
+
+@pytest.mark.parametrize("model", [UNPRICED_MODEL, "gpt-5.6-luna", "gpt-5.4-mini"])
+def test_missing_usage_is_missing_for_a_priced_and_an_unpriced_model_alike(model):
+    with pytest.raises(ProviderFailure) as exc_info:
+        _provider_of(model, [])._validated_usage(None, model, max_output_tokens=10)
+
+    assert exc_info.value.code == "OPENAI_USAGE_MISSING"
+
+
+def test_usage_that_exceeds_the_cache_write_partition_stays_invalid_when_an_unpriced_model_reports_writes():
+    # The acceptance of cache writes is no acceptance of any count: the partition is checked before the price is asked.
+    with pytest.raises(ProviderFailure) as exc_info:
+        _provider_of(UNPRICED_MODEL, [])._validated_usage(
+            _usage(input_tokens=100, cached_tokens=60, cache_write_tokens=41), UNPRICED_MODEL, max_output_tokens=10)
+
+    assert exc_info.value.code == "OPENAI_USAGE_INVALID"
+
+
+def test_the_whole_input_may_be_written_to_the_cache_by_an_unpriced_model():
+    usage = _provider_of(UNPRICED_MODEL, [])._validated_usage(
+        _usage(input_tokens=100, cached_tokens=40, cache_write_tokens=60), UNPRICED_MODEL, max_output_tokens=20)
+
+    assert usage == ProviderUsage(100, 20, Decimal("0"), 1, 40, 60)
+
+
+def test_a_caller_supplied_price_without_a_cache_write_rate_keeps_the_refusal():
+    # The comparison harness of the evaluations gives a model that is not in the price table caller-supplied rates; they
+    # are a price, so its cache writes would be under-estimated and stay refused.
+    from app.declarations.openai_provider import _Rates
+    provider = _provider_of(UNPRICED_MODEL, [])
+    provider._rates[UNPRICED_MODEL] = _Rates(Decimal("1"), Decimal("4"), Decimal("0.1"), None)
+
+    with pytest.raises(ProviderFailure) as exc_info:
+        provider._validated_usage(_usage(**WRITES_CACHE), UNPRICED_MODEL, max_output_tokens=50)
+
+    assert exc_info.value.code == "OPENAI_CACHE_WRITE_UNSUPPORTED"
+
+
+async def test_an_import_with_two_unpriced_models_that_wrote_to_the_cache_is_stored_as_reported_and_shows_no_price(
+    migrator_session, seed_data,
+):
+    """The two stages of the owner's run (issue #839): a reading call and an extraction call, each reporting cache writes,
+    metered by the real pipeline ledger and stored in the pass ledger and the run row, then shown by the run budget."""
+    import uuid
+
+    from sqlalchemy import text
+
+    from app.api.declaration_imports import _run_out
+    from app.core.config import settings
+    from app.declarations.pipeline import DeclarationPipeline, _Ledger
+    from app.repositories.declaration_import_repo import DeclarationImportRepository
+
+    reading_model, extraction_model = "gpt-6-luna", UNPRICED_MODEL
+    document = DocumentInput("declaration-main", (PageInput("declaration-main", 1, "Teilungserklärung", 1.0),))
+    reader, extractor = _provider_of(reading_model, []), _provider_of(extraction_model, [])
+    reading_input = reader.estimate_reservation("read_page", page=_READING_PAGE, max_output_tokens=50).attempt_input_tokens[0]
+    extraction_input = extractor.estimate_reservation("inventory", documents=[document], max_output_tokens=50).attempt_input_tokens[0]
+    for provider, model, output, tokens in ((reader, reading_model, CALLS["read_page"][0], reading_input),
+                                            (extractor, extraction_model, _INVENTORY, extraction_input)):
+        usage = _usage(input_tokens=tokens, output_tokens=5, cached_tokens=tokens // 4, cache_write_tokens=tokens // 2)
+        provider._client.responses.outcomes.append(MockResponse(output, usage, model=model))
+
+    pipeline = object.__new__(DeclarationPipeline)
+    pipeline._settings = settings.model_copy(update={"declaration_provider_max_output_tokens_per_call": 50})
+    pipeline._provider, pipeline._reading_provider, pipeline._reading_model = extractor, reader, reading_model
+
+    async def checkpoint(_ledger, **_kwargs):
+        return None
+
+    pipeline._checkpoint = checkpoint
+    ledger = _Ledger(0, 0, Decimal("0"), 0, 500_000, 60_000, Decimal("1"), pipeline._settings, model=extraction_model)
+    await pipeline._read_one(ledger, SimpleNamespace(exclude_wait=lambda _seconds: None), _READING_PAGE, uuid.uuid4())
+    assert await pipeline._call("inventory", (document,), ledger, DocumentInventoryOutput) == _INVENTORY
+
+    # The run goes on and books what was reported; nothing is booked as a cost.
+    assert (ledger.run_input_tokens, ledger.run_output_tokens, ledger.run_cost_usd) == (reading_input + extraction_input, 10, Decimal("0"))
+    assert len(ledger.pass_entries) == 2
+
+    savepoint = await migrator_session.begin_nested()
+    try:
+        import_id, run_id = uuid.uuid4(), uuid.uuid4()
+        params = {"org": seed_data["org_a_id"], "actor": seed_data["user_a_admin_id"], "job": import_id, "run": run_id,
+                  "model": extraction_model, "reading": reading_model, "input": ledger.run_input_tokens,
+                  "output": ledger.run_output_tokens, "cost": ledger.run_cost_usd}
+        await migrator_session.execute(text(
+            "INSERT INTO declaration_import(id,organization_id,mode,status,initiated_by,max_cost_usd)"
+            " VALUES(:job,:org,'NEW_PROPERTY','PREFLIGHT',:actor,1)"), params)
+        await migrator_session.execute(text(
+            "INSERT INTO declaration_extraction_run(id,organization_id,import_id,provider,model_name,document_model_name,"
+            "prompt_version,schema_version,harness_version,input_tokens,output_tokens,estimated_cost_usd)"
+            " VALUES(:run,:org,:job,'OpenAiDeclarationProvider',:model,:reading,'test','test','2',:input,:output,:cost)"), params)
+        repository = DeclarationImportRepository(migrator_session, seed_data["org_a_id"])
+        await repository.append_pass_entries(run_id, tuple(ledger.pass_entries))
+        (run,), passes = await repository.list_runs(import_id), await repository.list_run_passes(import_id)
+
+        stored = [row.safe_metadata for row in passes]
+        assert [(row["pass_id"], row["configured_model"], row["input_tokens"], row["cached_input_tokens"],
+                 row["cache_write_input_tokens"], row["output_tokens"], Decimal(row["estimated_cost_usd"]), row["failure_class"])
+                for row in stored] == [
+            ("read_page", reading_model, reading_input, reading_input // 4, reading_input // 2, 5, Decimal("0"), None),
+            ("inventory", extraction_model, extraction_input, extraction_input // 4, extraction_input // 2, 5, Decimal("0"), None)]
+        assert (run.input_tokens, run.output_tokens, run.estimated_cost_usd) == (reading_input + extraction_input, 10, Decimal("0"))
+
+        shown = _run_out(run, stored)
+        assert shown.usage_status == "REPORTED"
+        assert [(stage.stage, stage.model, stage.usage_status, stage.reported_input_tokens, stage.reported_output_tokens,
+                 stage.estimated_cost_usd) for stage in shown.stages] == [
+            ("READING", reading_model, "REPORTED", reading_input, 5, None),
+            ("EXTRACTION", extraction_model, "REPORTED", extraction_input, 5, None)]
+        assert (shown.input_tokens, shown.output_tokens, shown.estimated_cost_usd) == (reading_input + extraction_input, 10, None)
+        assert shown.unassigned is None
+    finally:
+        await savepoint.rollback()
 
 
 @pytest.fixture
@@ -706,7 +1312,8 @@ async def test_openai_adapter_uses_structured_parse_and_data_only_prompt(
     assert isinstance(result, ProviderCallResult)
     call = client.responses.calls[0]
     assert call["model"] == "gpt-5.6-luna"
-    assert call["text_format"] is DocumentInventoryOutput
+    # The type of the request: entries only for the documents whose pages it carries (issue #876).
+    assert call["text_format"] is inventory_output_type(["declaration-main"])
     assert call["store"] is False
     assert call["timeout"] == 60
     assert call["max_output_tokens"] == 2_048
@@ -1602,6 +2209,21 @@ async def test_nonpositive_output_cap_fails_before_sdk_call(
 
     assert exc_info.value.code == "OPENAI_OUTPUT_ALLOWANCE_INVALID"
     assert client.responses.calls == []
+
+
+@pytest.mark.asyncio
+async def test_metered_answer_above_twelve_thousand_tokens_is_accepted_within_the_default_allowance(
+    text_document_input: DocumentInput,
+) -> None:
+    default = Settings.model_fields["declaration_provider_max_output_tokens_per_call"].default
+    client = MockClient([MockResponse(RuleExtractionOutput(rules=[]), _usage(output_tokens=12_001))])
+    provider = _provider(client, configured_settings=Settings(declaration_provider_max_output_tokens_per_call=default))
+
+    result = await provider.extract_rules([text_document_input], max_output_tokens=24_000)
+
+    assert client.responses.calls[0]["max_output_tokens"] == 24_000
+    assert result.usage.output_tokens == 12_001
+    assert result.usage_complete is True
 
 
 @pytest.mark.asyncio

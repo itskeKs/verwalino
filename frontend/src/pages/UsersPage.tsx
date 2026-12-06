@@ -3,11 +3,13 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { usePagedList } from "../hooks/usePagedList";
 import { ListSearch, MoreResults } from "../components/ListSearch";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "../components/ui/dialog";
-import { createUser, resetUserPassword, updateUser } from "../api/endpoints";
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
+import { createUser, createUserInvitation, listUserInvitations, resetUserPassword, resetUserSecondFactor, resendUserInvitation, revokeUserInvitation, updateUser } from "../api/endpoints";
 import { api, ApiError, getLastErrorRequestId } from "../api/client";
+import { useDeploymentMode } from "../auth/useDeploymentMode";
+import { formatDateTime } from "../lib/format";
 import { Button } from "../components/ui/button";
-import type { User, UserRole } from "../api/types";
+import type { User, UserInvitation, UserRole } from "../api/types";
 import { OrganizationDataCard } from "../components/OrganizationDataCard";
 
 const roles: { value: UserRole; label: string }[] = [
@@ -91,10 +93,140 @@ function CreateUserForm({ onSuccess }: { onSuccess: () => void }) {
   );
 }
 
-type UserAction = { user: User; mode: "edit" | "reset" };
+function InviteUserForm({ onSuccess }: { onSuccess: () => void }) {
+  const [email, setEmail] = React.useState("");
+  const [role, setRole] = React.useState("CLERK");
+  const [error, setError] = React.useState("");
+  const [notice, setNotice] = React.useState("");
+  const [inviting, setInviting] = React.useState(false);
+  const { mountedRef, busyRef } = useMutationGuard();
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busyRef.current || !mountedRef.current) return;
+    setError(""); setNotice("");
+    if (!email) {
+      setError("Eine E-Mail-Adresse ist erforderlich."); return;
+    }
+    busyRef.current = true;
+    setInviting(true);
+    try {
+      await createUserInvitation(email, role);
+      if (!mountedRef.current) return;
+      setEmail(""); setRole("CLERK");
+      setNotice(`Einladung an ${email} versendet.`);
+      onSuccess();
+    } catch (err: unknown) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setInviting(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="card" style={{ marginBottom: "1rem" }}>
+      <h3>Benutzer einladen</h3>
+      {error && <p role="alert" className="error-text">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      <p>Der Nutzer erhält eine E-Mail mit einem Link, über den er sein Passwort festlegt. Der Link ist 72 Stunden gültig.</p>
+      <fieldset disabled={inviting} className="m-0 min-w-0 border-0 p-0">
+        <div className="form-grid">
+          <label className="min-w-0">E-Mail *
+            <input className="min-w-0 w-full" type="email" placeholder="E-Mail *" value={email} onChange={e => setEmail(e.target.value)} required />
+          </label>
+          <label className="min-w-0">Rolle
+            <select className="min-w-0 w-full" value={role} onChange={e => setRole(e.target.value)}>
+              {roles.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <div className="form-actions">
+            <Button type="submit" disabled={inviting}>
+              {inviting ? "Lade…" : "Einladung senden"}
+            </Button>
+          </div>
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+function PendingInvitations({ reloadToken }: { reloadToken: number }) {
+  const [invitations, setInvitations] = React.useState<UserInvitation[]>([]);
+  const [error, setError] = React.useState("");
+  const [notice, setNotice] = React.useState("");
+  const { mountedRef, busyRef } = useMutationGuard();
+
+  const reload = React.useCallback(async () => {
+    try {
+      setInvitations(await listUserInvitations());
+    } catch {
+      setInvitations([]);
+    }
+  }, []);
+  React.useEffect(() => { void reload(); }, [reload, reloadToken]);
+
+  async function resend(invitation: UserInvitation) {
+    if (busyRef.current || !mountedRef.current) return;
+    busyRef.current = true; setError(""); setNotice("");
+    try {
+      await resendUserInvitation(invitation.id);
+      if (!mountedRef.current) return;
+      setNotice(`Einladung an ${invitation.email} erneut gesendet.`);
+      await reload();
+    } catch (err: unknown) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
+  async function revoke(invitation: UserInvitation) {
+    if (busyRef.current || !mountedRef.current) return;
+    busyRef.current = true; setError(""); setNotice("");
+    try {
+      await revokeUserInvitation(invitation.id);
+      if (!mountedRef.current) return;
+      setNotice(`Einladung an ${invitation.email} widerrufen.`);
+      await reload();
+    } catch (err: unknown) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      busyRef.current = false;
+    }
+  }
+
+  return <div className="card" style={{ marginBottom: "1rem" }}>
+    <h3>Offene Einladungen</h3>
+    {error && <p role="alert" className="error-text">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {invitations.length === 0 ? <p>Keine offenen Einladungen.</p> : <table className="data-table">
+      <thead><tr><th>E-Mail</th><th>Rolle</th><th>Link gültig bis</th><th>Aktion</th></tr></thead>
+      <tbody>{invitations.map(invitation => <tr key={invitation.id}>
+        <td>{invitation.email}</td>
+        <td>{roles.find(option => option.value === invitation.role)?.label ?? invitation.role}</td>
+        <td>{formatDateTime(invitation.expires_at)}</td>
+        <td><button type="button" onClick={() => void resend(invitation)}>Erneut senden</button>
+          <button type="button" onClick={() => void revoke(invitation)}>Widerrufen</button></td>
+      </tr>)}</tbody>
+    </table>}
+  </div>;
+}
+
+function InvitationSection() {
+  const deployment = useDeploymentMode();
+  const [reloadToken, setReloadToken] = React.useState(0);
+  if (!deployment.mailAvailable) return null;
+  return <>
+    <InviteUserForm onSuccess={() => setReloadToken(token => token + 1)} />
+    <PendingInvitations reloadToken={reloadToken} />
+  </>;
+}
+
+type UserAction = { user: User; mode: "edit" | "reset" } | { user: User; mode: "reset-second-factor" };
 
 function UserActionDialog({ action, actorId, onClose, onSuccess }: {
-  action: UserAction; actorId: string; onClose: () => void; onSuccess: () => void;
+  action: Extract<UserAction, { mode: "edit" | "reset" }>; actorId: string; onClose: () => void; onSuccess: () => void;
 }) {
   const { user, mode } = action;
   const self = user.id === actorId;
@@ -175,6 +307,55 @@ function UserActionDialog({ action, actorId, onClose, onSuccess }: {
   </Dialog>;
 }
 
+// Confirmation of the audited second-factor reset: the kit dialog with a named
+// consequence, like the delete confirmation (issue #208).
+function ResetSecondFactorDialog({ user, onClose, onReset }: {
+  user: User; onClose: () => void; onReset: (user: User) => void;
+}) {
+  const [error, setError] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const { mountedRef, busyRef } = useMutationGuard();
+
+  function close() {
+    if (!busyRef.current) onClose();
+  }
+
+  async function confirm() {
+    if (!mountedRef.current || busyRef.current) return;
+    busyRef.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      await resetUserSecondFactor(user.id);
+      if (!mountedRef.current) return;
+      onReset(user);
+      onClose();
+    } catch (err: unknown) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setSaving(false);
+    }
+  }
+
+  return <Dialog open onOpenChange={open => { if (!open) close(); }}>
+    <DialogContent onEscapeKeyDown={event => { if (busyRef.current) event.preventDefault(); }} onInteractOutside={event => { if (busyRef.current) event.preventDefault(); }}>
+      <DialogTitle>Zweiten Faktor zurücksetzen</DialogTitle>
+      <DialogDescription>
+        Der zweite Faktor von {user.display_name || user.email} wird entfernt, die bisherigen Wiederherstellungscodes verfallen.
+        Bei der nächsten Anmeldung richtet die Person den Faktor neu ein. Im gehosteten Angebot enden ihre bestehenden Sitzungen sofort.
+        Die Aktion wird im Prüfprotokoll festgehalten.
+        {!user.is_active && <span className="mt-2 block">Das Konto von {user.display_name || user.email} ist deaktiviert: Die Person kann sich erst nach einer Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.</span>}
+      </DialogDescription>
+      {error && <p role="alert" className="error-text">{error}</p>}
+      <DialogFooter className="gap-2 sm:gap-0">
+        <Button variant="outline" disabled={saving} onClick={close}>Abbrechen</Button>
+        <Button disabled={saving} onClick={() => void confirm()}>{saving ? "Wird zurückgesetzt …" : "Zweiten Faktor zurücksetzen"}</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
+
 function ProblemReport() {
   const [open, setOpen] = React.useState(false);
   return <>
@@ -248,25 +429,34 @@ function ProblemReportDialog({ onClose }: { onClose: () => void }) {
 function UserAdministration({ actorId }: { actorId: string }) {
   const page = usePagedList<User>("/api/users/page");
   const [action, setAction] = React.useState<UserAction | null>(null);
+  const [notice, setNotice] = React.useState("");
   return <>
     <div className="mb-4"><ProblemReport /></div>
+    <InvitationSection />
     <CreateUserForm onSuccess={page.reload} />
     <ListSearch label="Benutzer suchen" onSearch={page.setQuery} />
     {page.error && <p className="error-text">{page.error}</p>}
+    {notice && <p role="status">{notice}</p>}
     {page.loading && page.items.length === 0 ? <p>Lade…</p> : <div className="card paged-table">
       <table className="data-table"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
         <tbody>{page.items.map(user => <tr key={user.id}>
           <td>{user.display_name || "–"}</td><td>{user.email}</td>
           <td>{roles.find(option => option.value === user.role)?.label ?? user.role ?? "–"}</td>
           <td>{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
-          <td><button type="button" disabled={!!action} onClick={() => setAction({ user, mode: "edit" })}>Benutzer bearbeiten</button>
-            <button type="button" disabled={!!action} onClick={() => setAction({ user, mode: "reset" })}>Passwort zurücksetzen</button></td>
+          <td><button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
+            <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset" }); }}>Passwort zurücksetzen</button>
+            <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset-second-factor" }); }}>Zweiten Faktor zurücksetzen</button></td>
         </tr>)}</tbody>
       </table>
       {page.items.length === 0 && <p>Keine Benutzer gefunden.</p>}
     </div>}
     <MoreResults available={!!page.nextCursor} loading={page.loading} onMore={() => void page.loadMore()} />
-    {action && <UserActionDialog action={action} actorId={actorId} onClose={() => setAction(null)} onSuccess={page.reload} />}
+    {action?.mode === "reset-second-factor"
+      ? <ResetSecondFactorDialog user={action.user} onClose={() => setAction(null)}
+          onReset={user => setNotice(`Der zweite Faktor von ${user.display_name || user.email} wurde zurückgesetzt. ${user.is_active
+            ? "Die Person richtet ihn bei der nächsten Anmeldung neu ein."
+            : "Das Konto ist deaktiviert; die Person richtet ihn nach einer Reaktivierung bei der nächsten Anmeldung neu ein."}`)} />
+      : action && <UserActionDialog action={action} actorId={actorId} onClose={() => setAction(null)} onSuccess={page.reload} />}
   </>;
 }
 

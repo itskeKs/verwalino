@@ -329,6 +329,7 @@ async def test_openai_adapter_uses_data_only_tool_free_strict_request() -> None:
     assert call["store"] is False
     assert call["tools"] == []
     assert call["service_tier"] == 'default'
+    assert 'reasoning' not in call, 'the property questions send no reasoning effort'
     assert call['prompt_cache_options'] == {'mode':'explicit','ttl':'30m'}
     assert 'prompt_cache_breakpoint' not in __import__('json').dumps(call['input'])
     assert call["timeout"] == 31
@@ -828,7 +829,6 @@ async def test_query_endpoint_disabled_and_transport_outage_do_not_break_search(
     monkeypatch,
 ) -> None:
     from app.api.property_knowledge import get_knowledge_provider
-    from app.core.config import settings
     from app.declarations.fake_knowledge_provider import FakeKnowledgeProvider
     from app.main import app
     from app.models.property_knowledge_query_run import PropertyKnowledgeQueryRun
@@ -1063,10 +1063,8 @@ async def test_provider_construction_is_deferred_until_known_property_has_hits(
     client_b_admin,
     monkeypatch,
 ) -> None:
-    from pydantic import SecretStr
 
     from app.api.property_knowledge import close_knowledge_provider
-    from app.core.config import settings
 
     configure_ai(approved_knowledge_graph.organization_id, qa_enabled=True)
     configure_ai(approved_knowledge_graph.organization_id, model="unverified-model")
@@ -1364,12 +1362,14 @@ async def _set_query_actor(session, actor):
 
 
 async def test_organization_monthly_limit_stops_known_qa_but_unpriced_model_remains_usable(
-    approved_knowledge_graph, client_a_admin, configured_ai,
+    approved_knowledge_graph, client_a_admin, configured_ai, migrator_session,
 ):
     from app.api.property_knowledge import get_knowledge_provider
     from app.declarations.fake_knowledge_provider import FakeKnowledgeProvider
     from app.declarations.provider import ProviderUsage
     from app.main import app
+    from app.models.property_knowledge_query_run import PropertyKnowledgeQueryRun
+    from sqlalchemy import delete
     route=f'/api/properties/{approved_knowledge_graph.property_id}/knowledge/query'
     provider=FakeKnowledgeProvider()
     app.dependency_overrides[get_knowledge_provider]=lambda:provider
@@ -1387,3 +1387,8 @@ async def test_organization_monthly_limit_stops_known_qa_but_unpriced_model_rema
         assert len(provider.calls)==1
     finally:
         app.dependency_overrides.pop(get_knowledge_provider,None)
+        await migrator_session.execute(
+            delete(PropertyKnowledgeQueryRun).where(
+                PropertyKnowledgeQueryRun.property_id == approved_knowledge_graph.property_id,
+            )
+        )

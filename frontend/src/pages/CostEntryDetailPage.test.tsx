@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { CostEntryDetailPage } from "./CostEntryDetailPage";
 import * as api from "../api/endpoints";
+import { ApiError } from "../api/client";
 import type { CostEntry } from "../api/types";
 
 vi.mock("../api/endpoints", () => ({ getCostEntry: vi.fn(), updateCostEntry: vi.fn(), confirmCostEntry: vi.fn(), rejectCostEntry: vi.fn(), createCostEntryCorrection: vi.fn(), listCostCategories: vi.fn(), listProperties: vi.fn(), listInvoiceDocuments: vi.fn() }));
@@ -54,4 +55,137 @@ it.each(["edit", "correction"])("sends only canonical database vocabulary throug
   const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
   await waitFor(() => expect(mutate).toHaveBeenCalledWith("cost", expectedBody));
   if (mode === "correction") expect(api.updateCostEntry).not.toHaveBeenCalled();
+});
+it("shows the details of the new version and closes the form after a correction", async () => {
+  const original: CostEntry = { ...entry, status: "confirmed", gross_amount: "238.00" };
+  const corrected: CostEntry = { ...original, id: "new-cost", gross_amount: "250.00", status: "needs_review" };
+  vi.mocked(api.getCostEntry).mockImplementation(async id => structuredClone(id === "new-cost" ? corrected : original));
+  vi.mocked(api.createCostEntryCorrection).mockResolvedValue(corrected);
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Korrektur erstellen" }));
+  fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "250.00" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Korrektur erstellen$/ }));
+  await waitFor(() => expect(api.createCostEntryCorrection).toHaveBeenCalledWith("cost", expect.objectContaining({ gross_amount: "250.00" })));
+  expect(await screen.findByRole("heading", { name: "Details" })).toBeInTheDocument();
+  expect(api.getCostEntry).toHaveBeenLastCalledWith("new-cost");
+  expect(screen.getByText("250,00 €")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Korrekturversion erstellen" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Bruttobetrag")).not.toBeInTheDocument();
+});
+it("keeps the correction form open with the error when the correction is refused", async () => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: "confirmed" });
+  vi.mocked(api.createCostEntryCorrection).mockRejectedValue(new ApiError(409, "Synthetic refusal"));
+  show(); fireEvent.click(await screen.findByRole("button", { name: "Korrektur erstellen" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Korrektur erstellen$/ }));
+  expect(await screen.findByText("Synthetic refusal")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Korrekturversion erstellen" })).toBeInTheDocument();
+  expect(api.getCostEntry).toHaveBeenCalledTimes(1);
+});
+
+// Issue #991: the version that counts is the last confirmed one of the correction chain.
+const confirmed: CostEntry = { ...entry, id: "confirmed", status: "confirmed", gross_amount: "100.00", document_number: "R-100", superseded_by_id: "rejected", counted_entry_id: "confirmed" };
+const rejected: CostEntry = { ...entry, id: "rejected", status: "rejected", gross_amount: "80.00", document_number: "R-80", counted_entry_id: "confirmed" };
+function chain(...items: CostEntry[]) {
+  vi.mocked(api.getCostEntry).mockImplementation(async id => structuredClone(items.find(item => item.id === id) ?? entry));
+}
+function showAt(id: string) {
+  render(<MemoryRouter initialEntries={[`/kosten/${id}`]}><Routes>
+    <Route path="/kosten/:entryId" element={<CostEntryDetailPage />} />
+  </Routes></MemoryRouter>);
+}
+it("tells a rejected correction that the confirmed version counts and corrects from that version (#991)", async () => {
+  chain(confirmed, rejected);
+  vi.mocked(api.createCostEntryCorrection).mockResolvedValue({ ...entry, id: "new-cost" });
+  showAt("rejected");
+  expect(await screen.findByText(/Diese Korrektur wurde verworfen und wird nicht gezählt\./)).toBeInTheDocument();
+  expect(screen.getByText(/Gezählt wird die bestätigte Version über 100,00 €/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Zur bestätigten Version" })).toHaveAttribute("href", "/kosten/confirmed");
+  expect(screen.queryByRole("button", { name: "Bestaetigen" })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Neue Korrektur erstellen" }));
+  expect(screen.getByText(/geht von der bestätigten Version über 100,00 € aus/)).toBeInTheDocument();
+  // The form holds the confirmed content (100,00, R-100), not what was rejected (80,00, R-80).
+  expect(screen.getByLabelText("Bruttobetrag")).toHaveValue("100.00");
+  expect(screen.getByLabelText("Belegnummer")).toHaveValue("R-100");
+  fireEvent.change(screen.getByLabelText("Bruttobetrag"), { target: { value: "90.00" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Korrektur erstellen$/ }));
+  await waitFor(() => expect(api.createCostEntryCorrection).toHaveBeenCalledWith("rejected", expect.objectContaining({ gross_amount: "90.00", document_number: "R-100" })));
+});
+it("tells the confirmed item whose later correction is not confirmed that it still counts (#991)", async () => {
+  chain(confirmed, rejected);
+  showAt("confirmed");
+  expect(await screen.findByText(/Diese Version gilt weiterhin und wird in Abrechnungen, Exporten und Berichten gezählt\./)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Korrekturversion" })).toHaveAttribute("href", "/kosten/rejected");
+  expect(screen.queryByText(/wurde ersetzt durch/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Korrektur erstellen/ })).not.toBeInTheDocument();
+});
+// A confirmed item that a later correction replaced names the version that counts, never the raw forward pointer: that one
+// stays on the first correction of the chain, which may be rejected (GoBD: a confirmed row is never rewritten).
+const version = (id: string, status: CostEntry["status"], amount: string, next: string | null, counts: string | null): CostEntry =>
+  ({ ...entry, id, status, gross_amount: amount, superseded_by_id: next, counted_entry_id: counts });
+it.each([
+  ["a → b confirmed: the page of a", "a", "b", "80,00 €", [version("a", "confirmed", "100.00", "b", "b"), version("b", "confirmed", "80.00", null, "b")]],
+  ["a → b rejected → c confirmed: the page of a", "a", "c", "90,00 €", [version("a", "confirmed", "100.00", "b", "c"), version("b", "rejected", "80.00", "c", "c"), version("c", "confirmed", "90.00", null, "c")]],
+  ["a → b confirmed → c confirmed: the page of a", "a", "c", "90,00 €", [version("a", "confirmed", "100.00", "b", "c"), version("b", "confirmed", "80.00", "c", "c"), version("c", "confirmed", "90.00", null, "c")]],
+  ["a → b confirmed → c confirmed: the page of b", "b", "c", "90,00 €", [version("a", "confirmed", "100.00", "b", "c"), version("b", "confirmed", "80.00", "c", "c"), version("c", "confirmed", "90.00", null, "c")]],
+  ["a → b rejected → c rejected → d confirmed: the page of a", "a", "d", "95,00 €", [version("a", "confirmed", "100.00", "b", "d"), version("b", "rejected", "80.00", "c", "d"), version("c", "rejected", "70.00", "d", "d"), version("d", "confirmed", "95.00", null, "d")]],
+])("links a replaced confirmed item to the version that counts, %s (#991)", async (_shape, page, counts, amount, items) => {
+  chain(...items);
+  showAt(page);
+  expect(await screen.findByText(new RegExp(`Diese Position wurde ersetzt\\. Gezählt wird die bestätigte Version über ${amount}`))).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Zur bestätigten Version" })).toHaveAttribute("href", `/kosten/${counts}`);
+  expect(screen.queryByRole("link", { name: "Korrekturversion" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/wurde ersetzt durch/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/gilt weiterhin/)).not.toBeInTheDocument();
+});
+it("names the version that replaced a confirmed item without an amount when it cannot be read (#991)", async () => {
+  vi.mocked(api.getCostEntry).mockImplementation(async id => {
+    if (id === "c") throw new ApiError(404, "gone");
+    return structuredClone(version("a", "confirmed", "100.00", "b", "c"));
+  });
+  showAt("a");
+  expect(await screen.findByText(/Diese Position wurde ersetzt\. Gezählt wird die bestätigte Version:/)).toBeInTheDocument();
+  expect(screen.queryByText(/über/)).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Zur bestätigten Version" })).toHaveAttribute("href", "/kosten/c");
+});
+it("says that an open correction does not count yet and what counts instead (#991)", async () => {
+  const open: CostEntry = { ...rejected, status: "needs_review" };
+  chain(confirmed, open);
+  showAt("rejected");
+  expect(await screen.findByText(/Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt\./)).toBeInTheDocument();
+  expect(await screen.findByText(/Gezählt wird die bestätigte Version über 100,00 €/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bestaetigen" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Neue Korrektur erstellen" })).not.toBeInTheDocument();
+});
+it("links the correction that followed a rejected one (#991)", async () => {
+  chain({ ...confirmed, counted_entry_id: "newer" }, { ...rejected, superseded_by_id: "next", counted_entry_id: "newer" }, { ...entry, id: "newer", status: "confirmed", gross_amount: "130.00", counted_entry_id: "newer" });
+  showAt("rejected");
+  expect(await screen.findByText(/Gezählt wird die bestätigte Version über 130,00 €/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Korrektur" })).toHaveAttribute("href", "/kosten/next");
+  expect(screen.queryByRole("button", { name: "Neue Korrektur erstellen" })).not.toBeInTheDocument();
+});
+it("names no chain and offers no correction for an entry that was never confirmed (#991)", async () => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: "rejected", counted_entry_id: null });
+  show();
+  expect(await screen.findByRole("heading", { name: "Details" })).toBeInTheDocument();
+  expect(screen.queryByText(/gezählt/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Korrektur erstellen/ })).not.toBeInTheDocument();
+});
+it("names the counted version without an amount, and offers no correction from it, when it cannot be read (#991)", async () => {
+  vi.mocked(api.getCostEntry).mockImplementation(async id => {
+    if (id === "confirmed") throw new ApiError(404, "gone");
+    return structuredClone(rejected);
+  });
+  showAt("rejected");
+  expect(await screen.findByText(/Gezählt wird die bestätigte Version:/)).toBeInTheDocument();
+  expect(screen.queryByText(/über/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Neue Korrektur erstellen" })).not.toBeInTheDocument();
+});
+it("shows what counts as soon as a correction is rejected on its page (#991)", async () => {
+  const open: CostEntry = { ...rejected, status: "needs_review" };
+  chain(confirmed, open);
+  vi.mocked(api.rejectCostEntry).mockResolvedValue({ ...rejected });
+  showAt("rejected");
+  fireEvent.click(await screen.findByRole("button", { name: "Verwerfen" }));
+  expect(await screen.findByText(/Diese Korrektur wurde verworfen und wird nicht gezählt\./)).toBeInTheDocument();
+  expect(await screen.findByText(/Gezählt wird die bestätigte Version über 100,00 €/)).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Neue Korrektur erstellen" })).toBeInTheDocument();
 });

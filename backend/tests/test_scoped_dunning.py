@@ -1,12 +1,13 @@
 """Dunning snapshots retain exact scope through creation, issue, export and privacy."""
 import uuid
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
 
-from tests.test_financial_scope_boundary import worker_tenant, scope_seed  # noqa: F401
-from tests.test_scoped_account_statements import statement_fixture, client, mutate
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant, scope_seed as scope_seed
+from tests.test_scoped_account_statements import add_payments, fetch, statement_fixture, client, mutate
 
 pytestmark = pytest.mark.asyncio
 
@@ -58,7 +59,11 @@ async def test_created_draft_is_readable_at_response_start(creation_case, app_rw
             response = await writer.post(f'/api/dunning/{kind}', json=body)
         assert response.status_code == 201, response.text
         assert observed == [response.json()['id']], 'Draft not committed at http.response.start'
-        assert response.json()['principal_amount'] == ('7100.00' if kind == 'tenant' else '1100.00')
+        # Tenant: 12 x (500.00 rent + 100.00 advance) = 7200.00 owed in 2025. June's rent was paid 1000.00 (100.00 + 900.00
+        # into the two scopes) for 500.00 owed; the 500.00 over settle the oldest due open rent of 2025, January's (#806):
+        # 7200.00 - 1000.00 = 6200.00. (The lease runs since 1 January 2024 and nothing was paid for 2024; a surplus is
+        # set off within its calendar year, so 2024 takes none of it.) The owner's Hausgeld account does not set off.
+        assert response.json()['principal_amount'] == ('6200.00' if kind == 'tenant' else '1100.00')
         assert [row['id'] for row in (await api.get('/api/dunning')).json()] == observed
 
 
@@ -122,7 +127,7 @@ async def test_scoped_dunning_distinguishes_prepare_approve_export_and_revocatio
         created = await api.post('/api/dunning/tenant', json=tenant_body(ids))
         assert created.status_code == 201, created.text
         notice = created.json()
-        assert notice['principal_amount'] == '7100.00'
+        assert notice['principal_amount'] == '6200.00'  # 7200.00 owed in 2025 - 1000.00 paid for June's rent, see the first test
         assert notice['accounting_scope_id'] == str(ids['scope'])
         assert (await api.post(f"/api/dunning/{notice['id']}/issue")).status_code == 404
     async with client(ids, 'actor') as admin:
@@ -139,6 +144,103 @@ async def test_scoped_dunning_distinguishes_prepare_approve_export_and_revocatio
     async with client(ids) as api:
         assert (await api.get(f"/api/dunning/{notice['id']}")).status_code == 404
         assert (await api.get(f"/api/dunning/{notice['id']}/pdf")).status_code == 404
+
+
+async def test_scoped_issue_autoselects_only_the_scope_bound_account(migrator_session, scope_seed):
+    """Only an active LAUFEND account with IBAN, bound to the notice's scope, is eligible."""
+    import io
+
+    import pdfplumber
+
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    await grant(ids, ['read', 'prepare', 'approve', 'export'])
+    async with client(ids) as api:
+        created = await api.post('/api/dunning/tenant', json=tenant_body(ids))
+        assert created.status_code == 201, created.text
+        notice_id = created.json()['id']
+    # An unbound account with an IBAN on the same property must not become
+    # eligible for a scoped notice; it appears only after the draft exists,
+    # because an unclassified input would block the scoped calculation.
+    ids['stray'] = uuid.uuid4()
+    await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) "
+        "VALUES (:stray,:org,:property,'LAUFEND','Ungebunden','DE89370400440532013000')"), ids)
+    async with client(ids) as api:
+        # The same unclassified input blocks the issue too: the paid amounts of the draft are read again and cannot be
+        # read safely (#973), so the notice is not issued until the account is assigned, and the sentence is the read's own,
+        # which names the account and where it is assigned.
+        refused = await api.post(f'/api/dunning/{notice_id}/issue')
+        assert refused.status_code == 409, refused.text
+        assert refused.json()['detail']['code'] == 'SCOPE_ACCOUNT_UNCLASSIFIED'
+        assert 'Das Bankkonto „Ungebunden“ hat noch keinen Abrechnungskreis.' in refused.json()['detail']['message']
+        # The account is assigned to the other scope: it is classified and still no destination of this scope's notice.
+        await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,bank_account_id,origin,reason,reviewed_by) "
+            "VALUES (:org,:property,:second_scope,:stray,'REVIEWED','Assignment done',:actor)"), ids)
+        issued = await api.post(f'/api/dunning/{notice_id}/issue')
+        assert issued.status_code == 200, issued.text
+        pdf = await api.get(f'/api/dunning/{notice_id}/pdf')
+        assert pdf.status_code == 200 and pdf.content.startswith(b'%PDF')
+        with pdfplumber.open(io.BytesIO(pdf.content)) as doc:
+            page_text = "\n".join(page.extract_text() or '' for page in doc.pages)
+        # The scope-bound fixture account carries the IBAN (scope_fixture); the
+        # unbound account with an IBAN on the same property must not appear.
+        assert 'DE02200505501015871393' in page_text
+        assert 'DE89370400440532013000' not in page_text
+
+
+async def test_scoped_selection_freezes_choice_and_refuses_other_scope_accounts(
+    migrator_session, scope_seed,
+):
+    """Two eligible accounts in the notice's scope: explicit selection, the
+    chosen one is frozen, an account of another scope is refused."""
+    import io
+
+    import pdfplumber
+
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    ids['extra'] = uuid.uuid4()
+    await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) "
+        "VALUES (:extra,:org,:property,'LAUFEND','Zweites Konto','DE44120300000000202052')"), ids)
+    await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,bank_account_id,origin,reason,reviewed_by) "
+        "VALUES (:org,:property,:scope,:extra,'REVIEWED','Second eligible account',:actor)"), ids)
+    # An IBAN-bearing account bound to the OTHER scope must not be selectable
+    # for this notice either.
+    ids['other_scope_account'] = uuid.uuid4()
+    await mutate(text("INSERT INTO bank_account(id,organization_id,property_id,account_type,label,iban) "
+        "VALUES (:other_scope_account,:org,:property,'LAUFEND','Anderkreis-Konto','DE89370400440532013000')"), ids)
+    await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,bank_account_id,origin,reason,reviewed_by) "
+        "VALUES (:org,:property,:second_scope,:other_scope_account,'REVIEWED','Other scope account',:actor)"), ids)
+    await grant(ids, ['read', 'prepare', 'approve', 'export'])
+    async with client(ids) as api:
+        created = await api.post('/api/dunning/tenant', json=tenant_body(ids))
+        assert created.status_code == 201, created.text
+        notice_id = created.json()['id']
+    async with client(ids) as api:
+        refused = await api.post(f'/api/dunning/{notice_id}/issue')
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()['detail']
+        assert detail['code'] == 'dunning_bank_selection_required'
+        offered = {row['id'] for row in detail['bank_accounts']}
+        assert offered == {str(ids['bank']), str(ids['extra'])}
+
+        # An account of another scope is refused: it is neither offered nor
+        # visible inside this scope context (foreign id -> 404), and the
+        # eligibility filter above excludes it from the candidates.
+        foreign = await api.post(
+            f'/api/dunning/{notice_id}/issue',
+            json={'bank_account_id': str(ids['other_scope_account'])},
+        )
+        assert foreign.status_code == 404, foreign.text
+
+        chosen = await api.post(
+            f'/api/dunning/{notice_id}/issue', json={'bank_account_id': str(ids['extra'])},
+        )
+        assert chosen.status_code == 200, chosen.text
+        pdf = await api.get(f'/api/dunning/{notice_id}/pdf')
+        assert pdf.status_code == 200
+        with pdfplumber.open(io.BytesIO(pdf.content)) as doc:
+            page_text = "\n".join(page.extract_text() or '' for page in doc.pages)
+        assert 'DE44120300000000202052' in page_text
+        assert 'DE02200505501015871393' not in page_text
 
 
 async def test_unclassified_escalation_history_blocks_scoped_draft(migrator_session, scope_seed):
@@ -167,7 +269,7 @@ async def test_scoped_draft_cancellation_retains_context_and_cannot_be_issued(mi
         assert not any(row['id'] == notice_id for row in (await api.get('/api/dunning?status=draft')).json())
 
 
-async def test_other_scopes_do_not_escalate_this_scope(migrator_session, scope_seed):
+async def test_other_scopes_escalate_the_level_of_this_scope_but_not_its_amount(migrator_session, scope_seed):
     ids = await statement_fixture(migrator_session, scope_seed, 'lease')
     await grant(ids, ['read', 'prepare', 'approve'])
     await grant(ids, ['read', 'prepare', 'approve'], 'second_scope')
@@ -179,7 +281,9 @@ async def test_other_scopes_do_not_escalate_this_scope(migrator_session, scope_s
         assert same.status_code == 201 and same.json()['level'] == 2
         other = await api.post('/api/dunning/tenant', json={**tenant_body(ids), 'accounting_scope_id': str(ids['second_scope'])})
         assert other.status_code == 201, other.text
-        assert other.json()['level'] == 1 and other.json()['principal_amount'] == '6700.00'
+        # The issued notice of the first scope counts (its draft does not): level 2 with the level-2 fee (#818, 0203);
+        # the principal is the lease's and the same in both scopes.
+        assert (other.json()['level'], other.json()['fee_amount'], other.json()['principal_amount']) == (2, '2.50', '6200.00')
 
 
 async def test_tenant_recipient_must_match_selected_lease(migrator_session, scope_seed):
@@ -379,6 +483,10 @@ async def test_raw_dated_successor_guard_keeps_plan_scope_period_and_recipient_b
                         from alembic.operations import Operations
                         def check_downgrade(sync):
                             module = import_module('migrations.versions.0163_dated_successor_dunning')
+                            # 0190 patched this function after 0163; the rollback-only roundtrip below
+                            # starts from the 0163 body (the surrounding transaction is rolled back).
+                            with Operations.context(MigrationContext.configure(sync)):
+                                import_module('migrations.versions.0190_ownership_correction').patch_functions(reverse=True)
                             before = sync.scalar(text("SELECT pg_get_functiondef('validate_dunning_context()'::regprocedure)"))
                             contexts_sql = text('SELECT to_jsonb(c) FROM dunning_scope_context c ORDER BY organization_id,dunning_notice_id')
                             before_contexts = sync.execute(contexts_sql).all()
@@ -434,3 +542,75 @@ async def test_raw_dated_successor_guard_keeps_plan_scope_period_and_recipient_b
                     await transaction.rollback()
     finally:
         await engine.dispose()
+
+
+async def tenant_notice(api, ids, period_start, period_end, reference_date, scope='scope'):
+    return await api.post('/api/dunning/tenant', json={
+        'tenant_profile_id': str(ids['profile']), 'lease_agreement_id': str(ids['lease']), 'accounting_scope_id': str(ids[scope]),
+        'period_start': period_start, 'period_end': period_end, 'reference_date': reference_date})
+
+
+async def test_a_month_paid_across_two_scopes_has_no_arrears_and_no_notice(migrator_session, scope_seed):
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    await grant(ids, ['read', 'prepare'])
+    # June owes 500.00 rent and 100.00 advance. The rent was paid 100.00 into the first scope's account and
+    # 900.00 into the second one's, the advance 100.00 into the second one's: nothing is open for June.
+    await add_payments(ids, {'amount': '100.00', 'type': 'NK_VORAUSZAHLUNG'})
+    async with client(ids) as api:
+        june = await tenant_notice(api, ids, '2025-06-01', '2025-06-30', '2025-07-15')
+        assert june.status_code == 422, june.text
+        assert 'No overdue items' in june.json()['detail']
+        assert (await api.get('/api/dunning')).json() == []
+        # July has no payment at all: the notice demands 500.00 rent and 100.00 advance, as in every scope.
+        july = await tenant_notice(api, ids, '2025-07-01', '2025-07-31', '2025-07-15')
+        assert july.status_code == 201, july.text
+        assert july.json()['principal_amount'] == '600.00'
+
+
+async def test_interest_of_a_month_settled_late_in_another_scope_runs_only_until_that_payment(migrator_session, scope_seed):
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    await grant(ids, ['read', 'prepare'])
+    # July rent of 500.00 is due on Thursday 3 July (third working day, § 556b BGB). 100.00 arrived on 1 July in the
+    # first scope's account, 300.00 on 21 July in the second one's; 100.00 rent and the 100.00 advance are still open
+    # on 15 August.
+    await add_payments(
+        ids,
+        {'amount': '100.00', 'month': 7, 'value_date': date(2025, 7, 1), 'bank': ids['bank'], 'scope': ids['scope']},
+        {'amount': '300.00', 'month': 7, 'value_date': date(2025, 7, 21)},
+    )
+    path = '/api/dunning/settings'
+    async with client(ids, 'actor') as admin:
+        original = (await admin.get(path)).json()
+        settings = {key: value for key, value in original.items() if key != 'base_rate_covered_until'}
+        assert (await admin.put(path, json={**settings, 'default_interest_enabled': True})).status_code == 200
+    try:
+        async with client(ids) as api:
+            created = await tenant_notice(api, ids, '2025-07-01', '2025-07-31', '2025-08-15')
+            assert created.status_code == 201, created.text
+            notice = created.json()
+    finally:
+        async with client(ids, 'actor') as admin:
+            assert (await admin.put(path, json={key: value for key, value in original.items() if key != 'base_rate_covered_until'})).status_code == 200
+    rent = next(item for item in notice['interest_snapshot']['items'] if item['payment_type'] == 'KALTMIETE')
+    # 400.00 stay unpaid from 4 July, the first day after the due date, until the day before the payment of
+    # 21 July (17 days), then 100.00 until 15 August (26 days).
+    assert [(row['start'], row['end'], row['days'], row['principal']) for row in rent['segments']] == [
+        ('2025-07-04', '2025-07-20', 17, '400.00'), ('2025-07-21', '2025-08-15', 26, '100.00')]
+    for row in rent['segments']:
+        # Interest = principal x annual rate x days / 365, to within the cent the item's rounding moves between segments.
+        exact = Decimal(row['principal']) * Decimal(row['annual_rate']) * row['days'] / 36500
+        assert abs(Decimal(row['interest']) - exact) <= Decimal('0.01'), row
+    assert notice['principal_amount'] == '200.00'
+
+
+async def test_a_notice_names_nothing_of_the_payments_of_another_scope(migrator_session, scope_seed):
+    ids = await statement_fixture(migrator_session, scope_seed, 'lease')
+    await grant(ids, ['read', 'prepare', 'approve', 'export'])
+    await mutate(text('UPDATE scope_grant SET revoked_at=now(),revoked_by=:actor WHERE organization_id=:org AND scope_id=:second_scope AND user_id=:clerk AND revoked_at IS NULL'), ids)
+    hidden = await fetch('SELECT id::text FROM payment WHERE bank_account_id=:second_bank', ids)
+    async with client(ids) as api:
+        created = await tenant_notice(api, ids, '2025-01-01', '2025-12-31', '2026-01-15')
+        assert created.status_code == 201, created.text
+        for response in (created, await api.get(f"/api/dunning/{created.json()['id']}")):
+            for secret in (hidden, str(ids['second_bank']), str(ids['second_scope']), 'Second account', 'Second statement sphere'):
+                assert secret not in response.text, secret

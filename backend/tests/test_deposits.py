@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
-from tests.test_rent_changes import rent_db, rent_world, api_client, statement  # noqa: F401
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client, statement
 
 pytestmark = pytest.mark.asyncio
 URL = "/api/payments/deposits"
@@ -24,6 +24,7 @@ async def deposit_world(rent_world):
         for key, kind in (("bank", "KAUTION"), ("rent_bank", "LAUFEND")):
             response = await api.post("/api/bank-accounts", json={
                 "property_id": str(w["property"]), "account_type": kind, "label": key,
+                **({"iban": "DE89370400440532013000"} if kind == "LAUFEND" else {}),
             })
             assert response.status_code == 201, response.text
             w[key] = response.json()["id"]

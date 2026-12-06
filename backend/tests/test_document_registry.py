@@ -2,9 +2,9 @@
 import uuid
 import pytest
 from tests.migration_rehearsal import rewind_bank_allocation_functions
-from tests.test_financial_scope_boundary import worker_tenant,scope_seed  # noqa: F401
-from tests.test_invoice_source_custody import store,upload  # noqa: F401
-from tests.test_declaration_import_api import isolated_document_store,enable_declaration_imports  # noqa: F401
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant,scope_seed as scope_seed
+from tests.test_invoice_source_custody import store as store,upload
+from tests.test_declaration_import_api import isolated_document_store as isolated_document_store,enable_declaration_imports as enable_declaration_imports
 from tests.test_scoped_account_statements import client
 from tests.test_scope_payment_reconciliation import read_value
 from tests.test_source_security_lifecycle import accepted,status,transition,transition_body
@@ -122,6 +122,10 @@ async def test_registry_constraints_backfill_and_guarded_downgrade(migrator_sess
                 db.execute(text('TRUNCATE exception_case CASCADE'))
                 db.execute(text('TRUNCATE exception_case CASCADE'))
                 db.execute(text('TRUNCATE allocation_treatment_review CASCADE'))
+                # The metering ledger of 0197 references the attempts' key that 0096 drops, and 0198 extends it; newer migrations go first.
+                db.execute(text('TRUNCATE invoice_model_call'))
+                importlib.import_module('migrations.versions.0198_intake_model_extraction').downgrade()
+                importlib.import_module('migrations.versions.0197_invoice_model_calls').downgrade()
                 importlib.import_module('migrations.versions.0160_shared_retention_deadlines').downgrade()
                 importlib.import_module('migrations.versions.0159_person_retention_bindings').downgrade()
                 db.execute(text('TRUNCATE allocation_integrity_attestation CASCADE'))

@@ -87,6 +87,22 @@ def shared_hosted_property_headroom(seed_data, request):
     )
 
 
+def reset_shared_hosted_records():
+    """Drop the domain records scenarios created; organizations, users, memberships and mandates stay."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL, clear_disposable_source_context
+
+    with psycopg2.connect(MIGRATOR_SYNC_URL, options="-c lock_timeout=10000") as connection, connection.cursor() as cursor:
+        clear_disposable_source_context(cursor)
+
+
+@pytest.fixture(scope="module")
+def shared_hosted_records_reset(shared_hosted_property_headroom):
+    """Start each feature at the seeded counts so features do not add up to the free-plan cap."""
+    if shared_hosted_property_headroom is not None:
+        reset_shared_hosted_records()
+
+
 def shared_property_counts(seed_data):
     import psycopg2
     from tests.conftest import MIGRATOR_SYNC_URL
@@ -114,7 +130,7 @@ def pytest_runtest_call(item):
 
 
 @pytest.fixture
-def world(bdd_loop, request, shared_hosted_property_headroom):
+def world(bdd_loop, request, shared_hosted_property_headroom, shared_hosted_records_reset):
     request.node.stash[_SHARED_HOSTED_USAGE] = shared_hosted_property_headroom
     if target_url():
         admin = httpx.AsyncClient(base_url=target_url(), timeout=60)
@@ -124,6 +140,15 @@ def world(bdd_loop, request, shared_hosted_property_headroom):
         admin = request.getfixturevalue("client_a_admin")
         anonymous = request.getfixturevalue("client_unauth")
         state = World(bdd_loop, [admin, request.getfixturevalue("client_b_admin")], anonymous)
+        if get_deployment_policy().deployment_mode == "hosted":
+            # A hosted account without a confirmed second factor reaches only the
+            # enrolment routes (issue #208); the scenarios' administrators have one.
+            seeded = request.getfixturevalue("seed_data")
+            confirm = request.getfixturevalue("confirmed_second_factor")
+            confirm(seeded["org_a_id"], seeded["user_a_admin_id"])
+            confirm(seeded["org_b_id"], seeded["user_b_admin_id"])
+            # Steps that sign in another user of the scenario give it a factor for the scenario's length too.
+            state.give_second_factor = confirm
     state.data["scenario"] = request.node.name
     try:
         if target_url():
@@ -140,7 +165,13 @@ def world(bdd_loop, request, shared_hosted_property_headroom):
 @pytest.fixture
 def password_identity(request, world):
     if not target_url():
-        yield request.getfixturevalue("local_password_identity")
+        client, email = request.getfixturevalue("local_password_identity")
+        if get_deployment_policy().deployment_mode == "hosted" and not request.node.module.__name__.endswith("test_second_factor"):
+            # Hosted mode lets the new account reach only the enrolment routes (issue #208);
+            # the second-factor feature itself starts from a user without a factor.
+            from tests.bdd.steps.second_factor import enrol_second_factor
+            world.data["second_factor_secret"], _ = world.run(enrol_second_factor(client))
+        yield client, email
         return
     from tests.bdd.steps.password import CURRENT_PASSWORD
     email = f"scenario-password-{uuid4()}@example.test"
@@ -190,8 +221,12 @@ def pytest_collection_modifyitems(config, items):
                     "organization_export_import.feature": "needs direct database fixtures and in-process archive storage",
                     "bank_cost_correction.feature": "needs local reviewed intake and its document store",
                     "password_reset.feature": "needs the Mailpit test mailbox",
+                    "user_invitation.feature": "needs the Mailpit test mailbox and the local app's public host",
+                    "sign_in_address_probing.feature": "External probing requires two organizations and would lock the external administrator out of user creation and invitations",
                     "profile_hints.feature": "needs a fresh organization seeded through the local database fixture",
+                    "second_factor.feature": "the audit-log assertion reads the database directly",
                     "cost_table_browser.feature": "needs an isolated organization seeded through the local database fixture",
+                    "unit_ownership_entry.feature": "needs an isolated organization seeded through the local database fixture",
                 }.get(Path(template.feature.filename).name)
                 if reason:
                     item.add_marker(pytest.mark.skip(reason=reason))
@@ -213,6 +248,8 @@ def pytest_bdd_step_error(feature, scenario, step, exception, **_):
 from tests.bdd.steps.common import *  # noqa: E402,F401,F403
 from tests.bdd.steps.organization import *  # noqa: E402,F401,F403
 from tests.bdd.steps.password import *  # noqa: E402,F401,F403
+from tests.bdd.steps.sign_out import *  # noqa: E402,F401,F403
+from tests.bdd.steps.second_factor import *  # noqa: E402,F401,F403
 from tests.bdd.steps.personal_design import *  # noqa: E402,F401,F403
 from tests.bdd.steps.browser_personal_design import *  # noqa: E402,F401,F403
 from tests.bdd.steps.bank_import import *  # noqa: E402,F401,F403
@@ -232,20 +269,40 @@ from tests.bdd.steps.settlement_period import *  # noqa: E402,F401,F403
 from tests.bdd.steps.heating_settlement import *  # noqa: E402,F401,F403
 from tests.bdd.steps.advance_split import *  # noqa: E402,F401,F403
 from tests.bdd.steps.login_lockout import *  # noqa: E402,F401,F403
+from tests.bdd.steps.user_creation_wait import *  # noqa: E402,F401,F403
 from tests.bdd.mailpit import mailpit  # noqa: E402,F401
 from tests.bdd.steps.signup import signup_isolation  # noqa: E402,F401
 from tests.bdd.steps.signup import *  # noqa: E402,F401,F403
 from tests.bdd.steps.password_reset import *  # noqa: E402,F401,F403
+from tests.bdd.steps.user_invitation import *  # noqa: E402,F401,F403
 from tests.bdd.steps.quotas import *  # noqa: E402,F401,F403
 from tests.bdd.steps.organization_transfer import *  # noqa: E402,F401,F403
 from tests.bdd.steps.person_retention import *  # noqa: E402,F401,F403
 from tests.bdd.steps.source_access import *  # noqa: E402,F401,F403
 from tests.bdd.steps.property_selectors import *  # noqa: E402,F401,F403
 from tests.bdd.steps.persons_key import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_listing import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_scopes import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_scope_forms import *  # noqa: E402,F401,F403
+from tests.bdd.steps.invoice_processing import *  # noqa: E402,F401,F403
+from tests.bdd.steps.inbox_model_processing import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_invoice import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_receipt import *  # noqa: E402,F401,F403
+from tests.bdd.steps.rejected_correction import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_inbox import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_statements import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_reconciliation import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_mandates import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_data_domains import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_declaration_principal import *  # noqa: E402,F401,F403
+from tests.bdd.steps.browser_meldungen import *  # noqa: E402,F401,F403
 
 from tests.bdd.steps.meetings import *  # noqa: E402,F401,F403
 from tests.bdd.steps.special_levy import *  # noqa: E402,F401,F403
+from tests.bdd.steps.bank_account_scope import *  # noqa: E402,F401,F403
+from tests.bdd.steps.settlement_finalize_blocked import *  # noqa: E402,F401,F403
 from tests.bdd.steps.vorwegabzug import *  # noqa: E402,F401,F403
+from tests.bdd.steps.objection_notice import *  # noqa: E402,F401,F403
 
 
 @pytest.fixture
@@ -256,5 +313,6 @@ def reset_dunning_settings(world):
     yield
     if "fee_level_1" in previous:
         world.actor = world.administrator_of("Verwaltung Alpha")
-        response = world.act("PUT", "/api/dunning/settings", json=previous)
+        body = {key: value for key, value in previous.items() if key != "base_rate_covered_until"}
+        response = world.act("PUT", "/api/dunning/settings", json=body)
         assert response.status_code == 200, world.describe_response()

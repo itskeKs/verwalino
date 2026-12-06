@@ -1,6 +1,7 @@
 """Fenced declaration-import worker coverage."""
 
 import asyncio
+import json
 import logging
 import uuid
 from contextlib import asynccontextmanager, closing
@@ -9,20 +10,32 @@ from decimal import Decimal
 
 import pytest
 import psycopg2
+from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from tests.conftest import MIGRATOR_SYNC_URL
 from tests.declaration_queue_fixture import queue_fixture
+from tests.test_error_tracking import offline_tracker as offline_tracker
 from tests.test_property_source_enforcement import synthetic_enforcement
 from app.core.config import settings
 from app.core.db import get_worker_tenant_session as get_tenant_session
+from app.core.db import get_worker_unscoped_session
 from app.models.declaration_import import DeclarationExtractionRun, DeclarationImport
 from app.models.organization import Organization
+from app.services.ai_settings_service import _cipher, effective_ai_settings
 from app.repositories.declaration_import_repo import (
     DeclarationImportRepository,
     WorkerLease,
 )
 from app.workers.declaration_import import DeclarationImportWorker
+
+
+@pytest.fixture(autouse=True)
+def declaration_step_only(monkeypatch):
+    """These tests are about the declaration step of the worker loop. Its invoice step (issue #814, with its own tests
+    in test_declaration_worker_invoices.py and test_invoice_model_extraction.py) must not claim the waiting invoices
+    that other tests left in the shared database."""
+    monkeypatch.setattr(settings, "invoice_extraction_enabled", False)
 
 
 @pytest.fixture
@@ -105,6 +118,28 @@ async def test_worker_reads_changed_key_model_and_switch_at_the_next_job(seed_da
     assert (await worker.run_once(organization_id=org)).code == 'DECLARATION_IMPORT_DISABLED'
     assert [model for model, key in seen] == ['gpt-5.6-luna', 'future-model']
     assert [key for model, key in seen] == ['synthetic-test-key', 'synthetic-replaced-key']
+
+
+async def test_worker_claims_nothing_without_the_document_reading_model(seed_data, configured_ai):
+    org, actor = seed_data['org_a_id'], seed_data['user_a_admin_id']
+    ran = []
+    class Pipeline:
+        async def run(self, lease):
+            ran.append(lease.import_id)
+            async with get_tenant_session(org) as db:
+                assert await DeclarationImportRepository(db, org).transition_with_lease(lease, {'QUEUED'}, 'FAILED', {
+                    'current_stage':'failed', 'error_code':'SYNTHETIC', 'error_message':'SYNTHETIC',
+                    'lease_owner':None, 'lease_token':None, 'lease_expires_at':None,
+                })
+    worker = DeclarationImportWorker(Pipeline())
+    await _create_import(org, actor, status='QUEUED')
+    configured_ai(org, document_model=None)
+    # The queued import waits, untouched, until the reading model is chosen.
+    assert (await worker.run_once(organization_id=org)).code == 'DECLARATION_IMPORT_DISABLED'
+    assert ran == []
+    configured_ai(org, document_model='gpt-5.4-mini')
+    await worker.run_once(organization_id=org)
+    assert len(ran) == 1
 
 
 @pytest.mark.parametrize(
@@ -366,6 +401,75 @@ async def test_worker_rotates_organization_start_after_a_successful_claim(seed_d
     assert second is not None
     assert second.organization_id != first.organization_id
     for lease in (first, second):
+        async with get_tenant_session(lease.organization_id) as session:
+            row = await DeclarationImportRepository(
+                session, lease.organization_id
+            ).get_by_id_for_update(lease.import_id)
+            assert row is not None
+            row.status = "FAILED"
+            row.lease_owner = None
+            row.lease_token = None
+            row.lease_expires_at = None
+            await session.flush()
+
+
+@pytest.mark.asyncio
+async def test_worker_skips_organization_with_undecryptable_key_and_keeps_rotating(
+    seed_data, configured_ai, caplog
+) -> None:
+    now = datetime.now(timezone.utc)
+    first_org, second_org = sorted((seed_data["org_a_id"], seed_data["org_b_id"]))
+    first_actor = (
+        seed_data["user_a_admin_id"]
+        if first_org == seed_data["org_a_id"]
+        else seed_data["user_b_admin_id"]
+    )
+    second_actor = (
+        seed_data["user_b_admin_id"]
+        if second_org == seed_data["org_b_id"]
+        else seed_data["user_a_admin_id"]
+    )
+    # Stored under another tenant's cipher, as after a SESSION_SECRET rotation.
+    ciphertext = _cipher(uuid.uuid4()).encrypt(b"stale-secret-key").decode()
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+        with connection, connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE organization_ai_settings SET encrypted_api_key=%s "
+                "WHERE organization_id=%s",
+                (ciphertext, str(first_org)),
+            )
+    async with get_tenant_session(first_org) as session:
+        with pytest.raises(HTTPException) as excinfo:
+            await effective_ai_settings(session, first_org)
+    assert excinfo.value.status_code == 503
+    assert excinfo.value.detail == (
+        "Der gespeicherte KI-Schlüssel kann nicht entschlüsselt werden. "
+        "Bitte hinterlegen Sie ihn erneut in den Einstellungen."
+    )
+    queued = await _create_import(second_org, second_actor, status="QUEUED")
+    worker = DeclarationImportWorker(object(), clock=lambda: now)
+    with caplog.at_level(logging.WARNING, logger="app.workers.declaration_import"):
+        second_lease = await worker.claim_one()
+    assert second_lease is not None
+    assert second_lease.organization_id == second_org
+    assert second_lease.import_id == queued.id
+    warnings = [record for record in caplog.records if record.name == "app.workers.declaration_import"]
+    assert len(warnings) == 1
+    assert warnings[0].getMessage() == (
+        f"declaration worker result=AI_KEY_UNREADABLE organization_id={first_org}"
+    )
+    for record in caplog.records:
+        assert ciphertext not in record.getMessage()
+        assert "stale-secret-key" not in record.getMessage()
+        assert record.exc_info is record.exc_text is None
+    # Re-entering the key under the current secret claims that organization again.
+    configured_ai(first_org)
+    first_item = await _create_import(first_org, first_actor, status="QUEUED")
+    first_lease = await worker.claim_one()
+    assert first_lease is not None
+    assert first_lease.organization_id == first_org
+    assert first_lease.import_id == first_item.id
+    for lease in (second_lease, first_lease):
         async with get_tenant_session(lease.organization_id) as session:
             row = await DeclarationImportRepository(
                 session, lease.organization_id
@@ -720,6 +824,27 @@ async def test_pipeline_exception_cleans_up_heartbeat_task(seed_data) -> None:
 
 
 @pytest.mark.asyncio
+async def test_failing_declaration_import_is_one_tracker_event_with_the_import_id(seed_data, offline_tracker) -> None:
+    events, tracker = offline_tracker
+    item = await _create_import(seed_data["org_a_id"], seed_data["user_a_admin_id"], status="QUEUED")
+    sentinel = "Synthetic document fragment: tenant account DE111222333"
+
+    class FailingPipeline:
+        async def run(self, _lease):
+            raise RuntimeError(sentinel)
+
+    async def waiting_sleep(_seconds: float) -> None:
+        await asyncio.Event().wait()
+
+    result = await DeclarationImportWorker(FailingPipeline(), sleep=waiting_sleep).run_once()
+    tracker.flush()
+    assert result.code == "PIPELINE_ERROR"
+    assert len(events) == 1
+    assert events[0]["tags"] == {"worker": "declaration_import", "job_id": str(item.id), "request_id": str(item.id)}
+    assert sentinel not in json.dumps(events[0])
+
+
+@pytest.mark.asyncio
 async def test_pipeline_error_logs_only_safe_error_type_and_location(seed_data, caplog) -> None:
     org_id = seed_data["org_a_id"]
     item = await _create_import(org_id, seed_data["user_a_admin_id"], status="QUEUED")
@@ -851,3 +976,131 @@ async def test_simultaneous_pipeline_and_heartbeat_completion_prefers_pipeline()
 
     result = await SimultaneousWorker(Pipeline())._run_claimed(lease)
     assert result.code == "PROCESSED"
+
+
+def _insert_expired_signup_request(email: str) -> None:
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection, connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO signup_request "
+            "(email_normalized,organization_name,admin_name,password_hash,token_hash,expires_at) "
+            "VALUES (%s,'Synthetic org','Synthetic name','synthetic hash',"
+            "sha256(convert_to(%s,'UTF8')),clock_timestamp()-interval '8 days')",
+            (email, email))
+
+
+def _signup_request_count(email: str) -> int:
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection, connection.cursor() as cursor:
+        cursor.execute('SELECT count(*) FROM public.signup_request WHERE email_normalized=%s', (email,))
+        return cursor.fetchone()[0]
+
+
+@pytest.mark.asyncio
+async def test_worker_cycle_deletes_expired_signup_request_without_signup_traffic(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(settings, 'deployment_mode', 'hosted')
+    _insert_expired_signup_request('worker-stale@example.test')
+
+    async def stop_after_first_cycle(_seconds: float) -> None:
+        raise asyncio.CancelledError()
+
+    worker = DeclarationImportWorker(sleep=stop_after_first_cycle)
+    with caplog.at_level(logging.INFO, logger='app.workers.declaration_import'):
+        with pytest.raises(asyncio.CancelledError):
+            await worker.run_forever()
+    assert _signup_request_count('worker-stale@example.test') == 0
+    lines = [record for record in caplog.records if 'result=SIGNUP_CLEANUP ' in record.getMessage()]
+    assert len(lines) == 1
+    assert 'removed=' in lines[0].getMessage()
+    assert 'worker-stale@example.test' not in lines[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_worker_signup_cleanup_runs_at_most_once_per_interval(monkeypatch) -> None:
+    monkeypatch.setattr(settings, 'deployment_mode', 'hosted')
+    base = datetime.now(timezone.utc)
+    ticks = iter([0, 30, 60])
+    worker = DeclarationImportWorker(clock=lambda: base + timedelta(seconds=next(ticks)))
+    _insert_expired_signup_request('interval-first@example.test')
+    await worker._cleanup_signup_requests()
+    assert _signup_request_count('interval-first@example.test') == 0
+    _insert_expired_signup_request('interval-second@example.test')
+    await worker._cleanup_signup_requests()
+    assert _signup_request_count('interval-second@example.test') == 1
+    await worker._cleanup_signup_requests()
+    assert _signup_request_count('interval-second@example.test') == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_signup_cleanup_is_skipped_in_selfhost_mode(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(settings, 'deployment_mode', 'selfhost')
+    _insert_expired_signup_request('selfhost-stale@example.test')
+    await DeclarationImportWorker()._cleanup_signup_requests()
+    assert _signup_request_count('selfhost-stale@example.test') == 1
+    assert not [record for record in caplog.records if 'SIGNUP_CLEANUP' in record.getMessage()]
+
+
+@pytest.mark.asyncio
+async def test_worker_signup_cleanup_sets_bounded_statement_timeouts(monkeypatch) -> None:
+    monkeypatch.setattr(settings, 'deployment_mode', 'hosted')
+    statements: list[str] = []
+    original_factory = get_worker_unscoped_session
+
+    @asynccontextmanager
+    async def recording_factory():
+        async with original_factory() as session:
+            original_execute = session.execute
+
+            async def execute(*args, **kwargs):
+                statements.append(str(args[0]))
+                return await original_execute(*args, **kwargs)
+
+            session.execute = execute
+            yield session
+
+    worker = DeclarationImportWorker(unscoped_session_factory=recording_factory)
+    await worker._cleanup_signup_requests()
+    issued = '\n'.join(statements)
+    assert "SET LOCAL lock_timeout='100ms'" in issued
+    assert "SET LOCAL statement_timeout='1s'" in issued
+
+
+@pytest.mark.asyncio
+async def test_worker_signup_cleanup_failure_logs_bounded_line_and_recovers_next_cycle(
+    monkeypatch, caplog,
+) -> None:
+    monkeypatch.setattr(settings, 'deployment_mode', 'hosted')
+    _insert_expired_signup_request('cleanup-locked@example.test')
+    clock_now = datetime.now(timezone.utc)
+
+    def clock() -> datetime:
+        return clock_now
+
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute('LOCK TABLE public.signup_request IN ACCESS EXCLUSIVE MODE')
+            cycles = 0
+
+            async def advance_and_stop_after_three_cycles(_seconds: float) -> None:
+                nonlocal clock_now, cycles
+                clock_now += timedelta(seconds=45)
+                cycles += 1
+                if cycles >= 3:
+                    raise asyncio.CancelledError()
+
+            worker = DeclarationImportWorker(sleep=advance_and_stop_after_three_cycles, clock=clock)
+            with caplog.at_level(logging.INFO, logger='app.workers.declaration_import'):
+                with pytest.raises(asyncio.CancelledError):
+                    await worker.run_forever()
+            failures = [record for record in caplog.records
+                        if 'result=SIGNUP_CLEANUP_FAILED' in record.getMessage()]
+            # The first cycle fails; the second cycle is inside the cadence
+            # interval and must not re-attempt; the third cycle retries after
+            # the interval and fails again.
+            assert len(failures) == 2
+            for record in failures:
+                assert 'cleanup-locked@example.test' not in record.getMessage()
+                assert 'error_type=' in record.getMessage()
+            idles = [record for record in caplog.records if 'result=IDLE' in record.getMessage()]
+            assert len(idles) == 3
+    assert _signup_request_count('cleanup-locked@example.test') == 1
+    await DeclarationImportWorker()._cleanup_signup_requests()
+    assert _signup_request_count('cleanup-locked@example.test') == 0

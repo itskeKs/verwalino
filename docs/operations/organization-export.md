@@ -100,7 +100,23 @@ The manifest lists inaccessible entities and excluded column names. It never
 reports hidden row IDs or hidden counts. Password hashes, authentication/reset
 tokens, worker lease tokens and session generations are excluded, including
 credential fields in structured audit payloads. Global authentication/setup/signup
-and throttle tables are outside the export. Original files are copied unchanged;
+and throttle tables are outside the export. So are the organization's AI settings (the key and
+the two model choices, „Dokumente einlesen“ and „Informationen extrahieren“), the metering
+ledger of the model-assisted invoice path (`invoice_model_call`, 0197: one row per model request of an
+unstructured invoice; it holds the usage that the invoice screen shows as „Verbrauch der KI-Verarbeitung“;
+the export inventory leaves it out and the retention catalog classifies it `delete`, so it is removed when
+the organization is erased) and the page
+transcripts of declaration imports (`declaration_page_reading`): the transcripts are working data
+copied from originals that the archive does contain. They are kept as long as the import's documents
+(until the organization is erased) and are not exported, so after a restore the evidence re-check of a
+scanned import in the recorded evaluation is `UNAVAILABLE`, and after an import an administrator
+chooses the models again. The same holds for the invoice ledger: after a restore an invoice shows no
+usage and its earlier requests no longer count towards the monthly total. The model names of finished runs stay with the run
+(`declaration_extraction_run.model_name`, `document_model_name`). Special levy allocation rows that a later change of
+ownership superseded are exported with their markers (`special_levy_allocation_supersession`), and an
+import restores both, so owner accounts, dunning and the settlement count the same rows after a
+restore: only rows without a marker count. The audit entry `special_levy.allocation_moved` is exported
+as well. Original files are copied unchanged;
 their uploaded content can itself contain sensitive information.
 
 Metadata rows are currently buffered in memory. Archive output and individual
@@ -123,6 +139,58 @@ counts every domain table, including rows hidden by source RLS: any domain row
 returns **409**. Existing users, memberships and audit events alone do not make
 a new organization non-empty. The admission function reveals only this boolean
 and collisions of administrator-supplied UUIDs, never foreign row contents.
+
+Legal document assents (`legal_document_assent`: terms and AV-Vertrag version,
+time and administrator recorded at hosted sign-up) are exported with the
+organization but never imported: an assent is evidence this installation
+collected from its own sign-up, and an archive — however well hashed — must not
+be able to plant or rewrite it. An archive containing
+`entities/legal_document_assent.jsonl` therefore still imports with 200 and the
+rest of the organization restores as usual, while the archived assent rows are
+skipped; an organization that signed up on the hosted service keeps exactly its
+own sign-up assent records when it later imports an archive. The table stays
+writable only by the sign-up provisioning trigger.
+
+AI provider confirmations (`organization_ai_confirmation`: confirmer, time,
+text version and the provider or base-URL destination recorded when an
+administrator stores or replaces the organization's own AI key) follow the same
+rule. They are part of the export for the customer's own portability, but an
+archive containing `entities/organization_ai_confirmation.jsonl` imports with
+200 while its rows are skipped: a confirmation is evidence this installation
+collected, and an archive must not be able to plant or rewrite it. The table
+carries no key material and is erased with the organization.
+
+Property creation receipts (`property_creation_receipt`) and the batches of the
+CSV master-data import (`master_import_batch`) are the two retry records that
+complete the list. The property form always sends an `Idempotency-Key`, and the
+server keeps a receipt of it (organization, acting user, key, request digest,
+property); the CSV import keeps one batch per applied import and one receipt per
+property it created. Their insert policies (`property_creation_insert`,
+`master_import_insert`) accept only rows whose actor is the signed-in user, and
+the archived actor is an inactive placeholder after an import. They are exported
+for the customer's own portability, but an archive containing
+`entities/property_creation_receipt.jsonl` or `entities/master_import_batch.jsonl`
+imports with 200 while their rows are skipped. Nothing reads them after an
+import: they only answer a repeated request of the same user with the same key,
+no screen lists them, no other row refers to them, and restoring a batch as the
+importing administrator would record an import that person did not run. The
+restored property, units, persons and everything booked on them equal the
+source. In the source organization the same key still answers as before (the
+same property, or 409 for a changed request). One visible difference: the
+restored organization holds no receipt for those records, so deleting one that
+nothing else references is no longer refused with "An immutable creation or
+import receipt retains this record."; a record created through the API without
+a key was always deletable that way.
+
+**What the import restores and what it leaves out.** Everything the manifest
+lists in `entity_order` is restored in dependency order, except the four
+entities above (`NOT_RESTORED_ENTITIES` in `organization_import_service.py`,
+the one list the importer reads): legal assents, AI provider confirmations,
+property creation receipts and CSV master-data batches. Accounts other than
+the importing administrator are restored as inactive placeholders without
+credentials; accounting scopes, scope bindings, scope grants and attachments
+that name such an account are refused (see "Importing accounting scopes and
+attachments" below).
 
 The importer checks the format, safe regular-file members, exact manifest/member
 hash coverage, row counts, organization identity, and the release's Alembic
@@ -155,15 +223,277 @@ Imported source identities are recorded in the immutable import audit receipt
 and re-exported as `source_id`; imported historical receipts do not override the
 new local receipt. The latest local completion receipt takes precedence. Request identifiers are regenerated consistently. The target organization keeps its ID; its descriptive row is restored from the
 archive. Its existing administrator account is kept. Users match normalized
-email addresses within the destination only. Other users are inactive with an
-unusable password; an administrator must reset their password and activate them
-before login. A different bootstrap mailbox remains an additional local account;
-round-trip count comparisons use a matching bootstrap mailbox and exclude the
-new local import audit receipt. Contact creation records the importing administrator as the new
+email addresses within the destination only. An archive that names the sign-in
+address of another account of the destination, active or not (a colleague of the
+importing administrator, whose own address is the one exception), is refused with
+**422**, code `IMPORT_USER_ADDRESS_HELD`, entity `user`, the archived IDs of those users
+and their count. The German sentence names the first address in alphabetical order and
+how many more there are, and says that the import would lock that account and that
+nothing was changed. Nothing is written: the colleague keeps their password, their
+status and their name and can still sign in (an import used to set such an account
+inactive with the unusable password). Mapping an archived actor onto a living
+colleague is not offered. Only accounts of the destination are compared, so an
+address another organization holds never refuses an import, no account of another
+organization is changed, and the answer does not tell whether another organization
+holds an address (see below). The other users, whose address no account of the destination holds,
+are inactive with an unusable password; an administrator must reset their password
+and activate them before login. A sign-in address belongs to exactly one organization: an
+archived user whose address a live account holds (usually the still-existing
+source organization) gets the deterministic non-sign-in address
+`<id>-<destination organization id>@imported.archive.invalid`, and the address
+stays with its live owner. An address nobody holds is restored unchanged. A
+different bootstrap mailbox remains an additional local account; round-trip
+count comparisons use a matching bootstrap mailbox (a different one adds one
+local user and membership row) and exclude the new local import audit receipt.
+Contact creation records the importing administrator as the new
 custodian, without claiming the historical author performed a local operation.
 
+**Tasks.** A restored task keeps its title, note, due date, status and its links to
+the property, unit and lease. Its creator and its assignee are the importing
+administrator, not the archived accounts: the import is the actor of the insert,
+`task_insert` binds the creator to the signed-in user, and the task guard takes
+only an active member of the organization as assignee, which an archived account
+is not after the import. This holds beside the living source organization and
+after it was deleted, whoever created or was assigned the task. The original
+creator and assignee are not recorded in the restored organization; they remain
+in the archive file and in the source organization while it exists. The task list
+shows the importing administrator as responsible until someone reassigns the task.
+[ADR 0015](../adr/0015-import-writes-the-importer-into-actor-bound-columns.md)
+states the rule and where it does not carry over to other entities.
+
+**Generated columns.** The export lists every readable column, so a column the
+database computes from the others is in the archive too (for example
+`person_data_domain.label`, `Contact ` followed by the contact's id). The import
+never writes one: the database refuses a statement that names a generated column,
+so `inventory` in `organization_export_service.py` reads the generated columns of
+every entity from the catalog (`pg_attribute.attgenerated`) and
+`without_generated_columns` in `organization_import_service.py` leaves them out of
+every restored row. The restored value follows the restored row: the archived one
+when the contact's id is kept, otherwise computed from the new id. An archive that
+carries a generated column, whatever its value, imports the same way.
+
+**Importing accounting scopes and attachments: when it works and when it is refused.**
+Scopes, scope bindings, scope grants and attachments keep the archived account
+as creator, reviewer, grantor or uploader. The import runs as the importing
+administrator and the database accepts the rows of scopes, scope grants and
+attachments only when that archived account is the importing administrator's
+own account (insert policies `scope_insert` and `attachment_insert` bind the
+actor column to the session user). This is the same limit as on earlier
+releases. A scope binding is the exception: its reviewer may be another
+archived account (see "Who is the reviewer of a restored scope binding"
+below). In practice:
+
+- It works when the source organization is gone (deleted, or the archive is
+  restored on another installation), the importing administrator signs in with
+  the address of the archived administrator, and that administrator is the only
+  account that created the scopes, reviewed the bindings, gave the grants and
+  uploaded the attachments (a binding another account reviewed does not
+  matter, see below). Deleting an
+  organization rewrites all its account addresses to `<id>@deleted.invalid`,
+  which frees that address, and the address match above maps the archived
+  administrator to the importing administrator. Evidence keeps its original
+  actors; the importing administrator receives no extra grant.
+- It is refused when any of these rows names another archived account, even
+  after the source organization is gone: a scope created, a scope grant given
+  or an attachment uploaded by a second administrator or a clerk, or by an
+  administrator whose address the importing administrator does not carry.
+  Such an account is an inactive placeholder after the import, so its first row
+  cannot be inserted.
+- It is refused while the source organization still holds the archived
+  administrator's address (the archive is imported beside the living
+  original): that administrator then is such a placeholder too.
+- It is refused when the archive holds two active statements of one lease and
+  type whose periods overlap without identical bounds and that belong to
+  different accounting scopes (entity `accounting_scope_binding`): the database
+  refuses the second of their bindings as it refuses any new binding (0220). Two
+  overlapping statements of one scope, or one scope and one unclassified
+  statement, are restored in any row order.
+
+On a refusal the administrator sees the German message "Die Daten können unter
+den aktuellen Integritäts- und Freigaberegeln nicht importiert werden." with the
+technical details (code `IMPORT_INTEGRITY_REFUSAL`, entity such as
+`accounting_scope`, `scope_grant`, `dunning_scope_context` or `attachment`,
+source IDs, count). Nothing is written: rows, files and the destination
+organization stay as they were. To restore an archive whose scopes were created
+by the archived administrator, delete the source organization first and import
+as the administrator who carries the archived address. Cloning an organization with its scopes beside
+the living original is not supported (owner decision on issue #134).
+
+**Who is the reviewer of a restored scope binding.** The archived reviewer stays
+the reviewer. `accounting_scope_binding.reviewed_by` is the account the import
+maps the archived reviewer to: the importing administrator's own account when the
+archived reviewer carried that sign-in address, otherwise the inactive placeholder
+account of the clerk or second administrator who reviewed it (it keeps the archived
+name, has no credentials and cannot sign in). This covers a payment that a clerk
+booked on a classified bank account (the database records the clerk as reviewer of
+the payment's binding) and an account that a second administrator classified. The
+importing administrator is never recorded as the reviewer of a classification they
+did not review, and no new column records the original reviewer. Normally the insert
+policy `scope_insert` binds the reviewer of a new binding to the signed-in user. For
+the one row an import is restoring it accepts another reviewer: the import names
+that binding and its archived reviewer in the transaction-local setting
+`app.organization_import_scope_binding` around that one insert, and the policy
+accepts it only for an inactive account of the same organization whose password is
+the unusable `!` the import writes for an archived user (a colleague deactivated in
+the user list keeps their password and is no placeholder), and only while the signed-in
+user is an active administrator of the organization. The organization, the importing
+administrator's live `prepare` grant on the scope (restored from the archive before the
+binding) and the origin `REVIEWED` are still required, and a binding stays immutable
+([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
+
+**Payments on a classified bank account.** A payment keeps the binding the archive
+holds for it, and a payment that has none (booked before its account was classified)
+gets none. The database binds every payment that is inserted while its bank account
+has a binding (trigger `bind_new_payment_to_account`, with the importing administrator
+as reviewer), so the import restores a bank account's binding only after every payment
+on that account, whichever order the archive lists the rows in and however long a
+payment waits for its own references: the account of the clerk who booked it, the
+original that a Storno reverses, or a settlement run. A Storno is linked to its
+original before either of them is bound, which the payment immutability trigger allows
+once (setting `reversed_by_id`); amounts, directions, dates, booking users and the
+reversal link equal the source. Two kinds of payment are still restored after the
+account's binding, because the database needs it first: a released reserve draft
+(its own binding comes first, and the trigger keeps it) and a payment of a bank
+movement whose classified cost match waits for the account's binding. No trigger,
+policy or grant is changed for this.
+
+**Contact data domains and their grants.** A contact's data domain
+(`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
+administrator's act, and the archived actor stays the actor. The restored domain
+records as `created_by` the account the import maps the archived creator to, and
+the restored grant records as `granted_by` the account the import maps the archived
+grantor to: the importing administrator's own account when that administrator carried
+the archived account's sign-in address (the source organization was deleted first),
+otherwise the inactive placeholder account of the second administrator (or any other
+administrator) who made it. A placeholder keeps the archived name, has no credentials
+and cannot sign in. The importing administrator is never recorded as the creator or
+grantor of a domain or grant they did not make, and no new column records the original
+actor. Normally the trigger `protect_person_data_setup` binds `created_by` of a new
+domain and `granted_by` of a new grant to the signed-in user. For the one row an import
+is restoring it accepts another actor: the import names that row and its archived actor
+in the transaction-local setting `app.organization_import_person_data_domain` or
+`app.organization_import_person_data_grant` around that one insert, and the trigger
+accepts it only for an inactive account of the same organization whose password is the
+unusable `!` the import writes for an archived user (a colleague deactivated in the user
+list keeps their password and is no placeholder), and only while the signed-in user is
+an active administrator of the organization. Every other rule of the trigger still
+holds, and a domain and a grant stay immutable (a grant allows only its one-way
+revocation) ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
+
+A grant is restored as the archive has it: its grantee, rights, reason, expiry and
+revocation unchanged, and the time it was made (`created_at`). The grantee is the
+account the import maps the archived user to: the importing administrator's own account
+when they carried the archived address, otherwise a new inactive placeholder
+of the archived member (a clerk, a second administrator), who keeps the archived name and
+address and has no credentials. An account of the organization that holds the archived
+address and is not the importing administrator's is neither: the import refuses the
+archive (`IMPORT_USER_ADDRESS_HELD`). Normally the trigger takes a new grant only for an active
+member, only unrevoked, and stamps `created_at` with the clock. For the one grant an import
+is restoring, the same setting (`app.organization_import_person_data_grant`, which now
+names the grant, its grantor and its grantee for every grant) opens three conditions:
+the grantee may be the placeholder the setting names (a colleague deactivated in the
+user list who keeps their password is no placeholder and a direct insert of such a grant
+is still refused, and so is one to an account of another organization; an import never
+meets the first case, because it refuses an archive that names the address of such an
+account), a revoked grant keeps `revoked_at` and `revoked_by`,
+and the grant keeps its archived `created_at`, which is what lets a grant whose expiry
+has passed restore (a grant must expire after it was created, and the restore used to
+stamp it again). A new grant, written by an administrator, stays as strict as before,
+and a restored grant stays immutable except for its one-way revocation.
+
+What a restored grant means for access: the access function `has_person_data_capability`
+is unchanged and asks for an active member with a live grant. A grant to a placeholder
+therefore gives no access while the account stays deactivated: no session of it is
+accepted and its password is the unusable `!`. The import reactivates nobody and sets no
+password. An administrator can reactivate the account on the user page. That sets no
+password either, but the account is then reachable by whoever holds its sign-in address:
+the administrator's password reset gives it a password, and so does the self-service
+reset ("Passwort vergessen?") where the installation can send mail (SMTP and
+`HV_PUBLIC_HOST` configured, as on the hosted service, see
+[Password recovery configuration](../../DEPLOY.md#password-recovery-configuration)). The
+self-service reset finds an active account by its address, mails the link to that address
+and lets the holder set a password without an administrator. While the account is
+deactivated it finds nothing and sends nothing, and without mail it never issues a link,
+so there the administrator's reset is the only way. A placeholder whose archived address
+was taken carries the synthetic address described above, which no mailbox receives, so
+only the administrator's reset reaches it. Reactivating a placeholder therefore gives the
+account back, with the rights of its restored live grants, to the holder of the archived
+address. Those rights are what `has_person_data_capability` answers: exactly the restored
+live grants. What they change for what the account reads depends on the source-security
+mode of the organization: in the default mode `PREPARATION` the contact policies already
+admit every contact (`person_source_row_access`, migration 0069), with or without a
+grant, as they did in the source, and the grants decide once the organization enforces
+source security. A revoked grant gives no access, before or after a reactivation, and
+neither does a grant whose expiry has passed. The importing administrator gains no
+access to a contact through the grants of other users; as an administrator they see the
+domains and the grant list, as they did in the source. Beside the living source
+organization no archived address is the importing administrator's, so every archived
+member, the first administrator too, is a placeholder there, and their grants restore
+the same way.
+
+What differs from the source in a restored domain and grant: the `label` (`Contact `
+and the contact's id, which is a new id when the installation still holds the source's
+contacts, see "Generated columns"), a domain's `created_at` (the restore stamps it
+again) and the names the accounts carry in the importing organization. The trigger also
+writes its own audit event (`person_data.domain_prepared`, `person_data.grant_prepared`)
+for the restore insert, naming the importing administrator as the actor of that act and
+the restored row as its entity; for a grant restored as revoked it is also a
+`person_data.grant_prepared`, never a revocation. The archived events, which keep the
+archived actors, are restored beside it.
+
+**Dunning notices.** A scoped dunning notice is restored with its immutable
+scope context (`dunning_scope_context`: scope, period, lease or plan, and for an
+owner notice on a special levy the frozen levy IDs) and with the archived
+principal, fee, interest and level. An issued notice stays issued and frozen: it
+is not issued again, renumbered or deletable, and its archived
+`dunning_notice.issued` event is restored as it was, without a new one. The
+database accepts a context only before its notice, with its scope selected and
+with the importing administrator's live `prepare` grant on that scope, and an
+issued notice only with their `approve` grant (`protect_dunning_context`,
+`authorize_dunning_write`). The importer therefore writes the grants of the scope
+first, then each context with its scope selected, then its notice. No guard is
+relaxed: the deferred `validate_dunning_context` check (the frozen levies must
+carry an allocation for the notice's owner and lie in the period and scope) still
+runs on the restored rows, so an archive whose context the allocations do not back
+is refused. A notice the importing administrator holds no live grant for is refused.
+
+A scoped notice is restored only with its context. The database reads a notice without a context
+row as an unscoped legacy notice, and the importer inserts a notice before the bindings of its
+property, so it cannot tell a notice that lost its context from a legacy one. The import therefore
+checks the archive before it writes anything: a dunning notice without a `dunning_scope_context` row
+is refused with **422**, code `IMPORT_DUNNING_CONTEXT_MISSING`, entity `dunning_notice` and the
+archived IDs of the notices, when a property its tenant or owner concerns is classified, that is,
+named by an `accounting_scope_binding` or a `special_levy` of the archive. The tenant concerns the
+properties of its leases, payments and settlement runs; the owner those of its ownership entries,
+payments, plan lines and levy shares (the sources `dunning_legacy_subject_clear` and
+`property_has_classified_finance` look at). A consistent export always carries the context, because
+the export leaves out a notice that is not readable, so only a manipulated archive is refused. An
+unscoped notice no scope concerns, draft or issued, is restored as it is.
+
+**Who is the preparer of a restored notice.** The archived preparer stays the
+preparer. `dunning_scope_context.created_by` is the account the import maps the
+archived preparer to: the importing administrator's own account when the archived
+preparer carried that sign-in address, otherwise the inactive placeholder account of
+the clerk or second administrator who prepared the notice (it keeps the archived
+name, has no credentials and cannot sign in). The importing administrator is never
+recorded as the preparer of a notice they did not prepare. Normally `protect_dunning_context` binds the
+preparer of a new context to the signed-in user. For the one row an import is
+restoring it accepts another preparer: the import names that context's notice and
+its archived preparer in the transaction-local setting
+`app.organization_import_dunning_context` around that one insert, and the guard
+accepts it only for an inactive account of the same organization whose password is
+the unusable `!` the import writes for an archived user (a colleague deactivated in
+the user list keeps their password and is no placeholder). Organization, selected
+scope, the importing administrator's live `prepare` grant and the order (context
+before its notice) are still required, and a context stays immutable
+([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
+
 Rows are inserted in dependency order in one transaction under ordinary runtime
-RLS and integrity guards. Original registration reuses its native validated
+RLS and integrity guards. The frozen recipients of a statement's Abrechnungsspitze
+(`settlement_run_recipient`, #901) name the resolution link of their statement
+(`settlement_run_resolution`) by a key without an `id`, so the importer orders each after
+its link explicitly; the link and its recipients are written by this one transaction, which
+the database's rule that recipients are written once, with the link, requires. Original registration reuses its native validated
 trigger; a transaction-local registration map supplies the chosen reference ID
 while kind/hash/size and the new registration timestamp still come from the
 native original/registration path. Registration time is local import provenance,
@@ -187,6 +517,34 @@ through reviewed allocations. Import continues to refuse reviewed documents
 without their private admission and rejects an explicit successor submitted
 without a native reviewed correction. Supported ordinary archives restore the
 original bank link and derive remaining coverage from the ordinary cost versions.
+
+A booked payment and its Storno name each other (`reverses_id` on the Storno,
+`reversed_by_id` on the original), so neither row can be inserted first. Import
+inserts the original unlinked, then its Storno, then sets `reversed_by_id` on the
+original: the one change the payment immutability trigger allows on a booked row, and only
+to the booked Storno of that original in the same organization (migration `0192`). Both
+links are composite foreign keys with the organization (migration `0206`), not deferrable, so
+the order above is what makes each insert and the update valid when it runs. The trigger checks the
+link of every row that becomes booked, also when it is inserted as booked (migration `0207`), so the
+original is inserted without it: a booked row inserted with `reversed_by_id` set is refused, since its
+Storno would have to be booked before it. The database also refuses a booked Storno that does not mirror
+its booked original (opposite direction, the same value in every column a Storno copies, the mandate
+excepted as below), a second booked payment that names one original (migration `0208`) and a booked Storno
+whose original is itself a Storno (migration `0209`); the import's own pair validation below runs first and
+answers with a code before any row is written.
+Every other column, including `value_date`, `booked_at` and `retention_until`, is
+the archived value. Before any row is written the archived payments must form whole
+pairs: two booked rows that name each other, with opposite `direction` and the same
+value in every column a Storno copies from its original (bank account, property,
+mandate, amount, value date, type, tenant, owner, lease, period, settlement run and
+reserve links; the list is shared with `reverse_payment`). Only the mandate may
+differ, and only by being set on the Storno when the original has none, because the
+database derives it from the account's scope at insert. A Storno without its original,
+an original without its Storno, two Stornos for one original, a `reversed_by_id` that
+names a payment which does not reverse it, a reversed Storno, a draft in a pair, a
+cycle that is not one reversal pair and a pair that differs in direction or in any of
+those columns are refused with **422**, code `IMPORT_PAYMENT_REVERSAL_CHAIN`, entity
+`payment` and the offending source IDs; nothing is written.
 
 ## Organization erasure
 
@@ -502,7 +860,7 @@ not an immutable field; a separate minimization policy remains an owner decision
 | `cost_entry` | `document_number`, `owner_distribution_key`, `source`, `status`, `tenant_apportionable`, `tenant_distribution_key` | Frozen voucher content, accounting classifications and computation provenance. |
 | `commercial_preallocation` | `commercial_reason` | Shared position-allocation evidence. The existing guard-based catalog retains the protected rule; normal organization erasure preserves it and the statement's frozen copy under the existing retention decision. |
 | `coverage_declaration` | `component`, `reason`, `source_document_ids`, `source_revision`, `state`, `values` | Retained source, scope or review evidence and its technical provenance. |
-| `declaration_extraction_run` | `error_code`, `harness_version`, `model_name`, `prompt_version`, `provider`, `schema_version`, `status` | Technical operation/status/error codes, keys and digests; personal event payloads are scrubbed separately. |
+| `declaration_extraction_run` | `document_model_name`, `error_code`, `harness_version`, `model_name`, `prompt_version`, `provider`, `schema_version`, `status` | Technical operation/status/error codes, keys and digests; personal event payloads are scrubbed separately. |
 | `declaration_import` | `approval_idempotency_key`, `approval_request_digest`, `approval_result_json`, `current_stage`, `error_code`, `error_message`, `lease_owner`, `mode`, `status` | Retained source, scope or review evidence and its technical provenance. |
 | `declaration_import_document` | `document_role` | Retained source, scope or review evidence and its technical provenance. |
 | `declaration_import_pass` | `safe_metadata` | Retained source, scope or review evidence and its technical provenance. |
@@ -538,6 +896,7 @@ not an immutable field; a separate minimization policy remains an owner decision
 | `invoice_processing_attempt` | `error_code`, `processor_version`, `status` | Technical operation/status/error codes, keys and digests; personal event payloads are scrubbed separately. |
 | `invoice_review_revision` | `content_sha256`, `currency`, `document_kind`, `document_number`, `reason`, `request_digest`, `review_scope`, `seller_name` | Retained source, scope or review evidence and its technical provenance. |
 | `invoice_upload_admission` | `payload_digest` | Technical operation/status/error codes, keys and digests; personal event payloads are scrubbed separately. |
+| `legal_document_assent` | `document`, `version` | Versioned contract-conclusion evidence (terms and AV-Vertrag assent); retained unchanged, only the user reference is anonymized at erasure. |
 | `letter_document` | `body`, `content_sha256`, `recipient_name`, `storage_uri`, `subject` | Retained original content, metadata and storage identity. |
 | `logical_document` | `content_sha256`, `origin`, `reason`, `request_digest`, `review_state` | Retained source, scope or review evidence and its technical provenance. |
 | `management_mandate` | `label`, `mandate_type` | Required mandate identity and type. |
@@ -581,6 +940,7 @@ not an immutable field; a separate minimization policy remains an owner decision
 | `scope_payment_reconciliation_item` | `source_digest` | Retained source, scope or review evidence and its technical provenance. |
 | `settlement_line` | `cost_category_code`, `distribution_key`, `label`, `line_type`, `note` | Frozen voucher content, accounting classifications and computation provenance. |
 | `settlement_run` | `advance_payments_source`, `heating_advance_payments_source`, `engine_version`, `run_type`, `snapshot_payload`, `snapshot_sha256`, `status` | Frozen voucher content, accounting classifications and computation provenance. |
+| `settlement_run_recipient` | `owner_name` | The owner's name frozen on the day of the resolution as a recipient of a statement's Abrechnungsspitze (#901), retained with the statement like the addressee of a dated document (migration 0218) and never rewritten; the person of a recipient is bound for as long as the statement is retained. |
 | `source_partition_revision` | `content_sha256`, `reason`, `request_digest` | Retained source, scope or review evidence and its technical provenance. |
 | `source_security_authorization` | `previous_mode`, `target_mode` | Retained source, scope or review evidence and its technical provenance. |
 | `source_security_transition` | `assessment_digest`, `manifest_digest`, `previous_mode`, `reason`, `request_digest`, `target_mode` | Retained source, scope or review evidence and its technical provenance. |

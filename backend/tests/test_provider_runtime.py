@@ -142,11 +142,48 @@ async def test_compatible_inventory_reservation_schema_and_metadata_match_actual
         assert estimate.input_tokens >= len(json.dumps(seen[0],ensure_ascii=False).encode())
         assert result.metadata.harness_version == "9"
         from app.declarations.prompts import INVENTORY_PROMPT
-        from app.declarations.provider_runtime import _schema_instruction
-        expected=fingerprint_static_contract(developer_prompt=INVENTORY_PROMPT+"\n\n"+_schema_instruction(seen[0]["response_format"]["json_schema"]["schema"]),schema=seen[0]["response_format"]["json_schema"]["schema"],harness="declaration-openai_compatible-v9|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|core-subject-prefix")
+        from app.declarations.provider_runtime import _schema_instruction, _wire_schema
+        # The fingerprint hashes the static contract: the schema without the keys that this request allows (issue #876).
+        static_schema=_wire_schema(DocumentInventoryOutput)
+        assert seen[0]["response_format"]["json_schema"]["schema"]!=static_schema
+        expected=fingerprint_static_contract(developer_prompt=INVENTORY_PROMPT+"\n\n"+_schema_instruction(static_schema),schema=static_schema,harness="declaration-openai_compatible-v9|structured-output|schema-in-system|core-contract-reminder|subject-key-syntax|utf8-byte-reservation|no-tools|bounded-schema-repair|fixed-pass-manager|inventory-document-key-enum")
         assert result.metadata.schema_sha256 == expected.schema_sha256
         assert result.metadata.harness_sha256 == expected.harness_sha256
         assert len(seen)==1
+    finally:
+        await provider._client.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["openai_compatible", "anthropic"])
+async def test_a_model_the_native_provider_does_not_know_gets_no_reasoning_effort_and_no_second_request_on_the_other_transports(name):
+    """The low effort for unknown models and its one fallback belong to the native OpenAI transport only."""
+    import json
+    from app.declarations.provider import DocumentInput, PageInput, ProviderFailure
+    effective = EffectiveAiSettings(provider=name, api_key=SecretStr("synthetic-key"), model="gpt-6.2-sol",
+                                    base_url="http://localhost:11434/v1" if name == "openai_compatible" else None)
+    provider = create_extraction_provider(effective)
+    await provider._client.close()
+    seen = []
+    def respond(request):
+        seen.append(json.loads(request.content))
+        return httpx.Response(400, json={"error": {"message": "synthetic", "type": "invalid_request_error", "param": "reasoning.effort", "code": "unsupported_parameter"}})
+    def keys(value):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield key
+                yield from keys(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from keys(child)
+    provider._client = ProviderClient(provider=name, api_key="synthetic-key", base_url=effective.base_url, transport=httpx.MockTransport(respond))
+    try:
+        assert provider._reasoning_effort("gpt-6.2-sol") is None
+        with pytest.raises(ProviderFailure) as caught:
+            await provider.inventory([DocumentInput("doc", [PageInput("doc", 1, "Synthetic text", 1.0)])], max_output_tokens=100)
+        assert len(seen) == 1, "a rejection that names the reasoning parameter is final here"
+        assert not any("reasoning" in key for key in keys(seen[0]))
+        assert caught.value.code == "OPENAI_REQUEST_FAILED" and caught.value.metadata.reasoning_effort == "default"
     finally:
         await provider._client.close()
 
@@ -344,7 +381,7 @@ async def test_endpoint_timeout_defaults_and_explicit_override(name, expected):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name,expected", [("openai", "3"), ("openai_compatible", "9"), ("anthropic", "3")])
+@pytest.mark.parametrize("name,expected", [("openai", "4"), ("openai_compatible", "9")])
 async def test_persisted_run_header_uses_selected_provider_harness(monkeypatch, name, expected):
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
@@ -355,14 +392,14 @@ async def test_persisted_run_header_uses_selected_provider_harness(monkeypatch, 
     import app.declarations.pipeline as module
     import app.services.ai_settings_service as settings_service
     effective = EffectiveAiSettings(provider=name,api_key=SecretStr("synthetic-key"),model="gpt-5.6-luna" if name=='openai' else 'local-model',base_url='http://localhost:11434/v1' if name=='openai_compatible' else None)
-    provider = create_extraction_provider(effective,configured_settings=Settings(declaration_harness_version='3'))
+    provider = create_extraction_provider(effective,configured_settings=Settings(declaration_harness_version='4'))
     session = SimpleNamespace(add=Mock(),flush=AsyncMock())
     @asynccontextmanager
     async def tenant_session(org):
         yield session
     monkeypatch.setattr(module,'DeclarationImportRepository',lambda *args:SimpleNamespace(lock_current_lease=AsyncMock(return_value=SimpleNamespace(max_cost_usd=Decimal('1')))))
     monkeypatch.setattr(settings_service,'require_organization_ai_budget',AsyncMock())
-    pipeline = DeclarationPipeline(provider,configured=Settings(declaration_harness_version='3'),tenant_session_factory=tenant_session)
+    pipeline = DeclarationPipeline(provider,configured=Settings(declaration_harness_version='4'),tenant_session_factory=tenant_session)
     try:
         await pipeline._start_run(SimpleNamespace(organization_id=uuid4(),import_id=uuid4()))
         assert session.add.call_args.args[0].harness_version == expected == provider._harness_version

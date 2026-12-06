@@ -3,7 +3,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-from tests.test_financial_scope_boundary import scope_seed, worker_tenant  # noqa: F401
+from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_scope_grants import scope_fixture
 from tests.test_scoped_account_statements import client, mutate
 from tests.test_scope_payment_reconciliation import read_value
@@ -35,7 +35,7 @@ async def test_strict_first_financial_insert_requires_scope(migrator_session, sc
         with pytest.raises(DBAPIError):
             await read_value("INSERT INTO bank_account(organization_id,property_id,account_type,label) VALUES (:org,:other_property,'LAUFEND','No scope') RETURNING id", ids, actor_key='clerk')
         async with client(ids) as api:
-            response = await api.post('/api/bank-accounts', json={'property_id': str(ids['other_property']), 'account_type': 'LAUFEND', 'label': 'No scope'})
+            response = await api.post('/api/bank-accounts', json={'property_id': str(ids['other_property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'No scope'})
             assert response.status_code == 409, response.text
             assert response.json() == {'detail': 'Select an exact accounting scope for this property'}
 
@@ -47,7 +47,7 @@ async def test_financial_creation_preserves_scope_and_pause_order(migrator_sessi
     async with synthetic_enforcement(scope_seed), client(ids) as api:
         await change_mode(scope_seed, mode)
         assert await read_value('SELECT count(*) FROM property WHERE id=:property', ids, actor_key='clerk') == 0
-        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'Scope-only creation'}
+        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Scope-only creation'}
         if scoped:
             body['accounting_scope_id'] = str(ids['scope'])
         response = await api.post('/api/bank-accounts', json=body)
@@ -79,7 +79,7 @@ async def test_strict_foreign_and_unknown_financial_parents_are_identical(migrat
     before = await migrator_session.scalar(text(count), ids)
     await migrator_session.commit()
     async with synthetic_enforcement(scope_seed), client(ids) as api:
-        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'Invalid parent'}
+        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Invalid parent'}
         if route == 'economic-plans':
             body = {'property_id': str(ids['property']), 'plan_year': 2025,
                     'period_start': '2025-01-01', 'period_end': '2025-12-31'}
@@ -214,6 +214,38 @@ async def test_financial_property_existence_requires_current_organization_and_li
         assert await read_value(own, ids, actor_key='clerk') is False
 
 
+async def test_settlement_start_month_lookup_is_a_restricted_security_definer(app_rw_session):
+    signature = {'signature': 'public.financial_property_settlement_start_month(uuid,uuid)'}
+    security = (await app_rw_session.execute(text("""SELECT prosecdef,proconfig,prorettype::regtype::text
+        FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)"""), signature)).one()
+    assert security.prosecdef is True
+    assert security.proconfig == ['search_path=pg_catalog, pg_temp', 'row_security=off']
+    assert security.prorettype == 'integer'
+    grantees = (await app_rw_session.execute(text("""SELECT pg_get_userbyid(acl.grantee),
+        acl.privilege_type,acl.is_grantable FROM pg_proc p
+        CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
+        WHERE p.oid=CAST(:signature AS regprocedure) AND acl.grantee<>p.proowner"""), signature)).all()
+    assert grantees == [('app_rw', 'EXECUTE', False)]
+
+
+async def test_settlement_start_month_requires_current_organization_and_live_actor(migrator_session, scope_seed, seed_data):
+    ids = await scope_fixture(migrator_session, scope_seed)
+    ids.update(foreign_org=seed_data['org_b_id'], foreign_property=uuid.uuid4())
+    await migrator_session.execute(text('UPDATE property SET fiscal_year_start_month=4 WHERE id=:property'), ids)
+    await migrator_session.execute(text("INSERT INTO property(id,organization_id,name,management_type,fiscal_year_start_month) VALUES (:foreign_property,:foreign_org,'Foreign start month','WEG',7)"), ids)
+    await migrator_session.commit()
+    own = 'SELECT financial_property_settlement_start_month(:org,:property)'
+    async with synthetic_enforcement(scope_seed):
+        # The clerk cannot read the property itself, only the month the creation paths need.
+        assert await read_value('SELECT count(*) FROM property WHERE id=:property', ids, actor_key='clerk') == 0
+        assert await read_value(own, ids, actor_key='clerk') == 4
+        assert await read_value('SELECT financial_property_settlement_start_month(:org,:foreign_property)', ids, actor_key='clerk') is None
+        assert await read_value('SELECT financial_property_settlement_start_month(:foreign_org,:foreign_property)', ids, actor_key='clerk') is None
+        assert await read_value('SELECT financial_property_settlement_start_month(:org,gen_random_uuid())', ids, actor_key='clerk') is None
+        await mutate(text('UPDATE "user" SET is_active=false WHERE organization_id=:org AND id=:clerk'), ids)
+        assert await read_value(own, ids, actor_key='clerk') is None
+
+
 async def money_fixture(session, seed):
     ids = await scope_fixture(session, seed)
     ids.update({key: uuid.uuid4() for key in ['cost','plan','line','run','document','payment','attempt','person','owner']})
@@ -265,7 +297,7 @@ async def test_strict_financial_children_audit_download_and_job_are_closed(migra
 async def test_scoped_first_creation_and_pause_preserve_reads(migrator_session, scope_seed):
     ids = await fixture(migrator_session, scope_seed)
     async with synthetic_enforcement(scope_seed), client(ids) as api:
-        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'Reviewed', 'accounting_scope_id': str(ids['scope'])}
+        body = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Reviewed', 'accounting_scope_id': str(ids['scope'])}
         result = await api.post('/api/bank-accounts', json=body)
         assert result.status_code == 201, result.text
         ids['new_bank'] = uuid.UUID(result.json()['id'])
@@ -290,16 +322,19 @@ async def test_financial_scope_migration_preserves_rows_and_function_identity(mi
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
     from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.migration_rehearsal import lock_for_rehearsal
     ids = await money_fixture(migrator_session, scope_seed)
     migration = importlib.import_module('migrations.versions.0081_strict_financial_scope')
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         async with synthetic_enforcement(scope_seed):
             with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
+                lock_for_rehearsal(db)
                 with pytest.raises(DBAPIError, match='Retain strict financial scope access'):
                     with db.begin_nested():
                         migration.downgrade()
         with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
+            lock_for_rehearsal(db)
             point = db.begin_nested()
             try:
                 def hashes():

@@ -6,8 +6,8 @@ from sqlalchemy.exc import DBAPIError
 from app.core.db import get_tenant_session
 from tests.test_derived_source_access import actor_session
 from tests.test_property_source_enforcement import synthetic_enforcement, change_mode
-from tests.test_m3_settlement import m3_seed  # noqa: F401
-from tests.test_m7_dunning import m7_seed  # noqa: F401
+from tests.test_m3_settlement import m3_seed as m3_seed
+from tests.test_m7_dunning import m7_seed as m7_seed
 
 pytestmark=pytest.mark.asyncio
 
@@ -25,6 +25,21 @@ async def audience(api,person,actor,caps=('read',)):
     response=await api.post(f'/api/person-data-domains/{domain}/grants',json={'user_id':str(actor),'capabilities':list(caps),'reason_code':'TEAM_ACCESS'},headers={'Idempotency-Key':str(uuid.uuid4())})
     assert response.status_code==201,response.text
     return domain,response.json()['id']
+
+
+async def short_grant(seed,domain,actor,caps):
+    """The administrator grants a window that ends two seconds after this INSERT, by the database clock.
+
+    The expiry is taken inside the INSERT, not computed by the test before a request, so request latency and
+    earlier test steps cannot consume the window; the caller creates it right before the step that needs it (#541).
+    Returns the grant id as text, like the API, and its stored expiry.
+    """
+    async with get_tenant_session(seed['org_a_id']) as db:
+        await actor_session(db,seed['user_a_admin_id'])
+        row=(await db.execute(text("INSERT INTO person_data_grant(organization_id,domain_id,user_id,capabilities,reason_code,granted_by,request_key,expires_at) "
+            "VALUES(:org,:domain,:actor,CAST(:caps AS varchar[]),'TEMPORARY_ACCESS',:admin,gen_random_uuid(),clock_timestamp()+interval '2 seconds') RETURNING id,expires_at"),
+            {'org':seed['org_a_id'],'domain':uuid.UUID(domain),'actor':actor,'admin':seed['user_a_admin_id'],'caps':list(caps)})).one()
+        return str(row.id),row.expires_at
 
 
 async def test_creator_custody_and_publication_never_restore_revoked_access(client_a_admin,client_a_clerk,seed_data):
@@ -134,18 +149,12 @@ async def test_contact_financial_graph_needs_read_and_export_for_every_expected_
 @pytest.mark.parametrize('expire',[False,True])
 async def test_direct_privacy_command_holds_acl_and_rechecks_expiry_after_financial_wait(client_a_admin,seed_data,expire):
     import asyncio
-    from datetime import datetime,timedelta,timezone
     from sqlalchemy.ext.asyncio import create_async_engine
     from tests.conftest import MIGRATOR_URL
     person=await contact(client_a_admin)
     domain,grant=await audience(client_a_admin,person,seed_data['user_a_admin_id'],('read','prepare'))
     if expire:
         assert (await client_a_admin.post(f'/api/person-data-domains/{domain}/grants/{grant}/revoke')).status_code==204
-        result=await client_a_admin.post(f'/api/person-data-domains/{domain}/grants',json={
-            'user_id':str(seed_data['user_a_admin_id']),'capabilities':['read','prepare'],'reason_code':'TEMPORARY_ACCESS',
-            'expires_at':(datetime.now(timezone.utc)+timedelta(seconds=2)).isoformat()},headers={'Idempotency-Key':str(uuid.uuid4())})
-        assert result.status_code==201,result.text
-        grant=result.json()['id']
     org=seed_data['org_a_id']; actor=seed_data['user_a_admin_id']; tasks=[]
     async def apply():
         async with get_tenant_session(org) as db:
@@ -170,6 +179,7 @@ async def test_direct_privacy_command_holds_acl_and_rechecks_expiry_after_financ
             async with get_tenant_session(org) as blocker:
                 await actor_session(blocker,actor)
                 await blocker.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('financial-inputs:'||CAST(:org AS text),0))"),{'org':str(org)})
+                if expire: grant,_=await short_grant(seed_data,domain,actor,('read','prepare'))
                 command=asyncio.create_task(apply());tasks.append(command)
                 await wait_blocked(blocker,'hv-contact-command-race')
                 if expire:
@@ -200,14 +210,14 @@ async def test_person_migration_keeps_custody_and_roundtrips_legacy_without_back
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
     from tests.conftest import MIGRATOR_SYNC_URL
+    from tests.migration_rehearsal import lock_for_rehearsal
     migration=importlib.import_module('migrations.versions.0069_person_source_access')
     person=await contact(client_a_admin)
     engine=create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.begin() as db,Operations.context(MigrationContext.configure(db)):
             # Allow transient autovacuum to finish before exercising the custody guard.
-            db.execute(text("SET LOCAL lock_timeout='5s'"))
-            db.execute(text('LOCK TABLE '+','.join(migration.TABLES)+' IN ACCESS EXCLUSIVE MODE'))
+            lock_for_rehearsal(db, *migration.TABLES)
             assert db.scalar(text('SELECT created_by FROM person WHERE id=:id'),{'id':uuid.UUID(person)})==seed_data['user_a_admin_id']
             with pytest.raises(DBAPIError,match='Retain contact custody'):
                 with db.begin_nested(): migration.downgrade()
@@ -340,16 +350,10 @@ async def test_waiting_raw_cost_rechecks_contact_after_privacy_commit(client_a_a
 
 async def test_person_response_does_not_release_loaded_pii_after_grant_expiry(client_a_admin,client_a_clerk,seed_data,monkeypatch):
     import asyncio
-    from datetime import datetime,timedelta,timezone
     from app.api import persons
     person=await contact(client_a_admin)
     domain,grant=await audience(client_a_admin,person,seed_data['user_a_clerk_id'])
     assert (await client_a_admin.post(f'/api/person-data-domains/{domain}/grants/{grant}/revoke')).status_code==204
-    expiry=datetime.now(timezone.utc)+timedelta(seconds=2)
-    response=await client_a_admin.post(f'/api/person-data-domains/{domain}/grants',json={
-        'user_id':str(seed_data['user_a_clerk_id']),'capabilities':['read'],'reason_code':'TEMPORARY_ACCESS',
-        'expires_at':expiry.isoformat()},headers={'Idempotency-Key':str(uuid.uuid4())})
-    assert response.status_code==201,response.text
     original=persons._outputs
     async def wait_after_loading(db,people):
         assert len(people)==1 and str(people[0].id)==person
@@ -361,6 +365,7 @@ async def test_person_response_does_not_release_loaded_pii_after_grant_expiry(cl
         return await original(db,people)
     monkeypatch.setattr(persons,'_outputs',wait_after_loading)
     async with synthetic_enforcement(seed_data):
+        _,expiry=await short_grant(seed_data,domain,seed_data['user_a_clerk_id'],('read',))
         response=await client_a_clerk.get('/api/persons/'+person)
         assert response.status_code==409,response.text
         assert 'private@example.test' not in response.text

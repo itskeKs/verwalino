@@ -22,7 +22,7 @@ from app.core.live_principal import get_live_admin_db, get_live_writer_db
 
 from app.core.tenant import AuthContext, get_current_user, get_db, require_admin_dep, require_write_dep
 from app.engine.dunning import NOTICE_FORMAT_KEY
-from app.models.dunning_notice import LEASE_SOURCE_KEY, DunningNotice
+from app.models.dunning_notice import LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
 from app.repositories.dunning_notice_repo import DunningNoticeRepository
 from app.repositories.dunning_settings_repo import DunningSettingsRepository
 from app.services.dunning_pdf import render_dunning_pdf
@@ -44,6 +44,12 @@ class DunningSettingsBody(BaseModel):
     fee_level_2: Decimal = Field(ge=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
     fee_level_3: Decimal = Field(ge=0, max_digits=14, decimal_places=2, allow_inf_nan=False)
     default_interest_enabled: bool
+
+
+class DunningSettingsOut(DunningSettingsBody):
+    """GET response: the saved policy plus the read-only base-rate table horizon."""
+
+    base_rate_covered_until: date | None
 
 
 class DunningCreateTenant(BaseModel):
@@ -70,6 +76,14 @@ class DunningCreateOwner(BaseModel):
     reference_date: date | None = None
     grace_days: int = 0
     override_fee: str | None = None
+
+
+class DunningIssueBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    # Explicit per-notice payment-destination selection; required at issue
+    # time when several accounts are eligible (Owner decision on #331).
+    bank_account_id: uuid.UUID | None = None
 
 
 class DunningBatchPreview(BaseModel):
@@ -175,7 +189,7 @@ def _to_out(n: DunningNotice) -> DunningOut:
         interest_amount=str(n.interest_amount),
         interest_snapshot=n.interest_snapshot,
         included_items=(
-            [{key: value for key, value in row.items() if key not in {NOTICE_FORMAT_KEY, LEASE_SOURCE_KEY}} for row in n.included_items]
+            [{key: value for key, value in row.items() if key not in {NOTICE_FORMAT_KEY, LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY}} for row in n.included_items]
             if n.included_items is not None else None
         ),
         status="cancelled" if n.cancelled_at else n.status,
@@ -224,12 +238,20 @@ async def list_dunning_notices(
     return [_to_out(n) for n in items]
 
 
-@router.get("/settings", response_model=DunningSettingsBody)
+@router.get("/settings", response_model=DunningSettingsOut)
 async def dunning_settings(
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await DunningSettingsRepository(db, auth.organization_id).get()
+    repo = DunningSettingsRepository(db, auth.organization_id)
+    settings = await repo.get()
+    return DunningSettingsOut(
+        fee_level_1=settings.fee_level_1,
+        fee_level_2=settings.fee_level_2,
+        fee_level_3=settings.fee_level_3,
+        default_interest_enabled=settings.default_interest_enabled,
+        base_rate_covered_until=await repo.base_rate_covered_until(),
+    )
 
 
 @router.put("/settings", response_model=DunningSettingsBody)
@@ -322,11 +344,15 @@ async def create_dunning_for_owner(
 @router.post("/{dunning_id}/issue", response_model=DunningOut)
 async def issue_dunning_notice(
     dunning_id: uuid.UUID,
+    body: DunningIssueBody | None = None,
     auth: AuthContext = Depends(require_write_dep),
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     svc = DunningService(db, auth.organization_id, auth.user_id)
-    notice = await svc.issue(dunning_id)
+    notice = await svc.issue(
+        dunning_id,
+        bank_account_id=body.bank_account_id if body is not None else None,
+    )
     return _to_out(notice)
 
 

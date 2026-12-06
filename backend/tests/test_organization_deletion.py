@@ -1,5 +1,5 @@
 """Organization erasure preserves immutable records and ends all access."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import asyncio
 import uuid
@@ -10,12 +10,13 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from app.services.organization_deletion_service import ERASURE_SCRUB_COLUMNS
-from tests.test_rent_changes import rent_db, rent_world as base_rent_world, api_client  # noqa: F401
-from tests.test_organization_export import export_store  # noqa: F401
+from tests.test_rent_changes import rent_db as rent_db, rent_world as base_rent_world, api_client  # noqa: F401
+from tests.test_organization_export import export_store as export_store
+from tests.payment_reversal_support import book_then_reverse, payment_clock as payment_clock  # noqa: F401
 
 
 @pytest_asyncio.fixture
-async def rent_world(base_rent_world, rent_db):
+async def rent_world(base_rent_world, rent_db):  # noqa: F811
     rent_db.info['erasure_test_organizations'] = [base_rent_world['org'], base_rent_world['foreign_org']]
     return base_rent_world
 
@@ -150,6 +151,53 @@ async def test_cost_bank_evidence_inherits_retention_without_retaining_unassigne
     assert str(kept.id) == tids[0] and str(kept.cost_entry_id) == cost and kept.amount == -60
 
 
+async def test_reversal_of_an_old_payment_is_retained_to_its_own_deadline_through_cooling_off_and_erasure(
+        rent_world, reserve_erasure_db, payment_clock):
+    from app.services.organization_deletion_service import run_deletion
+    db, w = reserve_erasure_db, rent_world
+    async with api_client(w) as api:
+        bank = await api.post('/api/bank-accounts', json={
+            'property_id': str(w['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Reversal retention bank'})
+        assert bank.status_code == 201, bank.text
+        rent = {'bank_account_id': bank.json()['id'], 'direction': 'IN', 'amount': '700.00', 'value_date': '2016-03-15',
+                'payment_type': 'KALTMIETE', 'tenant_profile_id': str(w['tenant']),
+                'lease_agreement_id': str(w['lease']), 'period_year': 2016, 'period_month': 3}
+        original, storno = await book_then_reverse(
+            api, rent, payment_clock, booked_on='2016-03-16T09:00:00', reversed_on='2026-11-08T09:00:00')
+        spare = await api.post('/api/payments', json=rent)
+        assert spare.status_code == 201, spare.text
+        assert (await api.post(f"/api/payments/{spare.json()['id']}/book")).status_code == 200
+        rows = (await db.execute(text("""SELECT entity,identity,retention_until FROM organization_retention_plan(:org)
+            WHERE entity IN ('payment','person')"""), w)).all()
+        until = {(row.entity, row.identity['id']): row.retention_until for row in rows}
+        # A booked 2016 payment that was not reversed expired with 2024. The Storno of 2026 and the tenant
+        # it names are retained to 2034, and so is the original it requires; the original's stored date is unchanged.
+        assert until['payment', spare.json()['id']] == date(2024, 12, 31)
+        assert until['payment', storno['id']] == until['payment', original['id']] == date(2034, 12, 31)
+        assert until['person', str(w['person'])] == date(2034, 12, 31)
+        assert [await db.scalar(text('SELECT retention_until FROM payment WHERE id=CAST(:id AS uuid)'), {'id': row['id']})
+                for row in (original, storno)] == [date(2024, 12, 31), date(2034, 12, 31)]
+        await db.rollback()
+        preview = await api.post('/api/organizations/deletion')
+        assert preview.status_code == 200, preview.text
+        assert preview.json()['retention']['retained']['payment']['until'] == '2034-12-31'
+        confirmed = await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})
+        assert confirmed.status_code == 200, confirmed.text
+        # Inside the cooling-off period the organization is read-only: no further Storno, no new anchor.
+        refused = await api.post(f"/api/payments/{spare.json()['id']}/reverse")
+        assert refused.status_code == 409, refused.text
+        assert await db.scalar(text('SELECT count(*) FROM payment WHERE reverses_id=CAST(:id AS uuid)'),
+                               {'id': spare.json()['id']}) == 0
+    before = (await db.execute(text('SELECT id,retention_until,value_date,booked_at FROM payment WHERE id=ANY(CAST(:ids AS uuid[])) ORDER BY id'),
+                               {'ids': [original['id'], storno['id']]})).all()
+    await db.rollback()
+    async with db.begin():
+        assert await run_deletion(db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+    assert (await db.execute(text('SELECT id,retention_until,value_date,booked_at FROM payment WHERE id=ANY(CAST(:ids AS uuid[])) ORDER BY id'),
+                             {'ids': [original['id'], storno['id']]})).all() == before
+    assert await db.scalar(text('SELECT last_name FROM person WHERE id=:person'), w) == 'T23 tenant'
+
+
 @pytest.mark.parametrize('scoped', [False, True], ids=['booked', 'scope-bound-vouchers'])
 async def test_erasure_scrubs_imported_bank_dependencies_without_rewriting_vouchers(
         rent_world, reserve_erasure_db, scoped):
@@ -236,6 +284,28 @@ async def test_operator_erasure_removes_an_empty_weg_draft_without_a_runtime_act
     await rent_db.rollback()
 
 
+async def test_erasure_deletes_recorded_ai_provider_confirmations(rent_world, rent_db, export_store):
+    from app.services.ai_settings_service import _cipher
+    from app.services.organization_deletion_service import run_deletion
+    w = rent_world
+    encrypted = _cipher(w['org']).encrypt(b'synthetic-erasure-key').decode()
+    async with rent_db.begin():
+        await rent_db.execute(text('INSERT INTO organization_ai_settings (organization_id,encrypted_api_key) VALUES (:org,:key)'),
+                              {'org': w['org'], 'key': encrypted})
+        await rent_db.execute(text("INSERT INTO organization_ai_confirmation (organization_id,confirmed_by_user_id,provider,base_url,text_version)"
+                                   " VALUES (:org,:admin,'openai',NULL,'1')"), {'org': w['org'], 'admin': w['admin']})
+    async with api_client(w) as api:
+        assert (await api.post('/api/organizations/deletion')).status_code == 200
+        assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
+    async with rent_db.begin():
+        await rent_db.execute(text("SELECT set_config('app.current_user_id','',true)"))
+        assert await run_deletion(rent_db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+    assert await rent_db.scalar(text('SELECT count(*) FROM organization_ai_confirmation WHERE organization_id=:org'), w) == 0
+    assert await rent_db.scalar(text('SELECT count(*) FROM organization_ai_settings WHERE organization_id=:org'), w) == 0
+    assert await rent_db.scalar(text('SELECT status FROM organization_deletion WHERE organization_id=:org'), w) == 'deleted_pending_retention'
+    await rent_db.rollback()
+
+
 @pytest.mark.parametrize('scoped', [False, True], ids=['unscoped', 'immutable-scope-bindings'])
 async def test_erasure_keeps_payment_retention_conditional_with_or_without_scope_bindings(
         rent_world, reserve_erasure_db, app_rw_session, scoped):
@@ -247,10 +317,10 @@ async def test_erasure_keeps_payment_retention_conditional_with_or_without_scope
     async with api_client(w) as api:
         prop = await api.post('/api/properties', json={'name': 'Disposable reserve property', 'management_type': 'WEG'})
         assert prop.status_code == 201, prop.text
-        bank = await api.post('/api/bank-accounts', json={'property_id': prop.json()['id'], 'account_type': 'LAUFEND', 'label': 'Reserve erasure bank'})
+        bank = await api.post('/api/bank-accounts', json={'property_id': prop.json()['id'], 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Reserve erasure bank'})
         assert bank.status_code == 201, bank.text
         rent_bank = await api.post('/api/bank-accounts', json={
-            'property_id': str(w['property']), 'account_type': 'LAUFEND', 'label': 'Draft rent bank'})
+            'property_id': str(w['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Draft rent bank'})
         assert rent_bank.status_code == 201, rent_bank.text
         cost = await rent_db.scalar(text("""INSERT INTO cost_entry(organization_id,property_id,cost_category_id,
             cost_category_plan_version,invoice_date,service_period_from,service_period_to,gross_amount,
@@ -437,6 +507,7 @@ async def test_registered_resolution_scrubs_retained_meeting_and_agenda_text(ren
             'agenda_item_id': agenda.json()['id'], 'wording': 'Retained legal wording',
             'votes_yes': 5, 'votes_no': 0, 'votes_abstain': 0, 'result': 'ANGENOMMEN'})
         assert resolution.status_code == 201, resolution.text
+        assert (await api.post(f'/api/meetings/{mid}/hold')).status_code == 200
         entry = await api.post(f"/api/meetings/resolutions/{resolution.json()['id']}/register")
         assert entry.status_code == 201, entry.text
         assert (await api.post('/api/organizations/deletion')).status_code == 200
@@ -879,7 +950,8 @@ async def test_retention_catalog_classifies_every_organization_table(rent_db):
         'conditional', 'false')
     for name in ('person_data_domain', 'person_data_grant', 'property_data_domain', 'property_data_grant',
                  'dunning_scope_context', 'property_source_admission', 'special_levy', 'special_levy_allocation',
-                 'reserve_ledger_entry'):
+                 'special_levy_allocation_supersession', 'reserve_ledger_entry', 'settlement_run_resolution',
+                 'settlement_run_recipient'):
         assert by_name[name] == 'retain', name
     assert by_name['sepa_mandate'] == 'delete'
     await rent_db.execute(text('CREATE TRIGGER immutable_probe BEFORE DELETE ON sepa_mandate FOR EACH ROW EXECUTE FUNCTION protect_scope_evidence()'))

@@ -30,6 +30,21 @@ from app.services.bank_import_service import BankImportService
 
 router = APIRouter(prefix="/api/bank-accounts", tags=["bank_accounts"])
 
+IBAN_REQUIRED = "Ein laufendes Konto braucht eine IBAN."
+IBAN_BLANK = "Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das Konto keine IBAN hat."
+
+
+def clean_iban(value: str | None, *, required: bool = False) -> str | None:
+    """The one IBAN rule of this API: stored trimmed, never blank, mandatory where ``required``."""
+    cleaned = value.strip() if value is not None else None
+    if cleaned:
+        return cleaned
+    if required:
+        raise HTTPException(422, {"code": "bank_account_iban_required", "field": "iban", "message": IBAN_REQUIRED})
+    if value is None:
+        return None
+    raise HTTPException(422, {"code": "bank_account_iban_blank", "field": "iban", "message": IBAN_BLANK})
+
 
 # ---------------------------------------------------------------------------
 # Schemas
@@ -63,6 +78,7 @@ class BankAccountUpdate(BaseModel):
 class BankAccountOut(BaseModel):
     is_active: bool
     property_name: str | None = None
+    accounting_scope_label: str | None = None
     id: str
     organization_id: str
     property_id: str
@@ -119,10 +135,11 @@ class BankTransactionPageOut(BaseModel):
     next_offset: int | None
 
 
-def _to_out(a: BankAccount, property_name: str | None = None) -> BankAccountOut:
+def _to_out(a: BankAccount, property_name: str | None = None, scope_label: str | None = None) -> BankAccountOut:
     return BankAccountOut(
         is_active=a.is_active,
         property_name=property_name,
+        accounting_scope_label=scope_label,
         id=str(a.id),
         organization_id=str(a.organization_id),
         property_id=str(a.property_id),
@@ -145,7 +162,7 @@ async def list_bank_accounts(
 ):
     repo = BankAccountRepository(db, auth.organization_id)
     items = await repo.list_with_property_names(property_id)
-    return [_to_out(account, name) for account, name in items]
+    return [_to_out(account, name, scope_label) for account, name, scope_label in items]
 
 
 @router.get("/{account_id}", response_model=BankAccountOut)
@@ -158,7 +175,7 @@ async def get_bank_account(
     account = await repo.get_by_id(account_id)
     if account is None:
         raise HTTPException(status_code=404, detail="Bank account not found")
-    return _to_out(account)
+    return _to_out(account, scope_label=await repo.scope_label(account.id))
 
 
 @router.post("", response_model=BankAccountOut, status_code=201)
@@ -174,19 +191,20 @@ async def create_bank_account(
             detail=f"account_type must be one of {sorted(valid_types)}",
         )
 
+    iban = clean_iban(body.iban, required=body.account_type == "LAUFEND")
     repo = BankAccountRepository(db, auth.organization_id)
     account = BankAccount(
         organization_id=auth.organization_id,
         property_id=uuid.UUID(body.property_id),
         account_type=body.account_type,
         label=body.label,
-        iban=body.iban,
+        iban=iban,
         bic=body.bic,
         bank_name=body.bank_name,
     )
     await FinancialScopeService(db, auth.organization_id, auth.user_id).prepare_new(account, body.accounting_scope_id)
     account = await repo.create(account)
-    return _to_out(account)
+    return _to_out(account, scope_label=await repo.scope_label(account.id))
 
 
 @router.patch("/{account_id}", response_model=BankAccountOut)
@@ -196,6 +214,9 @@ async def update_bank_account(
     auth: AuthContext = Depends(require_write_dep),
     db: AsyncSession = Depends(get_live_writer_db),
 ):
+    updates = body.model_dump(exclude_unset=True)
+    if updates.get("iban") is not None:
+        updates["iban"] = clean_iban(updates["iban"])
     context = FinancialScopeService(db, auth.organization_id, auth.user_id)
     await context.lock_inputs()
     repo = BankAccountRepository(db, auth.organization_id)
@@ -206,7 +227,6 @@ async def update_bank_account(
     if not await db.scalar(text("SELECT property_source_permitted(:org,'property',:property,'prepare')"),
             {"org": auth.organization_id, "property": account.property_id}):
         raise HTTPException(404, "Bank source preparation access unavailable")
-    updates = body.model_dump(exclude_unset=True)
     for key, value in updates.items():
         setattr(account, key, value)
     try:
@@ -215,7 +235,7 @@ async def update_bank_account(
         if getattr(exc.orig, "sqlstate", None) == "23514":
             raise HTTPException(409, "Used bank account details cannot be rewritten; create a new account instead") from exc
         raise
-    return _to_out(account)
+    return _to_out(account, scope_label=await repo.scope_label(account.id))
 
 
 @router.get("/{account_id}/transactions", response_model=BankTransactionPageOut)

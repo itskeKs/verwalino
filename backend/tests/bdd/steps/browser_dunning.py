@@ -23,6 +23,7 @@ def unpaid_four_digit_rent(world, seed_data):
     unpaid_rent(world, seed_data)
     response = world.act("PATCH", f"/api/leases/{world.data['leases'][0]['id']}", json={"base_rent": "1234.56"})
     assert response.status_code == 200, world.describe_response()
+    bank_account(world)
 
 
 @when("the manager creates a January notice as of 2 March 2026 with automatic interest")
@@ -61,7 +62,7 @@ async def _browser_notice(browser_world, period_start, period_end, cutoff):
     data = browser_world.world.data
     await browser_world.visit("/mahnungen")
     await button(page, "+ Neue Mahnung").click()
-    await field(page, "Empfaengertyp *").select_option("tenant")
+    await field(page, "Empfängertyp *").select_option("tenant")
     await browser_world.select("Mieter *", data["tenants"][0]["id"])
     await browser_world.select("Mietvertrag *", data["leases"][0]["id"])
     for label, value in (("Zeitraum von *", period_start), ("Zeitraum bis *", period_end), ("Stichtag", cutoff)):
@@ -74,11 +75,11 @@ async def _browser_notice(browser_world, period_start, period_end, cutoff):
 
 
 async def interest_amounts(browser):
-    await browser.row("Verzugszinsen", "3.64 EUR")
-    await browser.row("Mahngebühr", "3.00 EUR")
-    await browser.row("Gesamtsumme", "106.64 EUR")
+    await browser.row("Verzugszinsen", "3,64 €")
+    await browser.row("Mahngebühr", "3,00 €")
+    await browser.row("Gesamtsumme", "106,64 €")
     await expect(browser.page.get_by_role("heading", name="Eingefrorene Zinsberechnung", exact=True)).to_be_visible()
-    await expect(browser.page.get_by_text("Stichtag:", exact=False).filter(has_text="2026-10-31")).to_be_visible()
+    await expect(browser.page.get_by_text("Stichtag:", exact=False).filter(has_text="31.10.2026")).to_be_visible()
 
 
 @then("the reloaded notice shows 3.64 EUR interest and 106.64 EUR in total")
@@ -116,8 +117,8 @@ async def readable_issued_amounts(browser_world):
         if width == 360:
             await expect(page.locator("aside")).to_have_count(0)
         for title, amounts in (
-            ("Eingefrorene Zinsberechnung", ["1234.56 EUR", "11.66 EUR"]),
-            ("Rueckstandsaufstellung", ["1234.56 EUR"]),
+            ("Eingefrorene Zinsberechnung", ["1.234,56 €", "11,66 €"]),
+            ("Rückstandsaufstellung", ["1.234,56 €"]),
         ):
             card = page.locator(".card").filter(has=page.get_by_role("heading", name=title, exact=True))
             table = card.get_by_role("table").first
@@ -140,7 +141,7 @@ async def readable_issued_amounts(browser_world):
 @browser_step
 async def readable_issue_time(browser_world):
     row = browser_world.page.get_by_role("row").filter(has=browser_world.page.get_by_role("cell", name="Ausgestellt am", exact=True))
-    await expect(row.get_by_role("cell").nth(1)).to_have_text(re.compile(r"^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$"))
+    await expect(row.get_by_role("cell").nth(1)).to_have_text(re.compile(r"^\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2} Uhr$"))
     value = await row.get_by_role("cell").nth(1).inner_text()
     await expect(browser_world.page.get_by_text(f"Ausgestellt am: {value}", exact=True)).to_be_visible()
 
@@ -170,9 +171,11 @@ async def interest_pdf(browser_world):
         await popup.close()
 
 
-@given("a rental agreement with receipts in two separate accounting scopes")
+@given("a rental agreement of 850 EUR rent with receipts in two separate accounting scopes")
 def scoped_rent(world, seed_data):
-    rental(world, seed_data)
+    rental(world, seed_data, advance="0.00")
+    response = world.act("PATCH", f"/api/leases/{world.data['leases'][0]['id']}", json={"base_rent": "850.00"})
+    assert response.status_code == 200, world.describe_response()
     first = world.data["scope"]
     second = create_scope(world, world.data["user_id"], "Zweiter Mietkreis")
     for scope, amount in ((first, "100.00"), (second, "900.00")):
@@ -198,7 +201,8 @@ async def shortcut(browser_world):
     await field(page, "Zeitraum bis *").fill("2026-12-31")
     await browser_world.scope()
     await button(page, "Offene Posten laden").click()
-    await expect(page.get_by_text("10100.00 EUR offen", exact=True)).to_be_visible()
+    # 12 x 850,00 € owed, 100,00 € paid into the first scope's account and 900,00 € into the second one's.
+    await expect(page.get_by_text("9.200,00 € offen", exact=True)).to_be_visible()
     await page.get_by_role("link", name="Mahnung erstellen", exact=True).click()
     await expect(page.get_by_role("heading", name="Neue Mahnung anlegen", exact=True)).to_be_visible()
 
@@ -224,16 +228,17 @@ async def scope_retained(browser_world):
 @when("the manager creates the scoped notice")
 @browser_step
 async def create_scoped_notice(browser_world):
-    await field(browser_world.page, "Mahngebuehr (Override)").fill("0")
+    await field(browser_world.page, "Mahngebühr (Override)").fill("0")
     await submit(browser_world, "Mahnung erstellen", "/api/dunning/tenant")
     await expect(button(browser_world.page, "Entwurf verwerfen")).to_be_visible()
     browser_world.world.data["notice_url"] = browser_world.page.url
 
 
-@then("the notice shows only the first scope's outstanding rent")
+@then("the notice demands what the lease owes in total")
 @browser_step
 async def scoped_amount(browser_world):
-    await browser_world.row("Hauptforderung (Rueckstand)", "10100.00 EUR")
+    # 12 x 850,00 € owed - 1.000,00 € paid for June: the 150,00 € June did not need settle the oldest month (#806).
+    await browser_world.row("Hauptforderung (Rückstand)", "9.200,00 €")
 
 
 @when('the manager confirms "Entwurf verwerfen"')
@@ -289,8 +294,8 @@ async def preview_candidates(browser_world):
     for index, person in enumerate(browser_world.world.data["people"]):
         row = batch.get_by_role("row").filter(has_text=person.name)
         await expect(row.get_by_role("checkbox")).not_to_be_checked()
-        await expect(row.get_by_role("cell").nth(2)).to_have_text("850.00 EUR")
-        await expect(row).to_contain_text("6.23 EUR")
+        await expect(row.get_by_role("cell").nth(2)).to_have_text("850,00 €")
+        await expect(row).to_contain_text("6,23 €")
     await expect(button(batch, "Auswahl bestätigen")).to_be_disabled()
 
 
@@ -315,7 +320,7 @@ async def confirm_batch(browser):
     await button(batch, "Alle geeigneten Rückstände auswählen").click()
     await button(batch, "Auswahl bestätigen").click()
     dialog = browser.page.get_by_role("dialog", name="Mahnentwürfe anlegen", exact=True)
-    await expect(dialog).to_contain_text("3 Mahnentwürfe: Hauptforderung 2550.00 EUR; Gesamtsumme 2568.69 EUR.")
+    await expect(dialog).to_contain_text("3 Mahnentwürfe: Hauptforderung 2.550,00 €; Gesamtsumme 2.568,69 €.")
     return dialog
 
 
@@ -338,7 +343,7 @@ async def no_notices(browser_world):
     await browser_world.visit("/mahnungen")
     await browser_world.page.reload()
     settled = browser_world.page.get_by_text("Keine Mahnungen vorhanden.", exact=True).or_(
-        browser_world.page.get_by_role("columnheader", name="Empfaenger", exact=True)
+        browser_world.page.get_by_role("columnheader", name="Empfänger", exact=True)
     )
     await expect(settled).to_be_visible()
     await expect(browser_world.page.get_by_role("alert")).to_have_count(0)
@@ -369,8 +374,8 @@ async def batch_history(browser_world):
         await expect(row.get_by_text("Entwurf", exact=True)).to_be_visible()
         await row.get_by_role("link", name="Details", exact=True).click()
         await browser_world.row("Status", "Entwurf")
-        await browser_world.row("Hauptforderung (Rueckstand)", "850.00 EUR")
-        await browser_world.row("Verzugszinsen", "6.23 EUR")
+        await browser_world.row("Hauptforderung (Rückstand)", "850,00 €")
+        await browser_world.row("Verzugszinsen", "6,23 €")
 
 
 @given(parsers.parse("April rent of 700 EUR with {paid:d} EUR paid on 7 April 2026"))
@@ -451,6 +456,10 @@ async def explicit_april_interest_start(browser_world):
             text = " ".join(part.extract_text() or "" for part in pdf.pages)
         assert re.search(r"Zinsbeginn:\s*08\.04\.2026", text), text
         assert "07.04.2026" in text and re.search(r"0[.,]02", text), text
+        # The issued document identifies the tenancy and the payment destination.
+        assert "Wohnung 1" in text, text
+        assert "Sonnenhof" in text, text
+        assert "DE02120300000000202051" in text, text
     finally:
         await popup.close()
     for width in (1280, 360):
@@ -472,13 +481,25 @@ def april_unit_use(world, usage):
 def _set_interest(world):
     path = "/api/dunning/settings"
     settings = world.act("GET", path).json()
-    response = world.act("PUT", path, json={**settings, "default_interest_enabled": True})
+    body = {key: value for key, value in settings.items() if key != "base_rate_covered_until"}
+    response = world.act("PUT", path, json={**body, "default_interest_enabled": True})
     assert response.status_code == 200, world.describe_response()
 
 
 @given("the organization enables automatic dunning interest")
 def enable_automatic_interest(world, reset_dunning_settings):
     _set_interest(world)
+
+
+@when("the administrator opens the dunning settings")
+def open_dunning_settings(world):
+    world.act("GET", "/api/dunning/settings")
+
+
+@then("the settings report the base rate is covered until the end of 2026")
+def base_rate_coverage(world):
+    assert world.response.status_code == 200, world.describe_response()
+    assert world.response.json()["base_rate_covered_until"] == "2026-12-31"
 
 
 @when("the administrator saves reminder fees of 0, 3 and 4 EUR and enables interest")
@@ -545,6 +566,79 @@ def issued_premium(world, premium):
     assert "07.04.2026" in text
 
 
+def premium_rule_sentence(premium):
+    """The sentence of the letter and the detail page; the premium of a commercial unit is 9, of any other 5."""
+    head = "Der Aufschlag richtet sich nach der Nutzung der Einheit: "
+    if premium == 9:
+        return (head + "Die Einheit wird gewerblich genutzt, deshalb wurden 9 Prozentpunkte angewendet "
+                "(Annahme: kein Verbraucher). Für jede andere Einheit gelten 5 Prozentpunkte.")
+    return (head + "Die Einheit wird nicht gewerblich genutzt, deshalb wurden 5 Prozentpunkte angewendet. "
+            "Für eine gewerblich genutzte Einheit gelten 9 Prozentpunkte (Annahme: kein Verbraucher).")
+
+
+def pdf_words(content):
+    with pdfplumber.open(io.BytesIO(content)) as pdf:
+        return " ".join(" ".join((part.extract_text() or "").split()) for part in pdf.pages)
+
+
+@then(parsers.parse("the issued PDF states that the {premium:d} point premium follows from the unit's usage"))
+def issued_premium_rule(world, premium):
+    response = world.act("GET", f"/api/dunning/{world.data['second_reminder']['id']}/pdf")
+    assert response.status_code == 200, world.describe_response()
+    assert premium_rule_sentence(premium) in pdf_words(response.content)
+
+
+@then("the notice detail records the unit's usage as the rule of the premium")
+def premium_rule_in_the_detail(world):
+    response = world.act("GET", f"/api/dunning/{world.data['second_reminder']['id']}")
+    assert response.status_code == 200, world.describe_response()
+    assert response.json()["interest_snapshot"]["premium_rule"] == "unit_usage"
+
+
+@then(parsers.parse("the notice detail shows {interest} EUR interest and names {premium:d} percentage points "
+                    "and the unit's usage as the rule"))
+@browser_step
+async def notice_detail_premium_rule(browser_world, interest, premium):
+    page = browser_world.page
+    await page.reload()
+    await expect(page.get_by_text("Ausgestellt", exact=True).first).to_be_visible()
+    await browser_world.row("Verzugszinsen", f"{interest} €")
+    card = page.locator(".card").filter(has=page.get_by_role("heading", name="Eingefrorene Zinsberechnung", exact=True))
+    if os.environ.get("VERWALINO_CAPTURE_DESIGN") == "1":
+        directory = Path(__file__).resolve().parents[4] / "docs/assets/design/dunning-premium-rule"
+        directory.mkdir(exist_ok=True)
+        for width in (1280, 360):
+            await page.set_viewport_size({"width": width, "height": 900})
+            await card.scroll_into_view_if_needed()
+            await page.screenshot(path=str(directory / f"after-{premium}-points-{width}.png"), full_page=True)
+    for width in (1280, 360):
+        await page.set_viewport_size({"width": width, "height": 900})
+        await card.scroll_into_view_if_needed()
+        paragraph = 2 if premium == 9 else 1
+        await expect(card.get_by_text(f"Basiszinssatz + {premium} Prozentpunkte (§ 288 Abs. {paragraph} BGB)", exact=True)).to_be_visible()
+        await expect(card.get_by_text(premium_rule_sentence(premium), exact=True)).to_be_visible()
+        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Page overflows at {width} px"
+    await page.set_viewport_size({"width": 1280, "height": 900})
+
+
+@then(parsers.parse("the PDF of the notice names {premium:d} percentage points and the unit's usage as the rule"))
+@browser_step
+async def notice_pdf_premium_rule(browser_world, premium):
+    page = browser_world.page
+    async with page.expect_popup() as opened:
+        await button(page, "PDF herunterladen").click()
+    popup = await opened.value
+    try:
+        await popup.wait_for_load_state()
+        response = await browser_world.context.request.get(popup.url)
+        assert response.status == 200
+        text = pdf_words(await response.body())
+        assert f"Basiszinssatz + {premium} Prozentpunkte" in text, text
+        assert premium_rule_sentence(premium) in text, text
+    finally:
+        await popup.close()
+
+
 @then("the rent account lists the issued interest separately from the open rent")
 @browser_step
 async def informational_ledger(browser_world):
@@ -554,7 +648,7 @@ async def informational_ledger(browser_world):
     notice_row = page.get_by_role("row").filter(has_text="Stufe 2")
     await expect(notice_row).to_contain_text("3,64")
     await expect(notice_row).to_contain_text("3,00")
-    await browser_world.row("Saldo", "100.00 EUR")
+    await browser_world.row("Saldo", "100,00 €")
 
 
 @when("the manager opens that lease account without an accounting scope")

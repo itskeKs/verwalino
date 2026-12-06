@@ -5,9 +5,9 @@ import pytest
 from sqlalchemy import text
 from app.core.db import get_worker_tenant_session
 from app.repositories.declaration_import_repo import DeclarationImportRepository
-from tests.test_financial_scope_boundary import worker_tenant,scope_seed  # noqa: F401
-from tests.test_declaration_import_api import isolated_document_store,enable_declaration_imports  # noqa: F401
-from tests.test_invoice_source_custody import store,upload  # noqa: F401
+from tests.test_financial_scope_boundary import worker_tenant as worker_tenant,scope_seed as scope_seed
+from tests.test_declaration_import_api import isolated_document_store as isolated_document_store,enable_declaration_imports as enable_declaration_imports
+from tests.test_invoice_source_custody import store as store,upload
 from tests.test_scoped_account_statements import client,mutate
 from tests.test_scope_payment_reconciliation import read_value
 from tests.test_source_security_lifecycle import accepted,status,transition,transition_body
@@ -71,7 +71,7 @@ async def test_real_activated_portfolio_scopes_and_revoked_effects(migrator_sess
             scope=await create(admin,'/api/accounting-scopes',{'property_id':properties[0],'management_mandate_id':mandate['id'],
                 'scope_type':kind,'label':'Qualification '+kind,'valid_from':'2025-01-01','whole_property':True,'units':[]})
             scopes.append(scope['id'])
-            bank_body={'property_id':properties[0],'account_type':'LAUFEND','label':kind+' account','accounting_scope_id':scope['id']}
+            bank_body={'property_id':properties[0],'account_type':'LAUFEND','iban':'DE89370400440532013000','label':kind+' account','accounting_scope_id':scope['id']}
             assert (await admin.post('/api/bank-accounts',json=bank_body)).status_code==404
             await create(admin,f"/api/accounting-scopes/{scope['id']}/grants",{'user_id':str(ids['actor']),
                 'capabilities':['read','prepare','confirm','approve','send','export'],'reason':'Explicit financial authority'})
@@ -96,7 +96,7 @@ async def test_real_activated_portfolio_scopes_and_revoked_effects(migrator_sess
         assert await page_ids(clerk,'/api/accounting-scopes/page',{'property_id':properties[0],'capability':'approve'})==[]
         assert (await clerk.get(f'/api/accounting-scopes/{scopes[1]}')).status_code==404
         assert (await clerk.get(f'/api/bank-accounts/{banks[1]}')).status_code==404
-        forged={'property_id':properties[0],'account_type':'LAUFEND','label':'Forged sphere','accounting_scope_id':scopes[1]}
+        forged={'property_id':properties[0],'account_type':'LAUFEND','iban':'DE89370400440532013000','label':'Forged sphere','accounting_scope_id':scopes[1]}
         assert (await clerk.post('/api/bank-accounts',json=forged)).status_code==404
         payment={'bank_account_id':banks[0],'direction':'IN','amount':'100.00','value_date':'2025-06-01',
             'payment_type':'HAUSGELD_VORSCHUSS','owner_profile_id':owner['id']}

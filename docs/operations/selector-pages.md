@@ -49,16 +49,15 @@ responses; affected frontend modules passed 32 tests. Lint/build passed (the
 existing approximately 569 kB bundle warning remains). Independent review found
 no additional paging issue. Synthetic browser checks passed for 50→55 unique
 rows, user list, empty contact search, selected property retention and 390 px
-mobile layout; see `docs/acceptance/evidence/b1-selectors-browser.json`.
+mobile layout.
 
-Reproduce with the disposable pytest seed, then run
-`scripts/acceptance/b1_selectors_fixture.py` using the required disposable database
-settings. This fixture refuses other database targets. Run the API on localhost
-18000 and Vite from the frontend directory on localhost 13000 with its API proxy
-pointing to 18000. Run `scripts/acceptance/b1_selectors_browser.cjs` with
-`HV_PLAYWRIGHT_PACKAGE` and `HV_CHROMIUM_EXECUTABLE` pointing to existing installed
-runtimes. Screenshots stay in `/tmp/hv-b1-acceptance` by default. No installation,
-deployment or external account is required.
+Reproduce with the disposable pytest seed and
+`make test-browser PYTEST_ARGS="-q -k property_listing"`: the journey in
+`features/property_listing.feature` creates the 55 equal-name properties through
+the API World and drives the real UI for the paging, the bounded bank-account filter
+with its retained selection and the empty contact search; the user list is covered by
+`features/user_creation.feature`. No installation, deployment or external account is
+required.
 
 ## Deleting unused erroneous entries
 
@@ -93,6 +92,11 @@ edit/end management mandates, but cannot rewrite a definition already
 bound by financial scopes (409). This does not concern SEPA mandates.
 Properties have optional **Baujahr** (year built) and **Gesamtfläche (m²)** (total area); the area is stored as
 Decimal, not invented from units. Empty entries remain unknown.
+The **PLZ** of a property is five digits or empty, stored trimmed. Creating or changing it to anything else answers
+422 with `{code: "property_zip_code_invalid", field: "zip_code", message}`; the form shows “PLZ ungültig: Eine
+Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.” under the field and keeps every other entry. A PLZ saved
+before the rule stays as it is until it is changed (`PUT` with the unchanged value passes). The CSV master data import
+reports a wrong PLZ on its line in the preview (`zip_code`); no other address field is checked.
 The [UI-only acceptance](../../DEPLOY.md#editable-master-metadata-t55-local-head-0136) verifies the real
 rename, 1984 / 1.234,56 m² and unchanged sources after desktop/phone reload.
 

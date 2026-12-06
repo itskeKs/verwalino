@@ -24,9 +24,88 @@ defaults:
 
 jobs:
   backend-shards:
-    name: Backend shard ${{ matrix.shard }}/4
+    name: Backend shard ${{ matrix.shard }}/6
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    services:
+      mailpit:
+        image: axllent/mailpit:v1.32.0@sha256:0790692be935ea4420d085694f7985b1f692ca6a8771ab0e0bd8ba75ac180498
+        ports:
+          - 1025:1025
+          - 8025:8025
+        options: >-
+          --health-cmd="/mailpit readyz"
+          --health-interval=2s --health-timeout=2s --health-retries=15
+    env:
+      # uv run must never rewrite uv.lock in CI.
+      UV_LOCKED: "1"
+      HV_SMTP_HOST: "127.0.0.1"
+      HV_SMTP_PORT: "1025"
+      HV_SMTP_SECURITY: "plain"
+      HV_SMTP_FROM: "verwaltung@example.invalid"
+      HV_SMTP_USERNAME: ""
+      HV_SMTP_PASSWORD: ""
+      VERWALINO_MAILPIT_API: "http://127.0.0.1:8025"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # The runtime packages of the production image (Dockerfile): WeasyPrint's
+      # pango/cairo, plus the PDF renderer (pdftoppm, pdftotext) and qpdf that the
+      # page rendering of the model reading paths calls as subprocesses.
+      - name: Install system libraries
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libcairo2
+          libgdk-pixbuf-2.0-0 libffi8 fonts-dejavu-core shared-mime-info
+          poppler-utils qpdf
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.7"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --locked --extra dev --extra ops
+
+      # The same disposable test database as on a developer machine: the compose
+      # file names the container infra-postgres-1, mounts infra/db/init.sql for the
+      # application roles and publishes 127.0.0.1:55432, the only address the
+      # destructive test harness accepts (backend/app/core/declaration_test_database.py).
+      # Tests such as test_deployment_upgrade.py address the container by that name.
+      # Each matrix job has its own hosted VM, Postgres and Mailpit: fixed names
+      # and ports never share a host or database across shards.
+      - name: Start test database
+        run: docker compose -f infra/docker-compose.declaration-test.yml up -d --wait postgres
+
+      - name: Backend tests (pytest shard)
+        run: |
+          cp backend/.test_durations backend/test-durations-${{ matrix.shard }}.json
+          make test-backend PYTEST_ARGS="-q -p no:randomly --splits 6 --group ${{ matrix.shard }} --splitting-algorithm least_duration --durations-path test-durations-${{ matrix.shard }}.json --store-durations --clean-durations"
+
+      - name: Upload shard duration measurements
+        if: always() && hashFiles(format('backend/test-durations-{0}.json', matrix.shard)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-durations-${{ matrix.shard }}
+          path: backend/test-durations-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  # The hosted API scenarios are their own matrix job, so that their run time does not add to the
+  # pytest shard of the same number: that sum came close to the 30-minute limit of one job.
+  # The selection is the one the shard step ran: the same split of tests/bdd with the committed timings.
+  backend-hosted:
+    name: Backend hosted scenarios ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -54,16 +133,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      # The runtime packages of the production image (Dockerfile): WeasyPrint's
-      # pango/cairo, plus the PDF renderer (pdftoppm, pdftotext), qpdf and
-      # tesseract with German data that visual extraction, OCR and the
-      # declaration pipeline call as subprocesses.
       - name: Install system libraries
         run: >-
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libcairo2
           libgdk-pixbuf-2.0-0 libffi8 fonts-dejavu-core shared-mime-info
-          poppler-utils qpdf tesseract-ocr tesseract-ocr-deu
+          poppler-utils qpdf
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
@@ -75,30 +150,11 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --locked --extra dev --extra ops --extra ocr
+        run: uv sync --locked --extra dev --extra ops
 
-      # The same disposable test database as on a developer machine: the compose
-      # file names the container infra-postgres-1, mounts infra/db/init.sql for the
-      # application roles and publishes 127.0.0.1:55432, the only address the
-      # destructive test harness accepts (backend/app/core/declaration_test_database.py).
-      # Tests such as test_deployment_upgrade.py address the container by that name.
-      # Each matrix job has its own hosted VM, Postgres and Mailpit: fixed names
-      # and ports never share a host or database across shards.
+      # Same disposable database and Mailpit as the pytest shards, one set per matrix job.
       - name: Start test database
         run: docker compose -f infra/docker-compose.declaration-test.yml up -d --wait postgres
-
-      - name: Backend tests (pytest shard)
-        run: |
-          cp backend/.test_durations backend/test-durations-${{ matrix.shard }}.json
-          make test-backend PYTEST_ARGS="-q -p no:randomly --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration --durations-path test-durations-${{ matrix.shard }}.json --store-durations --clean-durations"
-
-      - name: Upload shard duration measurements
-        if: always() && hashFiles(format('backend/test-durations-{0}.json', matrix.shard)) != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-test-durations-${{ matrix.shard }}
-          path: backend/test-durations-${{ matrix.shard }}.json
-          if-no-files-found: error
 
       - name: Hosted API scenarios (Postgres and Mailpit)
         env:
@@ -122,7 +178,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libcairo2
           libgdk-pixbuf-2.0-0 libffi8 fonts-dejavu-core shared-mime-info
-          poppler-utils qpdf tesseract-ocr tesseract-ocr-deu
+          poppler-utils qpdf
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v7
@@ -134,7 +190,7 @@ jobs:
 
       - name: Install backend dependencies
         working-directory: backend
-        run: uv sync --locked --extra dev --extra ops --extra ocr
+        run: uv sync --locked --extra dev --extra ops
 
       - name: Lint (ruff)
         run: make lint-backend
@@ -147,15 +203,15 @@ jobs:
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/runtime-venv
         run: |
-          uv sync --locked --no-dev --extra ops --extra ocr
-          uv run --locked --no-dev --extra ops --extra ocr python -c 'import importlib, pathlib; ps = [p.with_suffix("").parts for p in sorted(pathlib.Path("app").rglob("*.py"))]; [importlib.import_module(".".join(q[:-1] if q[-1] == "__init__" else q)) for q in ps]'
+          uv sync --locked --no-dev --extra ops
+          uv run --locked --no-dev --extra ops python -c 'import importlib, pathlib; ps = [p.with_suffix("").parts for p in sorted(pathlib.Path("app").rglob("*.py"))]; [importlib.import_module(".".join(q[:-1] if q[-1] == "__init__" else q)) for q in ps]'
 
       - name: Verify every backend test belongs to exactly one shard
         run: |
           python3 -B scripts/test-backend-shards.py
           source scripts/test-env.sh
           cd backend
-          uv run --locked --extra dev --extra ops --extra ocr python ../scripts/backend_test_shards.py check 4
+          uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 6
 
       - name: Installer contract tests
         run: make test-installer
@@ -171,10 +227,10 @@ jobs:
             caddy:2.10.2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 
   # Keep the branch-protection context stable and fail closed on failed,
-  # skipped or cancelled dependencies, covering ruff and every test shard.
+  # skipped or cancelled dependencies, covering ruff, every pytest shard and every hosted scenario job.
   backend:
     name: Backend (ruff, pytest)
-    needs: [backend-shards, backend-checks]
+    needs: [backend-shards, backend-hosted, backend-checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -182,8 +238,9 @@ jobs:
       - name: Require all backend shards
         env:
           SHARD_RESULT: ${{ needs.backend-shards.result }}
+          HOSTED_RESULT: ${{ needs.backend-hosted.result }}
           CHECK_RESULT: ${{ needs.backend-checks.result }}
-        run: test "$SHARD_RESULT" = success && test "$CHECK_RESULT" = success
+        run: test "$SHARD_RESULT" = success && test "$HOSTED_RESULT" = success && test "$CHECK_RESULT" = success
 
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -198,7 +255,7 @@ jobs:
       # Main runs publish a complete refresh candidate, never write to the
       # repository. A maintainer reviews and commits the downloaded file.
       - name: Merge duration measurements
-        run: python3 scripts/backend_test_shards.py merge --expected 4 backend/.test_durations "${{ runner.temp }}"/backend-durations/test-durations-*.json
+        run: python3 scripts/backend_test_shards.py merge --expected 6 backend/.test_durations "${{ runner.temp }}"/backend-durations/test-durations-*.json
 
       - name: Upload duration refresh candidate
         uses: actions/upload-artifact@v4
@@ -261,15 +318,14 @@ jobs:
       - name: Install backend dependencies and Chromium
         working-directory: backend
         run: |
-          uv sync --locked --extra dev --extra ops --extra ocr
+          uv sync --locked --extra dev --extra ops
           uv run --locked --extra dev playwright install --with-deps chromium
-          sudo apt-get install -y --no-install-recommends libpangoft2-1.0-0 fonts-dejavu-core poppler-utils qpdf tesseract-ocr tesseract-ocr-deu
-      - name: Verify PDF and German OCR prerequisites
+          sudo apt-get install -y --no-install-recommends libpangoft2-1.0-0 fonts-dejavu-core poppler-utils qpdf
+      - name: Verify PDF prerequisites
         run: |
-          for tool in pdfinfo pdftoppm pdftotext qpdf tesseract; do
+          for tool in pdfinfo pdftoppm pdftotext qpdf; do
             command -v "$tool"
           done
-          tesseract --list-langs | grep -Fx deu
       - name: Install frontend dependencies
         run: make frontend-deps
       - name: Start test database
@@ -294,3 +350,17 @@ jobs:
 
       - name: Scenario failure filing contracts
         run: make test-scenario-issues
+
+      - name: Record-finding contracts
+        run: make test-record-finding
+
+      - name: Review-worktree contracts
+        run: make test-review-worktree
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Acceptance hand-off script contracts
+        run: make test-acceptance-handoff

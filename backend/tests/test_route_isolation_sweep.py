@@ -29,6 +29,7 @@ the number of rows outside organization B and the newest row version (``xmin``) 
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 import httpx
@@ -65,12 +66,13 @@ AREAS = {"core": core, "finance": finance, "documents": documents, "access": acc
 EXEMPT: dict[str, str] = {
     **{f"POST /api/auth/password-reset{suffix}": "organization-free mailbox proof; tested in password_reset.feature and test_password_reset.py"
        for suffix in ("", "/confirm")},
+    "POST /api/auth/invitation/accept": "organization-free token proof; tested in user_invitation.feature and test_user_invitation.py",
     **core.EXEMPT,
     "GET /api/health": "organization-free: answers without a session and reads no organization data",
     "GET /api/health/live": "organization-free: answers without a session and reads no organization data",
     "GET /api/health/ready": "organization-free: answers without a session and reads no organization data",
     "POST /api/auth/login": "runs before an organization is known; sign-in rules are tested in test_auth_hardening.py",
-    "POST /api/auth/logout": "ends the session the sweep signs in with; tested in test_auth_hardening.py",
+    "POST /api/auth/logout": "ends the session the sweep signs in with and acts on the session named by the signed cookie only; its organization isolation is tested in test_session_revocation.py",
     "POST /api/auth/password": "changes the sweeping user's own password and session generation; "
     "tested in features/password_change.feature",
 }
@@ -224,10 +226,19 @@ def _json(answer):
         return None
 
 
-@pytest.fixture
-async def sweep():
+# Tables whose rows block the downgrade of revision 0188; the sweep leaves none of them behind.
+SECOND_FACTOR_TABLES = ("user_recovery_code", "user_second_factor")
+
+
+@contextlib.asynccontextmanager
+async def sweep_organization():
     """A fresh organization B with one administrator: what the sweep creates as B stays out of the
-    seed organizations that other suites count."""
+    seed organizations that other suites count.
+
+    The one exception is account state that a later downgrade refuses to discard: the enrolment probe
+    stores an unconfirmed second factor for B's administrator, and the downgrade of 0188 raises
+    „Cannot discard retained second-factor state“ while ``user_second_factor`` or ``user_recovery_code``
+    holds a row. The rows of B in these two tables are removed when the sweep ends (issue #893)."""
     b, admin = uuid.uuid4(), uuid.uuid4()
     engine = create_async_engine(MIGRATOR_URL, pool_size=2)
     async with engine.begin() as connection:
@@ -245,7 +256,18 @@ async def sweep():
         async with _api_test_client(cookies={settings.session_cookie_name: _make_session_cookie(admin, b)}) as client:
             yield Sweep(client, b, admin, engine)
     finally:
-        await engine.dispose()
+        try:
+            async with engine.begin() as connection:
+                for table in SECOND_FACTOR_TABLES:
+                    await connection.execute(text(f"DELETE FROM public.{table} WHERE organization_id = :b"), {"b": b})
+        finally:
+            await engine.dispose()
+
+
+@pytest.fixture
+async def sweep():
+    async with sweep_organization() as swept:
+        yield swept
 
 
 async def run_area(sweep: Sweep, name: str) -> None:
@@ -345,3 +367,39 @@ async def test_extraction_history_probe_skips_revisions_without_logical_document
 
 async def test_access_routes_keep_organizations_apart(sweep, access_seeded):
     await run_area(sweep, "access")
+
+
+async def test_sweep_leaves_no_second_factor_state_behind():
+    """Issue #893: the enrolment probe stores a second factor for organization B's administrator, and the
+    downgrade of 0188 refuses to discard one. Whatever the sweep stores in the second-factor tables is gone
+    when the sweep ends, so that a downgrade test later in the same session does not fail for it."""
+    enrolment = "POST /api/auth/second-factor/enrolment"
+    retained = ("SELECT (SELECT count(*) FROM public.user_second_factor WHERE organization_id = :b)"
+            " + (SELECT count(*) FROM public.user_recovery_code WHERE organization_id = :b)")
+    method, path = enrolment.split(" ", 1)
+    b = None
+    engine = create_async_engine(MIGRATOR_URL, pool_size=1)
+    try:
+        async with sweep_organization() as swept:
+            b = swept.b
+            operation = swept.openapi["paths"][path][method.lower()]
+            answer = await swept.send(build_request(
+                method, path, operation, swept.openapi["components"]["schemas"], core.PROBES[enrolment], {},
+            ))
+            assert answer.status_code == 200, answer.text
+            # The sweep never confirms a factor, so it cannot create a recovery code by its own probes.
+            async with engine.begin() as connection:
+                await connection.execute(text(
+                    "INSERT INTO public.user_recovery_code (organization_id, user_id, position, code_hash) "
+                    "VALUES (:b, :admin, 0, :code)"
+                ), {"b": b, "admin": swept.admin, "code": "0" * 64})
+                assert await connection.scalar(text(retained), {"b": b}) == 2, "both rows must be visible to the migrator"
+        async with engine.connect() as connection:
+            left = await connection.scalar(text(retained), {"b": b})
+    finally:
+        if b is not None:  # a failed run must not leave the rows to the next session
+            async with engine.begin() as connection:
+                for table in SECOND_FACTOR_TABLES:
+                    await connection.execute(text(f"DELETE FROM public.{table} WHERE organization_id = :b"), {"b": b})
+        await engine.dispose()
+    assert left == 0, f"the sweep ended with {left} row(s) in user_second_factor and user_recovery_code"

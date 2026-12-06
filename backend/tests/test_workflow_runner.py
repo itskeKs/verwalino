@@ -1,9 +1,11 @@
 """Shared dispatch is serial, fair across stage/tenant pairs and text-safe."""
 import asyncio
+import json
 import uuid
 import pytest
-from tests.test_invoice_extraction_worker import worker_tenant,pdf_bytes  # noqa: F401
-from tests.test_invoice_source_custody import store  # noqa: F401
+from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant,pdf_bytes
+from tests.test_invoice_source_custody import store as store
+from tests.test_error_tracking import offline_tracker as offline_tracker
 
 pytestmark=pytest.mark.asyncio
 
@@ -55,11 +57,13 @@ async def test_shared_invoice_adapter_preserves_live_lease_then_reconciles_expir
     from datetime import datetime,timedelta,timezone
     from sqlalchemy import text
     from app.core.db import get_worker_session_factory,set_tenant_context
-    from app.core.invoice_ocr import extract_invoice
+    from app.core.invoice_pdf import inspect_invoice
     from app.services.invoice_processing_service import InvoiceProcessingService
     from app.workers.workflow_runner import WorkflowRunner,build_adapters
+    from tests.test_m5_einvoice import UBL
     api,ids=worker_tenant;org=ids['org_a_id']
-    document=(await api.post('/api/invoice-documents/upload',files={'file':('invoice.pdf',pdf_bytes(),'application/pdf')})).json()
+    # A structured invoice: the shared adapter reads it directly, without a model and so without any configuration.
+    document=(await api.post('/api/invoice-documents/upload',files={'file':('invoice.xml',UBL,'application/xml')})).json()
     factory=get_worker_session_factory()
     async with factory() as db,db.begin():
         await set_tenant_context(db,org);old_claim=await InvoiceProcessingService(db,org).claim()
@@ -74,7 +78,7 @@ async def test_shared_invoice_adapter_preserves_live_lease_then_reconciles_expir
     assert [item['status'] for item in attempts]==['succeeded','timeout']
     async with factory() as db,db.begin():
         await set_tenant_context(db,org)
-        assert not await InvoiceProcessingService(db,org).finish(old_claim,extract_invoice(pdf_bytes(),'application/pdf'))
+        assert not await InvoiceProcessingService(db,org).finish(old_claim,inspect_invoice(UBL,'application/xml'))
     ref=(await api.get('/api/document-refs/page',params={'source_id':document['id']})).json()['items'][0]
     assert len((await api.get('/api/document-refs/'+ref['id']+'/extractions')).json()['items'])==1
 
@@ -89,10 +93,11 @@ async def test_invoice_completion_exhaustion_reports_failure_then_recovers_its_d
     from app.services.invoice_processing_service import InvoiceProcessingService
     from app.workers.workflow_runner import WorkflowRunner, build_adapters
 
+    from tests.test_m5_einvoice import UBL
     api, ids = worker_tenant
     org = ids['org_a_id']
     document = (await api.post('/api/invoice-documents/upload',
-        files={'file': ('invoice.pdf', pdf_bytes(), 'application/pdf')})).json()
+        files={'file': ('invoice.xml', UBL, 'application/xml')})).json()
     original = InvoiceProcessingService.finish
     blocked = AsyncMock(side_effect=locking.LockTimeoutError('completion remains locked'))
     monkeypatch.setattr(InvoiceProcessingService, 'finish', blocked)
@@ -115,7 +120,6 @@ async def test_invoice_completion_exhaustion_reports_failure_then_recovers_its_d
 
 
 async def test_declaration_adapter_claims_only_the_dispatched_tenant(worker_tenant,seed_data,monkeypatch):
-    from app.core.config import settings
     from app.workers.declaration_import import DeclarationImportWorker
     from app.workers.workflow_runner import WorkflowRunner,build_adapters
     from tests.test_declaration_worker import _create_import
@@ -149,7 +153,6 @@ async def test_declaration_adapter_claims_only_the_dispatched_tenant(worker_tena
 
 
 async def test_disabled_declaration_and_discovery_failure_are_safe(monkeypatch,caplog):
-    from app.core.config import settings
     from app.workers.workflow_runner import WorkflowRunner,build_adapters
     class ForbiddenWorker:
         async def run_once(self,**kwargs):
@@ -186,7 +189,7 @@ async def test_inbox_healthcheck_checks_dependencies_without_claiming_jobs(monke
     monkeypatch.setattr(workflow_runner,'check_readiness',ready)
     monkeypatch.setattr(workflow_runner,'build_adapters',forbidden)
     assert await workflow_runner.main(['--healthcheck'])==0
-    assert seen==['intake_inspection','outbox','intake_extraction']
+    assert seen==['intake_inspection','outbox'],'the inbox worker runs no model stage: the declaration worker runs the inbox extraction'
 
 
 async def test_inbox_stage_failure_is_parked_then_explicitly_retried_without_duplicate_work(worker_tenant,store,monkeypatch):
@@ -279,3 +282,30 @@ async def test_queue_lock_wait_is_cancellable_before_any_processor_starts(worker
     current=(await api.get('/api/invoice-documents/'+document['id'])).json()
     assert current['processing_status']=='queued'
     assert (await runner.run_once()).code=='PROCESSED'
+
+
+@pytest.mark.parametrize('failure',['child_crash','raises'])
+async def test_failing_inspection_job_is_one_tracker_event_with_the_job_id(failure,worker_tenant,store,monkeypatch,offline_tracker):
+    import shutil
+    from app.workers import workflow
+    from app.workers.workflow_runner import WorkflowRunner,build_adapters
+    from tests.test_intake_batches import receive
+    events,tracker=offline_tracker
+    api,ids=worker_tenant;org=ids['org_a_id']
+    _,receipt=await receive(api,pdf_bytes())
+    if failure=='child_crash':
+        # The production path: the isolated scanner child exits non-zero and the job is recorded as inspector_failed.
+        monkeypatch.setattr('sys.executable',shutil.which('false'))
+    else:
+        real_process=workflow.process_once
+        def inspector(data,mime):raise RuntimeError('PRIVATE SCANNER FAILURE Max Mustermann')
+        async def inspection(factory,org):return await real_process(factory,org,inspector=inspector)
+        monkeypatch.setattr(workflow,'process_once',inspection)
+    async def organizations():return (org,)
+    runner=WorkflowRunner(organizations,build_adapters(['intake_inspection']))
+    assert (await runner.run_once()).code=='PROCESSED'
+    tracker.flush()
+    assert len(events)==1
+    assert events[0]['tags']=={'worker':'intake_inspection','job_id':receipt['job_id'],'request_id':receipt['job_id'],'error_code':'inspector_failed'}
+    assert [value['type'] for value in events[0]['exception']['values']]==(['JobFailed'] if failure=='child_crash' else ['RuntimeError'])
+    assert 'Mustermann' not in json.dumps(events[0])

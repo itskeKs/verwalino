@@ -7,9 +7,11 @@ import pytest
 
 from app.engine.anlage_v import (
     ANLAGE_V_LINES, DEFAULT_CATEGORY_MAPPING, CategoryMapping,
-    build_category_mapping, map_property_year,
+    build_category_mapping, map_property_year, offers_anlage_v,
 )
 from app.services.report_service import PropertyYearReport
+
+pytestmark = pytest.mark.no_db
 
 
 def year_report(income=(), expenses=()):
@@ -25,6 +27,11 @@ def year_report(income=(), expenses=()):
             period_start=date(2025, 1, 1), period_end=date(2025, 12, 31), accounting_scope_id=None,
             income=income, expenses=expenses, income_total=f'{received:.2f}',
             expense_total=f'{spent:.2f}', balance=f'{received - spent:.2f}')
+
+
+@pytest.mark.parametrize('management_type,offered', [('MIET', True), ('MISCH', True), ('SEV', True), ('WEG', False)])
+def test_anlage_v_is_offered_for_every_management_type_but_weg(management_type, offered):
+    assert offers_anlage_v(management_type) is offered
 
 
 def amounts(summary):

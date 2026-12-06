@@ -17,13 +17,15 @@ from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.document_addressee import DocumentAddressee
 from app.core.tenant import AuthContext, get_current_user, get_db, require_write_dep
-from app.core.live_principal import get_live_writer_db
+from app.core.live_principal import get_live_member_db, get_live_writer_db
+from app.api.payments import PaymentOut, _to_out as _payment_out
 from app.models.economic_plan import EconomicPlan
 from app.models.economic_plan_line import EconomicPlanLine
 from app.repositories.economic_plan_repo import (
@@ -31,8 +33,10 @@ from app.repositories.economic_plan_repo import (
     EconomicPlanRepository,
 )
 from app.services.financial_scope_service import FinancialScopeService
+from app.services.hausgeld_booking_service import MAX_ROWS, HausgeldBookingService, RequestedRow
 from app.services.economic_plan_service import (
     EconomicPlanService,
+    PlanCalculationRefused,
     PlanInputs,
     PlannedCostEntry,
 )
@@ -138,6 +142,24 @@ class EconomicPlanOut(BaseModel):
     accounting_scope_id: str | None = None
 
 
+class HausgeldRowIn(BaseModel):
+    owner_profile_id: uuid.UUID
+    period_year: int
+    period_month: int
+    amount: str
+    value_date: date
+
+
+class HausgeldBookingIn(BaseModel):
+    bank_account_id: uuid.UUID
+    rows: list[HausgeldRowIn] = Field(min_length=1, max_length=MAX_ROWS)
+
+
+class HausgeldRowOut(HausgeldRowIn):
+    booked: bool
+    draft: bool
+
+
 def _dec(value: str, field: str) -> Decimal:
     try:
         return Decimal(value)
@@ -164,6 +186,11 @@ def _to_inputs(body: PlanComputeRequest | None) -> PlanInputs:
     )
 
 
+def _committed_refusal(refused: PlanCalculationRefused) -> JSONResponse:
+    """The refusal as the usual error body, returned so that the request commits the discarded result (#683)."""
+    return JSONResponse(status_code=refused.status_code, content={"detail": jsonable_encoder(refused.detail)})
+
+
 def _line_out(ln: EconomicPlanLine) -> PlanLineOut:
     return PlanLineOut(
         id=str(ln.id),
@@ -186,9 +213,9 @@ def _line_out(ln: EconomicPlanLine) -> PlanLineOut:
 def _plan_out(plan: EconomicPlan, lines: list[EconomicPlanLine]) -> EconomicPlanOut:
     snapshot = plan.snapshot_payload or {}
     draft_inputs = snapshot.get("draft_inputs")
-    if plan.status == "draft" and lines:
-        # Compare and reopen against the attested inputs used for this calculation.
-        # The adopted snapshot's two-decimal values may have lost input precision.
+    if plan.status == "draft":
+        # Compare and reopen against the attested inputs used for the last calculation, also when a refusal
+        # discarded its lines (#683). The adopted snapshot's two-decimal values may have lost input precision.
         draft_inputs = snapshot.get("financial_input_coverage", {}).get("values", draft_inputs)
     return EconomicPlanOut(
         addressees=snapshot.get("addressees", []),
@@ -297,7 +324,10 @@ async def compute_plan(
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     svc = EconomicPlanService(db, auth.organization_id, auth.user_id, session_version=auth.session_version)
-    plan, _result = await svc.compute(plan_id, _to_inputs(body))
+    try:
+        plan, _result = await svc.compute(plan_id, _to_inputs(body))
+    except PlanCalculationRefused as refused:
+        return _committed_refusal(refused)
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)
     return _plan_out(plan, list(lines))
@@ -312,7 +342,10 @@ async def finalize_plan(
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     svc = EconomicPlanService(db, auth.organization_id, auth.user_id, session_version=auth.session_version)
-    plan = await svc.finalize(plan_id, _to_inputs(body))
+    try:
+        plan = await svc.finalize(plan_id, _to_inputs(body))
+    except PlanCalculationRefused as refused:
+        return _committed_refusal(refused)
     line_repo = EconomicPlanLineRepository(db, auth.organization_id)
     lines = await line_repo.list_for_plan(plan_id)
     return _plan_out(plan, list(lines))
@@ -327,6 +360,32 @@ async def create_plan_correction(
     svc = EconomicPlanService(db, auth.organization_id, auth.user_id, session_version=auth.session_version)
     plan = await svc.create_correction_run(plan_id)
     return _plan_out(plan, [])
+
+
+@router.get("/{plan_id}/hausgeld-booking", response_model=list[HausgeldRowOut])
+async def get_hausgeld_booking(
+    plan_id: uuid.UUID,
+    auth: AuthContext = Depends(get_current_user),
+    db: AsyncSession = Depends(get_live_member_db),
+):
+    """One row per owner and month of a finalized plan; booked and draft months are marked, not hidden."""
+    rows = await HausgeldBookingService(db, auth.organization_id, auth.user_id).offer(plan_id)
+    return [HausgeldRowOut(
+        owner_profile_id=row.owner_profile_id, period_year=row.period_year, period_month=row.period_month,
+        amount=format(row.amount, ".2f"), value_date=row.value_date, booked=row.booked, draft=row.draft) for row in rows]
+
+
+@router.post("/{plan_id}/hausgeld-booking", response_model=list[PaymentOut], status_code=201)
+async def book_hausgeld(
+    plan_id: uuid.UUID,
+    body: HausgeldBookingIn,
+    auth: AuthContext = Depends(require_write_dep),
+    db: AsyncSession = Depends(get_live_writer_db),
+):
+    """Create and book the chosen months (type HAUSGELD_VORSCHUSS), all or none."""
+    payments = await HausgeldBookingService(db, auth.organization_id, auth.user_id).book(
+        plan_id, body.bank_account_id, [RequestedRow(**row.model_dump()) for row in body.rows])
+    return [_payment_out(payment) for payment in payments]
 
 
 @router.get("/{plan_id}/pdf")

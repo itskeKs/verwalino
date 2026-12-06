@@ -18,7 +18,7 @@ it('shows plain reserve labels and German amounts for every position in a finali
   ].map((line, index) => ({ ...line, id: String(index) }));
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
     url === '/api/properties' || url.includes('/bank-accounts') ? []
-    : url.endsWith('/reserve-ledger') ? { entries: [], frozen: true }
+    : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
     : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines })));
   render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
   const table = (await screen.findByRole('heading', { name: 'Vermögensaufstellung' })).parentElement!;
@@ -49,7 +49,7 @@ it.each([
 ])('preserves cents when displaying the API amount %s', async (amount, expected) => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
     url === '/api/properties' || url.includes('/bank-accounts') ? []
-    : url.endsWith('/reserve-ledger') ? { entries: [], frozen: true }
+    : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
     : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines: [{ id: 'line-1', line_type: 'BANK_BALANCE', label: 'Bankkonto', amount }] })));
   render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
   const table = (await screen.findByRole('heading', { name: 'Vermögensaufstellung' })).parentElement!;
@@ -60,7 +60,7 @@ it('keeps delete and ledger identities distinct without React console errors', a
   const errors = vi.spyOn(console, 'error');
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
     url === '/api/properties' || url.includes('/bank-accounts') ? []
-    : url.endsWith('/reserve-ledger') ? { entries: [], frozen: false }
+    : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' }
     : { id: 'run-keys', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: null })));
   render(<MemoryRouter initialEntries={['/report/run-keys']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
   await screen.findByRole('button', { name: 'Entwurf löschen' });
@@ -75,7 +75,7 @@ it('refreshes deletion eligibility after saving a reserve opening declaration', 
     }
     if (url === '/api/properties' || url.includes('/bank-accounts')) return json([]);
     if (url.endsWith('/reserve-ledger')) return json({ entries: [], frozen: false,
-      opening_balance: protectedOpening ? '12500.00' : '0.00' });
+      opening_balance: protectedOpening ? '12500.00' : '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', booking_basis: 'CASH' });
     return json({ id: 'run-1', run_type: 'VERMOEGENSBERICHT', status: 'draft', property_id: 'property-1', lines: [],
       delete_restriction: protectedOpening ? { code: 'SETTLEMENT_DELETE_HAS_LEDGER', message: 'Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.' } : null });
   });
@@ -96,7 +96,7 @@ it('confirms an empty draft deletion and returns to the report list', async () =
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') return new Response(null, { status: 204 });
     if (url === '/api/properties' || url.includes('/bank-accounts')) return json([]);
-    if (url.endsWith('/reserve-ledger')) return json({ entries: [], frozen: false });
+    if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' });
     return json({ id: 'run-1', run_type: 'VERMOEGENSBERICHT', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: null });
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -115,12 +115,71 @@ it('confirms an empty draft deletion and returns to the report list', async () =
 it('shows the German deletion refusal and hides the action for a booked draft', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
     url === '/api/properties' || url.includes('/bank-accounts') ? []
-    : url.endsWith('/reserve-ledger') ? { entries: [], frozen: false }
+    : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' }
     : { id: 'run-1', run_type: 'VERMOEGENSBERICHT', status: 'draft', property_id: 'property-1', lines: [], delete_restriction: {
       code: 'SETTLEMENT_DELETE_HAS_BOOKINGS', message: 'Entwürfe mit Buchungen können nicht gelöscht werden.' } })));
   render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
   await screen.findByText('Entwürfe mit Buchungen können nicht gelöscht werden.');
   expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).not.toBeInTheDocument();
+});
+
+async function showDraftReport() {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, overdrawn: false });
+    if (url === "/api/properties") return json([{ id: "property-1", name: "Synthetic house" }]);
+    if (url.startsWith("/api/bank-accounts")) return json([{ id: "bank-1", label: "Giro", account_type: "LAUFEND" }]);
+    if (init?.method === "POST") {
+      bodies.push(JSON.parse(init.body as string));
+      return json({ id: "run-1", status: "draft", property_id: "property-1", period_end: "2025-12-31", engine_version: "test", lines: [] });
+    }
+    return json({ id: "run-1", status: "draft", property_id: "property-1", period_end: "2025-12-31", engine_version: "test", lines: [] });
+  }));
+  render(<MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  await screen.findByLabelText("Rücklage Anfangsbestand");
+  return bodies;
+}
+
+it("sends the German amounts of the reserve, the account and the receivable and payable items as decimals", async () => {
+  const bodies = await showDraftReport();
+  expect(screen.getByLabelText("Rücklage Anfangsbestand")).toHaveAttribute("placeholder", "700,00");
+  fireEvent.change(screen.getByLabelText("Rücklage Anfangsbestand"), { target: { value: "1.250,50" } });
+  fireEvent.change(screen.getByLabelText("Kontostand · Giro"), { target: { value: "-3.000,00" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "+ Position" })[0]);
+  fireEvent.change(screen.getByLabelText("Forderungen · Position 1"), { target: { value: "700,00" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "+ Position" })[1]);
+  fireEvent.change(screen.getByLabelText("Verbindlichkeiten · Position 1"), { target: { value: "238.00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0]).toMatchObject({
+    reserve_opening_balance: "1250.50", bank_balances: [{ balance: "-3000.00" }],
+    receivables: [{ amount: "700.00" }], payables: [{ amount: "238.00" }],
+  });
+});
+
+it.each([
+  ["Rücklage Anfangsbestand", "1.250,5x", "Rücklage Anfangsbestand"],
+  ["Kontostand · Giro", "abc", "Kontostand · Giro"],
+  ["Forderungen · Position 1", "12,345", "Forderungen · Position 1"],
+])("keeps %s typed as %j, names the field in German and sends nothing", async (field, typed, named) => {
+  const bodies = await showDraftReport();
+  fireEvent.click(screen.getAllByRole("button", { name: "+ Position" })[0]);
+  fireEvent.change(screen.getByLabelText("Forderungen · Position 1"), { target: { value: "5,00" } });
+  fireEvent.change(screen.getByLabelText(field), { target: { value: typed } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(new RegExp(`^${named}: Bitte eine Zahl wie 1\\.234,56 mit höchstens zwei Nachkommastellen eingeben\\.$`))).toBeVisible();
+  expect(screen.getByLabelText(field)).toHaveValue(typed);
+  expect(bodies).toHaveLength(0);
+});
+
+it("does not save the confirmed values of an amount that is no amount", async () => {
+  const bodies = await showDraftReport();
+  fireEvent.change(screen.getByLabelText("Rücklage Anfangsbestand"), { target: { value: "1,2,3" } });
+  fireEvent.change(screen.getByLabelText("Grundlage der Prüfung"), { target: { value: "Complete records" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Rücklage Anfangsbestand: Bitte eine Zahl wie 1.234,56");
+  expect(bodies).toHaveLength(0);
 });
 
 it("keeps missing reserve/account values blank and sends an explicitly reviewed zero", async () => {
@@ -197,7 +256,7 @@ it('refetches the computation table after a reserve correction', async () => {
 it('shows the frozen report addressee and the reporting date', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
     url === '/api/properties' || url.includes('/bank-accounts') ? []
-    : url.endsWith('/reserve-ledger') ? { entries: [], frozen: true }
+    : url.endsWith('/reserve-ledger') ? { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: true, booking_basis: 'CASH' }
     : { id: 'run-1', status: 'finalized', property_id: 'property-1', lines: [], addressees: [
       { unit_id: 'unit-2', unit_number: '2', owner_profile_id: 'lena', owner_name: 'Lena Roth', key_date: '2026-12-31' }] })));
   render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);

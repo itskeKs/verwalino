@@ -5,6 +5,9 @@ import { useDesignTheme } from "../design/useDesignTheme";
 import type { DesignTheme } from "../api/types";
 import { Button } from "../components/ui/button";
 import { OrganizationAiSettingsSection } from './OrganizationAiSettingsSection';
+import { LegalAssentsSection } from './LegalAssentsSection';
+import { SecondFactorEnrolment } from '../components/SecondFactorEnrolment';
+import { useSecondFactorStatus } from '../components/useSecondFactorStatus';
 
 export function SettingsPage() {
   const { session } = useAuth();
@@ -22,13 +25,13 @@ function PersonalDesign() {
     setSaved(false);
     if (await save(selected)) { setSaved(true); setDraft(null); }
   }
-  return <div className="settings-page">
+  return <div>
     <header className="page-heading"><div><p className="section-label">Ihr Benutzerkonto</p><h1>Einstellungen</h1><p className="text-muted-foreground">Ihr Design. Für Ihre tägliche Arbeit.</p></div></header>
     <section className="card personal-design" aria-labelledby="design-heading">
       <h2 id="design-heading">Persönliches Design</h2>
       <p className="text-sm text-muted-foreground">Die Auswahl gilt nur für Ihr Benutzerkonto. Andere Personen Ihrer Organisation behalten ihr eigenes Design. Alle Funktionen bleiben verfügbar.</p>
       {loading && <p role="status" className="mt-4">Design wird geladen …</p>}
-      {error && <div role="alert" className="error-text mt-4">{error}{!loaded && <Button variant="outline" className="ml-3" onClick={reload}>Erneut laden</Button>}</div>}
+      {error && !loaded && <div role="alert" className="error-text mt-4">{error}<Button variant="outline" className="ml-3" onClick={reload}>Erneut laden</Button></div>}
       <fieldset className="theme-options" disabled={!loaded || saving}>
         <legend className="sr-only">Design auswählen</legend>
         {(["klar", "warm"] as const).map(option => <label className={`theme-option theme-option--${option}`} key={option}>
@@ -39,8 +42,22 @@ function PersonalDesign() {
           <div className="theme-option-caption"><input type="radio" name="design-theme" value={option} checked={selected === option} onChange={() => { setDraft(option); setSaved(false); }} /><div><strong>{option === "klar" ? "Klar" : "Warm"}</strong><p>{option === "klar" ? "Klare Struktur, blaue Akzente und seitliche Navigation." : "Ruhige Flächen, Petrol und horizontale Navigation."}</p></div>{selected === option && <Check className="text-primary" size={18} aria-hidden="true" />}</div>
         </label>)}
       </fieldset>
-      <div className="theme-save-row"><Button onClick={() => void submit()} disabled={!loaded || !changed || saving}>{saving ? "Wird gespeichert …" : "Design speichern"}</Button><p role="status">{saved ? "Design für Ihr Benutzerkonto gespeichert." : changed ? "Noch nicht gespeichert." : loaded ? "Das gespeicherte Design ist aktiv." : ""}</p></div>
+      <div className="theme-save-row"><Button onClick={() => void submit()} disabled={!loaded || !changed || saving}>{saving ? "Wird gespeichert …" : "Design speichern"}</Button>{error && loaded && <div role="alert" className="error-text">{error}</div>}<p role="status">{saved ? "Design für Ihr Benutzerkonto gespeichert." : changed ? "Noch nicht gespeichert." : loaded ? "Das gespeicherte Design ist aktiv." : ""}</p></div>
     </section>
     {session?.role === 'OWNER_ADMIN' && <OrganizationAiSettingsSection key={session.organization_id} organizationId={session.organization_id} />}
+    {session?.role === 'OWNER_ADMIN' && <LegalAssentsSection />}
+    <SecondFactorSettingsSection />
   </div>;
+}
+
+function SecondFactorSettingsSection() {
+  const { enrolled, error, reload } = useSecondFactorStatus();
+  return <section className="card second-factor-settings mt-6 p-5 sm:p-6 min-w-0 text-sm" aria-labelledby="second-factor-heading">
+    <h2 id="second-factor-heading">Zweiter Faktor</h2>
+    <p className="text-muted-foreground mt-2">Code aus einer Authenticator-App zusätzlich zum Passwort. Ohne Telefon melden Sie sich mit einem der zehn Wiederherstellungscodes an.</p>
+    {enrolled === null && !error && <p role="status" className="mt-4">Status wird geladen …</p>}
+    {error && <div role="alert" className="error-text mt-4">{error}</div>}
+    {enrolled === false && <div className="mt-4"><SecondFactorEnrolment onDone={reload} /></div>}
+    {enrolled === true && <p role="status" className="mt-4">Der zweite Faktor ist eingerichtet. Verlorene Geräte ersetzt eine Administratorin oder ein Administrator über die Benutzerverwaltung.</p>}
+  </section>;
 }

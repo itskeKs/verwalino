@@ -62,9 +62,101 @@ flow is repeatable with
 `scripts/acceptance/t14_password_browser.cjs` against `scripts/dev-local.sh`
 (existing Playwright via `HV_PLAYWRIGHT_PACKAGE`, Chrome).
 
+## Second factor for your account
+
+In „Einstellungen“, the „Zweiter Faktor“ card sets up an authenticator app:
+„Zweiten Faktor einrichten“ shows a QR code (or the plain secret for manual
+entry); after confirming with the current 6-digit code, ten one-time
+Wiederherstellungscodes (recovery codes) appear once — save or print them
+before pressing „Fertig“. From then on, sign-in asks for „Code aus der
+Authenticator-App“ after the password; without the phone, a recovery code
+works exactly once; the sign-in then says how many remain and continues with „Weiter“. A wrong code counts
+like a wrong password towards the lockout. In the hosted offer the second
+factor is mandatory: an account without it sees only the enrolment page until
+setup is complete. This also holds while the organization is in the seven-day
+cooling-off period of a deletion, in which it is otherwise read-only: the
+enrolment stays possible, and with a confirmed factor the administrator can then
+cancel the deletion. Signing in, with an authenticator code or a recovery code, also
+stays possible; every other change waits until the deletion is cancelled. An administrator resets a lost factor in the user
+management („Zweiten Faktor zurücksetzen“); the person enrols again at the
+next sign-in.
+
+A sole OWNER_ADMIN who lost the device **and** all recovery codes cannot get back
+in through the application: no other administrator can reset the factor. Store
+the recovery codes at enrolment. If they are lost anyway, the operator of the
+installation resets the factor on the host, with no web route involved. On a
+portable installation in local HTTP mode, from the checkout:
+
+```sh
+VERWALINO_ALLOWED_HOSTS=localhost,127.0.0.1 VERWALINO_COOKIE_SECURE=false \
+VERWALINO_COOKIE_NAME=hv_session \
+docker compose --project-name verwalino --env-file .env.selfhost \
+  -f infra/docker-compose.yml --profile ops \
+  run --rm --no-deps -T bootstrap reset-second-factor \
+  --email admin@example.org --reason "<date, channel, ticket>"
+```
+
+HTTPS mode and the hosted server use other values for the three variables and
+their own paths; both calls are in
+[DEPLOY.md](../../DEPLOY.md#second-factor-reset-by-the-operator). The command
+removes the factor and the recovery codes of that sign-in address, ends the
+account's open sessions and writes one audit event with the stated reason. The
+reason names the request (date, channel, ticket reference), never a person's name
+or contact detail, a code or a password: the event stays in the audit log after
+the organization is erased. An unknown address changes nothing. Afterwards the
+hosted account enrols again before it reaches the application; a self-hosted
+account signs in with the password alone. A hosted operator runs it only after
+the request came from the account's own sign-in address and was confirmed
+through the second contact stated in the legal notice; self-hosted, whoever has
+shell access to the host does.
+
 ## User management
 
 T57 introduced this workflow.
+
+When mail delivery is configured, the „Benutzer“ page additionally offers
+„Benutzer einladen“. Enter an e-mail address and a role and send the invitation;
+the colleague receives an e-mail with a link that is valid for 72 hours and can be
+used once. The link opens a public page where the colleague sets a password and is
+then signed in-capable with the invited role; no admin-chosen password travels by
+chat or phone. An address that belongs to a user of any organization is refused
+with the same message as in user creation, „Diese E-Mail-Adresse kann nicht
+verwendet werden.“, wherever the address is used (also in the own organization), so
+an invitation can never collide with an existing sign-in and never says whose
+address it is. So that the form cannot be used to find out which addresses exist,
+those refusals count like the refusals of user creation (see below), and an
+administrator whose 20 refusals within ten minutes are used up, or whose organization's
+20 refusals are, waits ten minutes: the next invitation (with any address, also a free
+one) answers „Zu viele abgelehnte Versuche, einen Benutzer einzuladen. Bitte versuchen
+Sie es später erneut.“ Refused invitations send no mail and do not use up the
+invitation limits per address and per IP. The note that an invitation is already open
+for an address does not count.
+An organization can send one address an invitation and two resends per hour; the next
+one answers „Zu viele Einladungen für diese Adresse. Bitte versuchen Sie es später
+erneut.“, whatever other organizations have done: nothing in an answer says that
+another organization invited the address. So that nobody is flooded with mail, an
+address also receives at most three invitation mails per hour from all organizations
+together. If other organizations have used these up, the invitation is shown as
+sent like any other, in „Offene Einladungen“ and with its validity, but no mail
+goes out, and none is sent later by itself. Nothing tells the administrator that this
+happened, because that would reveal the other organizations' invitations. When an
+invited person reports that no mail arrived, use „Erneut senden“: it sends the mail
+with a new link once the hour after the third mail has passed, and a resend before
+that is answered the same way and sends no mail either.
+„Offene Einladungen“ lists pending invitations with validity and
+offers „Erneut senden“ (issues a new link, invalidates the old one and makes the
+resending administrator the inviter) and „Widerrufen“. Issuing, resending and
+revoking are audit-logged, without the invitee's address. Finished invitations
+(accepted, revoked or expired) can be deleted seven days after they finished. The
+deletion has no schedule of its own: it is the shared cleanup of password-reset
+requests, at most 100 finished invitations per run, which the application starts
+after each invitation an administrator creates and after every 100th
+password-reset request per web process. It also covers an organization in its
+erasure period. An installation where nobody invites and nobody requests a
+password reset keeps finished invitations, with the invitee's address, until the
+next such request.
+Without a configured mail server no invitation card appears and user creation works
+only with an admin-chosen password.
 
 Admins create users in the „Neuen Benutzer anlegen“ card. Its persistent labels
 are „E-Mail“, „Name“, „Startpasswort“ and „Rolle“; email and a 12–128-character
@@ -73,6 +165,20 @@ Tab through the fields, choose the role and submit „Benutzer anlegen“ with E
 While creation is pending the fields and submit action are disabled. A failed
 request keeps all entries for correction or retry; success clears the form and
 refreshes the user list with the chosen role.
+An address that already signs in to any organization is refused with the same
+message, wherever it is used; that message never says whose address it is. So that
+the form cannot be used to find out which addresses exist, an administrator whose
+creations were refused 20 times within ten minutes has to wait: the next creation
+(with any address, also a free one) answers „Zu viele abgelehnte Versuche, einen
+Benutzer anzulegen. Bitte versuchen Sie es später erneut.“ and works again ten
+minutes after the 20th refusal. Only refusals count: successful creations do not.
+They are counted per administrator and per organization, so the 20 refusals are shared
+by all administrators of an organization, who all wait when they are used up (another
+organization's administrators are not slowed down), and creating more administrator
+accounts does not raise the bound. Mistyping a colleague's address a few times is
+never throttled. Creating and inviting count into the same 20: an administrator who has
+used up the refusals in one form waits in the other form too, so that using both forms
+does not double what can be tried.
 
 Under „Benutzer“ (users), admins edit role and active status or set a new
 password (12–128 characters). Deactivation requires a confirmation; deactivating or

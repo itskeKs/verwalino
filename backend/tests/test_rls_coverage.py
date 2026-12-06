@@ -36,7 +36,12 @@ PRIVATE_POLICIES = {
 }
 
 TENANT_TABLES = frozenset({
+    "user_second_factor", "user_recovery_code",
+    "session_revocation",
     "organization_ai_settings",
+    "organization_ai_confirmation",
+    "user_invitation",
+    "legal_document_assent",
     "organization_deletion",
     "source_partition_revision", "source_partition_member", "assignment_proposal",
     "exception_case", "exception_dependency", "exception_case_event", "invoice_review_revision",
@@ -64,11 +69,13 @@ TENANT_TABLES = frozenset({
     "vendor", "ownership_history", "lease_agreement", "lease_rent_change", "bank_account",
     "meter", "meter_reading",
     # M2 Kosten & GoBD-Belegfluss
-    "cost_entry", "invoice_document", "operation_receipt", "invoice_processing_attempt",
+    "cost_entry", "invoice_document", "operation_receipt", "invoice_processing_attempt", "invoice_model_call",
     # M3 Verteilungs-/Abrechnungs-Engine
     "settlement_run", "settlement_line", "coverage_declaration", "reserve_ledger_entry", "commercial_preallocation",
     # M4 WEG-Abrechnung (Wirtschaftsplan eigene Entitaet)
     "economic_plan", "economic_plan_line", "special_levy", "special_levy_allocation",
+    "special_levy_allocation_supersession",
+    "settlement_run_resolution", "settlement_run_recipient",
     # M6 Zahlungen, Mietkonto & offene Posten
     "payment", "bank_transaction", "sepa_creditor", "sepa_mandate",
     # M7 Mahnwesen
@@ -88,6 +95,7 @@ TENANT_TABLES = frozenset({
     "declaration_import_document",
     "declaration_extraction_run",
     "declaration_import_pass",
+    "declaration_page_reading",
     "declaration_candidate",
     "declaration_candidate_evidence",
     "declaration_candidate_issue",
@@ -100,6 +108,11 @@ TENANT_TABLES = frozenset({
     "property_rule_source",
     "approved_fact_source",
     "property_knowledge_query_run",
+})
+
+# Tenant tables the runtime may only read; a single SELECT policy is the design.
+READONLY_TABLES = frozenset({
+    "legal_document_assent",  # Written only by the provisioning trigger (definer).
 })
 
 # Global tables that intentionally have no RLS.
@@ -170,6 +183,11 @@ class TestRLSCoverage:
             policies = result.fetchall()
             policy_names = {p.policyname for p in policies}
             policy_cmds = {p.cmd for p in policies}
+
+            if table in READONLY_TABLES:
+                assert policy_names == {f"{table}_read"}, policy_names
+                assert policy_cmds == {"SELECT"}, policy_cmds
+                continue
 
             if table in PRIVATE_POLICIES:
                 assert policy_names == {PRIVATE_POLICIES[table]}

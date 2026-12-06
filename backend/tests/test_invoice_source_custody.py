@@ -5,7 +5,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from app.core.storage import LocalFsDocumentStore, set_store
-from tests.test_financial_scope_boundary import scope_seed, worker_tenant  # noqa: F401
+from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_scope_grants import scope_fixture
 from tests.test_scoped_account_statements import client, mutate
 from tests.test_property_source_enforcement import synthetic_enforcement, change_mode
@@ -177,7 +177,7 @@ async def test_strict_standalone_invoice_is_private_to_uploader(migrator_session
             assert (await owner.get(f'/api/invoice-documents/{document}/content')).content.startswith(b'%PDF')
         monkeypatch.setattr(store, 'iter_chunks', lambda *a, **k: pytest.fail('Denied source reached byte streaming'))
         async with client(ids, 'actor') as other:
-            for suffix in ['', '/content', '/verify', '/processing-attempts']:
+            for suffix in ['', '/content', '/verify', '/processing-attempts', '/model-usage']:
                 result = await other.get(f'/api/invoice-documents/{document}{suffix}')
                 assert result.status_code == 404, (suffix,result.text)
             assert (await other.post(f'/api/invoice-documents/{document}/retry')).status_code == 404
@@ -284,7 +284,7 @@ async def test_unknown_standalone_history_cannot_be_reowned_or_versioned(migrato
     with pytest.raises(DBAPIError, match='immutable'):
         await read_value('UPDATE invoice_document SET uploaded_by=:clerk WHERE id=:document RETURNING id', ids, actor_key='clerk')
     async with synthetic_enforcement(scope_seed), client(ids, 'actor') as api:
-        for suffix in ['', '/content', '/verify', '/processing-attempts']:
+        for suffix in ['', '/content', '/verify', '/processing-attempts', '/model-usage']:
             assert (await api.get(f"/api/invoice-documents/{ids['document']}{suffix}")).status_code == 404
     assert await read_value('SELECT md5(to_jsonb(d)::text) FROM invoice_document d WHERE id=:document', ids) == before
 
@@ -313,9 +313,8 @@ async def test_current_uploader_role_controls_source_effects_and_worker(migrator
 
 async def test_strict_upload_extract_and_idempotent_link_preserves_custody(migrator_session, scope_seed, store, monkeypatch):
     from app.core.db import get_worker_session_factory
-    from app.core.invoice_ocr import extract_invoice
     from app.workers.invoice_extraction import process_once
-    from tests.test_invoice_extraction_worker import pdf_bytes
+    from tests.test_invoice_extraction_worker import local_outcome, pdf_bytes
     ids = await fixture(migrator_session, scope_seed)
     category = await read_value("SELECT id FROM cost_category WHERE code='GRUNDSTEUER' AND plan_version=1", ids)
     async with client(ids, 'actor') as admin:
@@ -329,7 +328,7 @@ async def test_strict_upload_extract_and_idempotent_link_preserves_custody(migra
         uploaded = await api.post('/api/invoice-documents/upload', files={'file':('invoice.pdf',pdf_bytes(),'application/pdf')})
         assert uploaded.status_code == 201, uploaded.text
         ids['document'] = uuid.UUID(uploaded.json()['id'])
-        assert await process_once(get_worker_session_factory(), ids['org'], processor=extract_invoice)
+        assert await process_once(get_worker_session_factory(), ids['org'], processor=local_outcome)
         ready = await api.get(f"/api/invoice-documents/{ids['document']}")
         assert ready.json()['extraction_payload']['gross_amount'] == '119.00'
         reference = (await api.get('/api/document-refs/page', params={'source_id': str(ids['document'])})).json()['items'][0]
@@ -383,7 +382,9 @@ async def test_custody_migration_retains_evidence_and_empty_roundtrip(migrator_s
                     migration.downgrade()
             point = db.begin_nested()
             try:
-                db.execute(text('TRUNCATE invoice_document,invoice_upload_admission CASCADE'))
+                # Guard 0082 also refuses retained ENFORCED/PAUSED source security, which
+                # earlier suites leave behind in other organizations; empty it in this savepoint too.
+                db.execute(text('TRUNCATE invoice_document,invoice_upload_admission,property_source_security CASCADE'))
                 oid = db.scalar(text("SELECT 'financial_scope_access(uuid,text,uuid,text)'::regprocedure::oid"))
                 # Restore the original predicate bodies before testing this older revision.
                 importlib.import_module('migrations.versions.0086_combined_authority_projection').downgrade()

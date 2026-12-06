@@ -8,12 +8,15 @@ HARD RULE (same as the rest of app/engine, SDD section 16):
 Responsibilities:
   1. Overdue detection: given open items + a reference date, determine which
      items are overdue (Soll > Ist, past grace period).
-  2. Escalation level: given the count of already-issued dunning notices for
-     a person, compute the next dunning level (1 -> 2 -> 3).
+  2. Escalation level: given how often the most-demanded item of a notice was
+     already demanded in issued notices, compute the next level (1 -> 2 -> 3).
   3. Fee calculation: per-level organization fees
      [section 18/fachlich -- must be appropriate/contractually agreed].
   4. Dunning notice assembly: combine overdue items into a DunningInput with
      principal, fee, total, and the included items snapshot.
+  5. The open principal of an item (`open_principal`), read when a draft is made and
+     again, from the ledger as it is then, when it is issued, so that a draft whose item
+     owes another amount by now can be told (#973).
 
 Money is ALWAYS Decimal, never float.
 
@@ -26,14 +29,14 @@ Money is ALWAYS Decimal, never float.
 
 from __future__ import annotations
 
-import uuid
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, localcontext
 
 from app.engine.rounding import round_money
 
-from app.engine.mietkonto import OpenItem
+from app.engine.mietkonto import PT_SONDERZAHLUNG, OpenItem
 
 # ---------------------------------------------------------------------------
 # [section 18/fachlich] Provisional defaults -- must be validated by legal.
@@ -66,6 +69,11 @@ SEGMENTED_NOTICE_FORMAT = 2
 STANDARD_PREMIUM = 5
 COMMERCIAL_PREMIUM = 9
 
+# Stored beside the premium of a tenant notice: the premium follows from the usage of the unit
+# (commercial unit: 9 points, otherwise 5). Notices without the key (issued before it was stored,
+# and every owner notice) are rendered without a statement of the rule.
+PREMIUM_RULE_UNIT_USAGE = "unit_usage"
+
 
 class MissingBaseInterestRate(ValueError):
     """A half-year of positive overdue principal has no published base rate."""
@@ -86,6 +94,17 @@ def _money(value: Decimal) -> Decimal:
     if result.copy_abs() > Decimal("999999999999.99"):
         raise ValueError("Dunning amount exceeds Numeric(14,2)")
     return result
+
+
+def open_principal(soll: Decimal, ist: Decimal) -> Decimal:
+    """What an item still owes: its Soll less what is assigned to it, to the cent (half up).
+
+    The one rule of the principal a notice demands: `find_overdue_items` reads it for every position of the ledger when
+    a draft is made, and issuing the draft reads it again for every position of the ledger as it is then
+    (`open_principal_by_item`, #973). A claim is positive, a surplus negative; a refund without a charge (negative Ist)
+    is a claim. Fees and interest are not part of it.
+    """
+    return _money(soll - ist)
 
 
 # ---------------------------------------------------------------------------
@@ -124,9 +143,7 @@ class DunningInput:
     def items_snapshot(self) -> list[dict]:
         rows = [
             {
-                "period_year": it.period_year,
-                "period_month": it.period_month,
-                "payment_type": it.payment_type,
+                **item_key(it),
                 **({"combined_advance": True} if it.combined_advance else {}),
                 "soll": str(it.soll),
                 "ist": str(it.ist),
@@ -138,6 +155,56 @@ class DunningInput:
         if rows:
             rows[0][NOTICE_FORMAT_KEY] = SEGMENTED_NOTICE_FORMAT
         return rows
+
+
+# Payment types of which one month can hold several dated items (one per due date of a special
+# levy). Only there the due date tells two items apart.
+DUE_DATE_KEYED_TYPES = frozenset({PT_SONDERZAHLUNG})
+
+
+def item_key(item: OverdueItem) -> dict:
+    """Identity of an overdue item across notices; the level counts demands per key.
+
+    payment_type + period_year + period_month. Rent, advances and Hausgeld have one item per
+    month and type, and their due date moves with the property's federal state or a holiday
+    rule, so it is not part of their key. One month can hold several special levies, which
+    only their due dates tell apart: for DUE_DATE_KEYED_TYPES a dated item's key adds the due
+    date (a yearless item's fallback date moves with the calendar year and stays out). Part
+    payments and corrected or reversed postings leave the key as it is. The notice stores
+    these fields in every item row and the next notice counts earlier demands with the key.
+    """
+    key = {
+        "payment_type": item.payment_type,
+        "period_year": item.period_year,
+        "period_month": item.period_month,
+    }
+    if item.payment_type in DUE_DATE_KEYED_TYPES and item.period_year and item.due_date is not None:
+        key["due_date"] = item.due_date.isoformat()
+    return key
+
+
+def item_identity(item: OverdueItem) -> tuple:
+    """`item_key` as a hashable value: what finds the position of a frozen item in a ledger."""
+    return tuple(sorted(item_key(item).items()))
+
+
+def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decimal | None]:
+    """What every position of a ledger owes now, by the identity a notice counts its demands by (#973).
+
+    Every position is listed, overdue or not, settled or in credit: the item of a draft may have left the overdue
+    list and still be what it was. The figure is `open_principal` of the position's own Soll and Ist, so a Soll that
+    moved (a rent change, a lease that ends, a part month) shows exactly like a payment. A key that two positions
+    share (two bookings without a year of one type) does not tell which one an item is, so it holds None: no single
+    position, never one of them and never their sum. A key that is not listed is no position of the ledger.
+    """
+    owed: dict[tuple, Decimal | None] = {}
+    for item in open_items:
+        key = item_identity(OverdueItem(
+            period_year=item.period_year if item.period_year is not None else 0, period_month=item.period_month,
+            payment_type=item.payment_type, soll=item.soll, ist=item.ist, open_amount=item.open_amount,
+            due_date=item.due_date))
+        owed[key] = None if key in owed else open_principal(item.soll, item.ist)
+    return owed
 
 
 # ---------------------------------------------------------------------------
@@ -175,7 +242,8 @@ def find_overdue_items(
     """
     overdue: list[OverdueItem] = []
     for item in open_items:
-        if item.open_amount <= Decimal("0"):
+        open_amount = open_principal(item.soll, item.ist)
+        if open_amount <= Decimal("0"):
             continue
         item_due = _item_due_date(item, current_year)
         deadline = item_due + timedelta(days=grace_days)
@@ -186,7 +254,7 @@ def find_overdue_items(
                 payment_type=item.payment_type,
                 soll=_money(item.soll),
                 ist=_money(item.ist),
-                open_amount=_money(item.open_amount),
+                open_amount=open_amount,
                 due_date=item.due_date if item.period_year else item_due,
                 payment_changes=item.payment_changes,
                 combined_advance=item.combined_advance,
@@ -200,8 +268,11 @@ def find_overdue_items(
 # ---------------------------------------------------------------------------
 
 def next_dunning_level(existing_notice_count: int) -> int:
-    """Compute the next dunning level from the count of already-issued notices.
+    """Compute the next dunning level from how often the most-demanded item was demanded.
 
+    existing_notice_count is the number of already-issued notices that contain the
+    item of the new notice that was demanded most often (the level counts per item;
+    the whole notice takes the highest one). 0 when none of its items was demanded.
     Level 1 (Zahlungserinnerung) -> Level 2 (Mahnung) -> Level 3 (letzte Mahnung).
     Capped at MAX_LEVEL; further calls still return MAX_LEVEL (the service
     may decide whether to proceed or escalate to legal).
@@ -237,14 +308,15 @@ def assemble_dunning(
     override_fee: Decimal | None = None,
     rate_periods: tuple[tuple[date, Decimal], ...] | None = None,
     premium: int = STANDARD_PREMIUM,
+    premium_rule: str | None = None,
 ) -> DunningInput | None:
     """Assemble a dunning notice from overdue items.
 
     Returns None if there are no overdue items (nothing to dun).
 
-    The level is derived from existing_notice_count (escalation) unless
-    override_level is given. The fee is derived from the level unless
-    override_fee is given.
+    The level is derived from existing_notice_count (how often the most-demanded
+    item was already demanded, see next_dunning_level) unless override_level is
+    given. The fee is derived from the level unless override_fee is given.
     """
     if not overdue_items:
         return None
@@ -260,7 +332,8 @@ def assemble_dunning(
             rates = dict(rate_periods)
             rows = [_interest_item(item, issue_date, rates, premium) for item in overdue_items]
             interest = _money(sum((Decimal(row["interest"]) for row in rows), Decimal("0")))
-            snapshot = {"premium": premium, "reference_date": issue_date.isoformat(), "items": rows}
+            snapshot = {"premium": premium, **({"premium_rule": premium_rule} if premium_rule else {}),
+                        "reference_date": issue_date.isoformat(), "items": rows}
         total = _money(principal + fee + interest)
     due_date = issue_date + timedelta(days=due_days)
 

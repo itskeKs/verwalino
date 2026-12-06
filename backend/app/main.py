@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import auth, organizations, users, mandates, intake_batches, intake_items, exceptions, invoice_reviews, context_decisions, allocation_proposals, allocation_treatments, allocation_adoptions, duplicate_comparisons
 from app.api import context_mappings, setup, signup, password_reset, diagnostics
+from app.api import user_invitations
 from app.api import properties, units, persons, ownership, leases
 from app.api import owner_profiles, tenant_profiles, vendors
 from app.api import cost_categories, cost_entries, invoice_documents, document_refs, logical_documents, extraction_revisions, source_partitions, visual_extracts, visual_disclosures
@@ -23,7 +24,7 @@ from app.api import bank_accounts, bank_transactions
 from app.api import dunning, mail, letters
 from app.api import meetings
 from app.api import fristen, dsgvo
-from app.api import declaration_imports, ai_settings
+from app.api import declaration_imports, ai_settings, meldungen
 from app.api import property_documents, attachments, reports, tasks
 from app.api import property_knowledge, property_data_domains, person_data_domains
 from app.api import property_source_admission_reviews,property_source_classifications
@@ -34,12 +35,14 @@ from app.core.static_files import resolve_spa_file
 from app.core.uploads import RequestBodyLimitMiddleware
 from app.core.config import settings
 from app.core.document_limits import MAX_UPLOAD_BYTES
+from app.core import legal_documents
 from app.services import mail_service
 from app.core.deployment_policy import get_deployment_policy
 from app.core.logging import configure_logging
 from app.core.request_id import RequestIdMiddleware, http_error, unhandled_error, validation_error
-from app.core.error_tracking import configure_error_tracking
+from app.core.error_tracking import configure_error_tracking, release_id
 from app.core.organization_lifecycle import OrganizationLifecycleMiddleware
+from app.core.database_refusal import DatabaseRefusalMiddleware
 
 configure_logging()
 
@@ -56,10 +59,12 @@ app = FastAPI(
     docs_url=settings.docs_url,
     openapi_url=settings.openapi_url,
 )
-configure_error_tracking(settings, release=os.environ.get("HV_RELEASE_ID") or app.version)
+configure_error_tracking(settings, release=release_id())
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 app.add_middleware(RequestBodyLimitMiddleware)
 app.add_middleware(signup.ConfirmationLinkPrivacyMiddleware)
+# Inside the lifecycle middleware, which answers its own database codes first-hand.
+app.add_middleware(DatabaseRefusalMiddleware)
 app.add_middleware(OrganizationLifecycleMiddleware)
 # Starlette prepends middleware: registering last makes request IDs run first.
 app.add_middleware(RequestIdMiddleware)
@@ -76,7 +81,10 @@ app.include_router(auth.router)
 app.include_router(setup.router)
 app.include_router(signup.router)
 app.include_router(password_reset.router)
+app.include_router(user_invitations.accept_router)
 app.include_router(organizations.router)
+# Before /api/users/{user_id}: the literal /invitations paths must win.
+app.include_router(user_invitations.router)
 app.include_router(users.router)
 app.include_router(diagnostics.router)
 app.include_router(accounting_scopes.router)
@@ -149,6 +157,7 @@ app.include_router(dsgvo.router)
 
 # Declaration imports must be registered before the production SPA fallback.
 app.include_router(declaration_imports.router)
+app.include_router(meldungen.router)
 app.include_router(ai_settings.router)
 app.include_router(property_documents.router)
 app.include_router(attachments.router)
@@ -158,12 +167,16 @@ app.include_router(property_knowledge.router)
 
 
 @app.get("/api/meta")
-async def meta(response: Response) -> dict[str, str | bool | int]:
+async def meta(response: Response) -> dict[str, str | bool | int | dict]:
     """Public deployment facts only; no settings or organization data."""
     response.headers["Cache-Control"] = "no-store"
-    return {"deployment_mode": get_deployment_policy().deployment_mode, "version": app.version,
-            "mail_available": mail_service.password_reset_available(settings),
-            "max_upload_bytes": MAX_UPLOAD_BYTES}
+    metadata = {"deployment_mode": get_deployment_policy().deployment_mode, "version": app.version,
+                "mail_available": mail_service.password_reset_available(settings),
+                "max_upload_bytes": MAX_UPLOAD_BYTES}
+    if get_deployment_policy().deployment_mode == "hosted":
+        # Only the hosted sign-up page reads the versioned legal documents.
+        metadata["legal_documents"] = legal_documents.DOCUMENTS
+    return metadata
 
 
 @app.get("/api/health/live")
@@ -201,4 +214,4 @@ if _frontend_dist and os.path.isdir(_frontend_dist):
             raise HTTPException(status_code=404, detail="Not Found")
         return FileResponse(resolve_spa_file(_frontend_dist, full_path), headers={
             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
-        } if full_path in {"signup/confirm", "passwort-zuruecksetzen"} else None)
+        } if full_path in {"signup/confirm", "passwort-zuruecksetzen", "einladung"} else None)

@@ -149,6 +149,29 @@ a lease and a WEG scope for an owner; the requested interval must fit the scope.
 An owner statement with a selected economic plan can inherit that plan's scope.
 An explicit different scope is rejected, as is a period outside the scoped plan.
 
+The scope decides which leases and periods a caller may open, not what a lease
+owes. The debt of a lease counts every booked payment of that lease for the
+period, whichever scope's account received it, so two rental scopes that cover
+the same lease and period show the same open amount, and a payment into another
+scope's account never leaves a month unpaid. A caller holding no grant for the
+scope that booked a payment sees it only as one summed amount, “davon Zahlungen
+aus anderen Abrechnungskreisen”, in the rent account: no payment, account, date
+or counterparty of it reaches the response, and a tenant notice names none of
+them either (its interest periods end on the day before such a payment, because
+the interest is computed from the payments). A booked payment of the lease that
+belongs to no scope at all is counted in the same summed amount. Hausgeld
+payments of a WEG scope, deposit payments, payments of another lease of the
+tenant, reversed payments and their reversals, drafts and payments assigned to a
+month outside the requested period never count. The arrears on the dashboard
+and the advances credited by a Nebenkosten statement follow the same rule: a
+payment or advance booked into another scope's account counts, and only its
+amount, never the payment, reaches the caller. A Nebenkosten statement is also
+reconciled with the credits that the finalized statements of the lease froze in
+every scope, so no advance is credited twice: of those statements only the
+period and the credit per month reach the caller, never the statement. Owner accounts and WEG
+statements are unchanged. Nothing prevents two rental scopes on one property;
+a payment on a wrong account is booked as it happened.
+
 The open-items overview is a single database transaction. A failed or denied
 subject blocks the result instead of disappearing from a partial debt list. A
 changed selection clears old results, and query controls stay fixed until the
@@ -183,12 +206,46 @@ administrators also need these grants. Discarding a scoped draft preserves the
 immutable context and audit record and prevents later issue. Existing unclassified
 legacy drafts retain their deletion behavior.
 
-Escalation only counts issued letters in the selected scope. Unresolved legacy
+Escalation of an owner notice only counts issued letters in the selected scope; the level of a tenant
+notice counts the issued letters of the lease in every scope that covers it, as one number, so the
+second scope's notice for months the first scope demanded is level 2 and shows nothing of the first
+letter (#818). Unresolved legacy
 issued letters block escalation, and legacy letters for classified financial
 subjects are quarantined from ordinary list/detail/export access. A proven legacy
 review/backfill workflow remains outstanding; do not invent historical provenance
 or remove the context table to restore access. Migration 0039 refuses downgrade
 when scoped notices exist. Repair forward with sources and grants preserved.
+
+### Bank accounts without an Abrechnungskreis
+
+A bank account saved without an Abrechnungskreis keeps its whole property from being
+calculated in any scope: the calculation guard refuses every scope of a property while one
+of its bank accounts is unclassified, ended accounts included, because ending an account
+does not classify it and its bookings stay part of the property. The refusal is a 409 with
+the structured detail `{code, message}`: `SCOPE_ACCOUNT_UNCLASSIFIED` names the first
+unclassified account (and how many more there are) and the way out in German,
+`SCOPE_INPUTS_UNCLASSIFIED` is the plain German statement when payments, costs,
+settlements or plans of the property are unclassified and no account is.
+„Berechnen“ and „Finalisieren“ of a statement or plan draft give this refusal to a user who may
+do the action. The database refuses a computation with one code for every missing authority, so the
+service asks again with the database's own conditions and answers 409 only when the unclassified
+inputs are the one thing that refuses: the user's role, the right on the scope for the action
+(`prepare` to calculate, `approve` to finalize), access to the property's sources and disclosure,
+and an organization that is not paused all hold. Anyone else keeps the plain 404 and is not told an
+account name. The draft stays a draft. The statement page shows the refusal in an alert directly
+above its buttons, so it is on screen where the click was made.
+
+The way out uses the existing `POST /api/accounting-scopes/{id}/bindings` route. On
+**Bankkonten** (`/bankkonten`) the list shows each account's Abrechnungskreis
+(`accounting_scope_label` of `GET /api/bank-accounts`) or the badge **Nicht zugeordnet**.
+An administrator opens **Abrechnungskreis zuordnen** on such a row, chooses one of the
+property's scopes for which they hold PREPARE (rental scopes for a deposit account, WEG
+scopes for a reserve account) and enters a reason. The overview counter „Konten ohne
+Abrechnungskreis“ on **Berechtigungen** and **Bestand prüfen** links to the list with the
+filter `?ohne_abrechnungskreis=1`. The classification is immutable. It rewrites no booked
+record: the payments of the account keep their original booking, stay unclassified until
+the legacy payment review below, and finalized settlements, plans and notices are not
+changed. From then on only team members with a READ grant on the scope see the account.
 
 ### Proven legacy payment review
 

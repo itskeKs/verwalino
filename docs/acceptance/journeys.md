@@ -111,6 +111,58 @@ what Verwalino does not assign by itself.
   cost has 0.00 € remaining bank coverage, and the year still counts 60.00 € once.
 - The private Amazon booking (34.99 €) belongs to nothing and is counted nowhere.
 - If Sabine uploads the same file a second time, no booking is created twice.
+- **The building-insurance invoice.** Sabine uploads the insurer's scanned invoice of 312,00 €, dated
+  15.01.2026, vendor „Musterversicherung AG“ (the IBAN it prints is the one of the statement's debit line), under
+  „Belege“ and opens it. Nothing is posted by the upload, and „Dokument ansehen“ always shows the original.
+  - Where the invoice worker runs and an administrator has switched on „Teilungserklärungen importieren und
+    Rechnungen auswerten“ (provider key and confirmation, a model under „Dokumente einlesen“ and one under
+    „Informationen extrahieren“), the scan is read by the reading model and the fields are filled by the extraction
+    model. The page reads „Felder vorbereitet · bitte prüfen“ and proposes **312,00 €**, **15.01.2026**,
+    „Musterversicherung AG“, the number RE-2026-0042 and, in the row „IBAN des Rechnungsstellers“, the insurer's IBAN of
+    the statement's debit line in groups of four; the card „Verbrauch der KI-Verarbeitung“ lists the
+    reading and the extraction model with their usage. Sabine reviews the proposal, the IBAN included, and creates the
+    cost herself; an IBAN the model misread is not proposed and the row reads „nicht erkannt“.
+  - Without that configuration, with a failing provider or an exhausted monthly budget, the page says in German
+    what happened, that the original is kept and that nothing was applied, and what was already used stays
+    visible; Sabine enters the 312.00 € by hand („Kostenposition erstellen“). An organization that confirmed the
+    provider before invoices were covered is asked once more, and until then nothing is sent.
+  - An equivalent XRechnung or ZUGFeRD is read directly: „Als E-Rechnung erkannt“ with the same values, no usage and no
+    provider call, with or without any AI configuration.
+  - Where the operator switched invoice processing off (`HV_INVOICE_EXTRACTION_ENABLED=false`), the page says „Die automatische
+    Verarbeitung ist auf diesem Server abgeschaltet.“, keeps the original and Sabine enters the cost by hand.
+- **The same kind of document through „Posteingang“.** Sabine puts a scan with two documents into the inbox: a four-page
+  original with the building-insurance invoice on pages 1 and 2 (312,00 €, number RE-2026-0042, „Mustermann Versicherungen AG“)
+  and a water bill on pages 3 and 4 (99,00 €, „Stadtwerke Test GmbH“, the two pages scanned). Unstructured originals are no
+  longer read locally: they go to the organization's models, never to a text-recognition program on the server, and an upload
+  of more than one page is **not sent as a whole**.
+  - A multipage upload waits. The batch page counts it under „Zur Sichtung“, names the stage „Aufteilung ausstehend“ and says in
+    German what Sabine has to do (confirm how the original divides under „Seiten zu Belegen zusammenstellen“, either the
+    documents it falls into or the whole original as one document) and that nothing was sent to a provider; the source page
+    says „Wartet auf die Aufteilung“ with the same sentence and offers nothing to retry. Sabine marks pages 1–2 and 3–4 as the
+    two documents („Weiteren Seitenbereich anlegen“), ticks both and saves the division („Aufteilung speichern“). A single-page
+    upload needs none of this and is processed at once.
+  - Where an administrator has switched on the AI import (key, a model under „Dokumente einlesen“ and one under „Informationen
+    extrahieren“) and confirmed the text that names the inbox, each document is, once the division is saved, read **from its own
+    pages only**, each page once: pages 1–2
+    propose 312,00 € and „Mustermann Versicherungen AG“, pages 3–4 propose 99,00 € and „Stadtwerke Test GmbH“, and neither
+    proposal mentions the other document. Every value shows its page and its passage („Fundstelle auf Seite 4 · vom
+    Lesemodell gelesen“ with „Gesamtbetrag 99,00 EUR“ for a scanned page, „… · PDF-Text“ for a page with text); a value the
+    document does not support says „Keine Fundstelle bestätigt“. The card „Verbrauch der KI-Verarbeitung“ lists the reading
+    and the extraction model with their usage. The whole original (pages 1–4), which is no part of the saved division, is never
+    sent and says so („gehört nicht zur bestätigten Aufteilung“). Had Sabine confirmed the whole original as one document
+    instead, it would be read once with its four pages. Nothing is posted; the original can be downloaded.
+  - A structured e-invoice in the inbox (XRechnung or ZUGFeRD) shows „Fundstelle im XML“ with its values, no usage card, and
+    nothing is sent to a provider, with or without any AI configuration.
+  - Without the AI import, with a failing provider or an exhausted monthly budget, the batch page and the source page say in German
+    what happened, that the original is kept and that nothing was applied; what was already used stays visible, and „Auswertung
+    erneut anfordern“ stays available once the cause is removed.
+  - An organization that confirmed the provider before the inbox was covered keeps its declaration import (and its invoices where
+    its text named them). Its inbox documents wait with the sentence that the organization has to confirm again, until an
+    administrator ticks the confirmation once more under „KI für Ihre Organisation“ without entering the key; the card names the
+    inbox and, where the operator switched invoice processing off, no invoices. Then „Auswertung erneut anfordern“ reads the document.
+  - In every stack the declaration worker, which has the session secret and the route to the provider, reads the documents; the
+    inbox worker has neither and never reads one. While no declaration worker runs, a document stays queued and Sabine
+    enters the values by hand.
 
 **Checked by:** agent
 **Also at 360 px:** no
@@ -128,6 +180,25 @@ separate synthetic 2,250.00 EUR deposit receipt at 1280 and 360 px: it rejects a
 invalid amount, then books the exact grouped amount to the selected tenancy.
 The full-year account cutoff is automated at 1280 and 360 px in
 [rent_account_due.feature](../../features/journeys/rent_account_due.feature).
+The building-insurance invoice is automated in
+[invoice_model_processing.feature](../../features/journeys/invoice_model_processing.feature) with the real worker and
+fake providers: the scan read by both models (proposal 312,00 € / 15.01.2026 / „Musterversicherung AG“ and the IBAN of the
+statement's debit line in „IBAN des Rechnungsstellers“ at 1280 and 360 px, the usage of both models, the IBAN that the
+invoice prints reaching the extraction model and the stored source text), XRechnung and ZUGFeRD read with no provider built
+and the same IBAN read from their payment data, a provider failure and the
+unconfigured organization explained in German with the original kept. The API-level
+[invoice_model_processing.feature](../../features/invoice_model_processing.feature) adds the confirmation that predates
+invoices, a misread IBAN that is not proposed, the exhausted monthly budget and organization isolation. A real provider belongs to no automated run.
+The inbox is automated in [inbox_model_processing.feature](../../features/journeys/inbox_model_processing.feature) with the real
+workers and fake providers in a real browser at 1280 and 360 px: the four-page scan that waits (batch page and source page say in
+German what to do and that nothing was sent), is divided and confirmed on the source page, and then has each of its two documents
+proposed from its own pages while the whole is never sent (amounts, number and vendor from the sample, page and passage of every value, the scanned
+pages read by the reading model, the usage of both models), a structured e-invoice with no model call and no usage, the
+organization that confirmed the first text asked once for the inbox without its key and then read, the AI import off and a
+provider failure explained in German with the original kept and the usage visible. The API-level
+[inbox_model_processing.feature](../../features/inbox_model_processing.feature) adds the upload confirmed as one document and read whole,
+the single page processed at once, the monthly limit and organization isolation.
+The stack of the twin runs with the operator's switch for invoice processing off, so its card names the inbox and no invoices. A real provider belongs to no automated run.
 The remaining assignment checks still require blind acceptance.
 
 ## Journey 3: Dunning letter to Anna
@@ -171,13 +242,19 @@ draft, with no reload and no duplicate. The tenant and owner fee checks set the
 standard first fee to 2.50 EUR and enter `0,00` in each form at 1280 and 360 px. The
 saved fee is zero; principal and total match with interest off. Owner drafts show their six months at
 1280 and 360 px. It also checks four-digit principal, interest and open amounts without horizontal
-scrolling at 1280 and 360 px, plus the German issue-time display. Its April
+scrolling at 1280 and 360 px, plus the German issue-time display. Its scope scenario
+explains the missing Abrechnungskreis in German at both widths; with the first scope selected,
+June rent of 850 EUR paid 100 EUR and 900 EUR into the accounts of two scopes yields no notice, and
+a July notice opens with 850 EUR principal. Its April
 scenario checks the explicit `Zinsbeginn: 08.04.2026` in the issued detail at
 both widths and in the downloaded PDF. The separate
 [interest/PDF scenario](../../features/dunning_interest.feature) checks frozen
-amounts, both published rates, the issued PDF, and the ledger's separate notice information.
+amounts, both published rates, the issued PDF, and the ledger's separate notice information. For a
+residential and a commercial unit it also checks that the issued detail (at 1280 and 360 px) and the
+PDF name the applied premium (5 or 9 points) and that it follows from the unit's usage.
 The [organization settings scenarios](../../features/dunning_settings.feature) also verify
-the second-level fee and the residential and commercial premiums. The
+the second-level fee and the residential and commercial premiums, and that the PDF and the notice
+data state the unit's usage as the rule. The
 [manual plan journey](../../features/journeys/economic_plan_reserve.feature)
 checks cancellation, reopening and finalization at both widths.
 
@@ -238,19 +315,28 @@ receipts, the separate deposit, Anlage V income and both CSV totals at desktop a
 **Goal:** Sabine takes over the management of a condominium association (WEG) and does not want to
 type the property in by hand.
 **She does:** looks in Verwalino for the way to upload a declaration of division and uploads
-the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf). It describes WEG Lindenallee 12, 01234 Musterstadt: apartments 1 and 2 each own 450/1,000; garage G1 owns 100/1,000. The independent expected sum is 450 + 450 + 100 = 1,000, equal to the printed denominator. An administrator first configures the organization OpenAI key/model and enables import in Einstellungen.
+the [fictional scanned declaration](data/teilungserklaerung-lindenallee-12.pdf). It describes WEG Lindenallee 12, 01234 Musterstadt: apartments 1 and 2 each own 450/1,000; garage G1 owns 100/1,000. The independent expected sum is 450 + 450 + 100 = 1,000, equal to the printed denominator. An administrator first stores the organization's provider key in Einstellungen, loads the provider's models and chooses two **different** ones: one under „Dokumente einlesen“ (reads the pages, must take images) and one under „Informationen extrahieren“. They save, reload the page and see both choices unchanged, and enable the import. The same model may be chosen for both roles; this journey uses two.
 **Expected:**
 - Either Verwalino creates a property from it with all units, per unit the number, the kind
   (apartment, garage, …) and the co-ownership share, and the shares add up to the denominator of
-  the declaration of division; for that Sabine checks some units against the document.
-- Or Verwalino tells Sabine clearly that this is not possible here and what she can do instead. A
-  way that is offered and then fails or loads forever is a defect.
+  the declaration of division; for that Sabine checks some units against the document. The scan
+  has no text layer: the page is read by the reading model, not by a local text-recognition
+  program, and the review shows apartments 1 and 2 at 450/1,000 each and garage G1 at 100/1,000,
+  each with page 1 of the scan as its source.
+- The screen shows „Verbrauch je Importlauf“ with „Dokumente einlesen“ (the reading model) and
+  „Informationen extrahieren“ (the extraction model) apart, each with its tokens and cost or
+  „kein Preis bekannt“, and the run total below. The provider's records show that the reading
+  model was asked only for the page and the extraction model only for the extraction passes.
+- Or Verwalino tells Sabine clearly that this is not possible here and what she can do instead:
+  without a model under „Dokumente einlesen“ the import does not start, and a model that cannot
+  read images or a reached limit is explained in German on the import screen, with the uploaded
+  original kept and nothing applied. A way that is offered and then fails or loads forever is a defect.
 - In any case: where it ends and what Sabine sees there. For this journey that is the most
   important result.
 
 **Checked by:** agent
 **Also at 360 px:** result page and AI settings
-**Automated:** [real-browser twin](../../features/journeys/declaration_import.feature), using an offline deterministic extraction provider. Live model discovery and import require the separate authorized user check.
+**Automated:** [real-browser twin](../../features/journeys/declaration_import.feature): the administrator chooses the two models in Einstellungen, the worker takes both from the saved settings and runs with offline deterministic reading and extraction providers (`backend/tests/offline_declaration_import.py`, which the user check of a PR can also run by hand, see [README.md](README.md#where-a-run-happens)). Live model discovery and import require the separate authorized user check.
 
 ## Operating cost draft acceptance check
 

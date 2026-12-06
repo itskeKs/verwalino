@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import tarfile
 import tempfile
@@ -92,15 +91,24 @@ async def inventory(db):
         array_agg(a.attname ORDER BY a.attnum) FILTER
           (WHERE a.atttypid IN ('numeric'::regtype,'float4'::regtype,'float8'::regtype)) AS numeric_columns,
         array_agg(a.attname ORDER BY a.attnum) FILTER
-          (WHERE has_column_privilege(current_user,c.oid,a.attnum,'SELECT')) AS readable
+          (WHERE has_column_privilege(current_user,c.oid,a.attnum,'SELECT')) AS readable,
+        array_agg(a.attname ORDER BY a.attnum) FILTER (WHERE a.attgenerated<>'') AS generated_columns
       FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
       JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
       WHERE n.nspname='public' AND c.relkind='r'
         AND (c.relname IN ('organization','cost_category') OR EXISTS(
           SELECT 1 FROM pg_attribute org WHERE org.attrelid=c.oid AND org.attname='organization_id'))
       GROUP BY c.oid,c.relname ORDER BY c.relname"""))).mappings().all()
-    # Password-reset links are global authentication infrastructure, never data.
-    return {r["name"]: r for r in rows if r["name"] not in {"password_reset_request", "organization_deletion", "organization_ai_settings"}}
+    # Password-reset links, invitations, second-factor credentials and signed-out sessions are
+    # credential infrastructure, never data.
+    return {r["name"]: r for r in rows if r["name"] not in {
+        "password_reset_request", "user_invitation",
+        "user_second_factor", "user_recovery_code", "session_revocation",
+        "organization_deletion", "organization_ai_settings",
+        # Working data of the declaration import: copies of text the exported originals already hold.
+        "declaration_page_reading",
+        # The metering ledger of the model-assisted invoice path: only the worker role writes it (migration 0197).
+        "invoice_model_call"}}
 
 
 def export_predicate(name, columns):

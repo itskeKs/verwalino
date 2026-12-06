@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatDate } from '../lib/format';
 import { Link } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { createSettlementCorrection, getWegRun } from '../api/endpoints';
@@ -20,7 +21,9 @@ export function FinancialCorrectionControls({ run }: { run: WegRun }) {
     catch (failure) {
       if (!alive.current) return;
       setConfirmed(false);
-      if (failure instanceof ApiError && [401, 403, 404, 422].includes(failure.status)) setError('Korrektur derzeit nicht zulässig oder nicht zugänglich. Vorgang erneut öffnen.');
+      // A refusal for the period (#1067) is a known outcome: nothing was created, and the server says why.
+      if (failure instanceof ApiError && failure.status === 409 && failure.code === 'settlement_period_conflict') setError(failure.message);
+      else if (failure instanceof ApiError && [401, 403, 404, 422].includes(failure.status)) setError('Korrektur derzeit nicht zulässig oder nicht zugänglich. Vorgang erneut öffnen.');
       else { setUnknown(true); setError('Ausgang noch nicht bestätigt. Prüfen Sie zuerst, ob ein Korrekturentwurf angelegt wurde.'); }
     } finally { if (alive.current) setBusy(false); }
   }
@@ -85,7 +88,7 @@ export function PlanSuccessorSelector({ runId, onApplied, disabled = false, onBl
     <button className="btn" disabled={disabled || busy || !!pending} onClick={() => void load()}>Nachfolger des Wirtschaftsplans prüfen</button>
     {preview && !preview.successor_id && <p role="status">Der verknüpfte Wirtschaftsplan ist aktuell.</p>}
     {preview?.successor_id && <>
-      <p>Festgeschriebener Nachfolger für {preview.plan_year} · {preview.period_start} bis {preview.period_end}</p>
+      <p>Festgeschriebener Nachfolger für {preview.plan_year} · {formatDate(preview.period_start)} bis {formatDate(preview.period_end)}</p>
       <a className="link" href={`/wirtschaftsplaene/${preview.successor_id}`} target="_blank" rel="noreferrer">Nachfolger prüfen</a>
       <fieldset disabled={disabled || busy || !!pending} className="min-w-0 space-y-3">
         <legend>Nachfolger übernehmen</legend>

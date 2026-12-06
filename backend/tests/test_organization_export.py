@@ -12,11 +12,13 @@ import pytest
 import pytest_asyncio
 import psycopg2
 
+from app.core.config import settings
 from app.core.storage import LocalFsDocumentStore, get_store, set_store
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
-from tests.conftest import MIGRATOR_SYNC_URL, clear_disposable_source_context
-from tests.test_rent_changes import rent_db, rent_world, api_client  # noqa: F401
+from tests.conftest import MIGRATOR_SYNC_URL, clear_disposable_source_context, release_second_factors
+from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
+from tests.payment_reversal_support import book_then_reverse, payment_clock as payment_clock  # noqa: F401
 
 
 @pytest_asyncio.fixture
@@ -74,6 +76,15 @@ async def test_admin_exports_visible_rows_without_credentials_or_foreign_data(re
         assert (await foreign.get(f"/api/organizations/export/{response.headers['X-Export-ID']}")).status_code == 404
 
 
+async def test_the_invoice_model_ledger_is_working_data_and_not_exported(rent_db):
+    from app.services.organization_export_service import inventory
+    # The ledger carries organization_id, so only the exclusion in the inventory keeps it out of an archive.
+    carries_organization = await rent_db.scalar(text(
+        "SELECT count(*) FROM pg_attribute WHERE attrelid='public.invoice_model_call'::regclass AND attname='organization_id'"))
+    assert carries_organization == 1
+    assert 'invoice_model_call' not in await inventory(rent_db)
+
+
 @pytest.mark.parametrize("actor", ["reader", "clerk"])
 async def test_export_requires_an_owner_administrator(rent_world, actor, export_store):
     async with api_client(rent_world, actor) as api:
@@ -110,6 +121,24 @@ async def test_export_keeps_original_bytes_exact_decimals_and_existing_csv(rent_
         for entity, path in (("payment", "payments"), ("cost_entry", "cost-entries")):
             csv = await api.get(f"/api/{path}/export.csv")
             assert files[f"csv/{entity}.csv"] == csv.content
+
+
+async def test_export_carries_a_reversals_own_retention_anchor_as_stored(rent_world, export_store, payment_clock):
+    async with api_client(rent_world) as api:
+        bank = await api.post("/api/bank-accounts", json={
+            "property_id": str(rent_world["property"]), "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Archive reversal bank"})
+        assert bank.status_code == 201, bank.text
+        original, storno = await book_then_reverse(api, {
+            "bank_account_id": bank.json()["id"], "direction": "IN", "amount": "700.00", "value_date": "2016-03-15",
+            "payment_type": "KALTMIETE", "tenant_profile_id": str(rent_world["tenant"]),
+            "lease_agreement_id": str(rent_world["lease"]), "period_year": 2016, "period_month": 3},
+            payment_clock, booked_on="2016-03-16T09:00:00", reversed_on="2026-11-08T09:00:00")
+        response = await api.post("/api/organizations/export")
+        assert response.status_code == 200, response.text
+    rows = {row["id"]: row for row in map(json.loads, unpack(response.content)["entities/payment.jsonl"].splitlines())}
+    # The archive holds the stored anchors, not a date recomputed from the copied value date.
+    assert (rows[original["id"]]["retention_until"], rows[storno["id"]]["retention_until"]) == ("2024-12-31", "2034-12-31")
+    assert rows[storno["id"]]["value_date"] == rows[original["id"]]["value_date"] == "2016-03-15"
 
 
 async def test_export_refuses_a_corrupt_original_without_an_artifact(rent_world, export_store):
@@ -266,3 +295,38 @@ async def test_export_retains_a_post_deleted_reserve_correction_and_its_audit(re
         assert reductions[0]['actor_user_id'] == str(w['admin'])
         assert reductions[0]['payload_diff'] == {'entry_id': counter_id, 'reverses_entry_id': original_id,
             'old_amount': '300.00', 'new_amount': '0.00', 'reason': 'Fehlbuchung'}
+
+
+@pytest.mark.anyio
+async def test_export_omits_second_factor_credentials(rent_world, export_store):
+    """Factor secrets and recovery-code hashes are credential infrastructure."""
+    import base64 as _b64
+    import hashlib as _hl
+    import hmac as _hm
+    import struct as _st
+
+    w = rent_world
+    if settings.deployment_mode == "hosted":
+        # rent_world gave the administrator a confirmed factor (issue #208); this test enrols its own through
+        # the API, as an account without one does, so the archive has a secret and recovery codes to omit.
+        release_second_factors([(str(w["org"]), str(w["admin"]))])
+    clock = int(__import__("time").time() // 30)
+    async with api_client(w) as api:
+        start = await api.post("/api/auth/second-factor/enrolment")
+        assert start.status_code == 200, start.text
+        secret = start.json()["secret"]
+        raw = _b64.b32decode(secret + "=" * (-len(secret) % 8))
+        digest = _hm.new(raw, _st.pack(">Q", clock), _hl.sha1).digest()
+        code = f"{(_st.unpack('>I', digest[(digest[-1] & 0x0F):(digest[-1] & 0x0F) + 4])[0] & 0x7FFFFFFF) % 1_000_000:06d}"
+        confirm = await api.post("/api/auth/second-factor/enrolment/confirm", json={"code": code})
+        assert confirm.status_code == 200, confirm.text
+
+        response = await api.post("/api/organizations/export")
+        assert response.status_code == 200, response.text
+        files = unpack(response.content)
+        manifest = json.loads(files["manifest.json"])
+        assert "user_second_factor" not in manifest["entity_order"]
+        assert "user_recovery_code" not in manifest["entity_order"]
+        assert not any("second_factor" in name or "recovery_code" in name for name in files), (
+            f"credential tables leaked into the archive: {sorted(files)}"
+        )

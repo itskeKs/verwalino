@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from tests.test_financial_scope_boundary import actor, financial_fixture, scope_seed
-from tests.test_invoice_extraction_worker import worker_tenant
+from tests.test_financial_scope_boundary import actor, financial_fixture, scope_seed as scope_seed
+from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant
 
 pytestmark = pytest.mark.asyncio
 
@@ -74,7 +74,7 @@ async def test_scoped_creation_api_and_upload_first_link(migrator_session, scope
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
                 cookies={settings.session_cookie_name: create_session_token(ids['clerk'], ids['org'])}) as client:
-            bank = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'label': 'Explicit scoped bank'}
+            bank = {'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Explicit scoped bank'}
             assert (await client.post('/api/bank-accounts', json=bank)).status_code == 409
             bank['accounting_scope_id'] = str(ids['other_scope'])
             assert (await client.post('/api/bank-accounts', json=bank)).status_code == 404

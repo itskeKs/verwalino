@@ -18,6 +18,9 @@ from tests.test_meters_api import new_meter
 from tests.test_rent_changes import rent_db, rent_world  # noqa: F401
 
 EXEMPT = {
+    "GET /api/organizations/legal-assents": "read without record ids in the answer, so the sweep cannot seed a foreign id into it; "
+        "organization-scoped read and the administrator-only role are covered by features/organization_isolation.feature "
+        "('Another organization cannot read legal document assents', 'Non-administrators do not read legal document assents')",
     "GET /api/meta": "organization-free deployment facts and file safety cap only; covered by test_deployment_policy.py",
     **{f"{method} /api/signup{suffix}": "organization-free hosted signup; pending identity and atomic new-tenant creation covered by self_service_signup.feature and test_signup.py"
        for suffix in ("", "/confirm", "/resend")
@@ -72,6 +75,17 @@ async def core_seeded(isolated_batch_seed, rent_world, attachment_store, attachm
     await created(client_a_admin, f"/api/mandates/{mandate_doc_seed['mandate_a']}/documents", **_pdf(
         "vertrag.pdf", b"%PDF-1.4 isolation", "VERWALTERVERTRAG", "Vertrag", scope=mandate_doc_seed["scope"]))
 
+    # Invitation probes need one pending invitation of another organization;
+    # mail is not configured in the sweep, so the row is seeded directly.
+    foreign_invitation = f'sweep-foreign-{uuid.uuid4().hex}@example.invalid'
+    async with sweep.engine.begin() as connection:
+        await connection.execute(text('''INSERT INTO user_invitation(organization_id,email,role,invited_by,token_hash,expires_at)
+            SELECT u.organization_id,:email,'CLERK',u.id,
+                   decode(replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-',''),'hex'),
+                   now() + interval '72 hours'
+            FROM "user" u WHERE u.organization_id IS DISTINCT FROM :b ORDER BY u.id LIMIT 1'''),
+            {'email': foreign_invitation, 'b': sweep.b})
+
     weg = await created(api, "/api/properties", json={"name": "WEG Isolationstest", "management_type": "WEG"})
     meeting = await created(api, "/api/meetings", json={
         "property_id": weg["id"], "meeting_date": "2026-09-01", "meeting_type": "ORDENTLICH", "location": "Buero"})
@@ -79,6 +93,7 @@ async def core_seeded(isolated_batch_seed, rent_world, attachment_store, attachm
     resolution = await created(api, "/api/meetings/resolutions", json={
         "meeting_id": meeting["id"], "agenda_item_id": item["id"], "wording": "Der Plan wird genehmigt.",
         "votes_yes": 3, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
+    await created(api, f"/api/meetings/{meeting['id']}/hold")
     await created(api, f"/api/meetings/resolutions/{resolution['id']}/register")
 
     exported = await api.post("/api/organizations/export")
@@ -90,9 +105,11 @@ async def core_seeded(isolated_batch_seed, rent_world, attachment_store, attachm
         yield
     finally:
         # This sweep owns a throwaway B organization. Its successful own-org
-        # deletion probe must not leave a decision for later migration rehearsals.
+        # deletion probe must not leave a decision for later migration rehearsals,
+        # nor the seeded invitation (the 0184 downgrade refuses to discard one, #425).
         async with sweep.engine.begin() as connection:
             await connection.execute(text('DELETE FROM organization_deletion WHERE organization_id=:b'), {'b': sweep.b})
+            await connection.execute(text('DELETE FROM user_invitation WHERE email=:email'), {'email': foreign_invitation})
 
 
 # Raw SQL for probes whose ids must come from one organization (the sweep only guarantees "not B").
@@ -178,6 +195,11 @@ PROBES: dict[str, Probe] = {
     "GET /api/auth/session": Probe(),
     "GET /api/auth/preferences": Probe(),
     "PATCH /api/auth/preferences": Probe(body={"design_theme": "klar"}),
+    # app/api/auth.py second factor (issue #208)
+    "GET /api/auth/second-factor": Probe(),
+    "POST /api/auth/second-factor/enrolment": Probe(),
+    "POST /api/auth/second-factor/enrolment/confirm": Probe(body={"code": "123456"}),
+    "POST /api/auth/login/second-factor": Probe(body={"pending_token": "sweep-invalid-token", "code": "123456"}),
     # app/api/cost_categories.py
     "GET /api/cost-categories": Probe(),
     # app/api/dsgvo.py
@@ -292,6 +314,7 @@ PROBES: dict[str, Probe] = {
     "GET /api/ownership": Probe(row("unit", unit_id="id"), status=200, because=EMPTY_FILTER),
     "PATCH /api/ownership/{ownership_id}": Probe(row("ownership_history", ownership_id="id")),
     "POST /api/ownership": Probe(UNIT_AND_OWNER),
+    "POST /api/ownership/{ownership_id}/correction": Probe(row("ownership_history", ownership_id="id")),
     # app/api/persons.py
     "DELETE /api/persons/{person_id}": Probe(row("person", person_id="id")),
     "GET /api/persons": Probe(),
@@ -335,6 +358,12 @@ PROBES: dict[str, Probe] = {
     "PATCH /api/users/{user_id}": Probe(row("user", user_id="id"), body={"is_active": True}),
     "POST /api/users": Probe(body={"email": f"sweep-{uuid.uuid4().hex}@example.invalid", "password": "isolation-sweep-1234"}),
     "POST /api/users/{user_id}/reset-password": Probe(row("user", user_id="id")),
+    "POST /api/users/{user_id}/reset-second-factor": Probe(row("user", user_id="id")),
+    # app/api/user_invitations.py (registered before /api/users/{user_id})
+    "GET /api/users/invitations": Probe(),
+    "POST /api/users/invitations": Probe(body={"email": f"sweep-{uuid.uuid4().hex}@example.invalid", "role": "CLERK"}),
+    "DELETE /api/users/invitations/{invitation_id}": Probe(row("user_invitation", invitation_id="id")),
+    "POST /api/users/invitations/{invitation_id}/resend": Probe(row("user_invitation", invitation_id="id")),
     # app/api/vendors.py
     "GET /api/vendors": Probe(row("person", person_id="id"), status=200, because=EMPTY_FILTER),
     "POST /api/vendors": Probe(row("person", person_id="id")),
