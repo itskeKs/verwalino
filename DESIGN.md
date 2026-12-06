@@ -2574,6 +2574,28 @@ Rücklagenbuch is the card of every draft, with the draft caption, not the froze
 | --- | --- | --- |
 | „Korrektur“ card of the statement of the chain that does not count, „Korrekturentwurf anlegen“ refused | [before](docs/assets/design/standing-statement/correction-refused-before-1280.png) · [after](docs/assets/design/standing-statement/correction-refused-after-1280.png) | [before](docs/assets/design/standing-statement/correction-refused-before-360.png) · [after](docs/assets/design/standing-statement/correction-refused-after-360.png) |
 
+### WEG annual statement and Vermögensbericht: finalizing waits for the correction draft of the year before (#1117)
+
+„Finalisieren“ of a Jahresabrechnung and of a Vermögensbericht is refused while the year before has a correction draft, so the
+refusal is new copy on the two existing error surfaces and nothing else changes on the pages: the „Fehler:“ block under the
+heading of the statement page (`WegSettlementDetailPage`) and of the Vermögensbericht page (`AssetReportDetailPage`), which show
+the server's German text unchanged and complete. „Diese Abrechnung kann erst finalisiert werden, wenn der Korrekturentwurf der
+Abrechnung 01.01.2025 bis 31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diese Abrechnung schon jetzt.“ names
+the earlier year with its dates as `TT.MM.JJJJ`; the Vermögensbericht reads „Dieser Vermögensbericht kann erst finalisiert
+werden, … Berechnen können Sie diesen Vermögensbericht schon jetzt.“, and „des Vermögensberichts“ replaces „der Abrechnung“
+where the year before is a Vermögensbericht. The one addition is the link „Korrekturentwurf öffnen“ (`CorrectionDraftLink`:
+the existing `link` class, a paragraph of its own at the end of the block with a top margin of 0.5 rem, no colour, icon or button).
+It opens the draft on its own page, `/weg-abrechnungen/:id` for a Jahresabrechnung or `/vermoegensberichte/:id` for a
+Vermögensbericht; the refusal names the draft only by its id, so the page reads the draft once to tell which. A draft that
+cannot be read leaves the text without a link. The link belongs to the message that raised it: when another message replaces
+it („Berechnen“ refused for another reason, a new attempt) the link goes with it. „Berechnen“ keeps working meanwhile and shows
+the opening balance of the year that stands in the Rücklagenbuch card.
+
+| Screen (synthetic records on the test database) | 1280 px | 360 px |
+| --- | --- | --- |
+| Jahresabrechnung 2026 after „Finalisieren“ while 2025 has a correction draft (before: finalized with the opening balance of the old figures) | [before](docs/assets/design/finalize-previous-correction-draft/statement-refused-before-1280.png) · [after](docs/assets/design/finalize-previous-correction-draft/statement-refused-after-1280.png) | [before](docs/assets/design/finalize-previous-correction-draft/statement-refused-before-360.png) · [after](docs/assets/design/finalize-previous-correction-draft/statement-refused-after-360.png) |
+| Vermögensbericht 2026 after „Finalisieren“ while 2025 has a correction draft | [before](docs/assets/design/finalize-previous-correction-draft/report-refused-before-1280.png) · [after](docs/assets/design/finalize-previous-correction-draft/report-refused-after-1280.png) | [before](docs/assets/design/finalize-previous-correction-draft/report-refused-before-360.png) · [after](docs/assets/design/finalize-previous-correction-draft/report-refused-after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of
