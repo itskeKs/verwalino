@@ -165,8 +165,19 @@ async def drop_draft(migrator_session, w):
 # ---------------------------------------------------------------------------
 # What the user sees: user check (a) and (b) of the issue
 # ---------------------------------------------------------------------------
+async def stored(session, run):
+    """What the database holds of a run: its frozen payload and digest, its status and its pointer."""
+    row = (await session.execute(text('SELECT snapshot_payload,snapshot_sha256,status,superseded_by_id FROM settlement_run '
+                                      'WHERE id=CAST(:run AS uuid)'), {'run': run})).one()
+    return tuple(row)
+
+
+async def audit_rows(session, org):
+    return await session.scalar(text('SELECT count(*) FROM audit_event WHERE organization_id=:org'), {'org': org})
+
+
 async def test_the_next_year_is_refused_while_the_year_before_has_a_correction_draft_and_follows_it_once_it_is_finalized(
-        client_a_admin, seed_data):
+        client_a_admin, seed_data, migrator_session):
     api = client_a_admin
     w = await with_2026(api, await with_correction_draft(api, await finalized_2025(api, seed_data)))
     root_before, draft_before = await read_run(api, w['root']), await read_run(api, w['draft'])
@@ -175,6 +186,8 @@ async def test_the_next_year_is_refused_while_the_year_before_has_a_correction_d
     assert (calculated['opening_balance'], calculated['closing_balance']) == ('0.00', '0.00')
     values = await attest(api, w, w['run_2026'])
     computed_before = await read_run(api, w['run_2026'])
+    rows_before = {key: await stored(migrator_session, w[key]) for key in ('root', 'draft', 'run_2026')}
+    audits_before = await audit_rows(migrator_session, seed_data['org_a_id'])
     refused = await post_finalize(api, w['run_2026'], values)
     assert refused.status_code == 409, refused.text
     assert refused.json()['detail'] == refusal(STATEMENT_AFTER_STATEMENT, w['draft'])
@@ -182,6 +195,10 @@ async def test_the_next_year_is_refused_while_the_year_before_has_a_correction_d
     assert await read_run(api, w['run_2026']) == computed_before
     assert (await read_run(api, w['run_2026']))['status'] == 'draft'
     assert await read_run(api, w['root']) == root_before and await read_run(api, w['draft']) == draft_before
+    # Nothing is written: the payload, the digest, the status and the pointer of every run as they were, and no audit event.
+    assert {key: await stored(migrator_session, w[key]) for key in rows_before} == rows_before
+    assert rows_before['root'][2:] == ('finalized', uuid.UUID(w['draft'])) and rows_before['run_2026'][2] == 'draft'
+    assert await audit_rows(migrator_session, seed_data['org_a_id']) == audits_before
     # A refusal is no reason to refuse the correction itself: 2025' finalizes (paid 11.400,00, closing 600,00).
     own = await calculate(api, w, w['draft'])
     assert (own['opening_balance'], own['closing_balance']) == ('0.00', '600.00')
