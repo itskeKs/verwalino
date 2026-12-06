@@ -355,9 +355,17 @@ def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restrict
     )
 
 
+async def _corrected_run_id(db, auth, run):
+    """The statement a draft corrects (#1116); the page replaces its run by every answer of an action, so each one carries it."""
+    if run.status != "draft":
+        return None
+    corrected = await SettlementRunRepository(db, auth.organization_id).corrected_run(run.id)
+    return corrected.id if corrected else None
+
+
 async def _checked_run_out(db, auth, run, lines):
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
-    return _run_out(run, lines, delete_restriction=restriction)
+    return _run_out(run, lines, delete_restriction=restriction, corrected_run_id=await _corrected_run_id(db, auth, run))
 
 
 # ---------------------------------------------------------------------------
@@ -497,11 +505,10 @@ async def get_weg_run(
     lines_repo = SettlementLineRepository(db, auth.organization_id)
     lines = await lines_repo.list_for_run(run_id)
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run_id)
-    corrected = await runs_repo.corrected_run(run_id) if run.status == "draft" else None
     link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
     return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen,
-                    corrected_run_id=corrected.id if corrected else None)
+                    corrected_run_id=await _corrected_run_id(db, auth, run))
 
 
 @router.delete('/{run_id}', status_code=204)

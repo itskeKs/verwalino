@@ -71,6 +71,7 @@ async def calculate(api, w, kind, run):
     await confirm(api, w, kind, run)
     answer = await api.post(action(kind, run, 'compute'), json=values_of(w, kind))
     assert answer.status_code == 200, answer.text
+    return answer.json()
 
 
 async def frozen(session, run):
@@ -150,7 +151,8 @@ async def test_a_correction_draft_is_deleted_and_the_statement_it_corrects_is_as
     if state == 'confirmed':
         await confirm(api, w, kind, draft)
     elif state == 'calculated':
-        await calculate(api, w, kind, draft)
+        # The page replaces its run by the answer of every action, so the answer of a calculation names what the draft corrects too.
+        assert (await calculate(api, w, kind, draft))['corrected_run_id'] == original
     assert (await api.get(url)).json()['superseded_by_id'] == draft
     working = await working_data(migrator_session, draft)
     assert working[0] == 1 and (working[1:3] != (0, 0)) is (state != 'created') and (working[3] > 0) is (state == 'calculated')

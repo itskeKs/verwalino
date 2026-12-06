@@ -2137,8 +2137,9 @@ hand and also in one statement together with a deletable draft. No trigger is ad
 function and classifies a correction draft as deletable; an organization erasure retains it anyway as the required ancestor of the
 finalized statement that names it.
 
-`GET /api/weg-settlements/{id}` of a draft carries `corrected_run_id`, the statement it corrects (absent otherwise), which the page
-needs to ask about it and to open it afterwards. The page asks „Den Korrekturentwurf der Abrechnung {P} löschen? Die finalisierte
+`GET /api/weg-settlements/{id}` of a draft and every answer of an action on it (compute, finalize and the like, which the page takes over as
+its run) carry `corrected_run_id`, the statement it corrects (null otherwise, and in the lists), which the page needs to ask about it and
+to open it afterwards. The page asks „Den Korrekturentwurf der Abrechnung {P} löschen? Die finalisierte
 Abrechnung {P} bleibt unverändert.“ (Vermögensbericht: „Den Korrekturentwurf des Vermögensberichts {P} löschen? Der finalisierte
 Vermögensbericht {P} bleibt unverändert.“), `{P}` = „01.01.2025 bis 31.12.2025“, and afterwards opens the corrected statement with
 „Der Korrekturentwurf wurde gelöscht.“; its card „Korrektur“ offers „Korrekturentwurf anlegen“ again. See
