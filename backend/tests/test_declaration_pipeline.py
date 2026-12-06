@@ -3561,7 +3561,14 @@ async def test_publish_final_cas_miss_rolls_back_graph_page_count_run_and_import
 
 
 @pytest.mark.asyncio
-async def test_existing_property_conversion_uses_real_decimal_mea_and_bound_blockers(seed_data) -> None:
+@pytest.mark.parametrize(
+    "property_subject, unit_subject",
+    [("property:main", "unit:one"), ("property", "unit")],
+    ids=["suffixed-subjects", "bare-subjects"],
+)
+async def test_existing_property_conversion_uses_real_decimal_mea_and_bound_blockers(
+    seed_data, property_subject, unit_subject
+) -> None:
     lease, document_key, _store = await _seed_pipeline_import(
         seed_data, make_text_pdf("Teilungserklärung\nHauptstraße 1")
     )
@@ -3593,29 +3600,33 @@ async def test_existing_property_conversion_uses_real_decimal_mea_and_bound_bloc
         property_id, unit_id = property_row.id, unit.id
     evidence = [{"document_key": document_key, "pdf_page": 1, "quote": "Beleg"}]
     facts = [
-        FactPayload(subject_key="property:main", field="street", raw_value="Hauptstraße 1", normalized_value=TextValue(kind="TEXT", value="Hauptstraße 1"), confidence=.99, evidence=evidence),
-        FactPayload(subject_key="property:main", field="mea_denominator", raw_value="100", normalized_value=IntegerValue(kind="INTEGER", value=100), confidence=.99, evidence=evidence),
-        FactPayload(subject_key="unit:one", field="number", raw_value="1", normalized_value=TextValue(kind="TEXT", value="1"), confidence=.99, evidence=evidence),
-        FactPayload(subject_key="unit:one", field="area", raw_value="50", normalized_value=DecimalValue(kind="DECIMAL", value="50", unit="m²"), confidence=.99, evidence=evidence),
-        FactPayload(subject_key="unit:one", field="heated_area", raw_value="46", normalized_value=DecimalValue(kind="DECIMAL", value="46", unit="m²"), confidence=.99, evidence=evidence),
-        FactPayload(subject_key="unit:one", field="mea", raw_value="100/100", normalized_value=MeaFraction(kind="MEA", numerator=100, denominator=100), confidence=.99, evidence=evidence),
+        FactPayload(subject_key=property_subject, field="street", raw_value="Hauptstraße 1", normalized_value=TextValue(kind="TEXT", value="Hauptstraße 1"), confidence=.99, evidence=evidence),
+        FactPayload(subject_key=property_subject, field="mea_denominator", raw_value="100", normalized_value=IntegerValue(kind="INTEGER", value=100), confidence=.99, evidence=evidence),
+        FactPayload(subject_key=unit_subject, field="number", raw_value="1", normalized_value=TextValue(kind="TEXT", value="1"), confidence=.99, evidence=evidence),
+        FactPayload(subject_key=unit_subject, field="area", raw_value="50", normalized_value=DecimalValue(kind="DECIMAL", value="50", unit="m²"), confidence=.99, evidence=evidence),
+        FactPayload(subject_key=unit_subject, field="heated_area", raw_value="46", normalized_value=DecimalValue(kind="DECIMAL", value="46", unit="m²"), confidence=.99, evidence=evidence),
+        FactPayload(subject_key=unit_subject, field="mea", raw_value="100/100", normalized_value=MeaFraction(kind="MEA", numerator=100, denominator=100), confidence=.99, evidence=evidence),
     ]
     imported = SimpleNamespace(mode="EXISTING_PROPERTY", target_property_id=property_id)
     inventory = DocumentInventoryOutput(documents=[{"document_key": document_key, "document_type": "DECLARATION", "title": "Teilung"}])
     output = ReconciliationOutput(facts=facts, rules=[], mea_set_status="COMPLETE")
     drafts, issues = _candidate_drafts(imported, inventory, output, (), {document_key: uuid.UUID(document_key)}, property_row, [unit])
     by_key = {item.stable_key: item for item in drafts}
-    assert by_key["fact:property:main:street"].operation == "KEEP"
-    assert by_key["fact:unit:one:area"].operation == "KEEP"
-    assert by_key["fact:unit:one:heated_area"].operation == "UPDATE"
-    assert by_key["fact:unit:one:mea"].operation == "KEEP"
+    assert by_key[f"fact:{property_subject}:street"].operation == "KEEP"
+    assert by_key[f"fact:{unit_subject}:area"].operation == "KEEP"
+    assert by_key[f"fact:{unit_subject}:heated_area"].operation == "UPDATE"
+    assert by_key[f"fact:{unit_subject}:mea"].operation == "KEEP"
     assert all(item.operation != "DELETE" for item in drafts)
     rescale_facts = [*facts]
-    rescale_facts[1] = FactPayload(subject_key="property:main", field="mea_denominator", raw_value="200", normalized_value=IntegerValue(kind="INTEGER", value=200), confidence=.88, evidence=evidence)
-    rescale_facts[-1] = FactPayload(subject_key="unit:one", field="mea", raw_value="100/200", normalized_value=MeaFraction(kind="MEA", numerator=100, denominator=200), confidence=.88, evidence=evidence)
+    rescale_facts[1] = FactPayload(subject_key=property_subject, field="mea_denominator", raw_value="200", normalized_value=IntegerValue(kind="INTEGER", value=200), confidence=.88, evidence=evidence)
+    rescale_facts[-1] = FactPayload(subject_key=unit_subject, field="mea", raw_value="100/200", normalized_value=MeaFraction(kind="MEA", numerator=100, denominator=200), confidence=.88, evidence=evidence)
     rescale, _ = _candidate_drafts(imported, inventory, ReconciliationOutput(facts=rescale_facts, rules=[], mea_set_status="PARTIAL"), (), {document_key: uuid.UUID(document_key)}, property_row, [unit])
     rescale_candidate = next(item for item in rescale if item.candidate_type == "MEA_RESCALE")
     assert rescale_candidate.evidence and rescale_candidate.confidence == Decimal("0.88")
     property_row.mea_scale_status = "LEGACY_UNCONFIRMED"
     _drafts, blockers = _candidate_drafts(imported, inventory, output, (), {document_key: uuid.UUID(document_key)}, property_row, [unit])
-    assert any(item.code == "MEA_CANONICAL_SCALE_UNCONFIRMED" and item.candidate_stable_key for item in blockers)
+    assert any(
+        item.code == "MEA_CANONICAL_SCALE_UNCONFIRMED"
+        and (item.candidate_stable_key or "").startswith(f"fact:{property_subject}:")
+        for item in blockers
+    )
