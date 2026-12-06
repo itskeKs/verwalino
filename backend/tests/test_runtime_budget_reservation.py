@@ -129,6 +129,9 @@ async def test_reservation_migration_preserves_identity_and_refuses_strict_rollb
         with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
             point = db.begin_nested()
             try:
+                # The downgrade refuses any non-PREPARATION row and earlier modules commit ENFORCED rows
+                # (source-security lifecycle activations): empty the table inside this rolled-back savepoint.
+                db.execute(text('TRUNCATE property_source_security'))
                 original = db.execute(identity,{'signature':migration.SIGNATURE}).one()
                 migration.downgrade()
                 restored = db.execute(identity,{'signature':migration.SIGNATURE}).one()
