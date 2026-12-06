@@ -2117,8 +2117,8 @@ kind names as its successor is a correction draft. For it the booked cash of its
 statement it corrects), nor are its Abrechnungskreis assignment, its confirmation and its receipts. These still refuse, with the
 codes and German sentences of every WEG draft: a payment that names the draft or any other booking
 (`SETTLEMENT_DELETE_HAS_BOOKINGS`, „Entwürfe mit Buchungen können nicht gelöscht werden.“), entries of its own in the reserve ledger
-(`SETTLEMENT_DELETE_HAS_LEDGER`, „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the user reverses them
-first) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
+(`SETTLEMENT_DELETE_HAS_LEDGER`, „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; a reversal does not
+lift the refusal, because it is another entry of the same draft) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
 finalized statement and a statement that a run replaces answer `SETTLEMENT_DELETE_NOT_DRAFT` („Nur nicht ersetzte Entwürfe können
 gelöscht werden.“). An ordinary draft of a first statement keeps today's rule: its confirmation, receipts and Abrechnungskreis
 assignment keep it (`SETTLEMENT_DELETE_HAS_EVIDENCE`, `SETTLEMENT_DELETE_SCOPE_DEPENDENCY`); only the draft of a correction

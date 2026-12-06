@@ -55,7 +55,8 @@ is rewritten, and the list of statements shows the year once, finalized, without
 löschen“.
 
 A correction draft stays, and says why, when it has entries of its own in the reserve ledger („Entwürfe mit Rücklagenbuch-Einträgen
-können nicht gelöscht werden.“; reverse them first) or a payment names it („Entwürfe mit Buchungen können nicht gelöscht werden.“).
+können nicht gelöscht werden.“; a reversal does not lift the refusal, because it is another entry of the same draft) or a payment
+names it („Entwürfe mit Buchungen können nicht gelöscht werden.“).
 A finalized correction is never deleted („Nur nicht ersetzte Entwürfe können gelöscht werden.“); of a chain of corrections only the
 newest member, a draft, goes, and the finalized correction before it stands again. In an Abrechnungskreis the member who deletes needs
 the same right that begins a correction (`approve` on the statement it corrects). The year after a statement whose correction is a
