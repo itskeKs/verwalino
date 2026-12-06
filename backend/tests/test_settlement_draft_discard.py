@@ -9,6 +9,7 @@ from sqlalchemy.exc import DBAPIError
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_m3_settlement import _extras_for_exit, _seed_m3
 from tests.test_m4_weg import _seed_weg
+from tests.test_reserve_ledger import finalize, paid, reserve_world
 from tests.test_weg_draft_deletion import asset_draft
 
 pytestmark = pytest.mark.asyncio
@@ -54,6 +55,17 @@ async def finalized(api, seed, lease='lease_a'):
     response = await api.post(f'/api/settlements/{run}/finalize', json=_extras_for_exit(seed))
     assert response.status_code == 200, response.text
     return run
+
+
+async def retained(session, run):
+    """The run and what hangs on it: lines, coverage declarations, the scope assignment, deletion audit events."""
+    return tuple((await session.execute(text("""SELECT
+        (SELECT count(*) FROM settlement_run WHERE id=:run),
+        (SELECT count(*) FROM settlement_line WHERE settlement_run_id=:run),
+        (SELECT count(*) FROM coverage_declaration WHERE settlement_run_id=:run),
+        (SELECT count(*) FROM accounting_scope_binding WHERE settlement_run_id=:run),
+        (SELECT count(*) FROM audit_event WHERE entity_id=:run AND action='settlement.draft.deleted')"""),
+        {'run': uuid.UUID(run)})).one())
 
 
 async def counts(session, run):
@@ -246,7 +258,36 @@ async def test_foreign_and_read_only_users_cannot_delete_and_a_clerk_can(
     assert (await client_a_clerk.delete(f'/api/settlements/{clerk_run}')).status_code == 204
 
 
-async def test_the_statement_route_leaves_a_weg_run_alone(client_a_admin, seed_data):
-    run = await asset_draft(client_a_admin, _seed_weg(seed_data))
-    assert (await client_a_admin.delete(f'/api/settlements/{run}')).status_code == 404
-    assert (await client_a_admin.get(f'/api/weg-settlements/{run}')).status_code == 200
+@pytest.mark.parametrize('kind', ['asset report', 'WEG statement draft', 'correction of a finalized WEG statement'])
+async def test_the_statement_route_leaves_a_weg_run_alone(client_a_admin, migrator_session, seed_data, kind):
+    """Not a tenant statement: 404, as for an unknown id, and the run with everything that hangs on it stays."""
+    api = client_a_admin
+    if kind == 'asset report':
+        run = await asset_draft(api, _seed_weg(seed_data))
+        runs = [run]
+    else:
+        world = await reserve_world(api, seed_data)
+        run = world['run']
+        runs = [run]
+        if kind == 'WEG statement draft':
+            values = paid(world)
+            await attest_fixture(api, 'settlement', run, values)
+            computed = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
+            assert computed.status_code == 200, computed.text
+        else:
+            await finalize(api, world)
+            correction = await api.post(f'/api/settlements/{run}/correction')
+            assert correction.status_code == 201, correction.text
+            run = correction.json()['id']
+            runs.append(run)
+    before = [await retained(migrator_session, each) for each in runs]
+    assert all(row[0] == 1 for row in before) and before[-1][4] == 0
+    if kind == 'WEG statement draft':
+        assert before[-1][1] > 0 and before[-1][2] > 0
+    unknown = await api.delete(f'/api/settlements/{uuid.uuid4()}')
+    answer = await api.delete(f'/api/settlements/{run}')
+    assert (answer.status_code, answer.json()) == (404, unknown.json()) and unknown.status_code == 404
+    assert [await retained(migrator_session, each) for each in runs] == before
+    assert (await api.get(f'/api/weg-settlements/{run}')).status_code == 200
+    if kind == 'correction of a finalized WEG statement':
+        assert (await api.get(f'/api/weg-settlements/{runs[0]}')).json()['superseded_by_id'] == run

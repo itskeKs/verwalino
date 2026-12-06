@@ -102,6 +102,17 @@ it.each([
   expect(screen.queryByText("Nur Entwürfe können gelöscht werden.")).toBeNull();
 });
 
+it.each([
+  ["a WEG statement", "WEG_JAHRESABRECHNUNG"],
+  ["an asset report", "VERMOEGENSBERICHT"],
+])("offers no deletion on the draft of %s, which is not a tenant statement", async (_, run_type) => {
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...draft, run_type, unit_id: null, lease_agreement_id: null, tenant_profile_id: null } as never);
+  show();
+  await screen.findByRole("button", { name: "Berechnen" });
+  expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
+  expect(api.deleteSettlement).not.toHaveBeenCalled();
+});
+
 it("offers no deletion to a read-only member", async () => {
   show("READ_ONLY");
   await screen.findByRole("button", { name: "Berechnen" });

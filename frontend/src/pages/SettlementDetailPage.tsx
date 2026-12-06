@@ -269,7 +269,7 @@ export function SettlementDetailPage() {
     hasCombinedAdvance ? "Betriebs- und gemeinsame Vorauszahlungen" : "Betriebskosten-Vorauszahlungen";
   const isDraft = run?.status === "draft";
   const isFinalized = run?.status === "finalized";
-  const canDelete = isDraft && !run?.delete_restriction && !deleteRefused
+  const canDelete = isDraft && run?.run_type === "BK_MIETER" && !run?.delete_restriction && !deleteRefused
     && (session?.role === "OWNER_ADMIN" || session?.role === "CLERK");
 
   const heatingCandidates = useHeatingCandidates(runId ?? "", heatingConfigs, canEditHeating && isDraft && run?.id === runId);
