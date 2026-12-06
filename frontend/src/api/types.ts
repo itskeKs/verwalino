@@ -1560,6 +1560,8 @@ export interface WegRun {
   /** Set when the previous year counted owner payments by the assigned month, which this statement counted against (#907, engine m4.16.0). */
   payment_transition?: { previous_period_start: string; previous_period_end: string } | null;
   delete_restriction: { code: string; message: string } | null;
+  /** The finalized statement this draft corrects; only the detail of a correction draft carries it (#1116). */
+  corrected_run_id?: string | null;
 }
 
 export interface WegRunCreate {

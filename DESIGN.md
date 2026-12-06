@@ -2617,6 +2617,31 @@ Rücklagenbuch is the card of every draft, with the draft caption, not the froze
 | --- | --- | --- |
 | „Korrektur“ card of the statement of the chain that does not count, „Korrekturentwurf anlegen“ refused | [before](docs/assets/design/standing-statement/correction-refused-before-1280.png) · [after](docs/assets/design/standing-statement/correction-refused-after-1280.png) | [before](docs/assets/design/standing-statement/correction-refused-before-360.png) · [after](docs/assets/design/standing-statement/correction-refused-after-360.png) |
 
+### WEG correction draft: deleting it (#1116)
+
+The card at the top of a draft statement (`WegDraftDelete`, shared by `WegSettlementDetailPage` and `AssetReportDetailPage`) offers
+„Entwurf löschen“ (`btn btn--danger`) on the draft of a correction as on any other draft, where it showed the server's sentence
+„Nur nicht ersetzte Entwürfe können gelöscht werden.“ before. A correction draft carries `corrected_run_id` in its detail response and
+the `window.confirm` names its period and says that the corrected statement stays: „Den Korrekturentwurf der Abrechnung {P} löschen?
+Die finalisierte Abrechnung {P} bleibt unverändert.“ (Vermögensbericht: „Den Korrekturentwurf des Vermögensberichts {P} löschen?
+Der finalisierte Vermögensbericht {P} bleibt unverändert.“), `{P}` = „01.01.2025 bis 31.12.2025“ (`formatDate`); the question of an
+ordinary draft stays „Diesen leeren Entwurf endgültig löschen?“. On success the page opens the corrected statement (`/weg-abrechnungen/{id}`
+or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturentwurf wurde gelöscht.“ between the heading and the GoBD
+notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
+list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
+keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a finalized
+statement shows neither button nor sentence. No new component, colour or token.
+
+Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
+is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app
+shell, so the captures show its top.
+
+| View | 1280 px | 360 px |
+|---|---|---|
+| Before, correction draft (calculated): the refusal sentence | [View](docs/assets/design/weg-correction-draft-delete/before-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/before-draft-360.png) |
+| After, the same draft: „Entwurf löschen“ | [View](docs/assets/design/weg-correction-draft-delete/after-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-draft-360.png) |
+| After the deletion: the corrected statement with the notice | [View](docs/assets/design/weg-correction-draft-delete/after-original-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-original-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of

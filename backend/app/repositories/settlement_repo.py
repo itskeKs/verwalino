@@ -66,6 +66,11 @@ class SettlementRunRepository(TenantRepository[SettlementRun]):
         """Authoritative dependency check, including evidence hidden by RLS."""
         return await self._session.scalar(select(func.weg_draft_delete_reason(self._org_id, run_id)))
 
+    async def corrected_run(self, run_id: uuid.UUID) -> SettlementRun | None:
+        """The finalized statement that this draft corrects: the run that names it as its successor."""
+        return await self._session.scalar(select(SettlementRun).where(
+            SettlementRun.organization_id == self._org_id, SettlementRun.superseded_by_id == run_id).limit(1))
+
     async def tenant_delete_reason(self, run_id: uuid.UUID) -> str | None:
         """Why a tenant statement draft cannot be deleted: the authoritative check, including rows hidden by RLS."""
         return await self._session.scalar(select(func.tenant_draft_delete_reason(self._org_id, run_id)))

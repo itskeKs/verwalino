@@ -17,7 +17,7 @@ from tests.conftest import MIGRATOR_SYNC_URL
 from tests.migration_rehearsal import lock_for_rehearsal
 from tests.test_settlement_draft_discard_guards import DELETES, in_the_organization, refused
 from tests.test_weg_correction_draft_deletion import (
-    REPORT, WEG, calculate, circle, finalized_original, frozen, ledger_entry, pointer, working_data)
+    REPORT, WEG, calculate, classified_circle, finalized_original, frozen, ledger_entry, pointer, working_data)
 from tests.test_weg_standing_statement import correction
 
 pytestmark = pytest.mark.asyncio
@@ -28,15 +28,10 @@ GONE = (0, 0, 0, 0, 0, 0)
 
 
 async def correction_draft(api, seed, *, state='calculated', kind=WEG, scoped=False):
-    """A finalized statement of 2025 and its correction draft, created or calculated.
-
-    With `scoped` the original is assigned to a circle and the application assigns the correction draft to it; a draft in a
-    circle is not calculated here (its sources would have to be classified first), so its working data is that assignment.
-    """
-    assert not (scoped and state == 'calculated')
+    """A finalized statement of 2025 and its correction draft, created or calculated; with `scoped` both are assigned to a circle."""
     w, original = await finalized_original(api, seed, kind)
     if scoped:
-        await circle(seed, w, original, whole=True, capabilities=['read', 'prepare', 'approve'])
+        await classified_circle(seed, w)
     draft = await correction(api, original)
     if state == 'calculated':
         await calculate(api, w, kind, draft)
@@ -55,7 +50,7 @@ async def reason(session, seed, run):
 async def test_the_rule_of_the_database_lets_a_correction_draft_pass_with_its_working_data(
         client_a_admin, app_rw_session, migrator_session, seed_data, kind):
     api = client_a_admin
-    w, original, draft = await correction_draft(api, seed_data, kind=kind)
+    w, original, draft = await correction_draft(api, seed_data, kind=kind, scoped=kind == WEG)
     data = await working_data(migrator_session, draft)
     assert data[1] and data[2] and data[3] and data[4], 'the draft has lines, a confirmation, receipts and attestations'
     assert await reason(app_rw_session, seed_data, draft) is None
@@ -79,42 +74,27 @@ async def test_a_run_that_something_other_than_a_finalized_statement_of_its_kind
 # ---------------------------------------------------------------------------
 # Evidence of a run that is not the draft being deleted cannot be deleted
 # ---------------------------------------------------------------------------
-EVIDENCE = {name: statement for name, statement in DELETES.items() if name != 'accounting_scope_binding'}
 ROLES = ['runtime', 'migrator', 'migrator with the marker set by hand', 'runtime with the marker set by hand']
 
 
-async def refuse_direct_delete(api, migrator_session, app_rw_session, seed_data, statement, role, target, *, scoped):
-    w, original, draft = await correction_draft(api, seed_data, state='created' if scoped else 'calculated', scoped=scoped)
+@pytest.mark.parametrize('role', ROLES)
+@pytest.mark.parametrize('table', list(DELETES))
+@pytest.mark.parametrize('target', ['original', 'draft that stays'])
+async def test_a_direct_delete_of_evidence_is_refused_for_the_original_and_for_a_correction_draft_that_stays(
+        client_a_admin, migrator_session, app_rw_session, seed_data, table, role, target):
+    api = client_a_admin
+    w, original, draft = await correction_draft(api, seed_data, scoped=True)
     run = original if target == 'original' else draft
     before = (await frozen(migrator_session, original), await working_data(migrator_session, draft))
+    assert min(before[0]['coverage'], before[0]['receipts'], before[0]['attestations'], before[0]['bindings']) >= 1
+    assert min(before[1]) >= 1, 'the draft has every kind of working data to refuse'
     session = await in_the_organization(migrator_session if role.startswith('migrator') else app_rw_session, seed_data)
     if 'marker' in role:
         # The marker alone is nothing: the rows go only from inside the deletion of the run, one trigger level down.
         await session.execute(text("SELECT set_config('app.discarding_settlement_run',:run,true)"), {'run': run})
-    sqlstate, constraint = await refused(session, statement, run)
+    sqlstate, constraint = await refused(session, DELETES[table], run)
     assert sqlstate in {'42501', '23514', '23503'}, (sqlstate, constraint)
     assert (await frozen(migrator_session, original), await working_data(migrator_session, draft)) == before
-    return before
-
-
-@pytest.mark.parametrize('role', ROLES)
-@pytest.mark.parametrize('table', list(EVIDENCE))
-@pytest.mark.parametrize('target', ['original', 'draft that stays'])
-async def test_a_direct_delete_of_evidence_is_refused_for_the_original_and_for_a_correction_draft_that_stays(
-        client_a_admin, migrator_session, app_rw_session, seed_data, table, role, target):
-    before = await refuse_direct_delete(client_a_admin, migrator_session, app_rw_session, seed_data, EVIDENCE[table], role, target,
-                                        scoped=False)
-    assert min(before[0]['coverage'], before[0]['receipts'], before[0]['attestations']) >= 1
-    assert min(before[1][2:5]) >= 1, 'the draft has evidence to refuse'
-
-
-@pytest.mark.parametrize('role', ROLES)
-@pytest.mark.parametrize('target', ['original', 'draft that stays'])
-async def test_a_direct_delete_of_the_assignment_to_an_abrechnungskreis_is_refused_for_the_original_and_a_draft_that_stays(
-        client_a_admin, migrator_session, app_rw_session, seed_data, role, target):
-    before = await refuse_direct_delete(client_a_admin, migrator_session, app_rw_session, seed_data,
-                                        DELETES['accounting_scope_binding'], role, target, scoped=True)
-    assert before[0]['bindings'] == 1 and before[1][5] == 1
 
 
 @pytest.mark.parametrize('role', ['runtime', 'migrator'])
@@ -140,7 +120,7 @@ async def test_deleting_a_correction_draft_through_the_database_removes_its_data
         client_a_admin, migrator_session, app_rw_session, seed_data):
     """The rule lives in the database: the same deletion without the application's help (which deletes the lines first)."""
     api = client_a_admin
-    w, original, draft = await correction_draft(api, seed_data)
+    w, original, draft = await correction_draft(api, seed_data, scoped=True)
     other_w, other_original, other_draft = await correction_draft(api, seed_data)
     before = (await frozen(migrator_session, original), await frozen(migrator_session, other_draft),
               await frozen(migrator_session, other_original))
@@ -265,25 +245,29 @@ def test_the_revision_restores_the_bodies_on_downgrade_and_installs_them_again()
 def test_the_downgrade_refuses_a_body_that_is_not_the_one_the_revision_wrote(signature):
     def action(migration, db, bodies):
         current = bodies()[signature]
-        # The same function with a different text: someone changed it after the revision (a later revision, by hand).
-        replaced = current.replace('BEGIN', 'BEGIN\n      -- changed after revision 0225', 1)
+        # The same function with one of the revision's texts changed after the fact (by a later revision, or by hand).
+        _, after = migration.REPLACEMENTS[signature][0]
+        replaced = current.replace(after, after.replace('\n', ' /* changed after revision 0225 */\n', 1))
         assert replaced != current
         db.execute(text(replaced))
-        with pytest.raises(Exception, match='0225'):
+        with pytest.raises(RuntimeError, match='0225'):
             with db.begin_nested():
                 migration.downgrade()
         assert bodies()[signature] == replaced
     rehearse(action)
 
 
-def test_the_upgrade_refuses_a_body_that_is_not_the_one_it_replaces():
+@pytest.mark.parametrize('signature', SIGNATURES)
+def test_the_upgrade_refuses_a_body_that_is_not_the_one_it_replaces(signature):
     def action(migration, db, bodies):
         migration.downgrade()
-        current = bodies()['weg_draft_delete_reason(public.settlement_run)']
-        replaced = current.replace("RETURN 'SETTLEMENT_DELETE_HAS_LEDGER'", "RETURN 'SETTLEMENT_DELETE_HAS_LEDGER' /* changed */", 1)
+        current = bodies()[signature]
+        before, _ = migration.REPLACEMENTS[signature][0]
+        replaced = current.replace(before, before.replace('\n', ' /* changed before revision 0225 */\n', 1))
         assert replaced != current
         db.execute(text(replaced))
-        with pytest.raises(Exception, match='0225'):
+        with pytest.raises(RuntimeError, match='0225'):
             with db.begin_nested():
                 migration.upgrade()
+        assert bodies()[signature] == replaced
     rehearse(action)

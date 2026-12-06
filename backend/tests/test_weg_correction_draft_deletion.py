@@ -401,36 +401,51 @@ async def test_deleting_and_finalizing_a_correction_draft_at_once_leave_one_cons
 # ---------------------------------------------------------------------------
 # Abrechnungskreise: the assignment of the draft goes, the circle and the original's assignment stay
 # ---------------------------------------------------------------------------
-async def circle(seed, w, original, *, whole, capabilities, draft=None):
-    """A reviewed WEG circle of the property (a part of it for `whole=False`) that the plan, the finalized original and a
-    correction draft that exists already are assigned to; a correction begun afterwards is assigned by the application."""
-    ids = {'org': seed['org_a_id'], 'actor': seed['user_a_admin_id'], 'property': uuid.UUID(w['property']),
-           'scope': uuid.uuid4(), 'unit': uuid.UUID(w['u1']), 'owner': uuid.UUID(w['owner_a']), 'capabilities': capabilities}
-    await mutate(text("""INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
-        VALUES (:scope,:org,:property,'WEG','Reviewed WEG circle','2025-01-01',:whole,'REVIEWED',:actor)"""), {**ids, 'whole': whole})
-    if not whole:
-        await mutate(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id,owner_profile_id)
-            VALUES (:org,:scope,:property,:unit,:owner)"""), ids)
-    await mutate(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
-        VALUES (:org,:scope,:actor,:capabilities,:actor,'Reviewed WEG access')"""), ids)
-    for column, target in (('economic_plan_id', w['plan']), ('settlement_run_id', draft), ('settlement_run_id', original)):
-        if target is not None:
-            await mutate(text(f"""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,{column},origin,reason,reviewed_by)
-                VALUES (:org,:property,:scope,:target,'REVIEWED','Reviewed assignment',:actor)"""), {**ids, 'target': uuid.UUID(target)})
+async def classified_circle(seed, w, *, whole=True, capabilities=('read', 'prepare', 'confirm', 'approve', 'export')):
+    """Assign everything the property has (banks, payments, costs, the plan and every statement) to one reviewed WEG circle, a part
+    of the property for `whole=False`, so that the statements in it can be calculated; a correction begun afterwards is assigned
+    to it by the application. The circle of `tests.strict_finance_fixture` with a choice of the part and of the rights."""
+    ids = {'org': seed['org_a_id'], 'actor': seed['user_a_admin_id'], 'property': uuid.UUID(w['property']), 'scope': uuid.uuid4(),
+           'unit': uuid.UUID(w['u1']), 'owner': uuid.UUID(w['owner_a']), 'capabilities': list(capabilities), 'whole': whole}
+    engine = create_async_engine(MIGRATOR_URL)
+    try:
+        async with engine.begin() as db:
+            await db.execute(text("""INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
+                VALUES(:scope,:org,:property,'WEG','Reviewed WEG circle','1900-01-01',:whole,'REVIEWED',:actor)"""), ids)
+            if not whole:
+                await db.execute(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id,owner_profile_id)
+                    VALUES(:org,:scope,:property,:unit,:owner)"""), ids)
+            for table in ['bank_account', 'payment', 'cost_entry', 'economic_plan', 'settlement_run']:
+                extra = ',payment_bank_account_id' if table == 'payment' else ''
+                value = ',r.bank_account_id' if table == 'payment' else ''
+                await db.execute(text(f"""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,{table}_id,origin,reason,reviewed_by{extra})
+                    SELECT :org,:property,:scope,r.id,'REVIEWED','Reviewed assignment',:actor{value}
+                    FROM {table} r WHERE r.organization_id=:org AND r.property_id=:property
+                    AND NOT EXISTS(SELECT 1 FROM accounting_scope_binding b WHERE b.organization_id=:org AND b.{table}_id=r.id)"""), ids)
+            await db.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+                VALUES(:org,:scope,:actor,:capabilities,:actor,'Reviewed WEG access')"""), ids)
+    finally:
+        await engine.dispose()
     return ids['scope']
 
 
 @pytest.mark.parametrize('whole', [True, False], ids=['whole-property', 'part-of-the-property'])
-async def test_a_correction_draft_in_an_abrechnungskreis_is_deleted_and_the_circle_and_the_original_stay(
+async def test_a_calculated_correction_draft_in_an_abrechnungskreis_is_deleted_and_the_circle_and_the_original_stay(
         client_a_admin, migrator_session, seed_data, whole):
     api = client_a_admin
     w, original = await finalized_original(api, seed_data, WEG)
-    scope = await circle(seed_data, w, original, whole=whole, capabilities=['read', 'prepare', 'approve'])
+    scope = await classified_circle(seed_data, w, whole=whole)
     before = await frozen(migrator_session, original)
     assert before['bindings'] == 1
     draft = await correction(api, original)
     # The application assigns the correction to the circle of the statement it corrects.
     assert (await working_data(migrator_session, draft))[5] == 1
+    if whole:
+        await calculate(api, w, WEG, draft)
+    else:  # the plan's Hausgeld of the unit outside the part cannot be read in it: the draft is confirmed, not calculated
+        await confirm(api, w, WEG, draft)
+    working = await working_data(migrator_session, draft)
+    assert min(working) >= 1 if whole else min(working[2], working[5]) >= 1, 'the confirmation and the assignment, and the results of a whole circle'
     assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] is None
     answer = await api.delete(f'/api/weg-settlements/{draft}')
     assert answer.status_code == 204, answer.text
@@ -447,7 +462,7 @@ async def test_deleting_a_correction_draft_asks_for_the_capability_that_creating
     api = client_a_admin
     w, original = await finalized_original(api, seed_data, WEG)
     draft = await correction(api, original)
-    await circle(seed_data, w, original, whole=True, capabilities=['read', 'prepare'], draft=draft)
+    await classified_circle(seed_data, w, capabilities=('read', 'prepare', 'confirm', 'export'))
     before = (await working_data(migrator_session, draft), await pointer(migrator_session, original))
     answer = await api.delete(f'/api/weg-settlements/{draft}')
     assert answer.status_code in (403, 404), answer.text

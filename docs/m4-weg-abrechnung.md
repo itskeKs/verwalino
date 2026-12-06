@@ -2057,8 +2057,12 @@ property and period (including retained reversals/cancellations), explicit
 payment references, reserve-ledger rows, immutable accounting-scope bindings,
 coverage declarations, computation receipts and allocation-correction evidence
 prevent deletion. Existing scope bindings remain immutable; their dependent FK
-is preserved even when the draft has no cash entries. Finalized runs, superseded
-runs and correction-chain targets cannot be deleted.
+is preserved even when the draft has no cash entries. Finalized runs and superseded
+runs cannot be deleted, and neither can a draft that something other than a finalized
+statement of its own kind names as its successor. The draft of a correction is the one
+exception, [below](#deleting-the-correction-draft-of-a-weg-statement-1116); for it the
+rules in this paragraph about booked payments of the period, bindings, coverage
+declarations and receipts do not apply.
 
 The API and direct SQL use the same authoritative database dependency check,
 including rows hidden by source RLS. Deletion takes the existing financial-inputs
@@ -2080,6 +2084,65 @@ or contact-source access. Its deletion metadata then reports only the generic
 German access restriction, without disclosing hidden bookings or other evidence.
 Saving a reserve opening through the input-coverage declaration refreshes both
 the ledger and the draft's deletion eligibility immediately on both pages.
+
+
+## Deleting the correction draft of a WEG statement (#1116)
+
+A correction of a finalized Jahresabrechnung or Vermögensbericht is a draft that the finalized statement names in
+`superseded_by_id` (`POST /api/settlements/{id}/correction`). It can be deleted for good, with the same routes, the same
+button „Entwurf löschen“ and the same audit event `settlement.draft.deleted` as any WEG draft, and the finalized statement
+stands as it did before the correction was begun: a root stands while its correction is a draft
+([standing statement](#which-statement-stands-for-a-period-of-a-reserve-1067)), so nothing about the period, the reserve
+or the next year's opening balance moves. This matters because a WEG statement is not finalized while the year before has a
+correction draft (owner decision of 2026-12-03 on #916): a correction begun by mistake would otherwise block the next year
+for good.
+
+What the deletion does, in one transaction under the financial-inputs lock (`WegSettlementService.delete_draft`):
+
+- the draft's computed lines go first (the application deletes them), then the row itself; the delete trigger of
+  `settlement_run` (`guard_weg_draft_delete`, migration 0225) removes the draft's working data, children before parents:
+  the receipts and attestations of its calculations, the confirmation of its data basis (`coverage_declaration`) and its
+  assignment to an Abrechnungskreis (`accounting_scope_binding`). They are working data (owner decision of 2026-11-30 on #556),
+  not booked evidence; the circle itself, its grants and the assignment of the finalized statement stay;
+- the same trigger clears `superseded_by_id` of the finalized statement, the one column that the immutability trigger lets
+  change on a finalized run. Its payload, `snapshot_sha256`, lines, evidence and PDF are not touched, and
+  `create_correction_run` works for it again. It is the trigger, not the service, that does this, because the delete rule
+  needs the pointer to know that the draft is a correction when the row goes;
+- one audit event `settlement.draft.deleted` names the draft, and `payload_diff` holds `run_type`, `property_id`, the period
+  and `corrected_run_id`, the statement it corrected. In a chain of corrections only the newest member, a draft, goes; the
+  finalized correction before it stands again.
+
+The rule is `weg_draft_delete_reason()` (migration 0225 replaces the body of 0151): a draft that a finalized statement of its own
+kind names as its successor is a correction draft. For it the booked cash of its period is no reason (it belongs to the
+statement it corrects), nor are its Abrechnungskreis assignment, its confirmation and its receipts. These still refuse, with the
+codes and German sentences of every WEG draft: a payment that names the draft or any other booking
+(`SETTLEMENT_DELETE_HAS_BOOKINGS`, „Entwürfe mit Buchungen können nicht gelöscht werden.“), entries of its own in the reserve ledger
+(`SETTLEMENT_DELETE_HAS_LEDGER`, „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the user reverses them
+first) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
+finalized statement and a statement that a run replaces answer `SETTLEMENT_DELETE_NOT_DRAFT` („Nur nicht ersetzte Entwürfe können
+gelöscht werden.“). An ordinary draft of a first statement keeps today's rule: its confirmation, receipts and Abrechnungskreis
+assignment keep it (`SETTLEMENT_DELETE_HAS_EVIDENCE`, `SETTLEMENT_DELETE_SCOPE_DEPENDENCY`); only the draft of a correction
+carries working data that goes with it.
+
+Deleting a correction draft asks for what beginning it asked for: the draft's `prepare` capability and, in an Abrechnungskreis,
+the `approve` capability on the statement it corrects (it changes that statement's pointer). A caller without it gets 403 or 404 as
+for the correction itself; nothing is deleted. A foreign organization's draft, a tenant statement and a run of the other WEG kind
+through `DELETE /api/weg-settlements/asset-reports/{id}` answer 404.
+
+The delete trigger names the run in the transaction-local marker `app.discarding_settlement_run` while it removes the rows, and
+`protect_scope_evidence()` (through `tenant_draft_discarding()` of migration 0224, which now judges a WEG draft by this rule too) lets
+a DELETE of a binding, a receipt or an attestation pass only nested in that trigger, for that run, while the run is still deletable.
+Evidence of any other run, of the finalized statement and of a draft that stays is refused as before, also with the marker set by
+hand and also in one statement together with a deletable draft. No trigger is added, so the retention catalog of 0147 reads the same
+function and classifies a correction draft as deletable; an organization erasure retains it anyway as the required ancestor of the
+finalized statement that names it.
+
+`GET /api/weg-settlements/{id}` of a draft carries `corrected_run_id`, the statement it corrects (absent otherwise), which the page
+needs to ask about it and to open it afterwards. The page asks „Den Korrekturentwurf der Abrechnung {P} löschen? Die finalisierte
+Abrechnung {P} bleibt unverändert.“ (Vermögensbericht: „Den Korrekturentwurf des Vermögensberichts {P} löschen? Der finalisierte
+Vermögensbericht {P} bleibt unverändert.“), `{P}` = „01.01.2025 bis 31.12.2025“, and afterwards opens the corrected statement with
+„Der Korrekturentwurf wurde gelöscht.“; its card „Korrektur“ offers „Korrekturentwurf anlegen“ again. See
+[DESIGN.md](../DESIGN.md#weg-correction-draft-deleting-it-1116).
 
 
 ## Special-levy resolution authority (#203)

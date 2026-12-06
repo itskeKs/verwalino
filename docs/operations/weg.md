@@ -42,6 +42,27 @@ checks the visible detail explanations at 1280 px and 360 px; the
 [organization-isolation feature](../../features/organization_isolation.feature)
 checks that foreign financial records remain indistinguishable from missing ones.
 
+## Taking a correction back: deleting the correction draft (#1116)
+
+On a finalized annual statement or asset report the card „Korrektur“ begins a correction (tick „Neuen Korrekturentwurf für diesen
+Vorgang anlegen.“, then „Korrekturentwurf anlegen“; „Korrekturvorgang öffnen“ opens the draft). A correction begun by mistake is
+deleted on the draft with „Entwurf löschen“, also after its data basis was confirmed and after it was calculated, and also when it
+sits in an Abrechnungskreis. The browser asks „Den Korrekturentwurf der Abrechnung 01.01.2025 bis 31.12.2025 löschen? Die finalisierte
+Abrechnung 01.01.2025 bis 31.12.2025 bleibt unverändert.“ (for an asset report „Den Korrekturentwurf des Vermögensberichts … löschen?
+Der finalisierte Vermögensbericht … bleibt unverändert.“); on „OK“ the finalized statement opens with „Der Korrekturentwurf wurde
+gelöscht.“ and its card offers „Korrekturentwurf anlegen“ again. Its figures, its PDF and its digest are as they were: nothing finalized
+is rewritten, and the list of statements shows the year once, finalized, without a draft. A finalized statement shows no „Entwurf
+löschen“.
+
+A correction draft stays, and says why, when it has entries of its own in the reserve ledger („Entwürfe mit Rücklagenbuch-Einträgen
+können nicht gelöscht werden.“; reverse them first) or a payment names it („Entwürfe mit Buchungen können nicht gelöscht werden.“).
+A finalized correction is never deleted („Nur nicht ersetzte Entwürfe können gelöscht werden.“); of a chain of corrections only the
+newest member, a draft, goes, and the finalized correction before it stands again. In an Abrechnungskreis the member who deletes needs
+the same right that begins a correction (`approve` on the statement it corrects). The year after a statement whose correction is a
+draft cannot be finalized while the draft exists, so deleting a correction begun by mistake is the way to continue. An ordinary draft of
+a first statement keeps its rule: once its data basis was confirmed or it was calculated it stays. Technical description:
+[correction draft deletion](../m4-weg-abrechnung.md#deleting-the-correction-draft-of-a-weg-statement-1116).
+
 ## Payments in the annual settlement: the year they were received
 
 The annual settlement counts what an owner paid in the year the money was received: the booked Hausgeld,
