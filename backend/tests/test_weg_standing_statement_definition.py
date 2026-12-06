@@ -32,7 +32,7 @@ CONFLICT_MESSAGE = ('Für den Zeitraum 01.01.2025 bis 31.12.2025 gibt es finalis
 @pytest.mark.parametrize('alias', ['settlement_run', 'r', 'o'])
 def test_the_fragments_are_balanced_name_their_alias_and_leave_no_placeholder(alias):
     for sql in (weg_statement_chain.standing_sql(alias), weg_statement_chain.counting_sql(alias),
-                weg_statement_chain.scope_sql(alias),
+                weg_statement_chain.scope_sql(alias), weg_statement_chain.correction_draft_sql(alias),
                 weg_statement_chain.chain_root_sql(f'{alias}.id', f'{alias}.organization_id')):
         assert sql.count('(') == sql.count(')') and '{' not in sql and '}' not in sql
         assert f'{alias}.organization_id' in sql
@@ -41,6 +41,15 @@ def test_the_fragments_are_balanced_name_their_alias_and_leave_no_placeholder(al
     assert f"w_s.id = {alias}.superseded_by_id AND w_s.status = 'finalized'" in standing
     # Nothing a reader needs is bound by the fragment: a reader brings its own parameters.
     assert ':' not in weg_statement_chain.standing_sql(alias) and ':' not in weg_statement_chain.counting_sql(alias)
+    assert ':' not in weg_statement_chain.correction_draft_sql(alias)
+
+
+@pytest.mark.parametrize('alias', ['settlement_run', 'r'])
+def test_the_correction_draft_is_the_draft_that_the_pointer_of_a_standing_statement_names(alias):
+    """The complement of the finalized successor that ends a standing member: the same pointer, a successor that is a draft (#1117)."""
+    draft = ' '.join(weg_statement_chain.correction_draft_sql(alias).split())
+    assert f"w_d.organization_id = {alias}.organization_id AND w_d.id = {alias}.superseded_by_id AND w_d.status = 'draft'" in draft
+    assert draft.startswith('(SELECT w_d.id FROM settlement_run w_d')
 
 
 def test_no_inner_alias_of_a_fragment_can_capture_the_alias_of_a_reader():
@@ -64,6 +73,18 @@ def test_each_reader_of_the_standing_statement_uses_the_one_definition(name):
     code = '\n'.join(line for line in source.splitlines() if not line.lstrip().startswith(('#', '"""')))
     assert re.search(r'\bstanding(_sql)?\(', code), f'{name} does not read the standing definition'
     assert 'superseded_by_id' not in code, f'{name} decides what stands by the pointer of a correction itself'
+
+
+def test_the_reader_of_a_correction_draft_uses_the_one_definition_and_the_prior_is_chosen_in_one_place():
+    code = '\n'.join(line for line in inspect.getsource(ReserveLedgerRepository.correction_draft_id).splitlines()
+                     if not line.lstrip().startswith(('#', '"""')))
+    assert 'correction_draft_sql(' in code and 'superseded_by_id' not in code
+    # The statement whose closing balance a reserve starts with is chosen by `_opening_source` alone: the opening balance, the
+    # asset report's copy and the refusal to finalize read it from there.
+    for name in ('read', 'previous_correction_draft'):
+        assert '_opening_source(' in inspect.getsource(getattr(ReserveLedgerService, name)), name
+    choice = 'next((r for r, sphere in compatible if r.period_end < run.period_start)'
+    assert inspect.getsource(ReserveLedgerService).count(choice) == 1 and choice in inspect.getsource(ReserveLedgerService._opening_source)
 
 
 def statement(identifier, kind=WEG, closing='500.00', start=START, end=END):
@@ -166,3 +187,68 @@ async def test_the_refusal_names_the_newest_period_that_two_scopes_both_hold():
 async def test_other_rows_are_no_conflict(rows, current):
     ledger = await ledger_service(rows, current).read(draft(WEG, date(2026, 1, 1), date(2026, 12, 31)))
     assert ledger['frozen'] is False
+
+
+# ---------------------------------------------------------------------------
+# The statement whose closing balance the reserve starts with, and its correction draft (issue #1117)
+# ---------------------------------------------------------------------------
+def prior_service(rows, current=None, drafts=None):
+    """`ledger_service` whose repository knows `drafts`: statement id -> id of its correction draft."""
+    service = ledger_service(rows, current)
+    service.repo.correction_draft_id = AsyncMock(side_effect=lambda statement_id: (drafts or {}).get(statement_id))
+    return service
+
+
+def draft_of(start, end, kind=WEG):
+    return draft(kind, start, end)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', [WEG, REPORT])
+async def test_the_refusal_asks_for_the_correction_draft_of_the_statement_the_opening_balance_comes_from(kind):
+    rows = [(statement('2025', closing='500.00'), None), (statement('2024', closing='7.00', start=date(2024, 1, 1), end=date(2024, 12, 31)), None)]
+    service = prior_service(rows, drafts={'2025': 'draft-2025', '2024': 'draft-2024'})
+    found = await service.previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31), kind))
+    assert (found.statement.id, found.draft_id) == ('2025', 'draft-2025')
+    service.repo.correction_draft_id.assert_awaited_once_with('2025')
+    # The same statement gives the opening balance of the ledger.
+    assert (await service.read(draft_of(date(2026, 1, 1), date(2026, 12, 31), kind)))['opening_source_run_id'] == '2025'
+
+
+@pytest.mark.asyncio
+async def test_no_correction_draft_no_refusal_and_a_gap_is_left_to_the_ledger():
+    rows = [(statement('2025'), None)]
+    assert await prior_service(rows).previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31))) is None
+    # 2025 is not the year before 2027: the ledger answers `RESERVE_PERIOD_GAP`, the refusal to finalize does not guess.
+    service = prior_service(rows, drafts={'2025': 'draft-2025'})
+    assert await service.previous_correction_draft(draft_of(date(2027, 1, 1), date(2027, 12, 31))) is None
+    service.repo.correction_draft_id.assert_not_awaited()
+    with pytest.raises(HTTPException) as gap:
+        await service.read(draft_of(date(2027, 1, 1), date(2027, 12, 31)))
+    assert gap.value.detail['code'] == 'RESERVE_PERIOD_GAP'
+    assert await prior_service([]).previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31))) is None
+
+
+@pytest.mark.asyncio
+async def test_an_asset_report_that_copies_the_ledger_of_its_period_reads_no_year_before():
+    rows = [(statement('2025'), None), (statement('2024', start=date(2024, 1, 1), end=date(2024, 12, 31)), None)]
+    service = prior_service(rows, drafts={'2024': 'draft-2024'})
+    assert await service.previous_correction_draft(draft_of(START, END, REPORT)) is None
+    service.repo.correction_draft_id.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('rows,current,run_scope_kind,expected', [
+    # Another whole-property scope of the reserve feeds it (one reserve, Kreis A until 2025, Kreis B from 2026).
+    ([(statement('a2025'), scope('a'))], scope('b'), WEG, 'a2025'),
+    # A scope that is not the whole property is another reserve: it neither feeds the whole-property run ...
+    ([(statement('p2025'), scope('p', whole_property=False))], scope('a'), WEG, None),
+    # ... nor is fed by it.
+    ([(statement('a2025'), scope('a'))], scope('p', whole_property=False), WEG, None),
+    ([(statement('p2025'), scope('p', whole_property=False))], scope('p', whole_property=False), WEG, 'p2025'),
+], ids=['other-whole-property-scope', 'teil-does-not-feed-whole', 'whole-does-not-feed-teil', 'teil-feeds-itself'])
+async def test_only_the_statements_of_the_reserve_of_the_run_are_its_year_before(rows, current, run_scope_kind, expected):
+    drafts = {row.id: f'draft-{row.id}' for row, _ in rows}
+    service = prior_service(rows, current, drafts)
+    found = await service.previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31), run_scope_kind))
+    assert (found.statement.id if found else None) == expected
