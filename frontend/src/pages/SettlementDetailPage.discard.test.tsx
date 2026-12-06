@@ -15,10 +15,14 @@ vi.mock("../api/endpoints", async importOriginal => ({
 vi.mock("../components/FinancialCoverageReview", () => ({ FinancialCoverageReview: () => null }));
 vi.mock("../api/mail", () => ({ getMailDispatch: vi.fn().mockResolvedValue({ recipients: [], attempts: [] }), sendMailDispatch: vi.fn() }));
 
-const evidence = { code: "SETTLEMENT_DELETE_HAS_EVIDENCE", message: "Für diesen Entwurf wurde die Datengrundlage bestätigt oder er wurde berechnet. Aufbewahrungspflichtige Nachweise verhindern das Löschen." };
+const payment = { code: "SETTLEMENT_DELETE_HAS_PAYMENT", message: "Auf diesen Entwurf verweist eine Zahlung. Solange sie auf ihn verweist, kann der Entwurf nicht gelöscht werden; eine gebuchte Zahlung bleibt unverändert erhalten." };
+const correction = { code: "SETTLEMENT_DELETE_CORRECTION", message: "Dieser Entwurf ersetzt eine finalisierte Abrechnung (Korrekturabrechnung) und kann nicht gelöscht werden." };
+const allocation = { code: "SETTLEMENT_DELETE_ALLOCATION_CORRECTION", message: "Eine Korrektur der Kostenzuordnung hat diesen Entwurf als betroffen vermerkt. Dieser aufbewahrungspflichtige Vermerk verhindert das Löschen." };
 const draft = { id: "run-1", property_id: "property", unit_id: "unit-1", lease_agreement_id: "lease-1", tenant_profile_id: "tenant-1",
   status: "draft", run_type: "BK_MIETER", period_start: "2026-01-01", period_end: "2026-12-31", lines: [], extra_inputs: null,
   advance_payments_total: "0.00", advance_payments_source: "MANUAL", heating_advance_payments_total: "0.00", heating_advance_payments_source: "MANUAL" };
+const line = { id: "line-1", line_type: "COST", label: "Grundsteuer", amount: "120.00", sort_order: 1 };
+const calculated = { ...draft, total_cost: "120.00", balance: "-30.00", lines: [line], snapshot_payload: { inputs: {} } };
 const question = "Entwurf der Betriebskostenabrechnung für Ada Mieter, Wohnung 1, 01.01.2026 bis 31.12.2026 endgültig löschen? "
   + "Der Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. "
   + "Für diesen Zeitraum kann danach eine neue Abrechnung angelegt werden.";
@@ -82,12 +86,28 @@ it("sends one request for two quick clicks", async () => {
   expect(api.deleteSettlement).toHaveBeenCalledTimes(1);
 });
 
-it("gives the reason the server states instead of the button", async () => {
-  vi.mocked(api.getSettlement).mockResolvedValue({ ...draft, delete_restriction: evidence } as never);
+it("offers the deletion on a draft that was calculated, whose data basis was confirmed or that sits in an Abrechnungskreis", async () => {
+  // The server states a reason when something stays the draft; a calculated draft carries none, so the button is there.
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...calculated, delete_restriction: null, accounting_scope_id: "scope-1" } as never);
   show();
-  expect(await screen.findByText(evidence.message)).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  await screen.findByText(/^Abrechnungsliste:/);
+  expect(api.deleteSettlement).toHaveBeenCalledWith("run-1");
+});
+
+it.each([
+  ["a payment that names the draft", payment],
+  ["the draft of a correction run", correction],
+  ["an allocation correction that affects the draft", allocation],
+])("gives the reason the server states instead of the button for %s", async (_, restriction) => {
+  vi.mocked(api.getSettlement).mockResolvedValue({ ...calculated, delete_restriction: restriction } as never);
+  show();
+  expect(await screen.findByText(restriction.message)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
   expect(screen.getByRole("button", { name: "Berechnen" })).toBeEnabled();
+  // The old sentence about a confirmed data basis is gone: nothing says that confirming or calculating keeps a draft.
+  expect(screen.queryByText(/Datengrundlage bestätigt oder er wurde berechnet/)).toBeNull();
 });
 
 it.each([
@@ -121,10 +141,10 @@ it("offers no deletion to a read-only member", async () => {
 
 it("shows a refusal of the server where the click was made and takes the button away", async () => {
   vi.spyOn(window, "confirm").mockReturnValue(true);
-  vi.mocked(api.deleteSettlement).mockRejectedValue(new ApiError(409, evidence.message, evidence.code));
+  vi.mocked(api.deleteSettlement).mockRejectedValue(new ApiError(409, payment.message, payment.code));
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(evidence.message);
+  expect(await screen.findByRole("alert")).toHaveTextContent(payment.message);
   expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
   expect(screen.queryByText(/^Abrechnungsliste:/)).toBeNull();
 });

@@ -58,6 +58,14 @@ def tenant_statement_draft(world, seed_data):
     world.data['statement_draft'] = world.run(draft(alpha, _seed_m3(seed_data)))
 
 
+@given('a calculated tenant statement draft with a confirmed data basis belongs to Verwaltung Alpha')
+def calculated_statement_draft(world, seed_data):
+    from tests.test_m3_settlement import _seed_m3
+    from tests.test_settlement_draft_discard import prepared_draft
+    alpha = world.administrator_of('Verwaltung Alpha')
+    world.data['statement_draft'] = world.run(prepared_draft(alpha, _seed_m3(seed_data), 'calculated'))
+
+
 @when('Verwaltung Beta tries to delete the statement draft')
 def foreign_statement_delete(world):
     beta = world.administrator_of('Verwaltung Beta')
@@ -70,6 +78,16 @@ def statement_draft_retained(world):
     run = world.data['statement_draft']
     answer = world.look(world.administrator_of('Verwaltung Alpha'), f'/api/settlements/{run}')
     assert (answer.status_code, answer.json()['status']) == (200, 'draft')
+
+
+@then('the statement draft is not found and remains available to Verwaltung Alpha with its calculation')
+def calculated_statement_draft_retained(world):
+    assert world.data['statement_delete'].status_code == 404
+    run = world.data['statement_draft']
+    answer = world.look(world.administrator_of('Verwaltung Alpha'), f'/api/settlements/{run}')
+    shown = answer.json()
+    assert (answer.status_code, shown['status']) == (200, 'draft')
+    assert shown['lines'] and shown['balance'] is not None and shown.get('delete_restriction') is None
 
 
 @given(parsers.parse('the organizations "{first}" and "{second}"'))
