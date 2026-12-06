@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import * as endpoints from "../api/endpoints";
 import { SettlementsPage } from "./SettlementsPage";
@@ -345,4 +345,18 @@ it("shows a straddling lease error alongside successful batch drafts and existin
   expect(await within(region).findByRole("status")).toHaveTextContent("1 Entwürfe angelegt · 1 bereits vorhanden");
   expect(within(region).getByRole("alert")).toHaveTextContent("Wohnung 3 — Ada Mieter");
   expect(within(region).getByRole("alert")).toHaveTextContent("Abrechnungszeitraum überschneidet eine finalisierte Abrechnung dieses Mietvertrags.");
+});
+
+function HistoryState() { return <p data-testid="history-state">{JSON.stringify(useLocation().state)}</p>; }
+it("reports a deleted draft above the list and does not keep the message in the history entry", async () => {
+  rows = created.slice(1);
+  const notice = "Der Entwurf für Wohnung 1 — Ada Mieter wurde gelöscht.";
+  render(<MemoryRouter initialEntries={[{ pathname: "/abrechnungen", state: { notice } }]}><Routes>
+    <Route path="/abrechnungen" element={<><HistoryState /><SettlementsPage /></>} />
+  </Routes></MemoryRouter>);
+  await screen.findByRole("table");
+  expect(screen.getByRole("status")).toHaveTextContent(notice);
+  expect(screen.getAllByRole("row")).toHaveLength(3);
+  await waitFor(() => expect(screen.getByTestId("history-state")).toHaveTextContent("null"));
+  expect(screen.getByRole("status")).toHaveTextContent(notice);
 });
