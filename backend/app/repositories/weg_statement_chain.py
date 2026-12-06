@@ -38,6 +38,11 @@ _STANDING = """({a}.status = 'finalized' AND {a}.run_type IN ('WEG_JAHRESABRECHN
     AND NOT EXISTS (SELECT 1 FROM settlement_run w_s
         WHERE w_s.organization_id = {a}.organization_id AND w_s.id = {a}.superseded_by_id AND w_s.status = 'finalized'))"""
 
+# The id of the draft that the pointer of the run `{a}` names: its correction draft, NULL where it has none. For a standing member that is
+# the complement of the finalized successor that ends it (`_STANDING`): the pointer names nothing, a draft or a finalized run.
+_CORRECTION_DRAFT = """(SELECT w_d.id FROM settlement_run w_d
+    WHERE w_d.organization_id = {a}.organization_id AND w_d.id = {a}.superseded_by_id AND w_d.status = 'draft')"""
+
 # The accounting scope a run is bound to (NULL: a run of before the scopes).
 _SCOPE = """(SELECT w_b.scope_id FROM accounting_scope_binding w_b
     WHERE w_b.organization_id = {a}.organization_id AND w_b.settlement_run_id = {a}.id)"""
@@ -70,6 +75,11 @@ _COUNTING = """({a}.run_type <> 'WEG_JAHRESABRECHNUNG' OR NOT EXISTS (
 def standing_sql(alias: str = "settlement_run") -> str:
     """The condition "this run is the standing member of its chain" as SQL text, for a query that names the run ``alias``."""
     return _STANDING.format(a=alias)
+
+
+def correction_draft_sql(alias: str = "settlement_run") -> str:
+    """The id of the correction draft of the standing statement named ``alias`` as a scalar subquery, NULL where it has none (#1117)."""
+    return _CORRECTION_DRAFT.format(a=alias)
 
 
 def scope_sql(alias: str = "settlement_run") -> str:

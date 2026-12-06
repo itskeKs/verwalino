@@ -16,7 +16,7 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
-from app.repositories.weg_statement_chain import counting, standing
+from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
 from app.engine.reserve_ledger import monthly_reserve_entries
 
 
@@ -140,6 +140,21 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             .order_by(SettlementRun.period_end.desc(), SettlementRun.run_type.desc(), SettlementRun.id))).all())
         await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
         return rows
+
+    async def correction_draft_id(self, statement_id):
+        """The correction draft of the standing statement `statement_id`, None where it has none (`weg_statement_chain`, #1117).
+
+        Read like the history it belongs to: the draft lies in the accounting scope of the statement it corrects, which another
+        scope selected for the computation would hide; the history guard (`finalized`) has already checked the user may read it.
+        """
+        previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+        await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+        try:
+            return await self._session.scalar(text(
+                f"SELECT {correction_draft_sql('r')} FROM settlement_run r WHERE r.organization_id=:org AND r.id=:statement"),
+                {'org': self._org_id, 'statement': statement_id})
+        finally:
+            await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,

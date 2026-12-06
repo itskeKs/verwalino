@@ -722,3 +722,42 @@ it.each([["m4.15.0", true], ["m4.14.0", false]])("explains the payment-year rule
   const rule = /Kosten werden im Jahr der Zahlung berücksichtigt/;
   if (shown) expect(screen.getByText(rule)).toBeVisible(); else expect(screen.queryByText(rule)).toBeNull();
 });
+
+const REFUSAL_TEXT = 'Diese Abrechnung kann erst finalisiert werden, wenn der Korrekturentwurf der Abrechnung 01.01.2025 bis 31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diese Abrechnung schon jetzt.';
+const earlierDraftId = '10000000-0000-0000-0000-000000000099';
+
+function refuseFinalization(earlier: Partial<WegRun>) {
+  const fetchMock = install([draft(), { ...draft(earlierDraftId), period_start: '2025-01-01', period_end: '2025-12-31', ...earlier }]);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === `/api/weg-settlements/${runId}/finalize` && init?.method === 'POST'
+    ? json({ detail: { code: 'weg_previous_year_correction_draft', message: REFUSAL_TEXT, previous_period_start: '2025-01-01',
+      previous_period_end: '2025-12-31', correction_draft_id: earlierDraftId } }, 409)
+    : original(url, init));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  show();
+  return fetchMock;
+}
+
+it.each([
+  ['a Jahresabrechnung', 'WEG_JAHRESABRECHNUNG' as const, `/weg-abrechnungen/${earlierDraftId}`],
+  ['a Vermögensbericht', 'VERMOEGENSBERICHT' as const, `/vermoegensberichte/${earlierDraftId}`],
+])('shows the refusal of a finalization and opens the correction draft of the year before, %s (#1117)', async (_name, run_type, path) => {
+  refuseFinalization({ run_type });
+  fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
+  expect(failure).toHaveTextContent('Fehler:');
+  expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', path);
+});
+
+it('drops the link of a refusal when another message replaces it (#1117)', async () => {
+  const fetchMock = refuseFinalization({});
+  fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await screen.findByRole('link', { name: 'Korrekturentwurf öffnen' });
+  const refusing = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === `/api/weg-settlements/${runId}/compute` && init?.method === 'POST'
+    ? json({ detail: 'Berechnung abgelehnt.' }, 422) : refusing(url, init));
+  fireEvent.click(screen.getByRole('button', { name: 'Berechnen' }));
+  await screen.findByText('Berechnung abgelehnt.');
+  expect(screen.queryByText(REFUSAL_TEXT)).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Korrekturentwurf öffnen' })).not.toBeInTheDocument();
+});

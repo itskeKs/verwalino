@@ -3,6 +3,8 @@ import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { FinancialCorrectionControls } from "../components/FinancialCorrectionControls";
+import { CorrectionDraftLink } from "../components/CorrectionDraftLink";
+import { previousYearCorrectionDraft } from "../lib/correctionDraft";
 /**
  * Vermoegensbericht detail (M4, §28 IV WEG): manual reserve / receivables /
  * payables inputs (clearly labelled "Verwalter-Angabe"), compute, finalize, PDF.
@@ -56,6 +58,8 @@ export function AssetReportDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The draft that a refused finalization names (#1117); shown only while its refusal text is the one on the page.
+  const [correctionDraft, setCorrectionDraft] = useState<{ message: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const pageGeneration = useRef(0);
 
@@ -110,7 +114,10 @@ export function AssetReportDetailPage() {
       const result = await fn();
       if (pageGeneration.current === current) { setRun(result); setLedgerRefresh(v => v + 1); }
     } catch (err) {
-      if (pageGeneration.current === current) setActionError(err instanceof ApiError ? err.message : String(err));
+      if (pageGeneration.current === current) {
+        setActionError(err instanceof ApiError ? err.message : String(err));
+        setCorrectionDraft(previousYearCorrectionDraft(err));
+      }
     } finally {
       if (pageGeneration.current === current) setBusy(false);
     }
@@ -160,6 +167,7 @@ export function AssetReportDetailPage() {
       {actionError && (
         <div className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
           <strong>Fehler:</strong> {actionError}
+          {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
         </div>
       )}
       {isFinalized && (
