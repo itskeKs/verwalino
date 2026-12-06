@@ -853,18 +853,34 @@ is disabled. The result is reported where the user lands, on the statement list,
 „… war bereits gelöscht.“ when another tab was faster (the API answered 404). The message travels in the
 router state and is dropped from the history entry at once, so a reload shows none.
 
-A draft that cannot be deleted shows the German sentence of the API (`delete_restriction`) as a muted line in
-the same group instead of the button; a refusal at click time shows the red „Fehler:“ banner of the group and
-takes the button away. Finalized and replaced statements show neither.
+A draft whose „Datengrundlage“ was confirmed, that was calculated or that sits in an Abrechnungskreis is
+offered the same button and the same confirmation: the confirmation, the calculated result and the
+Abrechnungskreis assignment are working data of the draft and go with it (migration 0224). The question
+stays as it is; it promises only what is true for every draft, that the draft goes with its inputs and that
+a new statement can be created for the period afterwards.
 
-Synthetic drafts of three tenants of one rental property on the shared test database, the third with a
-confirmed data basis; the page scrolls inside the app shell, so the captures are centred on the button group:
+A draft that cannot be deleted shows the German sentence of the API (`delete_restriction`) as a muted line in
+the same group instead of the button, and only for the two kinds that stay: a draft that a payment names
+(„Auf diesen Entwurf verweist eine Zahlung. Solange sie auf ihn verweist, kann der Entwurf nicht gelöscht
+werden; eine gebuchte Zahlung bleibt unverändert erhalten.“) and one that an allocation correction names as
+affected („Eine Korrektur der Kostenzuordnung hat diesen Entwurf als betroffen vermerkt. Dieser
+aufbewahrungspflichtige Vermerk verhindert das Löschen.“); the draft of a correction run keeps its own
+sentence. A refusal at click time shows the red „Fehler:“ banner of the group and takes the button away.
+Finalized and replaced statements show neither. No sentence says any more that confirming or calculating
+keeps a draft.
+
+Synthetic drafts of two tenants of one rental property on the shared test database, the first with a
+confirmed data basis that was calculated (second row) or that a payment names (third row); the page scrolls
+inside the app shell, so the captures are centred on the button group. The first PR of #556 showed the
+sentence about a confirmed data basis instead of the button (`after-detail-reason-*` in the history of this
+folder); that state no longer exists.
 
 | View | 1280 px | 360 px |
 |---|---|---|
-| Before, draft detail | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-360.png) |
-| After, draft detail | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-360.png) |
-| After, draft with a confirmed data basis | [View](docs/assets/design/settlement-draft-delete/after-detail-reason-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-reason-360.png) |
+| Before the first PR of #556, draft detail (no deletion) | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-360.png) |
+| Draft detail, nothing confirmed (button) | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-360.png) |
+| Draft detail, data basis confirmed and calculated (button) | [View](docs/assets/design/settlement-draft-delete/after-detail-calculated-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-calculated-360.png) |
+| Draft detail, a payment names the draft (sentence, no button) | [View](docs/assets/design/settlement-draft-delete/after-detail-payment-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-payment-360.png) |
 | Before, statement list | [View](docs/assets/design/settlement-draft-delete/before-list-1280.png) | [View](docs/assets/design/settlement-draft-delete/before-list-360.png) |
 | After, list with the result of a deletion | [View](docs/assets/design/settlement-draft-delete/after-list-deleted-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-list-deleted-360.png) |
 

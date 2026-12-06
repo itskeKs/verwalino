@@ -88,20 +88,22 @@ from app.repositories.settlement_repo import (
 
 ENGINE_VERSION = "m3.7.0"
 
-# Why a tenant statement cannot be deleted (#556): one table for the route and the detail response.
+# Why a tenant statement draft cannot be deleted (#556): one table for the route and the detail response. The
+# decision itself is the database function tenant_draft_delete_reason, which the delete trigger asks as well.
 DISCARD_REFUSALS = {
     "SETTLEMENT_DELETE_NOT_DRAFT":
         "Nur Entwürfe können gelöscht werden. Eine finalisierte Abrechnung ändern Sie mit einer Korrekturabrechnung.",
     "SETTLEMENT_DELETE_CORRECTION":
         "Dieser Entwurf ersetzt eine finalisierte Abrechnung (Korrekturabrechnung) und kann nicht gelöscht werden.",
-    "SETTLEMENT_DELETE_HAS_EVIDENCE":
-        "Für diesen Entwurf wurde die Datengrundlage bestätigt oder er wurde berechnet. "
-        "Aufbewahrungspflichtige Nachweise verhindern das Löschen.",
-    "SETTLEMENT_DELETE_SCOPE_DEPENDENCY":
-        "Dieser Entwurf besitzt eine unveränderbare Zuordnung zu einem Abrechnungskreis und kann nicht gelöscht werden.",
+    "SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED":
+        "Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.",
+    "SETTLEMENT_DELETE_HAS_PAYMENT":
+        "Auf diesen Entwurf verweist eine Zahlung. Solange sie auf ihn verweist, kann der Entwurf nicht gelöscht werden; "
+        "eine gebuchte Zahlung bleibt unverändert erhalten.",
+    "SETTLEMENT_DELETE_ALLOCATION_CORRECTION":
+        "Eine Korrektur der Kostenzuordnung hat diesen Entwurf als betroffen vermerkt. "
+        "Dieser aufbewahrungspflichtige Vermerk verhindert das Löschen.",
 }
-# The deferred reference of an Abrechnungskreis assignment; any other reference is retained evidence.
-SCOPE_BINDING_CONSTRAINT = "fk_binding_settlement_run"
 
 
 def frozen_vacancy_attribution(run: SettlementRun, allowed_units: set[str], allowed_costs: set[str]) -> list[dict]:
@@ -637,23 +639,19 @@ class SettlementService:
     # ------------------------------------------------------------------
     async def discard_restriction(self, run: SettlementRun) -> dict[str, str] | None:
         """Why this statement cannot be deleted, or None: the one rule of the route and the detail response."""
-        if run.status != "draft" or run.superseded_by_id is not None:
-            code = "SETTLEMENT_DELETE_NOT_DRAFT"
-        elif await self._runs.has_predecessor(run.id):
-            code = "SETTLEMENT_DELETE_CORRECTION"
-        elif await self._runs.is_scope_bound(run.id):
-            code = "SETTLEMENT_DELETE_SCOPE_DEPENDENCY"
-        elif await self._runs.has_coverage(run.id):
-            code = "SETTLEMENT_DELETE_HAS_EVIDENCE"
-        else:
+        code = await self._runs.tenant_delete_reason(run.id)
+        if code is None:
             return None
+        if code not in DISCARD_REFUSALS:  # NOT_FOUND: the draft is not this session's to see
+            raise HTTPException(404, "Settlement run not found")
         return {"code": code, "message": DISCARD_REFUSALS[code]}
 
     async def discard_draft(self, run_id: uuid.UUID) -> None:
         """Delete a draft tenant statement outright; nothing but one audit event remains.
 
-        Retained evidence is never removed to make the deletion succeed: what the rule above does not
-        see (hidden by row security) is refused by the foreign keys, checked inside the savepoint.
+        The draft's working data goes with it: its lines are deleted here, the confirmation of its data basis, the
+        receipts of its calculations and its Abrechnungskreis assignment by the delete trigger of the database, which
+        refuses a draft that a payment or an allocation correction names even when the rule above says nothing.
         """
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         await scope.lock_inputs()
@@ -675,13 +673,12 @@ class SettlementService:
             async with self._session.begin_nested():
                 await self._lines.delete_for_run(run.id)
                 await self._runs.delete(run)
-                # The assignment to an Abrechnungskreis is a deferred reference: refuse here, not at commit.
+                # Deferred references surface here, inside the savepoint, and not at commit.
                 await self._session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
         except DBAPIError as error:
-            if sqlstate_of(error) != "23503":
+            code = (constraint_of(error) or "").upper()
+            if sqlstate_of(error) != "23514" or code not in DISCARD_REFUSALS:
                 raise
-            code = ("SETTLEMENT_DELETE_SCOPE_DEPENDENCY" if constraint_of(error) == SCOPE_BINDING_CONSTRAINT
-                    else "SETTLEMENT_DELETE_HAS_EVIDENCE")
             raise HTTPException(409, {"code": code, "message": DISCARD_REFUSALS[code]}) from None
         await self._audit.create(
             AuditEvent(

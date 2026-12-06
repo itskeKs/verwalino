@@ -44,6 +44,14 @@ finalized statement froze stay as they are. A second delete of the same draft (d
 tab) finds nothing: the API answers 404 like for an unknown id, and the page says that the draft was
 already deleted.
 
+A draft can be deleted also when its „Datengrundlage“ was confirmed, when it was calculated, and when it
+sits in an Abrechnungskreis (owner decision of 2026-11-30, migration 0224). The confirmation, the
+computed lines and the assignment to the Abrechnungskreis are working data of the draft, not booked
+evidence: they go with it, and a draft that was recalculated several times loses every receipt of
+those calculations. After the deletion no row of any table mentions the draft any more but the audit log:
+the earlier audit entries of the draft (created, confirmed, calculated) stay, as an audit entry is
+never rewritten, and the deletion adds its own.
+
 `DELETE /api/settlements/{run_id}` answers an empty 204. Only a draft of this kind can be deleted. The
 detail response of a draft carries `delete_restriction` (absent when nothing stops the deletion) and a
 refused delete answers 409 with the same structured code and German sentence; the page shows it instead
@@ -53,16 +61,36 @@ of the button:
 |---|---|---|
 | `SETTLEMENT_DELETE_NOT_DRAFT` | finalized or replaced | a finalized statement changes only by a correction run |
 | `SETTLEMENT_DELETE_CORRECTION` | the draft of a correction run | the finalized statement it replaces points to it |
-| `SETTLEMENT_DELETE_HAS_EVIDENCE` | confirmed („Datengrundlage bestätigen“) or calculated | the confirmation and the receipt of a calculation are append-only retained evidence |
-| `SETTLEMENT_DELETE_SCOPE_DEPENDENCY` | in an Abrechnungskreis | the assignment to the Abrechnungskreis is immutable |
+| `SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED` | confirmed or calculated, in an organization with strict source security (mode other than `PREPARATION`), for a member without the complete financial source authority of the property | the guards of the confirmation and of a result ask for it; the sentence is the one of the WEG deletion |
+| `SETTLEMENT_DELETE_HAS_PAYMENT` | named by a payment (`payment.settlement_run_id`, draft or booked) | a payment is its own record; a booked one is never changed or deleted. The link is meant for finalized statements (a Nachzahlung or Guthaben booked against one), but the payment form accepts a draft as well; a draft payment can be freed from the link before the statement draft is deleted |
+| `SETTLEMENT_DELETE_ALLOCATION_CORRECTION` | named as affected by the receipt of an allocation correction | that receipt (`allocation_correction_impact`) is retained evidence of another procedure |
 
-The rule is one function, `SettlementService.discard_restriction`, read by the route and by the detail
-response; the database still refuses a draft that something references (foreign key), which the route
-answers with the `HAS_EVIDENCE` sentence. No immutability trigger changed: a draft that was confirmed or
-calculated, or that belongs to an Abrechnungskreis, therefore cannot be deleted; it is recalculated, or
-finalized and corrected. The right is the one for editing a draft: the role OWNER_ADMIN or CLERK and,
-for a draft in an Abrechnungskreis, the grant `prepare` for it. A run of another organization and a WEG
-run answer 404 on this route. The WEG annual statement and asset report have their own deletion
+The rule is one database function, `tenant_draft_delete_reason` (revision 0224), which the row trigger of
+every `settlement_run` DELETE asks (the branch for `BK_MIETER` in `guard_weg_draft_delete`, the trigger
+of the WEG draft deletion) and which `SettlementService.discard_restriction` reads for the route and for
+the detail response. It sees rows that row security hides from the session (a payment of another
+Abrechnungskreis). The application deletes the computed lines first (`SettlementLineRepository.delete_for_run`,
+as before: the line guard cannot run inside a definer function); the trigger removes the rest of the draft's
+working data itself, children before parents, and the run follows. The database therefore refuses a draft that
+something retained references even when the application rule says nothing (SQLSTATE 23514 with the lower-case
+code as constraint name), and a run that still has lines (foreign key). What goes and what the guard of each
+table permits:
+
+| Table | Goes with the draft | Guard |
+|---|---|---|
+| `settlement_line` | its computed lines, deleted by the application first | free while the run is a draft (`trg_settlement_line_immutability`); the foreign key refuses a run that still has some |
+| `coverage_declaration` | the confirmations of the data basis | append-only by privileges: the runtime role has no DELETE; the trigger deletes as the owner |
+| `financial_computation_receipt`, `financial_computation_attestation` | the receipts of its calculations and their attestations | `protect_scope_evidence` lets a DELETE pass only nested in that trigger (trigger depth above one), for the run named by the transaction-local marker `app.discarding_settlement_run`, while the run is a deletable tenant draft |
+| `accounting_scope_binding` | the assignment to the Abrechnungskreis (the Abrechnungskreis, its grants and the other statements in it stay) | the same rule |
+| `payment`, `allocation_correction_impact` | nothing: they keep the draft | the reasons above |
+
+Every other DELETE and every UPDATE of these tables is refused as before, for a draft that stays, for a
+finalized or replaced statement and for the draft of a correction run; the original of a correction
+keeps its `superseded_by_id`. A test lists every table with a foreign key to `settlement_run` from the
+catalog and fails when one is added that the deletion neither removes nor consciously keeps. The
+right is the one for editing a draft: the role OWNER_ADMIN or CLERK and, for a draft in an
+Abrechnungskreis, the grant `prepare` for it. A run of another organization and a WEG run answer 404 on
+this route. The WEG annual statement and asset report have their own deletion
 ([WEG](../m4-weg-abrechnung.md#empty-weg-draft-deletion-199)).
 
 ## Objection notice in the tenant PDF
