@@ -364,18 +364,37 @@ async def test_import_restores_originals_and_cleans_files_after_late_failure(ren
     key = make_storage_key(str(import_target['org']), hashlib.sha256(content).hexdigest())
     if preexisting:
         export_store.put(key, content, content_type='application/pdf')
+    import fcntl
+    import os
     import psycopg2
     from contextlib import closing
+    from app.core.quotas import get_quota_plan
+    from app.core.storage import open_storage_lock
     from tests.conftest import MIGRATOR_SYNC_URL
     locks_during_cleanup = []
     discard = export_store.discard_uncommitted
-    def discard_with_admission_held(key):
+    def admission_is_free():
         with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection.cursor() as cursor:
             cursor.execute('SELECT pg_try_advisory_xact_lock_shared(hashtextextended(%s,0))',
                            (f"scope-acl:{import_target['org']}",))
-            locks_during_cleanup.append(cursor.fetchone()[0])
+            return cursor.fetchone()[0]
+    def storage_lock_is_free():
+        handle = open_storage_lock(export_store, import_target['org'])
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(handle)
+    def discard_with_lock_held(key):
+        # Without a quota plan the connection-rollback hook runs while the exclusive import admission is
+        # still held. With the FREE plan no hook is registered: PostgreSQL releases its locks before the
+        # session's rollback callbacks, so the organization's storage lock, which put_document keeps
+        # until they ran, is what keeps a concurrent upload of the same bytes out until the files are gone.
+        locks_during_cleanup.append(admission_is_free() if get_quota_plan().name == 'unlimited' else storage_lock_is_free())
         discard(key)
-    monkeypatch.setattr(export_store, 'discard_uncommitted', discard_with_admission_held)
+    monkeypatch.setattr(export_store, 'discard_uncommitted', discard_with_lock_held)
     original = service.put_document
     async def write_then_fail(*args, **kwargs):
         await original(*args, **kwargs)
@@ -709,6 +728,7 @@ async def test_register_archive_upgrade_preserves_both_dates_and_refuses_invalid
         meeting = await api.post('/api/meetings', json={'property_id': prop_id, 'meeting_date': '2026-06-15',
             'meeting_type': 'ORDENTLICH', 'location': 'Historic meeting place'})
         assert meeting.status_code == 201, meeting.text
+        assert (await api.post(f"/api/meetings/{meeting.json()['id']}/hold")).status_code == 200
         resolution = await api.post('/api/meetings/resolutions', json={'meeting_id': meeting.json()['id'],
             'wording': 'Historic registered wording', 'votes_yes': 5, 'votes_no': 0, 'votes_abstain': 0,
             'result': 'ANGENOMMEN'})
@@ -872,6 +892,98 @@ async def test_import_restores_the_superseded_allocations_of_a_moved_levy_with_t
         (mapping['owner_profile'][str(ids['owner'])], mapping['user'][str(ids['actor'])])]
     # The restore keeps the archived time of the supersession.
     assert restored[0].superseded_at == datetime.fromisoformat(markers[0]['superseded_at'])
+    await rent_db.rollback()
+
+
+async def test_import_restores_a_levy_allocation_that_names_an_ownership_row_corrected_after_the_levy(
+    levy_db, scope_seed, import_target, rent_db, export_store,
+):
+    ids = {'org': scope_seed['org_a_id'], 'actor': scope_seed['user_a_admin_id'],
+        'property': uuid.uuid4(), 'scope': uuid.uuid4(), 'unit': uuid.uuid4(), 'owner': uuid.uuid4(),
+        'person': uuid.uuid4(), 'history': uuid.uuid4()}
+    await levy_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Corrected WEG','WEG')"), ids)
+    await levy_db.execute(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by) VALUES (:scope,:org,:property,'WEG','Corrected WEG','2025-01-01',true,'REVIEWED',:actor)"), ids)
+    for statement in (
+        "INSERT INTO unit(id,organization_id,property_id,number,usage_type,mea) VALUES (:unit,:org,:property,'Archive unit','WOHNUNG',1000)",
+        "INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,'Berta','Archive')",
+        "INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)",
+        "INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (:history,:org,:unit,:owner,'2025-01-01')",
+    ):
+        await levy_db.execute(text(statement), ids)
+    ids.update(units=[ids['unit']], owners=[ids['owner']], histories=[ids['history']], legacy_meas=[1000])
+    await levy_db.commit()
+    levy = await legacy_levy(levy_db, ids)
+    await levy_db.execute(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:scope,:actor,ARRAY['read','prepare','export'],:actor,'Archive a corrected levy basis')"), ids)
+    await levy_db.commit()
+    async with levy_client(ids, 'actor') as api:
+        # The share is corrected after the levy: the owner of the due date stays the same, so the allocation does not
+        # move and keeps naming the row it was calculated from, which is now a corrected row.
+        corrected = await api.post(f"/api/ownership/{ids['history']}/correction", json={'valid_from': '2025-01-01', 'mea_share': '50'})
+        assert corrected.status_code == 201, corrected.text
+        answer = await api.post('/api/organizations/export')
+        assert answer.status_code == 200, answer.text
+    files = unpack(answer.content)
+    allocations = [json.loads(line) for line in files['entities/special_levy_allocation.jsonl'].splitlines()]
+    assert [row['ownership_history_id'] for row in allocations] == [str(ids['history'])]
+    await source_organization_deleted(rent_db, ids['org'], ids['actor'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('corrected.tar.gz', repack(files))})
+        assert answer.status_code == 200, answer.text
+        mapping = answer.json()['id_map']
+    restored = (await rent_db.execute(text("""SELECT a.amount, h.corrected_at IS NOT NULL FROM special_levy_allocation a
+        JOIN ownership_history h ON h.id=a.ownership_history_id WHERE a.special_levy_id=:levy"""),
+        {'levy': uuid.UUID(mapping['special_levy'][str(levy)])})).all()
+    assert [tuple(row) for row in restored] == [(Decimal('1200.00'), True)]
+    await rent_db.rollback()
+
+
+async def test_levy_shares_keep_their_order_by_unit_number_through_export_and_import(
+    levy_db, scope_seed, import_target, rent_db, export_store,
+):
+    ids = {'org': scope_seed['org_a_id'], 'actor': scope_seed['user_a_admin_id'],
+        'property': uuid.uuid4(), 'scope': uuid.uuid4()}
+    await levy_db.execute(text("INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Ordered WEG','WEG')"), ids)
+    await levy_db.execute(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by) VALUES (:scope,:org,:property,'WEG','Ordered WEG','2025-01-01',true,'REVIEWED',:actor)"), ids)
+    # The unit ids run against the numbers (1, 2, 10), so only the number can put the shares in order.
+    by_number = dict(zip(('1', '2', '10'), sorted((uuid.uuid4() for _ in range(3)), reverse=True)))
+    ids.update(units=[], owners=[], histories=[], legacy_meas=[300, 300, 400])
+    for number, name in (('10', 'Clara'), ('2', 'Berta'), ('1', 'Anna')):
+        unit, person, owner, history = by_number[number], uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        params = {**ids, 'unit': unit, 'person': person, 'owner': owner, 'history': history, 'number': number, 'name': name}
+        for statement in (
+            "INSERT INTO unit(id,organization_id,property_id,number,usage_type,mea) VALUES (:unit,:org,:property,:number,'WOHNUNG',1000)",
+            "INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,:name,'Archive')",
+            "INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)",
+            "INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (:history,:org,:unit,:owner,'2025-01-01')",
+        ):
+            await levy_db.execute(text(statement), params)
+        ids['units'].append(unit)
+        ids['owners'].append(owner)
+        ids['histories'].append(history)
+    await levy_db.commit()
+    levy = await legacy_levy(levy_db, ids)
+    await levy_db.execute(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:scope,:actor,ARRAY['read','prepare','export'],:actor,'Archive an ordered levy')"), ids)
+    await levy_db.commit()
+    by_unit = {unit: number for number, unit in by_number.items()}
+    async with levy_client(ids, 'actor') as api:
+        before = await api.get('/api/special-levies', params={'property_id': str(ids['property']), 'accounting_scope_id': str(ids['scope'])})
+        assert before.status_code == 200, before.text
+        row = next(row for row in before.json() if row['id'] == str(levy))
+        assert [by_unit[uuid.UUID(a['unit_id'])] for a in row['allocations']] == ['1', '2', '10']
+        answer = await api.post('/api/organizations/export')
+        assert answer.status_code == 200, answer.text
+    files = unpack(answer.content)
+    await source_organization_deleted(rent_db, ids['org'], ids['actor'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('ordered.tar.gz', repack(files))})
+        assert answer.status_code == 200, answer.text
+        mapping = answer.json()['id_map']
+        after = await api.get('/api/special-levies', params={'property_id': mapping['property'][str(ids['property'])],
+            'accounting_scope_id': mapping['accounting_scope'][str(ids['scope'])]})
+        assert after.status_code == 200, after.text
+        restored = next(row for row in after.json() if row['id'] == mapping['special_levy'][str(levy)])
+        source_unit = {target: source for source, target in mapping['unit'].items()}
+        assert [by_unit[uuid.UUID(source_unit[a['unit_id']])] for a in restored['allocations']] == ['1', '2', '10']
     await rent_db.rollback()
 
 
@@ -1981,6 +2093,92 @@ async def test_import_restores_a_reversed_payment_on_a_scope_classified_bank_acc
     await rent_db.rollback()
 
 
+async def clerk_payment_reversed_by_the_administrator(world):
+    """The UI path with two people: a clerk with the rights for the scope books a rent payment of 700.00 on 15.03.2026
+    on the classified bank account, and the administrator reverses it („Stornieren (Gegenbuchung)“).
+
+    Returns the scope, the bank account, the original and its Storno.
+    """
+    async with api_client(world) as admin:
+        scope = await classify_scope(admin, world, world['property'], 'MIET')
+        granted = await admin.post(f'/api/accounting-scopes/{scope}/grants', headers={'Idempotency-Key': str(uuid.uuid4())},
+            json={'user_id': str(world['clerk']), 'capabilities': ['read', 'prepare', 'confirm'], 'reason': 'Rent bookings'})
+        assert granted.status_code == 201, granted.text
+        bank = await admin.post('/api/bank-accounts', json={'property_id': str(world['property']),
+            'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'Scoped clerk bank'})
+        assert bank.status_code == 201, bank.text
+        bank = bank.json()['id']
+        classified = await admin.post(f'/api/accounting-scopes/{scope}/bindings', json={
+            'resource_type': 'bank_account', 'resource_id': bank, 'reason': 'Konto der Mieten'})
+        assert classified.status_code == 201, classified.text
+    async with api_client(world, 'clerk') as clerk:
+        created = await clerk.post('/api/payments', json={'bank_account_id': bank, 'direction': 'IN', 'amount': '700.00',
+            'value_date': '2026-03-15', 'payment_type': 'KALTMIETE', 'tenant_profile_id': str(world['tenant']),
+            'lease_agreement_id': str(world['lease']), 'period_year': 2026, 'period_month': 3})
+        assert created.status_code == 201, created.text
+        booked = await clerk.post(f"/api/payments/{created.json()['id']}/book")
+        assert booked.status_code == 200, booked.text
+    async with api_client(world) as admin:
+        storno = await admin.post(f"/api/payments/{created.json()['id']}/reverse")
+        assert storno.status_code == 201, storno.text
+    return scope, bank, created.json()['id'], storno.json()['id']
+
+
+async def booking_users(db, ids):
+    rows = await db.execute(text('SELECT id::text,booked_by::text FROM payment WHERE id=ANY(CAST(:ids AS uuid[]))'),
+                            {'ids': list(ids)})
+    return dict(rows.all())
+
+
+@pytest.mark.parametrize('bindings', ['payment', 'bank_account'])
+@pytest.mark.parametrize('order', ['storno_first', 'original_first'])
+async def test_import_restores_a_clerks_payment_the_administrator_reversed_on_a_scope_classified_account_in_either_order(
+    rent_world, import_target, rent_db, export_store, order, bindings,
+):
+    """The original waits a pass for the clerk's account and its Storno one more; the account's binding must not be
+    there before either of them, whichever the archive lists first."""
+    scope, bank, original, storno = await clerk_payment_reversed_by_the_administrator(rent_world)
+    async with api_client(rent_world) as api:
+        before = await rent_statement(api, rent_world['lease'], scope)
+        # 700.00 received and the same 700.00 paid back by the Storno.
+        assert before['ist_total'] == '0.00'
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    source = await binding_rows(rent_db, rent_world['org'])
+    source_payments = await payment_rows(rent_db, [original, storno])
+    source_bookers = await booking_users(rent_db, [original, storno])
+    await rent_db.rollback()
+    # Whoever books is the reviewer of the payment's binding: the clerk for the original, the administrator for the Storno.
+    assert source_bookers == {original: str(rent_world['clerk']), storno: str(rent_world['admin'])}
+    assert {row['payment_id']: row['reviewed_by'] for row in source.values() if row['payment_id']} == source_bookers
+    listed = archive_with_payments(unpack(archive.content), lambda rows: sorted(
+        rows, key=lambda row: (row['id'] == storno) == (order == 'original_first')))
+    position = [json.loads(line)['id'] for line in unpack(listed)['entities/payment.jsonl'].splitlines()]
+    assert (position.index(storno) < position.index(original)) == (order == 'storno_first')
+    archive = archive_with_bindings(unpack(listed), payment_bindings_ordered(bindings))
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('clerk-reversal.tar.gz', archive)})
+        assert answer.status_code == 200, answer.text
+        ids = answer.json()['id_map']
+        restored = await binding_rows(rent_db, import_target['org'])
+        assert restored == {ids['accounting_scope_binding'][identifier]: {**mapped_binding(row, ids),
+            'id': ids['accounting_scope_binding'][identifier]} for identifier, row in source.items()}
+        paid = await payment_rows(rent_db, [ids['payment'][identifier] for identifier in source_payments])
+        assert paid[ids['payment'][original]]['reversed_by_id'] == ids['payment'][storno]
+        assert paid[ids['payment'][storno]]['reverses_id'] == ids['payment'][original]
+        for identifier, row in source_payments.items():
+            assert {k: paid[ids['payment'][identifier]][k] for k in REVERSAL_COLUMNS} == {k: row[k] for k in REVERSAL_COLUMNS}
+        assert await booking_users(rent_db, [ids['payment'][identifier] for identifier in source_bookers]) == {
+            ids['payment'][identifier]: ids['user'][user] for identifier, user in source_bookers.items()}
+        assert await rent_statement(api, ids['lease_agreement'][str(rent_world['lease'])], ids['accounting_scope'][scope]) == before
+        listed = await api.get('/api/payments', params={'bank_account_id': ids['bank_account'][bank]})
+        assert listed.status_code == 200, listed.text
+        assert sorted((row['direction'], row['amount'], row['value_date']) for row in listed.json()) == [
+            ('IN', '700.00', '2026-03-15'), ('OUT', '700.00', '2026-03-15')]
+    await rent_db.rollback()
+
+
 @pytest.mark.parametrize('first', ['payment', 'bank_account'])
 async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_account_in_either_archive_order(
     levy_db, scope_seed, import_target, rent_db, export_store, first,
@@ -2032,6 +2230,133 @@ async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_
     await rent_db.rollback()
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+async def test_same_scope_overlapping_drafts_restore_in_any_row_order(rent_world, import_target, rent_db, export_store, reverse):
+    """The restore inserts every statement before its binding and orders the rows as the archive has them (issue #546)."""
+    async with api_client(rent_world) as api:
+        scope = await classify_scope(api, rent_world, rent_world['property'], 'MIET')
+        runs = []
+        for start, end in (('2026-01-01', '2026-06-30'), ('2026-04-01', '2026-12-31'), ('2026-09-01', '2026-11-30')):
+            created = await api.post('/api/settlements', json={
+                'property_id': str(rent_world['property']), 'lease_agreement_id': str(rent_world['lease']),
+                'period_start': start, 'period_end': end})
+            assert created.status_code == 201, created.text
+            runs.append(created.json()['id'])
+        for run in runs:
+            bound = await api.post(f'/api/accounting-scopes/{scope}/bindings', json={
+                'resource_type': 'settlement_run', 'resource_id': run, 'reason': 'Classify archived drafts'})
+            assert bound.status_code == 201, bound.text
+    files = unpack(await exported(rent_world))
+    for name in ('entities/settlement_run.jsonl', 'entities/accounting_scope_binding.jsonl'):
+        rows = files[name].splitlines(keepends=True)
+        assert len(rows) >= len(runs)
+        files[name] = b''.join(reversed(rows) if reverse else rows)
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('overlapping.tar.gz', repack(files))})
+        assert restored.status_code == 200, restored.text
+        mapped = [restored.json()['id_map']['settlement_run'][run] for run in runs]
+    held = (await rent_db.execute(text('''SELECT r.id::text,b.scope_id::text FROM settlement_run r
+        JOIN accounting_scope_binding b ON b.organization_id=r.organization_id AND b.settlement_run_id=r.id
+        WHERE r.organization_id=:org'''), import_target)).all()
+    assert sorted(run for run, _ in held) == sorted(mapped) and len({scope for _, scope in held}) == 1
+    await rent_db.rollback()
+
+
+async def test_an_archive_that_already_holds_overlapping_statements_in_two_scopes_is_refused(rent_world, import_target, rent_db, export_store):
+    """Documented limit (issue #546): the second binding of such a pair is refused as every new binding is."""
+    async with api_client(rent_world) as api:
+        scopes = [await classify_scope(api, rent_world, rent_world['property'], 'MIET') for _ in range(2)]
+        runs = []
+        for start, end in (('2026-01-01', '2026-06-30'), ('2026-04-01', '2026-12-31')):
+            created = await api.post('/api/settlements', json={
+                'property_id': str(rent_world['property']), 'lease_agreement_id': str(rent_world['lease']),
+                'period_start': start, 'period_end': end})
+            assert created.status_code == 201, created.text
+            runs.append(created.json()['id'])
+        for run in runs:
+            bound = await api.post(f'/api/accounting-scopes/{scopes[0]}/bindings', json={
+                'resource_type': 'settlement_run', 'resource_id': run, 'reason': 'Classify archived drafts'})
+            assert bound.status_code == 201, bound.text
+    files = unpack(await exported(rent_world))
+    name = 'entities/accounting_scope_binding.jsonl'
+    rows = [json.loads(line) for line in files[name].splitlines()]
+    crossed = next(row for row in rows if row.get('settlement_run_id') == runs[1])
+    crossed['scope_id'] = scopes[1]
+    files[name] = b''.join(json.dumps(row).encode() + b'\n' for row in rows)
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        refused = await api.post('/api/organizations/import', files={'file': ('crossed.tar.gz', repack(files))})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()['detail']['code'] == 'IMPORT_INTEGRITY_REFUSAL'
+        assert refused.json()['detail']['entity'] == 'accounting_scope_binding'
+    assert await rent_db.scalar(text('SELECT count(*) FROM settlement_run WHERE organization_id=:org'), import_target) == 0
+    await rent_db.rollback()
+
+
+async def test_import_restores_a_payment_that_names_a_weg_settlement_on_a_scope_classified_account(
+    levy_db, scope_seed, import_target, rent_db, export_store,
+):
+    """A WEG settlement names its economic plan, which the archive lists after it, so the settlement and a payment that
+    names it are restored passes after the account's binding could be; the payment still comes first."""
+    ids = await levy_notice_source(levy_db, scope_seed)
+    owner = ids['owners'][0]
+    async with levy_client(ids, 'actor') as api:
+        bank = await api.post('/api/bank-accounts', json={
+            'property_id': str(ids['property']), 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG settlement account'})
+        assert bank.status_code == 201, bank.text
+        bank = bank.json()['id']
+        classified = await api.post(f"/api/accounting-scopes/{ids['scope']}/bindings", json={
+            'resource_type': 'bank_account', 'resource_id': bank, 'reason': 'Konto der Eigentümergemeinschaft'})
+        assert classified.status_code == 201, classified.text
+        plan = await api.post('/api/economic-plans', json={'property_id': str(ids['property']), 'plan_year': 2025,
+            'period_start': '2025-01-01', 'period_end': '2025-12-31', 'accounting_scope_id': str(ids['scope'])})
+        assert plan.status_code == 201, plan.text
+        run = await api.post('/api/weg-settlements', json={'property_id': str(ids['property']),
+            'economic_plan_id': plan.json()['id'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
+        assert run.status_code == 201, run.text
+        run = run.json()['id']
+        paid = await api.post('/api/payments', json={'bank_account_id': bank, 'amount': '1000.00', 'direction': 'IN',
+            'value_date': '2026-03-10', 'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': str(owner),
+            'period_year': 2026, 'period_month': 3, 'settlement_run_id': run})
+        assert paid.status_code == 201, paid.text
+        paid = paid.json()['id']
+        booked = await api.post(f'/api/payments/{paid}/book')
+        assert booked.status_code == 200, booked.text
+        statement = await api.get(f'/api/payments/mietkonto/owner/{owner}', params={
+            'accounting_scope_id': str(ids['scope']), **LEVY_NOTICE_WINDOW})
+        assert statement.status_code == 200, statement.text
+        before = statement.json()
+        assert before['ist_total'] == '1000.00'
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    source = await binding_rows(rent_db, ids['org'])
+    source_payment = (await payment_rows(rent_db, [paid]))[paid]
+    await rent_db.rollback()
+    assert {row['payment_id'] for row in source.values() if row['payment_id']} == {paid}
+    order = json.loads(unpack(archive.content)['manifest.json'])['entity_order']
+    assert order.index('settlement_run') < order.index('economic_plan')
+    await source_organization_deleted(rent_db, ids['org'], ids['actor'], import_target)
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('weg-settlement-payment.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        mapping = restored.json()['id_map']
+        rows = await binding_rows(rent_db, import_target['org'])
+        assert rows == {mapping['accounting_scope_binding'][identifier]: {**mapped_binding(row, mapping),
+            'id': mapping['accounting_scope_binding'][identifier]} for identifier, row in source.items()}
+        listed = await api.get(f"/api/payments/{mapping['payment'][paid]}")
+        assert listed.status_code == 200, listed.text
+        assert (listed.json()['settlement_run_id'], listed.json()['amount'], listed.json()['value_date']) == (
+            mapping['settlement_run'][run], '1000.00', '2026-03-10')
+        restored_payment = (await payment_rows(rent_db, [mapping['payment'][paid]]))[mapping['payment'][paid]]
+        assert {k: restored_payment[k] for k in REVERSAL_COLUMNS} == {k: source_payment[k] for k in REVERSAL_COLUMNS}
+        statement = await api.get(f"/api/payments/mietkonto/owner/{mapping['owner_profile'][str(owner)]}", params={
+            'accounting_scope_id': mapping['accounting_scope'][str(ids['scope'])], **LEVY_NOTICE_WINDOW})
+        assert statement.status_code == 200, statement.text
+        assert in_target_ids(before, mapping) == statement.json()
+    await rent_db.rollback()
+
+
 async def test_signed_out_sessions_are_not_exported_and_the_archive_still_imports(rent_world, import_target, rent_db, export_store):
     """Everyone who ever signed out has a `session_revocation` row (issue #741). The table is credential
     infrastructure, like the second-factor secrets: the archive does not carry it, so export and restore keep
@@ -2051,3 +2376,44 @@ async def test_signed_out_sessions_are_not_exported_and_the_archive_still_import
     assert answer.status_code == 200, answer.text
     await rent_db.rollback()
     assert (await rent_db.execute(text(revoked), {'org': import_target['org']})).scalar() == 0
+
+
+async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and_a_later_statement_gives_the_source_figures(
+    rent_world, import_target, rent_db, export_store,
+):
+    # Issue #1062: a statement freezes the ids of the payments and Stornos it counted as bare UUID strings inside its
+    # payload. The import remaps them with the rows they name, recomputes the digest over the remapped payload, and a
+    # statement computed after the import reads the imported payments to the source's figures.
+    from app.engine.canonical import canonical_sha256
+    from tests.test_m4_weg import (
+        HV, _derived, _draft_run, _finalize_statement, _next_statement_run, _owner_payment, _single_unit_weg,
+    )
+    frozen = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\', snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        await _owner_payment(api, w, w['anna'], '6000.00', HV, '2025-03-01', assigned=(2025, 3))
+        await _owner_payment(api, w, w['anna'], '300.00', HV, '2025-04-01', assigned=(2025, 4), reverse=True)
+        run = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run)
+        await _owner_payment(api, w, w['anna'], '1000.00', HV, '2026-02-01', assigned=(2026, 2))
+        run_2026 = await _next_statement_run(api, w)
+        source_figures = await _derived(api, run_2026)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    record = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run)})).one()[0]
+    await rent_db.rollback()
+    # By hand: the 6.000,00 received, the 300,00 duplicate and its Storno netted.
+    assert [(e['role'], e['cash']) for e in record] == [('received', '6000.00'), ('netted', '300.00'), ('netted', '-300.00')]
+    assert source_figures == {w['anna']: '1000.00'}
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('payment-record.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        figures = await _derived(api, ids['settlement_run'][run_2026])
+    restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][run])})).one()
+    await rent_db.rollback()
+    # The same entries with the identities of the target organization; none names a row of the source.
+    assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
+                                'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+    assert canonical_sha256(payload) == digest
+    assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}

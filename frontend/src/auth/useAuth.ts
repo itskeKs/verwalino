@@ -6,6 +6,11 @@ export interface AuthState {
   loading: boolean;
   /** Non-null when the server has an authenticated session. */
   session: LoginResponse | null;
+  /**
+   * True when this browser tab held a session that the server now refuses
+   * (reset by an administrator or the operator, expired): the sign-in says so.
+   */
+  sessionEnded?: boolean;
 }
 
 export interface AuthContextValue extends AuthState {

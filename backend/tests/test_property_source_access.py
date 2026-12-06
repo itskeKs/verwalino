@@ -46,6 +46,19 @@ async def grant(api,seed,property,actor=None,caps=None):
     return domain,result.json()['id']
 
 
+async def short_grant(seed,domain,caps,reason):
+    """The administrator grants themselves a window that ends two seconds after this INSERT, by the database clock.
+
+    The expiry is taken inside the INSERT, not computed by the test before a request, so request latency and
+    earlier test steps cannot consume the window; the caller creates it right before the step that needs it (#541).
+    """
+    async with get_tenant_session(seed['org_a_id']) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),{'actor':str(seed['user_a_admin_id'])})
+        return await db.scalar(text("INSERT INTO property_data_grant(organization_id,domain_id,user_id,capabilities,reason,granted_by,request_key,expires_at) "
+            "VALUES(:org,:domain,:admin,CAST(:caps AS varchar[]),:reason,:admin,gen_random_uuid(),clock_timestamp()+interval '2 seconds') RETURNING id"),
+            {'org':seed['org_a_id'],'domain':uuid.UUID(domain),'admin':seed['user_a_admin_id'],'caps':caps,'reason':reason})
+
+
 async def publish(seed,rows):
     async with get_tenant_session(seed['org_a_id']) as db:
         await db.execute(text("UPDATE declaration_import SET status='APPLIED',applied_property_id=:property,"

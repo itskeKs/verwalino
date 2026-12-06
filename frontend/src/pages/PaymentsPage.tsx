@@ -34,6 +34,7 @@ import type {
 import type { PaymentListQuery } from "../api/endpoints";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { amountReader } from "../lib/germanAmount";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
 import { SepaExport } from "../components/SepaExport";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
@@ -252,10 +253,13 @@ export function PaymentsPage() {
     if (form.payment_type === 'RUECKLAGENENTNAHME' && (!form.reserve_cost_entry_id || !form.reserve_register_entry_id)) {
       setError('Bitte verknüpfen Sie einen bestätigten Kostenbeleg und einen Beschluss aus der Beschluss-Sammlung.'); return;
     }
+    const amounts = amountReader();
+    const amount = amounts.required("Betrag", form.amount);
+    setError(amounts.refusal?.message ?? null);
+    if (amounts.refusal) return;
     setSaving(true);
-    setError(null);
     try {
-      const created = await createPayment(form);
+      const created = await createPayment({ ...form, amount });
       setShowForm(false);
       navigate(`/zahlungen/${created.id}`);
     } catch (err) {

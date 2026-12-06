@@ -16,7 +16,7 @@ import json
 import os
 import sys
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date
 from functools import cache, wraps
 from pathlib import Path
@@ -765,50 +765,50 @@ def _upgrade_test_database(alembic_cfg):
     upgraded_invitation_tables = rehearse_initial_upgrade('0183')
     command.upgrade(alembic_cfg, "head")
     record_schema_origin(alembic_cfg)
-    return {'upgrade_0028_to_0218_tables': upgraded_0028_tables,
-            'upgrade_0122_to_0218_tables': upgraded_tables,
-            'upgrade_0139_to_0218_tables': upgraded_0139_tables,
-            'upgrade_0140_to_0218_tables': upgraded_parent_tables,
-            'upgrade_0141_to_0218_tables': upgraded_setup_tables,
-            'upgrade_0142_to_0218_tables': upgraded_throttle_tables,
-            'upgrade_0143_to_0218_tables': upgraded_lease_tables,
-            'upgrade_0144_to_0218_tables': upgraded_signup_tables,
-            'upgrade_0145_to_0218_tables': upgraded_reset_tables,
-            'upgrade_0146_to_0218_tables': upgraded_quota_tables,
-            'upgrade_0147_to_0218_tables': upgraded_lifecycle_tables,
-            'upgrade_0148_to_0218_tables': upgraded_retention_tables,
-            'upgrade_0149_to_0218_tables': upgraded_reserve_tables,
-            'upgrade_0150_to_0218_tables': upgraded_heating_tables,
-            'upgrade_0151_to_0218_tables': upgraded_draft_tables,
-            'upgrade_0152_to_0218_tables': upgraded_bank_tables,
-            'upgrade_0153_to_0218_tables': upgraded_restoration_tables,
-            'upgrade_0154_to_0218_tables': upgraded_always_guard_tables,
-            'upgrade_0155_to_0218_tables': upgraded_person_retention_tables,
-            'upgrade_0159_to_0218_tables': upgraded_deadline_tables,
-            'upgrade_0160_to_0218_tables': upgraded_reason_erasure_tables,
-            'upgrade_0161_to_0218_tables': upgraded_report_recipient_tables,
-            'upgrade_0162_to_0218_tables': upgraded_successor_dunning_tables,
-            'upgrade_0163_to_0218_tables': upgraded_household_tables,
-            'upgrade_0164_to_0218_tables': upgraded_person_day_bases,
-            'upgrade_0165_to_0218_tables': upgraded_property_state,
-            'upgrade_0166_to_0218_tables': upgraded_register_date,
-            'upgrade_0167_to_0218_tables': upgraded_levy_authority,
-            'upgrade_0168_to_0218_tables': upgraded_commercial_rules,
-            'upgrade_0169_to_0218_tables': upgraded_statement_notes,
-            'upgrade_0170_to_0218_tables': upgraded_bank_cost,
-            'upgrade_0171_to_0218_tables': upgraded_bank_corrections,
-            'upgrade_0172_to_0218_tables': upgraded_bank_evidence,
-            'upgrade_0173_to_0218_tables': upgraded_dunning_policy,
-            'upgrade_0174_to_0218_tables': upgraded_preferences,
-            'upgrade_0175_to_0218_tables': upgraded_advance_mode,
-            'upgrade_0176_to_0218_tables': protected_advance_mode,
-            'upgrade_0177_to_0218_tables': upgraded_ai_settings,
-            'upgrade_0178_to_0218_tables': upgraded_provider_settings,
-            'upgrade_0179_to_0218_tables': upgraded_provider_endpoints,
-            'upgrade_0180_to_0218_tables': upgraded_request_timeout,
-            'upgrade_0181_to_0218_tables': upgraded_weg_reserve_soll,
-            'upgrade_0182_to_0218_tables': upgraded_overlap_guard,
-            'upgrade_0183_to_0218_tables': upgraded_invitation_tables}
+    return {'upgrade_0028_to_0223_tables': upgraded_0028_tables,
+            'upgrade_0122_to_0223_tables': upgraded_tables,
+            'upgrade_0139_to_0223_tables': upgraded_0139_tables,
+            'upgrade_0140_to_0223_tables': upgraded_parent_tables,
+            'upgrade_0141_to_0223_tables': upgraded_setup_tables,
+            'upgrade_0142_to_0223_tables': upgraded_throttle_tables,
+            'upgrade_0143_to_0223_tables': upgraded_lease_tables,
+            'upgrade_0144_to_0223_tables': upgraded_signup_tables,
+            'upgrade_0145_to_0223_tables': upgraded_reset_tables,
+            'upgrade_0146_to_0223_tables': upgraded_quota_tables,
+            'upgrade_0147_to_0223_tables': upgraded_lifecycle_tables,
+            'upgrade_0148_to_0223_tables': upgraded_retention_tables,
+            'upgrade_0149_to_0223_tables': upgraded_reserve_tables,
+            'upgrade_0150_to_0223_tables': upgraded_heating_tables,
+            'upgrade_0151_to_0223_tables': upgraded_draft_tables,
+            'upgrade_0152_to_0223_tables': upgraded_bank_tables,
+            'upgrade_0153_to_0223_tables': upgraded_restoration_tables,
+            'upgrade_0154_to_0223_tables': upgraded_always_guard_tables,
+            'upgrade_0155_to_0223_tables': upgraded_person_retention_tables,
+            'upgrade_0159_to_0223_tables': upgraded_deadline_tables,
+            'upgrade_0160_to_0223_tables': upgraded_reason_erasure_tables,
+            'upgrade_0161_to_0223_tables': upgraded_report_recipient_tables,
+            'upgrade_0162_to_0223_tables': upgraded_successor_dunning_tables,
+            'upgrade_0163_to_0223_tables': upgraded_household_tables,
+            'upgrade_0164_to_0223_tables': upgraded_person_day_bases,
+            'upgrade_0165_to_0223_tables': upgraded_property_state,
+            'upgrade_0166_to_0223_tables': upgraded_register_date,
+            'upgrade_0167_to_0223_tables': upgraded_levy_authority,
+            'upgrade_0168_to_0223_tables': upgraded_commercial_rules,
+            'upgrade_0169_to_0223_tables': upgraded_statement_notes,
+            'upgrade_0170_to_0223_tables': upgraded_bank_cost,
+            'upgrade_0171_to_0223_tables': upgraded_bank_corrections,
+            'upgrade_0172_to_0223_tables': upgraded_bank_evidence,
+            'upgrade_0173_to_0223_tables': upgraded_dunning_policy,
+            'upgrade_0174_to_0223_tables': upgraded_preferences,
+            'upgrade_0175_to_0223_tables': upgraded_advance_mode,
+            'upgrade_0176_to_0223_tables': protected_advance_mode,
+            'upgrade_0177_to_0223_tables': upgraded_ai_settings,
+            'upgrade_0178_to_0223_tables': upgraded_provider_settings,
+            'upgrade_0179_to_0223_tables': upgraded_provider_endpoints,
+            'upgrade_0180_to_0223_tables': upgraded_request_timeout,
+            'upgrade_0181_to_0223_tables': upgraded_weg_reserve_soll,
+            'upgrade_0182_to_0223_tables': upgraded_overlap_guard,
+            'upgrade_0183_to_0223_tables': upgraded_invitation_tables}
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -843,6 +843,66 @@ def discard_inbox_model_data():
         support.dirty = False
         from tests.invoice_model_support import discard_now
         discard_now()
+
+
+def discard_user_invitations(*emails):
+    """Delete the invitations a test committed to ``emails``, as the owner.
+
+    The 0184 downgrade refuses to discard an invitation, and the whole-chain downgrade rehearsals of later modules
+    (``test_m7_dunning.py``, ``test_session_review_access.py``) run on a database that earlier modules have used."""
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+        with connection, connection.cursor() as cursor:
+            require_disposable_rehearsal_cursor(cursor)
+            cursor.execute('DELETE FROM public.user_invitation WHERE email=ANY(%s)', (list(emails),))
+
+
+@contextmanager
+def discarding_new_user_invitations():
+    """Delete, as the owner, the invitations that were committed while the block ran, and only those (#425).
+
+    For a module that cannot name its addresses. A row that exists when the block starts belongs to someone else and
+    stays, so the cleanup of one module never takes another module's rows with it."""
+    before = [str(row) for row in _row_ids('user_invitation')]
+    try:
+        yield
+    finally:
+        with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection:
+            with connection, connection.cursor() as cursor:
+                require_disposable_rehearsal_cursor(cursor)
+                cursor.execute('DELETE FROM public.user_invitation WHERE NOT (id = ANY(%s::uuid[]))', (before,))
+
+
+# Tables in which a module leaves no row of its own behind (#425): a whole-chain downgrade rehearsal of a later
+# module refuses to discard the row, and the CI shards hide that order dependence. A module that commits such
+# rows removes them in its own teardown. Not listed: evidence the rehearsals project away themselves (levy
+# allocations, supersession markers, corrected ownership rows) and tables whose rows only count where they sit
+# in the shared organizations' budget window (AI runs); a table-wide check cannot tell a leftover from them.
+LEAVE_NO_ROWS_IN = ('user_invitation',)
+
+
+def _row_ids(table):
+    with closing(psycopg2.connect(MIGRATOR_SYNC_URL)) as connection, connection.cursor() as cursor:
+        cursor.execute('SELECT to_regclass(%s)', (f'public.{table}',))
+        if cursor.fetchone()[0] is None:
+            return set()
+        cursor.execute(f'SELECT id FROM public.{table}')
+        return {row[0] for row in cursor}
+
+
+@pytest.fixture(scope='module', autouse=True)
+def modules_leave_no_rows_that_break_later_modules(request):
+    """Fail at the end of the module that committed a row of ``LEAVE_NO_ROWS_IN`` and did not remove it."""
+    if target_url() or not _session_needs_database:
+        yield
+        return
+    before = {table: _row_ids(table) for table in LEAVE_NO_ROWS_IN}
+    yield
+    left = {table: len(_row_ids(table) - before[table]) for table in LEAVE_NO_ROWS_IN}
+    left = {table: count for table, count in left.items() if count}
+    if left:
+        pytest.fail(
+            f'{request.module.__name__} left committed rows behind ({left}); a later whole-chain downgrade rehearsal '
+            'refuses them. Remove them in the module\'s own teardown (#425).', pytrace=False)
 
 
 @pytest.fixture(autouse=True)

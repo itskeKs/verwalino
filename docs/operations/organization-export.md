@@ -302,6 +302,12 @@ below). In practice:
 - It is refused while the source organization still holds the archived
   administrator's address (the archive is imported beside the living
   original): that administrator then is such a placeholder too.
+- It is refused when the archive holds two active statements of one lease and
+  type whose periods overlap without identical bounds and that belong to
+  different accounting scopes (entity `accounting_scope_binding`): the database
+  refuses the second of their bindings as it refuses any new binding (0220). Two
+  overlapping statements of one scope, or one scope and one unclassified
+  statement, are restored in any row order.
 
 On a refusal the administrator sees the German message "Die Daten können unter
 den aktuellen Integritäts- und Freigaberegeln nicht importiert werden." with the
@@ -334,6 +340,22 @@ user is an active administrator of the organization. The organization, the impor
 administrator's live `prepare` grant on the scope (restored from the archive before the
 binding) and the origin `REVIEWED` are still required, and a binding stays immutable
 ([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
+
+**Payments on a classified bank account.** A payment keeps the binding the archive
+holds for it, and a payment that has none (booked before its account was classified)
+gets none. The database binds every payment that is inserted while its bank account
+has a binding (trigger `bind_new_payment_to_account`, with the importing administrator
+as reviewer), so the import restores a bank account's binding only after every payment
+on that account, whichever order the archive lists the rows in and however long a
+payment waits for its own references: the account of the clerk who booked it, the
+original that a Storno reverses, or a settlement run. A Storno is linked to its
+original before either of them is bound, which the payment immutability trigger allows
+once (setting `reversed_by_id`); amounts, directions, dates, booking users and the
+reversal link equal the source. Two kinds of payment are still restored after the
+account's binding, because the database needs it first: a released reserve draft
+(its own binding comes first, and the trigger keeps it) and a payment of a bank
+movement whose classified cost match waits for the account's binding. No trigger,
+policy or grant is changed for this.
 
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an

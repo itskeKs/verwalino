@@ -56,12 +56,66 @@ pays an arrear after the year of the sale is credited in the year of the payment
 Wirtschaftsplan“ 0,00, „Hausgeld gezahlt“ the amount), a buyer who pays before his first year is credited in
 the year of the payment, and the statement of the year of the sale or of the first year of ownership shows the
 arrears as they stood in it. Each Hausgeld and levy payment is therefore credited in exactly one statement and
-consecutive statements of engine `m4.12.0` or later add up to exactly what was received (a separately paid
-reserve share counts only up to the Soll still unpaid by Hausgeld). Payments stay with the owner who paid.
+consecutive statements of engine `m4.12.0` or later add up to exactly what was received. A separately paid
+reserve share counts only up to the Soll still unpaid by Hausgeld, except for a payer who holds no unit in the
+period but owned one of the Abrechnungskreis at another time (engine `m4.17.0`, owner decision on #917): the seller
+who pays a reserve share after the year of the sale and the buyer who pays one before his first year are credited it in
+full in the year of the payment, with „Hausgeld-Soll laut Wirtschaftsplan“ 0,00, and the PDF source note of that owner
+says so („Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte Rücklagenzahlungen voll …“).
+The credited amount leaves the reserve, so the payment counts once: unit sold on 30.06.2025, 1.000,00 € of reserve share
+for June 2025 received on 10.01.2026: the 2025 statement keeps the arrears, the 2026 statement credits her 1.000,00 €
+(„Rückstand / Guthaben aus Hausgeld“ −1.000,00 €), and the Rücklagenbuch of 2026 shows her payment of 1.000,00 € and its
+correction of −1.000,00 € („Rücklagenanteil in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben“): „Zuführung“
+0,00 € and an unchanged balance, the 1.000,00 € of the bank statement once. An owner who holds a unit in the period keeps
+the cap, also one whose dated Soll is 0,00 (a buyer after the last due date), and a person who never owned a unit of the
+Abrechnungskreis is credited nothing: his reserve payment stays in the reserve and his line carries the notice „Bitte
+prüfen Sie die Eigentümerzuordnung“. A unit of another Abrechnungskreis of the property makes nobody a unit holder here.
+After a year finalized by the assigned month (below) a reserve share that the finalized year counted above its cover
+is credited by neither year and stays in the reserve; one that it could not count or never saw (received in it for a
+later month, or booked after its finalization) is credited by the next statement and taken out of the reserve by a
+correction row of the Rücklagenbuch of the next year („Nachträgliche Buchungen zum abgeschlossenen Jahr“, −1.000,00 € for
+1.000,00 €): 6.000,00 € of Hausgeld and 1.000,00 € of reserve share credited, 0,00 € in the reserve, the 7.000,00 € of the
+bank once. A reserve share that is reversed after the finalization of that year is taken back from the payer by what the
+finalized year credited of it (what its cover took: nothing, a part or the whole share), not by the share: 6.000,00 € of
+Hausgeld paid in full credited 6.000,00 € and the next year credits 0,00 €, 5.400,00 € of Hausgeld credited 6.000,00 € and
+the next year −600,00 €, and the Rücklagenbuch of the next year takes the share out once, adding no row. What the payer
+pays in the next year is credited to her and leaves the reserve whatever the take-back nets against it: with 5.000,00 € of
+Hausgeld and a new share of 400,00 € the next year credits −600,00 € and the reserve closes at 0,00 €. If the finalized
+year is of an engine before `m4.4.0`, the statement of the next year is refused until that
+year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
 The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
+
+### The year end after a statement that counted by the assigned month (#907)
+
+Statements finalized by the engines `m4.4.0` to `m4.11.0` credited a payment in the year of its **assigned month** and
+stay as they were. The first statement after such a year (engine `m4.16.0`, owner decision on #907) makes each payment
+count once over both years, so that the two years together match the bank statement: a payment received in the new year
+that the finalized year already credited is left out, and a payment received in the finalized year that it did not credit
+and that is assigned to a month after it is caught up, whichever later month that is. What the finalized year credited is
+what it could read when it was finalized: a payment booked later is no part of it, and a reversal booked later does not
+undo it. Hausgeld of December 2025 received on 05.01.2026 was credited 600,00 € in the 2025 statement and is not credited
+again in 2026; Hausgeld of January 2026 received on 28.12.2025 was credited in neither and is credited 600,00 € in 2026.
+Reserve shares and special levy payments follow the same rule. The source note of the new statement names the year before
+in one sentence („Die Abrechnung für den vorherigen Zeitraum … zählte Zahlungen nach dem zugeordneten Monat …“), whether or
+not a payment was carried over, and the payer of a payment is listed even without a unit in the year (Hausgeld-Soll 0,00)
+unless the finalized year credited all of the payer's payments, which leaves the payer nothing to settle.
+The rule needs the previous year finalized, not superseded and of the same accounting scope. „Berechnen“ is refused when
+the result could only be guessed: a statement of an engine before `m4.4.0` or without an engine version
+(`weg_previous_year_payments_unknown`), and a statement whose frozen paid Hausgeld or levy payments of an owner differ
+from what the booked payments make of them at its finalization (`weg_previous_year_payments_mismatch`, with the period named
+and the German message); correct that statement and calculate again. A payment received in the finalized year that
+the finalized year could not count, because it was booked only after its finalization, is credited in the new year whatever
+month it is assigned to (Hausgeld of November 2025 received on 20.11.2025 and booked on 01.03.2026 is credited 600,00 € in
+2026), and a payment the finalized year credited and that is reversed after its finalization is taken back in the new year
+(a negative paid Hausgeld of 600,00 € when it is not booked again, 0,00 € when it is booked again, for any month).
+Known limits: a payment received before the finalized year is not touched, whether it is booked late or reversed after the
+finalization; correct the new year too if the previous year is corrected after the new year is finalized. The years after the
+new year count by value date alone, where a payment booked after the finalization of its year is credited by no statement
+(#1002 asks what happens then). Nothing is needed on an installation without a finalized
+statement of those engines (a new installation has none); the following years count by value date alone.
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 
@@ -133,6 +187,37 @@ statement links its own resolution. Statements finalized by an engine before `m4
 like the addressees of a dated document: the person of a recipient cannot be erased while the statement is retained
 ([M4 §2.2](../m4-weg-abrechnung.md#22-what-the-annual-settlement-discloses-per-owner)).
 
+## Costs in the annual settlement: the year they were paid
+
+A cost belongs to the year in which it was **paid**, whatever its service period (#903, engine `m4.15.0`, owner decisions
+on #787 and #903); only heating and hot water (`Heizung zentral`, `Warmwasser zentral`) follow their consumption period by
+days. Example: building insurance 3.650,00 € for 01.07.2024–30.06.2025 paid on 15.07.2024 is charged 3.650,00 € in 2024
+and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charged 1.932,00 € in 2024 (92 days) and 5.733,00 € in
+2025 (273 days). Each cost line names its payment: „gezahlt am 15.07.2024“, and for a part payment „(Zahlung 500,00 € von
+1.200,00 €)“.
+
+- **Proof of payment.** An outgoing bank line of a community account (Girokonto or Rücklagenkonto of the statement's
+  accounting scope, never a Kautionskonto) that is assigned to the cost under „Bankkonten“. Its value date decides the year;
+  a corrected cost keeps the lines assigned to its predecessors. A reserve payout (`RUECKLAGENENTNAHME`) is a transfer that tops up
+  the current account, not a payment of the cost: the supplier's payment from the current account is the proof, and the
+  reserve financing of the repair is deducted from it (ADR-0013).
+- **Unknown is not zero.** „Berechnen“ and „Finalisieren“ refuse, in German, while an outgoing bank line of the year on a
+  community account is still „Neu“, and for every cost invoiced up to the end of the year that is not fully proven by bank
+  lines. The refusal names the invoice; its card „Zahlung der Kosten klären“ offers, per cost, „Gezahlt am Datum“
+  (date and community account) or „Im Abrechnungsjahr nicht gezahlt“. The declaration covers the whole open
+  amount of the cost, is saved with „Datengrundlage bestätigen“ and counts only for this statement; a payment dated after
+  the year, or „nicht gezahlt“, charges nothing in this year, and the same cost is asked again in the next year. A payment
+  dated before the year is refused in German: it belongs to the statement of the year it was paid in; assign its bank line
+  instead.
+- **Finalized statements** keep their figures, hash and PDF. A cost chain that a finalized statement charged by days
+  keeps the day share for its remaining days: after 1.840,00 € in 2024 the insurance above charges 1.810,00 € in 2025, and a
+  correction of 2024 afterwards charges 1.840,00 € again. Drafts follow the new rule at their next calculation. A payment above
+  what finalized statements left of a cost refuses the calculation, naming the cost (for example a payment declared in a
+  finalized year and its real bank line assigned afterwards).
+- **A payment of an already finalized year that was not charged there** is charged once by the next statement, with its own
+  date in the note: insurance 1.200,00 € for 2025 paid on 15.12.2024 while 2024 was finalized without it adds 1.200,00 € to 2025
+  („gezahlt am 15.12.2024“). A bank line of a year that no finalized statement closed is charged by the statement of that year.
+
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction
@@ -180,6 +265,17 @@ incomplete MEA/ownership bases and partial scopes are explicitly rejected.
 The distribution uses the owners on the due date, for co-ownership their
 positive shares within the unit, and the existing cent-exact remainder distribution.
 10,000 EUR on MEA 300/300/400 yields 3,000/3,000/4,000 EUR.
+The shares of a levy come out by unit number in natural order (1, 2, 10, G1) in the answers of `POST` and
+`PUT`, in `GET /api/special-levies` and on the page Sonderumlagen, so the order is the same after an export
+and an import, which give every row a new id. Co-owners of one unit tie on the number and end in the order
+of their owner ids.
+A levy is allocated to the uncorrected ownership entries of the due date only. The database
+refuses a counting allocation on an entry that was already corrected when the levy was created
+(revision 0219, `Allocation does not match due-date ownership`) for every insert that leaves the
+levy's `created_at` to the database; a direct write that dates the levy before the correction is
+not caught. An allocation
+that still names the entry it was calculated from, corrected after the levy, stays valid, and an
+archive of that state is restored as it was.
 
 Amounts, due dates, scopes and shares remain immutable after creation. Historical
 unlinked levies remain usable in accounts and dunning and show “ohne Beschlussbezug”.
@@ -292,8 +388,9 @@ them („1 TOP und 2 Beschlüsse dieser Versammlung werden mit gelöscht“); ea
 leaves its own audit event, and the meeting's event carries the numbers. A meeting stays, with a German reason from
 the API (409), when it has been held (`meeting_held`) or when one of its resolutions is entered into the
 Beschluss-Sammlung (`meeting_has_registered_resolution`): a register entry is immutable and keeps naming its
-resolution, and nothing of the meeting is deleted then. A meeting of another organization answers 404, as an unknown
-one does.
+resolution, and nothing of the meeting is deleted then. Since a resolution is entered only once its meeting is held
+(below), the second reason meets a planned meeting only where an entry was written before that rule. A meeting of
+another organization answers 404, as an unknown one does.
 
 ## Invitation to the owners' meeting
 
@@ -328,6 +425,14 @@ ownership history, or existing minutes. The real Chrome flow is repeatable with
 `scripts/acceptance/t34_meeting_invitation_browser.cjs`.
 
 ### Dates in the resolution register
+
+A resolution can be entered into the Beschluss-Sammlung only once its meeting is held
+(„Als durchgeführt markieren“; the page offers „In Beschluss-Sammlung“ on held meetings only). The API
+refuses a resolution of a planned meeting with 409 (`meeting_not_held`, German reason „Der Beschluss kann noch
+nicht in die Beschluss-Sammlung übernommen werden: Die Versammlung ist noch nicht durchgeführt. …“) and writes
+nothing: the entry is immutable and freezes the meeting's date and place, which a planned meeting can still
+change. An unknown resolution or one of another organization still answers 404, and a resolution already
+entered 409 as before.
 
 Each meeting resolution entered into the Beschluss-Sammlung stores its meeting date
 and place as immutable copies. The page and newly generated PDF extracts show

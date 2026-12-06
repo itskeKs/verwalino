@@ -54,6 +54,24 @@ periods remain possible after a property's start month changes. An
 inclusive period from 29 February 2024 through 28 February 2025 is twelve months
 and is accepted.
 
+Migration 0220 closes the second way into another scope: classifying an existing
+statement. A trigger on `accounting_scope_binding` checks each new binding of a
+lease run against every other active run of that lease and type with row security
+off and without returning row data. It refuses the binding (`23P01`, constraint
+`settlement_run_active_period`) when a non-identical overlap exists with a run
+that is bound to a different accounting scope; `POST
+/api/accounting-scopes/{scope_id}/bindings` then answers 409
+`settlement_period_conflict` with the message of 0182, the run stays as it was and
+can still be classified into the scope that holds the overlapping run. A run
+without a binding does not count, so two unclassified runs can be classified one
+after the other and an archive restore does not depend on row order; identical
+bounds, superseded runs, runs without a lease and other leases or types are not
+compared. The trigger takes the advisory lock of 0182, so a concurrent
+classification and a concurrent creation of one lease serialize. A run created
+in a scope is bound before its row exists and stays with 0182. Existing rows are
+not read or rewritten: an overlap that already exists across scopes stays
+readable and usable; only a new binding is refused.
+
 Period-conflict responses use `detail` objects with
 `code: "settlement_period_conflict"` and the unchanged German `message`.
 Mixed-batch errors retain their German `errors[].error` text and carry the same
@@ -200,10 +218,11 @@ do not depend on other drafts or finalization order while lease dates and booked
 later statements cannot change earlier finalized shares. After a lease-end edit
 or a change to booked advances, each year/month bucket uses already finalized
 snapshot credits in place of those windows' current shares. Ordinary buckets
-keep the zero floor. For a bucket with an active standalone refund or a negative
-frozen credit, the last open statement takes the signed remainder, including
-when the booked net is zero. A bucket omitted from a known finalized breakdown
-counts as zero for this refund reconciliation. For example, 300 euros already
+keep the zero floor. For a bucket with an active standalone refund, a negative
+frozen credit, or a booked net (reversals included) below what the finalized
+statements credited for it, the last open statement takes the signed remainder,
+including when the booked net is zero (#966). A bucket omitted from a known
+finalized breakdown counts as zero for this refund reconciliation. For example, 300 euros already
 finalized from a 1,200-euro annual payment leaves 900 euros after entering a September end;
 245.16 euros already finalized from three 100-euro payments through 14 March
 leaves 54.84 euros after entering an end on 20 March. Frozen credits are read from
@@ -224,7 +243,37 @@ follows, never the frozen one: with twelve 100-euro advances and a statement for
 July–December that froze 600 euros, a refund of 40 euros of July leaves 560 euros
 for January–June; a 1,200-euro annual advance of which July–December froze
 600 euros, the lease then ending on 30 September, leaves 600 euros for
-January–June. Two statements of identical bounds in two scopes (0182 allows
+January–June. A reversed advance is the same: a reversal removes the payment
+and its Storno from the booked advances, so its month shows nothing, but with
+July–December finalized at 600 euros and July's advance reversed afterwards,
+January–June credits 500 euros (its six months less the 100 euros frozen for
+July), the two statements together 1,100 euros against the 1,100 euros paid,
+and a later statement of the same days credits −100 euros where it used to
+credit nothing. A month that no finalized statement froze has nothing to
+reconcile, and a negative credit is derived like the one of a refund: the
+balance subtracts it. Finalized statements are never recomputed and stay
+byte-identical; a bucket of a finalized statement without a breakdown (before
+breakdowns were recorded) cannot be reconciled. From engine version `m3.6.0`
+a draft derived again after such a reversal credits less than before. An advance
+booked after a statement froze its month at 0.00 is the mirror case (#995): a
+finalized statement lists a bucket in its breakdown only when it held a booked
+advance, so a month it credited nothing for has no entry, and the engine
+(`derive_advance_credits_for_period`, given the bounds of every finalized
+statement that recorded a breakdown) counts that month as frozen with 0.00 for
+the days of the statement. With eleven 100-euro advances paid and February
+finalized at 0.00, the 100-euro advance of February booked afterwards gives
+January 200 euros (its own month and the late one), not 100 euros; the finalized
+February statement still shows 0.00, and the statement derived after January
+credits nothing of February again, because January's breakdown holds it. A
+statement that covered half of the month takes half of the late payment by days,
+the other half goes to the statement of the other days; a late payment that is
+reversed afterwards nets to nothing like any reversal. A month no finalized
+statement covered, a month before the lease began or after it ended (its share
+of every statement is nothing), a statement without a recorded breakdown and a
+statement of MANUAL advances behave as before, and the credits of all the
+statements of a lease add up to what was paid for the days they cover. From
+engine version `m3.7.0` a draft derived again after such a late payment credits
+more than before. Two statements of identical bounds in two scopes (0182 allows
 them) credit each advance once: the second credits the share of those days less
 what the first froze, nothing when the first froze all of it, so the credits of
 all statements of the lease add up to what was paid. A statement derived before
@@ -309,7 +358,7 @@ their dates, amounts and hashes.
 
 | Existing foundation | How M3 uses it |
 | --- | --- |
-| `cost_entry` with `service_period_from/_to`, separate `owner_/tenant_distribution_key`, `tenant_apportionable`, `apportionable_tenant_amount`, active chain (`status='confirmed' AND superseded_by_id IS NULL`) | **Sole** cost source of the engine. Only **active, confirmed** entries are settled (m2 §3.4). |
+| `cost_entry` with `service_period_from/_to`, separate `owner_/tenant_distribution_key`, `tenant_apportionable`, `apportionable_tenant_amount`, the countable item of its correction chain (the last confirmed item, `repositories/cost_chain.py`) | **Sole** cost source of the engine. Only the **countable** entries are settled: a correction that is open or was rejected counts for nothing and the confirmed item before it keeps counting (m2 §3.4, #991). |
 | `unit` (`area`, `heated_area`, `mea`, `usage_type`) | Distribution base quantities per unit. |
 | `ownership_history` (temporal, EXCLUDE, `mea_share`, gaps/co-ownership allowed) | Owner assignment per day → vacancy addressee (M3), owner sphere (M4). |
 | `lease_agreement` (temporal, EXCLUDE per unit, `base_rent`, `advance_payment`) | Tenant periods per unit; gap = vacancy. `advance_payment` = default advance payment (§7). |

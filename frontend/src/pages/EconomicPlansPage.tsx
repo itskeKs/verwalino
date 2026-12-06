@@ -9,6 +9,7 @@ import { listEconomicPlans, listProperties, createEconomicPlan } from "../api/en
 import type { EconomicPlan, EconomicPlanCreate, Property } from "../api/types";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { amountReader } from "../lib/germanAmount";
 import { PreviousPlan } from "../components/PreviousPlan";
 import { AccountingScopeSelector } from "../components/AccountingScopeSelector";
 import { useAuth } from "../auth/useAuth";
@@ -40,7 +41,7 @@ function emptyForm(): EconomicPlanCreate {
     plan_year: y,
     period_start: "",
     period_end: "",
-    reserve_contribution_total: "0.00",
+    reserve_contribution_total: "0,00",
     monthly_due_day: 1,
   };
 }
@@ -100,10 +101,14 @@ export function EconomicPlansPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const amounts = amountReader();
+    // The reserve is optional: nothing entered means no reserve contribution, as before.
+    const reserve = amounts.optional("Rücklagenzuführung (Jahr)", form.reserve_contribution_total ?? "", "0.00");
+    setError(amounts.refusal?.message ?? null);
+    if (amounts.refusal) return;
     setSaving(true);
-    setError(null);
     try {
-      const created = await createEconomicPlan(form);
+      const created = await createEconomicPlan({ ...form, reserve_contribution_total: reserve });
       setShowForm(false);
       navigate(`/wirtschaftsplaene/${created.id}`);
     } catch (err) {
@@ -159,7 +164,7 @@ export function EconomicPlansPage() {
             <label>
               Rücklagenzuführung (Jahr)
               <input type="text" inputMode="decimal" placeholder="700,00" value={form.reserve_contribution_total ?? ""}
-                onChange={(e) => setForm({ ...form, reserve_contribution_total: e.target.value || "0.00" })} />
+                onChange={(e) => setForm({ ...form, reserve_contribution_total: e.target.value })} />
             </label>
             <label>
               Fälligkeitstag (monatl.)

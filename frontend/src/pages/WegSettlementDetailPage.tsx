@@ -15,6 +15,7 @@ import {
   finalizeWegRun,
   wegRunPdfUrl,
   listProperties,
+  listBankAccounts,
   listOwnerProfiles,
   listPersons,
   derivePaidAdvances,
@@ -24,9 +25,12 @@ import {
   listAgendaItems,
   listResolutions,
 } from "../api/endpoints";
-import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person } from "../api/types";
+import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person, BankAccount, CostPaymentBlocker, CostPaymentIn } from "../api/types";
+import { WegCostPayments } from "../components/WegCostPayments";
+import { costPaymentBlockers, type CostPaymentChoice } from "../lib/costPayments";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { amountInputValue, amountReader } from "../lib/germanAmount";
 
 const STATUS_LABELS: Record<string, string> = { draft: "Entwurf", finalized: "Finalisiert" };
 const STATUS_CSS: Record<string, string> = { draft: "badge--draft", finalized: "badge--confirmed" };
@@ -154,6 +158,10 @@ export function WegSettlementDetailPage() {
   const [persons, setPersons] = useState<Person[]>([]);
   const [paidOwners, setPaidOwners] = useState<string[]>([]);
   const [paidValues, setPaidValues] = useState<Record<string, string>>({});
+  // The costs whose payment is unknown (#903) with what the manager declared for each, and the accounts to declare from.
+  const [costBlockers, setCostBlockers] = useState<CostPaymentBlocker[]>([]);
+  const [costChoices, setCostChoices] = useState<Record<string, CostPaymentChoice>>({});
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [opening, setOpening] = useState("");
   const [currentOpening, setCurrentOpening] = useState<string | null>(null);
   const [reserveReason, setReserveReason] = useState("");
@@ -176,6 +184,7 @@ export function WegSettlementDetailPage() {
     pageGeneration.current += 1; setBusy(false);
     setLoading(true); setRun(null); setError(null); setActionError(null);
     setPaidOwners([]); setPaidValues({}); setOpening(''); setReserveReason('');
+    setCostBlockers([]); setCostChoices({}); setAccounts([]);
     Promise.all([getWegRun(runId), listProperties(), listOwnerProfiles(), listPersons()])
       .then(async ([r, pr, op, per]) => {
         if (!active) return;
@@ -203,8 +212,31 @@ export function WegSettlementDetailPage() {
     return [per.first_name, per.last_name].filter(Boolean).join(" ") || "—";
   }
 
-  function req(): WegComputeRequest {
-    return { reserve_opening_balance: opening || null, reserve_override_reason: reserveReason, paid_advances: paidOwners.map((id) => ({ owner_profile_id: id, paid_total: paidValues[id] ?? "" })) };
+  /** The request of the form and the first amount that is no amount; nothing is sent while there is one. */
+  function build() {
+    const amounts = amountReader();
+    const costPayments: CostPaymentIn[] = [];
+    let costRefusal: { message: string } | null = null;
+    for (const cost of costBlockers) {
+      const choice = costChoices[cost.cost_entry_id];
+      if (choice?.state === "unpaid") costPayments.push({ cost_entry_id: cost.cost_entry_id, paid_on: null, bank_account_id: null });
+      else if (choice?.state === "paid" && choice.date && choice.account) costPayments.push({ cost_entry_id: cost.cost_entry_id, paid_on: choice.date, bank_account_id: choice.account });
+      else if (choice?.state === "paid") costRefusal ??= { message: `${cost.label}: Bitte geben Sie das Zahlungsdatum und das Gemeinschaftskonto der Zahlung an.` };
+    }
+    const request: WegComputeRequest = {
+      reserve_opening_balance: amounts.optional("Rücklagen-Anfangsbestand", opening, null),
+      reserve_override_reason: reserveReason,
+      paid_advances: paidOwners.map((id) => ({ owner_profile_id: id, paid_total: amounts.optional(paidLabel(id), paidValues[id] ?? "", "") })),
+      ...(costPayments.length > 0 ? { cost_payments: costPayments } : {}),
+    };
+    return { request, refusal: amounts.refusal ?? costRefusal };
+  }
+  const paidLabel = (id: string) => `Tatsächlich gezahltes Hausgeld · ${ownerName(id)}`;
+
+  function send(call: (runId: string, request: WegComputeRequest) => Promise<WegRun>) {
+    const { request, refusal } = build();
+    if (refusal) setActionError(refusal.message);
+    else if (runId) void run_(() => call(runId, request));
   }
 
   async function run_(fn: () => Promise<WegRun>) {
@@ -215,16 +247,33 @@ export function WegSettlementDetailPage() {
       const result = await fn();
       if (pageGeneration.current === current) { setRun(result); setLedgerRefresh(v => v + 1); }
     } catch (err) {
-      if (pageGeneration.current === current) setActionError(err instanceof ApiError ? err.message : String(err));
+      if (pageGeneration.current === current) {
+        setActionError(err instanceof ApiError ? err.message : String(err));
+        if (err instanceof ApiError) noteCostPayments(err);
+      }
     } finally {
       if (pageGeneration.current === current) setBusy(false);
     }
   }
 
-  async function handleFinalize() {
-    if (!runId) return;
-    if (!window.confirm("WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).")) return;
-    await run_(() => finalizeWegRun(runId, req()));
+  /** A refusal that names costs without a payment opens the declaration for them; one that says a declaration is moot closes it (#903). */
+  function noteCostPayments(err: ApiError) {
+    const named = costPaymentBlockers(err.payload);
+    if (named.length > 0) {
+      setCostBlockers(previous => [...previous.filter(cost => !named.some(item => item.cost_entry_id === cost.cost_entry_id)), ...named]);
+      if (accounts.length === 0 && run) {
+        void listBankAccounts(run.property_id).then(list => setAccounts(list.filter(account => account.account_type !== "KAUTION")), () => undefined);
+      }
+    }
+    const moot = (err.payload as { cost_entry_id?: unknown } | undefined)?.cost_entry_id;
+    if (err.code === "weg_cost_payment_not_declarable" && typeof moot === "string") {
+      setCostBlockers(previous => previous.filter(cost => cost.cost_entry_id !== moot));
+      setCostChoices(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== moot)));
+    }
+  }
+
+  function handleFinalize() {
+    if (build().refusal || window.confirm("WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).")) send(finalizeWegRun);
   }
 
   async function handleTakePaidAdvances() {
@@ -234,7 +283,7 @@ export function WegSettlementDetailPage() {
       // Map owner_profile_id -> paid_total as Decimal string
       const newValues: Record<string, string> = {};
       for (const item of result) {
-        newValues[item.owner_profile_id] = item.paid_total;
+        newValues[item.owner_profile_id] = amountInputValue(item.paid_total);
       }
       setPaidValues((prev) => ({ ...prev, ...newValues }));
     } catch (err) {
@@ -247,6 +296,7 @@ export function WegSettlementDetailPage() {
     <p role="alert" className="error-text">{error ?? "WEG-Abrechnung nicht gefunden."}</p>
     <button className="btn" onClick={() => setGeneration(value => value + 1)}>Erneut laden</button>
   </div>;
+  const editor = build();
 
   // From engine m4.12.0 the statement counts a payment in the year it was received (Wertstellung), not by its assigned month.
   const byValueDate = engineVersionAtLeast(run.engine_version, "m4.12.0");
@@ -318,7 +368,7 @@ export function WegSettlementDetailPage() {
           <p>{run.engine_version === "m4.4.0"
             ? "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen und gesondert gebuchte Rücklagenzahlungen, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist. Manuelle Angaben ersetzen keine Buchung."
             : "Für den Zahlbetrag zählen ausschließlich gebuchte, nicht stornierte Hausgeldzahlungen. Manuelle Angaben ersetzen keine Buchung."}</p>
-          {paidOwners.map((id) => <label key={id}>Tatsächlich gezahltes Hausgeld · {ownerName(id)}
+          {paidOwners.map((id) => <label key={id}>{paidLabel(id)}
             <input inputMode="decimal" placeholder="Unbekannt" value={paidValues[id] ?? ""} onChange={(e) => setPaidValues({ ...paidValues, [id]: e.target.value })} />
           </label>)}
           <div style={{ marginBottom: "1rem" }}>
@@ -329,15 +379,17 @@ export function WegSettlementDetailPage() {
           <p>Aktueller Anfangsbestand: {currentOpening === null ? 'Wird geladen…' : formatMoney(centsFromDecimal(currentOpening))}. Geben Sie bei einer Berichtigung den korrigierten Gesamtbestand und eine Begründung ein.</p>
           <div className="form-grid">
             <label>Rücklagen-Anfangsbestand
-              <input type="text" inputMode="decimal" placeholder="0.00" value={opening} onChange={(e) => setOpening(e.target.value)} />
+              <input type="text" inputMode="decimal" placeholder="700,00" value={opening} onChange={(e) => setOpening(e.target.value)} />
             </label>
             <label className="form-full-width">Begründung der Rücklagenwerte
               <textarea rows={3} value={reserveReason} maxLength={2000} onChange={e => setReserveReason(e.target.value)} />
             </label>
           </div>
-      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={req()} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
+      {costBlockers.length > 0 && <WegCostPayments costs={costBlockers} accounts={accounts} choices={costChoices}
+        onChange={(costId, choice) => setCostChoices(previous => ({ ...previous, [costId]: choice }))} />}
+      {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
-            <button className="btn btn--primary" disabled={busy} onClick={() => runId && run_(() => computeWegRun(runId, req()))}>
+            <button className="btn btn--primary" disabled={busy} onClick={() => send(computeWegRun)}>
               {busy ? "Berechnen..." : "Berechnen"}
             </button>
             <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
@@ -360,8 +412,9 @@ export function WegSettlementDetailPage() {
 
       {run.lines.length === 0 ? (
         <p className="empty-hint">Noch nicht berechnet. Klicken Sie „Berechnen".</p>
-      ) : (
-        ownerIds.map((oid) => (
+      ) : (<>
+        {engineVersionAtLeast(run.engine_version, "m4.15.0") && <p>Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.</p>}
+        {ownerIds.map((oid) => (
           <div className="card" key={oid} style={{ marginBottom: "1rem" }}>
             <h3 style={{ marginTop: 0 }}>{ownerName(oid === "—" ? null : oid)}</h3>
             {run.owner_results?.filter(o => o.owner_profile_id === oid).map(o => (
@@ -385,7 +438,7 @@ export function WegSettlementDetailPage() {
                   </>}
                 {o.plan_soll == null
                   ? <p>Für Sie weist diese Abrechnung keine eigenen Hausgeld-Beträge des Abrechnungszeitraums aus, nur die Abrechnungsspitze.</p>
-                  : <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>}
+                  : <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). {run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}{run.payment_transition && <>Die Abrechnung für den vorherigen Zeitraum {formatDate(run.payment_transition.previous_period_start)} bis {formatDate(run.payment_transition.previous_period_end)} zählte Zahlungen nach dem zugeordneten Monat: Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>}
                 {o.levy_soll != null && <p>Sonderumlage: Soll aus den beschlossenen Sonderumlagen, die im Abrechnungszeitraum fällig waren, verteilt auf die Eigentümer am Fälligkeitstag. Sie vermindert die Abrechnungsspitze als zusätzliches Soll; ein Überschuss oder Fehlbetrag erscheint als Guthaben oder Nachschuss. Gezahlt aus gebuchten, nicht stornierten Sonderzahlungen dieses Eigentümers und Objekts {byValueDate && "mit Wertstellung "}im Abrechnungszeitraum. Der Zahlbetrag verrechnet zusätzlich den Rückstand oder das Guthaben aus der Sonderumlage.</p>}
                 {o.plan_soll != null && <>
                   <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>
@@ -419,8 +472,8 @@ export function WegSettlementDetailPage() {
               </table>
             </div>}
           </div>
-        ))
-      )}
+        ))}
+      </>)}
     </div>
   );
 }

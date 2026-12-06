@@ -17,7 +17,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import DBAPIError
@@ -45,6 +45,7 @@ from app.services.weg_settlement_service import (
     AssetItemEntry,
     AssetReportInputs,
     BankBalanceEntry,
+    CostPaymentDeclaration,
     ManualOwnerAdvance,
     WegComputeExtras,
     WegSettlementService,
@@ -92,11 +93,27 @@ class PaidAdvanceIn(BaseModel):
     paid_total: str
 
 
+class CostPaymentIn(BaseModel):
+    """The declared payment of a cost that no bank line evidences (#903): a date and a community account, or neither."""
+
+    model_config = ConfigDict(extra='forbid')
+    cost_entry_id: uuid.UUID
+    paid_on: date | None = None
+    bank_account_id: uuid.UUID | None = None
+
+    @model_validator(mode='after')
+    def date_and_account_belong_together(self):
+        if (self.paid_on is None) != (self.bank_account_id is None):
+            raise ValueError('A declared payment names its date and its account, or neither')
+        return self
+
+
 class WegComputeRequest(BaseModel):
     reserve_opening_balance: str | None = None
     reserve_withdrawals_total: str | None = None
     reserve_override_reason: str = Field(default='', max_length=2000)
     paid_advances: list[PaidAdvanceIn]
+    cost_payments: list[CostPaymentIn] = Field(default_factory=list, max_length=500)
 
 
 class AssetReportCreate(BaseModel):
@@ -184,6 +201,13 @@ class OwnerBalanceOut(BaseModel):
     ownership_periods: list[OwnerBalancePeriodOut]
 
 
+class PaymentTransitionOut(BaseModel):
+    """The previous statement that counted owner payments by the assigned month, which this one counted against (#907, engine m4.16.0)."""
+
+    previous_period_start: date
+    previous_period_end: date
+
+
 class WegRunOut(BaseModel):
     addressees: list[DocumentAddressee] = []
     id: str
@@ -205,6 +229,7 @@ class WegRunOut(BaseModel):
     resolution_date: date | None = None
     lines: list[WegLineOut] = []
     owner_results: list[OwnerBalanceOut] = []
+    payment_transition: PaymentTransitionOut | None = None
     delete_restriction: dict[str, str] | None = None
 
 
@@ -238,7 +263,13 @@ async def _weg_extras(body: WegComputeRequest | None, svc: WegSettlementService,
         except (InvalidOperation, ValueError):
             await svc.reject_paid_amount(run_id, owner_id, missing=not item.paid_total.strip(), capability=capability)
         paid.append(ManualOwnerAdvance(owner_profile_id=owner_id, paid_total=amount))
+    declared = [CostPaymentDeclaration(cost_entry_id=item.cost_entry_id, paid_on=item.paid_on,
+                                       bank_account_id=item.bank_account_id) for item in body.cost_payments]
+    if len({item.cost_entry_id for item in declared}) != len(declared):
+        raise HTTPException(422, {'code': 'weg_cost_payment_duplicate',
+            'message': 'Für eine Kostenposition ist nur eine Zahlungserklärung möglich.'})
     return WegComputeExtras(
+        cost_payments=sorted(declared, key=lambda item: str(item.cost_entry_id)),
         reserve_override_reason=body.reserve_override_reason,
         reserve_opening_balance=_dec(body.reserve_opening_balance, "reserve_opening_balance"),
         reserve_withdrawals_total=_dec(body.reserve_withdrawals_total, "reserve_withdrawals_total"),
@@ -285,12 +316,21 @@ def _line_out(ln: SettlementLine) -> WegLineOut:
     )
 
 
+def _payment_transition(payload: dict | None) -> PaymentTransitionOut | None:
+    frozen = ((payload or {}).get("inputs") or {}).get("payment_transition")
+    if not frozen:
+        return None
+    period = frozen["previous_period"]
+    return PaymentTransitionOut(previous_period_start=period["start"], previous_period_end=period["end"])
+
+
 def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
              recipients=None) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
         owner_results=owner_balance_results(run.snapshot_payload, recipients,
                                             resolution.resolution_date if resolution else None),
+        payment_transition=_payment_transition(run.snapshot_payload),
         id=str(run.id),
         organization_id=str(run.organization_id),
         property_id=str(run.property_id),

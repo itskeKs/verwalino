@@ -6,7 +6,7 @@
  * 422 validation errors on confirm are displayed clearly.
  */
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
@@ -53,6 +53,9 @@ const STATUS_CSS: Record<string, string> = {
   superseded: "badge--superseded",
 };
 
+// The notices about the correction chain (a card of the page's superseded colours).
+const chainNoticeStyle = { marginBottom: "1rem", background: "#f3e5f5", borderColor: "#ce93d8" } as const;
+
 function isEditable(status: string): boolean {
   return status === "draft_extracted" || status === "needs_review";
 }
@@ -61,8 +64,13 @@ function isConfirmable(status: string): boolean {
   return status === "draft_extracted" || status === "needs_review";
 }
 
-function isCorrectable(entry: CostEntry): boolean {
-  return entry.status === "confirmed" && entry.superseded_by_id === null;
+/**
+ * A correction starts at the end of a chain: at the confirmed item that nothing follows, or at the rejected correction
+ * that ends it (a correction of the last confirmed content, which the page has to know to pre-fill the form).
+ */
+function isCorrectable(entry: CostEntry, counted: CostEntry | null): boolean {
+  if (entry.superseded_by_id !== null) return false;
+  return entry.status === "confirmed" || (entry.status === "rejected" && counted !== null);
 }
 
 export function CostEntryDetailPage() {
@@ -72,6 +80,8 @@ export function CostEntryDetailPage() {
   const [categories, setCategories] = useState<CostCategory[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [documents, setDocuments] = useState<InvoiceDocument[]>([]);
+  // The item that counts when it is not this one: the confirmed version before an open or rejected correction, or the last confirmed correction after a replaced item.
+  const [counted, setCounted] = useState<CostEntry | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -84,6 +94,17 @@ export function CostEntryDetailPage() {
   // Correction mode
   const [correcting, setCorrecting] = useState(false);
   const [correctionForm, setCorrectionForm] = useState<CostEntryUpdate>({});
+
+  // The counted version is read for the amount the notice names; without it the notice still names and links the version.
+  const countedFor = useRef<string | null>(null);
+  const loadCounted = useCallback((e: CostEntry) => {
+    countedFor.current = e.id;
+    setCounted(null);
+    if (!e.counted_entry_id || e.counted_entry_id === e.id) return;
+    getCostEntry(e.counted_entry_id)
+      .then((other) => { if (countedFor.current === e.id) setCounted(other); })
+      .catch(() => undefined);
+  }, []);
 
   const reload = useCallback(() => {
     if (!entryId) return;
@@ -101,6 +122,7 @@ export function CostEntryDetailPage() {
     ])
       .then(([e, c, p, d]) => {
         setEntry(e);
+        loadCounted(e);
         setCategories(c);
         setProperties(p);
         setDocuments(d);
@@ -113,7 +135,7 @@ export function CostEntryDetailPage() {
         }
       })
       .finally(() => setLoading(false));
-  }, [entryId]);
+  }, [entryId, loadCounted]);
 
   useEffect(() => {
     reload();
@@ -173,6 +195,7 @@ export function CostEntryDetailPage() {
     try {
       const confirmed = await confirmCostEntry(entryId);
       setEntry(confirmed);
+      loadCounted(confirmed);
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : String(err));
     } finally {
@@ -187,6 +210,7 @@ export function CostEntryDetailPage() {
     try {
       const rejected = await rejectCostEntry(entryId);
       setEntry(rejected);
+      loadCounted(rejected);
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : String(err));
     } finally {
@@ -196,20 +220,22 @@ export function CostEntryDetailPage() {
 
   function startCorrection() {
     if (!entry) return;
+    // A rejected correction is corrected from the confirmed content, not from what was rejected.
+    const from = entry.status === "rejected" && counted ? counted : entry;
     setCorrectionForm({
-      gross_amount: entry.gross_amount,
-      vat_amount: entry.vat_amount,
-      vat_rate: entry.vat_rate,
-      invoice_date: entry.invoice_date,
-      service_period_from: entry.service_period_from,
-      service_period_to: entry.service_period_to,
-      cost_category_id: entry.cost_category_id,
-      vendor_id: entry.vendor_id,
-      document_number: entry.document_number,
-      owner_distribution_key: entry.owner_distribution_key,
-      tenant_distribution_key: entry.tenant_distribution_key,
-      tenant_apportionable: entry.tenant_apportionable,
-      apportionable_tenant_amount: entry.apportionable_tenant_amount,
+      gross_amount: from.gross_amount,
+      vat_amount: from.vat_amount,
+      vat_rate: from.vat_rate,
+      invoice_date: from.invoice_date,
+      service_period_from: from.service_period_from,
+      service_period_to: from.service_period_to,
+      cost_category_id: from.cost_category_id,
+      vendor_id: from.vendor_id,
+      document_number: from.document_number,
+      owner_distribution_key: from.owner_distribution_key,
+      tenant_distribution_key: from.tenant_distribution_key,
+      tenant_apportionable: from.tenant_apportionable,
+      apportionable_tenant_amount: from.apportionable_tenant_amount,
     });
     setCorrecting(true);
     setActionError(null);
@@ -240,7 +266,10 @@ export function CostEntryDetailPage() {
 
   const editable = isEditable(entry.status);
   const confirmable = isConfirmable(entry.status);
-  const correctable = isCorrectable(entry);
+  const correctable = isCorrectable(entry, counted);
+  const countsItself = entry.counted_entry_id === entry.id;
+  const countedElsewhere = Boolean(entry.counted_entry_id) && !countsItself;
+  const countedAmount = counted ? formatMoney(centsFromDecimal(counted.gross_amount)) : null;
 
   return (
     <div>
@@ -288,21 +317,44 @@ export function CostEntryDetailPage() {
         </div>
       )}
 
-      {/* Superseded notice */}
-      {entry.superseded_by_id && (
-        <div
-          className="card"
-          style={{
-            marginBottom: "1rem",
-            background: "#f3e5f5",
-            borderColor: "#ce93d8",
-          }}
-        >
-          Diese Position wurde ersetzt durch{" "}
-          <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
-            Korrekturversion
+      {/* Which version of the correction chain counts: the last confirmed one (settlements, exports, reports) */}
+      {entry.status === "confirmed" && entry.superseded_by_id && countedElsewhere && (
+        <div className="card" style={chainNoticeStyle}>
+          Diese Position wurde ersetzt. Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
+          <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
+            Zur bestätigten Version
           </Link>
           .
+        </div>
+      )}
+      {entry.status === "confirmed" && entry.superseded_by_id && countsItself && (
+        <div className="card" style={chainNoticeStyle}>
+          Diese Version gilt weiterhin und wird in Abrechnungen, Exporten und Berichten gezählt. Die spätere{" "}
+          <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
+            Korrekturversion
+          </Link>{" "}
+          ist nicht bestätigt.
+        </div>
+      )}
+      {entry.status !== "confirmed" && countedElsewhere && (
+        <div className="card" style={chainNoticeStyle}>
+          {entry.status === "rejected"
+            ? "Diese Korrektur wurde verworfen und wird nicht gezählt. "
+            : "Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. "}
+          Gezählt wird die bestätigte Version{countedAmount ? ` über ${countedAmount}` : ""}:{" "}
+          <Link to={`/kosten/${entry.counted_entry_id}`} className="link">
+            Zur bestätigten Version
+          </Link>
+          .
+          {entry.superseded_by_id && (
+            <>
+              {" "}Danach wurde eine neue{" "}
+              <Link to={`/kosten/${entry.superseded_by_id}`} className="link">
+                Korrektur
+              </Link>{" "}
+              erstellt.
+            </>
+          )}
         </div>
       )}
 
@@ -433,7 +485,7 @@ export function CostEntryDetailPage() {
             )}
             {correctable && (
               <button className="btn" onClick={startCorrection}>
-                Korrektur erstellen
+                {entry.status === "rejected" ? "Neue Korrektur erstellen" : "Korrektur erstellen"}
               </button>
             )}
           </div>
@@ -654,8 +706,10 @@ export function CostEntryDetailPage() {
         <div className="card" style={{ marginBottom: "1.5rem" }}>
           <h2>Korrekturversion erstellen</h2>
           <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.75rem" }}>
-            Die bestehende Kostenposition bleibt unveraendert erhalten (GoBD).
-            Es wird eine neue Korrekturversion angelegt.
+            {entry.status === "rejected" && counted
+              ? `Die neue Korrektur geht von der bestätigten Version über ${formatMoney(centsFromDecimal(counted.gross_amount))} aus. `
+                + "Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD)."
+              : "Die bestehende Kostenposition bleibt unveraendert erhalten (GoBD). Es wird eine neue Korrekturversion angelegt."}
           </p>
           <form onSubmit={handleCorrectionSubmit} className="form-grid">
             <label>

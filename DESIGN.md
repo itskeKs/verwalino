@@ -305,7 +305,9 @@ Login and signup disable their fields while submitting and retain useful input
 after failure. Errors use `role="alert"` and receive focus so feedback above a
 long phone form scrolls into view. The generic signup receipt uses `role="status"`
 and receives focus when it replaces the form. Secondary links have 44 px targets;
-long descriptions and feedback wrap inside the card.
+long descriptions and feedback wrap inside the card. Below 390 px the heading is 1.5 rem
+(1.65 rem up to 767 px), so “Wiederherstellungscodes” is not broken inside the word on a
+360 px phone.
 
 Public pages keep the signed-out Klar default. The saved personal design loads
 after authentication. The public layout adds no appearance control or browser
@@ -354,9 +356,12 @@ sind nur zur Ansicht.”
 
 On acceptance the form is replaced by the server's generic `role="status"` receipt:
 “Wenn die Adresse frei ist, haben wir eine E-Mail geschickt”. Passwords are cleared.
-A muted note explains checking spam and the ten-minute resend interval. The outlined
-button “Erneut senden” requests another link; it shows the same conditional receipt
-without claiming delivery. Failure keeps the receipt and offers retry.
+A muted note explains checking spam and names what the ten-minute interval applies to:
+“Erneut senden” requests a new link at the earliest ten minutes after the last mail, and
+a repeated registration of the same address sends no further mail in that time either
+(one cooldown for both). The outlined button “Erneut senden” requests another link; it
+shows the same conditional receipt without claiming delivery. Failure keeps the receipt
+and offers retry.
 
 Confirmation uses the same card and heading “E-Mail bestätigen”. It asks for the
 chosen “Passwort” with `current-password` autocomplete and a large full-width
@@ -412,6 +417,26 @@ full-width primary “Weiter”; the session is loaded, and the application open
 after “Weiter”, so the count is read first. A code from the authenticator app opens
 the application at once.
 
+Both second-step screens (code and recovery code) end with a muted note for an
+account that lost its authenticator app and its recovery codes: “Weder
+Authenticator-App noch Wiederherstellungscodes mehr? Bitten Sie eine Person mit
+Admin-Rechten in Ihrer Organisation, den zweiten Faktor zurückzusetzen. Gibt es
+niemanden, wenden Sie sich an den Betreiber dieser verwalino-Installation.” The
+step is reached only after the password was accepted for an account that has a
+factor, so the note tells nobody anything the sign-in did not already show; the
+password form, its generic “Invalid credentials” alert and the lockout answer carry
+no such text.
+
+When a browser tab that held a session is refused on its next load (reload, new
+probe after “Fertig” or “Weiter”) with a 401, the password form opens with a
+`role="status"` notice above it (kit message box, no focus change, so the e-mail field
+keeps the focus): “Ihre Sitzung wurde beendet, zum Beispiel weil Ihr Zugang
+zurückgesetzt wurde oder die Sitzung abgelaufen ist. Bitte melden Sie sich erneut
+an.” The tab remembers only that it held a session, as a flag in tab-local
+`sessionStorage` (no role, no identity); the user's own “Abmelden” removes it, so a
+visitor who never signed in, or who signed out, sees the plain form. Any other probe
+failure shows no notice.
+
 Settings gains a “Zweiter Faktor” card below the other cards, with the gap and
 text size of its neighbours (`mt-6`, `p-5 sm:p-6`, `text-sm`): the status
 (“eingerichtet”, with the admin-reset path named) or the enrolment flow. Enrolment
@@ -430,7 +455,14 @@ to the second-factor routes, so the wizard renders without shell data. `GET
 /api/auth/session` reports the restriction, so a browser reload lands back on
 the wizard; after “Fertig” the wizard reloads the session and opens the
 application. The card footer carries “Abmelden”, the only other way out of the
-wizard.
+wizard; it signs out to the sign-in at `/` (the address leaves `/zweiter-faktor`,
+which exists only for a restricted session). The heading and description follow the
+flow: “Zweiten Faktor einrichten” with the prescribed-factor description while the
+factor is set up; “Wiederherstellungscodes” with a description of what a code is for
+while the ten codes are shown, without “Abmelden” (signing out there would lose the
+codes, which appear once); “Zweiter Faktor eingerichtet” from “Fertig” until the
+application opens. In the settings card, “Fertig” shows the status line “Der zweite
+Faktor ist eingerichtet.” until the status reloads, never the set-up intro again.
 
 The user administration adds “Zweiten Faktor zurücksetzen” per row, opening a
 kit confirm dialog that names the person and states that the factor and the recovery
@@ -439,10 +471,17 @@ end immediately and the action is recorded in the audit log. “Abbrechen” (ou
 and “Zweiten Faktor zurücksetzen” (primary) sit in the dialog footer; a failure shows
 `role="alert"` inside the open dialog. After success the page shows a `role="status"`
 line above the list (“Der zweite Faktor von … wurde zurückgesetzt. Die Person richtet
-ihn bei der nächsten Anmeldung neu ein.”). A deactivated user's factor can be reset too.
+ihn bei der nächsten Anmeldung neu ein.”). A deactivated user's factor can be reset too:
+its dialog adds “Das Konto von … ist deaktiviert: Die Person kann sich erst nach einer
+Reaktivierung wieder anmelden und den zweiten Faktor dann neu einrichten.” and the
+status line says “Das Konto ist deaktiviert; die Person richtet ihn nach einer
+Reaktivierung bei der nächsten Anmeldung neu ein.”
 
 Synthetic captures on the test database (1280 px and 360 px) live in
 [docs/assets/design/issue-208-second-factor/](docs/assets/design/issue-208-second-factor/).
+Before and after captures of the next-step texts (sign-up receipt, recovery codes, sign-in
+second step, ended session, reset dialog for a deactivated user, 1280 px and 360 px):
+[docs/assets/design/auth-screen-texts/](docs/assets/design/auth-screen-texts/).
 
 ### Sidebar groups
 
@@ -504,7 +543,13 @@ New screens follow these page structures and use a German noun as their `h1`.
   corrected row is muted, shows the `badge--superseded` badge “Korrigiert” with “am <Datum Uhrzeit> von
   <Name>” under the owner, and has no actions. “Korrigieren” (beside “Eigentum beenden”, also on an
   ended row) opens the dialog “Eintrag korrigieren” with “Eigentum ab” and “MEA-Anteil”; a refusal
-  stays in the open dialog as `role="alert"` with the entered values kept.
+  stays in the open dialog as `role="alert"` with the entered values kept. The dialog pre-fills the stored
+  share in the form's notation, with a decimal comma and without trailing zeros (“12,125”, “30”, “0,5”), so that
+  saving it never sends a dot followed by three digits. A share typed that way (“1.000”, “12.500”) is refused in
+  the new-ownership form and in the correction with “Der MEA-Anteil „1.000“ ist nicht eindeutig. Schreiben Sie 1000,
+  wenn der Punkt ein Tausenderpunkt ist, oder 1,000 mit Dezimalkomma, wenn er ein Dezimalpunkt ist.”: both readings of
+  the typed text side by side, each derived from it (for “12.125”: 12125 and 12,125), never a generic example; the typed
+  text stays in the field and nothing is saved (screenshots below).
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
@@ -652,6 +697,43 @@ shared test database at 1280 × 900 and 360 × 900:
 | Form opened from the person page | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-person-360.png) |
 | Form opened from the unit list | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-form-from-units-360.png) |
 | Person page with the saved assignment | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-1280.png) | [after](docs/assets/design/unit-ownership-entry/after-person-assigned-360.png) |
+
+### A MEA share typed with a thousands dot
+
+A share like “1.000” is one thousand in German writing and 1 as a decimal, so the API refuses it with the
+sentence quoted under the unit page's “Eigentuemer-Historie” instead of storing 1. The refusal is the
+`.error-text` line above the form (the correction shows it as `role="alert"` in the dialog); the form keeps what
+was typed. The dialog “Eintrag korrigieren” opens a stored 12.125000 as “12,125”.
+
+Synthetic owner of the unit “1” of the WEG object “Sonnenhof” on the shared test database at 1280 × 900 and
+360 × 900; before is the old code (it saves 1.000000 and the dialog shows “12.125”):
+
+| Screen | Desktop before / after | 360 px before / after |
+| --- | --- | --- |
+| “1.000” in “Neues Eigentum anlegen” | [before](docs/assets/design/ownership-share-notation/before-refusal-1280.png) · [after](docs/assets/design/ownership-share-notation/after-refusal-1280.png) | [before](docs/assets/design/ownership-share-notation/before-refusal-360.png) · [after](docs/assets/design/ownership-share-notation/after-refusal-360.png) |
+| “Eintrag korrigieren” of a stored 12.125000 | [before](docs/assets/design/ownership-share-notation/before-correction-1280.png) · [after](docs/assets/design/ownership-share-notation/after-correction-1280.png) | [before](docs/assets/design/ownership-share-notation/before-correction-360.png) · [after](docs/assets/design/ownership-share-notation/after-correction-360.png) |
+
+### A unit's MEA typed with a thousands dot
+
+The unit form on the property page (“+ Neue Einheit”, “Bearbeiten”) takes the MEA as a whole number. A text like
+“1.000” is one thousand in German writing and 1 as a decimal, so the API refuses it, and every text of the same
+shape (“10.000”, “1.000.000”), with “Der MEA-Anteil „1.000“ enthält einen Punkt. Schreiben Sie ihn als ganze Zahl
+ohne Punkt: 1000.” instead of storing 1; the number in the sentence is derived from the typed text. The refusal is
+the `.error-text` line with `role="alert"` under the “MEA (Miteigentumsanteil)” field, which carries `aria-invalid`
+and `aria-describedby`, and not the line above the page; the form stays open with what was typed, nothing is saved,
+and the line goes away with the next keystroke in the field. The edit form opens a stored MEA as a whole number
+(“250”, where the API lists “250.000000”), so saving another field of the unit never sends a dot.
+
+Synthetic WEG object “Sonnenhof” with a confirmed scale of 1.000.000 on the shared test database at 1280 × 900 and
+360 × 900; before is the old code (it saves the unit with the MEA 1, listed as “1.000000 / 1.000.000”, and the edit form
+opens “250.000000”; the sideways-scrolling list hides that column at 360 px). The old code saves “10.000” as 10 and closes
+the form, so the last row has an after picture only:
+
+| Screen | Desktop before / after | 360 px before / after |
+| --- | --- | --- |
+| “1.000” in “Neue Einheit anlegen” | [before](docs/assets/design/unit-mea-notation/before-refusal-1280.png) · [after](docs/assets/design/unit-mea-notation/after-refusal-1280.png) | [before](docs/assets/design/unit-mea-notation/before-refusal-360.png) · [after](docs/assets/design/unit-mea-notation/after-refusal-360.png) |
+| “Einheit bearbeiten” of a stored MEA of 250 | [before](docs/assets/design/unit-mea-notation/before-edit-1280.png) · [after](docs/assets/design/unit-mea-notation/after-edit-1280.png) | [before](docs/assets/design/unit-mea-notation/before-edit-360.png) · [after](docs/assets/design/unit-mea-notation/after-edit-360.png) |
+| “10.000” in “Einheit bearbeiten” | [after](docs/assets/design/unit-mea-notation/after-edit-refusal-1280.png) | [after](docs/assets/design/unit-mea-notation/after-edit-refusal-360.png) |
 
 ### Tenant advance modes
 
@@ -942,6 +1024,42 @@ database; before the change the second draft was issued as a second `Zahlungseri
 |---|---|---|
 | Before | [View](docs/assets/design/dunning-draft-level/before-1280.png) | [View](docs/assets/design/dunning-draft-level/before-360.png) |
 | After | [View](docs/assets/design/dunning-draft-level/after-1280.png) | [View](docs/assets/design/dunning-draft-level/after-360.png) |
+
+A tenant draft whose open principal differs from what the lease account holds open when the draft is issued (a payment, a
+refund or a Storno booked after the draft, a rent change, a lease that ends, or a part month that a draft without an
+Abrechnungskreis cut) is refused at issue the same way: it stays a draft with both buttons usable, and the red
+`Fehler:` banner shows the API's sentence, which names the item, the amount demanded and the amount open in the account.
+The sentence says only what is always true, that the draft and the account disagree, never that something changed since
+the draft was made: „Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 01/2026 700,00 €, im
+Mietkonto sind dafür 400,00 € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ A draft without an
+Abrechnungskreis stores no period, so its sentence ends with one more sentence, „Wählen Sie dabei als Zeitraum ganze
+Monate.“; a draft with an Abrechnungskreis does not get it. Where nothing can be assigned to make the same draft
+issuable, the sentence asks for a new draft: when the lease account holds no single position for an item,
+„Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 02/2026 700,00 €, dafür gibt es im
+Mietkonto keine eindeutige Position. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“
+(`dunning_item_missing`, with the whole-months sentence for a draft without an Abrechnungskreis), and when a draft
+made without an Abrechnungskreis can no longer be read, „Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen
+sich jetzt aber nicht mehr sicher lesen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“
+(`dunning_scope_required`). While an input of the property has no Abrechnungskreis, the banner shows the sentence of that
+refusal as it is, which names what to assign and where („Das Bankkonto „…“ hat noch keinen Abrechnungskreis. Ordnen Sie
+ihm unter „Bankkonten“ einen Abrechnungskreis zu …“, `SCOPE_ACCOUNT_UNCLASSIFIED`; „Für dieses Objekt gibt es noch
+Zahlungen, Kosten, Abrechnungen oder Wirtschaftspläne ohne Abrechnungskreis. Prüfen Sie diese unter „Berechtigungen“ →
+„Bestand prüfen“ …“, `SCOPE_INPUTS_UNCLASSIFIED`), and a refusal of the read that has no sentence of its own asks for the
+open assignments first: „Die Mahnung kann nicht ausgegeben werden, weil sich die Zahlungen seit dem Anlegen des Entwurfs
+nicht sicher lesen lassen. Erledigen Sie zuerst die offenen Zuordnungen unter „Berechtigungen“ → „Bestand prüfen“ und
+geben Sie die Mahnung danach erneut aus.“ (`dunning_payments_unknown`). The page lists these codes (`SHOWN_REFUSALS`) and
+shows the API's sentence; the sentences wrap within the page width at 360 px, and before the page listed them it showed
+the generic sentence about the notice's status instead.
+
+Synthetic January rent of 700,00 EUR with a draft made without an Abrechnungskreis and 300,00 EUR paid after it, and a
+second lease whose February draft (also without an Abrechnungskreis) was made before the lease ended, from the shared
+test database; both banners end with the sentence about whole months:
+
+| Draft refused at issue | 1280 px | 360 px |
+|---|---|---|
+| Before (generic sentence) | [View](docs/assets/design/dunning-draft-principal/before-moved-1280.png) | [View](docs/assets/design/dunning-draft-principal/before-moved-360.png) |
+| After, amount moved | [View](docs/assets/design/dunning-draft-principal/after-moved-1280.png) | [View](docs/assets/design/dunning-draft-principal/after-moved-360.png) |
+| After, item no longer in the account | [View](docs/assets/design/dunning-draft-principal/after-missing-1280.png) | [View](docs/assets/design/dunning-draft-principal/after-missing-360.png) |
 
 Under **Mahnungen**, the collapsible **Mahneinstellungen** card contains three
 labelled EUR fields and **Verzugszinsen automatisch berechnen**. The card uses
@@ -1244,10 +1362,10 @@ imports and on a design token nothing reads.
   import has its own status page without a progress bar (see "Declaration import: status page of a
   started import").
 - **Money and date fields.** Date: `<input type="date">` (63 uses), value ISO `YYYY-MM-DD`, the browser
-  shows its locale format. Money: `<input type="text" inputMode="decimal">` (62 uses) with placeholder
-  `0.00`; the user may type a comma, helpers turn it into a dot (`moneyInput` in `SpecialLeviesPage.tsx`,
-  `decimal()` in `lib/heatingInputs.ts`, `normalizePlanAmount` in `api/previousPlan.ts`, `exactCents` in
-  `api/allocationProposals.ts`). The API carries money as decimal strings: no floats.
+  shows its locale format. Money: `<input type="text" inputMode="decimal">` with placeholder `700,00`; the
+  user types `1234,56`, `1.234,56` or `1234.56` and `parseGermanAmount` in `lib/germanAmount.ts` turns it into
+  the decimal string `1234.56` (see "German amounts in the money forms"). The API carries money as decimal
+  strings: no floats.
 
 ## States
 
@@ -1421,7 +1539,8 @@ displayed money, date, datetime, percentage and IBAN value renders through them.
 `frontend/src/lib/format.test.ts` tests the helpers, and
 `frontend/src/lib/callSites.test.ts` fails when a hand-rolled date, a `toLocaleDateString`
 call, an amount followed by `EUR` or a raw date or timestamp field returns to a call site.
-Inputs show and accept what the user types: they are not display call sites.
+Inputs show and accept what the user types: they are not display call sites; see
+"German amounts in the money forms" for them.
 
 | What | Contract | Implemented by |
 |---|---|---|
@@ -1436,7 +1555,74 @@ Inputs show and accept what the user types: they are not display call sites.
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
 | Empty value | `—` (kit, newer pages), `-` (older tables), `–` (`BankTransactionsPage.tsx`) | `MandatePage.tsx`, `InvoiceDocumentsPage.tsx`, `BankTransactionsPage.tsx`, respectively |
-| Money input | accept `1234,56` and `1234.56`, send `1234.56` | `moneyInput`, `exactCents`, `normalizePlanAmount` (see above) |
+| Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
+
+### German amounts in the money forms
+
+Every money input reads what the user typed with the one parser `parseGermanAmount` (`lib/germanAmount.ts`) and
+sends the API decimal `1234.56`; the API never sees the text of the field.
+
+- **Accepted:** `1234,56`, `1.234,56`, `1234.56`, a whole number (`600`), a leading minus where the field allows a
+  negative amount (an account balance), at most twelve integer digits and two decimals. `-0,00` is `0.00`.
+- **Refused, never guessed:** a thousands dot without the decimal comma (`1.234`, which could be read two ways),
+  three decimals (`0.001`), `1,234.56`, a euro sign, spaces and any other text. Typing `abc` or `6.000,0x` keeps
+  the text in the field, sends nothing and shows “Rücklagenzuführung (Jahr): Bitte eine Zahl wie 1.234,56 mit
+  höchstens zwei Nachkommastellen eingeben.” with the label of the field in front (“nichtnegative Zahl” for a
+  field that does not take a minus); the invalid input is `aria-invalid` and described by the message where the
+  field has its own message line.
+- **Empty and zero:** a field the user left empty is “nothing entered” (not sent, or the “Unbekannt” of an
+  account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The new
+  tenancy's “Heizkosten-Vorauszahlung (EUR) *” starts empty with the placeholder `0,00` instead of assuming zero.
+- **Stored amounts open in the same notation:** a field filled from a stored amount shows `600,00` or
+  `1.250,50` (`amountInputValue`, no euro sign), never `600.00`; saving it unchanged sends the same decimal, and the
+  edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
+- **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”), the economic plan
+  (create form, positions, “Rücklagenzuführung (Jahr)”), the asset report (reserve opening balance, account
+  balances, receivables and payables), the WEG settlement (opening balance, paid Hausgeld), the settlement's
+  external and manual amounts, a new payment, and the tenancy forms, which `rentAmount` serves through the same
+  parser. The “Datengrundlage bestätigen” card saves the same decimals and refuses while an amount is invalid.
+- **Guard:** `frontend/src/lib/moneyInputs.test.ts` lists every `inputMode="decimal"` input and every hand-written
+  `replace(",", ".")` of the application: converted (`parsed`), no amount (`other`) or a place of issue #635 that
+  is still open (`open`). A new input fails the test until it is listed; no place is added to `open`.
+  `lib/germanAmount.test.ts` holds the accepted and refused formats.
+
+Synthetic records on the test database, captured by the browser scenarios that reach each form
+(`VERWALINO_CAPTURE_DESIGN=1`; `VERWALINO_CAPTURE_STATE=before` on the previous frontend, `after` otherwise), at 1280 and
+360 px. A page picture shows the page content, a card picture the one form card. What each pair shows:
+
+- **Economic plan, create form** (`economic_plan_reserve.feature`): “Rücklagenzuführung (Jahr)” starts as `0.00` before
+  and as `0,00` after.
+- **Economic plan, calculated** (`german_amount_forms.feature`): before, “Invalid decimal for planned_amount: 4.000,00”
+  under “Datengrundlage speichern”; after, “Hausgeld-Vorschüsse je Eigentümer” with 7.800,00 € and 5.200,00 € for the
+  owners at 600/400 and the planned costs 4.000,00 €, 3.000,00 € and 6.000,00 €. At 360 px the owner table scrolls
+  sideways inside its card, so that picture shows the owners and only the start of the “Jahresvorschuss” column.
+- **Cost item from a receipt** (`german_amount_forms.feature`): before, the form still filled with `238,00` and the
+  refusal “Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen.” above the page, naming no
+  field; after, the saved cost item with “Bruttobetrag” 238,00 €.
+- **Stored tenancy, edit form** (`german_amount_forms.feature`, the form card): “Kaltmiete (EUR) *”,
+  “Betriebskosten-Vorauszahlung (EUR) *” and “Heizkosten-Vorauszahlung (EUR) *” read `700.00`, `150.00` and `0.00`
+  before and `700,00`, `150,00` and `0,00` after.
+- **WEG settlement, card “Berechnung & begründete Rücklagenwerte”** (`weg_settlement.feature`, after “Aus Zahlenstand
+  übernehmen”): the paid Hausgeld reads `7200.00`, `2400.00` and `2400.00` before and `7.200,00`, `2.400,00` and
+  `2.400,00` after; the placeholder of “Rücklagen-Anfangsbestand” is `0.00` before and `700,00` after.
+- **Asset report, card “Vermögenswerte erfassen”** (`maintenance_reserve_ledger.feature`, the empty draft): the
+  placeholder of “Rücklage Anfangsbestand” is `0.00` before and `700,00` after.
+
+The settlement's external and manual amounts and the new payment have no picture: no browser scenario reaches the
+first, and the one that reaches the payment form (`deposits.feature`) runs at the default desktop width only and types
+`900.00`, which both frontends accept. Their changes, the amounts the asset report saves and the refusal messages of
+every form (`abc` in a field) are covered by the component tests only (`SettlementDetailPage.test.tsx`,
+`PaymentsPage.test.tsx`, `AssetReportDetailPage.test.tsx` and the tests of the other pages); no scenario was added just
+for a picture.
+
+| Form | Before 1280 px | After 1280 px | Before 360 px | After 360 px |
+| --- | --- | --- | --- | --- |
+| Economic plan, create form | [View](docs/assets/design/german-amount-forms/plan-create-before-1280.png) | [View](docs/assets/design/german-amount-forms/plan-create-after-1280.png) | [View](docs/assets/design/german-amount-forms/plan-create-before-360.png) | [View](docs/assets/design/german-amount-forms/plan-create-after-360.png) |
+| Economic plan, calculated | [View](docs/assets/design/german-amount-forms/plan-before-1280.png) | [View](docs/assets/design/german-amount-forms/plan-after-1280.png) | [View](docs/assets/design/german-amount-forms/plan-before-360.png) | [View](docs/assets/design/german-amount-forms/plan-after-360.png) |
+| Cost item from a receipt | [View](docs/assets/design/german-amount-forms/receipt-before-1280.png) | [View](docs/assets/design/german-amount-forms/receipt-after-1280.png) | [View](docs/assets/design/german-amount-forms/receipt-before-360.png) | [View](docs/assets/design/german-amount-forms/receipt-after-360.png) |
+| Stored tenancy, edit form | [View](docs/assets/design/german-amount-forms/tenancy-before-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-before-360.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-360.png) |
+| WEG settlement, paid Hausgeld and opening balance | [View](docs/assets/design/german-amount-forms/weg-settlement-before-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-before-360.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-360.png) |
+| Asset report, opening balance | [View](docs/assets/design/german-amount-forms/asset-report-before-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-before-360.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-360.png) |
 
 ### Unit areas, dunning fees and bank split amounts
 
@@ -1470,10 +1656,13 @@ Synthetic data in the portable installation, captured at both viewport widths.
 A new draft without saved input rows pre-fills “Rücklagenzuführung (Jahr)” with
 the amount from “Übersicht”, including zero. A blank or invalid reserve blocks
 “Berechnen” and “Finalisieren” without changing the cost rows. The field shows
-“Bitte geben Sie die Rücklagenzuführung als gültigen EUR-Betrag ein.” underneath,
-with an alert associated through `aria-describedby` and `aria-invalid` on the
-input. Editing the reserve clears the alert. Decimal comma and dot are accepted;
-the request carries an exact decimal string.
+“Rücklagenzuführung (Jahr): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei
+Nachkommastellen eingeben.” underneath, with an alert associated through
+`aria-describedby` and `aria-invalid` on the input. An invalid cost amount shows the same
+message with “<Kategorie> – Jahresbetrag” in front. Editing the reserve or an amount clears
+the alert. Decimal comma, thousands dot and decimal dot are accepted (“6.000,00”, “6000,00”,
+“6000.00”); the editor opens with the stored amounts in German notation (“6.200,20”) and the
+request carries an exact decimal string.
 
 The screenshots use synthetic WEG records on a disposable PostgreSQL installation.
 EUR 7,200.00 in planned costs and zero reserve produce a EUR 600.00 monthly advance.
@@ -2250,6 +2439,32 @@ WEG)”, #900); the PDF has the same blocks and rows.
 | Before: Anna (seller) | [view](docs/assets/design/weg-unit-spitze/before-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/before-anna-360.png) |
 | After: Anna, no Spitze | [view](docs/assets/design/weg-unit-spitze/after-anna-1280.png) | [view](docs/assets/design/weg-unit-spitze/after-anna-360.png) |
 
+### WEG annual statement: costs by payment (#903)
+
+From engine `m4.15.0` a cost line names its payment instead of its service days: the note under the position reads
+“gezahlt am 15.07.2024” (several bank lines: the dates separated by commas), “laut Erklärung gezahlt am 30.12.2024” for a
+payment the manager declared, and for a part payment “(Zahlung 500,00 € von 1.200,00 €)” after the date. A payment of an
+earlier year that its finalized statement did not charge is charged by the next statement and carries its own date in the
+note (“gezahlt am 15.12.2024”). Only heating and
+hot water keep a time share (“92 / 365 Tage” in the PDF column “Zeitanteil”). Page and PDF carry one sentence above the owner
+blocks (below the cost table in the PDF): “Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder
+vom Verwalter erklärtes Zahlungsdatum, je Position angegeben); Heizung und Warmwasser (zentral) folgen ihrem Verbrauchszeitraum.”
+A statement of an earlier engine shows neither the sentence nor the payment notes.
+
+A refusal of “Berechnen” or “Finalisieren” because payments are unknown is shown in the red “Fehler:” card with its German
+message, naming the invoice and both ways out. Its costs open the `card` section “Zahlung der Kosten klären” in the draft
+form, above “Datengrundlage bestätigen”: one `fieldset` per cost, its legend “<Kostenart> · Rechnung <Nr.> vom TT.MM.JJJJ ·
+offen <Betrag>”, a select “Zahlung · <Kostenart> · Rechnung <Nr.>” (“Bitte wählen”, “Gezahlt am Datum”, “Im Abrechnungsjahr nicht gezahlt”) and, for “Gezahlt am …”, a date field “Zahlungsdatum · …” and a select
+“Gemeinschaftskonto · …” with the accounts of the object except deposit accounts. A date without an account is refused in
+German before anything is sent: “<Kostenart>: Bitte geben Sie das Zahlungsdatum und das Gemeinschaftskonto der Zahlung an.”
+The form uses the existing `form-grid`, labels and selects, wraps at 360 px and needs no horizontal scrolling.
+
+| WEG costs by payment (#903) | 1280 px | 360 px |
+| --- | --- | --- |
+| The card after a refusal | [view](docs/assets/design/weg-cost-payments/declaration-open-1280.png) | [view](docs/assets/design/weg-cost-payments/declaration-open-360.png) |
+| A payment declared with date and account | [view](docs/assets/design/weg-cost-payments/declaration-chosen-1280.png) | [view](docs/assets/design/weg-cost-payments/declaration-chosen-360.png) |
+| The statement lines with their payment notes | [view](docs/assets/design/weg-cost-payments/statement-1280.png) | [view](docs/assets/design/weg-cost-payments/statement-360.png) |
+
 ### WEG annual statement: the resolution of the owners' meeting (#900)
 
 A finalized statement shows the card “Beschluss der Eigentümerversammlung” (a `card` section with that label, below
@@ -2317,6 +2532,74 @@ gezahlt” 1.900,00 €, “Rückstand / Guthaben aus Hausgeld” 500,00 € and
 | --- | --- | --- |
 | Before | [view](docs/assets/design/weg-value-date/before-1280.png) | [view](docs/assets/design/weg-value-date/before-360.png) |
 | After | [view](docs/assets/design/weg-value-date/after-1280.png) | [view](docs/assets/design/weg-value-date/after-360.png) |
+
+### WEG annual statement: the year before counted payments by the assigned month (#907)
+
+A statement of engine `m4.16.0` that follows a year finalized by the assigned month (engines `m4.4.0` to `m4.11.0`) carries one
+more sentence in the source note under the balance block, after the reserve-cover sentence and before “Offene oder ungebuchte
+Zahlungen zählen nicht.”: “Die Abrechnung für den vorherigen Zeitraum 01.01.2025 bis 31.12.2025 zählte Zahlungen nach dem
+zugeordneten Monat: Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für
+spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.” The dates are the period of that
+year. The sentence is shown for every such statement, whether or not a payment was carried over, and holds in each case: it
+promises nothing about a payment booked after the finalization of that year (the statement catches those up as well, whatever month they are assigned to, and the sentence does not list them). The page reads the run's
+`payment_transition` (the frozen `inputs.payment_transition`), the PDF the frozen payload; every other statement shows no such
+sentence. No new component, row or colour: the sentence wraps inside the existing paragraph and needs no horizontal scrolling at
+360 px. The captures use synthetic data on the test database: Anna Alt with a plan Soll of 12.000,00 € in 2026; Hausgeld of
+600,00 € for December 2025 received on 05.01.2026 and of 400,00 € for January 2026 received on 28.12.2025; 2025 finalized by an
+engine that counted by the assigned month (it credited the 600,00 €). Before: “Hausgeld gezahlt” 600,00 € (the December payment a
+second time, the January payment in no year); after: 400,00 € and the sentence (together with the 600,00 € of 2025 the 1.000,00 €
+received).
+
+| WEG: the year before counted payments by the assigned month | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-payment-transition/before-1280.png) | [view](docs/assets/design/weg-payment-transition/before-360.png) |
+| After | [view](docs/assets/design/weg-payment-transition/after-1280.png) | [view](docs/assets/design/weg-payment-transition/after-360.png) |
+
+### WEG annual statement: reserve share of a payer without a unit (#917)
+
+From engine `m4.17.0` a separately paid reserve share of an owner who holds no unit in the statement's period but owned one
+of the accounting scope at another time (a seller paying after the year of the sale, a buyer paying before his first year)
+counts in full in „Hausgeld gezahlt“, with „Hausgeld-Soll laut Wirtschaftsplan“ 0,00 €, so the row „Rückstand / Guthaben
+aus Hausgeld“ shows the amount as a credit. The credited amount leaves the reserve: the Rücklagenbuch shows the payment and,
+dated the last day of the period, one correction row of the same amount with the opposite sign, reason „Rücklagenanteil
+in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben“ (the table and its rows are those of the other
+corrections, no new component), so „Zuführung“ and the balance do not grow by it. The owner has no line „Zuführung
+Erhaltungsrücklage (Ihr Anteil)“ and no notice „Bitte prüfen Sie die Eigentümerzuordnung“; a person who never owned a unit
+keeps both and is credited nothing. The balance block, its rows and the page need no new component, row or colour: only
+the figures of that owner change, and the page's own source note is not touched. The PDF source note of such an owner
+replaces the sentence of the cover („Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht
+bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage.“) by one sentence at the same place,
+before „Offene oder ungebuchte Zahlungen zählen nicht.“: „Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen
+gesondert gebuchte Rücklagenzahlungen voll; kein Hausgeld-Soll begrenzt sie.“, and in the statement that follows a year
+counted by the assigned month „Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte
+Rücklagenzahlungen voll, soweit die Abrechnung des vorherigen Zeitraums sie nicht bereits berücksichtigt hat; kein
+Hausgeld-Soll begrenzt sie.“ It is chosen by the frozen engine version (`m4.17.0` or later) and by the owner's frozen
+facts: an ownership period at another time in the payload, none in the statement's period and a plan Soll of 0,00. A
+statement of an earlier engine, every owner who holds a unit and a person who never owned one keep their PDF bytes. No
+capture: the layout does not change.
+
+### WEG annual statement: one standing statement per period (#1067)
+
+A finalized WEG statement stays in force while its correction is a draft, so a few refusals are new copy and nothing
+else changes on the page. They use the existing error surfaces and the server's German text, unchanged and complete, with
+no new component, row or colour: the error line of the list of statements (creating a statement or an asset report), the
+„Fehler:“ block with `role="alert"` of the statement page (calculating and „Finalisieren“), the `role="alert"` line of the
+„Korrektur“ card (`FinancialCorrectionControls`, „Korrekturentwurf anlegen“) and the error line of the Rücklagenbuch card
+(reading the ledger). A second statement of a period and the correction or finalization of a chain that does not count
+answer „Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.“ (the words used before for an
+overlapping period of other bounds). The „Korrektur“ card shows that text for a 409 with the code
+`settlement_period_conflict`, without the button „Ausgang der Korrektur prüfen“, because nothing was created and a second
+attempt cannot succeed; every other 409 of the card keeps „Ausgang noch nicht bestätigt. Prüfen Sie zuerst, ob ein
+Korrekturentwurf angelegt wurde.“ with that button. Older data that holds finalized statements of one period from two
+Abrechnungskreise of one object makes the Rücklagenbuch and every calculation on top of it answer „Für den Zeitraum
+{Beginn} bis {Ende} gibt es finalisierte WEG-Abrechnungen zweier Abrechnungskreise dieses Objekts. Die
+Rücklagenentwicklung lässt sich darauf nicht berechnen.“ with the dates as `TT.MM.JJJJ`; a user who may not read a statement
+of the history gets „Rücklagenabrechnung nicht gefunden.“, as for a ledger that does not exist. The draft correction's own
+Rücklagenbuch is the card of every draft, with the draft caption, not the frozen snapshot of the statement it corrects.
+
+| Screen (synthetic records on the test database) | 1280 px | 360 px |
+| --- | --- | --- |
+| „Korrektur“ card of the statement of the chain that does not count, „Korrekturentwurf anlegen“ refused | [before](docs/assets/design/standing-statement/correction-refused-before-1280.png) · [after](docs/assets/design/standing-statement/correction-refused-after-1280.png) | [before](docs/assets/design/standing-statement/correction-refused-before-360.png) · [after](docs/assets/design/standing-statement/correction-refused-after-360.png) |
 
 ### WEG annual statement: special levy (#405)
 
@@ -2841,22 +3124,33 @@ run with `VERWALINO_CAPTURE_STATE=before` against the previous frontend the "bef
 
 ### Receipt: a new version for the receipt of a confirmed cost item (#436)
 
-The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to (read once with
-`GET /api/cost-entries/:id`). A confirmed cost item and its receipt are never changed in place (GoBD), so the card guides the person to
-the correction instead of letting the upload fail:
+The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to and the chain of its
+corrections (read with `GET /api/cost-entries/:id`, one item after the other until an item has no correction). A confirmed cost item
+and its receipt are never changed in place (GoBD), so the card guides the person to the end of that chain instead of letting the
+upload fail; the page and the API (`InvoiceDocumentService._correction_end`) apply the same rule, the last item of the chain decides:
 
 - the cost item is confirmed and has no correction: the card says „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar
   (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs
   hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts it. There is
   no file field and no button until the correction exists;
-- the cost item is confirmed and has a correction: the card says that the new version is attached to the correction of the cost item
-  and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload carries the
-  correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version);
-- a draft cost item, no cost item, or one that cannot be read: the card as before.
+- the cost item is confirmed and its last correction is not: the card says that the new version is attached to the correction of the
+  cost item and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload
+  carries the correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version).
+  With more than one correction the card says „an die letzte Korrektur“ and links „Zur letzten Korrektur der Kostenposition“;
+  the confirmed corrections in between keep no receipt;
+- the last correction of the chain is confirmed (a manual correction needs no receipt to be confirmed): the card says „Die letzte
+  Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese Korrektur eine weitere
+  Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen.“ and links „Weitere Korrektur der
+  Kostenposition erstellen“ to that correction, where „Korrektur erstellen“ starts the next one. No file field and no button, as
+  without a correction;
+- a draft cost item, no cost item, or a chain that cannot be read to its end: the card as before (the API's refusal then explains).
 
 A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
-viewport, and the chosen file stays. The 409 of the API for a confirmed target carries the code `cost_correction_required` and a
-German text that names the correction. The file field is labelled „Datei der neuen Version“.
+viewport, and the chosen file stays. Every 409 of the API for the version upload carries a code and a German text:
+`cost_correction_required` for a chain that ends in a confirmed item (the text names the item and the correction to create),
+`receipt_destination_mismatch` for a target that is not the last item of the chain (for example from a page that was opened before a
+correction was confirmed), `cost_correction_chain_broken` for a chain whose pointers lead back into itself (corrupted data; the text asks
+for the operator), `receipt_revision_changed` and `cost_has_active_source`. The file field is labelled „Datei der neuen Version“.
 
 Screenshots come from the real-browser scenario `features/receipt_version_correction.feature` on the test database with synthetic data
 (`VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same run with `VERWALINO_CAPTURE_STATE=before` against the previous
@@ -2867,6 +3161,44 @@ frontend the "before" files):
 | Card for a confirmed cost item without a correction (before: the upload form, no hint) | [view](docs/assets/design/receipt-version/no-correction-before-1280.png) | [view](docs/assets/design/receipt-version/no-correction-before-360.png) | [view](docs/assets/design/receipt-version/no-correction-after-1280.png) | [view](docs/assets/design/receipt-version/no-correction-after-360.png) |
 | Card once the correction exists (before: the same form, no hint) | [view](docs/assets/design/receipt-version/with-correction-before-1280.png) | [view](docs/assets/design/receipt-version/with-correction-before-360.png) | [view](docs/assets/design/receipt-version/with-correction-after-1280.png) | [view](docs/assets/design/receipt-version/with-correction-after-360.png) |
 | Page after the upload (before: the English refusal above the heading; after: the new version attached to the correction) | [view](docs/assets/design/receipt-version/uploaded-before-1280.png) | [view](docs/assets/design/receipt-version/uploaded-before-360.png) | [view](docs/assets/design/receipt-version/uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/uploaded-after-360.png) |
+| Card when the last correction is confirmed (before: the form that sent the upload to the confirmed correction, which the API refused; after: no form, one more correction is needed first) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-360.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-after-360.png) |
+| Card with two corrections, the last one open (before: the card of the row above, which reads only the first correction; after: the upload goes to the last correction) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-360.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-360.png) |
+| Page after the upload past a confirmed correction (before: not reachable, the upload was refused; after: the new version attached to the last correction) | — | — | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-360.png) |
+
+### Cost item: which version of a correction chain counts (#991)
+
+A cost item is corrected by a new item (the correction); only a confirmed correction replaces the item before it. The cost item
+screen (`/kosten/:id`) therefore says, above the details, which version of the chain counts in the statements, the DATEV export
+and the reports (the last confirmed one; `counted_entry_id` of `GET /api/cost-entries/:id`), in a card of the colours of the existing
+„ersetzt“ notice:
+
+- a **rejected** correction: „Diese Korrektur wurde verworfen und wird nicht gezählt. Gezählt wird die bestätigte Version über
+  100,00 €: Zur bestätigten Version.“ (the link goes to that version; without its amount, when it cannot be read, the sentence
+  names the version and the link only). The actions are „Neue Korrektur erstellen“ (only when nothing follows the rejected
+  correction and a confirmed version exists; no „Bestaetigen“, a rejected item is never confirmed). The form „Korrekturversion
+  erstellen“ then starts from the confirmed version, not from what was rejected, and says so: „Die neue Korrektur geht von der
+  bestätigten Version über 100,00 € aus. Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD).“
+  If a correction followed the rejected one, the card adds „Danach wurde eine neue Korrektur erstellt.“ with a link;
+- an **open** correction (`needs_review`): „Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. Gezählt wird die
+  bestätigte Version über 100,00 €: Zur bestätigten Version.“ beside „Bestaetigen“ and „Verwerfen“;
+- the **confirmed** item whose later correction is not confirmed: „Diese Version gilt weiterhin und wird in Abrechnungen, Exporten
+  und Berichten gezählt. Die spätere Korrekturversion ist nicht bestätigt.“ with a link to the correction;
+- a **confirmed** item that a confirmed correction replaced: „Diese Position wurde ersetzt. Gezählt wird die bestätigte Version über
+  90,00 €: Zur bestätigten Version.“ The link goes to the version that counts (`counted_entry_id`, the last confirmed one of the chain),
+  never to the item's own forward pointer, which stays on the first correction of the chain and may be a rejected one (a confirmed
+  row is never rewritten); without the amount, when that version cannot be read, the sentence names the version and the link only;
+- an entry that was never confirmed names no chain and offers no correction.
+
+Screenshots come from the real-browser scenario `features/rejected_correction_counts.feature` on the test database with synthetic data
+(`VERWALINO_CAPTURE_DESIGN=1` writes the "after" files, the same run with `VERWALINO_CAPTURE_STATE=before` against the previous
+frontend the "before" files):
+
+| Cost item screen (#991) | Before, 1280 px | Before, 360 px | After, 1280 px | After, 360 px |
+|---|---|---|---|---|
+| Rejected correction (before: the status badge „Verworfen“ only, no word about what counts, no way to correct again) | [view](docs/assets/design/rejected-correction/rejected-page-before-1280.png) | [view](docs/assets/design/rejected-correction/rejected-page-before-360.png) | [view](docs/assets/design/rejected-correction/rejected-page-after-1280.png) | [view](docs/assets/design/rejected-correction/rejected-page-after-360.png) |
+| Confirmed item whose correction was rejected (before: „Diese Position wurde ersetzt durch Korrekturversion.“, as if the correction counted) | [view](docs/assets/design/rejected-correction/confirmed-page-before-1280.png) | [view](docs/assets/design/rejected-correction/confirmed-page-before-360.png) | [view](docs/assets/design/rejected-correction/confirmed-page-after-1280.png) | [view](docs/assets/design/rejected-correction/confirmed-page-after-360.png) |
+| Form „Korrekturversion erstellen“ on the rejected correction (before: not reachable) | — | — | [view](docs/assets/design/rejected-correction/new-correction-form-after-1280.png) | [view](docs/assets/design/rejected-correction/new-correction-form-after-360.png) |
+| The new correction, open (before: not reachable) | — | — | [view](docs/assets/design/rejected-correction/new-correction-page-after-1280.png) | [view](docs/assets/design/rejected-correction/new-correction-page-after-360.png) |
 
 ### Inbox processing: outcomes, evidence and usage (#501)
 
@@ -3159,14 +3491,19 @@ A finalized plan that no correction has replaced shows a card with the button �
 to writers only (read-only sessions, drafts and replaced plans do not see it). The button opens the
 form below it and then reads “Hausgeld-Buchung schließen” (`aria-expanded`). “Bankkonto” lists the
 active accounts of the plan's property; “Eigentümer” lists the owners of the plan as “Name – n offen”
-or “Name – alle gebucht” (a single owner is preselected, long names wrap in the select).
+or “Name – alle gebucht”; months that wait on a draft are counted apart (“Name – 10 offen, 1 Entwurf”, “Name – 2 Entwürfe”;
+a single owner is preselected, long names wrap in the select).
 For the chosen owner the table lists one row per month of the plan period: a checkbox (every month
 starts unticked, the user ticks what was paid; one explicit button above the table, “Alle offenen
 Monate auswählen” and then “Auswahl aufheben”, ticks or clears all open months of that owner), the month (“Januar 2026”) and, in one cell that wraps at 360 px, “Betrag (EUR) und
 Wertstellung” as an editable amount input in the money-input format (`600,00`; comma and dot are
 accepted, the request carries `600.00`) and a date input prefilled with the plan's due day. A booked
 month shows the badge “gebucht” below its name, a disabled checkbox and no inputs (the plan's values
-are not the booked ones) and is never sent. An amount of zero or less, more than two decimals or a
+are not the booked ones) and is never sent. A month that has a Hausgeld payment of the owner that is
+still a draft shows the badge “Entwurf” (`badge--draft`; with “gebucht” side by side when both are
+true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ buchen oder
+verwerfen”; “Alle offenen Monate auswählen” skips it, and the server refuses it (409,
+`HAUSGELD_MONTH_DRAFT`) if it is sent anyway. An amount of zero or less, more than two decimals or a
 missing date marks the input `aria-invalid` and shows “Bitte geben Sie für jeden ausgewählten
 Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewählte Monate buchen” stays
 disabled until an account and at least one valid month are chosen and shows the count and the
@@ -3192,6 +3529,8 @@ sharing unit 2 around a transfer on 1 July), 1280 and 360 px:
 | After: conflict, a month was booked meanwhile; the offer is reloaded and unticked | [view](docs/assets/design/hausgeld-booking/conflict-1280.png) | [view](docs/assets/design/hausgeld-booking/conflict-360.png) |
 | After: booked (1280 px: Karl Weiß, 360 px: Lena Roth), offer reloaded | [view](docs/assets/design/hausgeld-booking/done-1280.png) | [view](docs/assets/design/hausgeld-booking/done-360.png) |
 | After: buyer's open months from the transfer (Lena Roth, July to December, all ticked) | [view](docs/assets/design/hausgeld-booking/transfer-1280.png) | [view](docs/assets/design/hausgeld-booking/transfer-360.png) |
+| Before (#566): January booked and a draft for February, the draft month is offered like an open one (Anna-Katharina Freifrau von Hohenzollern-Sigmaringen) | [view](docs/assets/design/hausgeld-booking/draft-before-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-before-360.png) |
+| After (#566): the same records, February shown as “Entwurf” without inputs and not tickable | [view](docs/assets/design/hausgeld-booking/draft-after-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-after-360.png) |
 
 ### Personal-design save error placement (#375)
 

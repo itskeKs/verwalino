@@ -3,6 +3,7 @@ import hashlib
 from sqlalchemy import text
 from app.models.coverage_declaration import CoverageDeclaration
 from app.repositories.base import TenantRepository
+from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
 
 
 class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
@@ -11,7 +12,7 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
     async def latest(self, subject_id, kind):
         column = CoverageDeclaration.economic_plan_id if kind == "economic_plan" else CoverageDeclaration.settlement_run_id
         result = await self._session.execute(self._base_query().where(column == subject_id)
-            .order_by(CoverageDeclaration.revision.desc()).limit(1))
+            .order_by(CoverageDeclaration.revision.desc(), CoverageDeclaration.id).limit(1))
         return result.scalar_one_or_none()
 
     async def lock_sources(self):
@@ -42,29 +43,26 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
             parts.extend(['finalized_reserve_sources', *result.scalars()])
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
-    async def owner_ids(self, subject):
+    async def unit_owners(self, subject):
+        """Every owner of a unit of the property, by whether he holds one on a day of the subject's period (#917).
+
+        The uncorrected ownership rows of the units the selected accounting scope shows (row-level security limits
+        `unit` and `ownership_history` to the scope's units): an owner with a row anywhere in time is a key, `True`
+        when a row overlaps the period.
+        """
         result = await self._session.execute(text(
-            "SELECT DISTINCT o.owner_profile_id FROM ownership_history o JOIN unit u "
-            "ON u.id=o.unit_id AND u.organization_id=o.organization_id WHERE o.organization_id=:org "
-            "AND o.corrected_at IS NULL AND u.property_id=:property AND o.valid_from<=:end AND (o.valid_to IS NULL OR o.valid_to>:start)"),
+            "SELECT o.owner_profile_id, bool_or(o.valid_from<=:end AND (o.valid_to IS NULL OR o.valid_to>:start)) "
+            "FROM ownership_history o JOIN unit u ON u.id=o.unit_id AND u.organization_id=o.organization_id "
+            "WHERE o.organization_id=:org AND o.corrected_at IS NULL AND u.property_id=:property GROUP BY o.owner_profile_id"),
             {"org": self._org_id, "property": subject.property_id, "start": subject.period_start, "end": subject.period_end})
-        owners = {str(i) for i in result.scalars()}
+        return {str(owner): holds for owner, holds in result}
+
+    async def owner_ids(self, subject):
+        unit_owners = await self.unit_owners(subject)
+        owners = {owner for owner, holds in unit_owners.items() if holds}
         is_plan = getattr(subject, '__tablename__', None) == 'economic_plan'
-        if getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG':
-            # The statement counts a payment in the year it was received (#904), so an owner with such a payment
-            # belongs to it without a unit in the period: a seller paying after the year of the sale, a buyer
-            # paying before his first year. The payments are the ones `PaymentService.net_received_in_period` sums:
-            # booked, not reversed, not a reversal, of the three types the statement credits, value date in the period.
-            result = await self._session.execute(text(
-                "SELECT DISTINCT p.owner_profile_id FROM payment p WHERE p.organization_id=:org "
-                "AND p.property_id=:property AND p.owner_profile_id IS NOT NULL AND p.status='booked' "
-                "AND p.reversed_by_id IS NULL AND p.reverses_id IS NULL "
-                "AND p.payment_type IN ('HAUSGELD_VORSCHUSS','RUECKLAGENANTEIL','SONDERZAHLUNG') "
-                "AND p.value_date BETWEEN :start AND :end"),
-                {"org": self._org_id, "property": subject.property_id,
-                 "start": subject.period_start, "end": subject.period_end})
-            owners.update(str(i) for i in result.scalars())
-        if is_plan or getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG':
+        is_statement = getattr(subject, 'run_type', None) == 'WEG_JAHRESABRECHNUNG'
+        if is_plan or is_statement:
             result = await self._session.execute(text(
                 "SELECT DISTINCT l.owner_profile_id FROM economic_plan_line l JOIN economic_plan p "
                 "ON p.id=l.economic_plan_id AND p.organization_id=l.organization_id "
@@ -73,6 +71,24 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
                 {"org": self._org_id, "property": subject.property_id,
                  "plan": subject.id if is_plan else subject.economic_plan_id})
             owners.update(str(i) for i in result.scalars())
+        if is_statement:
+            # The statement counts a payment in the year it was received (#904), so an owner with such a payment
+            # belongs to it without a unit in the period: a seller paying after the year of the sale, a buyer
+            # paying before his first year. Who they are is decided by the payment record of the statement, the one
+            # function that says which payments it counts; after a year counted by the assigned month (#907) a payer
+            # whose payments that year credited is left out of it, one with a payment caught up from that year belongs
+            # to the statement as well, for the same reason.
+            scope_id = (await self._session.scalar(text(
+                "SELECT scope_id FROM accounting_scope_binding WHERE organization_id=:org AND settlement_run_id=:run"),
+                {"org": self._org_id, "run": subject.id}) if getattr(subject, '__tablename__', None) == 'settlement_run'
+                else subject.scope_id)
+            years = WegPaymentYearRepository(self._session, self._org_id)
+            previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
+            record = await years.payment_record(
+                subject.property_id, subject.period_start, subject.period_end,
+                previous=previous if previous is not None and previous.by_assigned_month else None,
+                unit_owners=unit_owners, plan_soll={})
+            owners.update(str(i) for i in record.payers)
         return owners
 
     async def bank_accounts(self, property_id):

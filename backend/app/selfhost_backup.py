@@ -1,7 +1,9 @@
 """Portable archive handling, invoked by self-host.sh inside the app image.
 
-The checkout supplies this source via python -c; the selected image must provide
-the app.deployment document helpers and release target. No host Python is needed.
+self-host.sh runs it from the selected image as python -m app.selfhost_backup
+(working directory /app); the image also provides the app.deployment document
+helpers and release target. No host Python and no host copy of this file is
+needed: a release ships no backend/.
 """
 from __future__ import annotations
 

@@ -60,7 +60,8 @@ it("sendet nur Vorschau bis zur expliziten Übernahme und meldet wiederholte Imp
   expect(screen.getByText(/Vorschau.*gekürzt/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Übernehmen" }));
   await screen.findByText("3 neue Umsätze importiert.");
-  expect(fetchMock.mock.calls.filter(([url]) => isTransactionList(url)).length).toBeGreaterThan(1);
+  // The banner and the revision bump commit together; the list reload is issued by the load effect, which flushes after the banner.
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => isTransactionList(url)).length).toBeGreaterThan(1));
   fireEvent.click(screen.getByRole("button", { name: "Vorschau erstellen" }));
   await screen.findByRole("heading", { name: "Importvorschau" });
   fireEvent.click(screen.getByRole("button", { name: "Übernehmen" }));
@@ -600,6 +601,25 @@ it("beschriftet die Eigentümer-Combobox exakt ohne Optionstexte", async () => {
   const select = screen.getByRole("combobox", { name: /^Eigentümer$/ });
   expect(select).toHaveAccessibleName("Eigentümer");
   expect(select).toHaveAttribute("aria-label", "Eigentümer");
+});
+
+it("nennt die Einheiten eines Eigentümers nur nach den gültigen Eigentümerzeilen, nicht nach der korrigierten", async () => {
+  const original = targets["/api/ownership"];
+  // The share of unit 1 was corrected: the mistaken row stays in the history beside its replacement.
+  targets["/api/ownership"] = [
+    { id: "mistaken", unit_id: "unit", owner_profile_id: "owner", valid_from: "2025-01-01", valid_to: null, mea_share: "30.000000", corrected_at: "2026-02-01T10:00:00Z", corrected_by_name: "Verwalter" },
+    { id: "replacement", unit_id: "unit", owner_profile_id: "owner", valid_from: "2025-01-01", valid_to: null, mea_share: "50.000000", corrected_at: null, corrected_by_name: null },
+  ];
+  try {
+    assignmentSetup({ ...warm, suggestions: [] });
+    fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
+    fireEvent.change(await screen.findByLabelText("Zahlungsart"), { target: { value: "HAUSGELD_VORSCHUSS" } });
+    const select = await screen.findByLabelText("Eigentümer");
+    await within(select).findByRole("option", { name: /Anna Muster/ });
+    expect(within(select).getAllByRole("option").map(option => option.textContent)).toEqual(["Eigentümer wählen", "Anna Muster · Einheit 1"]);
+  } finally {
+    targets["/api/ownership"] = original;
+  }
 });
 
 it("beschriftet die Zielart-Combobox exakt ohne Mietvertrags- und Eigentümeroptionen im Namen", async () => {

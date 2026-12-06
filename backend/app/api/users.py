@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -38,9 +39,18 @@ SIGNIN_ADDRESS_TAKEN = "Diese E-Mail-Adresse kann nicht verwendet werden."
 
 # Every refusal above is a probe of the sign-in addresses of the whole instance
 # (issue #562): after 20 refused creations within ten minutes the acting
-# administrator waits ten minutes. Documented constants, the same in both
+# administrator waits ten minutes. The invitation route (issue #940) counts its
+# refusals into the same count. Documented constants, the same in both
 # deployment modes; the IP and cleanup fields are unused by this scope.
 USER_CREATE_REFUSAL_RULES = RateLimitRules(
+    ip_failures=20, email_failures=20, window_minutes=10, lockout_minutes=10, lockout_multiplier=1,
+    max_lockout_minutes=10, lockout_decay_minutes=10, cleanup_every=100, cleanup_batch_size=100,
+)
+# The same refusals are counted per organization too (issue #974), so that further
+# administrator accounts cannot multiply the bound: administrators of one organization
+# share these 20 refusals within ten minutes. Its own constant, deliberately the same
+# numbers; the wait is the same ten minutes.
+USER_CREATE_ORGANIZATION_REFUSAL_RULES = RateLimitRules(
     ip_failures=20, email_failures=20, window_minutes=10, lockout_minutes=10, lockout_multiplier=1,
     max_lockout_minutes=10, lockout_decay_minutes=10, cleanup_every=100, cleanup_batch_size=100,
 )
@@ -197,28 +207,71 @@ def refusal(status_code: int, detail: str, headers: dict[str, str] | None = None
     return JSONResponse(status_code=status_code, content={"detail": detail}, headers=headers)
 
 
-async def admit_user_creation(
-    db: AsyncSession, auth: AuthContext, throttle: ThrottleRequest
-) -> tuple[ThrottleAttempt, JSONResponse | None]:
-    """Reserve one creation for the acting administrator; the wait when none is left.
+@dataclass
+class AddressAttempt:
+    """The counts one attempt to use a sign-in address holds: the administrator's and the organization's."""
+
+    reservations: list[ThrottleAttempt]
+
+    async def record_failure(self) -> None:
+        for reservation in self.reservations:
+            await reservation.record_failure()
+
+    async def refund_reservation(self) -> None:
+        for reservation in self.reservations:
+            await reservation.refund_reservation()
+
+
+def wait_response(waiting: list[ThrottleAttempt], wait_detail: str) -> JSONResponse:
+    """The 429 until every count that refuses has room again."""
+    seconds = 1
+    for attempt in waiting:
+        row = attempt.rows[0]
+        locked = row["locked_until"] is not None and row["locked_until"] > attempt.now
+        ends = row["locked_until"] if locked else row["window_start"] + timedelta(minutes=attempt.rules.window_minutes)
+        seconds = max(seconds, math.ceil((ends - attempt.now).total_seconds()))
+    return refusal(429, wait_detail, {"Retry-After": str(seconds)})
+
+
+async def admit_address_attempt(
+    db: AsyncSession, auth: AuthContext, throttle: ThrottleRequest, wait_detail: str = USER_CREATE_WAIT
+) -> tuple[AddressAttempt, JSONResponse | None]:
+    """Reserve one attempt to use a sign-in address; the wait when none is left.
+
+    Creating a user and inviting one are such attempts and share two counts: the
+    acting administrator's and the organization's (the administrator's colleagues
+    share the second), so that using both routes, or more administrator accounts,
+    does not multiply the bound.
 
     Runs on the request's own connection, under the organization's exclusive lock,
-    which also serializes the administrator's creations: a second pooled
-    connection while that one is held can deadlock the pool (issue #562).
-    The key is the administrator's user id, never the address: the wait is the
-    same for a taken, a foreign and a free address.
+    which also serializes the creations of the organization's administrators: a
+    second pooled connection while that one is held can deadlock the pool (issue
+    #562). Both reservations are taken under that one lock. The keys are the
+    administrator's user id and the organization of the session, never the address:
+    the wait is the same for a taken, a foreign and a free address.
+
+    A request that is answered with a wait refuses nothing a count is about, so it
+    gives back the reservation of every count that still had room and leaves only
+    the counts that refused it: one administrator who keeps asking cannot use up the
+    organization's count, nor the organization's wait the administrator's.
     """
-    attempt = await check_and_record(
-        db, throttle.scope, {"email": f"{auth.user_id}@user-create.invalid"},
-        USER_CREATE_REFUSAL_RULES, request_id=throttle.request_id,
-    )
-    if attempt.allowed:
-        return attempt, None
-    row = attempt.rows[0]
-    locked = row["locked_until"] is not None and row["locked_until"] > attempt.now
-    ends = row["locked_until"] if locked else row["window_start"] + timedelta(minutes=attempt.rules.window_minutes)
-    wait = max(1, math.ceil((ends - attempt.now).total_seconds()))
-    return attempt, refusal(429, USER_CREATE_WAIT, {"Retry-After": str(wait)})
+    reservations = [
+        await check_and_record(
+            db, throttle.scope, {"email": f"{auth.user_id}@user-create.invalid"},
+            USER_CREATE_REFUSAL_RULES, request_id=throttle.request_id,
+        ),
+        await check_and_record(
+            db, throttle.scope, {"email": f"{auth.organization_id}@user-create-organization.invalid"},
+            USER_CREATE_ORGANIZATION_REFUSAL_RULES, request_id=throttle.request_id,
+        ),
+    ]
+    waiting = [reservation for reservation in reservations if not reservation.allowed]
+    if not waiting:
+        return AddressAttempt(reservations), None
+    for reservation in reservations:
+        if reservation.allowed:
+            await reservation.refund_reservation()
+    return AddressAttempt(reservations), wait_response(waiting, wait_detail)
 
 
 async def add_user(db: AsyncSession, auth: AuthContext, body: UserCreate) -> User | None:
@@ -259,7 +312,7 @@ async def create_user(
     if body.role not in {r.value for r in Role}:
         raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
 
-    attempt, wait = await admit_user_creation(db, auth, throttle)
+    attempt, wait = await admit_address_attempt(db, auth, throttle)
     if wait is not None:
         return wait
     user = await add_user(db, auth, body)

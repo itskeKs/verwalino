@@ -39,6 +39,14 @@ function countLabel(count: number): string {
   return count === 1 ? "1 Zahlung" : `${count} Zahlungen`;
 }
 
+// What is left of an owner's year: months to book, months waiting on a draft, or "alle gebucht".
+function monthsLabel({ open, drafts }: { open: number; drafts: number }): string {
+  const parts = [];
+  if (open > 0) parts.push(`${open} offen`);
+  if (drafts > 0) parts.push(drafts === 1 ? "1 Entwurf" : `${drafts} Entwürfe`);
+  return parts.length > 0 ? parts.join(", ") : "alle gebucht";
+}
+
 function message(err: unknown): string {
   return err instanceof ApiError ? err.message : String(err);
 }
@@ -71,9 +79,14 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
   }, [open, rows, loadError, load]);
 
   const owners = useMemo(() => {
-    const open = new Map<string, number>();
-    for (const row of rows ?? []) open.set(row.owner_profile_id, (open.get(row.owner_profile_id) ?? 0) + (row.booked ? 0 : 1));
-    return [...open.entries()];
+    const counts = new Map<string, { open: number; drafts: number }>();
+    for (const row of rows ?? []) {
+      const count = counts.get(row.owner_profile_id) ?? { open: 0, drafts: 0 };
+      if (row.draft) count.drafts += 1;
+      else if (!row.booked) count.open += 1;
+      counts.set(row.owner_profile_id, count);
+    }
+    return [...counts.entries()];
   }, [rows]);
   const ownerRows = useMemo(() => (rows ?? []).filter(row => row.owner_profile_id === ownerId), [rows, ownerId]);
 
@@ -95,11 +108,11 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
 
   function selectAllOpen(selected: boolean) {
     setEntries(current => Object.fromEntries(Object.entries(current).map(([key, entry]) => [
-      key, ownerRows.some(row => monthKey(row) === key && row.booked) ? entry : { ...entry, selected },
+      key, ownerRows.some(row => monthKey(row) === key && (row.booked || row.draft)) ? entry : { ...entry, selected },
     ])));
   }
 
-  const openRows = ownerRows.filter(row => !row.booked && entries[monthKey(row)]);
+  const openRows = ownerRows.filter(row => !row.booked && !row.draft && entries[monthKey(row)]);
   const allSelected = openRows.length > 0 && openRows.every(row => entries[monthKey(row)].selected);
   const chosen = openRows.filter(row => entries[monthKey(row)].selected);
   const invalidKeys = new Set(chosen.filter(row => {
@@ -168,8 +181,8 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
                   Eigentümer
                   <select aria-label="Eigentümer" value={ownerId} onChange={e => { setOwnerId(e.target.value); setResult(null); setError(null); }}>
                     <option value="">-- Eigentümer wählen --</option>
-                    {owners.map(([id, openMonths]) => (
-                      <option key={id} value={id}>{ownerLabel(id)} – {openMonths > 0 ? `${openMonths} offen` : "alle gebucht"}</option>
+                    {owners.map(([id, count]) => (
+                      <option key={id} value={id}>{ownerLabel(id)} – {monthsLabel(count)}</option>
                     ))}
                   </select>
                 </label>
@@ -196,15 +209,21 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
                         return (
                           <tr key={key}>
                             <td>
-                              <input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked}
+                              <input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked || row.draft}
                                 onChange={e => update(key, { selected: e.target.checked })} />
                             </td>
                             <td>
                               <div>{label}</div>
-                              {row.booked && <span className="badge badge--confirmed">gebucht</span>}
+                              {(row.booked || row.draft) && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.25rem" }}>
+                                  {row.booked && <span className="badge badge--confirmed">gebucht</span>}
+                                  {row.draft && <span className="badge badge--draft">Entwurf</span>}
+                                </div>
+                              )}
                             </td>
                             <td>
-                              {!row.booked && (
+                              {row.draft && <span>Entwurf unter „Zahlungen“ buchen oder verwerfen</span>}
+                              {!row.booked && !row.draft && (
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
                                   <input type="text" inputMode="decimal" aria-label={`Betrag ${label}`} value={entry.amount}
                                     aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "6.5rem", fontSize: "0.9rem" }}

@@ -6,6 +6,7 @@ from app.models.cost_category import CostCategory
 from app.models.cost_entry import CostEntry
 from app.models.payment import Payment
 from app.repositories.base import TenantRepository
+from app.repositories.cost_chain import countable
 
 
 class DatevExportRepository:
@@ -23,7 +24,7 @@ class DatevExportRepository:
             Payment.reversed_by_id.is_(None), Payment.reverses_id.is_(None),
             Payment.value_date.between(start, end)).order_by(Payment.value_date, Payment.id))).all()
         cost_rows = (await self.session.scalars(costs._base_query().where(
-            CostEntry.property_id == property_id, CostEntry.status == 'confirmed', CostEntry.superseded_by_id.is_(None),
+            CostEntry.property_id == property_id, countable(),
             CostEntry.invoice_date.between(start, end)).order_by(CostEntry.invoice_date, CostEntry.id))).all()
         banks = (await self.session.execute(select(BankAccount.id, BankAccount.label).where(
             BankAccount.organization_id == self.org_id,

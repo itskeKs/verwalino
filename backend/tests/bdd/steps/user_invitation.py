@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from pytest_bdd import given, parsers, then, when
@@ -17,12 +18,28 @@ def invitation_mailbox(mailpit, monkeypatch):
     monkeypatch.setattr(settings, "public_host", "signup.example.test")
 
 
+def discard_invitation(email):
+    """Remove the invitation a scenario committed (#425).
+
+    The 0184 downgrade refuses to discard an invitation, so the whole-chain downgrade rehearsals that run later in the
+    same session would fail on it, whether the invitation is pending, revoked (that only marks it) or accepted. The row
+    is synthetic and this scenario made it: it goes with the scenario. The accepted colleague stays, like before."""
+    from tests.bdd.world import target_url
+
+    if target_url():
+        return
+    from tests.conftest import discard_user_invitations
+
+    discard_user_invitations(email)
+
+
 @when(parsers.parse('the administrator invites "{email}" as "{role}"'))
-def invite_user(world, email, role):
+def invite_user(world, request, email, role):
     # Accepted colleagues persist for the whole BDD session: the address must
     # be unique per scenario even though the feature text stays stable.
     local, domain = email.rsplit("@", 1)
     email = f"{local}-{uuid.uuid4().hex[:8]}@{domain}"
+    request.addfinalizer(lambda: discard_invitation(email))
     world.data["email"] = email
     world.data["invitee_role"] = role
     answer = world.send(
@@ -170,7 +187,7 @@ def invite_foreign_admin_address(world, organization):
 def refused_like_an_own_address(world):
     assert world.response.status_code == 409, world.describe_response()
     assert world.response.json() == {
-        "detail": "Diese E-Mail-Adresse wird bereits verwendet."
+        "detail": "Diese E-Mail-Adresse kann nicht verwendet werden."
     }
 
 
@@ -193,3 +210,81 @@ def invitee_signs_in(world):
     )
     assert answer.status_code == 200, world.describe_response()
     assert answer.json()["role"] == world.data["invitee_role"]
+
+
+def mails_to(mailpit, address):
+    """The messages in the test mailbox addressed to exactly this address."""
+    messages = mailpit.request("GET", "/api/v1/messages").json()["messages"]
+    return [m for m in messages if [recipient["Address"] for recipient in m["To"]] == [address]]
+
+
+@when(
+    parsers.parse(
+        'the administrator of "{organization}" invites a new address and sends the invitation again twice'
+    )
+)
+def invite_and_send_again_twice(world, request, organization):
+    email = f"mehrfach-{uuid.uuid4().hex[:8]}@example.test"
+    request.addfinalizer(lambda: discard_invitation(email))
+    world.data["email"] = email
+    administrator = world.administrator_of(organization)
+    invited = world.send(
+        administrator, "POST", "/api/users/invitations", json={"email": email, "role": "CLERK"}
+    )
+    assert invited.status_code == 201, world.describe_response()
+    for _ in range(2):
+        again = world.send(
+            administrator, "POST", f"/api/users/invitations/{invited.json()['id']}/resend"
+        )
+        assert again.status_code == 200, world.describe_response()
+
+
+@then(parsers.parse("the address has received {count:d} invitation mails"))
+def address_received_invitation_mails(world, mailpit, count):
+    address = world.data["email"]
+    mailpit.wait_for_message(address)
+    assert len(mails_to(mailpit, address)) == count
+
+
+@when(
+    parsers.parse(
+        'the administrator of "{organization}" invites that address and, for comparison, an address nobody invited'
+    )
+)
+def invite_that_address_and_a_fresh_one(world, request, organization):
+    fresh = f"unbekannt-{uuid.uuid4().hex[:8]}@example.test"
+    request.addfinalizer(lambda: discard_invitation(fresh))
+    administrator = world.administrator_of(organization)
+    world.data["comparing_administrator"] = administrator
+    world.data["fresh_email"] = fresh
+    world.data["same_answer"] = world.send(
+        administrator, "POST", "/api/users/invitations", json={"email": world.data["email"], "role": "CLERK"}
+    )
+    world.data["fresh_answer"] = world.send(
+        administrator, "POST", "/api/users/invitations", json={"email": fresh, "role": "CLERK"}
+    )
+
+
+@then("both invitations are answered and listed alike")
+def invitations_answered_and_listed_alike(world):
+    same, fresh = world.data["same_answer"], world.data["fresh_answer"]
+    assert (same.status_code, fresh.status_code) == (201, 201), world.describe_response()
+    assert sorted(same.headers) == sorted(fresh.headers)
+    assert sorted(same.json()) == sorted(fresh.json())
+    listing = world.look(world.data["comparing_administrator"], "/api/users/invitations")
+    assert listing.status_code == 200
+    rows = {item["email"]: item for item in listing.json()}
+    shown = [rows[world.data["email"]], rows[world.data["fresh_email"]]]
+    assert all(set(item) == set(same.json()) for item in shown)
+    assert all(item["last_sent_at"] is not None and item["role"] == "CLERK" for item in shown)
+    for item in shown:
+        validity = datetime.fromisoformat(item["expires_at"]) - datetime.fromisoformat(item["created_at"])
+        assert abs(validity - timedelta(hours=72)) < timedelta(seconds=1)
+
+
+@then("the address receives no fourth invitation mail")
+def address_receives_no_fourth_mail(world, mailpit):
+    # The comparison address was invited after this one: once its mail has arrived, the mail of
+    # this address, had it been sent, would be in the mailbox too.
+    mailpit.wait_for_message(world.data["fresh_email"])
+    assert len(mails_to(mailpit, world.data["email"])) == 3

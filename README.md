@@ -6,7 +6,7 @@
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-20232A?logo=react&logoColor=61DAFB" alt="React 19" /></a>
   <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" /></a>
   <a href="DEPLOY.md#portable-docker-first-installation"><img src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white" alt="Docker" /></a>
-  <!-- release badge: add https://img.shields.io/github/v/release/itskeKs/verwalino once a first tag exists -->
+  <a href="https://github.com/itskeKs/verwalino/releases/latest"><img src="https://img.shields.io/github/v/release/itskeKs/verwalino" alt="Latest release" /></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 > **Project status (2026-11-01): not working as intended.** Verwalino is in active
 > development and does not yet work end to end the way it should. Expect broken or
 > incomplete workflows; do not rely on it for real property management until this notice
-> is removed. The hosted instance and the v0.1.x releases exist to test the deployment
+> is removed. The hosted instance and the published releases exist to test the deployment
 > path, not the product. What exists and in which state: [docs/feature-status.md](docs/feature-status.md);
 > open work: [issues](https://github.com/itskeKs/verwalino/issues). A full functional
 > walkthrough of every screen and process follows once the open issues are fixed.
@@ -130,8 +130,8 @@ call. Details: [declaration imports](docs/operations/declaration-imports.md),
 
 Prerequisites: Linux or macOS, Bash, OpenSSL, Docker Engine 24 or later, and Compose 2.24 or later.
 
-**Install in one command** downloads the latest release, verifies its checksums and starts it
-(available once the first release with installer assets is published):
+**Install in one command** is the intended way to self-host: it downloads the latest release,
+verifies its checksums and starts it (published releases carry the installer assets):
 
 ```bash
 curl -fsSL https://github.com/itskeKs/verwalino/releases/latest/download/install.sh | bash -s --
@@ -155,6 +155,13 @@ signed in. There is no default password; the token expires after 24 hours, and
 `bash scripts/self-host.sh admin --org "Meine Hausverwaltung" --email admin@example.org`.
 For a new server with a domain, use `bash scripts/self-host.sh init --https <domain>`
 before the first start; DNS and public TCP ports 80/443 must be ready for Caddy.
+These are the two modes today: local HTTP and HTTPS with the bundled Caddy. A mode for an installation
+behind a reverse proxy you already run is planned
+([#882](https://github.com/itskeKs/verwalino/issues/882)).
+An installation made by `install.sh` of a release up to v0.5.0 needs a fixed helper (`scripts/self-host.sh`) or a workaround before `backup`,
+`restore` and `update` work; read
+[Installations made with a release up to v0.5.0](DEPLOY.md#installations-made-with-a-release-up-to-v050)
+first.
 Back up with `bash scripts/self-host.sh backup [--out DIR]` and recover with `stop`, then
 `restore FILE [--yes]`; keep `.env.selfhost` separately
 ([backup and restore](DEPLOY.md#portable-backup-and-restore)).
@@ -171,8 +178,10 @@ voucher processing always works. An optional inbox worker (compose profile `inbo
 processes intake documents locally; see [DEPLOY.md](DEPLOY.md#inbox-worker) and the
 [inbox review chain](docs/operations/inbox-review-chain.md). Database and documents live in named volumes:
 back up the private configuration, database, and documents together. A signed
-multi-arch image on `ghcr.io/itskeks/verwalino` is prepared but not published yet;
-this is not yet a general production release. See
+multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
+The clean-host acceptance of this path, started from `install.sh` on a fresh VM, is not claimed yet
+([#6](https://github.com/itskeKs/verwalino/issues/6)), and this is not yet a general production
+release. See
 [portable installation](DEPLOY.md#portable-docker-first-installation) for HTTPS,
 image verification and selection, operation, backups, and the remaining
 acceptance limits.

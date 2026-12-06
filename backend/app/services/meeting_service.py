@@ -7,7 +7,7 @@ M8 is primarily CRUD + an append-only register with sequencing.
 
 Lifecycle:
   Meeting: PLANNED -> HELD (one-way; a HELD meeting cannot revert).
-  Register entry: immutable from INSERT (ADR-0011 trigger).
+  Register entry: only for a resolution of a HELD meeting; immutable from INSERT (ADR-0011 trigger).
 
 [section 18/fachlich] Ladungsfristen, Stimmrechtsausschlüsse, and automatic
 majority enforcement are NOT implemented. The result (ANGENOMMEN/ABGELEHNT)
@@ -410,10 +410,12 @@ class MeetingService:
         self,
         resolution_id: uuid.UUID,
     ) -> ResolutionRegisterEntry:
-        """Enter a resolution into the Beschluss-Sammlung.
+        """Enter a resolution of a held meeting into the Beschluss-Sammlung.
 
         Assigns the next sequential number for the property. The UNIQUE
         constraint prevents duplicates; on collision the caller must retry.
+        The entry is immutable and freezes the meeting's date and place, which a
+        planned meeting can still change, so the meeting must be held (409).
         """
         await self.require_source_access("resolution", resolution_id, "approve")
         resolution = await self._resolutions.get_by_id(resolution_id)
@@ -432,6 +434,15 @@ class MeetingService:
         meeting = await self._meetings.get_by_id(resolution.meeting_id)
         if meeting is None:
             raise HTTPException(status_code=404, detail="Meeting not found")
+        if meeting.status != "HELD":
+            raise HTTPException(status_code=409, detail={
+                "code": "meeting_not_held",
+                "message": (
+                    "Der Beschluss kann noch nicht in die Beschluss-Sammlung übernommen werden: "
+                    "Die Versammlung ist noch nicht durchgeführt. Ein Eintrag ist unveränderlich und hält "
+                    "Datum und Ort der Versammlung fest. Markieren Sie die Versammlung zuerst als durchgeführt."
+                ),
+            })
 
         # Next sequence number (within the same transaction)
         seq = await self._register.next_sequence_number(meeting.property_id)

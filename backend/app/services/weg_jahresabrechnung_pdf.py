@@ -24,6 +24,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.core.pdf import render_pdf
+from app.engine.reserve_ledger import reserve_credited_in_full
 from app.models.settlement_line import SettlementLine
 from app.models.settlement_run import SettlementRun
 from app.services.weg_owner_balance import owner_balance_results, recipients_of_the_day_apply
@@ -159,6 +160,8 @@ def build_weg_jahresabrechnung_html(
         per_owner.setdefault(str(ln.addressee_owner_profile_id), []).append(ln)
 
     owner_blocks = []
+    # Every owner of a unit of the property at any time, as the statement froze the ownership history (#917).
+    owners_ever = {p['owner_profile_id'] for p in ((run.snapshot_payload or {}).get('inputs') or {}).get('owner_periods', [])}
     balances = {o['owner_profile_id']: o for o in owner_balance_results(run.snapshot_payload, recipients, resolution_date)}
     recipient_names = {str(r.owner_profile_id): r.owner_name for r in recipients or ()}
     if on_the_day:
@@ -228,11 +231,30 @@ def build_weg_jahresabrechnung_html(
                 )
         balance_section = ''
         if balance:
+            engine_version = (run.snapshot_payload or {}).get('engine_version')
             reserve_payment_source = (
                 'Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits '
                 'durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. '
-                if _engine_version_at_least((run.snapshot_payload or {}).get('engine_version'), 'm4.4.0') else '')
+                if _engine_version_at_least(engine_version, 'm4.4.0') else '')
+            # A statement that follows a year counted by the assigned month says so (#907, m4.16.0).
+            transition = ((run.snapshot_payload or {}).get('inputs') or {}).get('payment_transition')
+            # From m4.17.0 an owner of the unit at another time, with no unit and no Soll in the period, has his reserve
+            # payments credited in full (#917); the same decision as the paid Hausgeld, read from the frozen payload. After a
+            # year counted by the assigned month that year's credit stays out, which the sentence says.
+            if _engine_version_at_least(engine_version, 'm4.17.0') and reserve_credited_in_full(
+                    holds_unit=bool(balance['ownership_periods']), ever_owned=owner_id in owners_ever,
+                    plan_soll=Decimal(balance['plan_soll'] or '0.00')):
+                reserve_payment_source = (
+                    'Bei einem Eigentümer ohne Einheit im Abrechnungszeitraum zählen gesondert gebuchte '
+                    'Rücklagenzahlungen voll'
+                    + (', soweit die Abrechnung des vorherigen Zeitraums sie nicht bereits berücksichtigt hat' if transition else '')
+                    + '; kein Hausgeld-Soll begrenzt sie. ')
             levy_block = 'levy_soll' in balance
+            transition_note = (
+                f"Die Abrechnung für den vorherigen Zeitraum {_date(transition['previous_period']['start'])} bis "
+                f"{_date(transition['previous_period']['end'])} zählte Zahlungen nach dem zugeordneten Monat: Was sie "
+                'bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere '
+                'Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden. ' if transition else '')
             # From m4.12.0 the statement counts a payment in the year it was received, not by its assigned month (#904).
             by_value_date = _engine_version_at_least((run.snapshot_payload or {}).get('engine_version'), 'm4.12.0')
             hausgeld_basis = 'nach Wertstellung' if by_value_date else 'Periodenzuordnung'
@@ -301,6 +323,7 @@ def build_weg_jahresabrechnung_html(
                     'Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum '
                     f'({hausgeld_basis}, einschließlich Erstattungen). '
                     f'{reserve_payment_source}'
+                    f'{transition_note}'
                     'Offene oder ungebuchte Zahlungen zählen nicht. '
                     'Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>'
                     f'{levy_source}'
@@ -317,10 +340,16 @@ def build_weg_jahresabrechnung_html(
             f"<th>Kostenart</th><th>Schluessel</th><th class='num'>Gesamtkosten</th>"
             f"<th>Anteil (Basis)</th><th>Zeitanteil</th><th class='num'>Ihr Betrag</th>"
             f"</tr></thead><tbody>{''.join(rows)}</tbody></table>")
+        # From m4.15.0 a cost belongs to the year it was paid (#903); statements of an earlier engine show no such sentence.
+        cost_rule = (
+            '<p>Kosten werden im Jahr der Zahlung berücksichtigt (Wertstellung des Bankumsatzes oder vom Verwalter '
+            'erklärtes Zahlungsdatum, je Zeile angegeben); Heizung und Warmwasser (zentral) folgen ihrem '
+            'Verbrauchszeitraum, ihr Zeitanteil steht in der Spalte „Zeitanteil“.</p>'
+            if not no_costs and _engine_version_at_least((run.snapshot_payload or {}).get('engine_version'), 'm4.15.0') else '')
         owner_blocks.append(
             f"<div class='owner-block'>"
             f"<div class='owner-name'>{_esc(owner_name)}</div>"
-            f"{cost_table}{balance_section}</div>"
+            f"{cost_table}{cost_rule}{balance_section}</div>"
         )
 
     # Object-wide reserve development table.

@@ -14,7 +14,9 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from app.engine.payment_record import entries_payload
 from app.engine.types import (
+    CHARGE_PAYMENT_YEAR,
     AssetReportResult,
     EngineResult,
     PlanResult,
@@ -24,6 +26,8 @@ from app.engine.types import (
     WegSettlementInput,
     WirtschaftsplanInput,
 )
+
+from app.engine.weg import payment_year_charge
 
 MONEY = Decimal("0.01")
 QUOTA = Decimal("0.000001")
@@ -353,6 +357,20 @@ def build_weg_snapshot_payload(
                     "owner_distribution_key": p.owner_distribution_key,
                     "cost_group": p.cost_group,
                     "reserve_relevant": p.reserve_relevant,
+                    # A position charged by its payment (#903, engine m4.15.0) freezes what later statements need:
+                    # what was paid in the period, the declared part, what it caught up from closed years, the
+                    # reserve financing deducted and what the statements before had charged. A position charged by its service period has none.
+                    **({
+                        "charge_basis": p.charge_basis,
+                        "paid_in_period": _m(p.paid_in_period),
+                        "declared_in_period": _m(p.declared_in_period),
+                        "caught_up": _m(p.caught_up),
+                        "reserve_deducted": _m(payment_year_charge(p)[1]),
+                        "evidence_dates": [d.isoformat() for d in p.evidence_dates],
+                        "declared_date": p.declared_date.isoformat() if p.declared_date else None,
+                        "charged_before": _m(p.charged_before),
+                        "reserve_deducted_before": _m(p.reserve_deducted_before),
+                    } if p.charge_basis == CHARGE_PAYMENT_YEAR else {}),
                     "external_amounts": [
                         {
                             "unit_id": str(e.unit_id),
@@ -429,6 +447,16 @@ def build_weg_snapshot_payload(
                 }
                 for a in sorted(inp.levy_paid, key=lambda a: str(a.owner_profile_id))
             ]} if inp.levy_paid else {}),
+            # The year before counted owner payments by the assigned month (#907, engine m4.16.0): its period. The key
+            # joins the payload of every statement that follows such a year, whether or not a payment was carried over
+            # from it, and of no other statement, so no other digest moves.
+            **({"payment_transition": {
+                "previous_period": {"start": inp.previous_period[0].isoformat(), "end": inp.previous_period[1].isoformat()},
+            }} if inp.previous_period else {}),
+            # The payments and Stornos the statement counted, per owner (engine m4.18.0, ADR 0018): `paid_advances` and
+            # `levy_paid` are the sums of their `paid` and `levy`. Always present, `[]` when it counted none; absent in
+            # the payload of every statement of an older engine, which is never rewritten.
+            "payment_record": entries_payload(inp.payment_record),
             "reserve": {
                 "opening_balance": _m(inp.reserve.opening_balance),
                 "withdrawals_total": _m(inp.reserve.withdrawals_total),

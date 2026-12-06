@@ -21,6 +21,7 @@ from app.core.tenant import (
     require_write_dep,
 )
 from app.core.database_refusal import violates
+from app.core.mea_notation import THOUSANDS_DOT
 from app.core.live_principal import get_live_member_db, get_live_writer_db
 from app.services.history_source_access import require_history_prepare
 from app.core.temporal import (
@@ -174,12 +175,18 @@ def _corrected_share(value: str | None, code: str = "ownership_correction_share"
     The decimal comma is read as typed in the form; `code` names the refusal of the route that asks.
 
     The checks run on the rounded value: 999999,9999999 would store as 1000000, 0,0000001 as 0, and
-    50,0000001 on a row of 50 changes nothing.
+    50,0000001 on a row of 50 changes nothing. A dot that can be a thousands dot ("1.000") is refused.
     """
     if value is None or not value.strip():
         return None
+    typed = value.strip()
+    if THOUSANDS_DOT.fullmatch(typed):
+        raise _correction_refusal(422, code,
+            f"Der MEA-Anteil „{typed}“ ist nicht eindeutig. Schreiben Sie {typed.replace('.', '')}, "
+            f"wenn der Punkt ein Tausenderpunkt ist, oder {typed.replace('.', ',')} mit Dezimalkomma, "
+            "wenn er ein Dezimalpunkt ist.")
     try:
-        share = Decimal(value.strip().replace(",", "."))
+        share = Decimal(typed.replace(",", "."))
         share = share.quantize(SHARE_STEP, rounding=ROUND_HALF_UP) if share.is_finite() and share.adjusted() < 7 else None
     except InvalidOperation:
         share = None

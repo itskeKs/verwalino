@@ -8,6 +8,7 @@ import secrets
 import smtplib
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import formatdate
@@ -34,12 +35,12 @@ from app.api.password_reset import (
     RECIPIENT_RULES,
     cleanup_expired_requests,
 )
-from app.api.users import user_admin_db
+from app.api.users import SIGNIN_ADDRESS_TAKEN, admit_address_attempt, refusal, user_admin_db
 from app.core import rate_limit
 from app.core.config import settings
 from app.core.db import get_session_factory
 from app.core.deployment_policy import get_deployment_policy
-from app.core.rate_limit import ThrottleRequest, check_and_record, throttled
+from app.core.rate_limit import ThrottleAttempt, ThrottleRequest, check_and_record, throttled
 from app.core.rbac import Role
 from app.core.security import hash_password, normalize_email, validate_new_password
 from app.core.tenant import AuthContext, require_admin_dep
@@ -53,6 +54,8 @@ logger = logging.getLogger(__name__)
 
 # One documented validity for the single-use link (owner decision on #135).
 INVITATION_VALID_HOURS = 72
+# The wait of the shared refusal count of issue #562 (see api/users.py), worded for this form.
+USER_INVITE_WAIT = "Zu viele abgelehnte Versuche, einen Benutzer einzuladen. Bitte versuchen Sie es später erneut."
 PENDING = "accepted_at IS NULL AND revoked_at IS NULL"
 OPEN = PENDING + " AND expires_at > now()"
 
@@ -179,10 +182,27 @@ async def build_invitation_mail(
     return message
 
 
+@dataclass
+class Admission:
+    """What admitting one invitation or resend reserved.
+
+    The caller is told only what `own` says: its organization's sends to this address
+    (issue #969). `shared` is the bound of mails a recipient gets across all
+    organizations; it decides alone whether the mail goes out (`mail`), never the answer,
+    and nothing else of the request differs when the mail is held back.
+    """
+
+    own: ThrottleAttempt
+    own_hash: bytes
+    shared: ThrottleAttempt
+    shared_hash: bytes
+    mail: bool
+
+
 async def recipient_admission(
-    db: AsyncSession, email: str, throttle: ThrottleRequest
-) -> tuple[object, bytes]:
-    """IP window, per-recipient serialization and recipient window, in order."""
+    db: AsyncSession, auth: AuthContext, email: str, throttle: ThrottleRequest
+) -> Admission:
+    """IP window, the organization's window for the address, per-recipient serialization and the recipient window."""
     attempt = await check_and_record(
         db,
         throttle.scope,
@@ -194,39 +214,72 @@ async def recipient_admission(
         raise HTTPException(
             429, "Zu viele Einladungen. Bitte versuchen Sie es später erneut."
         )
-    recipient_hash = rate_limit.key_hash("user_invitation_recipient", "email", email)
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
-        {"key": "invite-recipient:" + recipient_hash.hex()},
-    )
-    recipient_attempt = await check_and_record(
+    # What the caller is told counts the sends of its own organization to the address
+    # alone, so that no organization learns of another's invitations or can use up
+    # the window of another's. The organization is the one of the session.
+    own_key = f"{auth.organization_id}:{email}"
+    own_attempt = await check_and_record(
         db,
-        "user_invitation_recipient",
-        {"email": email},
+        "user_invitation_organization",
+        {"email": own_key},
         RECIPIENT_RULES,
         request_id=throttle.request_id,
     )
-    if not recipient_attempt.allowed:
+    if not own_attempt.allowed:
         raise HTTPException(
             429,
             "Zu viele Einladungen für diese Adresse. "
             "Bitte versuchen Sie es später erneut.",
         )
-    return recipient_attempt, recipient_hash
+    recipient_hash = rate_limit.key_hash("user_invitation_recipient", "email", email)
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
+        {"key": "invite-recipient:" + recipient_hash.hex()},
+    )
+    # The recipient's bound across organizations only holds the mail back: the
+    # answer is the one of an accepted invitation (issue #969). A held-back send
+    # is no mail, so it leaves no count, and cannot prolong the hold.
+    async with db.begin_nested() as reservation:
+        recipient_attempt = await check_and_record(
+            db,
+            "user_invitation_recipient",
+            {"email": email},
+            RECIPIENT_RULES,
+            request_id=throttle.request_id,
+        )
+        if not recipient_attempt.allowed:
+            await reservation.rollback()
+    if not recipient_attempt.allowed:
+        logger.info(
+            "Invitation mail held back by the recipient window request_id=%s",
+            throttle.request_id,
+        )
+    return Admission(
+        own_attempt,
+        rate_limit.key_hash("user_invitation_organization", "email", own_key),
+        recipient_attempt,
+        recipient_hash,
+        recipient_attempt.allowed,
+    )
 
 
-async def record_send(
-    db: AsyncSession, recipient_attempt: object, recipient_hash: bytes
-) -> None:
-    await recipient_attempt.record_failure()
+async def record_send(db: AsyncSession, attempt: ThrottleAttempt, key: bytes) -> None:
+    await attempt.record_failure()
     # Keep a partial count until a full quiet hour; like the password reset.
     await db.execute(
         text(
             "UPDATE public.auth_throttle SET window_start=updated_at "
             "WHERE key_kind='email' AND key_hash=:key"
         ),
-        {"key": recipient_hash},
+        {"key": key},
     )
+
+
+async def record_sends(db: AsyncSession, admission: Admission) -> None:
+    """Count the send for the caller's organization, and for the recipient only when a mail goes out."""
+    await record_send(db, admission.own, admission.own_hash)
+    if admission.mail:
+        await record_send(db, admission.shared, admission.shared_hash)
 
 
 def invitation_out(row) -> InvitationOut:
@@ -263,6 +316,7 @@ async def create_invitation(
     auth: AuthContext = Depends(require_admin_dep),
     db: AsyncSession = Depends(user_admin_db),
     throttle: ThrottleRequest = Depends(throttled("user_invitation")),
+    refusals: ThrottleRequest = Depends(throttled("user_create_refusal")),
 ):
     if body.role not in {role.value for role in Role}:
         raise HTTPException(status_code=422, detail=f"Ungültige Rolle: {body.role}")
@@ -270,14 +324,21 @@ async def create_invitation(
         raise HTTPException(
             409, "Einladungen sind ohne konfigurierten E-Mail-Versand nicht verfügbar."
         )
-    recipient_attempt, recipient_hash = await recipient_admission(
-        db, body.email, throttle
-    )
+    # A taken address is refused before the recipient and IP windows reserve
+    # anything: a refusal sends no mail, so it must not use up those windows, and
+    # its answer is returned, not raised, so that its count commits (issue #940).
+    attempt, wait = await admit_address_attempt(db, auth, refusals, USER_INVITE_WAIT)
+    if wait is not None:
+        return wait
     taken = await db.scalar(
         text("SELECT public.signup_email_registered(:email)"), {"email": body.email}
     )
     if taken:
-        raise HTTPException(409, "Diese E-Mail-Adresse wird bereits verwendet.")
+        await attempt.record_failure()
+        return refusal(409, SIGNIN_ADDRESS_TAKEN)
+    # A free address refunds its own reservation and keeps the earlier refusals.
+    await attempt.refund_reservation()
+    admission = await recipient_admission(db, auth, body.email, throttle)
     existing = (
         await db.execute(
             text(
@@ -312,7 +373,7 @@ async def create_invitation(
                 },
             )
         ).one()
-        await record_send(db, recipient_attempt, recipient_hash)
+        await record_sends(db, admission)
         await audit_invitation(
             db,
             auth,
@@ -323,7 +384,8 @@ async def create_invitation(
         message = await build_invitation_mail(
             db, auth, token=token, recipient=row.email
         )
-        background.add_task(submit_invitation_mail, message)
+        if admission.mail:
+            background.add_task(submit_invitation_mail, message)
         background.add_task(cleanup_expired_requests)
         return invitation_out(row)
     row = (
@@ -343,7 +405,7 @@ async def create_invitation(
             },
         )
     ).one()
-    await record_send(db, recipient_attempt, recipient_hash)
+    await record_sends(db, admission)
     await audit_invitation(
         db,
         auth,
@@ -352,7 +414,8 @@ async def create_invitation(
         {"after": {"role": row.role}},
     )
     message = await build_invitation_mail(db, auth, token=token, recipient=row.email)
-    background.add_task(submit_invitation_mail, message)
+    if admission.mail:
+        background.add_task(submit_invitation_mail, message)
     background.add_task(cleanup_expired_requests)
     return invitation_out(row)
 
@@ -398,7 +461,7 @@ async def resend_invitation(
     email = await db.scalar(
         text("SELECT email FROM user_invitation WHERE id=:id"), {"id": invitation_id}
     )
-    recipient_attempt, recipient_hash = await recipient_admission(db, email, throttle)
+    admission = await recipient_admission(db, auth, email, throttle)
     token = secrets.token_hex(32)
     row = (
         await db.execute(
@@ -417,7 +480,7 @@ async def resend_invitation(
             },
         )
     ).one()
-    await record_send(db, recipient_attempt, recipient_hash)
+    await record_sends(db, admission)
     await audit_invitation(
         db,
         auth,
@@ -426,7 +489,8 @@ async def resend_invitation(
         {"after": {"role": row.role}},
     )
     message = await build_invitation_mail(db, auth, token=token, recipient=row.email)
-    background.add_task(submit_invitation_mail, message)
+    if admission.mail:
+        background.add_task(submit_invitation_mail, message)
     return invitation_out(row)
 
 

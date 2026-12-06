@@ -19,6 +19,7 @@ from app.main import app
 from app.models.ownership_history import OwnershipHistory
 from app.repositories.ownership_history_repo import OwnershipHistoryRepository
 from tests.conftest import MIGRATOR_SYNC_URL
+from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture
 
 pytestmark = pytest.mark.asyncio
@@ -68,6 +69,7 @@ def seed_financial_inputs(world):
                 365,'MEA','MEA','NICHT_UMLAGEFAEHIG','confirmed','MANUAL',now(),%(actor)s
             FROM cost_category WHERE code='WEG_VERWALTERKOSTEN' AND plan_version=1""", params)
         assert cur.rowcount == 1
+        pay_cost_sync(cur, world["cost"], date(2026, 6, 3))  # charged in the year it was paid (#903)
 
 
 def ownership_client(world, actor="user_a_admin_id"):
@@ -121,6 +123,18 @@ async def test_patch_end_persists_exclusive_bound_and_successor(client_a_admin, 
     response = await client_a_admin.get("/api/ownership", params={"unit_id": w["unit"]})
     assert response.status_code == 200, response.text
     assert response.json() == [{**seller, "valid_to": "2026-06-30"}, buyer]
+
+
+async def test_co_owners_of_one_start_date_come_back_by_ascending_id(ownership_world):
+    w = ownership_world
+    keys = sorted((uuid.uuid4(), uuid.uuid4()), reverse=True)  # inserted largest first
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        for key, owner in zip(keys, ("seller", "buyer")):
+            cur.execute("""INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from,mea_share)
+                VALUES (%s,%s,%s,%s,'2026-01-01',0.5)""", (str(key), str(w["org_a_id"]), w["unit"], w[owner]))
+    async with get_tenant_session(w["org_a_id"]) as db:
+        history = await OwnershipHistoryRepository(db, w["org_a_id"]).list_by_unit(uuid.UUID(w["unit"]))
+    assert [row.id for row in history] == sorted(keys)
 
 
 async def finalize_plan(api, w, *, planned_amount="365.00"):
@@ -231,8 +245,9 @@ async def test_real_annual_weg_settlement_gives_the_whole_year_to_the_owner_on_t
     cost_lines = {line["addressee_owner_profile_id"]: line for line in data["lines"]
                   if line["cost_category_code"] == "WEG_VERWALTERKOSTEN"}
     assert set(cost_lines) == {w["buyer"]}
-    assert cost_lines[w["buyer"]]["time_share_days"] == 365
-    assert cost_lines[w["buyer"]]["time_share_total_days"] == 365
+    # The cost is charged in the year it was paid (#903): no days, the note names the payment.
+    assert cost_lines[w["buyer"]]["time_share_days"] is None
+    assert "gezahlt am 03.06.2026" in cost_lines[w["buyer"]]["note"]
     response = await api.post(f"/api/weg-settlements/{run}/finalize", json=values)
     assert response.status_code == 200, response.text
     frozen = response.json()
@@ -739,7 +754,8 @@ async def test_a_row_can_be_corrected_twice_through_its_replacement(client_a_adm
     ({"valid_from": "2026-07-01"}, 422, "ownership_correction_period"),
     ({"valid_from": "2027-01-01"}, 422, "ownership_correction_period"),
     *[({"mea_share": share}, 422, "ownership_correction_share")
-      for share in ("abc", "0", "-5", "1000000", "NaN", "Infinity", "1,2,3", "999999,9999999", "0,0000001")],
+      for share in ("abc", "0", "-5", "1000000", "NaN", "Infinity", "1,2,3", "999999,9999999", "0,0000001",
+                    "1.000", "12.500", "999.999")],  # #1037: a dot that can be a thousands dot
 ])
 async def test_a_refused_correction_names_its_reason_and_changes_nothing(
     client_a_admin, ownership_world, changes, status, code,
@@ -762,6 +778,19 @@ async def test_a_share_that_rounds_to_the_stored_one_is_unchanged_not_a_new_row(
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["code"] == "ownership_correction_unchanged"
     assert await history(api, w) == before
+
+
+async def test_a_share_as_the_api_returns_it_is_accepted_back_in_a_correction(client_a_admin, ownership_world):
+    """The six decimals the API returns ("12.125000", "300.000000") stay decimals, so a client may send them back (#1037)."""
+    w, api = ownership_world, client_a_admin
+    row = await create_owner(api, w, "buyer", mea_share="12,125")
+    assert row["mea_share"] == "12.125000"
+    again = await correct(api, row, mea_share=row["mea_share"], valid_from="2026-02-01")
+    assert again.status_code == 201, again.text
+    assert again.json()["mea_share"] == "12.125000"
+    big = await correct(api, again.json(), mea_share="300.000000", valid_from="2026-03-01")
+    assert big.status_code == 201, big.text
+    assert big.json()["mea_share"] == "300.000000"
 
 
 async def test_a_blank_share_and_a_decimal_comma_are_accepted(client_a_admin, ownership_world):
@@ -874,7 +903,10 @@ async def test_corrections_apply_to_the_next_settlement_and_never_change_a_final
     assert (await correct(api, buyer, mea_share="25")).status_code == 201
     assert (await api.get(f"/api/weg-settlements/{run}")).json() == frozen
     assert (await api.get(f"/api/weg-settlements/{run}/pdf")).content == pdf
-    second = await new_settlement(api, w, plan)
+    # A second statement of the period is refused (#1067); the correction of the finalized one is the next computation.
+    corrected = await api.post(f"/api/settlements/{run}/correction")
+    assert corrected.status_code == 201, corrected.text
+    second = corrected.json()["id"]
     statement = await run_settlement(api, w, second)
     assert statement.status_code == 200, statement.text
     assert owner_costs(statement.json(), w) == {"seller": Decimal("273.75"), "buyer": Decimal("91.25")}
@@ -1021,9 +1053,9 @@ async def test_hausgeld_soll_follows_the_corrected_start_date(client_a_admin, ow
 # corrected row that a levy allocation or a snapshot points to. A new function that reads the table
 # has to be put in one of the two sets, which is the review of that choice.
 # guard_settlement_run_recipient (migration 0218) takes the owners of a unit on the day of a resolution from uncorrected rows.
-# guard_special_levy and validate_special_levy_total (migration 0191) accept a corrected row only for the rows of
-# a levy's creation or import, which point at the row the levy was calculated from, and refuse it for a moved
-# allocation. report_scope_source_access (migration 0193) names the properties an owner holds units of now; a levy
+# guard_special_levy and validate_special_levy_total (migrations 0191, 0219) accept a corrected row only for the rows
+# of a levy's creation or import whose correction came at or after the levy, which point at the row the levy was
+# calculated from, and refuse it for a moved allocation. report_scope_source_access (migration 0193) names the properties an owner holds units of now; a levy
 # whose share a corrected row still carries is found through the owner's allocation.
 SKIPS_CORRECTED_ROWS = {"guard_settlement_run_recipient", "guard_special_levy", "payment_computation_context_valid",
                         "report_scope_source_access", "reserve_contribution_headroom", "validate_dunning_context",

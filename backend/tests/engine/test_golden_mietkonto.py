@@ -32,7 +32,9 @@ from app.engine.mietkonto import (
     PT_HK_VORAUSZAHLUNG,
     PT_KALTMIETE,
     PT_NK_VORAUSZAHLUNG,
+    RentChangeInput,
     account_statement,
+    deposit_statement,
     derive_advance_total,
     owner_expected_charges,
     tenant_expected_charges,
@@ -177,7 +179,7 @@ def test_annual_advance_remainder_preserves_the_two_booked_attributions(combined
     assert first_credit.unallocated_amount + second_credit.unallocated_amount == Decimal("0.01")
 
 
-def test_reversing_combined_bookings_preserves_the_unsigned_floor_after_a_december_credit():
+def test_reversing_combined_bookings_after_a_december_credit_is_taken_from_the_statement_that_follows():
     combined = [
         replace(_pay(1, PT_NK_VORAUSZAHLUNG, "2880.00"), combined_advance=True),
         replace(_pay(2, PT_NK_VORAUSZAHLUNG, "0.01", direction="OUT"), combined_advance=True),
@@ -190,9 +192,14 @@ def test_reversing_combined_bookings_preserves_the_unsigned_floor_after_a_decemb
     january_to_november, = mietkonto.derive_advance_credits_for_period(
         [*reversed_combined, unallocated], filt, YEAR_START, date(2025, 11, 30), finalized_credits=(december,))
 
-    assert january_to_november.amount == Decimal("0.00")
+    # Only the 0.01 paid without an allocation is left of what was paid; December froze 240.00 (239.99 and that 0.01),
+    # so January to November takes back the 239.99 of the combined payments that were reversed (#966).
+    assert january_to_november.amount == Decimal("-239.99")
+    assert january_to_november.combined_amount == Decimal("-239.99")
+    assert january_to_november.unallocated_amount == Decimal("0.00")
     assert december.amount == Decimal("240.00")
     assert Decimal("0.00") <= december.unallocated_amount <= Decimal("0.01")
+    assert december.amount + january_to_november.amount == Decimal("0.01")
 
 
 @pytest.mark.parametrize("month,amount,first_end,lease_end,frozen,expected", [
@@ -918,6 +925,25 @@ class TestGoldenRentChanges:
             actual = tenant_expected_charges(varied, date(2026, 3, 1), date(2026, 3, 31))
             assert [c.amount for c in actual] == [(n / 31).quantize(Decimal("0.01")) for n in numerators]
 
+    def test_a_rent_change_that_lands_on_a_half_cent_rounds_commercially(self):
+        # February 2026 has 28 days; the rates change on the 15th, so 14 days run at the old and 14 at the new rate.
+        #   rent:    (14 * 650.00 + 14 * 700.01) / 28 = 18900.14 / 28 = 675.005 -> 675.01
+        #   NK:      (14 * 100.00 + 14 * 100.01) / 28 = 2800.14 / 28  = 100.005 -> 100.01
+        #   heating: (14 *  50.00 + 14 *  50.01) / 28 = 1400.14 / 28  =  50.005 ->  50.01
+        # Each is exactly half a cent after an even digit, so half-even rounding would give .00 instead of .01.
+        lc = LeaseChargeInput(_U(21), date(2026, 1, 1), None, Decimal("650.00"), Decimal("100.00"),
+            (RentChangeInput(date(2026, 2, 15), Decimal("700.01"), Decimal("100.01"), Decimal("50.01")),),
+            heating_advance_payment=Decimal("50.00"))
+        charges = tenant_expected_charges(lc, date(2026, 1, 1), date(2026, 3, 31))
+        assert [(c.period_month, c.payment_type, c.amount) for c in charges] == [
+            (month, kind, Decimal(amount))
+            for month, rent, nk, hk in [(1, "650.00", "100.00", "50.00"), (2, "675.01", "100.01", "50.01"),
+                                        (3, "700.01", "100.01", "50.01")]
+            for kind, amount in [(PT_KALTMIETE, rent), (PT_NK_VORAUSZAHLUNG, nk), (PT_HK_VORAUSZAHLUNG, hk)]
+        ]
+        # The statement's Soll is the sum of the three months: 800.00 + 825.03 + 850.03.
+        assert account_statement(charges, []).soll_total == Decimal("2475.06")
+
     @pytest.mark.parametrize("field", ["base_rent", "advance_payment"])
     @pytest.mark.parametrize("invalid", [1.5, "1.00", Decimal("-0.01"), Decimal("NaN"), Decimal("Infinity"), Decimal("0.001")])
     def test_rate_validation(self, field, invalid):
@@ -925,6 +951,19 @@ class TestGoldenRentChanges:
         values[field] = invalid
         with pytest.raises((TypeError, ValueError)):
             mietkonto.RentChangeInput(**values)
+
+
+def test_deposit_figures_round_half_cents_away_from_zero_in_both_signs():
+    # Commercial rounding (ADR-0005): a tie goes to the larger magnitude, so +100.125 is 100.13 and -0.125 is -0.13.
+    def deposit(direction, amount):
+        return PaymentInput(_U(1), mietkonto.PT_KAUTION, direction, Decimal(amount), None, None)
+
+    result = deposit_statement(Decimal("1000.125"), [deposit("IN", "100.00"), deposit("OUT", "100.125")])
+    assert (result.expected_amount, result.paid_amount, result.refunded_amount) == (
+        Decimal("1000.13"), Decimal("100.00"), Decimal("100.13"))
+    # Held = 100.00 - 100.125 = -0.125 (more refunded than paid in), the negative tie.
+    assert result.held_amount == Decimal("-0.13")
+    assert result.paid_amount - result.refunded_amount == result.held_amount
 
 
 def test_transferred_owner_installments_keep_the_annual_total():
@@ -1130,10 +1169,12 @@ def test_extending_a_lease_preserves_the_non_refund_credit_floor(ptype, july_ref
 
 @pytest.mark.parametrize("ptype", [PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG])
 @pytest.mark.parametrize("direction,frozen_amount,expected", [
-    ("IN", "24.96", "0.00"),
+    # The payment of 50.00 is reversed after January to June froze 24.96 of it: nothing was paid in the end, so the
+    # statement that follows takes the 24.96 back (#966). A reversed refund gives back what the refund took.
+    ("IN", "24.96", "-24.96"),
     ("OUT", "-24.96", "24.96"),
 ])
-def test_reversal_after_finalization_preserves_the_frozen_credit_policy(ptype, direction, frozen_amount, expected):
+def test_reversal_after_finalization_is_taken_from_the_statement_that_follows(ptype, direction, frozen_amount, expected):
     payment = _pay(1, ptype, "50.00", lease=_U(50), direction=direction)
     filt = AdvanceFilter(frozenset({ptype}), 2025, _U(50))
     june_end = date(2025, 6, 30)

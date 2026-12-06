@@ -2,13 +2,38 @@
 import os
 from pathlib import Path
 
+import pytest
 from playwright.async_api import expect
-from pytest_bdd import given, parsers, scenarios, then, when
+from pytest_bdd import given, parsers, scenario, scenarios, then, when
 
 from tests.bdd.steps.browser_common import browser_step, button
+from tests.bdd.world import target_url
+from tests.meeting_helpers import enter_while_planned
 
 ROOT = Path(__file__).resolve().parents[3]
-scenarios(str(ROOT / "features" / "meeting_deletion.feature"))
+FEATURE = str(ROOT / "features" / "meeting_deletion.feature")
+
+# The register entry of a still planned meeting is older data that the API no longer writes (see
+# `enter_while_planned`), so these three scenarios write it with a database connection of their own, which an
+# installation reached by VERWALINO_TARGET_URL (the nightly's selfhost leg) does not offer. The others run there.
+needs_database = pytest.mark.skipif(
+    bool(target_url()),
+    reason="needs direct database access for the register entry of a still planned meeting; an external installation offers none")
+
+
+@needs_database
+@scenario(FEATURE, "A meeting with a resolution in the Beschluss-Sammlung is not deleted")
+def test_a_meeting_with_a_resolution_in_the_beschlusssammlung_is_not_deleted():
+    pass
+
+
+@needs_database
+@scenario(FEATURE, "The page says why a meeting with a resolution in the Beschluss-Sammlung stays at <width> pixels")
+def test_the_page_says_why_a_meeting_with_a_resolution_in_the_beschlusssammlung_stays_at_width_pixels():
+    pass
+
+
+scenarios(FEATURE)
 
 ASK = "Versammlung löschen? Nur geplante Versammlungen können gelöscht werden."
 REFUSAL_START = "Die Versammlung kann nicht gelöscht werden: Ein Beschluss steht bereits in der Beschluss-Sammlung"
@@ -48,9 +73,10 @@ def meeting_has_resolution(world, wording):
         "votes_yes": 5, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
 
 
-@given("that resolution is entered into the Beschluss-Sammlung")
+@given("that resolution was entered into the Beschluss-Sammlung while the meeting was still planned")
 def resolution_registered(world):
-    create(world, f"/api/meetings/resolutions/{world.data['resolution']['id']}/register", None)
+    # Older data only: the API refuses the entry of a resolution of a planned meeting.
+    enter_while_planned(world.data["resolution"]["id"])
 
 
 @when("the manager deletes the meeting")

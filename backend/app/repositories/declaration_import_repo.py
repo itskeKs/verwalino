@@ -46,7 +46,7 @@ class DeclarationImportRepository(TenantRepository[DeclarationImport]):
             & (DeclarationExtractionRun.organization_id == DeclarationImportPass.organization_id),
         ).where(DeclarationImportPass.organization_id == self._org_id,
             DeclarationExtractionRun.import_id == import_id)
-        .order_by(DeclarationImportPass.attempt_no))).all()
+        .order_by(DeclarationImportPass.attempt_no, DeclarationImportPass.id))).all()
 
     async def list_runs(self, import_id: uuid.UUID):
         return (await self._session.scalars(select(DeclarationExtractionRun).where(
@@ -118,7 +118,7 @@ class DeclarationImportRepository(TenantRepository[DeclarationImport]):
             & (DeclarationExtractionRun.organization_id == DeclarationImportPass.organization_id),
         ).where(DeclarationImportPass.organization_id == self._org_id,
             DeclarationExtractionRun.import_id.in_(import_ids))
-        .order_by(DeclarationImportPass.attempt_no))).all()
+        .order_by(DeclarationImportPass.attempt_no, DeclarationImportPass.id))).all()
 
     async def page_reading_counts(self, import_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
         """How many page transcripts each of these imports has saved; an import with none is not in the answer."""

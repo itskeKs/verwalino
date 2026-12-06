@@ -1,0 +1,238 @@
+"""Reads behind the payment-year rule of the WEG Jahresabrechnung (#903, engine m4.15.0).
+
+A cost belongs to the year in which it was paid. Its evidence is an assigned outgoing bank line on a
+community account (type LAUFEND or RUECKLAGE) of the run's accounting scope; the evidence of a cost
+follows its correction chain, by the rule of `bank_cost_next` (migration 0172), which the application
+role cannot call and which is walked here in Python. Finalized statements of the scope tell what was
+already charged. Everything here is a read; the amounts are decided by the service and the engine.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.repositories.weg_statement_chain import counting_sql, scope_sql, standing_sql
+
+COMMUNITY_ACCOUNT_TYPES = ("LAUFEND", "RUECKLAGE")
+_MAX_CHAIN = 100
+
+
+@dataclass(frozen=True)
+class BankEvidence:
+    """One assigned outgoing bank line of a cost chain; `amount` is the positive amount paid."""
+
+    cost_entry_id: uuid.UUID
+    value_date: date
+    amount: Decimal
+    bank_account_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UnassignedDebit:
+    """An outgoing bank line of the period on a community account that is still „Neu“."""
+
+    value_date: date
+    amount: Decimal
+    counterparty: str | None
+
+
+_ZERO = Decimal("0.00")
+_PAYMENT_YEAR = "PAYMENT_YEAR"
+
+
+@dataclass(frozen=True)
+class FrozenCharge:
+    """What the finalized statements of the scope charged for one current cost (its whole chain).
+
+    `legacy`: a finalized statement charged the chain by its service period (a position without the
+    payment-year basis: every statement of an engine before `m4.15.0`, and the day-share position of a
+    chain that a later statement kept by days), so the chain keeps that rule for its remaining days.
+    `charged`, `declared` and `reserve_deducted` sum the payment-year positions of the statements: the
+    gross charged, the part of it that was a declaration and the reserve financing deducted from it.
+    `earlier_evidence` is the part of `charged` that was bank-line evidence and was charged by statements
+    that end before the run's period.
+    """
+
+    legacy: bool = False
+    charged: Decimal = _ZERO
+    declared: Decimal = _ZERO
+    reserve_deducted: Decimal = _ZERO
+    earlier_evidence: Decimal = _ZERO
+
+
+@dataclass(frozen=True)
+class FrozenCharges:
+    """The charges of all finalized statements around a run, and the periods those before it closed."""
+
+    by_cost: dict[uuid.UUID, FrozenCharge]
+    earlier_periods: tuple[tuple[date, date], ...] = ()
+
+    def of(self, cost_id: uuid.UUID) -> FrozenCharge:
+        return self.by_cost.get(cost_id, FrozenCharge())
+
+    def caught_up(self, cost_id: uuid.UUID, lines: Iterable[BankEvidence], start: date) -> tuple[Decimal, tuple[date, ...]]:
+        """What a year closed before `start` left uncharged of the cost's bank lines, with the lines' dates.
+
+        A line dated in the period of a finalized statement before the run belongs to that statement. If
+        that statement did not charge it (the line was assigned after its finalization, or the cost was
+        left out because its service period lay elsewhere), nothing else ever would: the run charges it
+        once. What the earlier statements charged as evidence is taken off the oldest lines first. A line
+        in a year that no finalized statement closed is not caught up; its own statement charges it.
+        """
+        left = self.of(cost_id).earlier_evidence
+        amount, dates = _ZERO, []
+        for line in lines:
+            if line.value_date >= start or not any(a <= line.value_date <= b for a, b in self.earlier_periods):
+                continue
+            taken = min(left, line.amount)
+            left -= taken
+            if line.amount > taken:
+                amount += line.amount - taken
+                dates.append(line.value_date)
+        return amount, tuple(dates)
+
+
+def fold_statements(statements: Iterable[tuple[date, date, list | None]], current_cost_of, start: date) -> FrozenCharges:
+    """Fold the cost positions of finalized statements (period start, period end, positions) into charges.
+
+    A position of the payment-year basis adds what it charged to its chain; any other position was charged
+    by days and makes the chain legacy. `start` is the first day of the run, which tells the statements
+    before it from those after it.
+    """
+    charges: dict[uuid.UUID, FrozenCharge] = {}
+    earlier: list[tuple[date, date]] = []
+    for period_start, period_end, positions in statements:
+        before_run = period_end < start
+        if before_run:
+            earlier.append((period_start, period_end))
+        for position in positions or []:
+            cost = current_cost_of(uuid.UUID(position["cost_entry_id"]))
+            if cost is None:
+                continue
+            before = charges.get(cost, FrozenCharge())
+            if position.get("charge_basis") != _PAYMENT_YEAR:
+                charges[cost] = replace(before, legacy=True)
+                continue
+            charged = Decimal(position["paid_in_period"]) + Decimal(position["caught_up"])
+            declared = Decimal(position["declared_in_period"])
+            charges[cost] = FrozenCharge(
+                before.legacy, before.charged + charged, before.declared + declared,
+                before.reserve_deducted + Decimal(position["reserve_deducted"]),
+                before.earlier_evidence + (charged - declared if before_run else _ZERO))
+    return FrozenCharges(charges, tuple(earlier))
+
+
+class WegCostPaymentRepository:
+    def __init__(self, session: AsyncSession, org_id: uuid.UUID):
+        self._session = session
+        self._org_id = org_id
+
+    async def community_accounts(self, property_id: uuid.UUID, scope_id: uuid.UUID | None) -> dict[uuid.UUID, str]:
+        """The community's bank accounts of the run's scope: LAUFEND and RUECKLAGE, never KAUTION.
+
+        A run without a scope (a property that has none) reads the accounts that are bound to none.
+        """
+        rows = await self._session.execute(text(
+            "SELECT a.id, a.account_type FROM bank_account a "
+            "LEFT JOIN accounting_scope_binding b ON b.organization_id=a.organization_id AND b.bank_account_id=a.id "
+            "WHERE a.organization_id=:org AND a.property_id=:property AND a.account_type IN ('LAUFEND','RUECKLAGE') "
+            "AND b.scope_id IS NOT DISTINCT FROM CAST(:scope AS uuid)"),
+            {"org": self._org_id, "property": property_id, "scope": scope_id})
+        return {row.id: row.account_type for row in rows}
+
+    async def assigned_evidence(self, accounts: list[uuid.UUID]) -> list[BankEvidence]:
+        """Every outgoing bank line of the accounts that is assigned to a cost, whatever its date."""
+        if not accounts:
+            return []
+        rows = await self._session.execute(text(
+            "SELECT t.cost_entry_id, t.value_date, -t.amount AS amount, t.bank_account_id FROM bank_transaction t "
+            "WHERE t.organization_id=:org AND t.bank_account_id=ANY(CAST(:accounts AS uuid[])) "
+            "AND t.cost_entry_id IS NOT NULL AND t.amount<0 ORDER BY t.value_date, t.id"),
+            {"org": self._org_id, "accounts": accounts})
+        return [BankEvidence(row.cost_entry_id, row.value_date, row.amount, row.bank_account_id) for row in rows]
+
+    async def unassigned_debits(self, accounts: list[uuid.UUID], start: date, end: date) -> list[UnassignedDebit]:
+        """The outgoing bank lines with a value date in the period that are still „Neu“, oldest first."""
+        if not accounts:
+            return []
+        rows = await self._session.execute(text(
+            "SELECT t.value_date, -t.amount AS amount, t.counterparty_name FROM bank_transaction t "
+            "WHERE t.organization_id=:org AND t.bank_account_id=ANY(CAST(:accounts AS uuid[])) "
+            "AND t.status='NEU' AND t.amount<0 AND t.value_date BETWEEN :start AND :end "
+            "ORDER BY t.value_date, t.id"),
+            {"org": self._org_id, "accounts": accounts, "start": start, "end": end})
+        return [UnassignedDebit(row.value_date, row.amount, row.counterparty_name) for row in rows]
+
+    async def current_cost_of(self, property_id: uuid.UUID):
+        """A function that maps a cost version to the current cost its evidence belongs to.
+
+        The rule of `bank_cost_next` (migration 0172): a version points to its explicit
+        `bank_coverage_successor_id`, otherwise to `superseded_by_id` unless it belongs to a reviewed
+        split (`intake_reviewed`), which has no implicit successor. The walk ends at the last CONFIRMED
+        item it passes (`repositories/cost_chain.py`): a correction that is open or was rejected is not a
+        cost, so what an earlier statement charged for the confirmed item before it still belongs to that
+        item. A current cost maps to itself; a version of a reviewed split without a successor maps to None.
+        """
+        rows = await self._session.execute(text(
+            "SELECT c.id, c.status, c.superseded_by_id, c.bank_coverage_successor_id, EXISTS("
+            "  SELECT 1 FROM document_cost_link l JOIN allocation_set s "
+            "    ON s.organization_id=l.organization_id AND s.id=l.allocation_set_id "
+            "  WHERE l.organization_id=c.organization_id AND l.cost_entry_id=c.id AND s.kind='intake_reviewed') AS reviewed "
+            "FROM cost_entry c WHERE c.organization_id=:org AND c.property_id=:property AND (c.superseded_by_id IS NOT NULL "
+            "  OR EXISTS(SELECT 1 FROM cost_entry p WHERE p.organization_id=c.organization_id AND p.superseded_by_id=c.id))"),
+            {"org": self._org_id, "property": property_id})
+        following: dict[uuid.UUID, uuid.UUID | None] = {}
+        confirmed: dict[uuid.UUID, bool] = {}
+        for row in rows:
+            confirmed[row.id] = row.status == "confirmed"
+            if row.superseded_by_id is None:
+                continue  # the end of a chain: only its status matters
+            if row.bank_coverage_successor_id is not None:
+                following[row.id] = row.bank_coverage_successor_id
+            else:
+                following[row.id] = None if row.reviewed else row.superseded_by_id
+
+        def current(cost_id: uuid.UUID) -> uuid.UUID | None:
+            counted = None
+            for _ in range(_MAX_CHAIN):
+                if confirmed.get(cost_id, True):  # an item outside every correction chain is a confirmed cost
+                    counted = cost_id
+                if cost_id not in following:
+                    return counted if counted is not None else cost_id
+                cost_id = following[cost_id]
+                if cost_id is None:
+                    return None
+            return None
+
+        return current
+
+    async def frozen_charges(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date, end: date, current_cost_of,
+    ) -> FrozenCharges:
+        """What the standing WEG statements of the scope charged, per current cost (#1069).
+
+        The standing statement of a chain is the one `weg_statement_chain.standing_sql` names: a finalized statement keeps
+        standing while its correction is a draft, so what it charged still counts. Of two chains of one period in one scope
+        only the one that counts is read (`counting_sql`). Statements whose period overlaps the run's are left out: the same
+        period is a statement this run replaces, and the period conflict rule keeps any other overlap out of finalization.
+        """
+        rows = await self._session.execute(text(
+            "SELECT r.period_start, r.period_end, r.snapshot_payload->'inputs'->'cost_positions' AS positions "
+            "FROM settlement_run r WHERE r.organization_id=:org AND r.property_id=:property "
+            f"AND r.run_type='WEG_JAHRESABRECHNUNG' AND {standing_sql('r')} AND {counting_sql('r')} "
+            "AND NOT (r.period_start<=:end AND r.period_end>=:start) "
+            f"AND CAST(:scope AS uuid) IS NOT DISTINCT FROM {scope_sql('r')} "
+            "ORDER BY r.period_start, r.id"),
+            {"org": self._org_id, "property": property_id, "scope": scope_id, "start": start, "end": end})
+        return fold_statements(
+            ((row.period_start, row.period_end, json.loads(row.positions) if isinstance(row.positions, str) else row.positions)
+             for row in rows),
+            current_cost_of, start)

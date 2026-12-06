@@ -399,7 +399,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     config.set_main_option('script_location', str(Path(__file__).parents[1] / 'migrations'))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [TARGET]
-    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218']
+    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223']
     assert [r.revision for r in scripts.iterate_revisions(TARGET, '0131')] == expected_ancestry[:0:-1]
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
@@ -489,10 +489,11 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     connection.execute(text('ALTER TABLE public.settlement_line DISABLE TRIGGER USER'))
                     connection.execute(text("DELETE FROM public.settlement_line WHERE line_type='RESERVE_SOLL'"))
                     connection.execute(text('ALTER TABLE public.settlement_line ENABLE TRIGGER USER'))
+                    # Nor can schemas before 0191 mark a superseded levy allocation. They go first: a levy that
+                    # moved after a correction (#681) keeps its superseded rows on the mistaken ownership row.
+                    project_superseded_levy_allocations(connection)
                     # Schemas before 0190 cannot represent a corrected row, and its mistaken values would count again.
                     connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))
-                    # Nor can schemas before 0191 mark a superseded levy allocation.
-                    project_superseded_levy_allocations(connection)
 
                 with pytest.raises(DBAPIError, match='Retain explicit tenant advance modes'):
                     with connection.begin_nested():
@@ -662,6 +663,10 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                 for table in cleanup_tables:
                     connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
                 connection.execute(text('DELETE FROM public.reserve_ledger_entry'))
+                # A run of an earlier scenario may point at a split-engine run through its forward pointer (#547); the
+                # pointer is cleared only in this rollback-only projection, so the runs below can go.
+                connection.execute(text('UPDATE public.settlement_run SET superseded_by_id=NULL '
+                                        'WHERE superseded_by_id=ANY(:runs) AND id<>ALL(:runs)'), {'runs': split_runs})
                 connection.execute(text("""DELETE FROM public.scope_payment_reconciliation_item
                     WHERE binding_id IN (SELECT b.id FROM public.accounting_scope_binding b
                       JOIN public.payment p ON p.organization_id=b.organization_id AND p.id=b.payment_id

@@ -19,7 +19,7 @@ Feature: Deleting a planned meeting
 
   Scenario: A meeting with a resolution in the Beschluss-Sammlung is not deleted
     Given the meeting has the resolution "Die Jahresabrechnung wird genehmigt."
-    And that resolution is entered into the Beschluss-Sammlung
+    And that resolution was entered into the Beschluss-Sammlung while the meeting was still planned
     When the manager deletes the meeting
     Then the manager is told that the meeting stays because a resolution is in the Beschluss-Sammlung
     And the meeting is still listed for Gartenstraße 5
@@ -38,7 +38,7 @@ Feature: Deleting a planned meeting
   @browser
   Scenario Outline: The page says why a meeting with a resolution in the Beschluss-Sammlung stays at <width> pixels
     Given the meeting has the resolution "Die Jahresabrechnung wird genehmigt."
-    And that resolution is entered into the Beschluss-Sammlung
+    And that resolution was entered into the Beschluss-Sammlung while the meeting was still planned
     When the manager deletes the meeting in the browser at <width> pixels
     Then the confirmation names the resolution and the page says in German that the meeting stays
 

@@ -16,6 +16,7 @@ import psycopg2
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from tests.meeting_helpers import enter_while_planned
 from tests.test_m6_zahlungen import _payment_row, _put, _set_org, _storno_row, m6_seed as m6_seed
 
 SYNC_URL = os.environ.get(
@@ -139,7 +140,7 @@ async def meeting_with_resolution(client, seed):
 async def meeting_with_registered_resolution(client, seed):
     meeting = await new_meeting(client, seed)
     resolution = await new_resolution(client, meeting)
-    assert (await client.post(f"/api/meetings/resolutions/{resolution}/register")).status_code == 201
+    enter_while_planned(resolution)  # older data: the API refuses the entry of a planned meeting
     return await client.delete(f"/api/meetings/{meeting}")
 
 
@@ -208,6 +209,10 @@ async def ownership_share_text(client, seed):
     return await client.post("/api/ownership", json=ownership_body(seed, await new_unit(client, seed), mea_share="abc"))
 
 
+async def ownership_share_thousands_dot(client, seed):
+    return await client.post("/api/ownership", json=ownership_body(seed, await new_unit(client, seed), mea_share="1.000"))
+
+
 async def ownership_overlap(client, seed):
     unit = await new_unit(client, seed)
     first = await client.post("/api/ownership", json=ownership_body(seed, unit, valid_from="2020-01-01"))
@@ -259,6 +264,7 @@ PROBES = [
     Probe("ownership-share-0,5", "PR #667, #672", ownership_share_comma, 201, (), ""),
     Probe("ownership-share-33,33", "PR #682", ownership_share_33_33, 201, (), ""),
     Probe("ownership-share-text", "PR #672", ownership_share_text, 422, ("ownership_share",), "MEA-Anteil"),
+    Probe("ownership-share-thousands-dot", "#1037", ownership_share_thousands_dot, 422, ("ownership_share",), "Tausenderpunkt"),
     Probe("ownership-overlap", "PR #672", ownership_overlap, 409, ("ownership_overlap",), "überschneidet"),
     Probe("bank-account-label-256", "PR #673", bank_account_label_256, 422, ("value_too_long",), "zu lang"),
     Probe("bank-account-label-255", "PR #673 control", bank_account_label_255, 201, (), ""),
@@ -309,7 +315,7 @@ async def test_a_registered_resolution_keeps_the_whole_meeting(client_a_admin, r
     top = await new_top(client_a_admin, meeting)
     registered = await new_resolution(client_a_admin, meeting, top)
     loose = await new_resolution(client_a_admin, meeting)
-    assert (await client_a_admin.post(f"/api/meetings/resolutions/{registered}/register")).status_code == 201
+    enter_while_planned(registered)  # older data: the API refuses the entry of a planned meeting
     response = await client_a_admin.delete(f"/api/meetings/{meeting}")
     assert response.status_code == 409
     assert response.json()["detail"]["message"].startswith("Die Versammlung kann nicht gelöscht werden: Ein Beschluss steht")
@@ -398,7 +404,8 @@ async def test_the_csv_preview_reports_the_postal_code_of_a_line(client_a_admin)
 # Ownership: the share as typed, the overlap by constraint name
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize(("typed", "stored"), [("0,5", "0.500000"), ("33,33", "33.330000"), ("33.33", "33.330000"),
-                                               ("50", "50.000000"), ("", None)])
+                                               ("50", "50.000000"), ("", None), ("1000", "1000.000000"), ("30.0", "30.000000"),
+                                               ("12,125", "12.125000"), ("300.000000", "300.000000"), ("0.333", "0.333000")])
 async def test_a_share_is_read_as_it_is_typed(client_a_admin, refusal_seed, typed, stored):
     response = await client_a_admin.post("/api/ownership", json=ownership_body(
         refusal_seed, await new_unit(client_a_admin, refusal_seed), mea_share=typed))
@@ -412,6 +419,19 @@ async def test_a_share_that_is_not_a_positive_number_is_refused(client_a_admin, 
         refusal_seed, await new_unit(client_a_admin, refusal_seed), mea_share=typed))
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "ownership_share"
+
+
+@pytest.mark.parametrize("typed", ["1.000", "12.500", "999.999", " 1.000 "])
+async def test_a_share_with_a_dot_that_can_be_a_thousands_dot_is_refused_and_nothing_is_stored(client_a_admin, refusal_seed, typed):
+    unit = await new_unit(client_a_admin, refusal_seed)
+    response = await client_a_admin.post("/api/ownership", json=ownership_body(refusal_seed, unit, mea_share=typed))
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "ownership_share" and "Tausenderpunkt" in detail["message"] and "Dezimalkomma" in detail["message"]
+    typed = typed.strip()  # both readings of what was typed, and no generic example
+    assert f"Schreiben Sie {typed.replace('.', '')}," in detail["message"] and f"oder {typed.replace('.', ',')} mit" in detail["message"]
+    assert "zum Beispiel" not in detail["message"]
+    assert (await client_a_admin.get("/api/ownership", params={"unit_id": unit})).json() == []
 
 
 async def test_ending_an_ownership_before_another_starts_is_an_overlap_answered_in_german(client_a_admin, refusal_seed):

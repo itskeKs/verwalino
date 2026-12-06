@@ -185,12 +185,41 @@ Feature: WEG settlement and the owner's Hausgeld balance
     When I finalize their WEG annual settlement
     Then both owners have zero Spitze with reserve Soll of 3600 and 2400 euros and Hausgeld Soll of 7800 and 5200 euros
 
-  Scenario: Building insurance across the year boundary is charged day-accurate in each year
-    Given a WEG with one unit and one owner has Gebäudeversicherung of 3650 euros for July 2024 through June 2025
+  # A cost belongs to the year in which it was paid, whatever its service period; heating and hot water follow their
+  # consumption period (#903). The insurance was paid on 15 July 2024, so 2024 carries all of it and 2025 none.
+  Scenario: Building insurance across the year boundary is charged in the year it was paid
+    Given a WEG with one unit and one owner has Gebäudeversicherung of 3650 euros for July 2024 through June 2025 paid on 15 July 2024
     When I compute the WEG annual settlements for 2024 and 2025
-    Then the 2024 settlement charges 1840 euros of Gesamtkosten and the 2025 settlement charges 1810 euros
-    And the owner's share is 1840 euros in the 2024 settlement and 1810 euros in the 2025 settlement
+    Then the 2024 settlement charges 3650 euros of Gesamtkosten and the 2025 settlement charges 0 euros
+    And the owner's share is 3650 euros in the 2024 settlement and 0 euros in the 2025 settlement
     And both settlements together charge exactly 3650 euros
+
+  Scenario: Heating follows its consumption period while the insurance follows its payment
+    Given a WEG with one unit and one owner has Gebäudeversicherung of 3650 euros for July 2024 through June 2025 paid on 15 July 2024
+    And the WEG has Heizung zentral of 7665 euros for October 2024 through September 2025
+    When I compute the WEG annual settlements for 2024 and 2025
+    Then the 2024 settlement charges Gebäudeversicherung 3650 and Heizung zentral 1932 euros
+    And the 2025 settlement charges no Gebäudeversicherung and Heizung zentral 5733 euros
+    And both settlements together charge 11315 euros
+
+  Scenario: A cost without a payment record refuses the calculation until its payment is declared
+    Given a WEG with one unit and one owner has Gebäudeversicherung of 3650 euros for July 2024 through June 2025 paid on 15 July 2024
+    And the WEG has Heizung zentral of 7665 euros for October 2024 through September 2025
+    And the WEG has Gartenpflege of 480 euros invoiced on 28 December 2024 without a bank line
+    When I compute the 2024 WEG annual settlement
+    Then the calculation is refused naming the Gartenpflege invoice RE-GARTEN-2024
+    When I declare the Gartenpflege paid on 30 December 2024 from the Girokonto and compute again
+    Then the 2024 settlement charges 6062 euros of Gesamtkosten
+    When I declare the Gartenpflege as not paid in the year and compute again
+    Then the 2024 settlement charges 5582 euros of Gesamtkosten
+
+  @browser
+  Scenario: The manager declares an unpaid cost in the browser on desktop and a 360 pixel phone
+    Given a WEG with one unit and one owner has Gebäudeversicherung of 3650 euros for July 2024 through June 2025 paid on 15 July 2024
+    And the WEG has Heizung zentral of 7665 euros for October 2024 through September 2025
+    And the WEG has Gartenpflege of 480 euros invoiced on 28 December 2024 without a bank line
+    When the manager computes the 2024 statement and declares the Gartenpflege paid on 30 December 2024
+    Then the declaration card and the statement with its payment notes fit desktop and a 360 pixel phone
 
   Scenario: Co-owners entered as percentages share their unit's costs by their relative shares
     Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with 1000 euros of costs by MEA

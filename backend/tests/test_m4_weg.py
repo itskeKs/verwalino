@@ -15,6 +15,7 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
+from tests.cost_evidence import pay_cost_sync
 from tests.financial_coverage_helpers import attest_fixture, finalize_weg_fixture, weg_values, reserve_evidence
 import pytest
 from sqlalchemy import text
@@ -112,7 +113,7 @@ async def test_historical_explicit_due_days_remain_frozen_with_the_approved_mont
 # three spheres (umlagefaehig / nicht umlagefaehig / Erhaltungsruecklage).
 # Mirrors engine Golden 2/3 so the Abrechnungsspitze is hand-checkable.
 # ===========================================================================
-def _seed_weg(seed_data):
+def _seed_weg(seed_data, paid=True):
     import psycopg2
 
     org = str(seed_data["org_a_id"])
@@ -196,6 +197,9 @@ def _seed_weg(seed_data):
                     str(seed_data["user_a_admin_id"]),
                 ),
             )
+            if paid and code != "ERHALTUNGSRUECKLAGE":
+                # The statement charges a cost in the year it was paid (#903): an outgoing bank line of the year.
+                pay_cost_sync(cur, ce)
             return ce
 
         ids["ce_garten"] = add_cost("GARTENPFLEGE", Decimal("4000.00"))
@@ -1163,25 +1167,22 @@ class TestM4Determinism:
         # Identical arithmetic retains separate evidence for each attestation.
         plan_id = await _create_and_finalize_plan(client_a_admin, m4_withdrawal_seed)
 
-        async def finalize_once():
-            resp = await client_a_admin.post("/api/weg-settlements", json={
-                "property_id": m4_withdrawal_seed["property"], "economic_plan_id": plan_id,
-                "period_start": "2025-01-01", "period_end": "2025-12-31",
-            })
-            run_id = resp.json()["id"]
-            ledger = (await client_a_admin.get(f"/api/weg-settlements/{run_id}/reserve-ledger")).json()
-            if ledger['frozen']:
-                # Reuse the issued same-period opening; do not attest another import.
-                values = {'paid_advances': weg_values(m4_withdrawal_seed)['paid_advances']}
-                await attest_fixture(client_a_admin, 'settlement', run_id, values)
-                resp = await client_a_admin.post(f"/api/weg-settlements/{run_id}/finalize", json=values)
-                assert resp.status_code == 200, resp.text
+        async def finalize_once(correction_of=None):
+            if correction_of is None:
+                resp = await client_a_admin.post("/api/weg-settlements", json={
+                    "property_id": m4_withdrawal_seed["property"], "economic_plan_id": plan_id,
+                    "period_start": "2025-01-01", "period_end": "2025-12-31",
+                })
             else:
-                resp = await finalize_weg_fixture(client_a_admin, run_id, m4_withdrawal_seed, "20000.00", "8000.00")
+                # A second statement of the period is refused (#1067): its correction is the second computation. It
+                # computes its own ledger and reuses the opening and the withdrawal the period already holds.
+                resp = await client_a_admin.post(f"/api/settlements/{correction_of}/correction")
+            run_id = resp.json()["id"]
+            resp = await finalize_weg_fixture(client_a_admin, run_id, m4_withdrawal_seed, "20000.00", "8000.00")
             return resp.json()
 
         first = await finalize_once()
-        second = await finalize_once()
+        second = await finalize_once(first["id"])
         assert first["total_cost"] == second["total_cost"]
         assert [(l["line_type"], l["amount"]) for l in first["lines"]] == [(l["line_type"], l["amount"]) for l in second["lines"]]
         assert first["snapshot_sha256"] != second["snapshot_sha256"]
@@ -1509,7 +1510,7 @@ async def test_a_correction_of_an_older_statement_computes_per_unit_and_leaves_t
     computed = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
     assert computed.status_code == 200, computed.text
     new = computed.json()
-    assert new['engine_version'] == 'm4.14.0'
+    assert new['engine_version'] == 'm4.18.0'
     owners = {o['owner_profile_id']: o for o in new['owner_results']}
     assert (owners[w['anna']]['abrechnungsspitze'], owners[w['anna']]['units']) == ('0.00', [])
     assert [(u['unit_number'], u['abrechnungsspitze'], u['amount']) for u in owners[bernd]['units']] == [('1', '1500.00', '1500.00')]
@@ -1607,6 +1608,8 @@ async def _single_unit_weg(client, seed_data, *, period_start='2025-01-01', peri
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert entry.status_code == 201, entry.text
     assert (await client.post(f"/api/cost-entries/{entry.json()['id']}/confirm")).status_code == 200
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        pay_cost_sync(cursor, entry.json()['id'], date.fromisoformat(period_start))  # charged in the year it was paid (#903)
     plan = await client.post('/api/economic-plans', json={'property_id': property_id, 'plan_year': plan_year,
         'period_start': period_start, 'period_end': period_end})
     assert plan.status_code == 201, plan.text
@@ -1780,7 +1783,7 @@ async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_dat
     # co-owner shares as ratios within their unit, #404; special levies as owner Soll, #405; the planned
     # reserve input frozen beside plan_advances, #449; paid amounts by value date, #904; the owner on
     # the due date owes the whole installment, #898; the Spitze per unit, #899).
-    assert result['engine_version'] == 'm4.14.0'
+    assert result['engine_version'] == 'm4.18.0'
 
 
 @pytest.mark.asyncio
@@ -1808,7 +1811,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert reloaded['engine_version'] == 'm4.14.0'
+    assert reloaded['engine_version'] == 'm4.18.0'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
     for owner_id, months in ((bernd, []), (carla, [(9, '1000.00')])):
@@ -1868,7 +1871,7 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
             assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
-    assert result['engine_version'] == 'm4.14.0'
+    assert result['engine_version'] == 'm4.18.0'
 
 
 @pytest.mark.asyncio
@@ -2031,16 +2034,21 @@ async def test_late_cash_of_a_finalized_year_survives_a_later_history_edit(clien
 async def test_zero_dated_soll_is_no_soll_for_the_reserve_ledger(client_a_admin, seed_data):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
-    bernd = await _sell_unit(api, w['unit'], '2024-12-31', '2025-01-01')
-    # Anna's 100.00 Hausgeld refund and her 500.00 reserve in 2025.
-    await _book_payment(api, w, w['anna'], '100.00', 'HAUSGELD_VORSCHUSS', '2025-01-05', direction='OUT')
-    await _book_payment(api, w, w['anna'], '500.00', 'RUECKLAGENANTEIL', '2025-01-05')
+    # Bernd buys on 20.12.2025, after the last due date of the plan: he holds the unit in 2025 with a dated Soll of 0.00 (no
+    # entry). Before #917 this scenario was Anna's, who sold on 31.12.2024 and held no unit in 2025: she is a former owner,
+    # whose reserve share the statement credits in full (test_weg_former_owner_reserve_share.py), so it moved to a holder.
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2025-12-19', '2025-12-20')
+    # Bernd's 100.00 Hausgeld refund and his 500.00 reserve in 2025.
+    await _book_payment(api, w, bernd, '100.00', 'HAUSGELD_VORSCHUSS', '2025-12-22', direction='OUT')
+    await _book_payment(api, w, bernd, '500.00', 'RUECKLAGENANTEIL', '2025-12-22')
     response = await api.post('/api/weg-settlements', json={'property_id': w['property'],
         'economic_plan_id': w['plan'], 'period_start': w['period_start'], 'period_end': w['period_end']})
     assert response.status_code == 201, response.text
     run = response.json()['id']
     derived = (await api.post(f'/api/weg-settlements/{run}/paid-advances-derived')).json()
-    assert next(r['paid_total'] for r in derived if r['owner_profile_id'] == w['anna']) == '-100.00'
+    assert {r['owner_profile_id'] for r in derived} == {anna, bernd}
+    assert next(r['paid_total'] for r in derived if r['owner_profile_id'] == bernd) == '-100.00'
     # Without a Soll the reserve cannot cover negative Hausgeld: no correction, the 500.00 stays.
     ledger = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
     assert [row for row in ledger['entries'] if row.get('correction') == 'SPLIT_RESERVE'] == []
@@ -3393,17 +3401,17 @@ async def test_a_buyer_is_credited_in_the_year_before_his_first_year_for_a_payme
     assert _figures(second, bernd) == ('12000.00', '500.00', '11500.00')
 
 
-# A seller (Anna sold on 30.06.2025) pays in 2026, for June 2025: (payments, Hausgeld credited to her in the 2026 statement,
-# None when she is no part of it, and her levy payments in it). A separately paid reserve share credits her nothing: the
-# cover is capped at the Soll still unpaid by Hausgeld (`covered_reserve`), and an owner without a dated Soll in the period
-# (her Soll in 2026 is 0,00, which is no entry) receives no reserve credit at all (docs/m4-weg-abrechnung.md section 2.4).
+# A seller (Anna sold on 30.06.2025) pays in 2026, for June 2025: (payments, Hausgeld and reserve shares credited to her in the
+# 2026 statement, None when she is no part of it, and her levy payments in it). She holds no unit in 2026 and has no Soll: a
+# separately paid reserve share is credited in full beside her Hausgeld, as the cover has no Soll to cap it by (#917, owner
+# decision; before it the cover credited her nothing, docs/m4-weg-abrechnung.md section 2.4).
 SELLER_AFTER_THE_SALE_CASES = {
     'hausgeld': ([('3000.00', HV, 'IN', '2026-01-10', (2025, 6), False)], '3000.00', None),
     'refund-to-the-former-owner': ([('200.00', HV, 'OUT', '2026-02-01', (2025, 6), False)], '-200.00', None),
     'levy-payment': ([('600.00', 'SONDERZAHLUNG', 'IN', '2026-01-15', (2025, 5), False)], '0.00', '600.00'),
-    'reserve-share': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '0.00', None),
+    'reserve-share': ([('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '1000.00', None),
     'reserve-share-beside-hausgeld': ([('500.00', HV, 'IN', '2026-01-05', (2025, 6), False),
-                                       ('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '500.00', None),
+                                       ('1000.00', RN, 'IN', '2026-01-10', (2025, 6), False)], '1500.00', None),
     'reversed-payment-and-its-storno': ([('300.00', HV, 'IN', '2026-01-10', (2025, 6), True)], None, None),
 }
 

@@ -212,6 +212,20 @@ it.each([
   expect(section.textContent?.includes('Periodenzuordnung')).toBe(hausgeld.includes('Periodenzuordnung'));
 });
 
+it.each([[{ previous_period_start: '2025-01-01', previous_period_end: '2025-12-31' }, true], [undefined, false]])(
+  'names the year before in one sentence only when the statement froze that it counted by the assigned month: %j (#907)',
+  async (payment_transition, shown) => {
+    install([{ ...draft(), status: 'finalized' as const, engine_version: 'm4.16.0', ...(payment_transition ? { payment_transition } : {}),
+      lines: [frozenLine('seller', seller, '7200.00')],
+      owner_results: [{ owner_profile_id: seller, owner_cost_total: '7200.00', plan_soll: '4200.00', paid: '4200.00',
+        abrechnungsspitze: '0.00', account_balance: '0.00', payment_amount: '0.00', ownership_periods: [] }] }]);
+    show();
+    const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+    const sentence = 'Die Abrechnung für den vorherigen Zeitraum 01.01.2025 bis 31.12.2025 zählte Zahlungen nach dem zugeordneten Monat: '
+      + 'Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.';
+    if (shown) expect(section).toHaveTextContent(sentence); else expect(section.textContent).not.toContain('zugeordneten Monat');
+  });
+
 it('shows the current opening beside the corrected balance input and reason', async () => {
   install(); show();
   expect(await screen.findByText(/Aktueller Anfangsbestand: 0,00/)).toBeInTheDocument();
@@ -296,7 +310,7 @@ it("uses both coverage owners despite seller-only plan lines and sends two expli
   expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   fireEvent.change(sellerInput, { target: { value: "0" } });
   expect(buyerInput).toHaveValue("");
-  fireEvent.change(buyerInput, { target: { value: "0" } });
+  fireEvent.change(buyerInput, { target: { value: "0,00" } });
   fireEvent.change(screen.getByRole("textbox", { name: "Rücklagen-Anfangsbestand" }), { target: { value: "0" } });
   fireEvent.change(screen.getByLabelText('Begründung der Rücklagenwerte'), { target: { value: 'Geprüfter Import' } });
   fireEvent.change(screen.getByRole("textbox", { name: "Grundlage der Prüfung" }), { target: { value: "Beide Eigentümer und Kontoauszüge vollständig geprüft" } });
@@ -304,8 +318,8 @@ it("uses both coverage owners despite seller-only plan lines and sends two expli
   fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
   await screen.findByRole("status");
   const coverage = fetchMock.mock.calls.find(([url]) => url === "/api/financial-input-coverage")!;
-  const values = { reserve_opening_balance: "0", reserve_override_reason: 'Geprüfter Import', paid_advances: [
-    { owner_profile_id: seller, paid_total: "0" }, { owner_profile_id: buyer, paid_total: "0" },
+  const values = { reserve_opening_balance: "0.00", reserve_override_reason: 'Geprüfter Import', paid_advances: [
+    { owner_profile_id: seller, paid_total: "0.00" }, { owner_profile_id: buyer, paid_total: "0.00" },
   ] };
   expect(JSON.parse(coverage[1]!.body as string)).toMatchObject({ subject_kind: "settlement", subject_id: runId, values });
   expect(JSON.parse(coverage[1]!.body as string).values).toEqual(values);
@@ -434,8 +448,31 @@ it('prefills every input owner including the buyer absent from the frozen plan',
   const buyerInput = await screen.findByRole('textbox', { name: paymentLabel('Berta Neu') });
   expect(plan.lines.map(line => line.owner_profile_id)).toEqual([seller]);
   fireEvent.click(screen.getByRole('button', { name: 'Aus Zahlenstand übernehmen' }));
-  await waitFor(() => expect(buyerInput).toHaveValue('2400.00'));
-  expect(sellerInput).toHaveValue('2400.00');
+  await waitFor(() => expect(buyerInput).toHaveValue('2.400,00'));
+  expect(sellerInput).toHaveValue('2.400,00');
+});
+
+it("sends the German amounts of the reserve and the paid Hausgeld as decimals, a typed zero as 0.00 and nothing typed as unknown", async () => {
+  const fetchMock = install(); show();
+  fireEvent.change(await screen.findByRole("textbox", { name: paymentLabel("Anna Alt") }), { target: { value: "2.400,00" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Rücklagen-Anfangsbestand" }), { target: { value: "700,00" } });
+  expect(screen.getByRole("textbox", { name: "Rücklagen-Anfangsbestand" })).toHaveAttribute("placeholder", "700,00");
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(true));
+  const compute = fetchMock.mock.calls.find(([url]) => url.endsWith("/compute"))!;
+  expect(JSON.parse(compute[1]!.body as string)).toMatchObject({ reserve_opening_balance: "700.00", paid_advances: [
+    { owner_profile_id: seller, paid_total: "2400.00" }, { owner_profile_id: buyer, paid_total: "" },
+  ] });
+});
+
+it.each([["0,00x"], ["2.400"], ["abc"]])("keeps the paid Hausgeld %j, names the owner in German and sends nothing", async typed => {
+  const fetchMock = install(); show();
+  const input = await screen.findByRole("textbox", { name: paymentLabel("Anna Alt") });
+  fireEvent.change(input, { target: { value: typed } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/Tatsächlich gezahltes Hausgeld · Anna Alt: Bitte eine Zahl wie 1\.234,56/)).toBeVisible();
+  expect(input).toHaveValue(typed);
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/compute"))).toBe(false);
 });
 
 
@@ -629,4 +666,59 @@ it("still names the key date of the statement when the link froze no recipients 
   const unit = await screen.findByLabelText("Abrechnungsspitze Einheit 1");
   expect(unit).toHaveTextContent("Einheit 1: Eigentümer am 31.12.2026");
   expect(screen.getByLabelText("Hausgeld-Abgleich · Berta Neu")).toHaveTextContent("am Stichtag 31.12.2026 zugerechnet");
+});
+
+const unpaidGarden = { code: "cost_payment_missing", component: "cost_payments", cost_entry_id: "cost-1", label: "Gartenpflege", document_number: "RE-1",
+  invoice_date: "2024-12-28", gross_amount: "480.00", remainder: "480.00" };
+function refuseFirstCompute() {
+  const fetchMock = install(); const original = fetchMock.getMockImplementation()!;
+  let computes = 0;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (url.endsWith("/compute") && init?.method === "POST") {
+      computes += 1;
+      if (computes === 1) return json({ detail: { code: "financial_inputs_incomplete", blockers: [unpaidGarden],
+        message: "Für „Gartenpflege“ (Rechnung RE-1 vom 28.12.2024 über 480,00 €) liegt keine Zahlung vor." } }, 422);
+    }
+    if (url.startsWith("/api/bank-accounts")) return json([{ id: "giro", label: "Girokonto", account_type: "LAUFEND" }, { id: "kaution", label: "Kaution", account_type: "KAUTION" }]);
+    return original(url, init);
+  });
+  return { fetchMock, computes: () => computes };
+}
+const computeBodies = (fetchMock: ReturnType<typeof install>) =>
+  fetchMock.mock.calls.filter(([url]) => url.endsWith("/compute")).map(([, init]) => JSON.parse(init!.body as string));
+
+it("opens the declaration of a cost without a payment and sends the declared date and account with the next calculation (#903)", async () => {
+  const { fetchMock, computes } = refuseFirstCompute(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/liegt keine Zahlung vor/)).toBeVisible();
+  expect(computeBodies(fetchMock)[0].cost_payments).toBeUndefined();
+  fireEvent.change(await screen.findByRole("combobox", { name: /^Zahlung · Gartenpflege · Rechnung RE-1/ }), { target: { value: "paid" } });
+  fireEvent.change(screen.getByLabelText(/Zahlungsdatum · Gartenpflege/), { target: { value: "2024-12-30" } });
+  expect(await screen.findByRole("option", { name: "Girokonto" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Kaution" })).toBeNull();
+  fireEvent.change(screen.getByRole("combobox", { name: /^Gemeinschaftskonto · Gartenpflege/ }), { target: { value: "giro" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(computes()).toBe(2));
+  expect(computeBodies(fetchMock)[1].cost_payments).toEqual([{ cost_entry_id: "cost-1", paid_on: "2024-12-30", bank_account_id: "giro" }]);
+});
+
+it("declares a cost as not paid in the year without a date and an account, and refuses a date without an account (#903)", async () => {
+  const { fetchMock, computes } = refuseFirstCompute(); show();
+  fireEvent.click(await screen.findByRole("button", { name: "Berechnen" }));
+  const choose = await screen.findByRole("combobox", { name: /^Zahlung · Gartenpflege/ });
+  fireEvent.change(choose, { target: { value: "paid" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  expect(await screen.findByText(/Gartenpflege: Bitte geben Sie das Zahlungsdatum und das Gemeinschaftskonto/)).toBeVisible();
+  expect(computes()).toBe(1);
+  fireEvent.change(choose, { target: { value: "unpaid" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(computes()).toBe(2));
+  expect(computeBodies(fetchMock)[1].cost_payments).toEqual([{ cost_entry_id: "cost-1", paid_on: null, bank_account_id: null }]);
+});
+
+it.each([["m4.15.0", true], ["m4.14.0", false]])("explains the payment-year rule only for a statement of engine %s: %s (#903)", async (engine, shown) => {
+  install([{ ...draft(), status: "finalized", engine_version: engine, lines: [frozenLine("seller", seller, "7200.00")] }]); show();
+  await screen.findByRole("heading", { name: "Anna Alt" });
+  const rule = /Kosten werden im Jahr der Zahlung berücksichtigt/;
+  if (shown) expect(screen.getByText(rule)).toBeVisible(); else expect(screen.queryByText(rule)).toBeNull();
 });

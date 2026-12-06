@@ -2,6 +2,7 @@
 
 Run in backend/ with uv run python ../scripts/test-self-host.py.
 """
+import ast
 import hashlib
 import errno
 import io
@@ -23,7 +24,7 @@ from pathlib import Path
 
 import yaml
 
-from installer_test_process import install_interrupt_handlers, managed_process, run, unittest_main
+from installer_test_process import RELEASE_ASSETS, install_interrupt_handlers, managed_process, run, unittest_main
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TARGET = runpy.run_path(str(ROOT / "backend/app/deployment.py"))["TARGET"]
@@ -47,6 +48,40 @@ SMTP_DEFAULTS = {key: "" for key in SMTP} | {
 with socket.socket() as port_probe:
     port_probe.bind(("127.0.0.1", 0))
     TEST_PORT = str(port_probe.getsockname()[1])
+
+
+def fake_network(name, *subnets, compose=None, labels=None):
+    """One entry of FAKE_NETWORKS; compose names the network of the installation's own Compose project."""
+    own = {"com.docker.compose.project": "verwalino", "com.docker.compose.network": compose} if compose else {}
+    return {"name": name, "subnets": list(subnets), "labels": own | (labels or {})}
+
+
+def build_release_assets(destination):
+    """Assemble the release payload with the release script, as the signing job does."""
+    run(["bash", str(ROOT / "scripts/build-release-bundle.sh"), str(destination)],
+        env=dict(os.environ, DIGEST="sha256:" + "a" * 64), check=True, capture_output=True, text=True, timeout=30)
+    shipped = {line.split("  ", 1)[1] for line in (destination / "SHA256SUMS").read_text().splitlines()}
+    if shipped != set(RELEASE_ASSETS):
+        raise AssertionError(f"RELEASE_ASSETS does not match the release payload: {sorted(shipped ^ set(RELEASE_ASSETS))}")
+
+
+# The options between `run` and the service name in the one compose call that runs the archive module.
+ARCHIVE_RUN_SWITCHES = {"--rm", "--no-deps", "-T"}
+ARCHIVE_RUN_VALUES = {"--user", "--cap-add", "--entrypoint", "--env", "--volume"}
+
+
+def archive_run_options(options):
+    """Split them into sorted switches and flag values; an option not listed above fails the test."""
+    switches, values = [], {}
+    pending = iter(options)
+    for option in pending:
+        if option in ARCHIVE_RUN_SWITCHES:
+            switches.append(option)
+        elif option in ARCHIVE_RUN_VALUES:
+            values.setdefault(option, []).append(next(pending))
+        else:
+            raise AssertionError(f"unexpected option of the archive helper run: {option}")
+    return sorted(switches), values
 
 
 class FormatIsolationTests(unittest.TestCase):
@@ -93,15 +128,23 @@ class SelfHostTests(unittest.TestCase):
         self.assertIn("`downgrade()` of 0142 refuses while rows exist", section)
         self.assertIn("delete the `auth_throttle` rows first", section)
 
+    @classmethod
+    def setUpClass(cls):
+        release = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(release.cleanup)
+        cls.release = Path(release.name) / "release-assets"
+        build_release_assets(cls.release)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        self.root = self.base / "checkout"
-        for name in ("scripts/self-host.sh", "backend/app/selfhost_backup.py", "backend/app/deployment.py", "infra/docker-compose.yml"):
+        # The installation holds exactly the files a release ships, where install.sh puts them.
+        self.root = self.base / "installation"
+        for asset, name in RELEASE_ASSETS.items():
             destination = self.root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / name, destination)
+            shutil.copyfile(self.release / asset, destination)
         self.config = self.base / ".env.selfhost"
         self.log = self.base / "docker.jsonl"
         binary = self.base / "bin"
@@ -193,6 +236,28 @@ if sys.argv[1:3] == ["compose", "version"]:
 if sys.argv[1] == "inspect":
     print(os.environ.get("FAKE_OWNER", os.environ["FAKE_CHECKOUT"] + "/infra/docker-compose.yml"))
     sys.exit(0)
+if sys.argv[1] == "network":
+    # FAKE_NETWORKS is the host's list of {name, subnets, labels}; a host with Docker's defaults when unset.
+    networks = json.loads(os.environ["FAKE_NETWORKS"]) if "FAKE_NETWORKS" in os.environ else [
+        {"name": "bridge", "subnets": ["172.17.0.0/16"]}, {"name": "host"}, {"name": "none"}]
+    if sys.argv[2:4] == ["ls", "-q"]:
+        if os.environ.get("FAKE_NETWORK_FAIL") == "ls": sys.exit(1)
+        for index in range(len(networks)): print("net%d" % index)
+        sys.exit(0)
+    if sys.argv[2:4] == ["inspect", "--format"]:
+        if os.environ.get("FAKE_NETWORK_FAIL") == "inspect": sys.exit(1)
+        # Render only the fields the installer may read; any other template action is a test error.
+        for identifier in sys.argv[5:]:
+            network = networks[int(identifier[3:])]
+            line = sys.argv[4].replace('{{range .IPAM.Config}}{{.Subnet}} {{end}}',
+                                       "".join(subnet + " " for subnet in network.get("subnets", [])))
+            for key in ("com.docker.compose.project", "com.docker.compose.network"):
+                line = line.replace('{{index .Labels "' + key + '"}}', network.get("labels", {}).get(key, ""))
+            line = line.replace("{{.Name}}", network["name"])
+            if "{{" in line: sys.exit("Unsupported fake network template: " + sys.argv[4])
+            print(line)
+        sys.exit(0)
+    sys.exit("Unsupported fake docker network call: " + " ".join(sys.argv[1:]))
 if "ps" in sys.argv and "--format" in sys.argv and sys.argv[-1] == "json":
     print(json.dumps([{"Service": "app", "State": "running", "Health": "healthy", "Name": os.environ["SESSION_SECRET"]}]))
     sys.exit(0)
@@ -313,17 +378,23 @@ if "pg_dump" in sys.argv:
     sys.stdout.buffer.write(b"PGDMPsynthetic-dump")
 if "pg_restore" in sys.argv:
     sys.stdin.buffer.read()
-if "-c" in sys.argv:
+# The archive module runs as the image would run it: python -m app.selfhost_backup
+# from the image's app package, never from a file of the installation directory.
+module_run = "-m" in sys.argv and sys.argv[sys.argv.index("-m") + 1] == "app.selfhost_backup"
+if "-c" in sys.argv or module_run:
     for argument in sys.argv:
         if argument.startswith("BACKUP_OWNER="):
             os.environ["BACKUP_OWNER"] = argument.split("=", 1)[1]
-    position = sys.argv.index("-c")
+    position = sys.argv.index("-m" if module_run else "-c")
     args = sys.argv[position + 2:]
     if "--volume" in sys.argv:
         mount = sys.argv[sys.argv.index("--volume") + 1].rsplit(":", 1)[0]
         args = [arg.replace("/backup", mount).replace("/data/documents", os.environ["FAKE_DOCUMENTS"]) for arg in args]
     # Emulate root's container-only ownership operations without chown on the host.
     wrapper = """import os, sys
+if os.environ.get("FAKE_NO_ARCHIVE_MODULE"):
+    # An image from before backup support: the import system reports the module as absent.
+    sys.modules["app.selfhost_backup"] = None
 from app import deployment
 targets = __import__("json").loads(os.environ.get("FAKE_IMAGE_TARGETS", "{}"))
 if os.environ.get("VERWALINO_IMAGE") in targets:
@@ -357,8 +428,12 @@ if "swap-documents" in sys.argv or "rollback-documents" in sys.argv:
             raise OSError("sensitive path")
         return result
     Path.rename = rename
+if os.environ.get("FAKE_RUN_MODULE"):
+    import runpy
+    runpy._run_module_as_main(sys.argv.pop(1))
 exec(compile(sys.argv.pop(1), '<archive-helper>', 'exec'))"""
-    sys.exit(subprocess.call([sys.executable, "-c", wrapper, sys.argv[position + 1], *args]))
+    child = dict(os.environ, FAKE_RUN_MODULE="1") if module_run else os.environ
+    sys.exit(subprocess.call([sys.executable, "-c", wrapper, sys.argv[position + 1], *args], env=child))
 if "run" in sys.argv and "bootstrap" in sys.argv:
     password = sys.stdin.readline()
     with open(os.environ["FAKE_DOCKER_STDIN"], "w") as capture:
@@ -623,6 +698,162 @@ elif name == "openssl":
         self.doctor_tools()
         self.env["FAKE_DOCKER_FAIL"] = "ps"
         self.assert_doctor("WARN", "Container db")
+
+    def proxy_findings(self, result):
+        return [line for line in result.stdout.splitlines() if re.match(r"(OK|WARN|FEHLER) Proxy-Subnetz: ", line)]
+
+    def overlapping_networks(self, result):
+        """Names of the networks the FEHLER lines of the proxy subnet check report."""
+        return {re.search(r"Docker-Netzwerk (.+?) \(", line).group(1)
+                for line in self.proxy_findings(result) if line.startswith("FEHLER ")}
+
+    def test_doctor_proxy_subnet_without_overlap_is_ok_and_reads_the_networks_in_two_calls(self):
+        self.init()
+        self.doctor_tools()
+        # A crowded host: 172.17.0.0/16 through 172.29.0.0/16 and 172.31.0.0/16 are taken, 172.30.97.0/28 is not.
+        networks = [fake_network("bridge", "172.17.0.0/16"), fake_network("host"), fake_network("none")]
+        networks += [fake_network(f"project{number}_default", f"172.{number}.0.0/16") for number in range(18, 30)]
+        networks += [fake_network("last_default", "172.31.0.0/16"), fake_network("lan", "192.168.0.0/20")]
+        self.env["FAKE_NETWORKS"] = json.dumps(networks)
+        result = self.assert_doctor("OK", "Proxy-Subnetz")
+        self.assertNotIn("FEHLER ", result.stdout)
+        self.assertNotIn("WARN ", result.stdout)
+        self.assertEqual(len(self.proxy_findings(result)), 1)
+        calls = [call["args"] for call in self.calls() if call["args"][0] == "network"]
+        self.assertEqual([args[:3] for args in calls], [["network", "ls", "-q"], ["network", "inspect", "--format"]])
+        self.assertEqual(calls[1][4:], [f"net{index}" for index in range(len(networks))])
+
+    def test_doctor_proxy_subnet_inside_a_foreign_network_is_a_blocker_until_it_is_changed(self):
+        config = self.init()
+        self.assertEqual(config["VERWALINO_PROXY_SUBNET"], "172.30.97.0/28")
+        self.doctor_tools()
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("bridge", "172.17.0.0/16"),
+                                                fake_network("shop_default", "172.30.0.0/16")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        finding, = self.proxy_findings(result)
+        for part in ("172.30.97.0/28", "shop_default", "(172.30.0.0/16)", "VERWALINO_PROXY_SUBNET", "DEPLOY.md"):
+            self.assertIn(part, finding)
+        # init refuses an existing configuration, so the finding must not send the operator there.
+        self.assertNotIn("init", finding)
+        self.assertEqual(result.stdout.count("FEHLER "), 1)
+        self.config.write_text(self.config.read_text().replace("VERWALINO_PROXY_SUBNET=172.30.97.0/28",
+                                                               "VERWALINO_PROXY_SUBNET=192.168.240.0/28"))
+        result = self.assert_doctor("OK", "Proxy-Subnetz")
+        self.assertNotIn("FEHLER ", result.stdout)
+
+    def test_doctor_proxy_subnet_overlap_follows_the_shorter_prefix_of_the_two_ranges(self):
+        self.init()
+        self.doctor_tools()
+        # The proxy subnet 172.30.97.0/28 spans 172.30.97.0 through 172.30.97.15.
+        overlapping = {"wide_16": "172.30.0.0/16", "wide_24": "172.30.97.0/24", "pool_12": "172.16.0.0/12",
+                       "everything": "0.0.0.0/0", "equal": "172.30.97.0/28", "inside_29": "172.30.97.8/29",
+                       "inside_first_32": "172.30.97.0/32", "inside_last_32": "172.30.97.15/32"}
+        apart = {"next_28": "172.30.97.16/28", "previous_28": "172.30.96.240/28", "previous_24": "172.30.96.0/24",
+                 "next_24": "172.30.98.0/24", "other_16": "172.31.0.0/16", "just_after_32": "172.30.97.16/32",
+                 "just_before_32": "172.30.96.255/32", "ten_8": "10.0.0.0/8", "lan_16": "192.168.0.0/16"}
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network(name, subnet) for name, subnet in (overlapping | apart).items()])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), set(overlapping))
+        for name, subnet in overlapping.items():
+            self.assertIn(f"Docker-Netzwerk {name} ({subnet});", result.stdout)
+        # The same table against a /24 proxy subnet: the wider side of each pair decides.
+        self.config.write_text(self.config.read_text().replace("VERWALINO_PROXY_SUBNET=172.30.97.0/28",
+                                                               "VERWALINO_PROXY_SUBNET=172.30.96.0/24"))
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result),
+                         {"wide_16", "pool_12", "everything", "previous_28", "previous_24", "just_before_32"})
+
+    def test_doctor_proxy_subnet_ignores_the_installations_own_proxy_network_and_decides_by_labels(self):
+        self.init()
+        self.doctor_tools()
+        own = [fake_network("verwalino_proxy", "172.30.97.0/28", compose="proxy"),
+               fake_network("verwalino_backend", "172.18.0.0/16", compose="backend"),
+               fake_network("verwalino_egress", "172.19.0.0/16", compose="egress")]
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("bridge", "172.17.0.0/16"), *own])
+        result = self.assert_doctor("OK", "Proxy-Subnetz")
+        self.assertNotIn("FEHLER ", result.stdout)
+        # Only the Compose network `proxy` of project `verwalino` is the installation's own proxy network:
+        # a name, one matching label or another project's `proxy` network do not make a network its own.
+        foreign = [fake_network("verwalino_proxy_copy", "172.30.97.0/28"),
+                   fake_network("other_network_label", "172.30.0.0/16", labels={"com.docker.compose.network": "other"}),
+                   fake_network("project_label_only", "172.30.0.0/16", labels={"com.docker.compose.project": "verwalino"}),
+                   fake_network("network_label_only", "172.30.0.0/16", labels={"com.docker.compose.network": "proxy"}),
+                   fake_network("other_project", "172.30.0.0/16", compose="proxy", labels={"com.docker.compose.project": "shop"})]
+        self.env["FAKE_NETWORKS"] = json.dumps([*own, *foreign])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {network["name"] for network in foreign})
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("verwalino_proxy", "172.30.97.0/28")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {"verwalino_proxy"})
+
+    def test_doctor_proxy_subnet_compares_the_installations_other_networks_but_not_its_old_proxy_range(self):
+        self.init()
+        self.doctor_tools()
+        # A started installation whose key now names a range that its own backend network already holds:
+        # Docker would refuse to create the proxy network there. Its old proxy network is replaced, so it is no conflict.
+        self.env["FAKE_NETWORKS"] = json.dumps([
+            fake_network("verwalino_proxy", "172.30.97.0/24", compose="proxy"),
+            fake_network("verwalino_backend", "172.30.0.0/16", compose="backend"),
+            fake_network("verwalino_egress", "172.19.0.0/16", compose="egress")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {"verwalino_backend"})
+
+    def test_doctor_proxy_subnet_skips_networks_without_an_ipv4_range_and_keeps_odd_names_whole(self):
+        self.init()
+        self.doctor_tools()
+        self.env["FAKE_NETWORKS"] = json.dumps([
+            fake_network("host"), fake_network("none"), fake_network("v6_only", "fd00:dead:beef::/48", "::/0"),
+            fake_network("dual", "fd00::/8", "172.30.0.0/16"), fake_network("odd|name with|bars", "172.30.97.0/30"),
+            fake_network("garbage", "300.1.1.0/24", "172.30.97.0/33", "172.30.97.0", ""),
+            fake_network("two_ranges", "10.9.0.0/16", "172.30.97.8/29")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        self.assertEqual(self.overlapping_networks(result), {"dual", "odd|name with|bars", "two_ranges"})
+        self.assertIn("Docker-Netzwerk two_ranges (172.30.97.8/29);", result.stdout)
+        self.assertIn("Docker-Netzwerk dual (172.30.0.0/16);", result.stdout)
+        self.assertIn("Docker-Netzwerk odd|name with|bars (172.30.97.0/30);", result.stdout)
+
+    def test_doctor_proxy_subnet_warns_and_claims_nothing_when_the_networks_cannot_be_read(self):
+        self.init()
+        self.doctor_tools()
+        # A listing that would overlap, so that a claimed overlap shows.
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("shop_default", "172.30.0.0/16")])
+        for variable, value in (("FAKE_DOCKER_FAIL", "network"), ("FAKE_NETWORK_FAIL", "ls"), ("FAKE_NETWORK_FAIL", "inspect")):
+            with self.subTest(variable=variable, value=value):
+                self.env[variable] = value
+                result = self.assert_doctor("WARN", "Proxy-Subnetz")
+                self.assertNotIn("FEHLER ", result.stdout)
+                self.assertNotIn("shop_default", result.stdout)
+                self.assertNotIn("OK Proxy-Subnetz", result.stdout)
+                del self.env[variable]
+        self.env["FAKE_NETWORKS"] = "[]"
+        result = self.assert_doctor("WARN", "Proxy-Subnetz")
+        self.assertNotIn("OK Proxy-Subnetz", result.stdout)
+
+    def test_doctor_proxy_subnet_is_reported_as_unchecked_without_docker_or_a_valid_subnet(self):
+        self.init()
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("shop_default", "172.30.0.0/16")])
+        before = self.config.read_text()
+        for case in ("docker", "daemon", "subnet"):
+            with self.subTest(case=case):
+                self.doctor_tools(omit=("docker",) if case == "docker" else ())
+                self.env["FAKE_DOCKER_FAIL"] = "info" if case == "daemon" else ""
+                self.config.write_text(before.replace("VERWALINO_PROXY_SUBNET=172.30.97.0/28", "VERWALINO_PROXY_SUBNET=8.8.8.0/28")
+                                       if case == "subnet" else before)
+                result = self.assert_doctor("WARN", "Proxy-Subnetz", 1)
+                self.assertNotIn("FEHLER Proxy-Subnetz", result.stdout)
+                self.assertNotIn("shop_default", result.stdout)
+
+    def test_doctor_proxy_subnet_hint_names_a_section_of_deploy_md(self):
+        self.init()
+        self.doctor_tools()
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("shop_default", "172.30.0.0/16")])
+        result = self.assert_doctor("FEHLER", "Proxy-Subnetz", 1)
+        section = re.search(r'DEPLOY\.md, Abschnitt "([^"]+)"', result.stdout).group(1)
+        deploy = (ROOT / "DEPLOY.md").read_text()
+        self.assertEqual(deploy.count(f"\n### {section}\n"), 1)
+        body = deploy.split(f"\n### {section}\n", 1)[1].split("\n#", 1)[0]
+        for part in ("VERWALINO_PROXY_SUBNET", "bash scripts/self-host.sh doctor", "bash scripts/self-host.sh start", "init --proxy-subnet"):
+            self.assertIn(part, body)
 
     def test_doctor_compares_schema_to_image_target_and_handles_uninitialised_db(self):
         self.init()
@@ -1209,6 +1440,23 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertIn("FEHLER", result.stdout)
         self.assertFalse(any("pull" in c["args"] or "pack" in c["args"] for c in self.calls()))
 
+    def test_update_is_not_refused_by_the_proxy_subnet_check_on_a_started_installation(self):
+        self.update_setup()
+        own = [fake_network("verwalino_proxy", "172.30.97.0/28", compose="proxy"),
+               fake_network("verwalino_backend", "172.18.0.0/16", compose="backend"),
+               fake_network("verwalino_egress", "172.19.0.0/16", compose="egress")]
+        self.env["FAKE_NETWORKS"] = json.dumps([fake_network("bridge", "172.17.0.0/16"), *own])
+        result = self.run_script("update", "--image", self.old_image)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK Proxy-Subnetz: ", result.stdout)
+        self.assertIn("already using", result.stdout)
+        self.env["FAKE_NETWORKS"] = json.dumps([*own, fake_network("shop_default", "172.30.0.0/16")])
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FEHLER Proxy-Subnetz: ", result.stdout)
+        self.assertIn("Update refused: doctor reported blockers.", result.stderr)
+        self.assertFalse(any(set(call["args"]) & {"pull", "pack"} for call in self.calls()))
+
     def test_update_same_digest_is_a_healthy_noop(self):
         self.update_setup()
         before = self.config.read_bytes()
@@ -1551,6 +1799,134 @@ os.execv("/bin/mv", ["mv", *sys.argv[1:]])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("image predates backup support; update the image first", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_release_layout_holds_only_the_files_the_release_ships(self):
+        files = {str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.is_file()}
+        self.assertEqual(files, set(RELEASE_ASSETS.values()))
+        self.assertFalse((self.root / "backend").exists())
+
+    def test_backup_on_the_release_layout_names_the_archive_it_wrote(self):
+        self.init()
+        result = self.run_script("backup")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        self.assertIn(f"Backup: {archive.resolve()} ", result.stdout)
+        with tarfile.open(archive) as tar:
+            self.assertEqual(set(tar.getnames()), {"db.dump", "documents.tar.gz", "manifest.json"})
+
+    def test_restore_on_the_release_layout_brings_back_the_backed_up_state(self):
+        self.init()
+        backup = self.run_script("backup")
+        self.assertEqual(backup.returncode, 0, backup.stderr)
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        (self.documents / "original.pdf").write_bytes(b"changed after the backup")
+        (self.documents / "later.pdf").write_bytes(b"written after the backup")
+        self.db_state.write_text(json.dumps({"hausverwaltung": "changed after the backup"}))
+        result = self.run_script("restore", str(archive), "--yes", input="")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
+        self.assertFalse((self.documents / "later.pdf").exists())
+        self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "restored data"})
+        self.assertEqual(list(self.documents.glob(".restore-*")), [])
+        self.assert_restore_cleaned()
+
+    def test_update_on_the_release_layout_gets_past_its_backup(self):
+        self.update_setup()
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Update failed before the switch", result.stdout + result.stderr)
+        archive, = self.update_archives()
+        self.assertIn(f"backup kept at {archive}", result.stdout)
+
+    def archive_runs(self):
+        """Every docker call that runs the archive module of the image, as the script made it."""
+        return [call["args"] for call in self.calls()
+                if "run" in call["args"] and "-m" in call["args"]
+                and call["args"][call["args"].index("-m") + 1] == "app.selfhost_backup"]
+
+    def test_restore_runs_every_archive_helper_with_its_exact_privileges_and_arguments(self):
+        self.init()
+        backup = self.run_script("backup")
+        self.assertEqual(backup.returncode, 0, backup.stderr)
+        archive, = (self.root / "backups").glob("verwalino-backup-*.tar")
+        restore = self.run_script("restore", str(archive), "--yes", input="")
+        self.assertEqual(restore.returncode, 0, restore.stdout + restore.stderr)
+        runs = self.archive_runs()
+        actions = {args[args.index("app.selfhost_backup") + 1] for args in runs}
+        self.assertLessEqual({"pack", "verify", "swap-documents"}, actions, "backup and restore must both be covered")
+        for args in runs:
+            with self.subTest(action=args[args.index("app.selfhost_backup") + 1]):
+                run_at = args.index("run")
+                service_at = args.index("app", run_at)
+                switches, values = archive_run_options(args[run_at + 1:service_at])
+                # A one-shot container without dependent services, running python as root
+                # with only the two added capabilities, and one private bind at /backup.
+                self.assertEqual(switches, ["--no-deps", "--rm", "-T"])
+                volume, = values.pop("--volume")
+                self.assertTrue(volume.startswith("/") and volume.endswith(":/backup"), volume)
+                self.assertEqual(values, {
+                    "--user": ["0:0"], "--cap-add": ["CHOWN", "DAC_OVERRIDE"], "--entrypoint": ["python"],
+                    "--env": [f"BACKUP_OWNER={os.getuid()}:{os.getgid()}"]})
+                self.assertEqual(args[service_at + 1:service_at + 3], ["-m", "app.selfhost_backup"])
+                # The module reads them as the work directory and the documents directory, in this order.
+                self.assertEqual(args[-2:], ["/backup", "/data/documents"])
+
+    def image_without_archive_module(self):
+        self.env["FAKE_NO_ARCHIVE_MODULE"] = "1"
+
+    def assert_image_named_without_archive_module(self, result, image):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("image predates backup support; update the image first", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        # The image is asked after the failure, without privileges, network or mounts.
+        probe, = [c["args"] for c in self.calls() if c["args"][:1] == ["run"] and "app.selfhost_backup" in c["args"][-1]]
+        self.assertEqual(probe[:-1], [
+            "run", "--rm", "--pull", "never", "--network", "none", "--read-only", "--user", "10001:10001",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--entrypoint", "python", image, "-c"])
+
+    def test_backup_names_an_image_without_the_archive_module_and_writes_nothing(self):
+        config = self.init()
+        self.image_without_archive_module()
+        result = self.run_script("backup")
+        self.assert_image_named_without_archive_module(result, config["VERWALINO_IMAGE"])
+        self.assertEqual(list((self.root / "backups").glob("*.tar")), [])
+
+    def test_restore_names_an_image_without_the_archive_module_before_changing_anything(self):
+        config = self.init()
+        archive, _ = self.archive(config)
+        self.image_without_archive_module()
+        result = self.run_script("restore", str(archive), "--yes")
+        self.assert_image_named_without_archive_module(result, config["VERWALINO_IMAGE"])
+        self.assertEqual(json.loads(self.db_state.read_text()), {"hausverwaltung": "old data"})
+        self.assertEqual((self.documents / "original.pdf").read_bytes(), b"synthetic original")
+        self.assertFalse(any({"up", "createdb", "stage-documents"} & set(c["args"]) for c in self.calls()))
+        self.assert_restore_cleaned()
+
+    def test_update_names_an_image_without_the_archive_module_before_stopping_the_app(self):
+        self.update_setup()
+        before = self.config.read_bytes()
+        self.image_without_archive_module()
+        result = self.run_script("update", "--image", self.new_image, "--yes")
+        self.assert_image_named_without_archive_module(result, self.old_image)
+        self.assertFalse(any("stop" in c["args"] for c in self.calls()))
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.update_archives(), [])
+
+    def test_a_failing_image_probe_does_not_blame_the_image(self):
+        self.init()
+        self.env.update(FAKE_NO_ARCHIVE_MODULE="1", FAKE_DOCKER_FAIL="--pull")
+        result = self.run_script("backup")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("predates backup support", result.stderr)
+        self.assertEqual(list((self.root / "backups").glob("*.tar")), [])
+
+    def test_a_refusal_by_the_archive_module_is_not_blamed_on_the_image(self):
+        config = self.init()
+        archive, _ = self.archive(config, schema_head="9999")
+        result = self.run_script("restore", str(archive), "--yes")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("archive schema is newer than the selected image release target", result.stderr)
+        self.assertNotIn("predates backup support", result.stderr)
 
     def test_restore_refuses_running_writers_before_any_changes(self):
         config = self.init()
@@ -2754,6 +3130,80 @@ class ReleaseBundleTests(unittest.TestCase):
             self.assertEqual((assets / "prod-init.sh").read_bytes(), (ROOT / "infra/db/prod-init.sh").read_bytes())
 
 
+class ReleaseBundleGuardTests(unittest.TestCase):
+    def test_self_host_reads_no_installation_file_the_release_does_not_ship(self):
+        # Coverage, exactly: the scan sees a path written $ROOT/..., ${ROOT}/... or "$ROOT"/....
+        # It does not see a relative path after `cd "$ROOT"` (the second check pins the one such cd),
+        # a path built from $(dirname "$CONFIG")/... (these lie next to the private configuration
+        # and are made by the script itself), or a path built from $0 or BASH_SOURCE (the third check
+        # pins the single BASH_SOURCE that defines ROOT; an unquoted $0 is not seen).
+        source = (ROOT / "scripts/self-host.sh").read_text()
+        # ROOT is the installation directory. The script creates its own configuration and backups.
+        created = {".env.selfhost", "backups"}
+        referenced = set(re.findall(r'\$\{?ROOT\}?"?/([\w.][\w./-]*)', source))
+        self.assertEqual(sorted(referenced - set(RELEASE_ASSETS.values()) - created), [])
+        # A path derived another way would escape the scan above.
+        self.assertEqual(len(re.findall(r'\bcd "?\$\{?ROOT', source)), 1)
+        self.assertEqual(len(re.findall(r'BASH_SOURCE|"\$0"', source)), 1)
+
+
+class ArchiveContractTests(unittest.TestCase):
+    """The command line between the installed self-host.sh and the archive module of the app image.
+
+    The two ship separately. `update` replaces the image, and with it app/selfhost_backup.py, but
+    never the installed self-host.sh, which an operator replaces by hand and only when told to. So a
+    script and an image of different releases meet in the field, and the action names the script
+    calls and the two trailing arguments are an interface that must stay stable across versions:
+    never rename or drop an action of main(), never reorder the arguments, and call no new action
+    from the script before every image still in use has it.
+    The module itself is read with ast: running main() would run archive code and change the umask.
+    """
+
+    @staticmethod
+    def script_source():
+        return (ROOT / "scripts/self-host.sh").read_text()
+
+    @staticmethod
+    def module_main():
+        tree = ast.parse((ROOT / "backend/app/selfhost_backup.py").read_text())
+        return next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+
+    # The actions the self-host.sh of every release from v0.1.0 to v0.5.0 calls. Installed copies of
+    # those scripts keep calling them after an update, so this list only ever grows.
+    RELEASED_ACTIONS = frozenset({
+        "check-documents", "discard-documents", "document-state", "pack", "rollback-documents",
+        "stage-documents", "swap-documents", "target", "verify"})
+
+    def accepted_actions(self):
+        accepted = {comparator.value for compare in ast.walk(self.module_main())
+                    if isinstance(compare, ast.Compare) and isinstance(compare.left, ast.Name)
+                    and compare.left.id == "action" and isinstance(compare.ops[0], ast.Eq)
+                    for comparator in compare.comparators if isinstance(comparator, ast.Constant)}
+        self.assertTrue(accepted, "no action comparison found in main() of backend/app/selfhost_backup.py")
+        return accepted
+
+    def test_every_action_the_script_calls_is_accepted_by_the_module(self):
+        called = set(re.findall(r"\barchive_tool ([a-z][a-z-]*)", self.script_source()))
+        self.assertTrue(called, "no archive_tool call found in scripts/self-host.sh")
+        self.assertEqual(sorted(called - self.accepted_actions()), [],
+                         "actions of self-host.sh that main() does not accept")
+
+    def test_the_module_still_accepts_every_action_of_a_released_script(self):
+        # Renaming an action in the script and the module together passes the test above and
+        # breaks every installed script; only a fixed list catches that.
+        self.assertEqual(sorted(self.RELEASED_ACTIONS - self.accepted_actions()), [],
+                         "released actions that main() no longer accepts")
+
+    def test_the_script_passes_the_module_the_work_and_documents_directories_last_and_in_order(self):
+        _, found, rest = self.script_source().partition("\narchive_tool() {")
+        self.assertTrue(found, "archive_tool() not found in scripts/self-host.sh")
+        body = rest.split("\n}\n", 1)[0]
+        trailing = re.findall(r'-m app\.selfhost_backup\s*\\?\s*"\$@"((?: /[\w/]+)+)', body)
+        self.assertEqual([arguments.split() for arguments in trailing], [["/backup", "/data/documents"]])
+        assignments = [ast.unparse(node) for node in ast.walk(self.module_main()) if isinstance(node, ast.Assign)]
+        self.assertIn("work, documents = map(Path, arguments[-2:])", assignments)
+
+
 @unittest.skipUnless("version 3." in MAC_BASH_VERSION, "/bin/bash is unavailable or is not Bash 3.x")
 class Bash32UpdateRestoreTests(SelfHostTests):
     bash = "/bin/bash"
@@ -2766,8 +3216,10 @@ def load_tests(loader, tests, pattern):
     suite.addTests(loader.loadTestsFromTestCase(StackContractTests))
     suite.addTests(loader.loadTestsFromTestCase(SiteExtensionTests))
     suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleTests))
+    suite.addTests(loader.loadTestsFromTestCase(ReleaseBundleGuardTests))
+    suite.addTests(loader.loadTestsFromTestCase(ArchiveContractTests))
     suite.addTests(Bash32UpdateRestoreTests(name) for name in loader.getTestCaseNames(SelfHostTests)
-                   if name.startswith(("test_update_", "test_restore_")))
+                   if name.startswith(("test_update_", "test_restore_", "test_doctor_proxy_subnet_")))
     return suite
 
 

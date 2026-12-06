@@ -15,6 +15,8 @@ REFUSED = {
     "detail": "Diese Einladung ist nicht mehr gültig. Bitte wenden Sie sich an Ihre Verwaltung."
 }
 SUBJECT = "Verwalino: Einladung von Verwaltung Alpha"
+# The sentence for a taken sign-in address, whichever organization holds it (issues #134, #940).
+SIGNIN_ADDRESS_TAKEN = {"detail": "Diese E-Mail-Adresse kann nicht verwendet werden."}
 
 
 def unique(email):
@@ -37,6 +39,20 @@ async def invite(client, email, role="CLERK"):
     )
     assert answer.status_code == 201, answer.text
     return answer.json()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def discard_invitations_when_the_module_ends():
+    """The invitations these tests commit through the API are synthetic and leave with the module.
+
+    The 0184 downgrade refuses to discard a retained invitation, so the whole-chain downgrade
+    rehearsals that run later in the same session (``test_m7_dunning.py``,
+    ``test_session_review_access.py``) would fail on them. Only the rows committed while this module runs go: one
+    that was there before it started belongs to someone else (#425)."""
+    from tests.conftest import discarding_new_user_invitations
+
+    with discarding_new_user_invitations():
+        yield
 
 
 @pytest.mark.asyncio
@@ -168,7 +184,7 @@ async def test_create_refuses_existing_addresses_and_pending_duplicates(
         "/api/users/invitations", json={"email": "ADMIN@alpha.de", "role": "CLERK"}
     )
     assert taken.status_code == 409
-    assert taken.json() == {"detail": "Diese E-Mail-Adresse wird bereits verwendet."}
+    assert taken.json() == SIGNIN_ADDRESS_TAKEN
     doubled = unique("doppelt@example.test")
     await invite(client_a_admin, doubled)
     duplicate = await client_a_admin.post(
@@ -190,7 +206,7 @@ async def test_create_refuses_addresses_of_any_organization(
         json={"email": "admin@beta.de", "role": "CLERK"},
     )
     assert foreign.status_code == 409
-    assert foreign.json() == {"detail": "Diese E-Mail-Adresse wird bereits verwendet."}
+    assert foreign.json() == SIGNIN_ADDRESS_TAKEN
     own = await client_a_admin.post(
         "/api/users/invitations",
         json={"email": "admin@alpha.de", "role": "CLERK"},
@@ -288,6 +304,15 @@ async def test_recipient_window_refuses_the_fourth_send(client_a_admin, signup_m
 async def test_invite_revoke_and_resend_are_audit_logged(
     client_a_admin, signup_mail, migrator_session, seed_data
 ):
+    # Count before acting: earlier modules may have committed an invitation audit event in Beta, and audit
+    # events cannot be removed. What counts is what this test's own actions write there.
+    foreign_events = text(
+        "SELECT count(*) FROM audit_event WHERE entity_type='user_invitation' "
+        "AND organization_id=:org"
+    )
+    foreign_before = (
+        await migrator_session.execute(foreign_events, {"org": seed_data["org_b_id"]})
+    ).scalar()
     invitation = await invite(client_a_admin, unique("audit@example.test"))
     await client_a_admin.post(f"/api/users/invitations/{invitation['id']}/resend")
     await client_a_admin.delete(f"/api/users/invitations/{invitation['id']}")
@@ -301,16 +326,10 @@ async def test_invite_revoke_and_resend_are_audit_logged(
         )
     ).all()
     assert [row.action for row in rows] == ["INVITE", "RESEND", "REVOKE"]
-    foreign = (
-        await migrator_session.execute(
-            text(
-                "SELECT count(*) FROM audit_event WHERE entity_type='user_invitation' "
-                "AND organization_id=:org"
-            ),
-            {"org": seed_data["org_b_id"]},
-        )
+    foreign_after = (
+        await migrator_session.execute(foreign_events, {"org": seed_data["org_b_id"]})
     ).scalar()
-    assert foreign == 0
+    assert foreign_after == foreign_before
 
 
 @pytest.mark.asyncio

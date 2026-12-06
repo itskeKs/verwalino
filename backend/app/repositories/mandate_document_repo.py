@@ -19,7 +19,7 @@ class MandateDocumentRepository(TenantRepository[MandateDocument]):
         stmt = (
             self._base_query()
             .where(MandateDocument.management_mandate_id == mandate_id)
-            .order_by(MandateDocument.created_at.desc())
+            .order_by(MandateDocument.created_at.desc(), MandateDocument.id)
         )
         if not include_archived:
             stmt = stmt.where(MandateDocument.archived_at.is_(None))

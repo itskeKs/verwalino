@@ -50,7 +50,7 @@ class DunningNoticeRepository(TenantRepository[DunningNotice]):
 
     async def list_all_ordered(self) -> Sequence[DunningNotice]:
         stmt = self._base_query().order_by(
-            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc()
+            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc(), DunningNotice.id
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -75,7 +75,7 @@ class DunningNoticeRepository(TenantRepository[DunningNotice]):
         elif status is not None:
             stmt = stmt.where(DunningNotice.status == status, DunningNotice.cancelled_at.is_(None))
         stmt = stmt.order_by(
-            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc()
+            DunningNotice.issue_date.desc(), DunningNotice.created_at.desc(), DunningNotice.id
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

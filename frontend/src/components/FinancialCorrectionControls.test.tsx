@@ -18,6 +18,25 @@ it.each(['WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT'])('requires deliberate corr
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it('shows the refusal of a period that another chain of the reserve holds and offers a fresh attempt, not a recovery', async () => {
+  const message = 'Abrechnungszeitraum überschneidet eine finalisierte WEG-Abrechnung dieses Objekts.';
+  const fetch = vi.fn(async () => json({ detail: { code: 'settlement_period_conflict', message } }, 409)); vi.stubGlobal('fetch', fetch);
+  render(<MemoryRouter><FinancialCorrectionControls run={run} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Korrekturentwurf anlegen' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  expect(screen.queryByRole('button', { name: 'Ausgang der Korrektur prüfen' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Korrekturentwurf anlegen' })).toBeDisabled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('still treats any other conflict of a correction as an outcome that is not confirmed', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ detail: 'This run has already been superseded' }, 409)));
+  render(<MemoryRouter><FinancialCorrectionControls run={run} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button', { name: 'Korrekturentwurf anlegen' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ausgang noch nicht bestätigt.');
+  expect(screen.getByRole('button', { name: 'Ausgang der Korrektur prüfen' })).toBeInTheDocument();
+});
+
 it('recovers a committed correction after lost reply without creating another draft', async () => {
   const calls: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => { calls.push(url); return url.endsWith('/correction') ? json({}, 503) : json({ ...run, superseded_by_id: 'recovered' }); }));

@@ -765,6 +765,8 @@ export interface CostEntry {
   confirmed_at: string | null;
   confirmed_by: string | null;
   superseded_by_id: string | null;
+  /** The item of this item's correction chain that settlements, exports and reports count; null when none does. */
+  counted_entry_id?: string | null;
   bank_open_amount?: string | null;
 }
 
@@ -1104,7 +1106,7 @@ export interface EconomicPlan {
   } | null;
 }
 
-/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment. */
+/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment, `draft` rows a draft that is not booked or discarded yet. */
 export interface HausgeldBookingRow {
   owner_profile_id: string;
   period_year: number;
@@ -1112,11 +1114,12 @@ export interface HausgeldBookingRow {
   amount: string;
   value_date: string;
   booked: boolean;
+  draft: boolean;
 }
 
 export interface HausgeldBookingRequest {
   bank_account_id: string;
-  rows: Omit<HausgeldBookingRow, "booked">[];
+  rows: Omit<HausgeldBookingRow, "booked" | "draft">[];
 }
 
 export interface EconomicPlanCreate {
@@ -1554,6 +1557,8 @@ export interface WegRun {
   resolution_date?: string | null;
   lines: WegLine[];
   owner_results?: WegOwnerBalance[];
+  /** Set when the previous year counted owner payments by the assigned month, which this statement counted against (#907, engine m4.16.0). */
+  payment_transition?: { previous_period_start: string; previous_period_end: string } | null;
   delete_restriction: { code: string; message: string } | null;
 }
 
@@ -1571,10 +1576,28 @@ export interface PaidAdvanceIn {
   paid_total: string;
 }
 
+/** The declared payment of a cost that no bank line evidences (#903): a date and a community account, or neither for „im Jahr nicht gezahlt“. */
+export interface CostPaymentIn {
+  cost_entry_id: string;
+  paid_on: string | null;
+  bank_account_id: string | null;
+}
+
+/** A cost whose payment is unknown (#903): the calculation is refused until a bank line is assigned or the payment is declared. */
+export interface CostPaymentBlocker {
+  cost_entry_id: string;
+  label: string;
+  document_number: string | null;
+  invoice_date: string;
+  gross_amount: string;
+  remainder: string;
+}
+
 export interface WegComputeRequest {
   reserve_opening_balance?: string | null;
   reserve_override_reason?: string;
   paid_advances: PaidAdvanceIn[];
+  cost_payments?: CostPaymentIn[];
 }
 
 export interface AssetReportCreate {

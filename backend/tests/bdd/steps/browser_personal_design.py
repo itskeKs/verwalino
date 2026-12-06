@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import expect
 from pytest_bdd import given, then, when
 
-from tests.bdd.steps.browser_common import browser_step
+from tests.bdd.steps.browser_common import browser_step, list_until_visible
 from tests.bdd.steps.records import create_property
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -256,17 +256,6 @@ async def capture_design_table(browser_world, world, tmp_path):
                         overflows.append(f'{theme}/{name}/{width}')
     finally:
         await api.patch('/api/auth/preferences', data=original)
-
-
-async def list_until_visible(page, link):
-    """The list shows fifty rows a page and a shared organization holds more: load pages until the link is there."""
-    await expect(page.get_by_text('Lade...', exact=True)).to_be_hidden()
-    more = page.get_by_role('button', name='Weitere laden', exact=True)
-    for _ in range(40):
-        if await link.is_visible() or not await more.is_visible():
-            return
-        await more.click()
-        await expect(page.get_by_role('button', name='Lade…', exact=True)).to_be_hidden()
 
 
 @then('every captured screen fits its viewport')

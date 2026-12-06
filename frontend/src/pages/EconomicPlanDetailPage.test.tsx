@@ -30,10 +30,10 @@ it("names the rule that moves a due date below the plan's due day", async () => 
 });
 it("rehydrates uncomputed stored rows and reserve on reload and computes exact category IDs/strings", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue(draft);
-  let view = show(); await screen.findByDisplayValue("7100.10");
+  let view = show(); await screen.findByDisplayValue("7.100,10");
   expect(screen.getByRole("option", { name: /OLD Historische Heizung/ })).toBeDisabled();
-  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6200.20");
-  view.unmount(); view = show(); await screen.findByDisplayValue("7100.10");
+  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6.200,20");
+  view.unmount(); view = show(); await screen.findByDisplayValue("7.100,10");
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   await screen.findByRole("button", { name: "Berechnen" });
   expect(post).toHaveBeenCalledWith("/api/economic-plans/new/compute", { planned_costs: costs, reserve_contribution_total: "6200.20" });
@@ -41,7 +41,7 @@ it("rehydrates uncomputed stored rows and reserve on reload and computes exact c
 });
 it("does not overwrite edits with action response draft_inputs", async () => {
   mocks(); vi.spyOn(api, "post").mockResolvedValue(draft); show();
-  const amount = await screen.findByDisplayValue("7100.10"); fireEvent.change(amount, { target: { value: "7200.99" } });
+  const amount = await screen.findByDisplayValue("7.100,10"); fireEvent.change(amount, { target: { value: "7200.99" } });
   fireEvent.change(screen.getByLabelText("Rücklagenzuführung (Jahr)"), { target: { value: "6300.99" } });
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" })); await screen.findByRole("button", { name: "Berechnen" });
   expect(screen.getByDisplayValue("7200.99")).toBeInTheDocument(); expect(screen.getByDisplayValue("6300.99")).toBeInTheDocument();
@@ -50,9 +50,9 @@ it("keeps the stored reserve and leaves cost rows empty in a new manual draft", 
   mocks({ ...draft, draft_inputs: null }); show();
   await screen.findByText("Geplante Kosten");
   expect(screen.queryByLabelText("Kategorie 1")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6200.20");
+  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6.200,20");
 });
-it.each(["7200.000", "7200.", " 7200.00 "])("computes a new zero-reserve draft with cost %j", async (enteredAmount) => {
+async function showManualDraft() {
   const manual = { ...draft, reserve_contribution_total: "0.00", draft_inputs: null };
   mocks(manual);
   const post = vi.spyOn(api, "post").mockResolvedValue({
@@ -63,16 +63,46 @@ it.each(["7200.000", "7200.", " 7200.00 "])("computes a new zero-reserve draft w
   });
   show();
   expect(await screen.findByRole("cell", { name: "0,00 €" })).toBeVisible();
-  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("0.00");
+  expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("0,00");
   fireEvent.click(screen.getByRole("button", { name: "+ Position" }));
+  return post;
+}
+it.each([[" 7200.00 ", "7200.00"], ["7200,00", "7200.00"], ["7.200,00", "7200.00"], ["7200", "7200.00"]])("computes a new zero-reserve draft with typed cost %j as %s", async (enteredAmount, sent) => {
+  const post = await showManualDraft();
   fireEvent.change(screen.getByLabelText("Position – Jahresbetrag"), { target: { value: enteredAmount } });
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   expect(await screen.findByRole("cell", { name: "600,00 €" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Finalisieren" })).toBeEnabled();
   expect(post).toHaveBeenCalledWith("/api/economic-plans/new/compute", expect.objectContaining({
     reserve_contribution_total: "0.00",
-    planned_costs: [expect.objectContaining({ planned_amount: enteredAmount })],
+    planned_costs: [expect.objectContaining({ planned_amount: sent })],
   }));
+});
+it.each(["7200.000", "7200.", "7.200", "12000,0x", ""])("keeps the typed cost %j, names its field in German and sends nothing", async enteredAmount => {
+  const post = await showManualDraft();
+  const field = screen.getByLabelText("Position – Jahresbetrag");
+  fireEvent.change(field, { target: { value: enteredAmount } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Position – Jahresbetrag: Bitte eine Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.");
+  expect(alert).not.toHaveTextContent(/planned_amount|Invalid decimal/);
+  expect(field).toHaveValue(enteredAmount);
+  expect(field).toHaveAttribute("aria-invalid", "true");
+  expect(post).not.toHaveBeenCalled();
+});
+it("computes the plan of the user check with German amounts and sends decimals", async () => {
+  const post = await showManualDraft();
+  fireEvent.click(screen.getByRole("button", { name: "+ Position" }));
+  const [garden, administration] = screen.getAllByLabelText("Position – Jahresbetrag");
+  fireEvent.change(garden, { target: { value: "4.000,00" } });
+  fireEvent.change(administration, { target: { value: "3.000,00" } });
+  fireEvent.change(screen.getByLabelText("Rücklagenzuführung (Jahr)"), { target: { value: "6.000,00" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await screen.findByRole("cell", { name: "600,00 €" });
+  expect(post.mock.calls[0][1]).toMatchObject({
+    reserve_contribution_total: "6000.00",
+    planned_costs: [expect.objectContaining({ planned_amount: "4000.00" }), expect.objectContaining({ planned_amount: "3000.00" })],
+  });
 });
 it.each([
   ["Berechnen", ""], ["Berechnen", "kein Betrag"], ["Berechnen", "-1"], ["Finalisieren", ""],
@@ -81,14 +111,15 @@ it.each([
   const post = vi.spyOn(api, "post").mockResolvedValue(draft);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   show();
-  const amount = await screen.findByDisplayValue("7100.10");
+  const amount = await screen.findByDisplayValue("7.100,10");
   fireEvent.change(amount, { target: { value: "7200.00" } });
   const reserve = screen.getByLabelText("Rücklagenzuführung (Jahr)");
   fireEvent.change(reserve, { target: { value: invalid } });
   fireEvent.click(screen.getByRole("button", { name: button }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Bitte geben Sie die Rücklagenzuführung als gültigen EUR-Betrag ein.");
+  const message = "Rücklagenzuführung (Jahr): Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.";
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(reserve).toHaveAttribute("aria-invalid", "true");
-  expect(reserve).toHaveAccessibleDescription("Bitte geben Sie die Rücklagenzuführung als gültigen EUR-Betrag ein.");
+  expect(reserve).toHaveAccessibleDescription(message);
   expect(amount).toHaveValue("7200.00");
   expect(post).not.toHaveBeenCalled();
   expect(confirm).not.toHaveBeenCalled();
@@ -108,10 +139,10 @@ it("hydrates the next plan on route changes without leaking active edits", async
     return [] as never;
   });
   render(<AuthCtx.Provider value={auth}><MemoryRouter initialEntries={["/wirtschaftsplaene/new"]}><Link to="/wirtschaftsplaene/next">Nächster Plan</Link><Routes><Route path="/wirtschaftsplaene/:planId" element={<EconomicPlanDetailPage />} /></Routes></MemoryRouter></AuthCtx.Provider>);
-  const amount = await screen.findByDisplayValue("7100.10");
+  const amount = await screen.findByDisplayValue("7.100,10");
   expect(screen.getByText(/Kategorie-ID: historical-id/)).toBeInTheDocument();
   fireEvent.change(amount, { target: { value: "7777.77" } }); fireEvent.click(screen.getByRole("link", { name: "Nächster Plan" }));
-  await screen.findByDisplayValue("8100.01"); expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6400.10");
+  await screen.findByDisplayValue("8.100,01"); expect(screen.getByLabelText("Rücklagenzuführung (Jahr)")).toHaveValue("6.400,10");
   expect(screen.queryByDisplayValue("7777.77")).not.toBeInTheDocument();
 });
 it("does not expose draft write controls to read-only sessions", async () => {
@@ -268,8 +299,8 @@ it("keeps an edit made during computation dirty when the result arrives", async 
   mocks();
   vi.spyOn(api, "post").mockReturnValue(new Promise<typeof computed>(resolve => { finish = resolve; }));
   show();
-  const amount = await screen.findByDisplayValue("7100.10");
-  fireEvent.change(amount, { target: { value: "7200." } });
+  const amount = await screen.findByDisplayValue("7.100,10");
+  fireEvent.change(amount, { target: { value: "7200,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
   fireEvent.change(amount, { target: { value: "8400.00" } });
   await act(async () => finish(computed));
@@ -279,7 +310,7 @@ it("keeps an edit made during computation dirty when the result arrives", async 
   expect(screen.queryByRole("cell", { name: "600,00 €" })).not.toBeInTheDocument();
   expect(finalize).toBeDisabled();
 
-  fireEvent.change(amount, { target: { value: "7200." } });
+  fireEvent.change(amount, { target: { value: "7200,00" } });
   expect(screen.getByRole("cell", { name: "600,00 €" })).toBeVisible();
   expect(finalize).toBeEnabled();
 });
@@ -314,7 +345,7 @@ it.each(["Berechnen", "Finalisieren"])("shows the co-owner share refusal of %s w
     fireEvent.click(screen.getByRole("button", { name: button }));
     const banner = await screen.findByText(/Fehler:/);
     expect(banner.parentElement).toHaveTextContent(message);
-    expect(screen.getByDisplayValue("7100.10")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("7.100,10")).toBeInTheDocument();
     // No amount of the earlier calculation stays under the refusal.
     await waitFor(() => expect(screen.queryByRole("cell", { name: "600,00 €" })).not.toBeInTheDocument());
     expect(screen.queryByRole("heading", { name: "Hausgeld-Vorschüsse je Eigentümer" })).not.toBeInTheDocument();

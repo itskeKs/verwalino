@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, when, then, scenario, scenarios, parsers
 
-from tests.bdd.steps.browser_common import resize_window
+from tests.bdd.steps.browser_common import capture_amount_form, resize_window
 from tests.bdd.steps.browser_setup import create
+from tests.bdd.steps.cost_payment import pay_cost
 from tests.bdd.steps.records import create_person
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_reserve_ledger import pdf_text
@@ -171,6 +172,7 @@ def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owne
         'owner_distribution_key': 'MEA',
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    pay_cost(world, account['id'], cost['id'], actual_cost, '2026-02-03')  # charged in the year it was paid (#903)
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026,
         'period_start': '2026-01-01', 'period_end': '2026-12-31', 'monthly_due_day': monthly_due_day})
     values = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Bewirtschaftung',
@@ -614,6 +616,7 @@ def dated_plan_soll_world(world, seed_data, costs):
         'owner_distribution_key': 'MEA',
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    pay_cost(world, account['id'], cost['id'], f'{costs}.00', '2026-02-03')  # charged in the year it was paid (#903)
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026,
         'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     values = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Bewirtschaftung',
@@ -1066,11 +1069,21 @@ def paid_hausgeld_browser(browser_world, world, dated_owners, tmp_path):
     world.run(attest_fixture(world.actor, 'settlement', w['run'], values))
 
     async def check():
+        if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
+            # Before the assertions, so that a run on the previous frontend (which shows 7200.00) still captures both widths.
+            for width in (1280, 360):
+                await b.page.set_viewport_size({'width': width, 'height': 1000})
+                await b.visit(f"/weg-abrechnungen/{w['run']}")
+                await b.page.get_by_role('button', name='Aus Zahlenstand übernehmen').click()
+                await expect(b.page.get_by_role('textbox', name='Tatsächlich gezahltes Hausgeld · Anna Berg')).not_to_have_value('')
+                form = b.page.locator('fieldset.card').filter(
+                    has=b.page.get_by_role('heading', name='Berechnung & begründete Rücklagenwerte', exact=True))
+                await capture_amount_form(b.page, 'weg-settlement', width, form)
         for width in (1280, 360):
             await b.page.set_viewport_size({'width': width, 'height': 1000})
             await b.visit(f"/weg-abrechnungen/{w['run']}")
             await b.page.get_by_role('button', name='Aus Zahlenstand übernehmen').click()
-            for name, amount in [('Anna Berg', '7200.00'), ('Karl Weiß', '2400.00'), ('Lena Roth', '2400.00')]:
+            for name, amount in [('Anna Berg', '7.200,00'), ('Karl Weiß', '2.400,00'), ('Lena Roth', '2.400,00')]:
                 await expect(b.page.get_by_role('textbox', name=f'Tatsächlich gezahltes Hausgeld · {name}')).to_have_value(amount)
             await b.page.get_by_role('textbox', name='Tatsächlich gezahltes Hausgeld · Lena Roth').fill('')
             await b.page.get_by_role('button', name='Berechnen', exact=True).click()
@@ -1092,7 +1105,7 @@ def planned_reserve_balance(world, seed_data):
                                 planned_cost='7000.00', planned_reserve='6000.00')
 
 
-@given('a WEG with one unit and one owner has Gebäudeversicherung of 3650 euros for July 2024 through June 2025',
+@given('a WEG with one unit and one owner has Gebäudeversicherung of 3650 euros for July 2024 through June 2025 paid on 15 July 2024',
        target_fixture='cross_year_weg')
 def cross_year_insurance_weg(world, seed_data):
     user = str(seed_data['user_a_admin_id'])
@@ -1114,15 +1127,12 @@ def cross_year_insurance_weg(world, seed_data):
     create(world, f"/api/accounting-scopes/{scope['id']}/grants", {'user_id': user,
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic settlement'}, keyed=True)
     basis = {'property_id': home['id'], 'accounting_scope_id': scope['id']}
-    category = next(row for row in world.act('GET', '/api/cost-categories').json()
-                    if row['code'] == 'GEBAEUDEVERSICHERUNG')
-    cost = create(world, '/api/cost-entries', {**basis, 'cost_category_id': category['id'],
-        'cost_category_plan_version': category['plan_version'], 'document_number': 'RE-VERSICHERUNG',
-        'invoice_date': '2024-07-01', 'service_period_from': '2024-07-01',
-        'service_period_to': '2025-06-30', 'gross_amount': '3650.00',
-        'owner_distribution_key': 'MEA',
-        'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
-    assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND',
+        'iban': 'DE89370400440532013000', 'label': 'Girokonto'})
+    world_data = {'owner': owner['id'], 'basis': basis, 'bank': account['id']}
+    insurance = add_cost(world, world_data, 'GEBAEUDEVERSICHERUNG', '3650.00', invoice='2024-07-01',
+                         service=('2024-07-01', '2025-06-30'), number='RE-VERSICHERUNG')
+    pay_cost(world, account['id'], insurance, '3650.00', '2024-07-15')
     runs = {}
     for year in (2024, 2025):
         plan = create(world, '/api/economic-plans', {**basis, 'plan_year': year,
@@ -1135,40 +1145,197 @@ def cross_year_insurance_weg(world, seed_data):
         run = create(world, '/api/weg-settlements', {**basis, 'economic_plan_id': plan['id'],
             'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31'})
         runs[year] = run['id']
-    return {'owner': owner['id'], 'runs': runs}
+    return {**world_data, 'runs': runs, 'declarations': []}
+
+
+def add_cost(world, w, code, amount, *, invoice, service, number):
+    category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == code)
+    cost = create(world, '/api/cost-entries', {**w['basis'], 'cost_category_id': category['id'],
+        'cost_category_plan_version': category['plan_version'], 'document_number': number,
+        'invoice_date': invoice, 'service_period_from': service[0], 'service_period_to': service[1],
+        'gross_amount': amount, 'owner_distribution_key': 'MEA',
+        'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
+    assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    return cost['id']
+
+
+@given('the WEG has Heizung zentral of 7665 euros for October 2024 through September 2025')
+def cross_year_heating(world, cross_year_weg):
+    add_cost(world, cross_year_weg, 'HEIZUNG_ZENTRAL', '7665.00', invoice='2025-10-15',
+             service=('2024-10-01', '2025-09-30'), number='RE-HEIZUNG')
+
+
+@given('the WEG has Gartenpflege of 480 euros invoiced on 28 December 2024 without a bank line')
+def unpaid_garden(world, cross_year_weg):
+    cross_year_weg['garden'] = add_cost(world, cross_year_weg, 'GARTENPFLEGE', '480.00', invoice='2024-12-28',
+                                        service=('2024-12-28', '2024-12-28'), number='RE-GARTEN-2024')
+
+
+def compute_year(world, w, year):
+    values = {'paid_advances': [{'owner_profile_id': w['owner'], 'paid_total': '0.00'}],
+              'cost_payments': w['declarations']}
+    world.run(attest_fixture(world.actor, 'settlement', w['runs'][year], values))
+    return world.act('POST', f"/api/weg-settlements/{w['runs'][year]}/compute", json=values)
 
 
 @when('I compute the WEG annual settlements for 2024 and 2025')
 def compute_cross_year_settlements(world, cross_year_weg):
-    w = cross_year_weg
-    for year, run_id in w['runs'].items():
-        values = {'paid_advances': [{'owner_profile_id': w['owner'], 'paid_total': '0.00'}]}
-        world.run(attest_fixture(world.actor, 'settlement', run_id, values))
-        response = world.act('POST', f"/api/weg-settlements/{run_id}/compute", json=values)
+    for year in (2024, 2025):
+        response = compute_year(world, cross_year_weg, year)
         assert response.status_code == 200, response.text
-        w[f'statement_{year}'] = response.json()
+        cross_year_weg[f'statement_{year}'] = response.json()
 
 
-@then('the 2024 settlement charges 1840 euros of Gesamtkosten and the 2025 settlement charges 1810 euros')
-def cross_year_total_costs(world, cross_year_weg):
-    assert cross_year_weg['statement_2024']['total_cost'] == '1840.00'
-    assert cross_year_weg['statement_2025']['total_cost'] == '1810.00'
+@when('I compute the 2024 WEG annual settlement')
+def compute_2024_settlement(world, cross_year_weg):
+    response = compute_year(world, cross_year_weg, 2024)
+    cross_year_weg['response'] = response
+    if response.status_code == 200:
+        cross_year_weg['statement_2024'] = response.json()
 
 
-@then("the owner's share is 1840 euros in the 2024 settlement and 1810 euros in the 2025 settlement")
-def cross_year_owner_share(world, cross_year_weg):
+@when('I declare the Gartenpflege paid on 30 December 2024 from the Girokonto and compute again')
+def declare_garden_paid(world, cross_year_weg):
     w = cross_year_weg
-    for year, amount in ((2024, '1840.00'), (2025, '1810.00')):
+    w['declarations'] = [{'cost_entry_id': w['garden'], 'paid_on': '2024-12-30', 'bank_account_id': w['bank']}]
+    w['response'] = compute_year(world, w, 2024)
+    assert w['response'].status_code == 200, w['response'].text
+    w['statement_2024'] = w['response'].json()
+
+
+@when('I declare the Gartenpflege as not paid in the year and compute again')
+def declare_garden_unpaid(world, cross_year_weg):
+    w = cross_year_weg
+    w['declarations'] = [{'cost_entry_id': w['garden'], 'paid_on': None, 'bank_account_id': None}]
+    w['response'] = compute_year(world, w, 2024)
+    assert w['response'].status_code == 200, w['response'].text
+    w['statement_2024'] = w['response'].json()
+
+
+@then('the calculation is refused naming the Gartenpflege invoice RE-GARTEN-2024')
+def refused_naming_invoice(cross_year_weg):
+    response = cross_year_weg['response']
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert detail['code'] == 'financial_inputs_incomplete'
+    assert 'RE-GARTEN-2024' in detail['message'] and '28.12.2024' in detail['message']
+    assert 'Gemeinschaftskonto' in detail['message'] and 'nicht gezahlt' in detail['message']
+    assert [(b['code'], b['cost_entry_id']) for b in detail['blockers']] == [
+        ('cost_payment_missing', cross_year_weg['garden'])]
+
+
+def statement_lines(w, year, code):
+    lines = w[f'statement_{year}']['lines']
+    return [row for row in lines if row['line_type'] == 'COST' and row['cost_category_code'] == code]
+
+
+@then(parsers.parse('the 2024 settlement charges {first:d} euros of Gesamtkosten and the 2025 settlement charges {second:d} euros'))
+def cross_year_total_costs(world, cross_year_weg, first, second):
+    assert cross_year_weg['statement_2024']['total_cost'] == f'{first}.00'
+    assert cross_year_weg['statement_2025']['total_cost'] == f'{second}.00'
+
+
+@then(parsers.parse('the 2024 settlement charges {total:d} euros of Gesamtkosten'))
+def cross_year_one_total(cross_year_weg, total):
+    assert cross_year_weg['statement_2024']['total_cost'] == f'{total}.00'
+
+
+@then(parsers.parse("the owner's share is {first:d} euros in the 2024 settlement and {second:d} euros in the 2025 settlement"))
+def cross_year_owner_share(world, cross_year_weg, first, second):
+    w = cross_year_weg
+    for year, amount in ((2024, first), (2025, second)):
         owner = next(row for row in w[f'statement_{year}']['owner_results']
                      if row['owner_profile_id'] == w['owner'])
-        assert owner['owner_cost_total'] == amount
+        assert owner['owner_cost_total'] == f'{amount}.00'
 
 
-@then('both settlements together charge exactly 3650 euros')
-def cross_year_sum_exact(world, cross_year_weg):
-    total = sum((Decimal(cross_year_weg[f'statement_{year}']['total_cost']) for year in (2024, 2025)),
-                Decimal('0.00'))
-    assert total == Decimal('3650.00')
+@then(parsers.parse('both settlements together charge exactly {total:d} euros'))
+def cross_year_sum_exact(world, cross_year_weg, total):
+    got = sum((Decimal(cross_year_weg[f'statement_{year}']['total_cost']) for year in (2024, 2025)), Decimal('0.00'))
+    assert got == Decimal(total)
+
+
+@then(parsers.parse('the 2024 settlement charges Gebäudeversicherung {insurance:d} and Heizung zentral {heating:d} euros'))
+def cross_year_2024_lines(cross_year_weg, insurance, heating):
+    assert [row['amount'] for row in statement_lines(cross_year_weg, 2024, 'GEBAEUDEVERSICHERUNG')] == [f'{insurance}.00']
+    assert [row['amount'] for row in statement_lines(cross_year_weg, 2024, 'HEIZUNG_ZENTRAL')] == [f'{heating}.00']
+    assert statement_lines(cross_year_weg, 2024, 'GEBAEUDEVERSICHERUNG')[0]['note'] == 'gezahlt am 15.07.2024'
+
+
+@then(parsers.parse('the 2025 settlement charges no Gebäudeversicherung and Heizung zentral {heating:d} euros'))
+def cross_year_2025_lines(cross_year_weg, heating):
+    assert statement_lines(cross_year_weg, 2025, 'GEBAEUDEVERSICHERUNG') == []
+    assert [row['amount'] for row in statement_lines(cross_year_weg, 2025, 'HEIZUNG_ZENTRAL')] == [f'{heating}.00']
+
+
+@then(parsers.parse('both settlements together charge {total:d} euros'))
+def cross_year_together(cross_year_weg, total):
+    got = sum((Decimal(cross_year_weg[f'statement_{year}']['total_cost']) for year in (2024, 2025)), Decimal('0.00'))
+    assert got == Decimal(total)
+
+
+@when('the manager computes the 2024 statement and declares the Gartenpflege paid on 30 December 2024')
+def declare_in_browser(browser_world, cross_year_weg):
+    import re
+    import os
+    from playwright.async_api import expect
+    b, w = browser_world, cross_year_weg
+    console_errors = []
+
+    async def save_coverage():
+        await b.page.get_by_role('checkbox', name=re.compile('^Alle angezeigten Beträge')).check()
+        await b.page.get_by_role('button', name='Datengrundlage speichern', exact=True).click()
+        await expect(b.page.get_by_role('status').filter(has_text='Prüfung gespeichert')).to_be_visible()
+
+    async def capture(locator, name):
+        if os.environ.get('VERWALINO_CAPTURE_DESIGN') != '1':
+            return
+        directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-cost-payments'
+        directory.mkdir(parents=True, exist_ok=True)
+        width = b.page.viewport_size['width']
+        await locator.scroll_into_view_if_needed()
+        await locator.screenshot(path=str(directory / f'{name}-{width}.png'))
+
+    async def run():
+        # The refusal of the first calculation is the expected 422 of the cost without a payment record.
+        b.page.on('console', lambda message: console_errors.append(message.text)
+                  if message.type == 'error' and '422' not in message.text else None)
+        await b.visit(f"/weg-abrechnungen/{w['runs'][2024]}")
+        await b.page.get_by_role('textbox', name='Tatsächlich gezahltes Hausgeld · Theo Einfach').fill('0,00')
+        await b.page.get_by_label('Grundlage der Prüfung').fill('Kontoauszüge 2024 vollständig geprüft')
+        await save_coverage()
+        await b.page.get_by_role('button', name='Berechnen', exact=True).click()
+        card = b.page.get_by_role('region', name='Zahlung der Kosten klären')
+        await expect(card).to_be_visible()
+        await expect(b.page.get_by_text('RE-GARTEN-2024', exact=False).first).to_be_visible()
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            await capture(card, 'declaration-open')
+        await b.page.set_viewport_size({'width': 1280, 'height': 1000})
+        await card.get_by_role('combobox', name=re.compile('^Zahlung · Gartenpflege')).select_option('paid')
+        await card.get_by_label(re.compile('^Zahlungsdatum · Gartenpflege')).fill('2024-12-30')
+        await card.get_by_role('combobox', name=re.compile('^Gemeinschaftskonto · Gartenpflege')).select_option(label='Girokonto')
+        await save_coverage()
+        await b.page.get_by_role('button', name='Berechnen', exact=True).click()
+        await expect(b.page.get_by_text('laut Erklärung gezahlt am 30.12.2024')).to_be_visible()
+        await expect(b.page.get_by_text('gezahlt am 15.07.2024', exact=True)).to_be_visible()
+        await expect(b.page.get_by_text('Kosten werden im Jahr der Zahlung berücksichtigt')).to_be_visible()
+        await expect(b.page.get_by_text('6.062,00 €').first).to_be_visible()
+        for width in (1280, 360):
+            await b.page.set_viewport_size({'width': width, 'height': 1000})
+            if width == 360:
+                await expect(b.page.locator('aside')).to_have_count(0)
+            assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
+            await capture(card, 'declaration-chosen')
+            await capture(b.page.locator('.weg-statement-table').first, 'statement')
+
+    b.run(run())
+    assert not console_errors, console_errors
+
+
+@then('the declaration card and the statement with its payment notes fit desktop and a 360 pixel phone')
+def declaration_fits(browser_world):
+    pass
 
 
 @then('both owners have zero Spitze with reserve Soll of 3600 and 2400 euros and Hausgeld Soll of 7800 and 5200 euros')
@@ -1214,6 +1381,7 @@ def draft_plan_of_co_owned_units(world, seed_data, bernd_share, carla_share):
     create(world, f"/api/accounting-scopes/{scope['id']}/grants", {'user_id': user,
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic settlement'}, keyed=True)
     basis = {'property_id': home['id'], 'accounting_scope_id': scope['id']}
+    account = create(world, '/api/bank-accounts', {**basis, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
     category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == 'GARTENPFLEGE')
     cost = create(world, '/api/cost-entries', {**basis, 'cost_category_id': category['id'],
         'cost_category_plan_version': category['plan_version'], 'document_number': 'RE-BIRKENWEG',
@@ -1222,6 +1390,7 @@ def draft_plan_of_co_owned_units(world, seed_data, bernd_share, carla_share):
         'owner_distribution_key': 'MEA',
         'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
     assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    pay_cost(world, account['id'], cost['id'], '1000.00', '2026-02-03')  # charged in the year it was paid (#903)
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026,
         'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     values = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Bewirtschaftung',

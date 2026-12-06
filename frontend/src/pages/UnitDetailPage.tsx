@@ -44,6 +44,7 @@ import type {
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { rentAmount } from "../lib/rentAmount";
+import { amountInputValue } from "../lib/germanAmount";
 import { ownershipEntryOwner } from "../lib/ownershipEntry";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
@@ -151,7 +152,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
   const [editingLease, setEditingLease] = useState<LeaseRecord | null>(null);
   const [leaseForm, setLeaseForm] = useState<LeaseFormData>({
     tenant_profile_id: "", valid_from: "", valid_to: "",
-    base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "0.00", deposit: "", notes: "",
+    base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "", deposit: "", notes: "",
   });
   const [leaseFormError, setLeaseFormError] = useState<string | null>(null);
   const [savingLease, setSavingLease] = useState(false);
@@ -527,7 +528,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           setLeaseForm({
             tenant_profile_id: tenantProfiles[0]?.id ?? "",
             valid_from: "", valid_to: "",
-            base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "0.00", deposit: "", notes: "",
+            base_rent: "", advance_payment: "", advance_mode: "SEPARATE", heating_advance_payment: "", deposit: "", notes: "",
           });
           setShowLeaseForm(true);
         }}>
@@ -607,7 +608,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             {leaseForm.advance_mode !== "COMBINED" && <label>
               Heizkosten-Vorauszahlung (EUR) *
-              <input type="text" inputMode="decimal" required aria-invalid={leaseFormError !== null && invalidLeaseAmount === "heating_advance_payment"}
+              <input type="text" inputMode="decimal" required placeholder="0,00" aria-invalid={leaseFormError !== null && invalidLeaseAmount === "heating_advance_payment"}
                 aria-describedby={leaseFormError && invalidLeaseAmount === "heating_advance_payment" ? "lease-form-error" : undefined}
                 value={leaseForm.heating_advance_payment}
                 onChange={(e) => setLeaseForm({ ...leaseForm, heating_advance_payment: e.target.value })} />
@@ -674,8 +675,9 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                       setLeaseFormError(null);
                       setLeaseForm({
                         tenant_profile_id: la.tenant_profile_id, valid_from: la.valid_from,
-                        valid_to: la.valid_to ?? "", base_rent: la.base_rent,
-                        advance_payment: la.advance_payment, advance_mode: la.advance_mode ?? null, heating_advance_payment: la.heating_advance_payment, deposit: la.deposit ?? "", notes: la.notes,
+                        valid_to: la.valid_to ?? "", base_rent: amountInputValue(la.base_rent),
+                        advance_payment: amountInputValue(la.advance_payment), advance_mode: la.advance_mode ?? null,
+                        heating_advance_payment: amountInputValue(la.heating_advance_payment), deposit: amountInputValue(la.deposit), notes: la.notes,
                       });
                       setShowLeaseForm(true);
                     }}>Bearbeiten / beenden</button>}
@@ -785,8 +787,9 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
 }
 
 function sharePrefill(value: string | null): string {
-  // The API returns the stored six decimals ("30.000000"); show what a person would type.
-  return value !== null && value.includes(".") ? value.replace(/\.?0+$/, "") : (value ?? "");
+  // The API returns the stored six decimals ("30.000000"); show what a person would type, with the form's decimal comma:
+  // the API refuses a dot followed by three digits ("12.125") as a possible thousands dot (#1037).
+  return value !== null && value.includes(".") ? value.replace(/\.?0+$/, "").replace(".", ",") : (value ?? "");
 }
 
 function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }: {
@@ -897,10 +900,10 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   const [revision, setRevision] = useState(0);
   const [open, setOpen] = useState(false);
   const [validFrom, setValidFrom] = useState("");
-  const [baseRent, setBaseRent] = useState(lease.base_rent);
-  const [advance, setAdvance] = useState(lease.advance_payment);
+  const [baseRent, setBaseRent] = useState(amountInputValue(lease.base_rent));
+  const [advance, setAdvance] = useState(amountInputValue(lease.advance_payment));
   const [advanceMode, setAdvanceMode] = useState<AdvanceMode | null>(lease.advance_mode ?? null);
-  const [heatingAdvance, setHeatingAdvance] = useState(lease.heating_advance_payment);
+  const [heatingAdvance, setHeatingAdvance] = useState(amountInputValue(lease.heating_advance_payment));
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const mutationLock = useRef(false);
@@ -933,10 +936,10 @@ function LeaseRentHistory({ lease, tenantLabel }: { lease: LeaseRecord; tenantLa
   function selectDate(date: string) {
     setValidFrom(date);
     const rate = rateAt(date);
-    setBaseRent(rate.base_rent);
-    setAdvance(rate.advance_payment);
+    setBaseRent(amountInputValue(rate.base_rent));
+    setAdvance(amountInputValue(rate.advance_payment));
     setAdvanceMode(rate.advance_mode ?? null);
-    setHeatingAdvance(rate.heating_advance_payment);
+    setHeatingAdvance(amountInputValue(rate.heating_advance_payment));
     setFormError(null);
   }
 

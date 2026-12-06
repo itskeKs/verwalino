@@ -7,7 +7,7 @@ from app.core.db import get_tenant_session
 from tests.test_m3_settlement import m3_seed as m3_seed
 from tests.test_m4_weg import m4_seed as m4_seed
 from tests.test_derived_source_access import actor_session
-from tests.test_property_source_access import grant
+from tests.test_property_source_access import grant,short_grant
 from tests.test_property_source_enforcement import synthetic_enforcement,change_mode
 from tests.test_financial_source_disclosure import clear_disclosure_grants
 from tests.contact_source_fixtures import grant_property_contacts,grant_contact
@@ -132,7 +132,6 @@ async def test_history_prepare_cannot_attach_foreign_profile_or_reparent(client_
 
 
 async def test_privacy_history_export_is_distinct_and_expiry_cannot_erase_active_person(client_a_admin,seed_data,m3_seed,monkeypatch):
-    from datetime import datetime,timedelta,timezone
     from fastapi import HTTPException
     from app.services.dsgvo_service import DsgvoService
     from app.repositories.dsgvo_repo import DsgvoRepository
@@ -146,21 +145,19 @@ async def test_privacy_history_export_is_distinct_and_expiry_cannot_erase_active
             assert status.status_code==200 and status.json()['has_active_relationship'],status.text
             assert (await client_a_admin.get(f'/api/dsgvo/persons/{person}/export')).status_code==409
         assert (await client_a_admin.post(f'/api/property-data-domains/{domain}/grants/{receipt}/revoke')).status_code==204
-        response=await client_a_admin.post(f'/api/property-data-domains/{domain}/grants',headers={'Idempotency-Key':str(uuid.uuid4())},
-            json={'user_id':str(seed_data['user_a_admin_id']),'capabilities':['read','export'],'reason':'Short history review',
-                'expires_at':(datetime.now(timezone.utc)+timedelta(seconds=2)).isoformat()})
-        assert response.status_code==201,response.text
         original=DsgvoRepository.has_active_lease
         async def expire(repo,profiles,reference):
-            await repo._session.execute(text('SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM expires_at-clock_timestamp()))+0.02) FROM property_data_grant WHERE id=:id'),{'id':uuid.UUID(response.json()['id'])})
+            await repo._session.execute(text('SELECT pg_sleep(GREATEST(0,EXTRACT(EPOCH FROM expires_at-clock_timestamp()))+0.02) FROM property_data_grant WHERE id=:id'),{'id':short})
             return await original(repo,profiles,reference)
         monkeypatch.setattr(DsgvoRepository,'has_active_lease',expire)
-        async with synthetic_enforcement(seed_data),get_tenant_session(seed_data['org_a_id']) as db:
-            await actor_session(db,seed_data['user_a_admin_id'])
-            with pytest.raises(HTTPException) as denied:
-                await DsgvoService(db,seed_data['org_a_id'],seed_data['user_a_admin_id']).anonymize(person)
-            assert denied.value.status_code==409
-            assert await db.scalar(text('SELECT anonymized_at FROM person WHERE id=:id'),{'id':person}) is None
+        async with synthetic_enforcement(seed_data):
+            short=await short_grant(seed_data,domain,['read','export'],'Short history review')
+            async with get_tenant_session(seed_data['org_a_id']) as db:
+                await actor_session(db,seed_data['user_a_admin_id'])
+                with pytest.raises(HTTPException) as denied:
+                    await DsgvoService(db,seed_data['org_a_id'],seed_data['user_a_admin_id']).anonymize(person)
+                assert denied.value.status_code==409
+                assert await db.scalar(text('SELECT anonymized_at FROM person WHERE id=:id'),{'id':person}) is None
     finally: await clear_disclosure_grants()
 
 

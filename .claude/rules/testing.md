@@ -20,6 +20,10 @@ paths:
 - A new route needs a probe in `backend/tests/route_isolation/` or an entry with a reason in
   `EXEMPT` of `backend/tests/test_route_isolation_sweep.py`, which fails for every unclassified
   `METHOD /path`; a changed route keeps its probe truthful.
+- A repository list query ends its sort on a unique key, the primary key appended last: a new or
+  changed `order_by(...)` or raw `ORDER BY` in `backend/app/repositories/` that can tie fails
+  `backend/tests/test_repository_order_unique_last_key.py` (no database), naming file:line, unless its
+  place has an entry with a reason in `EXEMPT` there.
 - Browser prerequisites reuse the API World; run headless journeys with
   `make test-browser` (locks the shared DB and owns/stops its API and Vite stack).
   Install Chromium once as documented in `features/README.md`.

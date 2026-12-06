@@ -16,6 +16,7 @@ from sqlalchemy import func, select, text
 from fastapi import HTTPException
 
 from app.models.cost_entry import CostEntry
+from app.repositories.cost_chain import countable
 from app.models.economic_plan import EconomicPlan
 from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
 from app.models.invoice_document import InvoiceDocument
@@ -46,7 +47,7 @@ class FristenRepository:
         stmt = (
             select(Property)
             .where(Property.organization_id == self._org_id)
-            .order_by(Property.name)
+            .order_by(Property.name, Property.id)
         )
         if property_id is not None:
             stmt = stmt.where(Property.id == property_id)
@@ -59,17 +60,16 @@ class FristenRepository:
     async def confirmed_cost_periods(
         self, property_id: uuid.UUID
     ) -> list[tuple[date, date]]:
-        """Service periods of the active+confirmed cost entries of a property.
+        """Service periods of the countable cost entries of a property.
 
-        Active chain = status='confirmed' AND superseded_by_id IS NULL (m2 3.4).
+        Countable = the last confirmed item of a correction chain (m2 3.4, `repositories/cost_chain.py`).
         The service buckets these into fiscal years (property convention).
         """
         stmt = (
             select(CostEntry.service_period_from, CostEntry.service_period_to)
             .where(CostEntry.organization_id == self._org_id)
             .where(CostEntry.property_id == property_id)
-            .where(CostEntry.status == "confirmed")
-            .where(CostEntry.superseded_by_id.is_(None))
+            .where(countable())
         )
         result = await self._session.execute(stmt)
         return [(row[0], row[1]) for row in result.all()]
@@ -103,7 +103,7 @@ class FristenRepository:
             .join(Unit, Unit.id == LeaseAgreement.unit_id)
             .where(LeaseAgreement.organization_id == self._org_id)
             .where(Unit.property_id == property_id)
-            .order_by(LeaseAgreement.valid_from)
+            .order_by(LeaseAgreement.valid_from, LeaseAgreement.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()

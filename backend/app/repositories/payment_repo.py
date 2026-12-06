@@ -14,6 +14,7 @@ from datetime import date
 from typing import Sequence
 
 from sqlalchemy import case, func, select, text
+from sqlalchemy.orm import aliased
 from fastapi import HTTPException
 
 from app.models.payment import Payment
@@ -39,11 +40,37 @@ class PaymentRepository(TenantRepository[Payment]):
         if not allowed:
             raise HTTPException(409, SCOPE_REQUIRED_MESSAGE)
 
+    async def require_owners_computation_context(self, owner_ids) -> None:
+        """`require_computation_context` for many owners in one statement (the owners of one statement's roster)."""
+        owners = sorted({str(owner) for owner in owner_ids})
+        if not owners:
+            return
+        allowed = await self._session.scalar(text(
+            'SELECT COALESCE(bool_and(payment_computation_context_valid(:org, NULL, CAST(o AS uuid))), true) '
+            'FROM unnest(CAST(:owners AS text[])) AS o'), {'org': self._org_id, 'owners': owners})
+        if not allowed:
+            raise HTTPException(409, SCOPE_REQUIRED_MESSAGE)
+
     # ------------------------------------------------------------------
     # General queries
     # ------------------------------------------------------------------
+    @staticmethod
+    def _newest_first():
+        """The order of the payment list and its CSV export: newest value date first, then newest booking first.
+
+        A Storno copies its original's value date and, for this order, its booking time too: it stays next to the
+        payment it reverses, below it. The group id (the original's), the Storno flag and the payment's own id end
+        the order, so rows that tie on every other key come out the same on every read.
+        """
+        original = aliased(Payment)
+        original_created = (select(original.created_at)
+            .where(original.organization_id == Payment.organization_id, original.id == Payment.reverses_id)
+            .correlate(Payment).scalar_subquery())
+        return (Payment.value_date.desc(), func.coalesce(original_created, Payment.created_at).desc(),
+                func.coalesce(Payment.reverses_id, Payment.id), Payment.reverses_id.is_not(None), Payment.id)
+
     async def list_all_ordered(self) -> Sequence[Payment]:
-        stmt = self._base_query().order_by(Payment.value_date.desc(), Payment.created_at.desc())
+        stmt = self._base_query().order_by(*self._newest_first())
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
@@ -75,7 +102,7 @@ class PaymentRepository(TenantRepository[Payment]):
             stmt = stmt.where(Payment.cancelled_at.is_not(None))
         elif status is not None:
             stmt = stmt.where(Payment.status == status, Payment.cancelled_at.is_(None))
-        stmt = stmt.order_by(Payment.value_date.desc(), Payment.created_at.desc())
+        stmt = stmt.order_by(*self._newest_first())
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
@@ -84,7 +111,7 @@ class PaymentRepository(TenantRepository[Payment]):
         stmt = (
             self._base_query()
             .where(Payment.lease_agreement_id == lease_agreement_id)
-            .order_by(Payment.value_date, Payment.created_at)
+            .order_by(Payment.value_date, Payment.created_at, Payment.id)
         )
         result = await self._session.execute(stmt)
         return result.scalars().all()
@@ -120,12 +147,15 @@ class PaymentRepository(TenantRepository[Payment]):
         found: dict[uuid.UUID, list[Payment]] = {}
         if not lease_agreement_ids:
             return found
+        # The function returns no payment id (0194), so the rows of one lease that tie on date and booking time
+        # end in `f.ordinality`: the function's own row number, in its order (value date, created_at, id).
         rows = await self._session.execute(text(
             'SELECT l.lease_id, f.payment_type, f.direction, f.amount, f.period_year, f.period_month, '
             'f.value_date, f.booked_at '
             'FROM unnest(CAST(:leases AS uuid[])) WITH ORDINALITY AS l(lease_id, ord) '
-            'CROSS JOIN LATERAL lease_payments_outside_scope(:org, l.lease_id, CAST(:listed AS uuid[])) AS f '
-            'ORDER BY l.ord, f.value_date, f.booked_at'),
+            'CROSS JOIN LATERAL lease_payments_outside_scope(:org, l.lease_id, CAST(:listed AS uuid[])) '
+            'WITH ORDINALITY AS f '
+            'ORDER BY l.ord, f.value_date, f.booked_at, f.ordinality'),
             {'org': self._org_id, 'leases': list(lease_agreement_ids), 'listed': list(listed)})
         for row in rows:
             columns = dict(row._mapping)
@@ -141,7 +171,7 @@ class PaymentRepository(TenantRepository[Payment]):
         stmt = (
             self._base_query()
             .where(Payment.owner_profile_id == owner_profile_id)
-            .order_by(Payment.value_date, Payment.created_at)
+            .order_by(Payment.value_date, Payment.created_at, Payment.id)
         )
         if property_id is not None:
             stmt = stmt.where(Payment.property_id == property_id)

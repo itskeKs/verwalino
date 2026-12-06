@@ -242,7 +242,9 @@ async def test_completion_component_cap_fails_closed_before_pair_evaluation(migr
     ids=await fixture(migrator_session,scope_seed)
     async with client(ids) as api:
         for _ in range(101):await fields_only(api,ids)
-        case=(await api.get('/api/exceptions',params={'limit':1})).json()['items'][0]
+        # Not the list endpoint: 101 reviews make 100 cases and 5050 duplicate dependencies, and the list runs the access
+        # functions for every case in one statement (about 20 s, a timeout on a loaded runner, #596). The preview is the subject.
+        case={'id':str(await read_value('SELECT id FROM exception_case WHERE organization_id=:org ORDER BY created_at DESC,id DESC LIMIT 1',ids))}
         preview=await completion_preview(api,case)
         assert not preview['can_complete'] and preview['preview_digest'] is None
         assert preview['members']==preview['comparisons']==preview['dispositions']==[]

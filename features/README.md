@@ -88,8 +88,9 @@ In a local hosted run the `world` fixture also clears the domain records scenari
 (properties and everything below them) once before the first scenario of each feature;
 organizations, users, memberships and mandates stay. Features therefore do not add up to
 the free-plan cap of 20 properties. A feature whose scenarios together create more than the
-allowance (`weg_settlement.feature`, `maintenance_reserve_ledger.feature`) requests the
-`period_data_cleanup` fixture, which releases the same records after every scenario. A feature whose
+allowance (`weg_settlement.feature`, `maintenance_reserve_ledger.feature`, `special_levy.feature`
+with its browser scenarios) requests the `period_data_cleanup` fixture, which releases the same
+records after every scenario. A feature whose
 scenarios reuse one set of records (organization isolation) must not.
 At the end of a local hosted run, a guard requires at least two free property
 slots in each shared organization. It reports both final counts and peak counts
@@ -340,7 +341,9 @@ needs the local app's public host, which the installer's configuration never set
 and its mail needs the test mailbox; the hosted leg and PR CI run it.
 `sign_in_address_probing.feature` is skipped on external targets as well: it needs a
 second organization, and the wait it provokes would keep the external administrator
-from creating users for ten minutes; the hosted leg and PR CI run it.
+from creating or inviting users for ten minutes; its invitation scenario also needs the
+Mailpit test mailbox and the local app's public host like `user_invitation.feature`;
+the hosted leg and PR CI run it.
 The four `journeys/profile_hints.feature` and the four `unit_ownership_entry.feature` browser examples
 seed a fresh organization through the local database fixture and are skipped on external targets; they run
 against the local browser stack and in PR CI's browser job. The second one walks from a person marked as
@@ -363,6 +366,22 @@ coverage through `make test-backend`.
 The response-start race scenario in `weg_settlement.feature` also requires the
 in-process ASGI app and an independent test DB connection; external targets skip
 only that scenario. The save-and-open browser scenario runs against either target.
+Four more scenarios skip on their own, through a `skipif` on the target URL at their binding
+(`tests/bdd/test_meeting_deletion.py`, `tests/bdd/test_meeting_invitation_missing_address.py`),
+while their siblings run: the three `meeting_deletion.feature` scenarios about a resolution in the
+Beschluss-Sammlung write the register entry of a still planned meeting, older data that only a direct
+database connection produces, and the sending scenario of `meeting_invitation_missing_address.feature`
+needs a mail server (the installer takes only STARTTLS or TLS, the app takes plain SMTP only on its own
+loopback, so the installation cannot reach the workflow's Mailpit; #580). `test_scenario_target.py` pins
+these four skips.
+The nightly installation holds every earlier scenario's records and cannot delete them, and a list shows
+fifty rows a page, ordered by name. A scenario that looks up a record it just created in the Objekte or
+Personen list therefore loads further pages first, with `list_until_visible` in
+`tests/bdd/steps/browser_common.py`; it dispatches the click, so keyboard focus stays where the
+scenario left it. A scope picker searches the label and offers fifty matches a page, ordered by label
+and then by a random id, so a scenario's scope carries a label of its own (`rental()` in
+`tests/bdd/steps/browser_setup.py` appends the scenario's suffix, as it does to the property and the
+people); a label shared with earlier scenarios leaves the scope beyond the first page by chance.
 `make test-bdd`, `make test-browser` and `make test-scenarios-report` explicitly
 select the local stack even if target variables are inherited; use direct pytest
 for external targets.

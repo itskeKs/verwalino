@@ -3,7 +3,9 @@ import asyncio
 from datetime import date
 from decimal import Decimal
 import json
+import os
 from functools import wraps
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.async_api import expect
@@ -29,6 +31,27 @@ def browser_step(function):
     def run(browser_world, *args, **kwargs):
         return browser_world.run(function(browser_world, *args, **kwargs))
     return run
+
+
+async def list_until_visible(page, link):
+    """Load further pages of a paged list until the link is on the page.
+
+    A list shows fifty rows a page, and an installation shared by many scenarios (the nightly's) holds more, so
+    a record a scenario has just created can be on a later page. The click is dispatched instead of performed:
+    the navigation scenarios assert where keyboard focus is, and a real click would move it to the button.
+    The caller's own assertion on the link stays the check; if the last page does not hold it either, this
+    returns and that assertion reports the missing record.
+    """
+    rows = page.locator("tbody tr")
+    await expect(rows.first).to_be_attached()  # the first page has arrived
+    more = page.get_by_role("button", name="Weitere laden", exact=True)
+    for _ in range(40):
+        if await link.is_visible() or not await more.is_visible():
+            return
+        loaded = await rows.count()
+        await more.dispatch_event("click")
+        # A further page holds at least one more row, and the same render ends the loading.
+        await expect(rows.nth(loaded)).to_be_attached()
 
 
 def user_identity(email):
@@ -127,6 +150,37 @@ async def resize_window(page, width, height):
         "(phone) => { const aside = document.querySelector('aside'); return phone"
         " ? !aside || aside.getBoundingClientRect().right <= 1 : !!aside && aside.getBoundingClientRect().width > 0; }",
         arg=width < 768)
+
+
+async def capture_amount_form(page, form, width, card=None):
+    """With ``VERWALINO_CAPTURE_DESIGN=1``: a form of issue #635's German amounts for the PR and DESIGN.md.
+
+    The file is ``docs/assets/design/german-amount-forms/<form>-<state>-<width>.png``; ``VERWALINO_CAPTURE_STATE`` names
+    the state (``after`` unless a run on the previous frontend says ``before``). The picture is taken on a tall viewport
+    (a card taller than the window would be cut off and covered by the sticky header) and the viewport is put back.
+    A ``card`` limits the picture to that element; otherwise it is the page content, cut below its last element.
+    """
+    if os.environ.get("VERWALINO_CAPTURE_DESIGN") != "1":
+        return
+    directory = Path(__file__).resolve().parents[4] / "docs/assets/design/german-amount-forms"
+    directory.mkdir(parents=True, exist_ok=True)
+    await page.wait_for_load_state("networkidle")
+    file = str(directory / f"{form}-{os.environ.get('VERWALINO_CAPTURE_STATE', 'after')}-{width}.png")
+    before = page.viewport_size
+    await page.set_viewport_size({"width": width, "height": 3200})
+    try:
+        await page.evaluate("() => { window.scrollTo(0, 0); document.querySelectorAll('main').forEach(el => el.scrollTo(0, 0)); }")
+        if card is not None:
+            await card.screenshot(path=file)
+            return
+        bottom = await page.evaluate(
+            "() => { let low = 0; for (const el of document.querySelectorAll('main *')) {"
+            " if (getComputedStyle(el).position === 'fixed') continue;"
+            " const box = el.getBoundingClientRect(); if (box.height > 0) low = Math.max(low, box.bottom); } return Math.ceil(low); }")
+        height = min(3200, max(bottom + 24, 700))
+        await page.screenshot(path=file, clip={"x": 0, "y": 0, "width": width, "height": height})
+    finally:
+        await page.set_viewport_size(before)
 
 
 class PageRequests:

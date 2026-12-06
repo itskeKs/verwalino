@@ -57,6 +57,10 @@ class CostEntryOut(BaseModel):
     confirmed_at: str | None
     confirmed_by: str | None
     superseded_by_id: str | None
+    # The item of this item's correction chain that settlements, exports and reports count (repositories/cost_chain.py):
+    # this item itself when it counts; for an open or rejected correction the confirmed item it would replace; null
+    # when nothing counts (never confirmed, or an older version that a confirmed correction replaced).
+    counted_entry_id: str | None
     bank_open_amount: str | None
 
     model_config = {"from_attributes": True}
@@ -133,7 +137,8 @@ async def list_cost_entries(
     repo = CostEntryRepository(db, auth.organization_id)
     items = await repo.list_by_filters(status=status, property_id=property_id)
     amounts = await repo.bank_open_amounts([e.id for e in items])
-    return [_to_out(e, amounts.get(e.id)) for e in items]
+    counted = await repo.counted_entry_ids([e.id for e in items])
+    return [_to_out(e, amounts.get(e.id), counted.get(e.id)) for e in items]
 
 
 def _render_cost_entries_csv(items: list[CostEntry]) -> bytes:
@@ -205,7 +210,8 @@ async def get_cost_entry(
     if entry is None:
         raise HTTPException(status_code=404, detail="Cost entry not found")
     amounts = await repo.bank_open_amounts([entry.id])
-    return _to_out(entry, amounts.get(entry.id))
+    counted = await repo.counted_entry_ids([entry.id])
+    return _to_out(entry, amounts.get(entry.id), counted.get(entry.id))
 
 
 @router.post("", response_model=CostEntryOut, status_code=201)
@@ -304,11 +310,13 @@ async def create_correction(
 
 
 async def _to_out_with_coverage(e: CostEntry, db: AsyncSession, org_id: uuid.UUID) -> CostEntryOut:
-    amounts = await CostEntryRepository(db, org_id).bank_open_amounts([e.id])
-    return _to_out(e, amounts.get(e.id))
+    repo = CostEntryRepository(db, org_id)
+    amounts = await repo.bank_open_amounts([e.id])
+    counted = await repo.counted_entry_ids([e.id])
+    return _to_out(e, amounts.get(e.id), counted.get(e.id))
 
 
-def _to_out(e: CostEntry, bank_open_amount: Decimal | None) -> CostEntryOut:
+def _to_out(e: CostEntry, bank_open_amount: Decimal | None, counted_entry_id: uuid.UUID | None) -> CostEntryOut:
     return CostEntryOut(
         id=str(e.id),
         organization_id=str(e.organization_id),
@@ -333,5 +341,6 @@ def _to_out(e: CostEntry, bank_open_amount: Decimal | None) -> CostEntryOut:
         confirmed_at=str(e.confirmed_at) if e.confirmed_at else None,
         confirmed_by=str(e.confirmed_by) if e.confirmed_by else None,
         superseded_by_id=str(e.superseded_by_id) if e.superseded_by_id else None,
+        counted_entry_id=str(counted_entry_id) if counted_entry_id else None,
         bank_open_amount=str(bank_open_amount) if bank_open_amount is not None else None,
     )
