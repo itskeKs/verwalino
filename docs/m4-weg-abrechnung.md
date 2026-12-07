@@ -1850,7 +1850,8 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   unit correction, draft computation/finalization refuses the unsupported contribution
   with the same cap code and a message naming the unit. The reversal and retained
   correction history remain intact. Before any compatible run of that exact period
-  has been finalized, the manager can reduce or delete the unit correction with a
+  has been finalized (since #1143: while the run of the correction is a draft that no finalized statement lists it in; see
+  below), the manager can reduce or delete the unit correction with a
   mandatory reason (owner decision 2, 2026-11-02). This appends a negative
   `CONTRIBUTION` referencing the original through `reverses_entry_id`; it never
   changes or deletes a retained row. Success returns 201 and an audit event with
@@ -1885,7 +1886,7 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   earlier reduction events remain unchanged. A direct SQL counter-entry is outside
   the supported application path and creates no such event; the guard still
   enforces ledger integrity. See the [audit boundary](architecture.md#contribution-reduction-audit-path).
-  Both reject payment assignments, reversal rows and
+  Both reject payment assignments (422, since #1143 with the sentence about the link of a booked payment), reversal rows and
   other components (422), missing reasons (`RESERVE_CORRECTION_REASON_REQUIRED`),
   foreign IDs (404) and finalized periods (409 `RESERVE_PERIOD_FINALIZED`). The
   reduction handler preserves that finalization response for the database guard
@@ -1900,6 +1901,45 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   accounting scope, so a different draft scope cannot release a frozen original.
   The separate payout Storno rule stays: first reconcile positive receipt
   adjustments, then reverse the payout.
+  **Taking back a draft's own corrections (#1143).** A draft takes back the corrections of its own, also the correction draft of a
+  finalized Jahresabrechnung or Vermögensbericht (owner decision of 2026-12-07 on #1137: the user can take back a correction
+  draft's own entries while it is a draft; reserve-ledger entries are never deleted, decision of 2026-12-07 on #916, so a take-back
+  is a counter-entry). The one predicate, decided by the service (`ReserveLedgerRepository.takeable_entries`) and by
+  `guard_reserve_ledger()` (migration 0227) alike: an entry can be taken back from a draft when the run it belongs to is a draft and no
+  finalized statement of the same period lists its id in its frozen `reserve_ledger.entries`. For a period without a finalized
+  statement that is every entry of a draft, as before; for a correction draft it is exactly its own entries, not those of the
+  statement it corrects, nor of earlier members of its chain, nor the opening (the closing balance of the year before, no entry),
+  nor the links of a booked payment (they carry no amount of their own: a FUNDING is 0,00 € and repeats the payment's Kostenbeleg
+  and Beschluss, an assignment is what calculating needs for a payment the corrected statement did not count). A Vermögensbericht
+  correction draft that computes its own ledger follows the same rule; one whose period has a standing Jahresabrechnung copies
+  that frozen ledger and takes no entries. In a Teil-Abrechnungskreis with its own reserve the rule is the same, per run (owner
+  decision of 2026-12-06 on #916). An entry that a finalized Vermögensbericht of the period lists while the Jahresabrechnung of
+  that period is still a draft is not the draft's to take back either.
+  `POST .../reserve-ledger/overrides/{entry_id}/delete` (reason required, 201 `{id}`, shape unchanged) takes back an
+  Entnahmekorrektur or a Sonstige Korrektur by one counter-entry: the same component, the negated remainder, `reverses_entry_id`
+  naming the entry, and its Kostenbeleg and Beschluss. The evidence the original passed is not asked again (a cost entry that was
+  corrected since must not trap the entry), but the funding of the cost chain stays inside its limits, through
+  `reserve_funded_amount`, which counts the entries of every run: the net funding of the chain does not fall below 0,00 €
+  (422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`: “Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €)
+  übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.”, so a positive Sonstige Korrektur
+  or a negative one that relies on an Entnahmekorrektur of the same Kostenbeleg, also of another run, is taken back first) and does
+  not rise above the gross amount of the chain's current confirmed cost entry (422 `RESERVE_PAYOUT_EVIDENCE_REQUIRED`: “Die
+  Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {Betrag} als Rücklagenentnahme zuordnen.”). A
+  Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
+  `.../reduce` stays the partial change and the restoration of a Zuführungskorrektur alone. The service refuses before the guard,
+  with the same codes: an entry that is not the draft's (409 `RESERVE_PERIOD_FINALIZED`: “Diese Korrektur gehört zu einer
+  finalisierten Abrechnung und kann hier nicht zurückgenommen werden.”; the guard's constraint is `reserve_correction_inherited`),
+  the link of a booked payment (422 `RESERVE_INPUT_INVALID`: “Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen
+  werden.”), and, with the sentences of today, a counter-entry, an entry already taken back (`reserve_correction_already_zero`), a
+  missing reason, a finalized run and a partial `.../reduce` of an Entnahmekorrektur or Sonstige Korrektur. A take-back writes exactly
+  one audit event `reserve.override_reversed` (entry id, `reverses_entry_id`, component, amount, Kostenbeleg, reason, actor; the
+  erasure path of migration 0161 scrubs its reason copy like that of `reserve.override_added`) and invalidates the computation as
+  before; a Zuführungskorrektur keeps `reserve.contribution_reduced`. The right is the one that adding an entry asked for (PREPARE
+  on the draft's Abrechnungskreis); take-back, finalizing and deleting take the same financial-inputs lock, so exactly one of two
+  racing requests wins and an entry is never taken back twice. `GET .../reserve-ledger` marks each correction row with
+  `can_take_back` (the predicate and the kind), never in a frozen payload. No finalized payload, digest or PDF changes and
+  `ENGINE_VERSION` stays: the ledger already sums counter-entries per component. Migration 0227's downgrade refuses while a
+  counter-entry exists that the older guard refuses.
   Contribution refusal messages name the remaining amount from the same SQL
   headroom function as “Noch zuordenbar”; this does not change its formula.
   A composite organization/property/unit foreign key (`fk_reserve_entry_unit`) and the
@@ -2222,7 +2262,9 @@ statement it corrects), nor are its Abrechnungskreis assignment, its confirmatio
 codes and German sentences of every WEG draft: a payment that names the draft or any other booking
 (`SETTLEMENT_DELETE_HAS_BOOKINGS`, „Entwürfe mit Buchungen können nicht gelöscht werden.“), entries of its own in the reserve ledger
 (`SETTLEMENT_DELETE_HAS_LEDGER`, „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; a reversal does not
-lift the refusal, because it is another entry of the same draft) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
+lift the refusal, because it is another entry of the same draft, and neither does taking an entry back with „Korrektur
+zurücknehmen“ ([#1143](#maintenance-reserve-ledger-36)): the counter-entry is one more row of the draft, so the draft that took
+its entries back is finalized with the figures of the statement it corrects, not deleted) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
 finalized statement and a statement that a run replaces answer `SETTLEMENT_DELETE_NOT_DRAFT` („Nur nicht ersetzte Entwürfe können
 gelöscht werden.“). An ordinary draft of a first statement keeps today's rule: its confirmation, receipts and Abrechnungskreis
 assignment keep it (`SETTLEMENT_DELETE_HAS_EVIDENCE`, `SETTLEMENT_DELETE_SCOPE_DEPENDENCY`); only the draft of a correction
