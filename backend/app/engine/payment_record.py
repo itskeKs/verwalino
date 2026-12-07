@@ -390,7 +390,10 @@ def build_payment_record(
 
 
 def _roles(by_id, cash, held, placement, start: date, end: date) -> dict[uuid.UUID, str]:
-    """The role of every movement the statement counts: where it lies, and how its pair stands among the statements."""
+    """The role of every movement the statement counts: where it lies, and how its pair stands among the statements.
+
+    `kept` is a payment whose Storno another chain counts (a fact; no amount of that chain is read, so a correction does not
+    wait for a statement whose figure it needs nothing of)."""
     roles: dict[uuid.UUID, str] = {}
     for movement_id in cash:
         movement = by_id[movement_id]
@@ -406,7 +409,7 @@ def _roles(by_id, cash, held, placement, start: date, end: date) -> dict[uuid.UU
     for movement_id in cash:
         movement = by_id[movement_id]
         if movement.reverses_id is None and roles[movement_id] != NETTED and movement.reversed_by_id in by_id \
-                and placement.held_others(by_id[movement.reversed_by_id]) != 0:
+                and placement.counted_by_others(by_id[movement.reversed_by_id]):
             roles[movement_id] = KEPT
     return roles
 

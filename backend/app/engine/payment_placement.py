@@ -450,9 +450,9 @@ class Placement:
     def held_by_others(self, movement, others: Sequence[Statement]) -> Decimal:
         return sum((self.amount(x, movement) for x in others if self.counts(x, movement)), ZERO)
 
-    def held_others(self, movement) -> Decimal:
-        """What the standing statements of the other chains hold of the movement."""
-        return self.held_by_others(movement, self.others())
+    def counted_by_others(self, movement) -> bool:
+        """Another chain's standing statement counts the movement: a fact, no amount of that statement is read."""
+        return any(self.counts(x, movement) for x in self.others())
 
     # ------------------------------------------------------------------ cash
     def cash(self) -> tuple[dict[uuid.UUID, Decimal], dict[uuid.UUID, Decimal]]:
