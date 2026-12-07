@@ -696,7 +696,8 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   was finalized (November 2025 with value date 20.11.2025, booked 01.03.2026 after 2025 was finalized with 6.600,00 €) is
   credited once by the first later period without a finalized statement, `carried`: January and February 2026 paid, the draft
   2026 shows 1.800,00 € (1.200,00 € + 600,00 €), 2025 keeps 6.600,00 € also in its corrections. The correction of a year keeps
-  what the year counted (`kept` is a payment whose Storno another statement holds; the take-back stays where it was made). A
+  what the year counted (`kept` is a payment whose Storno another standing statement counts: a fact, decided without any amount of that
+  statement, so that a correction waits for no statement it needs nothing of; the take-back stays where it was made). A
   payment and its Storno that this statement alone holds are `netted`. The cash of an entry is the signed amount less what
   the standing statements of the other chains of the reserve hold of it; for an older statement the amount is read from its
   record (m4.18.0) or by the rule of its engine over the payments as they stood at its finalization (m4.4.0 to m4.17.x) and
@@ -953,7 +954,11 @@ period, also without a unit in it (a seller paying after the sale, a buyer payin
 year; §2.4). The plan owners retain their frozen plan obligations even after a history correction. The shared
 roster comes from `CoverageDeclarationRepository.owner_ids`; the plan Soll allocation stays
 unchanged. Derivation returns `0.00` for an owner without booked payments and retains the
-net booked/reversed payment rules and the property's settlement period.
+net booked/reversed payment rules and the property's settlement period. The roster reads the payment placement of §2.4 and
+refuses like the calculation (`weg_older_statement_correction_required`, `weg_previous_year_payments_mismatch`,
+`weg_previous_year_payments_unknown`, #1118): the draft page still opens, shows the refusal where the calculation's refusal is
+shown (told by the `code`, never by the text) and, for `weg_older_statement_correction_required` with a `correction_draft_id`,
+„Korrekturentwurf öffnen“; „Entwurf löschen“ and the Datengrundlage stay reachable.
 
 An empty or whitespace-only paid amount is an unentered value, refused with the existing
 `owner_payment_coverage_missing` blocker in `financial_inputs_incomplete`. Invalid or non-finite

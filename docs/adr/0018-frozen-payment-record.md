@@ -105,7 +105,7 @@ m4.19.0 cannot compute exactly refuses and names the older year to correct (2026
   older statement that holds the movement. A statement that does not count a movement holds it at 0, never unknown.
 - **Roles.** `received` (value date in the period), `carried` (value date before it: a late booking, #1002, or the catch-up of
   #907), `taken_back` (a Storno whose payment another statement credited), `kept` (a payment whose Storno another standing
-  statement holds), `netted` (both halves here, nobody else holds either), `rounding` (as before).
+  statement counts, decided as a fact without an amount), `netted` (both halves here, nobody else holds either), `rounding` (as before).
 - **A late Sonderzahlung of a year without levy block** is not carried: the statement it would land in refuses
   (`weg_older_statement_correction_required`) naming that year, until a correction of that year counts payment and levy.
 - **The parts of an entry are still those of m4.18.0** (`_with_parts`) until they are frozen per entry (#1119), the reserve
