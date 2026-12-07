@@ -17,6 +17,8 @@ beforeEach(() => {
     "/api/tenant-profiles": [{ id: "tenant", person_id: "person" }],
     "/api/owner-profiles": [{ id: "owner", person_id: "person" }],
     "/api/persons": [{ id: "person", first_name: "Ada", last_name: "Test" }],
+    "/api/units": [],
+    "/api/ownership": [],
   };
   vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
     if (options?.method && options.method !== "GET") throw new Error("No mutation expected");
@@ -413,4 +415,113 @@ it.each([
     expect(rendered.firstChild?.textContent?.trim()).toBe(expected);
     expect(screen.queryByText(/ApiError:/)).not.toBeInTheDocument();
   } finally { get.mockRestore(); }
+});
+
+// An owner payment names the unit it pays (#1124): Bernd Brandt holds unit 2 and the Stellplatz 3 of Testhaus, a unit of another
+// property and (corrected) unit 1; Anna Albers holds unit 1 only.
+function stubUnitPayments(extra: Record<string, unknown> = {}) {
+  const fixtures: Record<string, unknown> = {
+    "/api/payments": [],
+    "/api/bank-accounts": [{ id: "giro", property_id: "property", label: "Giro", account_type: "LAUFEND" }],
+    "/api/properties": [{ id: "property", name: "Testhaus" }, { id: "other", name: "Zweithaus" }],
+    "/api/leases": [],
+    "/api/tenant-profiles": [{ id: "tenant", person_id: "anna" }],
+    "/api/owner-profiles": [{ id: "bernd", person_id: "bernd" }, { id: "anna", person_id: "anna" }],
+    "/api/persons": [{ id: "bernd", first_name: "Bernd", last_name: "Brandt" }, { id: "anna", first_name: "Anna", last_name: "Albers" }],
+    "/api/units": [
+      { id: "u1", property_id: "property", number: "1" }, { id: "u2", property_id: "property", number: "2" },
+      { id: "u3", property_id: "property", number: "3" }, { id: "u7", property_id: "other", number: "7" },
+    ],
+    "/api/ownership": [
+      { id: "o1", unit_id: "u2", owner_profile_id: "bernd", valid_from: "2020-01-01", valid_to: null, corrected_at: null },
+      { id: "o2", unit_id: "u3", owner_profile_id: "bernd", valid_from: "2020-01-01", valid_to: "2025-01-01", corrected_at: null },
+      { id: "o3", unit_id: "u7", owner_profile_id: "bernd", valid_from: "2020-01-01", valid_to: null, corrected_at: null },
+      { id: "o4", unit_id: "u1", owner_profile_id: "bernd", valid_from: "2020-01-01", valid_to: null, corrected_at: "2026-02-01T10:00:00Z" },
+      { id: "o5", unit_id: "u1", owner_profile_id: "anna", valid_from: "2020-01-01", valid_to: null, corrected_at: null },
+    ],
+    ...extra,
+  };
+  const fetchMock = vi.fn(async (input: string, options?: RequestInit) => {
+    if (options?.method === "POST" && input === "/api/payments") return json({ id: "created" });
+    if (input in fixtures) return json(fixtures[input]);
+    throw new Error(`Unexpected URL: ${input}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+const unitOptions = (select: HTMLElement) => within(select).getAllByRole("option").map(option => option.textContent);
+async function chooseOwnerPayment(owner: string) {
+  await openCreate();
+  fireEvent.change(expectExplicitSelect("Bankkonto *"), { target: { value: "giro" } });
+  fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: "HAUSGELD_VORSCHUSS" } });
+  fireEvent.change(expectExplicitSelect("Eigentümer"), { target: { value: owner } });
+  return expectExplicitSelect("Einheit");
+}
+
+it("offers the units the chosen owner ever held in the property of the account, and „Nicht angegeben“", async () => {
+  stubUnitPayments();
+  const unit = await chooseOwnerPayment("bernd");
+  // Unit 3 is offered although the ownership ended in 2025; the unit of another property and the corrected entry are not.
+  expect(unitOptions(unit)).toEqual(["Nicht angegeben", "2", "3"]);
+  expect(unit).toHaveValue("");
+});
+
+it("preselects the only unit the owner ever held in the property, and keeps „Nicht angegeben“ available", async () => {
+  stubUnitPayments();
+  const unit = await chooseOwnerPayment("anna");
+  expect(unitOptions(unit)).toEqual(["Nicht angegeben", "1"]);
+  expect(unit).toHaveValue("u1");
+  fireEvent.change(unit, { target: { value: "" } });
+  expect(unit).toHaveValue("");
+});
+
+it("sends the chosen unit with the new payment, or none when „Nicht angegeben“ stays", async () => {
+  const fetchMock = stubUnitPayments();
+  const unit = await chooseOwnerPayment("bernd");
+  fireEvent.change(screen.getByPlaceholderText("700,00"), { target: { value: "20,00" } });
+  fireEvent.change(document.querySelector("input[type=date]")!, { target: { value: "2026-03-02" } });
+  fireEvent.change(unit, { target: { value: "u3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true));
+  const body = () => JSON.parse(fetchMock.mock.calls.find(([, options]) => options?.method === "POST")![1]!.body as string);
+  expect(body()).toMatchObject({ bank_account_id: "giro", owner_profile_id: "bernd", payment_type: "HAUSGELD_VORSCHUSS", amount: "20.00", unit_id: "u3" });
+});
+
+it("sends no unit when the owner holds several and none was chosen", async () => {
+  const fetchMock = stubUnitPayments();
+  await chooseOwnerPayment("bernd");
+  fireEvent.change(screen.getByPlaceholderText("700,00"), { target: { value: "20,00" } });
+  fireEvent.change(document.querySelector("input[type=date]")!, { target: { value: "2026-03-02" } });
+  fireEvent.click(screen.getByRole("button", { name: "Anlegen" }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true));
+  expect(JSON.parse(fetchMock.mock.calls.find(([, options]) => options?.method === "POST")![1]!.body as string).unit_id).toBeNull();
+});
+
+it("offers no unit for a rent payment or a reserve withdrawal, and forgets the unit when the owner changes", async () => {
+  stubUnitPayments();
+  const unit = await chooseOwnerPayment("bernd");
+  fireEvent.change(unit, { target: { value: "u2" } });
+  fireEvent.change(expectExplicitSelect("Eigentümer"), { target: { value: "anna" } });
+  expect(expectExplicitSelect("Einheit")).toHaveValue("u1");
+  for (const type of ["KALTMIETE", "RUECKLAGENENTNAHME"]) {
+    fireEvent.change(expectExplicitSelect("Zahlungstyp *"), { target: { value: type } });
+    expect(screen.queryByLabelText("Einheit")).not.toBeInTheDocument();
+  }
+});
+
+it("shows the unit a payment names under its counterparty", async () => {
+  stubUnitPayments({ "/api/payments": [{
+    id: "p1", bank_account_id: "giro", property_id: "property", direction: "IN", amount: "40.00", value_date: "2026-03-02",
+    payment_type: "HAUSGELD_VORSCHUSS", owner_profile_id: "bernd", tenant_profile_id: null, unit_id: "u2", status: "booked",
+    period_year: 2026, period_month: 3, reverses_id: null, reversed_by_id: null,
+  }, {
+    id: "p2", bank_account_id: "giro", property_id: "property", direction: "IN", amount: "20.00", value_date: "2026-03-02",
+    payment_type: "HAUSGELD_VORSCHUSS", owner_profile_id: "bernd", tenant_profile_id: null, unit_id: null, status: "booked",
+    period_year: 2026, period_month: 3, reverses_id: null, reversed_by_id: null,
+  }] });
+  render(<MemoryRouter><PaymentsPage /></MemoryRouter>);
+  const rows = (await screen.findAllByRole("row")).slice(1);
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText("Einheit: 2")).toBeInTheDocument();
+  expect(within(rows[1]).queryByText(/Einheit/)).not.toBeInTheDocument();
 });

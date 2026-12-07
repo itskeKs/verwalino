@@ -23,7 +23,7 @@ from decimal import Decimal
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from tests.financial_coverage_helpers import attest_fixture
-from tests.migration_rehearsal import lock_for_rehearsal
+from tests.migration_rehearsal import lock_for_rehearsal, project_payment_units
 from tests.payment_reversal_support import book_then_reverse, payment_clock as payment_clock  # noqa: F401
 from app.services.payment_service import REVERSAL_COPIED_COLUMNS
 import pytest
@@ -1240,11 +1240,12 @@ STORNO_INDEX = "uq_payment_booked_storno"
 _PAYMENT_INSERT = (
     "INSERT INTO payment (id, organization_id, bank_account_id, property_id, management_mandate_id, direction, amount, "
     "value_date, payment_type, tenant_profile_id, owner_profile_id, lease_agreement_id, period_year, period_month, "
-    "settlement_run_id, reserve_cost_entry_id, reserve_register_entry_id, status, booked_at, booked_by, reverses_id) "
+    "settlement_run_id, reserve_cost_entry_id, reserve_register_entry_id, unit_id, status, booked_at, booked_by, "
+    "reverses_id) "
     "VALUES (:id, :organization_id, :bank_account_id, :property_id, :management_mandate_id, :direction, :amount, "
     ":value_date, :payment_type, :tenant_profile_id, :owner_profile_id, :lease_agreement_id, :period_year, "
-    ":period_month, :settlement_run_id, :reserve_cost_entry_id, :reserve_register_entry_id, :status, :booked_at, "
-    ":booked_by, :reverses_id)")
+    ":period_month, :settlement_run_id, :reserve_cost_entry_id, :reserve_register_entry_id, :unit_id, :status, "
+    ":booked_at, :booked_by, :reverses_id)")
 _BOOK_DRAFT = "UPDATE payment SET status = 'booked', booked_at = :booked_at, booked_by = :booked_by WHERE id = :id"
 
 
@@ -1256,7 +1257,7 @@ def _payment_row(m6_seed, **overrides) -> dict:
         "amount": Decimal("150.00"), "value_date": _VDATE, "payment_type": "NK_VORAUSZAHLUNG",
         "tenant_profile_id": str(m6_seed["tenant"]), "owner_profile_id": None,
         "lease_agreement_id": str(m6_seed["lease"]), "period_year": 2025, "period_month": 6, "settlement_run_id": None,
-        "reserve_cost_entry_id": None, "reserve_register_entry_id": None, "status": "booked",
+        "reserve_cost_entry_id": None, "reserve_register_entry_id": None, "unit_id": None, "status": "booked",
         "booked_at": _BOOKED_AT, "booked_by": str(m6_seed["user_a_admin_id"]), "reverses_id": None, **overrides,
     }
 
@@ -1276,15 +1277,16 @@ def _different_values(m6_seed) -> dict:
     """For each copied column but the mandate, a value that differs from `_payment_row`'s: what a forged Storno carries.
 
     `bank_account_id` and `property_id` differ one at a time, which breaks the composite key of the two; the owner breaks
-    the counterparty check of a rent type; the three references name rows that do not exist. All of these are checked
-    after the triggers, so a refusal with SQLSTATE P0001 comes from the rule and from nothing else."""
+    the counterparty check of a rent type; the three references name rows that do not exist; the unit is a real unit of the
+    original's property, so its composite key holds. All of these are checked after the triggers, so a refusal with
+    SQLSTATE P0001 comes from the rule and from nothing else."""
     return {
         "bank_account_id": str(m6_seed["acct_b"]), "property_id": str(m6_seed["prop_b"]),
         "amount": Decimal("149.99"), "value_date": date(2025, 6, 2), "payment_type": "KALTMIETE",
         "tenant_profile_id": str(m6_seed["tenant_d"]), "owner_profile_id": str(m6_seed["owner"]),
         "lease_agreement_id": None, "period_year": 2024, "period_month": 7,
         "settlement_run_id": str(uuid.uuid4()), "reserve_cost_entry_id": str(uuid.uuid4()),
-        "reserve_register_entry_id": str(uuid.uuid4()),
+        "reserve_register_entry_id": str(uuid.uuid4()), "unit_id": str(m6_seed["unit_a"]),
     }
 
 
@@ -1872,6 +1874,9 @@ class TestBookedIdRevision:
         migration = importlib.import_module(BOOKED_ID_REVISION)
         previous = importlib.import_module(STORNO_OF_STORNO_REVISION).CURRENT_FUNCTION.split("$$")[1]
         with _rehearsal() as db:
+            # The chain undoes 0226 before 0210: the function 0210 made is the head's only until then.
+            project_payment_units(db)
+            importlib.import_module(UNIT_REVISION).downgrade()
             head_function, head_triggers, head_index = _function(db), _payment_triggers(db), _booked_storno_index(db)
             assert head_function[0] != previous and "NEW.id IS DISTINCT FROM OLD.id" in head_function[0]
             booked, renamed = uuid.uuid4(), uuid.uuid4()
@@ -1994,7 +1999,7 @@ class TestPaymentRLS:
 @pytest.mark.parametrize("field, key", [
     ("bank_account_id", "acct_a"), ("tenant_profile_id", "tenant"),
     ("owner_profile_id", "owner"), ("lease_agreement_id", "lease"),
-    ("settlement_run_id", None),
+    ("settlement_run_id", None), ("unit_id", "unit_a"),
 ])
 async def test_foreign_and_unknown_payment_parents_leave_no_changes(
     client_a_admin, client_b_admin, m6_seed, migrator_session, method, field, key,
@@ -3193,3 +3198,384 @@ class TestHausgeldBookingDraft:
         assert refused.status_code == 409 and refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT", refused.text
         january = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
         assert january.status_code == 201, january.text
+
+
+# ===========================================================================
+# Test 2e: an owner payment names the unit it pays (#1124, 0226).
+#   The co-owners of a unit are one party with one claim and one account per unit (owner decision of 2026-12-01 on
+#   #1051), so a payment records which unit it is for: `payment.unit_id`, nullable, bound to the payment's property by
+#   a composite key, frozen once the payment is booked and mirrored by a Storno. The service refuses the unit before the
+#   insert, so the key never answers a request. No amount, direction, type or period changes.
+# ===========================================================================
+UNIT_REVISION = "migrations.versions.0226_payment_unit"
+NOT_ALLOWED = {"code": "payment_unit_not_allowed", "message": "Für diesen Zahlungstyp kann keine Einheit angegeben werden."}
+WRONG_PROPERTY = {"code": "payment_unit_wrong_property", "message": "Die Einheit gehört nicht zum Objekt dieser Zahlung."}
+NOT_OWNED = {"code": "payment_unit_not_owned", "message": "Der Zahler war nie Eigentümer dieser Einheit."}
+UNIT_FROZEN = "GoBD.*Cannot change unit_id on booked payment"
+
+
+@pytest.fixture(scope="session")
+def unit_seed(m6_seed):
+    """Units for the payer `owner` (Olga) of `m6_seed`, who holds `unit_a` of property A and `unit_d` of property B.
+
+    `unit_free`: a unit of property A that nobody owns. `unit_corrected`: one whose only ownership row of Olga was
+    corrected, so it never counts. `unit_sold`: sold by `seller` (until 31.12.2024, stored exclusive 2025-01-01) to Olga.
+    `unit_foreign`: a unit of organization B."""
+    import psycopg2
+
+    ids = {name: uuid.uuid4() for name in (
+        "unit_free", "unit_corrected", "unit_sold", "unit_foreign", "person_seller", "seller")}
+    org_a, org_b = str(m6_seed["org_a_id"]), str(m6_seed["org_b_id"])
+    conn = psycopg2.connect(SYNC_URL)
+    try:
+        cur = conn.cursor()
+        for name, number in (("unit_free", "2"), ("unit_corrected", "3"), ("unit_sold", "4")):
+            cur.execute(
+                "INSERT INTO unit (id, organization_id, property_id, number, usage_type, area, heated_area, mea) "
+                "VALUES (%s,%s,%s,%s,'WOHNUNG',100,100,1000)", (str(ids[name]), org_a, str(m6_seed["prop_a"]), number))
+        cur.execute(
+            "INSERT INTO unit (id, organization_id, property_id, number, usage_type, area, heated_area, mea) "
+            "VALUES (%s,%s,%s,'9','WOHNUNG',100,100,1000)", (str(ids["unit_foreign"]), org_b, str(m6_seed["prop_b_org"])))
+        cur.execute("INSERT INTO person (id, organization_id, first_name, last_name) VALUES (%s,%s,'Sven','Seller')",
+                    (str(ids["person_seller"]), org_a))
+        cur.execute("INSERT INTO owner_profile (id, organization_id, person_id) VALUES (%s,%s,%s)",
+                    (str(ids["seller"]), org_a, str(ids["person_seller"])))
+        cur.execute(
+            "INSERT INTO ownership_history (id, organization_id, unit_id, owner_profile_id, valid_from, corrected_at, "
+            "corrected_by) VALUES (%s,%s,%s,%s,'2000-01-01', now(), %s)",
+            (str(uuid.uuid4()), org_a, str(ids["unit_corrected"]), str(m6_seed["owner"]), str(m6_seed["user_a_admin_id"])))
+        for owner, valid_from, valid_to in ((ids["seller"], date(2000, 1, 1), date(2025, 1, 1)),
+                                            (m6_seed["owner"], date(2025, 1, 1), None)):
+            cur.execute(
+                "INSERT INTO ownership_history (id, organization_id, unit_id, owner_profile_id, valid_from, valid_to) "
+                "VALUES (%s,%s,%s,%s,%s,%s)", (str(uuid.uuid4()), org_a, str(ids["unit_sold"]), str(owner), valid_from, valid_to))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    return {**m6_seed, **ids}
+
+
+def _owner_payment(seed, **overrides) -> dict:
+    """The body of a Hausgeld payment of Olga into the account of property A on 2 March 2026."""
+    return {"bank_account_id": str(seed["acct_a"]), "direction": "IN", "amount": "40.00", "value_date": "2026-03-02",
+            "payment_type": "HAUSGELD_VORSCHUSS", "owner_profile_id": str(seed["owner"]),
+            "period_year": 2026, "period_month": 3, **overrides}
+
+
+async def _payment_count(session) -> int:
+    return await session.scalar(text("SELECT count(*) FROM payment"))
+
+
+class TestPaymentUnitApi:
+    @pytest.mark.asyncio
+    async def test_a_payment_names_its_unit_and_the_storno_of_every_link_copies_it(self, client_a_admin, unit_seed):
+        created = await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed, unit_id=str(unit_seed["unit_a"])))
+        assert created.status_code == 201, created.text
+        original = created.json()
+        assert original["unit_id"] == str(unit_seed["unit_a"])
+        assert (await client_a_admin.get(f"/api/payments/{original['id']}")).json()["unit_id"] == str(unit_seed["unit_a"])
+        assert (await client_a_admin.post(f"/api/payments/{original['id']}/book")).status_code == 200
+        reversed_ = await client_a_admin.post(f"/api/payments/{original['id']}/reverse")
+        assert reversed_.status_code == 201, reversed_.text
+        storno = reversed_.json()
+        # The Storno mirrors the original: its unit, amount and period; only the direction is the opposite one.
+        assert (storno["unit_id"], storno["direction"], storno["amount"], storno["period_month"]) == (
+            str(unit_seed["unit_a"]), "OUT", "40.00", 3)
+        # A new booking after the Storno names its own unit, and neither of the two rows changes.
+        again = await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed, unit_id=str(unit_seed["unit_sold"])))
+        assert again.status_code == 201, again.text
+        assert again.json()["unit_id"] == str(unit_seed["unit_sold"])
+        assert (await client_a_admin.get(f"/api/payments/{original['id']}")).json()["unit_id"] == str(unit_seed["unit_a"])
+
+    @pytest.mark.asyncio
+    async def test_a_refund_names_the_unit_whose_credit_it_returns(self, client_a_admin, unit_seed):
+        created = await client_a_admin.post("/api/payments", json=_owner_payment(
+            unit_seed, direction="OUT", amount="15.00", unit_id=str(unit_seed["unit_sold"])))
+        assert created.status_code == 201, created.text
+        assert (created.json()["direction"], created.json()["unit_id"]) == ("OUT", str(unit_seed["unit_sold"]))
+
+    @pytest.mark.asyncio
+    async def test_a_payment_without_a_unit_names_none_and_is_not_read_as_a_unit(self, client_a_admin, unit_seed):
+        created = await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed))
+        assert created.status_code == 201, created.text
+        assert created.json()["unit_id"] is None
+        booked = await client_a_admin.post(f"/api/payments/{created.json()['id']}/book")
+        assert booked.status_code == 200 and booked.json()["unit_id"] is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("unit", ["unit_free", "unit_corrected"])
+    async def test_a_unit_the_payer_never_held_is_refused_before_anything_is_written(
+        self, client_a_admin, migrator_session, unit_seed, unit,
+    ):
+        """No ownership row at all, and only a corrected one (a corrected row never counts), both give 422."""
+        before = await _payment_count(migrator_session)
+        response = await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed, unit_id=str(unit_seed[unit])))
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == NOT_OWNED
+        assert await _payment_count(migrator_session) == before
+
+    @pytest.mark.asyncio
+    async def test_a_unit_of_another_property_of_the_organization_is_refused_with_422_never_500(
+        self, client_a_admin, migrator_session, unit_seed,
+    ):
+        """Olga owns `unit_d` of property B, but the account of this payment is the one of property A."""
+        before = await _payment_count(migrator_session)
+        response = await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed, unit_id=str(unit_seed["unit_d"])))
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == WRONG_PROPERTY
+        # The same unit is accepted where the payment belongs to its property.
+        accepted = await client_a_admin.post("/api/payments", json=_owner_payment(
+            unit_seed, bank_account_id=str(unit_seed["acct_b"]), unit_id=str(unit_seed["unit_d"])))
+        assert accepted.status_code == 201, accepted.text
+        assert accepted.json()["unit_id"] == str(unit_seed["unit_d"])
+        assert await _payment_count(migrator_session) == before + 1
+
+    @pytest.mark.asyncio
+    async def test_a_seller_pays_the_unit_after_the_sale(self, client_a_admin, unit_seed):
+        """The seller owned `unit_sold` until 2024 and pays old arrears in 2026; the buyer's row does not decide."""
+        body = _owner_payment(unit_seed, owner_profile_id=str(unit_seed["seller"]), unit_id=str(unit_seed["unit_sold"]))
+        created = await client_a_admin.post("/api/payments", json=body)
+        assert created.status_code == 201, created.text
+        assert (await client_a_admin.post(f"/api/payments/{created.json()['id']}/book")).status_code == 200
+        # The seller never held another unit, however: the buyer's unit of the same property is refused for him.
+        refused = await client_a_admin.post("/api/payments", json={**body, "unit_id": str(unit_seed["unit_a"])})
+        assert refused.status_code == 422 and refused.json()["detail"] == NOT_OWNED
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("variant", ["rent", "deposit", "reserve_withdrawal", "backpayment_of_a_tenant"])
+    async def test_a_unit_is_refused_for_every_payment_that_has_no_owner_claim(
+        self, client_a_admin, migrator_session, unit_seed, variant,
+    ):
+        tenant = {"tenant_profile_id": str(unit_seed["tenant"]), "lease_agreement_id": str(unit_seed["lease"])}
+        body = {"rent": _owner_payment(unit_seed, payment_type="KALTMIETE", owner_profile_id=None, **tenant),
+                "deposit": _owner_payment(unit_seed, payment_type="KAUTION", owner_profile_id=None, **tenant),
+                "reserve_withdrawal": _owner_payment(unit_seed, payment_type="RUECKLAGENENTNAHME", direction="OUT",
+                                                     owner_profile_id=None),
+                "backpayment_of_a_tenant": _owner_payment(unit_seed, payment_type="NACHZAHLUNG", owner_profile_id=None,
+                                                          tenant_profile_id=str(unit_seed["tenant"]))}[variant]
+        before = await _payment_count(migrator_session)
+        response = await client_a_admin.post("/api/payments", json={**body, "unit_id": str(unit_seed["unit_a"])})
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == NOT_ALLOWED
+        assert await _payment_count(migrator_session) == before
+        # The control: the same payment without the unit is accepted, so the unit was the reason.
+        assert (await client_a_admin.post("/api/payments", json=body)).status_code == 201
+
+    @pytest.mark.asyncio
+    async def test_a_backpayment_of_an_owner_may_name_a_unit(self, client_a_admin, unit_seed):
+        response = await client_a_admin.post("/api/payments", json=_owner_payment(
+            unit_seed, payment_type="NACHZAHLUNG", unit_id=str(unit_seed["unit_a"])))
+        assert response.status_code == 201, response.text
+        assert response.json()["unit_id"] == str(unit_seed["unit_a"])
+
+    @pytest.mark.asyncio
+    async def test_editing_a_draft_keeps_the_unit_the_owner_and_the_type_together(self, client_a_admin, unit_seed):
+        created = await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed, unit_id=str(unit_seed["unit_a"])))
+        path = f"/api/payments/{created.json()['id']}"
+        # Another owner who never held the unit: refused, and the draft is as it was.
+        refused = await client_a_admin.patch(path, json={"owner_profile_id": str(unit_seed["seller"])})
+        assert refused.status_code == 422 and refused.json()["detail"] == NOT_OWNED
+        assert (await client_a_admin.get(path)).json()["owner_profile_id"] == str(unit_seed["owner"])
+        # A unit of another property, and the unit of the payer's other property after the account changes.
+        wrong = await client_a_admin.patch(path, json={"unit_id": str(unit_seed["unit_d"])})
+        assert wrong.status_code == 422 and wrong.json()["detail"] == WRONG_PROPERTY
+        moved = await client_a_admin.patch(path, json={"bank_account_id": str(unit_seed["acct_b"])})
+        assert moved.status_code == 422 and moved.json()["detail"] == WRONG_PROPERTY
+        # A type that has no owner claim cannot keep the unit.
+        rent = await client_a_admin.patch(path, json={"payment_type": "KALTMIETE"})
+        assert rent.status_code == 422 and rent.json()["detail"] == NOT_ALLOWED
+        # A held unit replaces it, an explicit null clears it, and an unrelated edit leaves it alone.
+        changed = await client_a_admin.patch(path, json={"unit_id": str(unit_seed["unit_sold"])})
+        assert changed.status_code == 200 and changed.json()["unit_id"] == str(unit_seed["unit_sold"])
+        noted = await client_a_admin.patch(path, json={"note": "Whg 4"})
+        assert noted.status_code == 200 and noted.json()["unit_id"] == str(unit_seed["unit_sold"])
+        cleared = await client_a_admin.patch(path, json={"unit_id": None})
+        assert cleared.status_code == 200 and cleared.json()["unit_id"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_booked_payment_keeps_its_unit_through_the_api(self, client_a_admin, unit_seed):
+        created = await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed, unit_id=str(unit_seed["unit_a"])))
+        path = f"/api/payments/{created.json()['id']}"
+        assert (await client_a_admin.post(path + "/book")).status_code == 200
+        response = await client_a_admin.patch(path, json={"unit_id": str(unit_seed["unit_sold"])})
+        assert response.status_code == 409, response.text
+        assert (await client_a_admin.get(path)).json()["unit_id"] == str(unit_seed["unit_a"])
+
+    @pytest.mark.asyncio
+    async def test_a_unit_of_another_organization_looks_like_one_that_does_not_exist(
+        self, client_a_admin, migrator_session, unit_seed,
+    ):
+        before = await _payment_count(migrator_session)
+        answers = [await client_a_admin.post("/api/payments", json=_owner_payment(unit_seed, unit_id=unit))
+                   for unit in (str(unit_seed["unit_foreign"]), str(uuid.uuid4()))]
+        assert [answer.status_code for answer in answers] == [404, 404]
+        assert answers[0].json() == answers[1].json()
+        assert await _payment_count(migrator_session) == before
+
+
+class TestPaymentUnitColumn:
+    """What the database itself keeps: the composite key, the frozen booked row and the mirror of a Storno."""
+
+    @staticmethod
+    async def _try(session, seed, row: dict) -> tuple[str, str]:
+        return await TestPaymentBecomesBooked._outcome(session, lambda: _put(session, seed, row))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("unit", ["unit_d", "unit_foreign"])
+    async def test_the_key_refuses_a_unit_of_another_property_and_of_another_organization(
+        self, app_rw_session, unit_seed, unit,
+    ):
+        session = app_rw_session
+        savepoint = await session.begin_nested()
+        await _set_org(session, unit_seed["org_a_id"])
+        refused = await self._try(session, unit_seed, _draft(_payment_row(unit_seed, unit_id=str(unit_seed[unit]))))
+        accepted = await self._try(session, unit_seed, _draft(_payment_row(unit_seed, unit_id=str(unit_seed["unit_a"]))))
+        await savepoint.rollback()
+        assert refused[0] == "23503" and "fk_payment_unit_property_tenant" in refused[1], refused
+        assert accepted == ("accepted", "")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("before, after", [(None, "unit_a"), ("unit_a", None), ("unit_a", "unit_sold")])
+    async def test_the_unit_of_a_booked_payment_cannot_change_but_that_of_a_draft_can(
+        self, app_rw_session, unit_seed, before, after,
+    ):
+        session = app_rw_session
+        savepoint = await session.begin_nested()
+        await _set_org(session, unit_seed["org_a_id"])
+        value = lambda name: None if name is None else str(unit_seed[name])  # noqa: E731
+        booked = _payment_row(unit_seed, unit_id=value(before))
+        draft = _draft(_payment_row(unit_seed, unit_id=value(before)))
+        await _put(session, unit_seed, booked)
+        await _put(session, unit_seed, draft)
+        change = text("UPDATE payment SET unit_id = :unit WHERE id = :id")
+        refused = await TestPaymentBecomesBooked._outcome(session, lambda: session.execute(
+            change, {"unit": value(after), "id": booked["id"]}))
+        edited = await TestPaymentBecomesBooked._outcome(session, lambda: session.execute(
+            change, {"unit": value(after), "id": draft["id"]}))
+        same = await TestPaymentBecomesBooked._outcome(session, lambda: session.execute(
+            text("UPDATE payment SET unit_id = unit_id, updated_at = now() WHERE id = :id"), {"id": booked["id"]}))
+        kept = await session.scalar(text("SELECT unit_id FROM payment WHERE id = :id"), {"id": booked["id"]})
+        await savepoint.rollback()
+        assert refused[0] == "P0001" and re.search(UNIT_FROZEN, refused[1]), refused
+        assert edited == same == ("accepted", "")
+        assert (None if kept is None else str(kept)) == value(before)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("original_unit, storno_unit, accepted", [
+        ("unit_a", "unit_a", True), (None, None, True), ("unit_a", None, False), (None, "unit_a", False),
+        ("unit_a", "unit_sold", False)])
+    async def test_a_booked_storno_names_the_unit_of_its_original_and_no_other(
+        self, app_rw_session, unit_seed, original_unit, storno_unit, accepted,
+    ):
+        session = app_rw_session
+        savepoint = await session.begin_nested()
+        await _set_org(session, unit_seed["org_a_id"])
+        value = lambda name: None if name is None else str(unit_seed[name])  # noqa: E731
+        original = _payment_row(unit_seed, unit_id=value(original_unit))
+        await _put(session, unit_seed, original)
+        outcome = await self._try(session, unit_seed, _storno_row(unit_seed, original, unit_id=value(storno_unit)))
+        await savepoint.rollback()
+        if accepted:
+            assert outcome == ("accepted", "")
+        else:
+            assert outcome[0] == "P0001" and re.search(STORNO_REFUSAL, outcome[1]), outcome
+
+
+def _unit_column(db) -> list[tuple]:
+    return [tuple(row) for row in db.execute(text(
+        "SELECT a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull FROM pg_attribute a "
+        "WHERE a.attrelid = 'public.payment'::regclass AND a.attname = 'unit_id' AND NOT a.attisdropped"))]
+
+
+def _unit_key(db) -> list[tuple]:
+    return [tuple(row) for row in db.execute(text(
+        "SELECT conname, pg_get_constraintdef(oid), convalidated, condeferrable, confmatchtype FROM pg_constraint "
+        "WHERE conrelid = 'public.payment'::regclass AND contype = 'f' AND conname = 'fk_payment_unit_property_tenant'"))]
+
+
+def _payment_rows(db, *ids) -> list[str]:
+    """The payments `ids` as JSON text without their `unit_id` (a no-op where the column does not exist yet)."""
+    return list(db.scalars(text(
+        "SELECT (to_jsonb(p) - 'unit_id')::text FROM payment p WHERE id = ANY(CAST(:ids AS uuid[])) ORDER BY id"),
+        {"ids": [str(identity) for identity in ids]}))
+
+
+def _runtime_update(db, m6_seed, statement: str, **params) -> int:
+    """Rows changed by one statement run as `app_rw` under organization A inside the owner's transaction."""
+    db.execute(text("SELECT set_config('app.current_org_id', :org, true)"), {"org": str(m6_seed["org_a_id"])})
+    try:
+        with db.begin_nested():
+            db.execute(text("SET LOCAL ROLE app_rw"))
+            return db.execute(text(statement), params).rowcount
+    finally:
+        db.execute(text("RESET ROLE"))
+
+
+class TestPaymentUnitRevision:
+    """Revision 0226 (#1124): the column, its key, the frozen booked row and the mirror; no existing row changes."""
+
+    def test_the_head_schema_has_the_nullable_column_the_key_and_the_function_that_freezes_and_mirrors_it(self):
+        with _rehearsal() as db:
+            assert _unit_column(db) == [("unit_id", "uuid", False)]
+            assert _unit_key(db) == [(
+                "fk_payment_unit_property_tenant",
+                "FOREIGN KEY (organization_id, property_id, unit_id) REFERENCES unit(organization_id, property_id, id) "
+                "ON DELETE RESTRICT", True, False, "s")]
+            source = _function(db)[0]
+            assert "NEW.unit_id IS DISTINCT FROM OLD.unit_id" in source
+            assert "original.unit_id" in source and "NEW.unit_id" in source
+
+    def test_upgrade_adds_the_column_empty_and_changes_no_booked_payment_and_downgrade_restores_the_function(self, m6_seed):
+        migration = importlib.import_module(UNIT_REVISION)
+        previous = importlib.import_module(BOOKED_ID_REVISION).CURRENT_FUNCTION.split("$$")[1]
+        with _rehearsal() as db:
+            # Earlier tests of the session committed payments that name a unit; the downgrade refuses them (below).
+            project_payment_units(db)
+            head_function, head_triggers, head_index = _function(db), _payment_triggers(db), _booked_storno_index(db)
+            migration.downgrade()
+            assert _unit_column(db) == [] and _unit_key(db) == []
+            # 0210's function exactly (body, definer rights, settings, ACL); no trigger or index changes.
+            assert _function(db) == (previous, *head_function[1:])
+            assert _payment_triggers(db) == head_triggers and _booked_storno_index(db) == head_index
+
+            booked = [uuid.uuid4() for _ in range(3)]
+            for identity, direction in zip(booked, ("IN", "OUT", "IN")):
+                assert _runtime_insert(db, m6_seed, identity, direction=direction) == "accepted"
+            before = _payment_rows(db, *booked)
+            assert len(before) == 3
+            migration.upgrade()
+            assert _unit_column(db) == [("unit_id", "uuid", False)] and len(_unit_key(db)) == 1
+            # Every existing payment is as it was, and the new column is NULL on all of them: no backfill, and "no unit
+            # stated" is never read as a unit.
+            assert _payment_rows(db, *booked) == before
+            assert db.scalar(text("SELECT count(*) FROM payment WHERE id = ANY(CAST(:ids AS uuid[])) AND unit_id IS NULL"),
+                             {"ids": [str(identity) for identity in booked]}) == 3
+            assert (_function(db), _payment_triggers(db), _booked_storno_index(db)) == (
+                head_function, head_triggers, head_index)
+
+    def test_downgrade_refuses_to_discard_a_unit_a_payment_names_and_changes_nothing(self, m6_seed):
+        migration = importlib.import_module(UNIT_REVISION)
+        with _rehearsal() as db:
+            project_payment_units(db)  # the payments earlier tests committed with a unit are not under test here
+            head_function = _function(db)
+            named, free = uuid.uuid4(), uuid.uuid4()
+            assert _runtime_insert(db, m6_seed, named, status="draft") == "accepted"
+            assert _runtime_insert(db, m6_seed, free, status="draft") == "accepted"
+            assert _runtime_update(db, m6_seed, "UPDATE payment SET unit_id = :unit WHERE id = :id",
+                                   unit=str(m6_seed["unit_a"]), id=str(named)) == 1
+            with pytest.raises(DBAPIError) as refused:
+                with db.begin_nested():
+                    migration.downgrade()
+            message = str(refused.value.orig)
+            assert refused.value.orig.pgcode == "P0001"
+            assert "Cannot downgrade 0226: 1 payment row(s) name a unit" in message
+            # The count is all it says: no id of a payment, of a unit or of an organization.
+            assert not any(str(identity) in message for identity in [named, m6_seed["unit_a"], m6_seed["org_a_id"]])
+            assert _unit_column(db) == [("unit_id", "uuid", False)] and _function(db) == head_function
+            # Once no payment names a unit, the downgrade runs.
+            assert _runtime_update(db, m6_seed, "UPDATE payment SET unit_id = NULL WHERE id = :id", id=str(named)) == 1
+            migration.downgrade()
+            assert _unit_column(db) == []

@@ -1556,6 +1556,101 @@ async def test_import_keeps_the_owner_account_of_a_reversed_special_payment(
     await rent_db.rollback()
 
 
+async def unit_payment_world(api, rent_db, world, payment_clock):
+    """A WEG with two units of one owner, a Hausgeld payment for the flat that is reversed, and one for the Stellplatz."""
+    weg = await api.post('/api/properties', json={'name': 'Unit payment WEG', 'management_type': 'WEG'})
+    assert weg.status_code == 201, weg.text
+    units = {}
+    for number in ('1', 'S'):
+        created = await api.post('/api/units', json={'property_id': weg.json()['id'], 'number': number,
+                                                      'usage_type': 'WOHNUNG', 'area': '100'})
+        assert created.status_code == 201, created.text
+        units[number] = created.json()['id']
+    owner, person = uuid.uuid4(), uuid.uuid4()
+    await rent_db.execute(text("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,'Olga','Owner')"),
+                          {'person': person, 'org': world['org']})
+    await rent_db.execute(text("INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)"),
+                          {'owner': owner, 'org': world['org'], 'person': person})
+    await rent_db.commit()
+    for unit in units.values():
+        ownership = await api.post('/api/ownership', json={'unit_id': unit, 'owner_profile_id': str(owner), 'valid_from': '2020-01-01'})
+        assert ownership.status_code == 201, ownership.text
+    bank = await api.post('/api/bank-accounts', json={'property_id': weg.json()['id'], 'account_type': 'LAUFEND',
+                                                      'iban': 'DE89370400440532013000', 'label': 'Unit payment bank'})
+    assert bank.status_code == 201, bank.text
+    body = {'bank_account_id': bank.json()['id'], 'direction': 'IN', 'amount': '40.00', 'value_date': '2026-03-02',
+            'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': str(owner), 'period_year': 2026, 'period_month': 3}
+    pair = await book_then_reverse(api, {**body, 'unit_id': units['1']}, payment_clock,
+                                   booked_on='2026-03-03T09:00:00', reversed_on='2026-04-02T09:00:00')
+    payment_clock('2026-04-03T09:00:00')
+    kept = await api.post('/api/payments', json={**body, 'amount': '20.00', 'unit_id': units['S']})
+    assert kept.status_code == 201, kept.text
+    assert (await api.post(f"/api/payments/{kept.json()['id']}/book")).status_code == 200
+    return units, pair, kept.json()['id']
+
+
+async def test_import_restores_the_unit_a_payment_names_with_its_storno(
+    rent_world, import_target, rent_db, export_store, payment_clock,
+):
+    async with api_client(rent_world) as api:
+        units, pair, kept = await unit_payment_world(api, rent_db, rent_world, payment_clock)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    named = {row['id']: row['unit_id'] for row in map(json.loads, unpack(archive.content)['entities/payment.jsonl'].splitlines())
+             if row['payment_type'] == 'HAUSGELD_VORSCHUSS'}
+    # The archive carries the column: the original and its Storno name the flat, the other payment the Stellplatz.
+    assert named == {pair[0]['id']: units['1'], pair[1]['id']: units['1'], kept: units['S']}
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('units.tar.gz', archive.content)})
+        assert answer.status_code == 200, answer.text
+        ids = answer.json()['id_map']
+        rows = (await rent_db.execute(text('''SELECT p.id::text,p.unit_id::text,u.organization_id FROM payment p
+            JOIN unit u ON u.id=p.unit_id AND u.organization_id=p.organization_id
+            WHERE p.id=ANY(CAST(:ids AS uuid[]))'''), {'ids': [ids['payment'][i] for i in named]})).all()
+        assert {identifier: unit for identifier, unit, _ in rows} == {
+            ids['payment'][identifier]: ids['unit'][unit] for identifier, unit in named.items()}
+        # The units the payments name are the imported ones, in the importing organization.
+        assert {organization for *_, organization in rows} == {import_target['org']}
+    await rent_db.rollback()
+
+
+async def test_import_refuses_a_reversal_pair_whose_units_differ_and_writes_nothing(
+    rent_world, import_target, rent_db, export_store, payment_clock,
+):
+    async with api_client(rent_world) as api:
+        units, pair, _ = await unit_payment_world(api, rent_db, rent_world, payment_clock)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    forged = archive_with_payments(unpack(archive.content), lambda rows: [
+        {**row, 'unit_id': units['S']} if row['id'] == pair[1]['id'] else row for row in rows])
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', forged)})
+    assert answer.status_code == 422, answer.text
+    assert answer.json()['detail']['code'] == 'IMPORT_PAYMENT_REVERSAL_CHAIN'
+    for table in ('payment', 'property', 'unit'):
+        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0
+    await rent_db.rollback()
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('original_unit, storno_unit, accepted', [
+    (None, None, True), ('u1', 'u1', True), ('u1', None, False), (None, 'u1', False), ('u1', 'u2', False)])
+def test_a_storno_names_the_unit_of_its_original_in_an_archived_pair(original_unit, storno_unit, accepted):
+    from fastapi import HTTPException
+    from app.services.organization_import_service import payment_reversal_pairs
+    common = {'status': 'booked', 'amount': '10.00', 'value_date': '2026-03-15', 'payment_type': 'HAUSGELD_VORSCHUSS'}
+    rows = [{**common, 'id': 'o', 'direction': 'IN', 'reverses_id': None, 'reversed_by_id': 's', 'unit_id': original_unit},
+            {**common, 'id': 's', 'direction': 'OUT', 'reverses_id': 'o', 'reversed_by_id': None, 'unit_id': storno_unit}]
+    if accepted:
+        assert payment_reversal_pairs(rows) == {'s': 'o'}
+    else:
+        with pytest.raises(HTTPException) as refusal:
+            payment_reversal_pairs(rows)
+        assert refusal.value.status_code == 422 and refusal.value.detail['code'] == 'IMPORT_PAYMENT_REVERSAL_CHAIN'
+
+
 async def test_import_refuses_when_the_storno_link_cannot_be_restored_and_writes_nothing(
     rent_world, import_target, rent_db, export_store, payment_clock, monkeypatch,
 ):

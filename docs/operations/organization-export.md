@@ -357,6 +357,12 @@ account's binding, because the database needs it first: a released reserve draft
 movement whose classified cost match waits for the account's binding. No trigger,
 policy or grant is changed for this.
 
+**The unit a payment names.** An owner payment carries `unit_id`, the unit it pays (#1124), in
+`entities/payment.jsonl`; a payment that names none has `null`. The import restores the unit through its new id, after the unit
+and before the payment (the composite key of the payment, so the unit must belong to the payment's property),
+and a Storno must name the unit of the payment it reverses: an archived pair whose units differ is refused
+with `IMPORT_PAYMENT_REVERSAL_CHAIN` and nothing is written.
+
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
 administrator's act, and the archived actor stays the actor. The restored domain

@@ -163,3 +163,70 @@ def beta_dunning_settings(world):
 def alpha_settings_retained(world):
     retained = world.act("GET", "/api/dunning/settings").json()
     assert {key: value for key, value in retained.items() if key != "base_rate_covered_until"} == world.data["alpha_dunning_settings"]
+
+
+@given("an owner of a unit and a pending Hausgeld bank line belong to Verwaltung Alpha", target_fixture="unit_payment_records")
+def alpha_unit_payment_records(world):
+    from tests.bdd.steps.records import create_unit
+
+    organization = "Verwaltung Alpha"
+    client = world.administrator_of(organization)
+    home, person = world.records[(organization, "property")], world.records[(organization, "person")]
+    account = world.records[(organization, "bank account")]
+    unit = create_unit(world, organization, "Zahlungseinheit", property_id=home.id)
+    owner = world.send(client, "POST", "/api/owner-profiles", json={"person_id": person.id})
+    assert owner.status_code == 201, world.describe_response()
+    owner = owner.json()["id"]
+    ownership = world.send(client, "POST", "/api/ownership", json={
+        "unit_id": unit.id, "owner_profile_id": owner, "valid_from": "2026-01-01"})
+    assert ownership.status_code == 201, world.describe_response()
+    content = ("Buchungstag;Wertstellung;Betrag;Name;Verwendungszweck\n"
+               "02.03.2026;02.03.2026;60,00;Zahlungseinheit;Hausgeld März Isolation\n").encode()
+    imported = world.send(client, "POST", f"/api/bank-accounts/{account.id}/imports", params={"dry_run": "false"},
+                          files={"file": ("isolation.csv", content, "text/csv")})
+    assert imported.status_code == 200, world.describe_response()
+    rows = world.look(client, f"/api/bank-accounts/{account.id}/transactions").json()["items"]
+    line = next(row["id"] for row in rows if row["purpose"] == "Hausgeld März Isolation")
+    payment = {"bank_account_id": account.id, "direction": "IN", "amount": "60.00", "value_date": "2026-03-02",
+               "payment_type": "HAUSGELD_VORSCHUSS", "period_year": 2026, "period_month": 3, "owner_profile_id": owner}
+    draft = world.send(client, "POST", "/api/payments", json={**payment, "unit_id": unit.id})
+    assert draft.status_code == 201 and draft.json()["unit_id"] == unit.id, world.describe_response()
+    return {"payment": payment, "owner": owner, "unit": unit.id, "line": line, "draft": draft.json()["id"],
+            "account": account.id}
+
+
+@when("Verwaltung Alpha names the foreign unit and an unknown unit on a new payment, on a draft payment and on the bank line",
+      target_fixture="unit_payment_answers")
+def unit_payment_answers(world, unit_payment_records):
+    from uuid import uuid4
+
+    records = unit_payment_records
+    foreign = world.records[("Verwaltung Beta", "unit")].id
+    answers = []
+    for unit in (foreign, str(uuid4())):
+        created = world.act("POST", "/api/payments", json={**records["payment"], "unit_id": unit})
+        edited = world.act("PATCH", f"/api/payments/{records['draft']}", json={"unit_id": unit})
+        assigned = world.act("POST", f"/api/bank-transactions/{records['line']}/assign", json={"lines": [{
+            "payment_type": "HAUSGELD_VORSCHUSS", "amount": "60.00", "period_year": 2026, "period_month": 3,
+            "owner_profile_id": records["owner"], "unit_id": unit}]})
+        answers.append((created, edited, assigned))
+    return answers
+
+
+@then("all three routes report the units as equally missing")
+def unit_payment_units_look_missing(unit_payment_answers):
+    foreign, unknown = unit_payment_answers
+    for named_foreign, named_unknown in zip(foreign, unknown):
+        assert named_foreign.status_code == named_unknown.status_code == 404, (named_foreign.text, named_unknown.text)
+        assert named_foreign.json() == named_unknown.json()
+
+
+@then("the bank line remains pending and the draft payment keeps its own unit")
+def unit_payment_records_unchanged(world, unit_payment_records):
+    records = unit_payment_records
+    client = world.administrator_of("Verwaltung Alpha")
+    line = next(row for row in world.look(client, f"/api/bank-accounts/{records['account']}/transactions").json()["items"]
+                if row["id"] == records["line"])
+    assert line["status"] == "NEU"
+    payments = world.look(client, f"/api/payments?bank_account_id={records['account']}").json()
+    assert [(row["id"], row["unit_id"]) for row in payments] == [(records["draft"], records["unit"])]

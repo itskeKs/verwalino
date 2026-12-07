@@ -406,3 +406,33 @@ finalization, no credit of that year is taken back and no booking is caught up).
 date alone, where a payment booked after the finalization of its year is credited by no statement: the open question of #1002.
 Engine `m4.16.0`; finalized statements keep payload, digest and PDF, drafts follow the rule
 at their next computation. No migration. Details and examples: [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4.
+
+## Amendment 2026-12-07 (#1124)
+
+The co-owners of a unit are one party with one claim and one account per unit, and a payment names the unit it pays (owner
+decisions of 2026-12-01 and 2026-12-03 on #1051). Nobody pays a share: the full amount comes from one of the co-owners (how
+they settle among themselves is their matter), every payment is credited to the unit's one claim, a credit is returned to the
+account the payment came from, and no amount is split by share anywhere. The refusals that the shares of a unit must add up to
+100 % (#404, #678) stay. The payer decides which debt a payment settles with the purpose of the transfer (§ 366 Abs. 1 BGB), so
+the administrator records that choice when booking the payment or assigning a bank line. Decided as a product rule, subject to
+confirmation by a specialist, like the rest of #1051.
+
+This amendment is the first part (A, #1124) of the cut of #1051 and only captures the choice. `payment.unit_id` (migration
+0226) is nullable and bound to the payment's property and organization by a composite key. An owner payment (`OWNER_TYPES`, and
+a `NACHZAHLUNG` that has an owner) may name a unit; a payment without a unit keeps its meaning, and "no unit stated" is never read
+as a unit or as zero (part B derives it from the payer's ownership). The service refuses before the insert: a type without an owner
+claim (422 `payment_unit_not_allowed`), a unit of another property of the organization (422 `payment_unit_wrong_property`), a unit
+the payer never held, that is without an uncorrected ownership row of that unit at any time (422 `payment_unit_not_owned`; a
+seller may pay old arrears after the sale), and a unit of another organization looks like one that does not exist (404). Amount,
+direction (a refund is an OUT payment naming the unit whose credit it returns), type and period stay as booked. A booked row's
+`unit_id` is frozen like every content column, and a Storno names the unit of its original at every link of a chain
+(`REVERSAL_COPIED_COLUMNS`, the mirror rule of `trg_payment_immutability()`); a new booking after a Storno names its own unit. Booked
+payments keep NULL: they are never backfilled (GoBD).
+
+Hand figures (the WEG of #1051: unit 1 Anna Albers, unit 2 Bernd and Carla Brandt 50/50, unit 3, a Stellplatz, Bernd alone): the bank
+line „Bernd Brandt, 60,00 EUR, 02.03.2026, Hausgeld März Whg 2 und Stellplatz“ is assigned in two Hausgeld lines for March 2026,
+40,00 EUR for unit 2 and 20,00 EUR for unit 3; the Storno of the first names unit 2 and returns 40,00 EUR; a payment of Bernd naming
+unit 1 is refused. The one reader in this change is the reserve ledger: for a payment that names a unit it credits that unit alone
+instead of the units the payer held on the value date (`ReserveLedgerRepository.owner_units`). Everything else still reads a payer
+per owner until the later parts of #1051 (B to K); the headroom guard of a manual reserve contribution derives the units as before
+(part H).

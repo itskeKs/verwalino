@@ -968,3 +968,75 @@ async def test_bank_list_hides_cached_suggestions_after_grant_expires(
     assert read_leases == [ids['lease']]
     assert response.status_code == 404, response.text
     assert 'Statement Person' not in response.text
+
+
+async def add_unit(db, ids, number, *, owned):
+    """A second unit of the bank account's property; the owner of `bank_seed` holds it from 2020 when `owned`."""
+    unit = uuid.uuid4()
+    await db.execute(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea) "
+                          "VALUES (:id,:org,:prop,:number,'STELLPLATZ',10,10,100)"),
+                     {'id': unit, 'org': ids['org'], 'prop': ids['property'], 'number': number})
+    if owned:
+        await db.execute(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,mea_share) "
+                              "VALUES (:org,:unit,:owner,'2020-01-01',100)"), {'org': ids['org'], 'unit': unit, 'owner': ids['owner']})
+    await db.commit()
+    return unit
+
+
+def hausgeld_line(ids, amount, unit):
+    return {'payment_type': 'HAUSGELD_VORSCHUSS', 'amount': amount, 'period_year': 2026, 'period_month': 3,
+            'owner_profile_id': str(ids['owner']), 'unit_id': str(unit)}
+
+
+async def assert_nothing_booked(api, db, ids, tid):
+    pending = (await listing(api, ids)).json()['items']
+    assert any(row['id'] == tid and row['status'] == 'NEU' for row in pending)
+    assert await db.scalar(text('SELECT count(*) FROM payment WHERE bank_transaction_id = :id'), {'id': uuid.UUID(tid)}) == 0
+
+
+async def test_a_split_line_names_the_unit_each_payment_pays(bank_seed, bank_db):
+    """60,00 EUR of Hausgeld for March 2026: 40,00 EUR for the flat and 20,00 EUR for the Stellplatz of one owner."""
+    api, ids = bank_seed
+    stellplatz = await add_unit(bank_db, ids, 'Stellplatz', owned=True)
+    tid = await transaction(bank_db, ids, amount='60.00', purpose='Hausgeld März Whg 1 und Stellplatz', value_date='2026-03-02')
+    response = await api.post(f'{BASE}/{tid}/assign', json={'lines': [
+        hausgeld_line(ids, '40.00', ids['unit']), hausgeld_line(ids, '20.00', stellplatz)]})
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == 'ZUGEORDNET'
+    assert [(p['unit_id'], Decimal(p['amount']), p['direction'], p['status'], p['period_month']) for p in response.json()['payments']] == [
+        (str(ids['unit']), Decimal('40.00'), 'IN', 'booked', 3), (str(stellplatz), Decimal('20.00'), 'IN', 'booked', 3)]
+    stored = (await bank_db.execute(text('SELECT unit_id, amount FROM payment WHERE bank_transaction_id = :id ORDER BY amount DESC'),
+                                    {'id': uuid.UUID(tid)})).all()
+    assert [(row.unit_id, row.amount) for row in stored] == [(ids['unit'], Decimal('40.00')), (stellplatz, Decimal('20.00'))]
+    # The two amounts add up to the bank line; the owner's one booking per line is not merged into one unit.
+    assert sum(amount for _, amount in stored) == Decimal('60.00')
+
+
+@pytest.mark.parametrize('refused, detail', [
+    ('other_unit', {'code': 'payment_unit_wrong_property', 'message': 'Die Einheit gehört nicht zum Objekt dieser Zahlung.'}),
+    ('unowned', {'code': 'payment_unit_not_owned', 'message': 'Der Zahler war nie Eigentümer dieser Einheit.'}),
+])
+async def test_a_line_naming_a_unit_that_cannot_be_paid_books_nothing(bank_seed, bank_db, refused, detail):
+    """The unit of another property of the organization gives 422, not 500, and so does a unit the payer never held."""
+    api, ids = bank_seed
+    unit = ids['other_unit'] if refused == 'other_unit' else await add_unit(bank_db, ids, 'Fremdes Eigentum', owned=False)
+    tid = await transaction(bank_db, ids, amount='60.00', purpose='Hausgeld März', value_date='2026-03-02')
+    # The first line is valid and is checked before the second one fails: nothing of the split may be booked.
+    response = await api.post(f'{BASE}/{tid}/assign', json={'lines': [
+        hausgeld_line(ids, '40.00', ids['unit']), hausgeld_line(ids, '20.00', unit)]})
+    assert response.status_code == 422, response.text
+    assert response.json()['detail'] == detail
+    await assert_nothing_booked(api, bank_db, ids, tid)
+
+
+@pytest.mark.parametrize('payment_type', ['KALTMIETE', 'RUECKLAGENENTNAHME'])
+async def test_a_line_without_an_owner_claim_cannot_name_a_unit(bank_seed, bank_db, payment_type):
+    api, ids = bank_seed
+    tid = await transaction(bank_db, ids, amount='700.00')
+    line = ({**split(ids)['lines'][0], 'unit_id': str(ids['unit'])} if payment_type == 'KALTMIETE' else
+            {'payment_type': payment_type, 'amount': '700.00', 'period_year': 2025, 'period_month': 6, 'unit_id': str(ids['unit'])})
+    response = await api.post(f'{BASE}/{tid}/assign', json={'lines': [line]})
+    assert response.status_code == 422, response.text
+    assert response.json()['detail'] == {'code': 'payment_unit_not_allowed',
+                                         'message': 'Für diesen Zahlungstyp kann keine Einheit angegeben werden.'}
+    await assert_nothing_booked(api, bank_db, ids, tid)

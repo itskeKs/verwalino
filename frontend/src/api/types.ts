@@ -1206,12 +1206,14 @@ export interface BankAssignmentLine {
   lease_agreement_id?: string;
   tenant_profile_id?: string;
   owner_profile_id?: string;
+  /** The unit an owner payment pays (#1124); absent when the line names none. */
+  unit_id?: string;
   note?: string;
   reserve_cost_entry_id?: string | null;
   reserve_register_entry_id?: string | null;
 }
 
-export interface BankMatchLine extends Omit<BankAssignmentLine, "amount" | "lease_agreement_id" | "tenant_profile_id" | "owner_profile_id"> {
+export interface BankMatchLine extends Omit<BankAssignmentLine, "amount" | "lease_agreement_id" | "tenant_profile_id" | "owner_profile_id" | "unit_id"> {
   amount: string | null;
   open_amount: string;
   lease_agreement_id?: string | null;
@@ -1302,6 +1304,8 @@ export interface Payment {
   payment_type: string;
   tenant_profile_id: string | null;
   owner_profile_id: string | null;
+  /** The unit an owner payment pays (#1124); null = no unit stated. */
+  unit_id?: string | null;
   lease_agreement_id: string | null;
   period_year: number | null;
   period_month: number | null;
@@ -1325,6 +1329,8 @@ export interface PaymentCreate {
   payment_type: string;
   tenant_profile_id?: string | null;
   owner_profile_id?: string | null;
+  /** The unit an owner payment pays (#1124). */
+  unit_id?: string | null;
   lease_agreement_id?: string | null;
   period_year?: number | null;
   period_month?: number | null;
