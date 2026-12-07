@@ -148,7 +148,9 @@ async def test_the_roster_reads_the_record_in_a_constant_number_of_statements(cl
     await _finalized_2025(api, w, [('600.00', HV, 'IN', '2025-12-28', (2026, 1), False)], '0.00')
     run = await _next_statement_run(api, w)
     org = _organization_of(run)
-    await app_rw_session.execute(text("SELECT set_config('app.current_org_id',:org,true)"), {'org': str(org)})
+    actor = text("SELECT set_config('app.current_org_id',:org,true), set_config('app.current_user_id',:actor,true)")
+    context = {'org': str(org), 'actor': str(seed_data['user_a_admin_id'])}
+    await app_rw_session.execute(actor, context)
     subject = await SettlementRunRepository(app_rw_session, org).get_by_id(uuid.UUID(run))
 
     async def counted():
@@ -171,7 +173,7 @@ async def test_the_roster_reads_the_record_in_a_constant_number_of_statements(cl
         person = await api.post('/api/persons', json={'first_name': f'Payer{index}', 'last_name': 'Extra'})
         profile = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
         await _owner_payment(api, w, profile.json()['id'], '100.00', HV, '2026-05-05', assigned=(2026, 5))
-    await app_rw_session.execute(text("SELECT set_config('app.current_org_id',:org,true)"), {'org': str(org)})
+    await app_rw_session.execute(actor, context)
     many, owners = await counted()
     assert len(owners) == 5 and many == one
 

@@ -151,8 +151,7 @@ class WegPaymentYearRepository:
             if getattr(exc.orig, "sqlstate", None) == "42501":
                 raise HTTPException(404, {"code": "RESERVE_NOT_FOUND", "message": "Rücklagenabrechnung nicht gefunden."}) from None
             raise
-        finally:
-            await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {"scope": previous_scope or ""})
+        await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {"scope": previous_scope or ""})
 
         def compatible(row) -> bool:
             if row.scope_id == scope_id:
