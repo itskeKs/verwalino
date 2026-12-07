@@ -59,6 +59,7 @@ class Sim:
         self.snapshots: dict[int, tuple] = {}       # statement id -> what it froze
         self.failures: list[str] = []
         self.refused_older = False
+        self.doubled: set = set()                   # the payments that two older standing statements held at once, ever
 
     # -------------------------------------------------------------------------------------------------- events
     def now(self) -> datetime:
@@ -308,33 +309,44 @@ def checked(world: World, standing, holdings) -> set:
     return ok
 
 
-def relisted_pairs(rows, standing, holdings, settled) -> tuple[set, list[str]]:
-    """The pairs one older standing statement lists netted while another older one holds the payment too, and the check that
-    stays on them.
+def double_held(rows, standing, holdings) -> set:
+    """The payments that two older standing statements hold at once: an older double listing (a correction of an assigned-month
+    year by m4.17.0 lists by value date what the transition year after it carried)."""
+    older = [x for x in standing if not x.has_record]
+    return {r.id for r in rows if sum(1 for x in older if holdings(x).get(r.id, D("0")) != 0) >= 2}
+
+
+def relisted_pairs(rows, standing, holdings, settled, doubled) -> tuple[set, list[str]]:
+    """The pairs that an older statement lists netted although two older statements held the payment, and the check that stays.
 
     A correction of an assigned-month year by m4.17.0 (`main`) lists by value date a payment and its Storno that the transition
-    year after that year (also m4.17.0, finalized before the Storno) carried, and the new engine takes the Storno back in a
-    later year, as the sum needs (without it the owner is credited a payment he got back). Each half is then held twice by the
-    standing statements, by the same amount in opposite directions: an older double listing that R2 of part E refuses when
-    that year is read, not a defect of the placement. For these two halves the per-movement check of `exactly_once` does not
-    apply; the one on the bank does: the standing statements hold the pair at nothing, which is what the owner kept of it.
-    Only a pair whose Storno is `settled` (the statement it lands in stands, so the take-back is made) is looked at; every other
-    movement, and every pair that no older statement lists twice, is checked per movement as before.
+    year after that year (also m4.17.0, finalized before the Storno) carried: the older double listing, which R2 of part E
+    refuses when that year is read. The new engine takes the Storno back in a later year, as the sum needs at that moment
+    (without it the owner is credited a payment he got back), so each half is held twice by the standing statements. Later
+    the carrying year may be corrected by the new engine, which no longer holds the payment (the older correction does), and
+    the take-back stays frozen: the pair then holds that take-back more than the bank kept, the one surplus of the older
+    double listing (the correction of the carrying year is built on it, which R2 refuses as well). For these two halves the per-movement check of `exactly_once` does not
+    apply; the one on the bank does: the standing statements hold the pair at nothing, or at nothing but that take-back.
+    A pair is looked at only when its payment was `doubled` at some moment (two older statements held it), its Storno is
+    `settled` (the statement it lands in stands), an older value-date statement lists both halves in full and a statement of
+    the new engine holds the Storno; every other movement is checked per movement as before.
     """
     by_id = {r.id: r for r in rows}
     older = [x for x in standing if not x.has_record]
+    placed = [x for x in standing if x.placed]
     skipped, found = set(), []
     for storno in rows:
         payment = by_id.get(storno.reverses_id)
-        if payment is None or storno.id not in settled:
+        if payment is None or storno.id not in settled or payment.id not in doubled:
             continue
         listers = [x for x in older if BY_VALUE_DATE_FROM <= x.version < RECORD_FROM
                    and holdings(x).get(payment.id) == signed(payment) and holdings(x).get(storno.id) == signed(storno)]
-        if not any(y is not x and holdings(y).get(payment.id, D("0")) != 0 for x in listers for y in older):
+        taken_back = sum((holdings(x).get(storno.id, D("0")) for x in placed), D("0"))
+        if not listers or taken_back == 0:
             continue
         skipped |= {payment.id, storno.id}
         total = sum((holdings(x).get(payment.id, D("0")) + holdings(x).get(storno.id, D("0")) for x in standing), D("0"))
-        if total != 0:
+        if total not in (D("0"), taken_back):
             found.append(f"pair {payment.id} / {storno.id} is listed twice by older statements and does not net to nothing: {total}")
     return skipped, found
 
@@ -352,7 +364,8 @@ def violations(sim: Sim) -> list[str]:
         return statement.cash_of if statement.has_record else reader.holdings(statement)[0]
 
     settled = checked(w, standing, holdings)
-    skipped, pair_found = relisted_pairs(rows, standing, holdings, settled)
+    sim.doubled |= double_held(rows, standing, holdings)
+    skipped, pair_found = relisted_pairs(rows, standing, holdings, settled, sim.doubled)
     found = list(exactly_once(rows, standing, settled=settled - skipped, holdings=holdings)) + pair_found
     for x in members:
         # what the rule of an older engine holds of the payments must give the figure that engine froze, unless it was typed in
@@ -497,9 +510,9 @@ def test_the_placement_holds_the_cash_invariant_over_random_event_orders(path):
 
 
 # ------------------------------------------------------------------------------------------- the older double listing
-@pytest.mark.parametrize("seed", [8041515, 8130590, 8134522])
+@pytest.mark.parametrize("seed", [8041515, 8130590, 8134522, 9637661])
 def test_an_older_double_listing_of_a_pair_is_no_violation_while_the_bank_amount_holds(seed):
-    """Review round 2 of #1145: three sequences on `AN` (fresh seeds of a 200.000 sweep from 8000001) in which one history ends
+    """Review round 2 of #1145: three sequences on `AN` (fresh seeds of the review's 200.000 sweep from 8000001) in which one history ends
     with a Storno held twice by the standing statements. By hand (seed 8134522, Anna's Sonderzahlung `m1` of 500 and its Storno
     `s3`): the root 2021 (m4.10.0) was finalized before `m1` was booked, the transition year 2022 (m4.17.0) carried `m1` (+500,
     levy), `s3` was booked after it, a correction 2021' by m4.17.0 then listed the pair by value date (`m1` +500, `s3` -500), and
@@ -507,7 +520,10 @@ def test_an_older_double_listing_of_a_pair_is_no_violation_while_the_bank_amount
     - 500 (2024) = 0, what the bank kept (500 in, 500 out). `m1` is held 1.000 and `s3` -1.000, each twice, by the older double
     listing that R2 of part E refuses (an older Rücklagenanteil of the same history is listed twice too, which the new engine
     neither reads nor changes); the amounts of the pair are right. The other two seeds are the same history (a Rücklagenanteil
-    1.000 / Hausgeld 200 of Bernd)."""
+    1.000 / Hausgeld 200 of Bernd). Seed 9637661 (found by the fresh sweep of review round 2, from 9500001, after the first
+    push) is the same history one step on: the carrying year 2022 was corrected by the new engine (2022'), which no longer
+    holds `m3` (the older correction 2021' holds it by value date), while 2023 had taken `s5` back (-1000) over the double
+    listing: the pair now holds 1.000 - 2.000 = -1.000 against the bank's 0, and the one surplus is that frozen take-back."""
     assert run(seed, "AN")[1] == []
 
 
@@ -522,26 +538,30 @@ def test_the_exemption_of_the_double_listing_still_checks_the_pair_on_the_bank()
     payment, storno, lister, carrier, taker = _pair()
     held = {id(lister): {payment.id: D("500.00"), storno.id: D("-500.00")}, id(carrier): {payment.id: D("500.00")},
             id(taker): {storno.id: D("-500.00")}}
-    standing = [lister, carrier, taker]
-    assert relisted_pairs([payment, storno], standing, lambda x: held[id(x)], {storno.id}) == ({payment.id, storno.id}, [])
-    # the take-back is missing: the owner is credited a payment he got back
-    held[id(taker)] = {}
-    skipped, found = relisted_pairs([payment, storno], standing, lambda x: held[id(x)], {storno.id})
-    assert skipped == {payment.id, storno.id} and len(found) == 1 and "500.00" in found[0]
-    # the take-back is held three times over: the sum does not net either
+    rows, doubled, settled = [payment, storno], {payment.id}, {storno.id}
+    check = lambda standing: relisted_pairs(rows, standing, lambda x: held[id(x)], settled, doubled)
+    assert double_held(rows, [lister, carrier, taker], lambda x: held[id(x)]) == {payment.id}
+    assert check([lister, carrier, taker]) == ({payment.id, storno.id}, [])            # the pair nets
+    # the carrying year was corrected away: the take-back, frozen, is the one surplus (500 listed, 500 returned, 500 taken back)
+    assert check([lister, taker]) == ({payment.id, storno.id}, [])
+    # the take-back is held too much, or the take-back is missing: the sum is neither nothing nor the take-back
     held[id(taker)] = {storno.id: D("-1000.00")}
-    assert len(relisted_pairs([payment, storno], standing, lambda x: held[id(x)], {storno.id})[1]) == 1
+    assert len(check([lister, carrier, taker])[1]) == 1
+    held[id(taker)] = {}
+    assert check([lister, carrier, taker]) == (set(), [])                                 # no take-back: checked per movement
 
 
 def test_a_pair_that_no_older_statement_lists_twice_is_checked_per_movement():
     payment, storno, lister, carrier, taker = _pair()
-    held = {id(lister): {payment.id: D("500.00"), storno.id: D("-500.00")}, id(carrier): {}, id(taker): {storno.id: D("-500.00")}}
-    assert relisted_pairs([payment, storno], [lister, carrier, taker], lambda x: held[id(x)], {storno.id}) == (set(), [])
-    held = {id(lister): {payment.id: D("500.00")}, id(carrier): {payment.id: D("500.00")}, id(taker): {storno.id: D("-1000.00")}}
-    assert relisted_pairs([payment, storno], [lister, carrier, taker], lambda x: held[id(x)], {storno.id}) == (set(), [])
     held = {id(lister): {payment.id: D("500.00"), storno.id: D("-500.00")}, id(carrier): {payment.id: D("500.00")},
             id(taker): {storno.id: D("-500.00")}}
-    assert relisted_pairs([payment, storno], [lister, carrier, taker], lambda x: held[id(x)], set()) == (set(), [])
+    rows, standing = [payment, storno], [lister, carrier, taker]
+    check = lambda settled, doubled: relisted_pairs(rows, standing, lambda x: held[id(x)], settled, doubled)
+    assert check({storno.id}, set()) == (set(), [])                                      # no older double listing ever
+    assert check(set(), {payment.id}) == (set(), [])                                     # the Storno does not stand yet
+    held[id(lister)] = {payment.id: D("500.00")}                                         # no statement lists both halves
+    assert check({storno.id}, {payment.id}) == (set(), [])
+    assert double_held(rows, standing, lambda x: held[id(x)]) == {payment.id}
 
 
 # ------------------------------------------------------------------------------------------------------------ mutants
