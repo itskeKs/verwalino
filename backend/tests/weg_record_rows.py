@@ -275,6 +275,13 @@ add("15b", "a Sonderumlage payment booked late, carried, then reversed in the ne
     (Show(2026, lands={"lv": ("netted", "1000.00"), "q": ("netted", "-1000.00")}, levy="0.00"),),
     later="levy 2026 0")
 
+add("15c", "a Sonderumlage payment booked after a year with levy block was finalized is carried by 2026 and taken back in 2027",
+    (*year_of(2025), fin(2025, "2026-01-20", "m4.10.0"), pay("lv", S, 1000, "2025-11-15", "2026-02-01"), *year_of(2026),
+     fin(2026, "2026-12-20"), storno("lv", "2027-02-10T13:00")),
+    (Show(2025, paid="7200.00", levy="0.00"), Show(2026, lands={"lv": ("carried", "1000.00")}, paid="7200.00", levy="1000.00"),
+     Show(2027, live=True, lands={"q": ("taken_back", "-1000.00")}, levy="-1000.00")),
+    older=True, later="levy 2025 0, 2026 1.000 (carried), 2027 -1.000 (taken back); Σ 0 = bank (1.000 in, 1.000 out)")
+
 # --------------------------------------------------------------------------------------------------- rows with a share
 _SOLL12 = dict(soll=12000)
 add("16", "a reserve share credited by 2025 and reversed in 2026 is taken back in 2026",
