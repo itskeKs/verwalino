@@ -214,18 +214,20 @@ def test_a_remainder_outside_zero_and_the_amount_refuses_naming_the_statement_th
 
 def test_a_payment_is_kept_by_the_fact_that_another_chain_counts_its_storno_never_by_an_amount_of_that_chain():
     # 2021 by m4.10.0 counts `p`; `q`, its Storno, is booked in 2022 and counted by 2022 (m4.17.0, a transition year that read
-    # 2021) whose frozen figure the rule does not reproduce. Correcting 2021 needs nothing of that figure: the correction
-    # keeps `p` at 600,00 (the hold of 2022 on `p` is none: it left `p` to 2021) and the role `kept` is a fact, so it
+    # 2021) whose frozen figure the rule does not reproduce. Correcting 2021 needs nothing of that figure for the cash: the
+    # correction keeps `p` at 600,00 (the hold of 2022 on `p` is none: it left `p` to 2021) and the role `kept` is a fact, so it
     # computes. Asking 2022 what it holds of `q` for the role refused R6 naming 2022, a statement the correction needs nothing
-    # of, while 2022's own correction waited for 2021's: neither could be finalized.
+    # of, while 2022's own correction waited for 2021's: neither could be finalized. Its parts need that figure (#1119): the
+    # correction of an older chain counts its own half then (deferred, `Placement.pins_of`), so 2021' finalizes and 2022's
+    # correction pins against it.
     y21, y22 = (date(2021, 1, 1), date(2021, 12, 31)), (date(2022, 1, 1), date(2022, 12, 31))
     p, q = pay("2021-03-10", "2021-03-10", assigned=(2021, 3)), pay("2021-03-10", "2022-02-10", direction="OUT")
     p.reversed_by_id, q.reverses_id = q.id, p.id
     am = Statement(*y21, when("2022-01-20"), "m4.10.0", paid={OWNER: D("600.00")}, plan_soll={}, id=uuid.uuid4(), chain=uuid.uuid4())
     transition = Statement(*y22, when("2022-12-20"), "m4.17.0", paid={OWNER: D("1.00")}, plan_soll={}, id=uuid.uuid4(),
                            chain=uuid.uuid4(), transition=y21)
-    record = build_payment_record([p, q], *y21, statements=[am, transition])
-    assert [(e.movement_id, e.role, str(e.cash)) for e in record.entries] == [(p.id, KEPT, "600.00")]
+    record = build_payment_record([p, q], *y21, statements=[am, transition], chain=am.id)
+    assert [(e.movement_id, e.role, str(e.cash), str(e.paid)) for e in record.entries] == [(p.id, KEPT, "600.00", "600.00")]
     # The statement that does hold the Storno still reads what 2021 holds, and refuses where that is not reproduced.
     unread = Statement(*y21, when("2022-01-20"), "m4.10.0", paid={OWNER: D("1.00")}, plan_soll={}, id=uuid.uuid4(), chain=uuid.uuid4())
     with pytest.raises(RecordRefusal) as refusal:

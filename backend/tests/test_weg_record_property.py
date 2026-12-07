@@ -24,10 +24,14 @@ import random
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from fractions import Fraction
 from types import SimpleNamespace
 
 import pytest
 
+from dataclasses import replace
+
+from app.engine import payment_record
 from app.engine.payment_placement import BY_VALUE_DATE_FROM, R6, R7, RECORD_FROM, Placement, Statement, engine_version, signed
 from app.engine.payment_record import exactly_once, reproduce_record, unreproduced_fields
 from tests.weg_record_world import World
@@ -51,7 +55,14 @@ class Sim:
     def __init__(self, seed: int, path: str):
         self.rnd = random.Random(seed)
         self.path = path
-        self.world = World(soll={y: {"o": 12000, "b": 12000} for y in range(FIRST, FIRST + LAST)}, pr1=path == "N")
+        # In about two sequences of five the plan has a reserve part of a tenth of the Hausgeld (a stream of its own keeps every
+        # other draw as it was): what leaves the reserve for a share then depends on it (`out`, #1119).
+        plan = Fraction(1, 10) if random.Random(seed * 15485863 + 11).random() < 0.4 else Fraction(0)
+        # A Soll that the Hausgeld of a year can use up makes the cover of a share bind (a share is paid in part, or not at all),
+        # which is what the parts of a reversed share are about; the placement does not read it.
+        soll = random.Random(seed * 32452843 + 5).choice((12000, 12000, 1800, 1200))
+        self.world = World(soll={y: {"o": soll, "b": soll} for y in range(FIRST, FIRST + LAST)}, pr1=path == "N",
+                           plan={y: plan for y in range(FIRST, FIRST + LAST)})
         self.engine = NEW if path == "N" else self.rnd.choice(("m4.3.0", "m4.4.0", "m4.10.0", "m4.10.0", "m4.17.0", "m4.17.0"))
         self.cal = FIRST
         self.minute = 0
@@ -351,6 +362,29 @@ def relisted_pairs(rows, standing, holdings, settled, doubled) -> tuple[set, lis
     return skipped, found
 
 
+def late_out(w: World, standing, holdings, owner, unit):
+    """What the anchored late split rows of the older ledgers add to the `out` of a unit, written out again from the rows the
+    world's older ledgers booked (never `Placement.late_attribution`): a late split row (dated the end of an earlier year) is
+    attributed to the late payments of that owner and year its ledger listed; it is part of the unit's `out` where those are
+    movements of this unit and the statement holds one of them in the year the owner decisions put it in (anchored); a row that
+    names several units gives None."""
+    total = D("0.00")
+    for x in standing:
+        if x.placed:
+            continue
+        rows = w.ledgers.get(x.id, ())
+        for year in sorted({tag for (mid, o, a, tag) in rows if mid is None and isinstance(tag, int) and o == owner}):
+            taken = -sum((a for (mid, o, a, tag) in rows if mid is None and tag == year and o == owner), D("0.00"))
+            listed = {mid for (mid, o, a, kind) in rows if mid is not None and kind == "LATE_CASH" and o == owner
+                      and w.by_id[mid].value_date.year == year and w.by_id[mid].payment_type in ("HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL")}
+            if listed & unit:
+                if not listed <= unit:
+                    return None
+                if any(holdings(x).get(m, D("0")) != 0 and home(w, w.by_id[m]) == x.period_start.year for m in unit):
+                    total += taken
+    return total
+
+
 def violations(sim: Sim) -> list[str]:
     w = sim.world
     rows = list(w.rows.values())
@@ -358,7 +392,7 @@ def violations(sim: Sim) -> list[str]:
     members = [m.statement for chain in w.chains.values() for m in chain if m.final]
     standing = [w.standing(y).statement for y in sorted(w.chains) if w.standing(y) is not None]
     reader = Placement(rows, members, (members[0].period_start, members[0].period_end) if members else (FIRST_DAY, FIRST_DAY),
-                       None, reproduce=reproduce_record, unreproduced=unreproduced_fields)
+                       None, reproduce=reproduce_record, unreproduced=unreproduced_fields, lam=w.lam_map())
 
     def holdings(statement):
         return statement.cash_of if statement.has_record else reader.holdings(statement)[0]
@@ -366,7 +400,8 @@ def violations(sim: Sim) -> list[str]:
     settled = checked(w, standing, holdings)
     sim.doubled |= double_held(rows, standing, holdings)
     skipped, pair_found = relisted_pairs(rows, standing, holdings, settled, sim.doubled)
-    found = list(exactly_once(rows, standing, settled=settled - skipped, holdings=holdings)) + pair_found
+    found = list(exactly_once(rows, standing, settled=settled - skipped, holdings=holdings, reader=reader,
+                              late_out=lambda owner, unit: late_out(w, standing, holdings, owner, unit))) + pair_found
     for x in members:
         # what the rule of an older engine holds of the payments must give the figure that engine froze, unless it was typed in
         if not x.has_record and x.id not in w.typed_ids and reader.holdings(x)[1]:
@@ -450,7 +485,7 @@ def template(rnd: random.Random, owns=()):
     statement), a transition year that read nothing (its facts take no predecessor)."""
     y = FIRST
     extra = [("book", rnd.choice(("o", "b")), "H", rnd.choice((200, 600)), 0, rnd.randint(0, 2), 0) for _ in range(rnd.randint(0, 2))]
-    kind = rnd.choice(("levy", "dropped", "transition", "returned", "late"))
+    kind = rnd.choice(("levy", "dropped", "transition", "returned", "late", "share", "share", "deferral"))
     if kind in ("returned", "late"):
         owns = [("buyer", y + 1)]
     if kind == "returned":
@@ -463,6 +498,22 @@ def template(rnd: random.Random, owns=()):
         # crediting Bernd, the transition year 2022 holds it whole, and the correction of 2021 must not count it too
         events = [("engine", "m4.10.0"), ("year",), ("book", "b", "H", 600, 0, 0, -1), ("fin", y), ("upgrade",), ("fin", y + 1),
                   ("switch",), ("corr", y), ("fin", y), ("year",), ("fin", y + 2)]
+    elif kind == "share":
+        # an assigned-month year credits a reserve share, its Storno is booked in the next year, which `main` finalizes as a
+        # transition year (it takes the share back in cash only, floored by the cover: row L01), then the new engine
+        owner = rnd.choice(("o", "b"))
+        events = [("engine", "m4.10.0"), ("book", owner, "R", rnd.choice((400, 1000)), 0, rnd.randint(0, 2), 0),
+                  ("book", owner, "H", rnd.choice((200, 600, 1200)), 0, 0, 0), ("fin", y), ("year",), ("storno", 0), ("upgrade",),
+                  ("fin", y + 1), ("switch",), ("year",), ("fin", y + 2)]
+    elif kind == "deferral":
+        # a reserve share is credited by an assigned-month year whose ledger split it otherwise than its payment overview (a
+        # Hausgeld payment of the year that it assigned to the next one), and returned in the next year, which `main` finalizes
+        # with a figure its rule does not reproduce (typed in); the new engine corrects the first year, whose `kept` share
+        # cannot be pinned against that figure and is counted by its own rule (deferred), and every later statement waits (R4)
+        # until the second year is corrected too, which pins against it (rows D1, D2)
+        events = [("engine", "m4.10.0"), ("book", "o", "R", 1000, 0, 0, 0), ("book", "o", "H", rnd.choice((200, 600)), 0, 2, 1),
+                  ("fin", y), ("year",), ("storno", 0), ("upgrade",), ("typed",), ("fin", y + 1), ("switch",), ("corr", y),
+                  ("fin", y), ("year",), ("fin", y + 2)]
     elif kind == "levy":
         events = [("engine", rnd.choice(("m4.3.0", "m4.4.0"))), ("book", "o", "S", 1000, 0, 1, 0), ("book", "o", "H", 600, 0, 1, 0),
                   ("fin", y), ("switch",), ("year",), ("book", "o", "H", 600, 0, 1, 0), ("fin", y + 1)]
@@ -611,22 +662,56 @@ def _leaves_out_what_a_year_that_did_not_list_the_owner_closed(self, statement, 
 
 
 _CREDITED_BEFORE, _COUNTS = Placement.credited_before, Placement.counts
+_WITH_SPLIT = payment_record._with_split
+
+
+# The mutants of the parts (#1119): each changes one rule of the parts of the record, and the same sequences must find it.
+def _out_never_frozen(*args):
+    return [replace(e, out=D("0.00")) for e in _WITH_SPLIT(*args)]
+
+
+def _paid_uncapped(keyed, pins, marks, *rest):
+    """A share that is not pinned is paid its whole cash, whatever the Hausgeld left of the Soll unpaid."""
+    return [replace(e, paid=e.cash) if e.type == "RUECKLAGENANTEIL" and e.role not in ("netted", "kept", "taken_back")
+            and e.cash > 0 and e.movement_id not in marks else e for e in _WITH_SPLIT(keyed, pins, marks, *rest)]
+
+
+def _plan_part_left_out(keyed, pins, marks, soll, in_full, planned, lam, by_id):
+    return _WITH_SPLIT(keyed, pins, marks, soll, in_full, D("0.00"), {}, by_id)
+
+
+def _taken_back_or_kept_out_zero(*args):
+    return [replace(e, out=D("0.00")) if e.role in ("taken_back", "kept") else e for e in _WITH_SPLIT(*args)]
+
+
+def _pinned_out_is_its_paid(keyed, pins, marks, *rest):
+    return [replace(e, out=e.paid) if e.movement_id in marks and e.type == "RUECKLAGENANTEIL" else e
+            for e in _WITH_SPLIT(keyed, pins, marks, *rest)]
+
 
 MUTANTS = {
-    "the late step reads holdings instead of facts": ("closes", _closes_by_holdings),
-    "the take-back test ignores the standing credit": ("credited_before", _credited_without_the_standing_statement),
-    "the facts take the standing member for a transition year that read none": ("read", _read_the_standing_member),
+    "the late step reads holdings instead of facts": (Placement, "closes", _closes_by_holdings),
+    "the take-back test ignores the standing credit": (Placement, "credited_before", _credited_without_the_standing_statement),
+    "the facts take the standing member for a transition year that read none": (Placement, "read", _read_the_standing_member),
     "the take-back test reads a year that did not list the owner as having credited him": (
-        "credited_before", _credited_by_a_year_that_did_not_list_the_owner),
+        Placement, "credited_before", _credited_by_a_year_that_did_not_list_the_owner),
     "a transition year leaves out what a year that did not list the owner closed, though it credited him nothing": (
-        "counts", _leaves_out_what_a_year_that_did_not_list_the_owner_closed),
+        Placement, "counts", _leaves_out_what_a_year_that_did_not_list_the_owner_closed),
+    "out is never frozen": (payment_record, "_with_split", _out_never_frozen),
+    "the paid of a share is not capped by what the Hausgeld leaves of the Soll": (payment_record, "_with_split", _paid_uncapped),
+    "the plan part is left out of out": (payment_record, "_with_split", _plan_part_left_out),
+    "the out of a taken-back or kept entry is 0": (payment_record, "_with_split", _taken_back_or_kept_out_zero),
+    "the out of a pinned entry is its paid": (payment_record, "_with_split", _pinned_out_is_its_paid),
+    "the paid-only take-back is removed": (Placement, "paid_only_take_backs", lambda self, cash: {}),
+    "the late split rows of an older ledger are attributed to no unit": (Placement, "late_attribution", lambda self, statement: []),
+    "a correction of an older chain never defers": (Placement, "correction_of_older_chain", lambda self, statement: False),
 }
 
 
 @pytest.mark.parametrize("mutant", list(MUTANTS))
 def test_the_property_test_finds_a_placement_that_breaks_one_rule(mutant, monkeypatch):
-    name, replacement = MUTANTS[mutant]
-    monkeypatch.setattr(Placement, name, replacement)
+    target, name, replacement = MUTANTS[mutant]
+    monkeypatch.setattr(target, name, replacement)
     for path in ("AN", "N"):
         for number in range(SEQUENCES):
             if run(SEED + number, path)[1]:

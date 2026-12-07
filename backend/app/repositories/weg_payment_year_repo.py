@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.payment_placement import BY_VALUE_DATE_FROM, RECORD_FROM, RecordRefusal, Statement, engine_version
+from app.engine.payment_placement import BY_VALUE_DATE_FROM, PLACED_FROM, Ledger, RecordRefusal, Statement, engine_version
 from app.engine.payment_record import PaymentRecord, RecordEntry, build_payment_record
 from app.engine.payment_refusals import refusal_detail
 from app.engine.payment_transition import TYPES
@@ -38,10 +38,56 @@ def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
 
 
 def _entries(rows) -> tuple[RecordEntry, ...]:
-    """The entries of a frozen `payment_record` (#1062): ids and amounts are strings."""
+    """The entries of a frozen `payment_record` (#1062): ids and amounts are strings; a record of m4.18.0 that froze no `out`
+    (#1119) has None, which the placement reads by the split rule where the ledger of its statement agrees."""
     return tuple(RecordEntry(
         uuid.UUID(row["owner_profile_id"]), uuid.UUID(row["movement_id"]) if row["movement_id"] else None, row["type"],
-        row["role"], Decimal(row["cash"]), Decimal(row["paid"]), Decimal(row["levy"])) for row in rows or [])
+        row["role"], Decimal(row["cash"]), Decimal(row["paid"]), Decimal(row["levy"]),
+        Decimal(row["out"]) if row.get("out") is not None else None) for row in rows or [])
+
+
+# The rows of a frozen reserve ledger that the parts of a record read (#1119): the planned contribution, the cash rows of the
+# payments and the split correction rows. Nothing else of the ledger is loaded.
+LEDGER_ROWS_SQL = (
+    "(SELECT jsonb_agg(jsonb_build_object('kind', e->>'kind', 'component', e->>'component', 'date', e->>'date', "
+    "'amount', e->>'amount', 'payment_id', e->>'payment_id', 'owner_profile_id', e->>'owner_profile_id', "
+    "'correction', e->>'correction')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(r.snapshot_payload->'reserve_ledger'->'entries') "
+    "= 'array' THEN r.snapshot_payload->'reserve_ledger'->'entries' ELSE '[]'::jsonb END) e "
+    "WHERE e->>'kind' IN ('PLANNED', 'CONTRIBUTION', 'LATE_CASH'))")
+
+
+def ledger_facts(rows, start: date, end: date) -> Ledger:
+    """What the ledger rows of a statement of [start, end] say of the parts: `Ledger`.
+
+    The cash row of a payment (`CONTRIBUTION`, or the late `LATE_CASH` row of a Hausgeld payment or a share) is its reserve cash;
+    a split correction row (`correction` SPLIT_RESERVE, which also marks the #917 catch-up) dated the end of the period is what
+    its own period took out, one dated the end of an earlier period is a late split row of that period; the late cash rows are
+    the payments the ledger listed late.
+    """
+    lam: dict[uuid.UUID, Decimal] = {}
+    planned: dict[uuid.UUID, Decimal] = {}
+    split: dict[uuid.UUID, Decimal] = {}
+    late: list[tuple[uuid.UUID, date, Decimal]] = []
+    listed: set[uuid.UUID] = set()
+    for row in rows or []:
+        kind, component, amount = row["kind"], row.get("component"), Decimal(row["amount"])
+        owner = uuid.UUID(row["owner_profile_id"]) if row.get("owner_profile_id") else None
+        if kind == "PLANNED":
+            if owner is not None:
+                planned[owner] = planned.get(owner, Decimal("0.00")) + amount
+        elif row.get("payment_id"):
+            if kind == "CONTRIBUTION" or component == "CONTRIBUTION":
+                payment = uuid.UUID(row["payment_id"])
+                lam[payment] = lam.get(payment, Decimal("0.00")) + amount
+                if kind == "LATE_CASH":
+                    listed.add(payment)
+        elif row.get("correction") == "SPLIT_RESERVE" and owner is not None:
+            day = date.fromisoformat(row["date"])
+            if start <= day <= end:
+                split[owner] = split.get(owner, Decimal("0.00")) - amount
+            elif day < start and kind == "LATE_CASH":
+                late.append((owner, day, -amount))
+    return Ledger(lam, planned, split, tuple(late), frozenset(listed))
 
 
 class WegPaymentYearRepository:
@@ -80,7 +126,7 @@ class WegPaymentYearRepository:
     async def payment_record(
         self, property_id: uuid.UUID, start: date, end: date, *, previous: PreviousStatement | None,
         unit_owners: dict[str, bool], plan_soll: dict[uuid.UUID, Decimal], scope_id: uuid.UUID | None,
-        mandate_id: uuid.UUID | None, run_id: uuid.UUID | None,
+        mandate_id: uuid.UUID | None, run_id: uuid.UUID | None, ledger_entries: list | None = None,
     ) -> PaymentRecord:
         """The payment record of the statement of [start, end] of a property (#1062, #1118).
 
@@ -93,7 +139,9 @@ class WegPaymentYearRepository:
         name the reserve, `run_id` the draft (its chain is the one its corrections belong to; None for a draft that does
         not exist yet). The paid figures, the levy figures and the roster of a statement are read from what it returns; a
         caller that has no Soll to give (the roster) passes none and reads only `payers`, which do not depend on it.
-        A statement that cannot be placed on top of an older one is refused (422) naming the older statement.
+        `ledger_entries` are the rows of the reserve ledger of the draft: its cash rows and its planned contribution decide what
+        leaves the reserve for a share (`out`, #1119); a caller that reads only the paid and levy figures and the payers passes
+        none. A statement that cannot be placed on top of an older one is refused (422) naming the older statement.
         """
         rows = (await self._session.execute(text(
             "SELECT p.id, p.owner_profile_id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, "
@@ -104,10 +152,18 @@ class WegPaymentYearRepository:
         statements = await self.statements(property_id, scope_id, mandate_id)
         chain = None if run_id is None else await self._session.scalar(
             text(f"SELECT {chain_root_sql(':run', ':org')}"), {"run": run_id, "org": self._org_id})
+        # The reserve cash of a payment is the earliest row of a finalized ledger that lists it, else the row of the draft's.
+        draft = ledger_facts(ledger_entries, start, end)
+        lam: dict[uuid.UUID, Decimal] = {}
+        for statement in sorted(statements, key=lambda x: (x.finalized_at, str(x.id))):
+            for payment, amount in (statement.ledger.lam if statement.ledger is not None else {}).items():
+                lam.setdefault(payment, amount)
+        for payment, amount in draft.lam.items():
+            lam.setdefault(payment, amount)
         try:
             return build_payment_record(
                 rows, start, end, statements=statements, chain=chain, previous=previous, plan_soll=plan_soll,
-                unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()})
+                unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()}, lam=lam, planned=draft.planned)
         except RecordRefusal as refusal:
             draft = await ReserveLedgerRepository(self._session, self._org_id).correction_draft_id(refusal.statement.id)
             raise HTTPException(422, refusal_detail(refusal, draft)) from None
@@ -143,6 +199,7 @@ class WegPaymentYearRepository:
                 "'plan_advances', r.snapshot_payload->'inputs'->'plan_advances', "
                 "'levy_paid', r.snapshot_payload->'inputs'->'levy_paid', "
                 "'payment_transition', r.snapshot_payload->'inputs'->'payment_transition') AS text) AS inputs, "
+                f"CAST({LEDGER_ROWS_SQL} AS text) AS ledger_rows, "
                 f"{chain_root_sql('r.id', 'r.organization_id')} AS chain, {scope_sql('r')} AS scope_id, "
                 "(SELECT a.whole_property FROM accounting_scope a WHERE a.organization_id=r.organization_id AND a.id="
                 f"{scope_sql('r')}) AS whole_property, "
@@ -180,16 +237,21 @@ class WegPaymentYearRepository:
             inputs = json.loads(row.inputs) if row.inputs else {}
             transition = (inputs.get("payment_transition") or {}).get("previous_period")
             version = engine_version(row.engine_version) or (0, 0, 0)
-            owners = await self._unit_owners(property_id, row.period_start, row.period_end) \
-                if BY_VALUE_DATE_FROM <= version < RECORD_FROM else None
+            record = inputs.get("payment_record")
+            # What an engine that counted by value date froze is read by its rule, which needs who held a unit (#917); so is a
+            # record of m4.18.0 that froze no `out` (#1119).
+            owners = await self._unit_owners(property_id, row.period_start, row.period_end) if (
+                BY_VALUE_DATE_FROM <= version < PLACED_FROM
+                and (record is None or any(entry.get("out") is None for entry in record))) else None
             statement = Statement(
                 row.period_start, row.period_end, row.finalized_at, row.engine_version,
                 paid=_by_owner(inputs["paid_advances"], "paid_total") if inputs.get("paid_advances") is not None else None,
                 plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
                 levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"), id=row.id, chain=row.chain,
-                entries=_entries(inputs.get("payment_record")) if inputs.get("payment_record") is not None else None,
+                entries=_entries(record) if record is not None else None,
                 transition=(date.fromisoformat(transition["start"]), date.fromisoformat(transition["end"])) if transition else None,
-                unit_owners=owners)
+                unit_owners=owners,
+                ledger=ledger_facts(json.loads(row.ledger_rows) if row.ledger_rows else None, row.period_start, row.period_end))
             statements.append(statement)
         return statements
 

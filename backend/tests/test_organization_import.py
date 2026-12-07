@@ -2571,3 +2571,70 @@ async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_a
                                     'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
         assert canonical_sha256(payload) == digest
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
+
+
+async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after_it_pins_to_the_source_parts(
+    rent_world, import_target, rent_db, export_store, clock,
+):
+    # Issue #1119: an entry of the payment record freezes what leaves the reserve for it (`out`) beside `paid` and `levy`. The
+    # import copies the entries as they are, so `out` is still there and a statement computed after the import reads it.
+    # By hand (Soll 12.000,00 €, no plan reserve part): 2025 has Hausgeld 11.000,00 € and a share of 1.000,00 €, whose cover is
+    # the 1.000,00 € the Hausgeld leaves, so `paid` 1.000,00 and `out` 1.000,00; the share is reversed on 10.02.2026 and 2026
+    # takes it back with the negated parts (-1.000,00 / -1.000,00); the correction of 2025 keeps the share with the parts the
+    # take-back pins against (1.000,00 / 1.000,00).
+    from app.engine.canonical import canonical_sha256
+    from tests.test_m4_weg import (
+        HV, RN, _compute_statement, _draft_run, _finalize_statement, _next_statement_run, _owner_payment, _single_unit_weg,
+    )
+    from tests.weg_record_clock import at
+    frozen = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\', snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'
+    draft = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\' FROM settlement_run WHERE id=:id'
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        clock(at('2025-06-01'))
+        await _owner_payment(api, w, w['anna'], '11000.00', HV, '2025-06-01', assigned=(2025, 6))
+        clock(at('2025-11-20'))
+        share = await _owner_payment(api, w, w['anna'], '1000.00', RN, '2025-11-20', assigned=(2025, 11))
+        clock(at('2026-01-20'))
+        run_2025 = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run_2025)
+        clock(at('2026-02-10T13:00'))
+        reversed_ = await api.post(f'/api/payments/{share}/reverse', json={'note': 'Synthetic return'})
+        assert reversed_.status_code == 201, reversed_.text
+        storno = reversed_.json()['id']
+        clock(at('2026-03-01'))
+        await _owner_payment(api, w, w['anna'], '12000.00', HV, '2026-03-01', assigned=(2026, 3))
+        run_2026 = await _next_statement_run(api, w)
+        clock(at('2026-03-20'))
+        await _finalize_statement(api, run_2026)
+        clock(at('2026-03-21'))
+        correction = await api.post(f'/api/settlements/{run_2025}/correction')
+        assert correction.status_code == 201, correction.text
+        run_corrected = correction.json()['id']
+        await _compute_statement(api, run_corrected)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    record_2025 = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run_2025)})).one()[0]
+    record_2026 = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run_2026)})).one()[0]
+    record_corrected = (await rent_db.execute(text(draft), {'id': uuid.UUID(run_corrected)})).one()[0]
+    await rent_db.rollback()
+    parts = lambda record: [(e['movement_id'], e['role'], e['cash'], e['paid'], e['levy'], e['out']) for e in record if e['type'] == RN]  # noqa: E731
+    assert parts(record_2025) == [(share, 'received', '1000.00', '1000.00', '0.00', '1000.00')]
+    assert parts(record_2026) == [(storno, 'taken_back', '-1000.00', '-1000.00', '0.00', '-1000.00')]
+    assert parts(record_corrected) == [(share, 'kept', '1000.00', '1000.00', '0.00', '1000.00')]
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('parts.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        await _compute_statement(api, ids['settlement_run'][run_corrected])
+    for source, record in ((run_2025, record_2025), (run_2026, record_2026)):
+        restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][source])})).one()
+        await rent_db.rollback()
+        assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
+                                    'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+        assert canonical_sha256(payload) == digest
+    # the correction drafted before the export, calculated again in the target, reads the imported record of 2026 and gives the
+    # parts of the source: the share kept at 1.000,00 / 1.000,00
+    restored_draft = (await rent_db.execute(text(draft), {'id': uuid.UUID(ids['settlement_run'][run_corrected])})).one()[0]
+    await rent_db.rollback()
+    assert parts(restored_draft) == [(ids['payment'][share], 'kept', '1000.00', '1000.00', '0.00', '1000.00')]

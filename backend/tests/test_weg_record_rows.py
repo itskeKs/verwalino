@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 import json
+from fractions import Fraction
 from pathlib import Path
 
 import psycopg2
@@ -24,17 +25,20 @@ D = __import__("decimal").Decimal
 CASES = [row for row in ROWS if row.c]
 OLDER = Path(__file__).with_name("weg_older")
 # The rows the application can run through its API: one owner (a second one needs a sale of the unit, which these rows do not
-# make); a statement of an older engine is loaded from the fixture that the code that froze it generated (`tests/weg_older`).
+# make) who holds the unit, and a plan that is not corrected afterwards; a statement of an older engine is loaded from the
+# fixture that the code that froze it generated (`tests/weg_older`).
 API_ROWS = [row for row in CASES if not any(
     event[0] == "pay" and (event[6].get("owner") == "b") for event in row.events)
-    and (not row.older or (OLDER / f"{row.id}.json").exists())]
+    and not row.soll_cor and not row.former and (not row.older or (OLDER / f"{row.id}.json").exists())]
 
 
 def play(row, events=None):
     from tests.weg_record_world import World
 
     world = World(soll={year: {"o": row.soll, "b": row.soll} for year in range(2020, 2031)}, pr1=row.pr1,
-                  owns_from={"b": row.buyer} if row.buyer else {})
+                  owns_from={"b": row.buyer} if row.buyer else {},
+                  plan={year: Fraction(*row.plan) for year in range(2020, 2031)} if row.plan else None, former=row.former,
+                  soll_cor={year: row.soll_cor for year in range(2020, 2031)} if row.soll_cor else None)
     for event in chronological(row.events if events is None else events):
         replay(world, event)
     return world
@@ -51,6 +55,22 @@ def chronological(events):
     return [event for _, event in sorted(keyed, key=lambda item: item[0])]
 
 
+def invariants(world) -> list[str]:
+    """`exactly_once` over the standing statements of the world, its parts half and the oracle included (#1119): what the new
+    engine wrote is held once, a reversed pair nets in paid, levy and out, every share is paid within its amount and the split of
+    every statement of the new engine is what the rule gives over its record."""
+    from app.engine.payment_placement import Placement
+    from app.engine.payment_record import exactly_once, reproduce_record, unreproduced_fields
+
+    rows = list(world.rows.values())
+    standing = [world.standing(year).statement for year in sorted(world.chains) if world.standing(year) is not None]
+    members = [m.statement for members in world.chains.values() for m in members if m.final]
+    reader = Placement(rows, members, (standing[0].period_start, standing[0].period_end), None, reproduce=reproduce_record,
+                       unreproduced=unreproduced_fields, lam=world.lam_map())
+    holdings = lambda x: x.cash_of if x.has_record else reader.holdings(x)[0]  # noqa: E731
+    return exactly_once(rows, standing, holdings=holdings, reader=reader)
+
+
 def replay(world, event) -> None:
     kind = event[0]
     if kind == "pay":
@@ -60,6 +80,7 @@ def replay(world, event) -> None:
         world.storno(event[1], event[2], as_name=event[3])
     elif kind == "fin":
         assert world.finalize(event[1], event[2], engine=event[3]) is not None, (event, world.refusals[-1:])
+        assert invariants(world) == [], event
     elif kind == "cor":
         world.correct(event[1], event[2])
     elif kind == "discard":
@@ -68,6 +89,18 @@ def replay(world, event) -> None:
         world.typed_next = True
     else:
         raise AssertionError(event)
+
+
+def way_out_stages(row) -> list:
+    """The events that follow each refusal of a row (`("then",)` ends the events of one refusal)."""
+    stages, current = [], []
+    for event in row.way_out:
+        if event == ("then",):
+            stages.append(current)
+            current = []
+        else:
+            current.append(event)
+    return stages + [current]
 
 
 def entries_of(world, show: Show):
@@ -99,6 +132,21 @@ def check(world, shows) -> None:
             assert str(paid) == show.paid, (show.year, show.idx, "paid")
         if show.levy is not None:
             assert str(levy) == show.levy, (show.year, show.idx, "levy")
+        for name, e in mine.items():
+            expected = parts_of(show, name, e.type, str(e.cash))
+            # a record that `main` froze (m4.18.0) holds no `out`
+            got = (str(e.paid), str(e.levy), str(e.out) if e.out is not None else expected[2])
+            assert expected == got, (show.year, show.idx, name, "paid, levy, out")
+
+
+def parts_of(show, name, kind, cash):
+    """The (paid, levy, out) the table has for an entry: the hand figures of `parts`, else those of its cash for a Hausgeld
+    payment and a Sonderzahlung; a reserve share must be in the table."""
+    if name in show.parts:
+        return show.parts[name]
+    assert kind != "RUECKLAGENANTEIL", f"{show.year}{show.idx or ''}: the table has no parts for the share {name}"
+    zero = "0.00"
+    return (cash, zero, zero) if kind == "HAUSGELD_VORSCHUSS" else (zero, cash, zero)
 
 
 @pytest.mark.no_db
@@ -106,14 +154,17 @@ def check(world, shows) -> None:
 def test_the_guard_row_on_the_in_memory_property(row):
     world = play(row)
     check(world, row.shows)
-    for year, code, named in row.refuses:
+    stages = way_out_stages(row)
+    for number, (year, code, named, *reason) in enumerate(row.refuses):
         from app.engine.payment_placement import RecordRefusal
 
         with pytest.raises(RecordRefusal) as refusal:
             world.compute(year)
         assert (refusal.value.code, refusal.value.statement.period_start.year) == (code, named)
-        for event in row.way_out:
+        assert not reason or refusal.value.reason == reason[0], (refusal.value.reason, reason)
+        for event in stages[number]:
             replay(world, event)
+    if row.refuses:
         check(world, row.shows_after)
 
 
@@ -133,7 +184,15 @@ def _inputs(run):
         return cursor.fetchone()[0]
 
 
-async def _plan(api, w, year, amount):
+def plan_amounts(row):
+    """(costs, reserve contribution) of the plan of a row: the Soll, of which the plan reserve part is the reserve contribution."""
+    if not row.plan:
+        return f"{row.soll}.00", "0.00"
+    reserve = (D(row.soll) * D(row.plan[0]) / D(row.plan[1])).quantize(D("0.01"), rounding="ROUND_HALF_UP")
+    return f"{D(row.soll) - reserve:.2f}", f"{reserve:.2f}"
+
+
+async def _plan(api, w, year, amount, reserve="0.00"):
     from tests.financial_coverage_helpers import attest_fixture
 
     response = await api.post("/api/economic-plans", json={
@@ -141,7 +200,7 @@ async def _plan(api, w, year, amount):
     assert response.status_code == 201, response.text
     plan = response.json()["id"]
     values = {"planned_costs": [{"category_code": "GARTENPFLEGE", "label": "Bewirtschaftung", "planned_amount": amount,
-                                 "cost_group": "UMLAGEFAEHIG"}], "reserve_contribution_total": "0.00"}
+                                 "cost_group": "UMLAGEFAEHIG"}], "reserve_contribution_total": reserve}
     await attest_fixture(api, "economic_plan", plan, values)
     assert (await api.post(f"/api/economic-plans/{plan}/finalize", json=values)).status_code == 200
     return plan
@@ -163,6 +222,16 @@ def load_older(run, fixture, anna, payments):
             inputs["payment_record"] = [
                 {"owner_profile_id": anna, "movement_id": payments[e["payment"]] if e["payment"] else None, "type": e["type"],
                  "role": e["role"], "cash": e["cash"], "paid": e["paid"], "levy": e["levy"]} for e in fixture["payload"]["record"]]
+        if "ledger" in fixture["payload"]:     # the rows the ledger of that engine booked (v0.4.0: no split correction, #1119)
+            rows = [{**{k: v for k, v in e.items() if k not in ("owner", "owner_profile_id", "payment", "bank_account_id")},
+                     **({"payment_id": payments[e["payment"]]} if e.get("payment") else {}),
+                     **({"owner_profile_id": anna} if e.get("owner") else {})}
+                    for e in fixture["payload"]["ledger"]]
+            ledger = payload["reserve_ledger"]
+            contributions = sum((D(e["amount"]) for e in rows if e["kind"] == "CONTRIBUTION"), D("0.00"))
+            ledger["entries"] = rows
+            ledger["contributions_total"] = str(contributions)
+            ledger["closing_balance"] = str(D(ledger["opening_balance"]) + contributions)
         inputs.pop("payment_transition", None)
         inputs.pop("levy_paid", None)
         for row in inputs["paid_advances"]:
@@ -228,7 +297,7 @@ class Property:
 
     async def plan(self, year):
         if year not in self.plans:
-            self.plans[year] = self.w["plan"] if year == 2025 else await _plan(self.api, self.w, year, f"{self.row.soll}.00")
+            self.plans[year] = self.w["plan"] if year == 2025 else await _plan(self.api, self.w, year, *plan_amounts(self.row))
         return self.plans[year]
 
     async def draft(self, year):
@@ -303,23 +372,54 @@ class Property:
 @pytest.mark.parametrize("row", API_ROWS, ids=[row.id for row in API_ROWS])
 async def test_the_guard_rows_through_the_api(client_a_admin, seed_data, clock, row):
     api = client_a_admin
-    w = await _single_unit_weg(api, seed_data, amount=f"{row.soll}.00")
+    costs, reserve = plan_amounts(row)
+    w = await _single_unit_weg(api, seed_data, amount=costs, reserve=reserve)
     house = Property(api, w, row)
     for event in chronological(row.events):
         await house.replay(event, clock)
-    for year, code, named in row.refuses:        # a statement that cannot be built on an older one refuses, naming it
+    stages = way_out_stages(row)
+    for number, (year, code, named, *reason) in enumerate(row.refuses):   # a statement that cannot be built on an older one refuses, naming it
         run = await house.draft(year)
         response = await api.post(f"/api/weg-settlements/{run}/compute", json={"paid_advances": []})
         assert response.status_code == 422, response.text
         detail = response.json()["detail"]
         assert (detail["code"], detail["previous_period_start"]) == (code, f"{named}-01-01")
+        if reason:
+            from app.engine.payment_refusals import REASONS
+
+            assert REASONS[reason[0]] in detail["message"], detail["message"]
         chain = house.runs.get(named, [])
         draft = chain[-1] if chain and chain[-1] not in house.finalized.get(named, []) else None
         assert detail.get("correction_draft_id") == draft      # a correction draft of the named statement is named, with its link
-        for event in chronological(row.way_out):
+        for event in chronological(stages[number]):
             await house.replay(event, clock)
+    if row.refuses:
         for show in row.shows_after:
             await check_show(house, show)
+    for run, frozen in house.frozen.items():     # GoBD: what a statement froze never changes, whatever was booked after it
+        assert await house.freeze(run) == frozen, f"{run} changed after its finalization"
+    for show in row.shows:
+        await check_show(house, show)
+
+
+@pytest.mark.asyncio
+async def test_k1_a_payer_credited_in_full_through_the_catch_up_row_of_the_year_before(client_a_admin, seed_data, clock):
+    """K1 (#917, #1119) on the real services: Anna sold the unit before 2025 and pays a share of 400,00 € on 15.12.2025 for January
+    2026. The statement 2025 (v0.4.0) does not credit it (it is assigned to 2026), 2026 (v0.5.1, a transition year) carries it and
+    credits it in full, 400,00 €, and the ledger of 2026 takes it out of the reserve by the catch-up row. The Storno booked on
+    10.02.2027 is taken back by 2027 with the negated parts of what 2026 holds: paid -400,00 and out -400,00, so that Anna is
+    credited 400,00 in 2026 and -400,00 in 2027 (Σ 0 = the bank, 400,00 in and 400,00 out)."""
+    from tests.test_m4_weg import _sell_unit
+
+    row = next(r for r in ROWS if r.id == "K1")
+    api = client_a_admin
+    # Anna owned the unit until 31.12.2024; the plans of 2025 and later name Bernd, so that Anna has no Soll in the years of the row
+    w = await _single_unit_weg(api, seed_data, period_start="2024-01-01", period_end="2024-12-31", plan_year=2024)
+    await _sell_unit(api, w["unit"], "2024-12-31", "2025-01-01")
+    w["plan"] = await _plan(api, w, 2025, f"{row.soll}.00")
+    house = Property(api, w, row)
+    for event in chronological(row.events):
+        await house.replay(event, clock)
     for run, frozen in house.frozen.items():     # GoBD: what a statement froze never changes, whatever was booked after it
         assert await house.freeze(run) == frozen, f"{run} changed after its finalization"
     for show in row.shows:
@@ -337,6 +437,9 @@ async def check_show(house, show):
         assert paid == show.paid, (show.year, show.idx, "paid")
     if show.levy is not None:
         assert levy == show.levy, (show.year, show.idx, "levy")
+    for name, e in entries.items():
+        expected = parts_of(show, name, e["type"], e["cash"])
+        assert expected == (e["paid"], e["levy"], e.get("out", expected[2])), (show.year, show.idx, name, "paid, levy, out")
 
 
 @pytest.mark.asyncio

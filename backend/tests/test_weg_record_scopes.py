@@ -64,7 +64,7 @@ async def freeze(session, ids, key, year, held=(), *, version='m4.18.0', day=20)
     """A finalized WEG statement of `year` in the scope `key`, holding `held` (entries of its frozen payment record)."""
     scope = KEYS[key]
     entries = [{'owner_profile_id': str(ids['owner']), 'movement_id': str(ids[name]), 'type': HAUSGELD, 'role': role,
-                'cash': cash, 'paid': cash, 'levy': '0.00'} for name, role, cash in held]
+                'cash': cash, 'paid': cash, 'levy': '0.00', 'out': '0.00'} for name, role, cash in held]
     payload = {'engine_version': version, 'reserve_ledger': {'closing_balance': '0.00', 'entries': []},
                'inputs': {'payment_record': entries, 'plan_advances': [],
                           'paid_advances': [{'owner_profile_id': str(ids['owner']),
@@ -135,6 +135,10 @@ async def test_the_statement_of_a_scope_reads_the_statements_of_its_reserve_only
         assert [(str(e.movement_id), e.role, str(e.cash)) for e in record.entries] == [
             (str(ids[name]), role, cash) for name, role, cash in expected]
         assert record.paid(ids['owner']) == sum((D(cash) for _, _, cash in expected), D('0.00'))
+        # the parts of a take-back are the negated parts that the statement of the reserve holds of the pair: a Hausgeld payment of
+        # 600,00 has paid 600,00 and nothing leaves the reserve for it, so the take-back has paid -600,00 and out 0,00; a statement
+        # of another reserve holds nothing of it (no take-back there, no parts)
+        assert [(e.paid, e.levy, e.out) for e in record.entries] == [(D(cash), D('0.00'), D('0.00')) for _, _, cash in expected]
     finally:
         await migrator_session.execute(text('RESET ROLE'))
 

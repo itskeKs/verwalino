@@ -4,15 +4,22 @@ The placement (`app.engine.payment_placement`) raises `RecordRefusal` naming the
 first; this module turns it into the `detail` of the answer: `code`, `message` (German, as the software speaks) and the
 period of the named statement (`previous_period_start`, `previous_period_end`), and for R6 the frozen figure and the owner.
 R6 and R7 keep the messages they have had since the transition of #907. R1 names a correction draft of the older
-statement where it has one (`correction_draft_id`), and then says that it can be finalized or deleted instead of created.
+statement where it has one (`correction_draft_id`), and then says that it can be finalized or deleted instead of created; its
+reasons are a late Sonderzahlung of a year without levy block, parts of a share that its reserve bookings split otherwise than
+its payment overview, a late booking of several payments in one amount, and (R4) a pair whose other half is still open.
 """
 
 from __future__ import annotations
 
-from app.engine.payment_placement import LEVY_WITHOUT_BLOCK, R1, R6, R7, RecordRefusal
+from app.engine.payment_placement import LEVY_WITHOUT_BLOCK, PARTS, PENDING, R1, R6, R7, ROW, RecordRefusal
 
-# What makes a statement of an older engine unusable as a ground for this one (R1), as the message says it.
-REASONS = {LEVY_WITHOUT_BLOCK: "sie eine nachträglich gebuchte Sonderzahlung ohne Sonderumlage ausweist"}
+# What makes a statement of an older engine unusable as a ground for this one (R1; R4 is `PENDING`), as the message says it.
+REASONS = {
+    LEVY_WITHOUT_BLOCK: "sie eine nachträglich gebuchte Sonderzahlung ohne Sonderumlage ausweist",
+    PARTS: "ihre Rücklagenbuchungen eine Zahlung anders aufteilen als ihre Zahlungsübersicht",
+    ROW: "sie eine nachträgliche Buchung mehrerer Zahlungen in einem Betrag über die Rücklage verrechnet hat",
+    PENDING: "ihr Teil einer stornierten Zahlung noch offen ist",
+}
 
 
 def refusal_detail(refusal: RecordRefusal, draft_id=None) -> dict:
