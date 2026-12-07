@@ -32,7 +32,9 @@ import pytest
 from dataclasses import replace
 
 from app.engine import payment_record
-from app.engine.payment_placement import BY_VALUE_DATE_FROM, R6, R7, RECORD_FROM, Placement, Statement, engine_version, signed
+from app.engine.payment_placement import (
+    BY_VALUE_DATE_FROM, PENDING, R1, R6, R7, RECORD_FROM, Placement, Statement, engine_version, signed,
+)
 from app.engine.payment_record import exactly_once, reproduce_record, unreproduced_fields
 from tests.weg_record_world import World
 
@@ -587,6 +589,35 @@ def test_a_netted_pair_that_a_correction_of_an_older_chain_could_not_pin_is_a_de
     assert run(seed, "AN")[1] == []
 
 
+def _after(seed: int, path: str, last: int):
+    """The sequence of a seed up to and including event `last`, every checkpoint clean."""
+    sim = Sim(seed, path)
+    for number, event in enumerate(generate(seed, path)[: last + 1]):
+        if path == "AN" and sim.engine == NEW and event[0] == "typed":
+            continue
+        sim.finalize(event[1]) if event[0] == "fin" else sim.apply(event)
+        assert not sim.failures and not violations(sim), (number, event)
+    return sim
+
+
+@pytest.mark.parametrize("seed, last", [(14930908, 40)])
+def test_a_correction_waits_for_the_year_whose_late_row_leaves_a_netted_pair_deferred(seed, last):
+    """Review round 1 of #1119, on the sequence above stopped after event 40: the correction 2022'' of an assigned-month year nets the
+    pair (`m0` +1.000 and its Storno `s1`, a Rücklagenanteil booked in 2022 for December 2021) and counts it by its own rule (deferred),
+    because 2023, still the assigned-month root, books one late split row for 2021 that names the pair together with another payment
+    (`m9`; several units, so the part of the pair is unknown). Both halves are held by 2022'' itself and no older statement holds cash of
+    the pair, yet R4 holds every other year back until 2023 is corrected: the correction of 2021 is refused, naming 2023, the year the
+    part cannot be read of, and finalizes after the correction of 2023 with every checkpoint clean. An R4 that asked only for the holder
+    of the other half let it through, and the pair stood deferred while a later statement of the new engine stood (the invariant says so)."""
+    sim = _after(seed, "AN", last)
+    sim.apply(("corr", 2021))
+    refusals = len(sim.world.refusals)
+    assert sim.finalize(2021)
+    first = sim.world.refusals[refusals][1]
+    assert (first.code, first.reason, first.statement.period_start.year) == (R1, PENDING, 2023)
+    assert sim.failures == [] and violations(sim) == []
+
+
 def _pair():
     payment = SimpleNamespace(id=uuid.UUID(int=10), amount=D("500.00"), direction="IN", reverses_id=None)
     storno = SimpleNamespace(id=uuid.UUID(int=11), amount=D("500.00"), direction="OUT", reverses_id=payment.id)
@@ -714,6 +745,7 @@ MUTANTS = {
     "the paid-only take-back is removed": (Placement, "paid_only_take_backs", lambda self, cash: {}),
     "the late split rows of an older ledger are attributed to no unit": (Placement, "late_attribution", lambda self, statement: []),
     "a correction of an older chain never defers": (Placement, "correction_of_older_chain", lambda self, statement: False),
+    "R4 is removed: a deferred pair makes no other year wait": (Placement, "pending", lambda self: None),
 }
 
 

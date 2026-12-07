@@ -651,6 +651,22 @@ add("D2", "D2: a typed-in year credits p, the year after it takes q back and car
                  Show(2027, live=True, lands={"hg27": ("received", "12000.00")}, paid="12000.00")),
     later="2027: R6 names 2025 -> R4 names 2026; 2025' 12.000; 2026' 12.000, split -600, closes 400; 2027 12.000", **_SOLL12)
 
+add("D3", "D3: a correction of an older chain nets a pair that a later year's late split row names together with another payment: "
+          "its pin is unknown, so it counts the pair by its own rule (deferred), the other years wait for the year of the row",
+    (fin(2024, "2025-02-01", "m4.10.0"), pay("sh", R, 1000, "2024-12-10", "2025-06-01", assigned=(2025, 1)),
+     storno("sh", "2025-06-01T12:00"), fin(2025, "2025-06-02", "m4.10.0"), cor(2025, "2025-06-03"),
+     pay("l", R, 400, "2024-07-10", "2026-01-10", assigned=(2024, 7)), fin(2026, "2026-02-01", "m4.10.0"),
+     fin(2025, "2026-03-01"), cor(2024, "2026-04-01")),
+    (Show(2025, idx=1, lands={"sh": ("netted", "1000.00"), "q": ("netted", "-1000.00")}, paid="0.00",
+          parts={"sh": (Z, Z, Z), "q": (Z, Z, Z)}),),
+    older=True, pr1=False, refuses=((2027, R1_CODE, 2026, "pending"), (2024, R1_CODE, 2026, "pending")),
+    way_out=(("then",), cor(2026, "2026-05-01"), fin(2026, "2026-05-02"), fin(2024, "2026-05-03")),
+    shows_after=(Show(2024, idx=1, absent=("sh", "q", "l"), paid="0.00"), Show(2026, idx=1, absent=("sh", "q", "l"), paid="0.00"),
+                 Show(2027, live=True, lands={"l": ("carried", "400.00")}, paid="400.00", parts={"l": ("400.00", Z, "400.00")})),
+    later="2025' holds the pair netted (0 / 0 / 0, deferred) while the 2026 root books one late row of 400 for 2024 that names the pair "
+          "and `l`; R4 names 2026; 2026' drops the row, 2024' and 2027 follow; 2027 carries `l` 400 (paid 400, out 400); Σ credited 400 = "
+          "the bank's 400", **_SOLL12)
+
 # ---------------------------------------------------------------------------------- the rows of the sixth check (F1, F2)
 add("T1", "T1 (F1): a transition year that read nothing counts by value date only; the payment is carried by 2027",
     (*year_of(2025, months=range(1, 12)), pay("p", H, 600, "2025-12-20", assigned=(2026, 1)),

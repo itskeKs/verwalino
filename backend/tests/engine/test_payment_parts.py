@@ -233,6 +233,110 @@ def test_the_refusal_of_a_pair_that_is_still_open_has_its_own_text():
     assert "ihr Teil einer stornierten Zahlung noch offen ist" in detail["message"]
 
 
+# --------------------------------------------------------------------------------------------------- R4: the older year to correct
+Y24, Y28 = ((date(y, 1, 1), date(y, 12, 31)) for y in (2024, 2028))
+PLAN = {OWNER: D("12000.00")}
+
+
+def _netted_pair_world(direction="IN", late_years=(2026,), listed=("sh", "q", "other")):
+    """A Rücklagenanteil of 1.000 (a refund for `direction` OUT) of December 2024 that is booked for January 2025 after 2024 was
+    finalized, and its Storno on the same day. 2025 (m4.10.0) holds both halves, and its correction 2025' (this engine) counts the pair
+    netted. Each year of `late_years` (m4.10.0) books one late split row for 2024 that lists `listed` of the late payments of 2024
+    (the pair and `other`, 400,00 of July 2024): a row of several units, so the part of the pair that the row holds cannot be
+    attributed. Returns (rows, statements by name, the pair, `other`)."""
+    sh = pay("2024-12-10", "2025-06-01", kind=RN, amount="1000.00", direction=direction, assigned=(2025, 1))
+    q = storno(sh, "2025-06-01T12:00")
+    other = pay("2024-07-10", "2026-01-10", kind=RN, amount="400.00", assigned=(2024, 7))
+    names = {"sh": sh, "q": q, "other": other}
+    cash = D("1000.00") if direction == "IN" else D("-1000.00")
+    root25 = statement(Y25, "2025-06-02", "m4.10.0")
+    held = (entry(sh, "netted", cash), entry(q, "netted", -cash))
+    statements = {"y24": statement(Y24, "2025-02-01", "m4.10.0"), "y25": root25,
+                  "y25c": Statement(*Y25, when("2026-03-01"), "m4.19.0", paid={OWNER: Z}, plan_soll=PLAN, id=uuid.uuid4(),
+                                    chain=root25.chain, entries=held, unit_owners={OWNER: True}, ledger=Ledger())}
+    for year in late_years:
+        statements[f"y{year % 100}"] = statement(
+            ((date(year, 1, 1), date(year, 12, 31))), f"{year}-02-01", "m4.10.0", chain=None,
+            ledger=Ledger(late=((OWNER, date(2024, 12, 31), D("400.00")),), late_listed=frozenset(names[n].id for n in listed)))
+    return [sh, q, other], statements, (sh, q), other
+
+
+def _record(rows, statements, period, chain=None):
+    return build_payment_record(rows, *period, statements=list(statements.values()), chain=chain, plan_soll=PLAN,
+                                unit_owners={OWNER: True})
+
+
+def _refused(rows, statements, period, chain=None):
+    with pytest.raises(RecordRefusal) as refusal:
+        _record(rows, statements, period, chain)
+    return refusal.value
+
+
+@pytest.mark.parametrize("direction", ["IN", "OUT"])
+def test_a_netted_pair_whose_part_a_late_row_of_several_units_holds_makes_every_other_year_wait_for_that_year(direction):
+    # By hand: the pair nets in 2025' (cash 1.000 and -1.000), but what 2026's late split row took out of the reserve cannot be told
+    # to the pair or to `other`, so the pair's `out` is open: 2025' counts it by its own rule (deferred, nothing pinned) and no
+    # other year may be finalized before 2026 is corrected, whichever year it is and whichever way the pair was booked.
+    rows, statements, (sh, q), other = _netted_pair_world(direction)
+    reader = placement(list(statements.values()), rows, period=Y27)
+    pinned, deferred = reader.pins_of(statements["y25c"])
+    assert pinned == set() and deferred == {sh.id: statements["y26"], q.id: statements["y26"]}
+    for period, chain in ((Y27, None), (Y28, None), (Y24, statements["y24"].chain)):
+        refusal = _refused(rows, statements, period, chain)
+        assert (refusal.code, refusal.reason, refusal.statement, refusal.owner_id) == (R1, PENDING, statements["y26"], OWNER)
+    # the way out: the correction of 2026 is the one year that is not refused, and the year after it computes once 2026 stands
+    # corrected (its correction drops the late row: the pair is then pinned to what the others hold of it, nothing)
+    _record(rows, statements, Y26, statements["y26"].chain)
+    corrected = Statement(*Y26, when("2026-05-02"), "m4.19.0", paid={OWNER: Z}, plan_soll=PLAN, id=uuid.uuid4(),
+                          chain=statements["y26"].chain, entries=(), unit_owners={OWNER: True}, ledger=Ledger())
+    statements["y26c"] = corrected
+    reader = placement(list(statements.values()), rows, period=Y27)
+    assert reader.pins_of(statements["y25c"])[0] == {sh.id, q.id} and reader.deferred_of(statements["y25c"]) == set()
+    assert [(e.movement_id, e.role, str(e.paid), str(e.out)) for e in _record(rows, statements, Y27).entries] == [
+        (other.id, "carried", "400.00", "400.00")]
+
+
+@pytest.mark.parametrize("listed", [("sh", "other"), ("q", "other"), ("sh", "q", "other")])
+def test_it_does_not_matter_which_half_of_the_pair_the_late_row_lists(listed):
+    # one half of a unit in the row's payments is enough: the row names the unit together with another one
+    rows, statements, _, _ = _netted_pair_world(listed=listed)
+    refusal = _refused(rows, statements, Y27)
+    assert (refusal.reason, refusal.statement) == (PENDING, statements["y26"])
+
+
+def test_a_late_row_of_exactly_the_pair_leaves_nothing_open_and_no_year_waits():
+    # unknown versus zero: a row that lists only the pair is attributed to it (and not read by a pin: not anchored), so the pair is
+    # pinned, not deferred, and nothing waits
+    rows, statements, (sh, q), other = _netted_pair_world(listed=("sh", "q"))
+    reader = placement(list(statements.values()), rows, period=Y27)
+    assert reader.pins_of(statements["y25c"])[0] == {sh.id, q.id} and reader.deferred_of(statements["y25c"]) == set()
+    assert [str(e.paid) for e in _record(rows, statements, Y27).entries] == ["400.00"]
+
+
+def test_an_older_year_that_is_unreadable_for_the_owner_but_holds_nothing_of_the_pair_makes_no_year_wait():
+    # unknown versus zero, on the split: 2026 booked another split than the rule gives for its share (unreadable for the owner) and
+    # lists no late row; it holds nothing of the pair, so it is read at zero and the pair is pinned
+    rows, statements, (sh, q), other = _netted_pair_world(late_years=())
+    mine = pay("2026-03-01", "2026-03-01", kind=RN, amount="400.00")
+    statements["y26"] = statement(Y26, "2026-12-20", "m4.10.0", ledger=Ledger(split={OWNER: D("999.00")}))
+    reader = placement(list(statements.values()), rows + [mine], period=Y27)
+    assert reader.pins_of(statements["y25c"])[0] == {sh.id, q.id} and reader.deferred_of(statements["y25c"]) == set()
+    _record(rows + [mine], statements, Y27)
+
+
+def test_two_older_years_that_cannot_be_read_are_named_in_the_order_of_their_periods_and_corrected_in_it():
+    # 2026 and 2027 both book a late row of several units for the pair: the pair waits for 2026 first, whose correction is the way
+    # out; the correction of 2027 and every other year wait for it, and 2027 is named once 2026 stands corrected
+    rows, statements, (sh, q), other = _netted_pair_world(late_years=(2026, 2027))
+    assert _refused(rows, statements, Y28).statement is statements["y26"]
+    assert _refused(rows, statements, Y27, statements["y27"].chain).statement is statements["y26"]
+    _record(rows, statements, Y26, statements["y26"].chain)
+    statements["y26c"] = Statement(*Y26, when("2026-05-02"), "m4.19.0", paid={OWNER: Z}, plan_soll=PLAN, id=uuid.uuid4(),
+                                   chain=statements["y26"].chain, entries=(), unit_owners={OWNER: True}, ledger=Ledger())
+    assert _refused(rows, statements, Y28).statement is statements["y27"]
+    _record(rows, statements, Y27, statements["y27"].chain)
+
+
 # ------------------------------------------------------------------------------------------------------- the paid-only take-back
 def _l01_world():
     """L01: 2025 (m4.10.0) credits a share of 1.000 (paid 1.000, out 1.000); 2026 (m4.18.0 of main, a transition year) takes the Storno

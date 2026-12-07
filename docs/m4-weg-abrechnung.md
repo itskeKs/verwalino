@@ -744,9 +744,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   pair nets in cash and not in `paid`), gets a `taken_back` entry with `cash` 0 and the negated parts: 2025 credited a share
   of 1.000,00 €, the transition year 2026 took the Storno back in cash with `paid` 0, so the first statement of this engine after it
   has `paid` −1.000,00 and `out` 0,00. A correction of an older chain whose pin needs a part that cannot be read counts its half
-  by its own rule (*deferred*); every other statement then refuses (`weg_older_statement_correction_required`, „ihr Teil einer
-  stornierten Zahlung noch offen ist“) naming the older statement that holds the other half, until the correction of that year pins
-  against it. The engine version stays `m4.18.0` and no finalized payload, digest or PDF changes.
+  by its own rule (*deferred*; a pair it holds both halves of counts as one); every other statement then refuses
+  (`weg_older_statement_correction_required`, „ihr Teil einer stornierten Zahlung noch offen ist“) naming the older statement the
+  part cannot be read of (the holder of the other half, a late row of several units, a split its ledger booked otherwise), the
+  first of them by period where there are several, until the correction of that year pins against what the deferred one holds. The
+  engine version stays `m4.18.0` and no finalized payload, digest or PDF changes.
 
 ### 2.4a Booking the monthly Hausgeld from the finalized plan (#186)
 

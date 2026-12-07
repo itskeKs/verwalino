@@ -149,9 +149,12 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
   parts when another standing statement holds the payment or the Storno, their cash of the pair nets to nothing, they are not
   both in one statement, the pair's `paid` or `levy` over the others is not 0, and either this statement's chain counts the
   Storno or this period is the first from its booking day whose root is not older while every statement holding the pair is older.
-- **Deferral and R4.** A correction of an older chain whose pin needs a part that cannot be read counts its half by its own rule.
-  Every other statement then refuses, naming the older statement that holds the other half, until that year's correction pins
-  against the half held here. Which entries are deferred is recomputed from the record and the older statements, never frozen.
+- **Deferral and R4.** A correction of an older chain whose pin needs a part that cannot be read counts its half by its own rule
+  (a pair that it holds both halves of, netted, as one). Every other statement then refuses, naming the older statement the part
+  cannot be read of (the holder of the other half, a split its ledger booked otherwise, a late row of several units, an amount
+  that is not reproduced; the first of them by period where there are several), until that year's correction pins against what
+  the deferred one holds. Which entries are deferred, and by which older statement, is recomputed from the record and the older
+  statements, never frozen.
 - **A test aid.** `exactly_once` gains the parts half (a reversed pair nets in `paid`, `levy` and `out`, an unreversed share holds a
   `paid` between 0 and its amount, a pair held by older statements only is taken back once its period stands) and `oracle`
   recomputes the split of an m4.19.0 statement from its record alone.

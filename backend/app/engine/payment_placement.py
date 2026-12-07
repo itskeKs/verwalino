@@ -65,8 +65,8 @@ R1, R6, R7 = "weg_older_statement_correction_required", "weg_previous_year_payme
 LEVY_WITHOUT_BLOCK = "levy"
 REMAINDER = "remainder"
 # Why an older statement cannot be built on for the parts (R1, #1119): its reserve bookings split a payment otherwise than
-# its payment overview, or one late booking holds several payments in one amount; and R4, a pair whose other half a
-# correction of an older chain holds by its own rule while an older statement holds this one.
+# its payment overview, or one late booking holds several payments in one amount; and R4, a pair that a correction of an
+# older chain holds by its own rule while an older statement's part of it cannot be read.
 PARTS, ROW, PENDING = "parts", "row", "pending"
 NETTED, KEPT, TAKEN_BACK = "netted", "kept", "taken_back"
 
@@ -87,8 +87,8 @@ class RecordRefusal(Exception):
 
     `code` is R6 (an amount of an m4.4.0 to m4.17.x statement that its engine's rule does not reproduce, or a remainder
     outside `[0, s]`, `reason` REMAINDER), R7 (the same before m4.4.0) or R1 (`reason`: a late Sonderzahlung of a year without
-    levy block, parts that cannot be read, a late booking of several payments in one amount, or R4, a pair whose other half is
-    still open). `field` (`paid_advances` or `levy_paid`) and `owner_id` say which frozen figure R6 and R7 found
+    levy block, parts that cannot be read, a late booking of several payments in one amount, or R4, a pair whose part of an
+    older statement is still open). `field` (`paid_advances` or `levy_paid`) and `owner_id` say which frozen figure R6 and R7 found
     unreproduced.
     """
 
@@ -852,13 +852,14 @@ class Placement:
                     raise Unknown(refusal) from None
         return False
 
-    def pins_of(self, statement: Statement) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+    def pins_of(self, statement: Statement) -> tuple[set[uuid.UUID], dict[uuid.UUID, Statement]]:
         """(the movements an m4.19.0 statement holds as pinned, those it holds by its own rule because an older statement's part
-        of their unit cannot be read): facts of its record and the older statements, recomputed and never frozen. A `kept` payment
-        is pinned only where another statement holds cash of its Storno; the halves of a `netted` pair, and of a payment held in
-        part whose Storno takes all of it back, are pinned (or deferred) as a pair."""
+        of their unit cannot be read, each with the first older statement that part cannot be read of): facts of its record and the
+        older statements, recomputed and never frozen. A `kept` payment is pinned only where another statement holds cash of its
+        Storno; the halves of a `netted` pair, and of a payment held in part whose Storno takes all of it back, are pinned (or
+        deferred) as a pair."""
         pinned: set[uuid.UUID] = set()
-        deferred: set[uuid.UUID] = set()
+        deferred: dict[uuid.UUID, Statement] = {}
         if not statement.placed:
             return pinned, deferred
         older_chain = self.correction_of_older_chain(statement)
@@ -874,8 +875,8 @@ class Placement:
                     try:
                         self.unit_parts(movement.owner_profile_id, unit, others)
                         pinned |= unit
-                    except Unknown:
-                        deferred |= unit
+                    except Unknown as unknown:
+                        deferred.update(dict.fromkeys(unit, unknown.refusal.statement))
                 continue
             if movement.reverses_id is None and movement.reversed_by_id in here:
                 continue                    # a payment whose Storno is here is pinned with it
@@ -886,39 +887,29 @@ class Placement:
                 if storno is not None and not self._held_by_others_of(others, storno):
                     continue
                 self.unit_parts(movement.owner_profile_id, unit, others)
-            except Unknown:
-                deferred.add(movement.id)
+            except Unknown as unknown:
+                deferred[movement.id] = unknown.refusal.statement
                 continue
             pinned |= unit & here if mixed else {movement.id}
         return pinned, deferred
 
     def deferred_of(self, statement: Statement) -> set[uuid.UUID]:
         """The movements that an m4.19.0 correction of an older chain holds by its own rule (`pins_of`)."""
-        return self.pins_of(statement)[1]
+        return set(self.pins_of(statement)[1])
 
     def pending(self) -> None:
-        """R4: a pair one half of which an m4.19.0 correction of an older chain holds by its own rule (deferred) while an older
-        standing statement holds the other half refuses every statement but that older year's correction, naming it; the
-        correction of that year pins against the half held here."""
+        """R4: a pair that an m4.19.0 correction of an older chain holds by its own rule (deferred) because an older standing
+        statement's part of it cannot be read (the other half, a split its ledger booked otherwise, a late row of several units,
+        an amount not reproduced) refuses every statement but that older year's correction, naming it; the correction of that year
+        pins against what the deferred one holds. Both halves may be the deferring statement's own (a `netted` pair): the older
+        statement is the one the part cannot be read of, not one that holds cash of the pair."""
         others = self.others()
         for y in others:
             if not y.placed or not self.correction_of_older_chain(y):
                 continue
-            for movement_id in self.deferred_of(y):
-                movement = self.rows[movement_id]
-                for x in others:
-                    if x is y or x.placed:
-                        continue
-                    for m in self.unit_of(movement) - {movement_id}:
-                        if self.counts(x, self.rows[m]) and self._holds(x, self.rows[m]):
-                            raise RecordRefusal(R1, x, owner_id=movement.owner_profile_id, reason=PENDING)
-
-    def _holds(self, statement: Statement, movement) -> bool:
-        """The statement holds a non-zero cash of a movement it counts; one whose amounts are not reproduced holds it by facts."""
-        try:
-            return self.amount(statement, movement) != 0
-        except RecordRefusal:
-            return True
+            for movement_id, unread in self.pins_of(y)[1].items():
+                if any(unread is x for x in others):        # not the statement of this very period: its correction is the way out
+                    raise RecordRefusal(R1, unread, owner_id=self.rows[movement_id].owner_profile_id, reason=PENDING)
 
     def _t2(self, storno) -> Period:
         """The first period from the Storno's booking day on whose root is not of an older engine."""
