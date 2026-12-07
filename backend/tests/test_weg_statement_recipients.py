@@ -20,6 +20,7 @@ from app.services.weg_jahresabrechnung_pdf import WegDisplayNames, build_weg_jah
 from app.services.weg_owner_balance import owner_balance_results
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_m4_weg import _finalize_single_run, _single_unit_weg
+from tests.test_invoice_extraction_worker import worker_tenant as worker_tenant  # an organization of its own (#1157)
 from tests.test_reserve_ledger import pdf_text
 from tests.test_weg_statement_resolution import _frozen, _link, _meeting, _resolution
 
@@ -609,8 +610,10 @@ async def test_a_later_transaction_adds_no_recipient_to_a_linked_statement(
 # Retention: a recipient is bound like the addressee of a dated document (#207)
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_a_frozen_recipient_is_retained_with_the_statement(client_a_admin, seed_data, migrator_session):
-    api, db = client_a_admin, migrator_session
+async def test_a_frozen_recipient_is_retained_with_the_statement(worker_tenant, seed_data, migrator_session):
+    # The planner works the whole organization and its time grows with the square of the retained rows (#296): it plans an
+    # organization of its own, not the shared organization A that holds what the earlier tests of the shard committed (#1157).
+    (api, own), db = worker_tenant, migrator_session
     w = await sold_unit(api, seed_data)
     await hand_over(api, w)
     await resolve_on(api, w, '2027-04-20')
@@ -621,7 +624,7 @@ async def test_a_frozen_recipient_is_retained_with_the_statement(client_a_admin,
     assert status.json()['bindings'] == [{'kind': 'FINALIZED_OWNERSHIP', 'entity_type': 'settlement_run',
                                           'entity_id': w['run'], 'retention_until': '2034-12-31'}]
     plan = (await db.execute(text('SELECT entity, identity, retention_until FROM organization_retention_plan(:org)'),
-                             {'org': seed_data['org_a_id']})).all()
+                             {'org': own['org_a_id']})).all()
     assert ('person', {'id': w['clara_person']}, date(2034, 12, 31)) in [(e, i, d) for e, i, d in plan]
     assert ('owner_profile', {'id': w['clara']}) in [(e, i) for e, i, _ in plan]
     assert 'settlement_run_recipient' in {e for e, _, _ in plan}
