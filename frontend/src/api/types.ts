@@ -936,6 +936,8 @@ export interface SettlementRun {
   lines: SettlementLine[];
   extra_inputs?: ComputeRequest | null;
   vacancy_attribution?: { unit_number: string; cost_label: string; days: number; person_days: number; amount: string }[];
+  /** Why the draft cannot be deleted; absent when it can. Only the detail response carries it. */
+  delete_restriction?: { code: string; message: string } | null;
 }
 
 export interface AdvanceProposal {
@@ -1558,6 +1560,8 @@ export interface WegRun {
   /** Set when the previous year counted owner payments by the assigned month, which this statement counted against (#907, engine m4.16.0). */
   payment_transition?: { previous_period_start: string; previous_period_end: string } | null;
   delete_restriction: { code: string; message: string } | null;
+  /** The finalized statement this draft corrects; the detail of a correction draft and every action answer for it carry it (#1116). */
+  corrected_run_id?: string | null;
 }
 
 export interface WegRunCreate {

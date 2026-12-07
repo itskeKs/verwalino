@@ -280,6 +280,34 @@ it('deletes an empty annual draft after confirmation', async () => {
   expect(remove).toHaveBeenCalledWith(runId, false);
 });
 
+it('deletes a correction draft after a question that names the period and opens the corrected statement with a notice', async () => {
+  const original: WegRun = { ...draft("10000000-0000-0000-0000-0000000000a1"), status: "finalized", snapshot_sha256: "a".repeat(64),
+    finalized_at: "2027-01-10T10:00:00Z", engine_version: "m4.18.0",
+    delete_restriction: { code: "SETTLEMENT_DELETE_NOT_DRAFT", message: "Nur nicht ersetzte Entwürfe können gelöscht werden." } };
+  install([{ ...draft(), corrected_run_id: original.id }, original]);
+  const remove = vi.spyOn(endpoints, "deleteWegDraft").mockResolvedValue();
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  expect(ask).toHaveBeenCalledWith("Den Korrekturentwurf der Abrechnung 01.01.2026 bis 31.12.2026 löschen? Die finalisierte Abrechnung 01.01.2026 bis 31.12.2026 bleibt unverändert.");
+  expect(remove).not.toHaveBeenCalled();
+  ask.mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf löschen" }));
+  expect(await screen.findByText("Der Korrekturentwurf wurde gelöscht.")).toBeVisible();
+  expect(remove).toHaveBeenCalledWith(runId, false);
+  expect(screen.queryByRole("button", { name: "Entwurf löschen" })).toBeNull();
+  expect(await screen.findByRole("button", { name: "Korrekturentwurf anlegen" })).toBeVisible();
+});
+
+it('keeps the question of an ordinary draft when nothing is corrected', async () => {
+  install();
+  vi.spyOn(endpoints, "deleteWegDraft").mockResolvedValue();
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Entwurf löschen" }));
+  expect(ask).toHaveBeenCalledWith("Diesen leeren Entwurf endgültig löschen?");
+});
+
 it('shows a concurrent booking refusal and removes the unavailable delete action', async () => {
   const { ApiError } = await import('../api/client');
   install();

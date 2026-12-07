@@ -841,6 +841,49 @@ The `statement-before-clipping-*` captures preserve the checked-in November-peri
 baseline; refreshed `statement-after-*` captures show the selected lease's clipped
 span at 1280 px and 360 px.
 
+### Tenant statement draft: deleting it (#556)
+
+The button group „Abrechnung bearbeiten“ of a draft (`SettlementDetailPage`) ends with „Entwurf löschen“
+(`btn btn--danger`, after „Finalisieren“), for administrators and clerks only. A `window.confirm` names
+what goes: „Entwurf der Betriebskostenabrechnung für <Mieter>, <Einheit>, <Zeitraum> endgültig löschen? Der
+Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. Für diesen Zeitraum kann
+danach eine neue Abrechnung angelegt werden.“ While the request runs the button reads „Wird gelöscht…“ and
+is disabled. The result is reported where the user lands, on the statement list, as a
+`<p role="status">` above the table: „Der Entwurf für <Mieter>, <Einheit>, <Zeitraum> wurde gelöscht.“, or
+„… war bereits gelöscht.“ when another tab was faster (the API answered 404). The message travels in the
+router state and is dropped from the history entry at once, so a reload shows none.
+
+A draft whose „Datengrundlage“ was confirmed, that was calculated or that sits in an Abrechnungskreis is
+offered the same button and the same confirmation: the confirmation, the calculated result and the
+Abrechnungskreis assignment are working data of the draft and go with it (migration 0224). The question
+stays as it is; it promises only what is true for every draft, that the draft goes with its inputs and that
+a new statement can be created for the period afterwards.
+
+A draft that cannot be deleted shows the German sentence of the API (`delete_restriction`) as a muted line in
+the same group instead of the button, and only for the two kinds that stay: a draft that a payment names
+(„Auf diesen Entwurf verweist eine Zahlung. Solange sie auf ihn verweist, kann der Entwurf nicht gelöscht
+werden; eine gebuchte Zahlung bleibt unverändert erhalten.“) and one that an allocation correction names as
+affected („Eine Korrektur der Kostenzuordnung hat diesen Entwurf als betroffen vermerkt. Dieser
+aufbewahrungspflichtige Vermerk verhindert das Löschen.“); the draft of a correction run keeps its own
+sentence. A refusal at click time shows the red „Fehler:“ banner of the group and takes the button away.
+Finalized and replaced statements show neither. No sentence says any more that confirming or calculating
+keeps a draft.
+
+Synthetic drafts of two tenants of one rental property on the shared test database, the first with a
+confirmed data basis that was calculated (second row) or that a payment names (third row); the page scrolls
+inside the app shell, so the captures are centred on the button group. The first PR of #556 showed the
+sentence about a confirmed data basis instead of the button (`after-detail-reason-*` in the history of this
+folder); that state no longer exists.
+
+| View | 1280 px | 360 px |
+|---|---|---|
+| Before the first PR of #556, draft detail (no deletion) | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/before-detail-draft-360.png) |
+| Draft detail, nothing confirmed (button) | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-draft-360.png) |
+| Draft detail, data basis confirmed and calculated (button) | [View](docs/assets/design/settlement-draft-delete/after-detail-calculated-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-calculated-360.png) |
+| Draft detail, a payment names the draft (sentence, no button) | [View](docs/assets/design/settlement-draft-delete/after-detail-payment-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-detail-payment-360.png) |
+| Before, statement list | [View](docs/assets/design/settlement-draft-delete/before-list-1280.png) | [View](docs/assets/design/settlement-draft-delete/before-list-360.png) |
+| After, list with the result of a deletion | [View](docs/assets/design/settlement-draft-delete/after-list-deleted-1280.png) | [View](docs/assets/design/settlement-draft-delete/after-list-deleted-360.png) |
+
 ### Permissions area
 
 `/berechtigungen` has one admin sidebar entry, a kit card overview and wrapping section
@@ -2573,6 +2616,31 @@ Rücklagenbuch is the card of every draft, with the draft caption, not the froze
 | Screen (synthetic records on the test database) | 1280 px | 360 px |
 | --- | --- | --- |
 | „Korrektur“ card of the statement of the chain that does not count, „Korrekturentwurf anlegen“ refused | [before](docs/assets/design/standing-statement/correction-refused-before-1280.png) · [after](docs/assets/design/standing-statement/correction-refused-after-1280.png) | [before](docs/assets/design/standing-statement/correction-refused-before-360.png) · [after](docs/assets/design/standing-statement/correction-refused-after-360.png) |
+
+### WEG correction draft: deleting it (#1116)
+
+The card at the top of a draft statement (`WegDraftDelete`, shared by `WegSettlementDetailPage` and `AssetReportDetailPage`) offers
+„Entwurf löschen“ (`btn btn--danger`) on the draft of a correction as on any other draft, where it showed the server's sentence
+„Nur nicht ersetzte Entwürfe können gelöscht werden.“ before. A correction draft carries `corrected_run_id` in its detail response and
+the `window.confirm` names its period and says that the corrected statement stays: „Den Korrekturentwurf der Abrechnung {P} löschen?
+Die finalisierte Abrechnung {P} bleibt unverändert.“ (Vermögensbericht: „Den Korrekturentwurf des Vermögensberichts {P} löschen?
+Der finalisierte Vermögensbericht {P} bleibt unverändert.“), `{P}` = „01.01.2025 bis 31.12.2025“ (`formatDate`); the question of an
+ordinary draft stays „Diesen leeren Entwurf endgültig löschen?“. On success the page opens the corrected statement (`/weg-abrechnungen/{id}`
+or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturentwurf wurde gelöscht.“ between the heading and the GoBD
+notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
+list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
+keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a finalized
+statement shows neither button nor sentence. No new component, colour or token.
+
+Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
+is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app
+shell, so the captures show its top.
+
+| View | 1280 px | 360 px |
+|---|---|---|
+| Before, correction draft (calculated): the refusal sentence | [View](docs/assets/design/weg-correction-draft-delete/before-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/before-draft-360.png) |
+| After, the same draft: „Entwurf löschen“ | [View](docs/assets/design/weg-correction-draft-delete/after-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-draft-360.png) |
+| After the deletion: the corrected statement with the notice | [View](docs/assets/design/weg-correction-draft-delete/after-original-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-original-360.png) |
 
 ### WEG annual statement and Vermögensbericht: finalizing waits for the correction draft of the year before (#1117)
 

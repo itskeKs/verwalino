@@ -7,7 +7,7 @@
 
 import { SettlementPeriodSelect } from "../components/SettlementPeriodSelect";
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Link, useSearchParams, useNavigate } from "react-router-dom";
+import { Link, useLocation, useSearchParams, useNavigate } from "react-router-dom";
 import {
   listSettlements,
   listProperties,
@@ -66,6 +66,12 @@ function makeEmptyForm(): SettlementRunCreate {
 export function SettlementsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  // The result of a deletion on a detail page arrives with the navigation and is not kept in the history entry.
+  const [notice] = useState<string | null>(() => (location.state as { notice?: string } | null)?.notice ?? null);
+  useEffect(() => {
+    if (location.state) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location, navigate]);
   const { session } = useAuth();
   const canBatch = session?.role === "OWNER_ADMIN" || session?.role === "CLERK";
   const [showBatch, setShowBatch] = useState(false);
@@ -324,6 +330,7 @@ export function SettlementsPage() {
       </div>
 
       {error && <p className="error-text">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
 
       {showBatch && canBatch && (
         <section aria-label="BK-Sammellauf" className="card" style={{ marginBottom: "1rem" }}>

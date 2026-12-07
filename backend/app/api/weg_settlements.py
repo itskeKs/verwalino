@@ -231,6 +231,8 @@ class WegRunOut(BaseModel):
     owner_results: list[OwnerBalanceOut] = []
     payment_transition: PaymentTransitionOut | None = None
     delete_restriction: dict[str, str] | None = None
+    # The finalized statement that this draft corrects; the detail of a draft only, which the page needs to ask about and to open it (#1116).
+    corrected_run_id: str | None = None
 
 
 class StatementResolutionReference(BaseModel):
@@ -325,7 +327,7 @@ def _payment_transition(payload: dict | None) -> PaymentTransitionOut | None:
 
 
 def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
-             recipients=None) -> WegRunOut:
+             recipients=None, corrected_run_id=None) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
         owner_results=owner_balance_results(run.snapshot_payload, recipients,
@@ -349,12 +351,21 @@ def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restrict
         resolution_date=resolution.resolution_date if resolution else None,
         lines=[_line_out(ln) for ln in lines],
         delete_restriction=delete_restriction,
+        corrected_run_id=str(corrected_run_id) if corrected_run_id else None,
     )
+
+
+async def _corrected_run_id(db, auth, run):
+    """The statement a draft corrects (#1116); the page replaces its run by every answer of an action, so each one carries it."""
+    if run.status != "draft":
+        return None
+    corrected = await SettlementRunRepository(db, auth.organization_id).corrected_run(run.id)
+    return corrected.id if corrected else None
 
 
 async def _checked_run_out(db, auth, run, lines):
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
-    return _run_out(run, lines, delete_restriction=restriction)
+    return _run_out(run, lines, delete_restriction=restriction, corrected_run_id=await _corrected_run_id(db, auth, run))
 
 
 # ---------------------------------------------------------------------------
@@ -496,20 +507,21 @@ async def get_weg_run(
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run_id)
     link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
-    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen)
+    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen,
+                    corrected_run_id=await _corrected_run_id(db, auth, run))
 
 
 @router.delete('/{run_id}', status_code=204)
 async def delete_weg_draft(run_id: uuid.UUID, auth: AuthContext = Depends(require_write_dep),
                            db: AsyncSession = Depends(get_db, scope="function")):
-    await WegSettlementService(db, auth.organization_id, auth.user_id).delete_empty_draft(run_id)
+    await WegSettlementService(db, auth.organization_id, auth.user_id).delete_draft(run_id)
     return Response(status_code=204)
 
 
 @router.delete('/asset-reports/{run_id}', status_code=204)
 async def delete_asset_report_draft(run_id: uuid.UUID, auth: AuthContext = Depends(require_write_dep),
                                    db: AsyncSession = Depends(get_db, scope="function")):
-    await WegSettlementService(db, auth.organization_id, auth.user_id).delete_empty_draft(run_id, asset_report=True)
+    await WegSettlementService(db, auth.organization_id, auth.user_id).delete_draft(run_id, asset_report=True)
     return Response(status_code=204)
 
 

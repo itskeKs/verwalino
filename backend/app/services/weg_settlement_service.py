@@ -295,7 +295,14 @@ class WegSettlementService:
             raise HTTPException(404, 'WEG settlement run not found')
         return {'code': code, 'message': DELETE_MESSAGES[code]} if code is not None else None
 
-    async def delete_empty_draft(self, run_id: uuid.UUID, *, asset_report=False) -> None:
+    async def delete_draft(self, run_id: uuid.UUID, *, asset_report=False) -> None:
+        """Delete a WEG draft for good; nothing but one audit event remains.
+
+        The rule is the database function behind `delete_restriction`, which the delete trigger asks as well. The draft of a
+        correction (#1116) goes with its working data and the finalized statement it corrects stands again: the trigger removes
+        the confirmation, the receipts and the assignment and clears the pointer of that statement (revision 0225), the
+        computed lines go here first (the line guard cannot read the run from inside the trigger).
+        """
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         await scope.lock_inputs()
         run = await self._runs.get_by_id_for_update(run_id)
@@ -307,11 +314,17 @@ class WegSettlementService:
         restriction = await self.delete_restriction(run_id)
         if restriction is not None:
             raise HTTPException(409, restriction)
+        details = {'run_type': run.run_type, 'property_id': str(run.property_id),
+                   'period_start': run.period_start.isoformat(), 'period_end': run.period_end.isoformat()}
+        corrected = await self._runs.corrected_run(run_id)
+        if corrected is not None:
+            # Taking a correction back asks for what making it asked for.
+            await scope.enter(corrected, capability=ScopeCapability.APPROVE)
+            details['corrected_run_id'] = str(corrected.id)
+        await self._lines.delete_for_run(run.id)
         await self._runs.delete(run)
         await self._audit.create(AuditEvent(actor_user_id=self._user_id, entity_type='settlement_run',
-            entity_id=run_id, action='settlement.draft.deleted', payload_diff={
-                'run_type': run.run_type, 'property_id': str(run.property_id),
-                'period_start': run.period_start.isoformat(), 'period_end': run.period_end.isoformat()}))
+            entity_id=run_id, action='settlement.draft.deleted', payload_diff=details))
 
     async def _plan_transition_run(self, run_id):
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)

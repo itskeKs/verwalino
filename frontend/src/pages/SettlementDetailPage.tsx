@@ -35,6 +35,7 @@ import {
   previewSettlement,
   finalizeSettlement,
   createSettlementCorrection,
+  deleteSettlement,
   settlementPdfUrl,
   listProperties,
   listLeases,
@@ -229,6 +230,10 @@ export function SettlementDetailPage() {
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  // Deleting a draft: the server's refusal takes the button away; one request at a time.
+  const [deleting, setDeleting] = useState(false);
+  const [deleteRefused, setDeleteRefused] = useState(false);
+  const deleteLock = useRef(false);
 
   // Advance payments edit
   const [editingAdvance, setEditingAdvance] = useState(false);
@@ -264,6 +269,8 @@ export function SettlementDetailPage() {
     hasCombinedAdvance ? "Betriebs- und gemeinsame Vorauszahlungen" : "Betriebskosten-Vorauszahlungen";
   const isDraft = run?.status === "draft";
   const isFinalized = run?.status === "finalized";
+  const canDelete = isDraft && run?.run_type === "BK_MIETER" && !run?.delete_restriction && !deleteRefused
+    && (session?.role === "OWNER_ADMIN" || session?.role === "CLERK");
 
   const heatingCandidates = useHeatingCandidates(runId ?? "", heatingConfigs, canEditHeating && isDraft && run?.id === runId);
   const heatingBlocked = heatingConfigs.length > 0 && heatingCandidates.blocked;
@@ -615,6 +622,40 @@ export function SettlementDetailPage() {
         setActionError(String(err));
       }
     } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!runId || !run || deleteLock.current) return;
+    const what = [
+      getTenantName(run.tenant_profile_id),
+      run.unit_id ? getUnitLabel(run.unit_id) : null,
+      `${formatDate(run.period_start)} bis ${formatDate(run.period_end)}`,
+    ].filter(Boolean).join(", ");
+    const confirmed = window.confirm(
+      `Entwurf der Betriebskostenabrechnung für ${what} endgültig löschen? ` +
+        "Der Entwurf wird mit seinen Eingaben entfernt, das lässt sich nicht rückgängig machen. " +
+        "Für diesen Zeitraum kann danach eine neue Abrechnung angelegt werden.",
+    );
+    if (!confirmed) return;
+    deleteLock.current = true;
+    setDeleting(true);
+    setActionLoading(true);
+    setActionError(null);
+    try {
+      await deleteSettlement(runId);
+      navigate("/abrechnungen", { state: { notice: `Der Entwurf für ${what} wurde gelöscht.` } });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        navigate("/abrechnungen", { state: { notice: `Der Entwurf für ${what} war bereits gelöscht.` } });
+        return;
+      }
+      if (err instanceof ApiError && err.status === 409) setDeleteRefused(true);
+      setActionError(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      deleteLock.current = false;
+      setDeleting(false);
       setActionLoading(false);
     }
   }
@@ -1300,6 +1341,14 @@ export function SettlementDetailPage() {
             >
               Finalisieren
             </button>
+            {canDelete && (
+              <button className="btn btn--danger" onClick={handleDelete} disabled={actionLoading || deleting}>
+                {deleting ? "Wird gelöscht…" : "Entwurf löschen"}
+              </button>
+            )}
+            {run.delete_restriction && (
+              <p className="muted" style={{ flexBasis: "100%", margin: 0 }}>{run.delete_restriction.message}</p>
+            )}
           </>
         )}
         {isFinalized && !run.superseded_by_id && (

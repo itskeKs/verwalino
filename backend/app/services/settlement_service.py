@@ -37,6 +37,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.database_refusal import constraint_of, sqlstate_of
 from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
 from app.engine.periods import validate_settlement_period, period_for_date, build_unit_cover, property_period_windows
@@ -86,6 +87,23 @@ from app.repositories.settlement_repo import (
 )
 
 ENGINE_VERSION = "m3.7.0"
+
+# Why a tenant statement draft cannot be deleted (#556): one table for the route and the detail response. The
+# decision itself is the database function tenant_draft_delete_reason, which the delete trigger asks as well.
+DISCARD_REFUSALS = {
+    "SETTLEMENT_DELETE_NOT_DRAFT":
+        "Nur Entwürfe können gelöscht werden. Eine finalisierte Abrechnung ändern Sie mit einer Korrekturabrechnung.",
+    "SETTLEMENT_DELETE_CORRECTION":
+        "Dieser Entwurf ersetzt eine finalisierte Abrechnung (Korrekturabrechnung) und kann nicht gelöscht werden.",
+    "SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED":
+        "Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.",
+    "SETTLEMENT_DELETE_HAS_PAYMENT":
+        "Auf diesen Entwurf verweist eine Zahlung. Solange sie auf ihn verweist, kann der Entwurf nicht gelöscht werden; "
+        "eine gebuchte Zahlung bleibt unverändert erhalten.",
+    "SETTLEMENT_DELETE_ALLOCATION_CORRECTION":
+        "Eine Korrektur der Kostenzuordnung hat diesen Entwurf als betroffen vermerkt. "
+        "Dieser aufbewahrungspflichtige Vermerk verhindert das Löschen.",
+}
 
 
 def frozen_vacancy_attribution(run: SettlementRun, allowed_units: set[str], allowed_costs: set[str]) -> list[dict]:
@@ -615,6 +633,62 @@ class SettlementService:
             )
         )
         return run
+
+    # ------------------------------------------------------------------
+    # discard: delete a draft for good (owner decision on #556)
+    # ------------------------------------------------------------------
+    async def discard_restriction(self, run: SettlementRun) -> dict[str, str] | None:
+        """Why this statement cannot be deleted, or None: the one rule of the route and the detail response."""
+        code = await self._runs.tenant_delete_reason(run.id)
+        if code is None:
+            return None
+        if code not in DISCARD_REFUSALS:  # NOT_FOUND: the draft is not this session's to see
+            raise HTTPException(404, "Settlement run not found")
+        return {"code": code, "message": DISCARD_REFUSALS[code]}
+
+    async def discard_draft(self, run_id: uuid.UUID) -> None:
+        """Delete a draft tenant statement outright; nothing but one audit event remains.
+
+        The draft's working data goes with it: its lines are deleted here, the confirmation of its data basis, the
+        receipts of its calculations and its Abrechnungskreis assignment by the delete trigger of the database, which
+        refuses a draft that a payment or an allocation correction names even when the rule above says nothing.
+        """
+        scope = FinancialScopeService(self._session, self._org_id, self._user_id)
+        await scope.lock_inputs()
+        run = await self._runs.get_by_id_for_update(run_id)
+        if run is None or run.run_type != "BK_MIETER":
+            raise HTTPException(404, "Settlement run not found")
+        await scope.enter(run, capability=ScopeCapability.PREPARE)
+        refusal = await self.discard_restriction(run)
+        if refusal is not None:
+            raise HTTPException(409, refusal)
+        details = {
+            "run_type": run.run_type,
+            "property_id": str(run.property_id),
+            "lease_agreement_id": str(run.lease_agreement_id),
+            "period_start": run.period_start.isoformat(),
+            "period_end": run.period_end.isoformat(),
+        }
+        try:
+            async with self._session.begin_nested():
+                await self._lines.delete_for_run(run.id)
+                await self._runs.delete(run)
+                # Deferred references surface here, inside the savepoint, and not at commit.
+                await self._session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+        except DBAPIError as error:
+            code = (constraint_of(error) or "").upper()
+            if sqlstate_of(error) != "23514" or code not in DISCARD_REFUSALS:
+                raise
+            raise HTTPException(409, {"code": code, "message": DISCARD_REFUSALS[code]}) from None
+        await self._audit.create(
+            AuditEvent(
+                actor_user_id=self._user_id,
+                entity_type="settlement_run",
+                entity_id=run_id,
+                action="settlement.draft.deleted",
+                payload_diff=details,
+            )
+        )
 
     async def _get_tenant_advance_draft(self, run_id: uuid.UUID) -> SettlementRun:
         run = await self._get_draft_or_404(run_id)

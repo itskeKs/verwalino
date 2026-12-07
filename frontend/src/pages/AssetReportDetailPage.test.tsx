@@ -112,6 +112,31 @@ it('confirms an empty draft deletion and returns to the report list', async () =
   confirm.mockRestore();
 });
 
+it('deletes the correction draft of a Vermögensbericht after a question that names the period and opens the corrected report with a notice', async () => {
+  const ledger = { opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' };
+  const common = { run_type: 'VERMOEGENSBERICHT', property_id: 'property-1', period_start: '2025-01-01', period_end: '2025-12-31', lines: [] };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+    if (url === '/api/properties' || url.includes('/bank-accounts')) return json([]);
+    if (url.endsWith('/reserve-ledger')) return json(ledger);
+    if (url === '/api/weg-settlements/run-0') return json({ ...common, id: 'run-0', status: 'finalized', snapshot_sha256: 'a'.repeat(64), superseded_by_id: null,
+      delete_restriction: { code: 'SETTLEMENT_DELETE_NOT_DRAFT', message: 'Nur nicht ersetzte Entwürfe können gelöscht werden.' } });
+    return json({ ...common, id: 'run-1', status: 'draft', corrected_run_id: 'run-0', delete_restriction: null });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<MemoryRouter initialEntries={['/vermoegensberichte/run-1']}><Routes><Route path="/vermoegensberichte/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Entwurf löschen' }));
+  expect(ask).toHaveBeenCalledWith('Den Korrekturentwurf des Vermögensberichts 01.01.2025 bis 31.12.2025 löschen? Der finalisierte Vermögensbericht 01.01.2025 bis 31.12.2025 bleibt unverändert.');
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
+  ask.mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Entwurf löschen' }));
+  expect(await screen.findByText('Der Korrekturentwurf wurde gelöscht.')).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledWith('/api/weg-settlements/asset-reports/run-1', expect.objectContaining({ method: 'DELETE' }));
+  expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).toBeNull();
+  expect(await screen.findByRole('button', { name: 'Korrekturentwurf anlegen' })).toBeVisible();
+});
+
 it('shows the German deletion refusal and hides the action for a booked draft', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(
     url === '/api/properties' || url.includes('/bank-accounts') ? []

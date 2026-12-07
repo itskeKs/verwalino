@@ -795,8 +795,11 @@ Prompt version `declaration-v4` (kept by `declaration-v5`) also tells the extrac
 transcript with `[table]` blocks and `[unreadable]` markers (the reading stage's own prompt
 is `reading-v1`). It supplies the exact fixed-core subject-prefix and
 field pairs to core extraction, reconciliation and recheck. The instructions
-and local validator read one immutable contract; existing subject-key forms,
-value-type checks, evidence requirements and wire schemas remain unchanged.
+and local validator read one immutable contract. Draft conversion, validation,
+and review recognize both bare keys such as `property` and qualified keys such
+as `property:main`. They preserve the exact subject keys for grouping and
+references. The same field, value-type and evidence requirements apply to both
+forms.
 Usage-type instructions require TEXT and the existing canonical values WOHNUNG,
 GEWERBE, STELLPLATZ or SONSTIGE, preserving original source wording in raw values
 and evidence. Approval validation remains exact; no aliases are coerced.
@@ -817,6 +820,12 @@ segments, array indices from 0 through 9999 and 2048 UTF-8 bytes per event.
 Unknown path suffixes and codes are discarded or replaced by fixed fallbacks.
 Messages, inputs, contexts, bodies, source text and credentials are excluded.
 Durable pass metadata, validation decisions and usage/retry limits are unchanged.
+
+An unhandled pipeline `ValueError` records `DRAFT_PUBLICATION_FAILED`. In the
+declaration worker logs, find `event=DECLARATION_PIPELINE_VALUE_ERROR` for the
+stage and the innermost trusted application module and line. Use the deployed
+revision to look up the line. The event contains only those fields and uses
+`null` when no trusted code location is available.
 
 For Luna Q&A, explicit cache mode is sent without breakpoints, disabling implicit cache writes and their surcharge. No cache parameter is added for unverified models.
 

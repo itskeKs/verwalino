@@ -1,9 +1,9 @@
 """Settlement endpoints -- create / compute / preview / finalize / correction.
 
-RBAC: GET for all roles; POST/PATCH/finalize/correction require write role.
+RBAC: GET for all roles; POST/PATCH/DELETE/finalize/correction require write role.
 Foreign ID -> 404 (not 403), consistent with M0/M2.
-No DELETE endpoint for finalized runs (ADR-0003); draft discard is out of the
-M3 API surface for now (recompute replaces lines).
+DELETE removes a tenant statement DRAFT for good (owner decision on #556) and refuses every other
+run with a structured 409 (ADR-0003: a finalized run is never deleted).
 
 PDF is served only for a FINALIZED run (the versendete Dokument must equal the
 frozen snapshot, section 8.2).
@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 from app.engine.mietkonto import AdvanceMode
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -268,6 +268,8 @@ class SettlementRunOut(BaseModel):
     lines: list[SettlementLineOut] = []
     extra_inputs: dict | None = None
     vacancy_attribution: list[VacancyAttributionOut] = Field(default_factory=list, exclude_if=lambda rows: not rows)
+    # Only the detail response of a draft says; absent when nothing stops the deletion.
+    delete_restriction: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SettlementBatchSkipped(BaseModel):
@@ -432,7 +434,19 @@ async def get_settlement(
     svc = SettlementService(db, auth.organization_id, auth.user_id)
     out = _run_out(run, list(lines), vacancy_attribution=await svc.vacancy_disclosure(run))
     out.extra_inputs = await svc.current_extra_inputs(run)
+    if run.run_type == "BK_MIETER" and run.status == "draft":
+        out.delete_restriction = await svc.discard_restriction(run)
     return out
+
+
+@router.delete("/{run_id}", status_code=204)
+async def delete_settlement_draft(
+    run_id: uuid.UUID,
+    auth: AuthContext = Depends(require_write_dep),
+    db: AsyncSession = Depends(get_db, scope="function"),
+):
+    await SettlementService(db, auth.organization_id, auth.user_id).discard_draft(run_id)
+    return Response(status_code=204)
 
 
 @router.get("/{run_id}/consumption-suggestions", response_model=list[ConsumptionSuggestionOut])

@@ -48,6 +48,21 @@ Feature: Organization isolation
     When Verwaltung Beta tries to delete the empty annual draft
     Then the annual draft is not found and remains available to Verwaltung Alpha
 
+  Scenario: Another organization cannot delete a statement draft
+    Given a tenant statement draft belongs to Verwaltung Alpha
+    When Verwaltung Beta tries to delete the statement draft
+    Then the statement draft is not found and remains available to Verwaltung Alpha
+
+  Scenario: Another organization cannot delete a statement draft whose data basis was confirmed and which was calculated
+    Given a calculated tenant statement draft with a confirmed data basis belongs to Verwaltung Alpha
+    When Verwaltung Beta tries to delete the statement draft
+    Then the statement draft is not found and remains available to Verwaltung Alpha with its calculation
+
+  Scenario: Another organization cannot delete a WEG correction draft
+    Given a calculated correction draft of an annual WEG statement belongs to Verwaltung Alpha
+    When Verwaltung Beta tries to delete the correction draft
+    Then the correction draft is not found and remains available to Verwaltung Alpha with its calculation
+
   Scenario: Another organization cannot read a dated rent account or change separate lease advances
     Given a lease with 750 euros rent, 150 euros operating and 90 euros heating advance
     When another organization requests the lease's advance history and statement actions
