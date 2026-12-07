@@ -777,6 +777,56 @@ it.each([
   expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', path);
 });
 
+// The placement refuses a statement that cannot be built on an older one (#1118): the roster (`input-owners`) and the calculation
+// both read it, so the page is told by the structured `code`, never by the text.
+const OLDER_TEXT = 'Die Abrechnung 01.01.2025 bis 31.12.2025 wurde mit einer älteren Programmversion finalisiert. Diese Abrechnung lässt sich darauf nicht sicher aufbauen, weil sie eine nachträglich gebuchte Sonderzahlung ohne Sonderumlage ausweist. Für die Abrechnung 01.01.2025 bis 31.12.2025 gibt es bereits einen Korrekturentwurf. Bitte finalisieren Sie diesen Korrekturentwurf oder löschen Sie ihn und legen Sie einen neuen an; berechnen Sie diese Abrechnung danach erneut.';
+const MISMATCH_TEXT = 'Die Abrechnung 01.01.2025 bis 31.12.2025 lässt sich aus den gebuchten Zahlungen nicht nachvollziehen: das gezahlte Hausgeld eines Eigentümers weicht von dem ab, was die Zahlungen zum Zeitpunkt ihrer Fertigstellung ergeben. Welche Zahlungen sie bereits berücksichtigt hat, lässt sich deshalb nicht bestimmen. Bitte korrigieren Sie diese Abrechnung und berechnen Sie die Abrechnung dieses Zeitraums danach erneut.';
+const UNKNOWN_TEXT = 'Die Abrechnung 01.01.2025 bis 31.12.2025 wurde mit einer älteren Version erstellt, deren Zahlungsstand sich nicht aus den gebuchten Zahlungen herleiten lässt. Bitte korrigieren Sie diese Abrechnung und berechnen Sie die Abrechnung dieses Zeitraums danach erneut.';
+const PLACEMENT_REFUSALS = [
+  ['weg_older_statement_correction_required', OLDER_TEXT, { correction_draft_id: earlierDraftId }],
+  ['weg_previous_year_payments_mismatch', MISMATCH_TEXT, {}],
+  ['weg_previous_year_payments_unknown', UNKNOWN_TEXT, {}],
+] as const;
+const placementRefusal = (code: string, message: string, extra: object) => json({ detail: {
+  code, message, previous_period_start: '2025-01-01', previous_period_end: '2025-12-31', ...extra } }, 422);
+
+it.each(PLACEMENT_REFUSALS)('opens the draft whose roster is refused (%s) and shows the refusal where the calculation shows it (#1118)', async (code, message, extra) => {
+  install([draft(), { ...draft(earlierDraftId), period_start: '2025-01-01', period_end: '2025-12-31' }],
+    id => id === runId ? placementRefusal(code, message, extra) : json([seller, buyer]));
+  show();
+  expect(await screen.findByRole('heading', { name: /WEG-Jahresabrechnung/ })).toBeVisible();
+  const failure = screen.getByText(message).closest('div')!;
+  expect(failure).toHaveTextContent('Fehler:');
+  // The user can still delete the draft, calculate again and give the Datengrundlage; the page is not the error page.
+  expect(screen.getByRole('button', { name: 'Entwurf löschen' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Berechnen' })).toBeEnabled();
+  expect(screen.getByRole('heading', { name: 'Datengrundlage bestätigen' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Erneut laden' })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/Tatsächlich gezahltes Hausgeld/)).not.toBeInTheDocument();
+  const link = within(failure).queryByRole('link', { name: 'Korrekturentwurf öffnen' });
+  if ('correction_draft_id' in extra) expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', `/weg-abrechnungen/${earlierDraftId}`);
+  else expect(link).toBeNull();
+});
+
+it('links the correction draft that the refusal of a calculation names, for a late Sonderzahlung of an older year (#1118)', async () => {
+  const fetchMock = install([draft(), { ...draft(earlierDraftId), period_start: '2025-01-01', period_end: '2025-12-31' }]);
+  const original = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => url === `/api/weg-settlements/${runId}/compute` && init?.method === 'POST'
+    ? placementRefusal('weg_older_statement_correction_required', OLDER_TEXT, { correction_draft_id: earlierDraftId }) : original(url, init));
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Berechnen' }));
+  const failure = (await screen.findByText(OLDER_TEXT)).closest('div')!;
+  expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', `/weg-abrechnungen/${earlierDraftId}`);
+});
+
+it('keeps the error page for a roster that fails for another reason (#1118)', async () => {
+  install([draft()], () => json({ detail: { code: 'RESERVE_NOT_FOUND', message: 'Rücklagenabrechnung nicht gefunden.' } }, 404));
+  show();
+  expect(await screen.findByText('Rücklagenabrechnung nicht gefunden.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Erneut laden' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).not.toBeInTheDocument();
+});
+
 it('drops the link of a refusal when another message replaces it (#1117)', async () => {
   const fetchMock = refuseFinalization({});
   fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));

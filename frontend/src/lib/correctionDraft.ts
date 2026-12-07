@@ -10,3 +10,20 @@ export function correctionDraftRefusal(err: unknown): { message: string; id: str
   const id = (err.payload as { correction_draft_id?: unknown } | undefined)?.correction_draft_id;
   return typeof id === "string" ? { message: err.message, id } : null;
 }
+
+/**
+ * The refusals of the payment placement (#1118): a statement cannot be built on an older one before that one is corrected. The
+ * roster of the owners and the calculation both read the placement and answer with one of these structured codes (never told by
+ * the text); `draftId` is the correction draft of that older statement where it has one (only the first code names it).
+ */
+const PLACEMENT_REFUSALS = [
+  "weg_older_statement_correction_required",
+  "weg_previous_year_payments_mismatch",
+  "weg_previous_year_payments_unknown",
+];
+
+export function placementRefusal(err: unknown): { message: string; draftId: string | null } | null {
+  if (!(err instanceof ApiError) || err.code === undefined || !PLACEMENT_REFUSALS.includes(err.code)) return null;
+  const id = (err.payload as { correction_draft_id?: unknown } | undefined)?.correction_draft_id;
+  return { message: err.message, draftId: typeof id === "string" ? id : null };
+}

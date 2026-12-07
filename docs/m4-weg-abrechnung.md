@@ -664,8 +664,8 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   are); the paid Hausgeld of the statement and of `/paid-advances-derived`, the levy figures, the statement roster
   (`input-owners`, with the owners it names because they paid) and the coverage check that compares the roster with the
   figures read its output, and `backend/tests/test_weg_payment_record_guard.py` fails when one of them derives payments on
-  its own again. `m4.18.0` changes no amount, roster or ledger row: it records today's counting, and the reserve ledger
-  keeps its own reading. Roles, with one entry by hand each (Hausgeld 600,00 € unless named):
+  its own again. `m4.18.0` introduced the record without changing an amount, roster or ledger row (it recorded the counting
+  of `m4.17.0`; what the placement below changes is stated there), and the reserve ledger keeps its own reading. Roles, with one entry by hand each (Hausgeld 600,00 € unless named):
   `received` (value date in the period: 05.03.2026, cash 600,00, paid 600,00; after a year counted by the assigned
   month what that year left of the payment), `carried` (28.12.2025 for January 2026, which the assigned-month year 2025
   could not count: cash 600,00, paid 600,00), `taken_back` (the Storno row of a payment that year had credited 600,00 and
@@ -682,8 +682,35 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   (not `netted`) belongs to the statement; after it an owner whose payments net to nothing has nothing to settle and a
   payer credited in full whose reserve share was reversed after that year's finalization stays on it even where its cover
   credited nothing of it (no entry, `paid` 0,00). The refusals are unchanged (`weg_previous_year_payments_unknown`,
-  `weg_previous_year_payments_mismatch`, now decided by the record function for the owners of the roster). The payload of a
-  statement of an older engine has no record and is never rewritten.
+  `weg_previous_year_payments_mismatch`, now decided by the record function where an amount of an older statement is read,
+  see the placement below). The payload of a statement of an older engine has no record and is never rewritten.
+
+- **Placement of a returned payment and of a late booking (#1118, #916, #1002, [ADR 0018](adr/0018-frozen-payment-record.md)).**
+  Which statement counts a payment or the Storno of one is decided from what the finalized statements of the reserve
+  froze, never from the statements in force when a reader asks. A payment counts in the year of its value date. The Storno
+  of a payment that a finalized statement counted (and whose year still counts it) counts in the year of its booking day in
+  Europe/Berlin, as `taken_back`, with its whole cash: December payment of 600,00 € credited by 2025 (7.200,00 €), returned on
+  10.02.2026 after 2025 was finalized, January and February 2026 paid: the draft 2026 shows 600,00 € (1.200,00 € − 600,00 €),
+  the finalized 2025 keeps 7.200,00 €, together 7.800,00 € for 8.400,00 € received and 600,00 € returned. A Storno booked at
+  23:30 UTC on 31.12.2025 is booked on 01.01.2026 in Berlin and counts in 2026. A year counted by the assigned month
+  (m4.4.0 to m4.11.x) credited only the owners its roster froze: a payment of an owner it does not list (a buyer who holds the unit
+  from 2026) it closed without crediting, so the Storno of such a payment is no take-back and counts where the payment does
+  (a correction of 2025 nets the pair, 0,00 € for him, the bank kept 600,00 € − 600,00 €), and the year after it, which holds
+  the payments of that owner whole, is not left out of by a correction. A payment booked after the root of its year
+  was finalized (November 2025 with value date 20.11.2025, booked 01.03.2026 after 2025 was finalized with 6.600,00 €) is
+  credited once by the first later period without a finalized statement, `carried`: January and February 2026 paid, the draft
+  2026 shows 1.800,00 € (1.200,00 € + 600,00 €), 2025 keeps 6.600,00 € also in its corrections. The correction of a year keeps
+  what the year counted (`kept` is a payment whose Storno another standing statement counts: a fact, decided without any amount of that
+  statement, so that a correction waits for no statement it needs nothing of; the take-back stays where it was made). A
+  payment and its Storno that this statement alone holds are `netted`. The cash of an entry is the signed amount less what
+  the standing statements of the other chains of the reserve hold of it; for an older statement the amount is read from its
+  record (m4.18.0) or by the rule of its engine over the payments as they stood at its finalization (m4.4.0 to m4.17.x) and
+  only for a movement it counts, so that `weg_previous_year_payments_mismatch` and `weg_previous_year_payments_unknown` (messages
+  unchanged) name an older statement only where a payment of this statement needs what it froze. A Sonderzahlung booked
+  after the root of a year before m4.10.0 (no levy block) was finalized is not carried: the statement that would place it
+  refuses with `weg_older_statement_correction_required`, naming that year (and the correction draft of it, `correction_draft_id`,
+  where it has one), until a correction of that year counts payment and levy. The parts of an entry (`paid`, `levy`, the reserve
+  part) and the reserve ledger keep their reading of m4.18.0 until #1119 and #1120; the engine version stays `m4.18.0`.
 
 ### 2.4a Booking the monthly Hausgeld from the finalized plan (#186)
 
@@ -931,7 +958,11 @@ period, also without a unit in it (a seller paying after the sale, a buyer payin
 year; §2.4). The plan owners retain their frozen plan obligations even after a history correction. The shared
 roster comes from `CoverageDeclarationRepository.owner_ids`; the plan Soll allocation stays
 unchanged. Derivation returns `0.00` for an owner without booked payments and retains the
-net booked/reversed payment rules and the property's settlement period.
+net booked/reversed payment rules and the property's settlement period. The roster reads the payment placement of §2.4 and
+refuses like the calculation (`weg_older_statement_correction_required`, `weg_previous_year_payments_mismatch`,
+`weg_previous_year_payments_unknown`, #1118): the draft page still opens, shows the refusal where the calculation's refusal is
+shown (told by the `code`, never by the text) and, for `weg_older_statement_correction_required` with a `correction_draft_id`,
+„Korrekturentwurf öffnen“; „Entwurf löschen“ and the Datengrundlage stay reachable.
 
 An empty or whitespace-only paid amount is an unentered value, refused with the existing
 `owner_payment_coverage_missing` blocker in `financial_inputs_incomplete`. Invalid or non-finite

@@ -126,18 +126,28 @@ in one sentence („Die Abrechnung für den vorherigen Zeitraum … zählte Zahl
 not a payment was carried over, and the payer of a payment is listed even without a unit in the year (Hausgeld-Soll 0,00)
 unless the finalized year credited all of the payer's payments, which leaves the payer nothing to settle.
 The rule needs the previous year finalized, not superseded and of the same accounting scope. „Berechnen“ is refused when
-the result could only be guessed: a statement of an engine before `m4.4.0` or without an engine version
+the result could only be guessed, and only where a payment of the new statement needs what an older statement credited
+(#1118): a statement of an engine before `m4.4.0` or without an engine version
 (`weg_previous_year_payments_unknown`), and a statement whose frozen paid Hausgeld or levy payments of an owner differ
 from what the booked payments make of them at its finalization (`weg_previous_year_payments_mismatch`, with the period named
-and the German message); correct that statement and calculate again. A payment received in the finalized year that
+and the German message); correct that statement and calculate again. The draft page opens all the same and shows that
+message in its error card (a statement that needs a late Sonderzahlung of a year before `m4.10.0` is named by
+`weg_older_statement_correction_required`, with „Korrekturentwurf öffnen“ where that year has a correction draft). A payment such a statement does not count is held at
+0,00 there and refuses nothing. A payment received in the finalized year that
 the finalized year could not count, because it was booked only after its finalization, is credited in the new year whatever
 month it is assigned to (Hausgeld of November 2025 received on 20.11.2025 and booked on 01.03.2026 is credited 600,00 € in
 2026), and a payment the finalized year credited and that is reversed after its finalization is taken back in the new year
 (a negative paid Hausgeld of 600,00 € when it is not booked again, 0,00 € when it is booked again, for any month).
-Known limits: a payment received before the finalized year is not touched, whether it is booked late or reversed after the
-finalization; correct the new year too if the previous year is corrected after the new year is finalized. The years after the
-new year count by value date alone, where a payment booked after the finalization of its year is credited by no statement
-(#1002 asks what happens then). Nothing is needed on an installation without a finalized
+Known limits: correct the new year too if the previous year is corrected after the new year is finalized. The years after
+the new year count by value date alone; since #1118 a payment booked after the finalization of its year is credited once by
+the first later period without a finalized statement (`carried`), and the Storno of a payment that a finalized statement
+credited is taken back in the year of its booking day in Europe/Berlin (`taken_back`), whichever year it is, and not again by
+the correction of either year ([m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4). A year counted by the assigned month
+credited only the owners on its roster: the payment of a buyer who holds the unit from the next year, returned after its
+finalization, was credited by no statement, so the correction of that year shows him 0,00 € (the pair netted) and no later year
+takes it back. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
+scope; for a whole-property WEG scope every scope of the property must be readable to the user, else „Rücklagenabrechnung nicht
+gefunden.“ (404). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
 
 ## A year is finalized after the correction of the year before (#1117)

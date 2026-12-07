@@ -60,7 +60,8 @@ def _book(payments):
 
 def _credit(rows, *, reserve_in_full, plan_soll=None, previous=None, period=YEAR_2026):
     """What the statement credits the owner: the paid Hausgeld of her payment record (`holds a unit` unless in full)."""
-    return build_payment_record(rows, *period, previous=previous, plan_soll={} if plan_soll is None else {OWNER: plan_soll},
+    return build_payment_record(rows, *period, statements=[] if previous is None else [previous], previous=previous,
+                                plan_soll={} if plan_soll is None else {OWNER: plan_soll},
                                 unit_owners={OWNER: not reserve_in_full}).paid(OWNER)
 
 
@@ -930,17 +931,17 @@ async def test_the_ledger_of_the_year_after_takes_out_a_share_of_the_seller_that
 @pytest.mark.parametrize('version', ['m4.3.0', None])
 async def test_the_ledger_answers_as_before_where_the_statement_of_the_next_year_cannot_name_what_the_old_year_credited(
         client_a_admin, seed_data, version):
-    # 2025 was finalized by an engine before m4.4.0 (or without a version): the statement of 2026 refuses, and the ledger,
-    # which never needed its credit, shows the reserve share of Anna of 1.000,00 in the reserve as it did before the rule: 200,
-    # one contribution row, no correction; the ledger writes read it first.
+    # 2025 was finalized by an engine before m4.4.0 (or without a version): the ledger, which never needed its credit,
+    # shows the reserve share of Anna of 1.000,00 in the reserve as it did before the rule: 200, one contribution row, no
+    # correction; the ledger writes read it first. The statement of 2026 reads nothing of 2025 for a share that no month of
+    # 2025 names (#1118: unknown is refused only where an amount is read), so it calculates.
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
     await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
     await _finalized_2025(api, w, [], '0.00', version=version)
     payment = await _owner_payment(api, w, w['anna'], '1000.00', RN, '2026-01-10', assigned=(2026, 1))
     run_2026 = await _next_statement_run(api, w)
-    refused = await api.post(f'/api/weg-settlements/{run_2026}/paid-advances-derived')
-    assert (refused.status_code, refused.json()['detail']['code']) == (422, 'weg_previous_year_payments_unknown')
+    assert (await api.post(f'/api/weg-settlements/{run_2026}/paid-advances-derived')).status_code == 200
     ledger = await _ledger(api, run_2026)
     assert _cash_rows(ledger, payment) == [('CONTRIBUTION', '1000.00', w['anna'])]
     assert _correction_rows(ledger) == []

@@ -14,6 +14,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
 from tests.test_organization_export import export_store as export_store, unpack
+from tests.weg_record_clock import clock as clock  # noqa: F401
 
 
 def repack(files):
@@ -2511,4 +2512,62 @@ async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and
     assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
                                 'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
     assert canonical_sha256(payload) == digest
+    assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
+
+
+async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_and_a_late_statement_gives_the_source_figures(
+    rent_world, import_target, rent_db, export_store, clock,
+):
+    # Issue #1118: the roles `taken_back` (the Storno of a payment a finalized year credited, in the year of its booking
+    # day) and `kept` (the payment, in the correction of its year, whose Storno another statement holds) name movements by
+    # bare UUID strings too. The import remaps them with the rows they name and the digest is computed again over the
+    # remapped payload; a statement drafted after the import counts the imported payments to the source's figures.
+    from app.engine.canonical import canonical_sha256
+    from tests.test_m4_weg import (
+        HV, _derived, _draft_run, _finalize_statement, _next_statement_run, _owner_payment, _single_unit_weg,
+    )
+    from tests.weg_record_clock import at
+    frozen = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\', snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        clock(at('2025-12-10'))
+        december = await _owner_payment(api, w, w['anna'], '600.00', HV, '2025-12-10', assigned=(2025, 12))
+        clock(at('2026-01-20'))
+        run_2025 = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run_2025)
+        clock(at('2026-02-10T13:00'))
+        reversed_ = await api.post(f'/api/payments/{december}/reverse', json={'note': 'Synthetic return'})
+        assert reversed_.status_code == 201, reversed_.text
+        storno = reversed_.json()['id']
+        run_2026 = await _next_statement_run(api, w)
+        clock(at('2026-02-20'))
+        await _finalize_statement(api, run_2026)
+        clock(at('2026-03-01'))
+        correction = await api.post(f'/api/settlements/{run_2025}/correction')
+        assert correction.status_code == 201, correction.text
+        run_2025_corrected = correction.json()['id']
+        clock(at('2026-03-02'))
+        await _finalize_statement(api, run_2025_corrected)
+        run_2027 = await _next_statement_run(api, w, year=2027)
+        source_figures = await _derived(api, run_2027)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    record_2026 = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run_2026)})).one()[0]
+    record_corrected = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run_2025_corrected)})).one()[0]
+    await rent_db.rollback()
+    # By hand: the 600,00 of December 2025 was credited by 2025, its Storno of 10.02.2026 is taken back by 2026 (-600,00), and
+    # the correction of 2025 keeps the payment, the Storno being held by 2026.
+    assert [(e['movement_id'], e['role'], e['cash']) for e in record_2026] == [(storno, 'taken_back', '-600.00')]
+    assert [(e['movement_id'], e['role'], e['cash']) for e in record_corrected] == [(december, 'kept', '600.00')]
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('placement.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        figures = await _derived(api, ids['settlement_run'][run_2027])
+    for source, record in ((run_2026, record_2026), (run_2025_corrected, record_corrected)):
+        restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][source])})).one()
+        await rent_db.rollback()
+        assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
+                                    'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+        assert canonical_sha256(payload) == digest
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}

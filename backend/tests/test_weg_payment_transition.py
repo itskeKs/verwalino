@@ -21,17 +21,17 @@ from types import SimpleNamespace
 
 import psycopg2
 import pytest
-from fastapi import HTTPException
 from psycopg2.extras import Json
 from sqlalchemy import text
 
+from app.engine.payment_placement import RecordRefusal
 from app.engine.payment_record import build_payment_record
+from app.engine.payment_refusals import refusal_detail
 from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.services.payment_service import PaymentService
-from app.services.weg_settlement_service import require_reproduced
 from tests.test_m4_weg import (
     HV, RN, SYNC_URL, _compute_statement, _derived, _draft_run, _figures, _finalize_statement, _next_statement_run,
-    _owner_payment, _roster, _sell_unit, _single_unit_weg, _statement_values,
+    _owner_payment, _roster, _sell_unit, _single_unit_weg,
 )
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world  # noqa: F401
 
@@ -516,8 +516,8 @@ def _frozen(paid, *, levy=None, plan_soll='12000.00', listed=True):
 
 def _record(rows, previous, *, plan_soll=None, in_full=False):
     """The payment record of the owner's statement 2026 (`app.engine.payment_record`), as the repository builds it."""
-    return build_payment_record(rows, *YEAR_2026, previous=previous, plan_soll={} if plan_soll is None else {OWNER: plan_soll},
-                                unit_owners={OWNER: not in_full})
+    return build_payment_record(rows, *YEAR_2026, statements=[] if previous is None else [previous], previous=previous,
+                                plan_soll={} if plan_soll is None else {OWNER: plan_soll}, unit_owners={OWNER: not in_full})
 
 
 def has_payments_to_settle(rows, start, end, previous, *, in_full=False):
@@ -527,15 +527,18 @@ def has_payments_to_settle(rows, start, end, previous, *, in_full=False):
 
 
 def _hausgeld(rows, previous):
-    record = _record(rows, previous, plan_soll=Decimal('12000.00'))
-    require_reproduced(record, previous, [str(OWNER)], 'paid_advances')
-    return record.paid(OWNER)
+    return _record(rows, previous, plan_soll=Decimal('12000.00')).paid(OWNER)
 
 
 def _levy(rows, previous):
-    record = _record(rows, previous)
-    require_reproduced(record, previous, [str(OWNER)], 'levy_paid')
-    return record.levy(OWNER)
+    return _record(rows, previous).levy(OWNER)
+
+
+def _refused(call, *args):
+    """The 422 a record that cannot be placed answers with (`app.engine.payment_refusals`)."""
+    with pytest.raises(RecordRefusal) as refusal:
+        call(*args)
+    return refusal.value.statement, refusal_detail(refusal.value)
 
 
 @pytest.mark.no_db
@@ -558,14 +561,10 @@ def test_a_derivation_that_reproduces_what_the_finalized_year_froze_goes_through
     ([_row(HV, '600.00', '2026-01-05', (2025, 12))], '500.00'),
     # An engine before a4cae661 counted no separate reserve share: it froze 0,00, the payments make 1.000,00.
     ([_row(RN, '1000.00', '2026-01-05', (2025, 12))], '0.00'),
-    # The year froze 600,00 for payments that do not exist.
-    ([], '600.00'),
 ])
 def test_a_finalized_year_that_cannot_be_reproduced_refuses_the_hausgeld_calculation(rows, paid):
-    with pytest.raises(HTTPException) as refusal:
-        _hausgeld(rows, _frozen(paid))
-    detail = refusal.value.detail
-    assert refusal.value.status_code == 422
+    statement, detail = _refused(_hausgeld, rows, _frozen(paid))
+    assert statement.period == (date(2025, 1, 1), date(2025, 12, 31))
     assert (detail['code'], detail['field'], detail['owner_profile_id']) == (
         'weg_previous_year_payments_mismatch', 'paid_advances', str(OWNER))
     assert (detail['previous_period_start'], detail['previous_period_end']) == ('2025-01-01', '2025-12-31')
@@ -574,13 +573,20 @@ def test_a_finalized_year_that_cannot_be_reproduced_refuses_the_hausgeld_calcula
 
 
 @pytest.mark.no_db
+def test_a_finalized_year_is_read_only_where_a_payment_it_counts_needs_its_amount():
+    # The year froze 600,00 for payments that do not exist: nothing of it is read, so nothing is refused (unknown is not
+    # zero, but a payment the year does not count is held at 0,00, and one that it counts is the only one that needs it).
+    assert _hausgeld([], _frozen('600.00')) == Decimal('0.00')
+    # A payment of 2026 for which the year holds nothing: its amount is not read either.
+    assert _hausgeld([_row(HV, '700.00', '2026-03-05', (2026, 3))], _frozen('500.00')) == Decimal('700.00')
+
+
+@pytest.mark.no_db
 @pytest.mark.parametrize('levy', [None, '500.00'])
 def test_a_finalized_year_whose_levy_payments_cannot_be_reproduced_refuses_the_calculation(levy):
-    with pytest.raises(HTTPException) as refusal:
-        _levy([_row(LEVY, '800.00', '2026-01-15', (2025, 12))], _frozen('0.00', levy=levy))
-    assert (refusal.value.status_code, refusal.value.detail['code'], refusal.value.detail['field']) == (
-        422, 'weg_previous_year_payments_mismatch', 'levy_paid')
-    assert 'korrigieren Sie diese Abrechnung' in refusal.value.detail['message']
+    _, detail = _refused(_levy, [_row(LEVY, '800.00', '2026-01-15', (2025, 12))], _frozen('0.00', levy=levy))
+    assert (detail['code'], detail['field']) == ('weg_previous_year_payments_mismatch', 'levy_paid')
+    assert 'korrigieren Sie diese Abrechnung' in detail['message']
 
 
 @pytest.mark.no_db
@@ -727,10 +733,13 @@ async def test_a_property_without_a_previous_statement_is_computed_as_before(cli
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('version', ['m4.3.0', None])
-async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_the_calculation(client_a_admin, seed_data, version):
+async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_the_calculation_where_a_payment_needs_them(
+        client_a_admin, seed_data, version):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
-    await _finalized_2025(api, w, [], '0.00', version=version)
+    # December 2025 received on 05.01.2026: the year before counted it by its assigned month (booked before it was
+    # finalized), and so does the new year by its value date; what the year credited of it cannot be told, so it refuses.
+    await _finalized_2025(api, w, [('600.00', HV, 'IN', '2026-01-05', (2025, 12), False)], '0.00', version=version)
     run_2026 = await _next_statement_run(api, w)
     response = await api.post(f'/api/weg-settlements/{run_2026}/paid-advances-derived')
     assert response.status_code == 422, response.text
@@ -738,6 +747,19 @@ async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_the_cal
     assert (detail['code'], detail['previous_period_start'], detail['previous_period_end']) == (
         'weg_previous_year_payments_unknown', '2025-01-01', '2025-12-31')
     assert 'Abrechnung 01.01.2025 bis 31.12.2025' in detail['message'] and 'korrigieren' in detail['message']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('version', ['m4.3.0', None])
+async def test_a_previous_year_whose_paid_amounts_cannot_be_told_refuses_nothing_where_no_payment_needs_them(
+        client_a_admin, seed_data, version):
+    # Unknown is not zero, but a payment the year does not count is held at 0,00 there (#1118, U1): nothing of the year is
+    # read for a payment of 2026 that no month of 2025 names, so the calculation goes through.
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data)
+    await _finalized_2025(api, w, [], '0.00', version=version)
+    await _owner_payment(api, w, w['anna'], '700.00', HV, '2026-03-05', assigned=(2026, 3))
+    assert await _derived(api, await _next_statement_run(api, w)) == {w['anna']: '700.00'}
 
 
 @pytest.mark.asyncio
@@ -801,8 +823,11 @@ async def test_the_year_after_the_transition_counts_by_value_date_and_a_correcti
 async def test_a_statements_credits_stop_counting_when_its_correction_is_finalized(client_a_admin, seed_data):
     # While the correction of 2025 is a draft, the finalized 2025 stands and with it what it froze: the statement of 2026
     # carries the payments over (700,00 caught up, 600,00 left out; #1067, the standing statement). Once the correction is
-    # finalized, 2025 is superseded and with it what it froze: the statement of 2026 has the correction before it, which
-    # counts by value date, so it carries nothing over and counts the 600,00 received in 2026 by value date alone.
+    # finalized, 2025 is superseded and with it what it froze, and the placement decides (#1118): the payment of 700,00
+    # received on 28.12.2025 for January 2026 was left to a later period by the root of 2025 (assigned month), so it is
+    # carried by 2026, not counted by the correction of 2025; the 600,00 received in 2026 (credited by the root, held by
+    # nobody now) are counted by 2026 by value date. 2026 shows 1.300,00 = all that was received, 2025' shows nothing of it:
+    # before, the 700,00 were credited by no statement.
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
     payments = [('600.00', HV, 'IN', '2026-01-05', (2025, 12), False), ('700.00', HV, 'IN', '2025-12-28', (2026, 1), False)]
@@ -813,7 +838,7 @@ async def test_a_statements_credits_stop_counting_when_its_correction_is_finaliz
     assert correction.status_code == 201, correction.text
     assert await _derived(api, run_2026) == {w['anna']: '700.00'}
     await _finalize_statement(api, correction.json()['id'])
-    assert await _derived(api, run_2026) == {w['anna']: '600.00'}
+    assert await _derived(api, run_2026) == {w['anna']: '1300.00'}
 
 
 @pytest.mark.asyncio
@@ -979,10 +1004,16 @@ async def test_a_finalized_year_that_cannot_be_reproduced_from_the_payments_refu
     w = await _single_unit_weg(api, seed_data, reserve='0.00')
     await _finalized_2025(api, w, payments, credited)
     run_2026 = await _next_statement_run(api, w)
-    requests = [(f'/api/weg-settlements/{run_2026}/paid-advances-derived', {})]
+    # The figure, the roster of the statement and the calculation read the same record, so all three refuse (#1118).
+    requests = [(f'/api/weg-settlements/{run_2026}/paid-advances-derived', {}), (f'/api/weg-settlements/{run_2026}/input-owners', {})]
     if computes:
-        requests.append((f'/api/weg-settlements/{run_2026}/compute', {'json': await _statement_values(api, run_2026)}))
+        requests.append((f'/api/weg-settlements/{run_2026}/compute', {'json': {'paid_advances': []}}))
     for path, arguments in requests:
+        if path.endswith('input-owners'):
+            response = await api.get(path)
+            assert response.status_code == 422, response.text
+            assert response.json()['detail']['code'] == 'weg_previous_year_payments_mismatch'
+            continue
         response = await api.post(path, **arguments)
         assert response.status_code == 422, response.text
         detail = response.json()['detail']

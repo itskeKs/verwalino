@@ -1404,8 +1404,11 @@ async def test_weg_balance_reads_booked_payments_and_freezes_them(client_a_admin
     frozen_pdf = (await api.get(f'/api/weg-settlements/{run}/pdf')).content
     await payment('500.00')
     await payment('8000.00', direction='OUT')
+    # The 500,00 and the 8.000,00 outgoing, booked after the statement was finalized with a value date of its year, are
+    # no part of it: the first period without a finalized statement credits them once (#1002), so the figure derived for the
+    # finalized run stays what it froze.
     derived = (await api.post(f'/api/weg-settlements/{run}/paid-advances-derived')).json()
-    assert next(row['paid_total'] for row in derived if row['owner_profile_id'] == w['owner_a']) == '-100.00'
+    assert next(row['paid_total'] for row in derived if row['owner_profile_id'] == w['owner_a']) == '7400.00'
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']

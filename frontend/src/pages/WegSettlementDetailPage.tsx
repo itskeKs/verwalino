@@ -2,6 +2,7 @@ import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { FinancialCorrectionControls, PlanSuccessorSelector } from "../components/FinancialCorrectionControls";
+import { placementRefusal } from "../lib/correctionDraft";
 import { CorrectionDraftLink } from "../components/CorrectionDraftLink";
 import { correctionDraftRefusal } from "../lib/correctionDraft";
 /**
@@ -172,7 +173,7 @@ export function WegSettlementDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  // The draft that a refused finalization names (#1117); shown only while its refusal text is the one on the page.
+  // The draft that a refused finalization (#1117) or placement (#1118) names; shown only while its refusal text is the one on the page.
   const [correctionDraft, setCorrectionDraft] = useState<{ message: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
@@ -192,13 +193,20 @@ export function WegSettlementDetailPage() {
     Promise.all([getWegRun(runId), listProperties(), listOwnerProfiles(), listPersons()])
       .then(async ([r, pr, op, per]) => {
         if (!active) return;
-        const inputOwners: unknown = r.status === "draft" ? await getWegInputOwners(runId) : [];
+        let inputOwners: unknown = [];
+        let refusal: ReturnType<typeof placementRefusal> = null;
+        if (r.status === "draft") {
+          // The roster reads the payment placement, which refuses a statement that cannot be built on an older one (#1118): the
+          // draft still opens, with the refusal where the calculation shows it, so that it can be deleted or given its Datengrundlage.
+          try { inputOwners = await getWegInputOwners(runId); } catch (err) { refusal = placementRefusal(err); if (!refusal) throw err; }
+        }
         if (!active) return;
         if (!Array.isArray(inputOwners) || !inputOwners.every((id: unknown) => typeof id === "string")) {
           throw new Error("Eigentümerliste hat ein ungültiges Format. Bitte erneut laden.");
         }
         setRun(r); setProperties(pr); setOwnerProfiles(op); setPersons(per);
         setPaidOwners(inputOwners);
+        if (refusal) { setActionError(refusal.message); setCorrectionDraft(refusal.draftId ? { message: refusal.message, id: refusal.draftId } : null); }
       })
       .catch((err) => { if (active) setError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)); })
       .finally(() => { if (active) setLoading(false); });
@@ -255,6 +263,8 @@ export function WegSettlementDetailPage() {
         setActionError(err instanceof ApiError ? err.message : String(err));
         setCorrectionDraft(correctionDraftRefusal(err));
         if (err instanceof ApiError) noteCostPayments(err);
+        const refused = placementRefusal(err);
+        if (refused?.draftId) setCorrectionDraft({ message: refused.message, id: refused.draftId });
       }
     } finally {
       if (pageGeneration.current === current) setBusy(false);

@@ -78,16 +78,17 @@ class CoverageDeclarationRepository(TenantRepository[CoverageDeclaration]):
             # function that says which payments it counts; after a year counted by the assigned month (#907) a payer
             # whose payments that year credited is left out of it, one with a payment caught up from that year belongs
             # to the statement as well, for the same reason.
+            is_run = getattr(subject, '__tablename__', None) == 'settlement_run'
             scope_id = (await self._session.scalar(text(
                 "SELECT scope_id FROM accounting_scope_binding WHERE organization_id=:org AND settlement_run_id=:run"),
-                {"org": self._org_id, "run": subject.id}) if getattr(subject, '__tablename__', None) == 'settlement_run'
-                else subject.scope_id)
+                {"org": self._org_id, "run": subject.id}) if is_run else subject.scope_id)
             years = WegPaymentYearRepository(self._session, self._org_id)
             previous = await years.previous_statement(subject.property_id, scope_id, subject.period_start)
             record = await years.payment_record(
                 subject.property_id, subject.period_start, subject.period_end,
                 previous=previous if previous is not None and previous.by_assigned_month else None,
-                unit_owners=unit_owners, plan_soll={})
+                unit_owners=unit_owners, plan_soll={}, scope_id=scope_id, mandate_id=subject.management_mandate_id,
+                run_id=subject.id if is_run else subject.run_id)
             owners.update(str(i) for i in record.payers)
         return owners
 

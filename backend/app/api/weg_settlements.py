@@ -662,7 +662,7 @@ async def derive_paid_advances_route(
         raise HTTPException(status_code=404, detail="WEG-Jahresabrechnung not found")
     
     result = await svc.derive_paid_advances(
-        run.economic_plan_id, run.period_start.year, run.period_start, run.period_end)
+        run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, run_id=run.id)
     return [
         PaidAdvancesResult(
             owner_profile_id=str(r.owner_profile_id),

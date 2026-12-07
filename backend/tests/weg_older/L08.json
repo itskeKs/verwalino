@@ -1,0 +1,50 @@
+[
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.17.0",
+  "finalized_at": "2026-01-20T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 0,
+  "payload": {
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "L08",
+  "superseded_by_id": null,
+  "year": 2025
+ },
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.17.0",
+  "finalized_at": "2026-12-20T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 0,
+  "payload": {
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2026-01-01",
+   "2026-12-31"
+  ],
+  "row": "L08",
+  "superseded_by_id": null,
+  "year": 2026
+ }
+]
