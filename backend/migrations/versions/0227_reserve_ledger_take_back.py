@@ -19,7 +19,7 @@ untouched. After this revision a counter-entry (`reverses_entry_id`) is accepted
   skipped for such a row). A counter-entry of an entry that is taken back to zero is refused (`reserve_correction_already_zero`).
   The funding invariants of the cost chain stay, through `reserve_funded_amount()` (0149), which counts the entries of every run:
   the net funding of the chain does not fall below 0,00 EUR (`reserve_adjustment_exceeds_withdrawals`) and does not rise above the
-  gross amount of the chain's current confirmed cost entry (`reserve_payout_evidence_required`).
+  gross amount of the chain's countable cost entry, its last confirmed item (`reserve_payout_evidence_required`).
 * the **unit contribution** counter-entry is checked as before (cap, remaining amount, restoration).
 
 The audit event of a take-back is `reserve.override_reversed`. Its `payload_diff.reason` is a copy of the entry's reason, like that of
@@ -54,6 +54,17 @@ LISTED = """EXISTS(SELECT 1 FROM public.settlement_run r WHERE r.organization_id
             AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
             AND r.period_start=original_run.period_start AND r.period_end=original_run.period_end
             AND r.snapshot_payload->'reserve_ledger'->'entries' @> jsonb_build_array(jsonb_build_object('id',original.id::text)))"""
+
+# The countable item of a cost chain: its last CONFIRMED item (app/repositories/cost_chain.py, issue #991; copied here as the
+# revision's own frozen text). `c` is the cost item the condition is about.
+COUNTABLE = """(c.status='confirmed' AND (c.superseded_by_id IS NULL OR NOT EXISTS (
+              WITH RECURSIVE later(id,status,next_id) AS (
+                SELECT n.id,n.status,n.superseded_by_id FROM public.cost_entry n
+                 WHERE n.organization_id=c.organization_id AND n.id=c.superseded_by_id
+                UNION
+                SELECT n.id,n.status,n.superseded_by_id FROM later JOIN public.cost_entry n
+                  ON n.organization_id=c.organization_id AND n.id=later.next_id)
+              SELECT 1 FROM later WHERE later.status='confirmed')))"""
 
 # Each text is replaced exactly once in the stored function text; `downgrade()` replaces it back.
 REPLACEMENTS = {
@@ -121,8 +132,7 @@ REPLACEMENTS = {
             JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
             WHERE c.organization_id=NEW.organization_id
           ) SELECT min(c.gross_amount) INTO gross FROM public.cost_entry c
-            WHERE c.organization_id=NEW.organization_id AND c.id IN (SELECT id FROM cost_chain)
-              AND c.status='confirmed' AND c.superseded_by_id IS NULL;
+            WHERE c.organization_id=NEW.organization_id AND c.id IN (SELECT id FROM cost_chain) AND {COUNTABLE};
           IF gross IS NOT NULL AND funded+delta>gross THEN
             RAISE EXCEPTION 'Reserve take-back would exceed the confirmed cost amount'
               USING ERRCODE='23514',CONSTRAINT='reserve_payout_evidence_required'; END IF;

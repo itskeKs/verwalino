@@ -16,6 +16,7 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
+from app.repositories.cost_entry_repo import CostEntryRepository
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
 from app.engine.reserve_ledger import monthly_reserve_entries
 
@@ -192,20 +193,16 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
     async def current_cost_gross(self, cost_id):
-        """The gross amount of the confirmed, current cost entry of the chain `cost_id` belongs to (the chain has one); None where it has none.
+        """The gross amount of the countable item of the cost chain `cost_id` belongs to (`cost_chain`, #991); None where nothing counts.
 
-        The chain follows the corrections in both directions, as `reserve_funded_amount` does, so that an entry written
-        against a cost entry that was corrected since still answers to the cost entry that stands now.
+        The countable item is the last confirmed one, so that an entry written against a cost entry that was corrected since
+        answers to the item that stands now. `guard_reserve_ledger()` (0227) reads the same rule from its own frozen copy.
         """
-        return await self._session.scalar(text("""WITH RECURSIVE cost_chain AS (
-              SELECT c.id,c.superseded_by_id FROM cost_entry c WHERE c.organization_id=:org AND c.id=:cost
-              UNION
-              SELECT c.id,c.superseded_by_id FROM cost_entry c
-              JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
-              WHERE c.organization_id=:org
-            ) SELECT min(c.gross_amount) FROM cost_entry c WHERE c.organization_id=:org AND c.id IN (SELECT id FROM cost_chain)
-              AND c.status='confirmed' AND c.superseded_by_id IS NULL"""),
-            {'org': self._org_id, 'cost': cost_id})
+        counted = (await CostEntryRepository(self._session, self._org_id).counted_entry_ids([cost_id])).get(cost_id)
+        if counted is None:
+            return None
+        return await self._session.scalar(select(CostEntry.gross_amount).where(
+            CostEntry.organization_id == self._org_id, CostEntry.id == counted))
 
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,

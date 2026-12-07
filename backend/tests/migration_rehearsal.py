@@ -60,6 +60,7 @@ def project_reserve_take_backs(connection):
     connection.execute(text("""
         DO $$ DECLARE previous text := current_setting('row_security'); BEGIN
           PERFORM set_config('row_security', 'off', true);
+          SET CONSTRAINTS ALL IMMEDIATE;
           ALTER TABLE public.reserve_ledger_entry DISABLE TRIGGER guard_reserve_ledger;
           DELETE FROM public.reserve_ledger_entry e WHERE e.reverses_entry_id IS NOT NULL AND (
             EXISTS(SELECT 1 FROM public.reserve_ledger_entry o WHERE o.organization_id=e.organization_id
@@ -73,6 +74,7 @@ def project_reserve_take_backs(connection):
                   public.financial_scope_id(r.organization_id,'settlement_run',r.id),
                   public.financial_scope_id(e.organization_id,'settlement_run',p.id),
                   r.management_mandate_id,p.management_mandate_id)));
+          SET CONSTRAINTS ALL IMMEDIATE;
           ALTER TABLE public.reserve_ledger_entry ENABLE ALWAYS TRIGGER guard_reserve_ledger;
           PERFORM set_config('row_security', previous, true);
         END $$"""))
