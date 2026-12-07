@@ -20,8 +20,14 @@ untouched. After this revision a counter-entry (`reverses_entry_id`) is accepted
   The funding invariants of the cost chain stay, through `reserve_funded_amount()` (0149), which counts the entries of every run:
   the net funding of the chain does not fall below 0,00 EUR (`reserve_adjustment_exceeds_withdrawals`) and does not rise above the
   gross amount the entry was checked against (`reserve_payout_evidence_required`): the larger of the gross amount of the item the
-  entry names and that of the chain's countable cost entry, its last confirmed item. A later correction of the Kostenbeleg's gross
-  amount therefore cannot leave a withdrawal and the positive correction that relies on it each refusing the take-back of the other.
+  entry names and that of the chain's countable cost entry, its last confirmed item. A correction of the Kostenbeleg's gross
+  amount that comes after the entries does not trap them. One case stays open: a positive adjustment written after the gross
+  amount was lowered, against the lowered item, while the funding already exceeds that item's gross amount, names the lowered item
+  and keeps the lower bound for its own take-back (item 1.000,00 EUR, withdrawal 100,00, item corrected to 80,00, adjustment +30,00:
+  the take-back of the +30,00 is refused with at most 10,00 EUR, that of the withdrawal with 30,00 EUR). The guard cannot tell this
+  from an out-of-order take-back without the funding the entry was written on top of, which the table does not keep. The ways out
+  today: finalize the entries as a correction of their own, or raise the gross amount by a cost correction, take both back and
+  correct the invoice down again.
 * the **unit contribution** counter-entry is checked as before (cap, remaining amount, restoration).
 
 The audit event of a take-back is `reserve.override_reversed`. Its `payload_diff.reason` is a copy of the entry's reason, like that of

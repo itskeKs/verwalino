@@ -5623,7 +5623,7 @@ async def rows_of(query, **params):
 @pytest.mark.asyncio
 async def test_a_teil_abrechnungskreis_with_its_own_reserve_takes_back_its_corrections_through_the_api(
         migrator_session, app_rw_session, worker_tenant, scope_seed):
-    """Row (f) with the figures of rows (a) to (c): the statements are rows at the database (no fixture computes a Teil-Abrechnungskreis
+    """Row (f) with the figures of rows (a) and (b): the statements are rows at the database (this test does not calculate a Teil-Abrechnungskreis
     statement), every Kostenbeleg, Beschluss, correction and take-back goes through the API with the guard enabled.
 
     The finalized statement of the Teil-Abrechnungskreis has a correction draft; K 1.000,00 € is bound to the Teil-Abrechnungskreis. Endbestand
@@ -5680,3 +5680,227 @@ async def test_a_teil_abrechnungskreis_with_its_own_reserve_takes_back_its_corre
     count = "SELECT count(*) FROM reserve_ledger_entry WHERE settlement_run_id=CAST(:run AS uuid)"
     assert [(await rows_of(count, run=run))[0][0] for run in (str(whole), root, draft)] == [0, 0, 6]
     assert tuple((await rows_of(frozen, run=str(whole)))[0]) == whole_before
+
+
+# ---------------------------------------------------------------------------
+# A Teil-Abrechnungskreis with its own reserve, built entirely through the API (#1143, row f)
+#
+# One property whose only Abrechnungskreis is a Teil-Abrechnungskreis (not the whole property) with unit 1 and its owner Anna; her
+# account, plans, payments, Kostenbeleg, statements and corrections are all bound to it by the product's own routes. Nothing is a row
+# written at the database: the guard of `reserve_ledger_entry` decides every entry and take-back.
+# ---------------------------------------------------------------------------
+async def teil_post(api, path, payload, **kwargs):
+    answer = await api.post(path, json=payload, **kwargs)
+    assert answer.status_code == 201, (path, answer.status_code, answer.text)
+    return answer.json()
+
+
+async def teil_world(api, seed):
+    """The Teil-Abrechnungskreis: property, unit 1 (MEA 1000 of 1000), owner Anna, the scope with the administrator's grants, its account."""
+    from uuid import uuid4
+    prop = await teil_post(api, '/api/properties', {'name': 'WEG Teilkreis', 'management_type': 'WEG', 'mea_denominator': 1000})
+    unit = await teil_post(api, '/api/units', {'property_id': prop['id'], 'number': '1', 'usage_type': 'WOHNUNG', 'area': '70', 'mea': '1000'})
+    person = await teil_post(api, '/api/persons', {'first_name': 'Anna', 'last_name': 'Albers'})
+    owner = await teil_post(api, '/api/owner-profiles', {'person_id': person['id']})
+    await teil_post(api, '/api/ownership', {'unit_id': unit['id'], 'owner_profile_id': owner['id'], 'valid_from': '2020-01-01'})
+    scope = await teil_post(api, '/api/accounting-scopes', {
+        'property_id': prop['id'], 'scope_type': 'WEG', 'label': 'Teil-Abrechnungskreis', 'valid_from': '2020-01-01',
+        'whole_property': False, 'units': [{'unit_id': unit['id'], 'owner_profile_id': owner['id']}]},
+        headers={'Idempotency-Key': str(uuid4())})
+    await teil_post(api, f"/api/accounting-scopes/{scope['id']}/grants", {
+        'user_id': str(seed['user_a_admin_id']), 'capabilities': ['read', 'prepare', 'confirm', 'approve'],
+        'reason': 'Synthetic Teil-Abrechnungskreis'}, headers={'Idempotency-Key': str(uuid4())})
+    bank = await teil_post(api, '/api/bank-accounts', {'property_id': prop['id'], 'account_type': 'LAUFEND',
+        'iban': 'DE89370400440532013000', 'label': 'WEG Giro', 'accounting_scope_id': scope['id']})
+    return {'property': prop['id'], 'u1': unit['id'], 'owner_a': owner['id'], 'scope': scope['id'], 'bank_giro': bank['id']}
+
+
+async def teil_plan(api, w, year, *, administration, reserve):
+    """A finalized plan of the Teil-Abrechnungskreis: Gartenpflege 4.000,00 €, Verwalter `administration`, reserve part `reserve`."""
+    plan = await teil_post(api, '/api/economic-plans', {'property_id': w['property'], 'plan_year': year,
+        'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31', 'accounting_scope_id': w['scope']})
+    values = {'planned_costs': [
+        {'category_code': 'GARTENPFLEGE', 'label': 'Gartenpflege', 'planned_amount': '4000.00', 'cost_group': 'UMLAGEFAEHIG'},
+        {'category_code': 'WEG_VERWALTERKOSTEN', 'label': 'Verwalter', 'planned_amount': administration, 'cost_group': 'NICHT_UMLAGEFAEHIG'}],
+        'reserve_contribution_total': reserve}
+    await attest_fixture(api, 'economic_plan', plan['id'], values)
+    finalized = await api.post(f"/api/economic-plans/{plan['id']}/finalize", json=values)
+    assert finalized.status_code == 200, finalized.text
+    return plan['id']
+
+
+async def teil_payment(api, w, amount, kind, when):
+    payment = await teil_post(api, '/api/payments', {'bank_account_id': w['bank_giro'], 'direction': 'IN', 'amount': amount,
+        'value_date': when, 'payment_type': kind, 'period_year': int(when[:4]), 'period_month': int(when[5:7]),
+        'owner_profile_id': w['owner_a']})
+    booked = await api.post(f"/api/payments/{payment['id']}/book")
+    assert booked.status_code == 200, booked.text
+    return payment['id']
+
+
+def teil_values(w, *costs):
+    """The data basis of a statement: Anna's paid advance is read from the bookings; each Kostenbeleg is declared „im Jahr nicht gezahlt“."""
+    return {'paid_advances': [{'owner_profile_id': w['owner_a'], 'paid_total': '0.00'}],
+            **({'cost_payments': [{'cost_entry_id': cost} for cost in costs]} if costs else {})}
+
+
+async def teil_statement(api, w, plan, year, *costs, finalize=True):
+    run = (await teil_post(api, '/api/weg-settlements', {'property_id': w['property'], 'economic_plan_id': plan,
+        'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31'}))['id']
+    if finalize:
+        await teil_finalize(api, w, run, *costs)
+    return run
+
+
+async def teil_finalize(api, w, run, *costs):
+    await attest_fixture(api, 'settlement', run, teil_values(w, *costs))
+    answer = await api.post(f'/api/weg-settlements/{run}/finalize', json=teil_values(w, *costs))
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def teil_paid(api, w, run):
+    shown = (await api.get(f'/api/weg-settlements/{run}')).json()
+    return Decimal(next(row['paid'] for row in shown['owner_results'] if row['owner_profile_id'] == w['owner_a']))
+
+
+@pytest.mark.asyncio
+async def test_a_teil_abrechnungskreis_finalizes_its_correction_draft_with_the_figures_it_corrects_after_the_take_backs(
+        worker_tenant, migrator_session, app_rw_session):
+    """Rows (a) to (c) of the issue in a Teil-Abrechnungskreis with its own reserve, all through the API with the guard enabled.
+
+    Hand figures: Anna's Soll 12.000,00 € (Gartenpflege 4.000,00 + Verwalter 8.000,00, no reserve part), Hausgeld 11.000,00 € and
+    Rücklagenanteil 1.000,00 € booked in 2025: paid 12.000,00 €, Endbestand 0,00 €. The Kostenbeleg K of 1.000,00 € is confirmed after that
+    and declared „im Jahr nicht gezahlt“. On the correction draft: W 100 -> -100,00, A -50 -> -150,00, A +30 -> -120,00; take back -50:
+    -70,00; W refused „(30,00 €)“; +30: -100,00; W: 0,00. The draft keeps its six rows (no deletion), finalizes with paid 12.000,00 € and
+    Endbestand 0,00 € like the statement it corrects, and 2026 (Hausgeld 12.000,00 €) opens and closes at 0,00 € and finalizes.
+    """
+    api, seed = worker_tenant
+    from tests.test_weg_standing_statement import correction
+    w = await teil_world(api, seed)
+    plan = await teil_plan(api, w, 2025, administration='8000.00', reserve='0.00')
+    await teil_payment(api, w, '11000.00', 'HAUSGELD_VORSCHUSS', '2025-02-01')
+    await teil_payment(api, w, '1000.00', 'RUECKLAGENANTEIL', '2025-02-01')
+    root = await teil_statement(api, w, plan, 2025)
+    assert await teil_paid(api, w, root) == Decimal('12000.00')
+    assert (await ledger_of(api, root))['closing_balance'] == '0.00'
+    category = await migrator_session.scalar(text("SELECT id FROM cost_category WHERE code='GARTENPFLEGE' AND plan_version=1"))
+    await migrator_session.commit()
+    cost = await teil_post(api, '/api/cost-entries', {
+        'accounting_scope_id': w['scope'], 'property_id': w['property'], 'cost_category_id': str(category),
+        'invoice_date': '2025-06-01', 'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31', 'gross_amount': '1000.00',
+        'document_number': 'Dachrinne', 'tenant_apportionable': 'UMLAGEFAEHIG'})
+    assert (await api.post(f"/api/cost-entries/{cost['id']}/confirm")).status_code == 200
+    w['cost'], w['ce_garten'] = cost['id'], cost['id']
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    draft = await correction(api, root)
+    frozen = "SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:run AS uuid)"
+    root_before = tuple((await rows_of(frozen, run=root))[0])
+    pdf_before = (await api.get(f'/api/weg-settlements/{root}/pdf')).content
+
+    assert (await ledger_of(api, draft))['closing_balance'] == '0.00'
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    negative = await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-120.00', Decimal('120.00'))
+    assert [row['can_take_back'] for row in own_rows(await ledger_of(api, draft))] == [True, True, True]
+    assert (await take_back(api, draft, negative)).status_code == 201
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-70.00', Decimal('70.00'))
+    refused = await take_back(api, draft, withdrawal)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', 'message': exceeds_sentence('30,00 €')}
+    assert (await take_back(api, draft, positive)).status_code == 201
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-100.00', Decimal('100.00'))
+    assert (await take_back(api, draft, withdrawal)).status_code == 201
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
+    assert await funding_of(app_rw_session, seed, w['cost']) == Decimal('0.00')
+    assert len(own_rows(ledger)) == 6 and not any(row['can_take_back'] for row in own_rows(ledger))
+
+    # Row (c): the draft keeps its rows, so it is not deleted; it finalizes with the figures of the statement it corrects.
+    shown = (await api.get(f'/api/weg-settlements/{draft}')).json()
+    assert shown['delete_restriction']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    deleted = await api.delete(f'/api/weg-settlements/{draft}')
+    assert deleted.status_code == 409 and deleted.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert (await teil_finalize(api, w, draft, cost['id']))['status'] == 'finalized'
+    assert await teil_paid(api, w, draft) == await teil_paid(api, w, root) == Decimal('12000.00')
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total'], ledger['frozen']) == ('0.00', '0.00', '0.00', True)
+    assert len(own_rows(ledger)) == 6 and not any('can_take_back' in row for row in ledger['entries'])
+    # The statement it corrects is as it was, byte for byte.
+    assert tuple((await rows_of(frozen, run=root))[0]) == root_before
+    assert (await api.get(f'/api/weg-settlements/{root}/pdf')).content == pdf_before
+
+    # The year after starts from the Endbestand of the finalized correction and finalizes.
+    plan_2026 = await teil_plan(api, w, 2026, administration='8000.00', reserve='0.00')
+    await teil_payment(api, w, '12000.00', 'HAUSGELD_VORSCHUSS', '2026-02-01')
+    run_2026 = await teil_statement(api, w, plan_2026, 2026, cost['id'], finalize=False)
+    await attest_fixture(api, 'settlement', run_2026, teil_values(w, cost['id']))
+    computed = await api.post(f'/api/weg-settlements/{run_2026}/compute', json=teil_values(w, cost['id']))
+    assert computed.status_code == 200, computed.text
+    later = await ledger_of(api, run_2026)
+    assert (later['opening_balance'], later['closing_balance']) == ('0.00', '0.00')
+    assert (await teil_finalize(api, w, run_2026, cost['id']))['status'] == 'finalized'
+
+
+@pytest.mark.asyncio
+async def test_a_unit_contribution_correction_of_a_teil_abrechnungskreis_is_reduced_restored_and_taken_back_through_the_api(
+        worker_tenant, migrator_session):
+    """A Zuführungskorrektur (full, partial, restored) of the correction draft of a Teil-Abrechnungskreis, through the API.
+
+    Hand figures: the plan has costs of 7.000,00 € (Gartenpflege 4.000,00, Verwalter 3.000,00) and a reserve part of 6.000,00 € (Soll 13.000,00 €),
+    so of the Hausgeld of 1.300,00 € booked on 01.02.2025 the reserve share is 6.000 / 13.000 x 1.300 = 600,00 €. The manager assigned 100,00 € of
+    that payment to the reserve before the plan existed, so the Endbestand E of the statement is 100,00 € and unit 1 has a headroom of
+    600,00 - 100,00 = 500,00 €. The correction draft: +100,00 -> E + 100 = 200,00; reduced to 40,00 (counter-entry -60,00): 140,00; restored
+    to 100,00 (+60,00): 200,00; „Korrektur löschen“ (-100,00): E = 100,00, headroom 500,00 again. The draft finalizes with E and the following
+    year opens at E.
+    """
+    api, seed = worker_tenant
+    from tests.test_weg_standing_statement import correction
+    w = await teil_world(api, seed)
+    cash = await teil_payment(api, w, '1300.00', 'HAUSGELD_VORSCHUSS', '2025-02-01')
+    # A draft Vermögensbericht of the period carries the manual assignment; the plan is finalized after it, as in the reduction tests.
+    report = (await teil_post(api, '/api/weg-settlements/asset-reports', {
+        'property_id': w['property'], 'accounting_scope_id': w['scope'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'}))['id']
+    assigned = await api.post(f'/api/weg-settlements/{report}/reserve-ledger/overrides', json={
+        'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': '100.00', 'reason': 'Partial cash assignment'})
+    assert assigned.status_code == 201, assigned.text
+    plan = await teil_plan(api, w, 2025, administration='3000.00', reserve='6000.00')
+    root = await teil_statement(api, w, plan, 2025)
+    draft = await correction(api, root)
+
+    def headroom(ledger):
+        return next(unit['remaining'] for unit in ledger['contribution_headroom'] if unit['unit_id'] == w['u1'])
+    path = f'/api/weg-settlements/{draft}/reserve-ledger'
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], headroom(ledger)) == ('100.00', '500.00')
+    added = await api.post(path + '/overrides', json={'component': 'CONTRIBUTION', 'unit_id': w['u1'], 'amount': '100.00', 'reason': 'Abgeglichen'})
+    assert added.status_code == 201, added.text
+    entry = added.json()['id']
+    ledger = await ledger_of(api, draft)
+    assert ledger['closing_balance'] == '200.00'
+    assert next(row for row in own_rows(ledger) if row['id'] == entry)['can_take_back'] is True
+    reduced = await api.post(f'{path}/overrides/{entry}/reduce', json={'reduced_to': '40.00', 'reason': 'Teilweise'})
+    assert reduced.status_code == 201, reduced.text
+    assert (await ledger_of(api, draft))['closing_balance'] == '140.00'
+    restored = await api.post(f'{path}/overrides/{entry}/reduce', json={'reduced_to': '100.00', 'reason': 'Wiederhergestellt'})
+    assert restored.status_code == 201, restored.text
+    assert (await ledger_of(api, draft))['closing_balance'] == '200.00'
+    assert [Decimal(row['amount']) for row in await counters_of(api, draft, entry)] == [Decimal('-60.00'), Decimal('60.00')]
+    taken = await take_back(api, draft, entry)
+    assert taken.status_code == 201, taken.text
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], headroom(ledger)) == ('100.00', '500.00')
+    assert [Decimal(row['amount']) for row in await counters_of(api, draft, entry)] == [Decimal('-60.00'), Decimal('60.00'), Decimal('-100.00')]
+    assert len(await audit_events(migrator_session, draft, 'reserve.contribution_reduced')) == 2
+    assert len(await audit_events(migrator_session, draft, 'reserve.contribution_restored')) == 1
+    assert await audit_events(migrator_session, draft, 'reserve.override_reversed') == []
+    # The correction finalizes with the Endbestand of the statement it corrects, and the following year opens at it.
+    await teil_finalize(api, w, draft)
+    assert (await ledger_of(api, draft))['closing_balance'] == '100.00'
+    plan_2026 = await teil_plan(api, w, 2026, administration='3000.00', reserve='6000.00')
+    run_2026 = await teil_statement(api, w, plan_2026, 2026, finalize=False)
+    await attest_fixture(api, 'settlement', run_2026, teil_values(w))
+    computed = await api.post(f'/api/weg-settlements/{run_2026}/compute', json=teil_values(w))
+    assert computed.status_code == 200, computed.text
+    assert (await ledger_of(api, run_2026))['opening_balance'] == '100.00'
