@@ -2,8 +2,9 @@ import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { FinancialCorrectionControls, PlanSuccessorSelector } from "../components/FinancialCorrectionControls";
+import { placementRefusal } from "../lib/correctionDraft";
 import { CorrectionDraftLink } from "../components/CorrectionDraftLink";
-import { isPlacementRefusal, namedCorrectionDraft } from "../lib/correctionDraft";
+import { correctionDraftRefusal } from "../lib/correctionDraft";
 /**
  * WEG-Jahresabrechnung detail (M4): reserve inputs, compute, finalize, PDF.
  * Per-owner breakdown with Abrechnungsspitze (Ist - Soll, WEMoG) highlighted.
@@ -193,11 +194,11 @@ export function WegSettlementDetailPage() {
       .then(async ([r, pr, op, per]) => {
         if (!active) return;
         let inputOwners: unknown = [];
-        let refusal: ApiError | null = null;
+        let refusal: ReturnType<typeof placementRefusal> = null;
         if (r.status === "draft") {
           // The roster reads the payment placement, which refuses a statement that cannot be built on an older one (#1118): the
           // draft still opens, with the refusal where the calculation shows it, so that it can be deleted or given its Datengrundlage.
-          try { inputOwners = await getWegInputOwners(runId); } catch (err) { if (isPlacementRefusal(err)) refusal = err; else throw err; }
+          try { inputOwners = await getWegInputOwners(runId); } catch (err) { refusal = placementRefusal(err); if (!refusal) throw err; }
         }
         if (!active) return;
         if (!Array.isArray(inputOwners) || !inputOwners.every((id: unknown) => typeof id === "string")) {
@@ -205,7 +206,7 @@ export function WegSettlementDetailPage() {
         }
         setRun(r); setProperties(pr); setOwnerProfiles(op); setPersons(per);
         setPaidOwners(inputOwners);
-        if (refusal) { setActionError(refusal.message); setCorrectionDraft(namedCorrectionDraft(refusal)); }
+        if (refusal) { setActionError(refusal.message); setCorrectionDraft(refusal.draftId ? { message: refusal.message, id: refusal.draftId } : null); }
       })
       .catch((err) => { if (active) setError(err instanceof ApiError ? (err.status === 401 ? "Nicht authentifiziert." : err.message) : String(err)); })
       .finally(() => { if (active) setLoading(false); });
@@ -260,8 +261,10 @@ export function WegSettlementDetailPage() {
     } catch (err) {
       if (pageGeneration.current === current) {
         setActionError(err instanceof ApiError ? err.message : String(err));
-        setCorrectionDraft(namedCorrectionDraft(err));
+        setCorrectionDraft(correctionDraftRefusal(err));
         if (err instanceof ApiError) noteCostPayments(err);
+        const refused = placementRefusal(err);
+        if (refused?.draftId) setCorrectionDraft({ message: refused.message, id: refused.draftId });
       }
     } finally {
       if (pageGeneration.current === current) setBusy(false);
