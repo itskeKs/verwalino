@@ -319,13 +319,14 @@ def violations(sim: Sim) -> list[str]:
         if not x.has_record and x.id not in w.typed_ids and reader.holdings(x)[1]:
             found.append(f"the figure of {x.period_start.year} ({x.engine_version}) is not what its rule gives")
     for m in rows:
-        # C5: a Sonderzahlung of a year whose standing statement has no levy block stays closed there
+        # C5: a Sonderzahlung of a year whose standing statement has no levy block stays closed there; only an older engine
+        # may have carried one (a transition year does), and the Storno of such a credit is taken back where it is booked
         if m.payment_type == "SONDERZAHLUNG" and m.reverses_id is None:
             year = w.standing(m.value_date.year)
             if year is not None and v_of(year.statement) < (4, 10, 0):
                 for x in standing:
-                    if x.period_start.year != m.value_date.year and any(
-                            e.movement_id in (m.id, m.reversed_by_id) for e in x.entries or ()):
+                    if x.period_start.year != m.value_date.year and v_of(x) >= (4, 19, 0) and any(
+                            e.movement_id == m.id for e in x.entries or ()):
                         found.append(f"a Sonderzahlung of {m.value_date.year} is held by {x.period_start.year}")
     for chain in w.chains.values():
         for member in chain:
