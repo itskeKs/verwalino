@@ -212,12 +212,17 @@ async def test_the_feeder_reads_the_payments_of_a_property_once_whatever_the_num
 
     class Session:
         def __init__(self, rows):
-            self.rows, self.statements = rows, 0
+            self.rows, self.queries = rows, []
 
         async def execute(self, statement, params=None):
-            self.statements += 1
-            return SimpleNamespace(all=lambda: self.rows)
+            sql = str(statement)
+            self.queries.append(sql)
+            return SimpleNamespace(all=lambda: self.rows if 'FROM payment p' in sql else [], first=lambda: None)
 
+        async def scalar(self, statement, params=None):
+            self.queries.append(str(statement))
+
+    counts = []
     for owners, payments in ((2, 1), (60, 12)):
         rows = []
         for index in range(owners):
@@ -227,6 +232,11 @@ async def test_the_feeder_reads_the_payments_of_a_property_once_whatever_the_num
                 rows.append(row)
         session = Session(rows)
         record = await WegPaymentYearRepository(session, uuid.uuid4()).payment_record(
-            uuid.uuid4(), date(2026, 1, 1), date(2026, 12, 31), previous=None, unit_owners={}, plan_soll={})
-        assert session.statements == 1
+            uuid.uuid4(), date(2026, 1, 1), date(2026, 12, 31), previous=None, unit_owners={}, plan_soll={},
+            scope_id=None, mandate_id=None, run_id=None)
+        # The payments are read once; the statements of the reserve are read once too (#1118): a constant number of reads
+        # however many owners and payments there are.
+        assert sum('FROM payment p' in query for query in session.queries) == 1
+        counts.append(len(session.queries))
         assert (len(record.entries), len(record.payers)) == (owners * payments, owners)
+    assert counts[0] == counts[1]

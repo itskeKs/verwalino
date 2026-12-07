@@ -15,7 +15,7 @@ import psycopg2
 from psycopg2.extras import Json
 
 from tests.test_m4_weg import (
-    SYNC_URL, _compute_statement, _draft_run, _finalize_statement, _owner_payment, _single_unit_weg, _statement_values,
+    SYNC_URL, _compute_statement, _draft_run, _finalize_statement, _owner_payment, _single_unit_weg,
 )
 from tests.weg_record_rows import ROWS, Show
 from tests.weg_record_clock import at, clock as clock  # noqa: F401
@@ -176,6 +176,16 @@ def load_older(run, fixture, anna):
         cursor.execute("ALTER TABLE settlement_run ENABLE TRIGGER USER")
 
 
+def label_new_engine(run):
+    """Label a statement of this engine as the next engine (m4.19.0) will: the rule that it never drops a credit follows."""
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE settlement_run DISABLE TRIGGER USER")
+        cursor.execute("UPDATE settlement_run SET engine_version='m4.19.0', "
+                       "snapshot_payload=jsonb_set(snapshot_payload,'{engine_version}','\"m4.19.0\"') WHERE id=%s", (run,))
+        assert cursor.rowcount == 1
+        cursor.execute("ALTER TABLE settlement_run ENABLE TRIGGER USER")
+
+
 class Property:
     """A WEG replayed through the API: the same events as the in-memory world, on the real services."""
 
@@ -187,6 +197,15 @@ class Property:
         self.finalized: dict[int, list[str]] = {}  # year -> the finalized runs of its chain, root first
         self.plans: dict[int, str] = {}
         self.frozen: dict[str, dict] = {}          # run -> what it froze, right after its finalization (GoBD)
+
+    async def park_correction_draft(self, year):
+        """Delete the correction draft of `year` (the statement it corrects stands again); the year it was parked for."""
+        chain = self.runs.get(year, [])
+        if len(chain) > 1 and chain[-1] not in self.finalized.get(year, []):
+            response = await self.api.delete(f"/api/weg-settlements/{chain.pop()}")
+            assert response.status_code == 204, response.text
+            return year
+        return None
 
     def fixture(self, year, index):
         """What the older engine froze, as the code of its commit generated it (`tests/weg_older/generate.py`)."""
@@ -231,14 +250,25 @@ class Property:
             assert response.status_code == 201, response.text
             self.payments[event[3]] = response.json()["id"]
             self.names[response.json()["id"]] = event[3]
+        elif kind == "typed":
+            pass                              # the figure typed in is data of the fixture
         elif kind == "fin":
             clock(at(event[2]))
+            # The application refuses to finalize a year while the year before has a correction draft (#1117); data of an older
+            # engine holds that shape (rows T1, Q3m), so the draft waits out the finalization of the older statement.
+            parked = await self.park_correction_draft(event[1] - 1) if event[3] != "m4.19.0" else None
             run = await self.draft(event[1])
             await _finalize_statement(self.api, run)
             if event[3] != "m4.19.0":
                 load_older(run, self.fixture(event[1], len(self.finalized.get(event[1], []))), anna)
+            elif self.row.new_engine:
+                label_new_engine(run)
             self.finalized.setdefault(event[1], []).append(run)
             self.frozen[run] = await self.freeze(run)
+            if parked is not None:
+                response = await self.api.post(f"/api/settlements/{self.finalized[parked][-1]}/correction")
+                assert response.status_code == 201, response.text
+                self.runs[parked].append(response.json()["id"])
         elif kind == "cor":
             clock(at(event[2]))
             response = await self.api.post(f"/api/settlements/{self.runs[event[1]][-1]}/correction")
@@ -257,7 +287,7 @@ class Property:
             chain = self.finalized[show.year]
             run = chain[show.idx] if show.idx is not None else chain[-1]
         inputs = _inputs(run)
-        entries = {self.names[e["movement_id"]]: e for e in inputs["payment_record"]
+        entries = {self.names[e["movement_id"]]: e for e in inputs.get("payment_record", [])
                    if e["movement_id"] in self.names and e["owner_profile_id"] == anna}
         paid = next((row["paid_total"] for row in inputs["paid_advances"] if row["owner_profile_id"] == anna), "0.00")
         levy = next((row["paid_total"] for row in inputs.get("levy_paid", []) if row["owner_profile_id"] == anna), "0.00")
@@ -274,7 +304,7 @@ async def test_the_guard_rows_through_the_api(client_a_admin, seed_data, clock, 
         await house.replay(event, clock)
     for year, code, named in row.refuses:        # a statement that cannot be built on an older one refuses, naming it
         run = await house.draft(year)
-        response = await api.post(f"/api/weg-settlements/{run}/compute", json=await _statement_values(api, run))
+        response = await api.post(f"/api/weg-settlements/{run}/compute", json={"paid_advances": []})
         assert response.status_code == 422, response.text
         detail = response.json()["detail"]
         assert (detail["code"], detail["previous_period_start"]) == (code, f"{named}-01-01")

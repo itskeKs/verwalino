@@ -144,7 +144,7 @@ async def run(commit, row_id, tree):
     path = HERE / f"{row_id}.json"
     kept = json.loads(path.read_text()) if path.exists() else []
     label = ENGINES[commit]
-    labels = {label} | ({"m4.3.0"} if commit == "9f55d872" else set())     # a figure typed in before m4.4.0 is data
+    labels = {label, f"{label}@{commit}"} | ({"m4.3.0"} if commit == "9f55d872" else set())    # a figure typed in before m4.4.0 is data
     statements = [s for s in kept if s["generated_by"] != commit]
     all_rows, names, chain = [], {}, {}
     typed = False
@@ -161,7 +161,7 @@ async def run(commit, row_id, tree):
             year, month = (vd.year, vd.month) if assigned is ... else assigned
             pid = uuid.uuid5(uuid.NAMESPACE_URL, f"{row_id}/{name}")
             all_rows.append(SimpleNamespace(
-                id=pid, payment_type=KINDS[payment_type], direction=extra.get("direction", "IN"), amount=Decimal(str(amount)),
+                id=pid, payment_type=KINDS[payment_type], direction=extra.get("direction", "IN"), amount=Decimal(str(amount)).quantize(Decimal('0.01')),
                 period_year=year, period_month=month, lease_agreement_id=None, tenant_profile_id=None,
                 owner_profile_id=OWNERS[extra.get("owner", "o")], status="booked", reversed_by_id=None, reverses_id=None,
                 value_date=vd, booked_at=moment(booked)))
@@ -190,7 +190,7 @@ async def run(commit, row_id, tree):
                 paid["o"] = paid["o"] + Decimal("1.00")
                 typed = False
             statements.append({
-                "row": row_id, "year": year, "index": index, "engine_version": engine, "generated_by": commit,
+                "row": row_id, "year": year, "index": index, "engine_version": engine.split("@")[0], "generated_by": commit,
                 "period": [f"{year}-01-01", f"{year}-12-31"], "finalized_at": at.isoformat(), "superseded_by_id": None,
                 "correction_draft_before": next((c for c in corrections.get(year, []) if moment(c) > at), None),
                 "payload": {"paid": {o: str(v) for o, v in paid.items()}, "plan_soll": {o: str(row.soll) + ".00" for o in OWNERS},

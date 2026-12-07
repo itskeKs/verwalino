@@ -136,9 +136,11 @@ class WegPaymentYearRepository:
                 "'levy_paid', r.snapshot_payload->'inputs'->'levy_paid', "
                 "'payment_transition', r.snapshot_payload->'inputs'->'payment_transition') AS text) AS inputs, "
                 f"{chain_root_sql('r.id', 'r.organization_id')} AS chain, {scope_sql('r')} AS scope_id, "
-                "a.whole_property, a.scope_type, r.management_mandate_id "
-                "FROM settlement_run r LEFT JOIN accounting_scope a ON a.organization_id=r.organization_id AND a.id="
-                f"{scope_sql('r')} "
+                "(SELECT a.whole_property FROM accounting_scope a WHERE a.organization_id=r.organization_id AND a.id="
+                f"{scope_sql('r')}) AS whole_property, "
+                "(SELECT a.scope_type FROM accounting_scope a WHERE a.organization_id=r.organization_id AND a.id="
+                f"{scope_sql('r')}) AS scope_type, r.management_mandate_id "
+                "FROM settlement_run r "
                 "WHERE r.organization_id=:org AND r.property_id=:property AND r.status='finalized' "
                 "AND r.run_type='WEG_JAHRESABRECHNUNG' ORDER BY r.period_start, r.finalized_at, r.id"),
                 {"org": self._org_id, "property": property_id})).all()

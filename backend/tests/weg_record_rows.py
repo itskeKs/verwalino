@@ -51,6 +51,8 @@ class Row:
     later: str = ""                 # the columns of #1119 and #1120, as the table gives them
     older: bool = False             # a statement of an older engine: the database case loads a generated fixture
     pr1: bool = True                # main after PR #1068 (the transition year reads the standing member)
+    new_engine: bool = False        # the statements of the new engine are labeled m4.19.0 in the database case, which the
+                                    # application writes only from #1120 on (the rule keeps their credits in their chains)
 
 
 # ---------------------------------------------------------------------------------------------------------------- events
@@ -257,8 +259,8 @@ add("19", "the corrections of the corrected year and of the take-back year keep 
 
 add("20", "a Storno booked at 23:30 UTC on 31.12.2025 is a booking of 01.01.2026 in Berlin",
     (*year_of(2024, dec="p"), fin(2024, "2025-01-20"), *year_of(2025, months=range(1, 12)),
-     storno("p", "2025-12-31T23:30")),
-    (Show(2026, live=True, lands={"q": TAKEN}, paid="-600.00"), Show(2025, live=True, absent=("q",))),
+     storno("p", "2025-12-31T23:30"), fin(2025, "2026-01-10")),
+    (Show(2025, absent=("q",), paid="6600.00"), Show(2026, live=True, lands={"q": TAKEN}, paid="-600.00")),
     later="2026 -600 (with a share: paid 11.000, ledger -1.000, pinned +1.000)")
 
 add("21", "#1002 user check: a payment booked after its year was finalized is credited once, in 2026",
@@ -297,8 +299,8 @@ add("25", "row 23 with a share: the Storno of the share is taken back in 2027",
 
 add("26", "row 20 with a share: a Storno at 23:30 UTC on 31.12.2025 is taken back in 2026",
     (pay("p", R, 1000, "2024-12-10"), pay("hg", H, 11000, "2024-06-01"), fin(2024, "2025-01-20"),
-     pay("hg25", H, 11000, "2025-06-01"), storno("p", "2025-12-31T23:30")),
-    (Show(2026, live=True, lands={"q": ("taken_back", "-1000.00")}),),
+     pay("hg25", H, 11000, "2025-06-01"), storno("p", "2025-12-31T23:30"), fin(2025, "2026-01-10")),
+    (Show(2025, absent=("q",)), Show(2026, live=True, lands={"q": ("taken_back", "-1000.00")})),
     later="paid 12.000 / 12.000; q taken_back paid -1.000", **_SOLL12)
 
 add("27", "row 5 with a share: the Storno booked after the finalization in the same year is taken back in 2026",
@@ -416,7 +418,8 @@ add("C3", "C3: the correction of 2025 by `main` counts a late payment that the c
      cor(2025, "2028-01-23"), fin(2025, "2028-01-24"), *year_of(2028), fin(2028, "2028-12-20")),
     (Show(2025, idx=2, lands={"p": ("kept", "600.00")}, paid="7200.00"),
      Show(2027, idx=1, lands={"q": TAKEN}, paid="6600.00"), Show(2028, paid="7200.00")),
-    older=True, later="p stays with 2025'' (relied by the 2027 chain); 2025'' 7.200; 2027' 6.600; 2028 7.200")
+    older=True, new_engine=True,
+    later="p stays with 2025'' (relied by the 2027 chain); 2025'' 7.200; 2027' 6.600; 2028 7.200")
 
 add("L09", "L09: `main` lists a withdrawal again", (), (), c=False, later="R3 names 2026 -> 2026' opens 700; 2025' 700; 2026' 1.700; 2027 1.700")
 add("L10", "L10: row 31 by `main`", (), (), c=False, later="R3 names 2026 -> 2026' opens 500; 2025' 11.500 (500); 2026' 500; 2027 500")
@@ -506,8 +509,22 @@ add("T1", "T1 (F1): a transition year that read nothing counts by value date onl
     (Show(2025, paid="6600.00"), Show(2026, paid="6600.00"), Show(2027, live=True, lands={"p": ("carried", "600.00")}, paid="7800.00")),
     older=True, pr1=False, later="2025 6.600; 2026 6.600; 2027 7.800; Σ 21.000 = paid (without the rule: 20.400 and no refusal)")
 
-add("Q3m", "Q3m (F2): after PR #1068 a year of `main` finalized on the standing root while its correction was a draft", (), (),
-    c=False, older=True, later="R2 names 2025 (q listed twice) -> 2025'' counts p")
+add("T1'", "T1': the same with a 2026 of `main` before PR #1068 that froze a record (efa14c70)",
+    (*year_of(2025, months=range(1, 12)), pay("p", H, 600, "2025-12-20", assigned=(2026, 1)),
+     fin(2025, "2026-01-20", "m4.10.0"), cor(2025, "2026-01-25"), *year_of(2026, months=range(1, 12)),
+     fin(2026, "2027-01-20", "m4.18.0@efa14c70"), *year_of(2027)),
+    (Show(2025, paid="6600.00"), Show(2026, paid="6600.00"), Show(2027, live=True, lands={"p": ("carried", "600.00")}, paid="7800.00")),
+    older=True, pr1=False, later="2025 6.600; 2026 6.600; 2027 7.800")
+
+add("Q3m", "Q3m (F2): after PR #1068 a year of `main` finalized on the standing root while its correction was a draft: the pair nets there",
+    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.18.0@9bc98cd3"),
+     cor(2025, "2026-01-25"), storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"),
+     fin(2026, "2026-03-20", "m4.18.0@9bc98cd3"), fin(2025, "2026-04-01", "m4.18.0@9bc98cd3"),
+     pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2025, idx=1, lands={"sh": ("netted", "1000.00"), "q": ("netted", "-1000.00")}),
+     Show(2026, absent=("q",)), Show(2027, live=True, absent=("q",), lands={"hg27": ("received", "12000.00")})),
+    older=True, later="R2 names 2025 (q listed twice) -> 2025'' counts p (12.000, out 1.000) -> 2027 taken_back paid -1.000, "
+                      "pinned +1.000, counter-entry -1.000; 2025'' 12.000; 2026 12.000; 2027 11.000; Σ 35.000; reserve 0", **_SOLL12)
 add("Q3a", "Q3a: decision 2026-12-03 on existing data", (), (), c=False, older=True, later="no refusal; 2027 `opening_corrections` +500")
 add("Q3b", "Q3b: the correction created after 2026 was finalized", (), (), c=False, older=True, later="R3 names 2026 -> 2026' opens 500")
 add("Q3n", "Q3n: finalizing 2026 is refused while the correction draft of 2025 stands (merged, #1117)", (), (), c=False,

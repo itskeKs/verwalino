@@ -86,7 +86,7 @@ class World:
         year, month = assigned if assigned else (None, None)
         row = SimpleNamespace(
             id=self._id(name), owner_profile_id=self.owner_ids[owner], payment_type=KIND[kind], direction=direction,
-            amount=D(str(amount)), period_year=year, period_month=month, value_date=day, status="booked", booked_at=moment,
+            amount=D(str(amount)).quantize(D('0.01')), period_year=year, period_month=month, value_date=day, status="booked", booked_at=moment,
             reversed_by_id=None, reverses_id=None)
         assert name not in self.rows, name
         self.rows[name] = row
@@ -163,6 +163,8 @@ class World:
 
     def finalize(self, year: int, when=None, *, engine: str = "m4.19.0") -> Member | None:
         """Finalize the draft statement of `year` (made now if there is none) with an engine; None where it refuses."""
+        main = engine.startswith("m4.18.0@")      # a statement frozen by `main` (the record of m4.18.0 by the arithmetic of #907)
+        engine = "m4.18.0" if main else engine
         assert engine in LABELS, engine
         moment = self.tick(when)
         members = self.members(year)
@@ -178,7 +180,11 @@ class World:
         chain = members[0].statement.chain if members and members[0].final else None
         rows = list(self.rows.values())
         try:
-            if version >= (4, 18, 0):
+            if main:
+                record = reproduce_record(rows, start, end, previous=previous, plan_soll=plan, unit_owners=owners)
+                entries, paid, levy = record.entries, record.paid_by_owner(), record.levy_by_owner()
+                transition = (previous.period_start, previous.period_end) if previous is not None else None
+            elif version >= (4, 18, 0):
                 record = build_payment_record(
                     rows, start, end, statements=self.statements(exclude=member), chain=chain, previous=previous,
                     plan_soll=plan, unit_owners=owners)
