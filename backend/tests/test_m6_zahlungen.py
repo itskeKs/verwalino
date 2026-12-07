@@ -2531,6 +2531,9 @@ class TestWegSpitzeUnberuehrtByPayments:
         from app.core.db import get_tenant_session
 
         async with get_tenant_session(m6_seed["org_a_id"]) as session:
+            # The figure reads the finalized statements of the reserve (#1118), which a request does as its actor.
+            await session.execute(text("SELECT set_config('app.current_user_id',:actor,true)"),
+                                  {"actor": str(m6_seed["user_a_admin_id"])})
             svc = WegSettlementService(session, m6_seed["org_a_id"], m6_seed["user_a_admin_id"])
             derived = await svc.derive_paid_advances(uuid.UUID(plan_id), 2025)
         # derive_paid_advances returns ManualOwnerAdvance; map to the API body.
