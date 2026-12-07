@@ -5475,8 +5475,10 @@ async def test_person_erasure_scrubs_the_reason_of_a_take_back_in_the_ledger_and
     reversed_events = [row for row in audit.values() if row['action'] == 'reserve.override_reversed']
     assert [row['payload_diff']['reason'] for row in reversed_events if row['payload_diff']['entry_id'] == taken.json()['id']] == [
         'Rücknahme nach Rückfrage bei Gelöscht']
+    # Only the two entries of this test: the organization is shared, and another test keeps copies of the name there on purpose.
+    mine = {entry, taken.json()['id']}
     assert not any('Eva Muster' in row['payload_diff'].get('reason', '') for row in audit.values()
-                   if row['action'].startswith('reserve.') and row['payload_diff'].get('entry_id') in ledger)
+                   if row['action'].startswith('reserve.') and row['payload_diff'].get('entry_id') in mine)
 
 
 def run_revision_step(step, sync_session):
