@@ -120,9 +120,9 @@ REPLACEMENTS = {
             SELECT c.id,c.superseded_by_id FROM public.cost_entry c
             JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
             WHERE c.organization_id=NEW.organization_id
-          ) SELECT c.gross_amount INTO gross FROM public.cost_entry c
+          ) SELECT min(c.gross_amount) INTO gross FROM public.cost_entry c
             WHERE c.organization_id=NEW.organization_id AND c.id IN (SELECT id FROM cost_chain)
-              AND c.status='confirmed' AND c.superseded_by_id IS NULL ORDER BY c.id LIMIT 1;
+              AND c.status='confirmed' AND c.superseded_by_id IS NULL;
           IF gross IS NOT NULL AND funded+delta>gross THEN
             RAISE EXCEPTION 'Reserve take-back would exceed the confirmed cost amount'
               USING ERRCODE='23514',CONSTRAINT='reserve_payout_evidence_required'; END IF;

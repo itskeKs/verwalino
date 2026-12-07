@@ -192,7 +192,7 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
     async def current_cost_gross(self, cost_id):
-        """The gross amount of the confirmed, current cost entry of the chain `cost_id` belongs to; None where it has none.
+        """The gross amount of the confirmed, current cost entry of the chain `cost_id` belongs to (the chain has one); None where it has none.
 
         The chain follows the corrections in both directions, as `reserve_funded_amount` does, so that an entry written
         against a cost entry that was corrected since still answers to the cost entry that stands now.
@@ -203,8 +203,8 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
               SELECT c.id,c.superseded_by_id FROM cost_entry c
               JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
               WHERE c.organization_id=:org
-            ) SELECT c.gross_amount FROM cost_entry c WHERE c.organization_id=:org AND c.id IN (SELECT id FROM cost_chain)
-              AND c.status='confirmed' AND c.superseded_by_id IS NULL ORDER BY c.id LIMIT 1"""),
+            ) SELECT min(c.gross_amount) FROM cost_entry c WHERE c.organization_id=:org AND c.id IN (SELECT id FROM cost_chain)
+              AND c.status='confirmed' AND c.superseded_by_id IS NULL"""),
             {'org': self._org_id, 'cost': cost_id})
 
     async def current_scope(self, run):
