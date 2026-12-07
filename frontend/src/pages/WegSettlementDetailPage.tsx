@@ -2,6 +2,8 @@ import { ReserveLedgerPanel } from "../components/ReserveLedgerPanel";
 import { WegDraftDelete } from "../components/WegDraftDelete";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { FinancialCorrectionControls, PlanSuccessorSelector } from "../components/FinancialCorrectionControls";
+import { CorrectionDraftLink } from "../components/CorrectionDraftLink";
+import { previousYearCorrectionDraft } from "../lib/correctionDraft";
 /**
  * WEG-Jahresabrechnung detail (M4): reserve inputs, compute, finalize, PDF.
  * Per-owner breakdown with Abrechnungsspitze (Ist - Soll, WEMoG) highlighted.
@@ -170,6 +172,8 @@ export function WegSettlementDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The draft that a refused finalization names (#1117); shown only while its refusal text is the one on the page.
+  const [correctionDraft, setCorrectionDraft] = useState<{ message: string; id: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
   const [generation, setGeneration] = useState(0);
@@ -249,6 +253,7 @@ export function WegSettlementDetailPage() {
     } catch (err) {
       if (pageGeneration.current === current) {
         setActionError(err instanceof ApiError ? err.message : String(err));
+        setCorrectionDraft(previousYearCorrectionDraft(err));
         if (err instanceof ApiError) noteCostPayments(err);
       }
     } finally {
@@ -338,6 +343,7 @@ export function WegSettlementDetailPage() {
       {actionError && (
         <div className="card" style={{ marginBottom: "1rem", background: "#ffebee", borderColor: "#ef9a9a" }}>
           <strong>Fehler:</strong> {actionError}
+          {correctionDraft && correctionDraft.message === actionError && <CorrectionDraftLink draftId={correctionDraft.id} />}
         </div>
       )}
       {isFinalized && (

@@ -494,6 +494,7 @@ class WegSettlementService:
     ) -> SettlementRun:
         run = await self._get_weg_draft_or_404(run_id)
         scope_id = await FinancialScopeService(self._session, self._org_id, self._user_id).enter(run)
+        await self._require_previous_year_settled(run)
         computation_basis = await begin_computation(self._session, self._org_id, run, 'finalize')
         if await self._runs.has_conflicting_period(run, scope_id):
             raise SettlementPeriodConflict(WEG_PERIOD_CONFLICT)
@@ -601,6 +602,7 @@ class WegSettlementService:
         self, run_id: uuid.UUID, inputs: AssetReportInputs
     ) -> SettlementRun:
         run = await self._get_report_draft_or_404(run_id)
+        await self._require_previous_year_settled(run)
         await self._resolve_report_bank_accounts(inputs)
         computation_basis = await begin_computation(self._session, self._org_id, run, 'finalize')
         coverage = await FinancialInputPolicy(self._session, self._org_id, self._user_id).require(run, "settlement", inputs)
@@ -642,6 +644,30 @@ class WegSettlementService:
     # ------------------------------------------------------------------
     # internals -- WEG
     # ------------------------------------------------------------------
+    async def _require_previous_year_settled(self, run: SettlementRun) -> None:
+        """Refuse to finalize `run` while the year before has a correction draft (issue #1117; owner decisions on #916).
+
+        The year before is the statement whose closing balance the reserve of `run` starts with (`ReserveLedgerService.
+        previous_correction_draft`): a statement that stands while its correction is a draft would give `run` an opening balance
+        and carried-over payments that the correction changes once it is finalized. Called under the financial-inputs lock that
+        the creation of a correction takes too. It reads and writes nothing else; calculating is not refused.
+        """
+        found = await ReserveLedgerService(self._session, self._org_id, self._user_id).previous_correction_draft(run)
+        if found is None:
+            return
+        previous = found.statement
+        period = f'{previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y}'
+        earlier = f'des Vermögensberichts {period}' if previous.run_type == 'VERMOEGENSBERICHT' else f'der Abrechnung {period}'
+        this, calculate = (('Dieser Vermögensbericht', 'diesen Vermögensbericht') if run.run_type == 'VERMOEGENSBERICHT'
+                           else ('Diese Abrechnung', 'diese Abrechnung'))
+        raise HTTPException(409, {
+            'code': 'weg_previous_year_correction_draft',
+            'previous_period_start': previous.period_start.isoformat(),
+            'previous_period_end': previous.period_end.isoformat(),
+            'correction_draft_id': str(found.draft_id),
+            'message': (f'{this} kann erst finalisiert werden, wenn der Korrekturentwurf {earlier} finalisiert oder gelöscht ist. '
+                        f'Berechnen können Sie {calculate} schon jetzt.')})
+
     async def _get_weg_draft_or_404(self, run_id: uuid.UUID) -> SettlementRun:
         scope = FinancialScopeService(self._session, self._org_id, self._user_id)
         run = await self._runs.get_by_id(run_id)

@@ -289,3 +289,39 @@ it('shows the frozen report addressee and the reporting date', async () => {
   expect(recipients).toHaveTextContent('Einheit 2: Lena Roth');
   expect(recipients).toHaveTextContent('Eigentümer am 31.12.2026');
 });
+
+const REFUSAL_TEXT = 'Dieser Vermögensbericht kann erst finalisiert werden, wenn der Korrekturentwurf der Abrechnung 01.01.2025 bis 31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diesen Vermögensbericht schon jetzt.';
+
+function refusedFinalization(draft: Record<string, unknown> | 'unreadable') {
+  const refusal = { detail: { code: 'weg_previous_year_correction_draft', message: REFUSAL_TEXT, previous_period_start: '2025-01-01',
+    previous_period_end: '2025-12-31', correction_draft_id: 'draft-2025' } };
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/weg-settlements/asset-reports/run-1/finalize') return json(refusal, 409);
+    if (url === '/api/weg-settlements/draft-2025') return draft === 'unreadable' ? json({ detail: 'nicht gefunden' }, 404) : json(draft);
+    if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, booking_basis: 'CASH' });
+    if (url === '/api/properties' || url.includes('/bank-accounts')) return json([]);
+    if (url.startsWith('/api/financial-input-coverage')) return json({ items: [], next_cursor: null });
+    return json({ id: 'run-1', property_id: 'property-1', status: 'draft', run_type: 'VERMOEGENSBERICHT', engine_version: 'test', lines: [] });
+  }));
+  render(<MemoryRouter initialEntries={['/report/run-1']}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+}
+
+it.each([
+  ['a Jahresabrechnung', 'WEG_JAHRESABRECHNUNG', '/weg-abrechnungen/draft-2025'],
+  ['a Vermögensbericht', 'VERMOEGENSBERICHT', '/vermoegensberichte/draft-2025'],
+])('shows the refusal of a finalization and opens the correction draft of the year before, %s (#1117)', async (_name, runType, path) => {
+  refusedFinalization({ id: 'draft-2025', run_type: runType, status: 'draft', property_id: 'property-1', lines: [] });
+  fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
+  expect(failure).toHaveTextContent('Fehler:');
+  expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', path);
+});
+
+it('shows the refusal without a link when the correction draft cannot be read (#1117)', async () => {
+  refusedFinalization('unreadable');
+  fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await screen.findByText(REFUSAL_TEXT);
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/weg-settlements/draft-2025')).toBe(true));
+  expect(screen.queryByRole('link', { name: 'Korrekturentwurf öffnen' })).not.toBeInTheDocument();
+});

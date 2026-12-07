@@ -459,17 +459,24 @@ async def test_the_next_year_reads_what_the_standing_year_charged_with_or_withou
     run_2026 = await draft(client_a_admin, m4_seed, year=2026)
     for action in ("compute", "finalize"):
         response = await compute(client_a_admin, m4_seed, run_2026, action=action)
+        if state == "draft" and action == "finalize":
+            # Finalizing waits for the correction draft of the year before (#1117), before any cost is read; calculating,
+            # which reads the same standing year, is the answer that is compared.
+            assert response.status_code == 409, response.text
+            assert response.json()["detail"]["code"] == "weg_previous_year_correction_draft"
+            continue
         if outcome == "total":
             assert response.status_code == 200, response.text
             assert Decimal(response.json()["total_cost"]) == Decimal(expected)
         else:
             assert response.status_code == 422, response.text
             assert response.json()["detail"]["code"] == expected
+        answered = response
     if case == "declared-in-2025-and-paid-in-2026":
-        detail = response.json()["detail"]
+        detail = answered.json()["detail"]
         assert (detail["gross_amount"], detail["charged"], detail["charged_before"]) == ("480.00", "480.00", "480.00")
     if case == "declared-as-not-paid":
-        assert [(b["code"], b["cost_entry_id"], b["remainder"]) for b in response.json()["detail"]["blockers"]] == [
+        assert [(b["code"], b["cost_entry_id"], b["remainder"]) for b in answered.json()["detail"]["blockers"]] == [
             ("cost_payment_missing", cost, "480.00")]
     assert frozen_state(run_2025) == before  # a statement that is frozen stays as it was, whatever 2026 read
 

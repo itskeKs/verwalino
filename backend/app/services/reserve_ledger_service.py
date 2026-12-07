@@ -2,6 +2,7 @@
 import uuid
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any, NamedTuple
 
 from fastapi import HTTPException
 from sqlalchemy.exc import DBAPIError
@@ -51,6 +52,13 @@ def _raise_reserve_opening_error(exc: DBAPIError):
         raise HTTPException(422, OPENING_IMPORT_EXISTS) from None
     if (code, constraint) == ('23514', 'reserve_period_finalized'):
         raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'}) from None
+
+
+class PriorCorrectionDraft(NamedTuple):
+    """The statement whose closing balance a reserve starts with, and the draft that corrects it (issue #1117)."""
+
+    statement: Any
+    draft_id: uuid.UUID
 
 
 class ReserveLedgerService:
@@ -142,18 +150,9 @@ class ReserveLedgerService:
                                 'Die Rücklagenentwicklung lässt sich darauf nicht berechnen.')})
             seen.add(period)
 
-    async def read(self, run):
-        if run.status == 'finalized':
-            ledger = (run.snapshot_payload or {}).get('reserve_ledger')
-            if ledger is not None:
-                return {**ledger, 'frozen': True}
-            # Existing immutable snapshots are never rewritten or re-derived.
-            dev = (run.snapshot_payload or {}).get('result', {}).get('reserve_development')
-            if dev is None:
-                raise HTTPException(409, {'code': 'RESERVE_HISTORY_UNAVAILABLE', 'message': 'Dieser historische Snapshot enthält keine Rücklagenentwicklung.'})
-            return {**dev, 'overrides_total': '0.00', 'planned_contributions_total': None,
-                    'overdrawn': Decimal(dev['closing_balance']) < 0, 'entries': [],
-                    'booking_basis': 'LEGACY_SNAPSHOT', 'frozen': True, 'opening_source_run_id': None}
+    async def _history(self, run):
+        """What the reserve of the draft `run` is made of: the standing statements of its property, those of its own reserve
+        (`compatible`, newest period first) and the accounting scope it computes in."""
         try:
             finalized = await self.repo.finalized(run)
         except DBAPIError as exc:
@@ -166,17 +165,59 @@ class ReserveLedgerService:
             sphere is not None and current_scope is not None and sphere.whole_property and current_scope.whole_property
             and sphere.scope_type == current_scope.scope_type == 'WEG' and r.management_mandate_id == run.management_mandate_id)]
         self._require_one_statement_per_period(compatible)
-        # Only an asset report copies a ledger, the one of the standing WEG statement of its period: a WEG statement,
-        # root or correction, computes its own, so that a correction books what its own figures give (#1067).
+        return finalized, compatible, current_id
+
+    @staticmethod
+    def _opening_source(run, finalized, compatible, current_id):
+        """Where the reserve of the draft `run` starts: `(copied, prior)`, the one definition of it (issue #1117).
+
+        Only an asset report copies a ledger, the one of the standing WEG statement of its period: a WEG statement, root or
+        correction, computes its own, so that a correction books what its own figures give (#1067), and then no year before is
+        read (`prior` is None). Otherwise the opening balance is the closing balance of `prior`, the newest statement of the
+        reserve (`compatible`) that ends before the run starts; the ledger refuses it when it does not end the day before
+        (`RESERVE_PERIOD_GAP`).
+        """
         same = [r for r, sphere in finalized if run.run_type == 'VERMOEGENSBERICHT' and r.run_type == 'WEG_JAHRESABRECHNUNG'
                 and (sphere.id if sphere else None) == current_id
                 and r.period_start == run.period_start and r.period_end == run.period_end]
         if same:
-            return await self.read(same[0])
-        prior = next((r for r, sphere in compatible if r.period_end < run.period_start), None)
+            return same[0], None
+        return None, next((r for r, sphere in compatible if r.period_end < run.period_start), None)
+
+    @staticmethod
+    def _follows(prior, run):
+        return prior.period_end == run.period_start - timedelta(days=1)
+
+    async def previous_correction_draft(self, run):
+        """The year before that a statement waits for: the statement whose closing balance the reserve of the draft `run`
+        starts with, when it has a correction draft; None when it has none, when the reserve copies a ledger instead, or when
+        no statement ends the day before (the ledger answers the gap). Finalizing `run` is refused while there is one (#1117)."""
+        finalized, compatible, current_id = await self._history(run)
+        copied, prior = self._opening_source(run, finalized, compatible, current_id)
+        if copied is not None or prior is None or not self._follows(prior, run):
+            return None
+        draft_id = await self.repo.correction_draft_id(prior.id)
+        return PriorCorrectionDraft(prior, draft_id) if draft_id else None
+
+    async def read(self, run):
+        if run.status == 'finalized':
+            ledger = (run.snapshot_payload or {}).get('reserve_ledger')
+            if ledger is not None:
+                return {**ledger, 'frozen': True}
+            # Existing immutable snapshots are never rewritten or re-derived.
+            dev = (run.snapshot_payload or {}).get('result', {}).get('reserve_development')
+            if dev is None:
+                raise HTTPException(409, {'code': 'RESERVE_HISTORY_UNAVAILABLE', 'message': 'Dieser historische Snapshot enthält keine Rücklagenentwicklung.'})
+            return {**dev, 'overrides_total': '0.00', 'planned_contributions_total': None,
+                    'overdrawn': Decimal(dev['closing_balance']) < 0, 'entries': [],
+                    'booking_basis': 'LEGACY_SNAPSHOT', 'frozen': True, 'opening_source_run_id': None}
+        finalized, compatible, current_id = await self._history(run)
+        copied, prior = self._opening_source(run, finalized, compatible, current_id)
+        if copied is not None:
+            return await self.read(copied)
         opening = ZERO
         if prior:
-            if prior.period_end != run.period_start - timedelta(days=1):
+            if not self._follows(prior, run):
                 raise HTTPException(409, {'code': 'RESERVE_PERIOD_GAP', 'message': 'Bitte schließen Sie die Lücke zum letzten finalisierten Rücklagenzeitraum.'})
             opening = Decimal((await self.read(prior))['closing_balance'])
         plans = await self.repo.plans(run)

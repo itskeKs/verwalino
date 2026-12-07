@@ -139,6 +139,24 @@ new year count by value date alone, where a payment booked after the finalizatio
 (#1002 asks what happens then). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
 
+## A year is finalized after the correction of the year before (#1117)
+
+„Korrekturentwurf anlegen“ on a finalized Jahresabrechnung or Vermögensbericht starts a correction while the finalized
+statement stays in force. Until that draft is finalized or deleted, the next year calculates on the closing balance of the
+year as it was finalized, but „Finalisieren“ of that next year (a Jahresabrechnung, a correction of it or a Vermögensbericht)
+is refused: „Diese Abrechnung kann erst finalisiert werden, wenn der Korrekturentwurf der Abrechnung 01.01.2025 bis
+31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diese Abrechnung schon jetzt.“ (a Vermögensbericht: „Dieser
+Vermögensbericht kann erst finalisiert werden, …“, and „des Vermögensberichts“ where the year before is one). The page
+shows the text with „Korrekturentwurf öffnen“, which leads to the draft. Finalize the correction, and the next year opens
+with its closing balance (a reserve that the correction changed from 0,00 € to 500,00 € opens at 500,00 €); or delete the
+draft („Entwurf löschen“, [#1116](#taking-a-correction-back-deleting-the-correction-draft-1116)), and the next year finalizes
+with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted („Entwürfe
+mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“); then only finalizing the correction lifts the refusal. „Berechnen“
+is never refused, so the figures can be looked at meanwhile. The year before is the statement whose closing balance the reserve
+starts with, in whichever Abrechnungskreis of the whole property it lies; a Teil-Abrechnungskreis with its own reserve
+waits only for a draft of its own reserve. A year that was finalized before the refusal existed, while the correction of the
+year before was a draft, is neither refused nor changed.
+
 ## Hausgeld after a sale: the owner on the due date owes the installment
 
 An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is

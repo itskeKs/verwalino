@@ -2037,6 +2037,61 @@ Executable acceptance: [weg_standing_statement.feature](../features/weg_standing
 cost cap, `backend/tests/test_weg_cost_payment.py`.
 
 
+## Finalizing waits for the correction draft of the year before (#1117)
+
+A finalized year stands while its correction is a draft (above), so the next year calculates on the figures the year was
+finalized with. Finalized then, it would keep an opening balance and carried-over payments that the correction changes when
+it is finalized afterwards. Owner decisions of 2026-12-03 and 2026-12-06 on #916:
+
+- **The refusal.** „Finalisieren“ of a Jahresabrechnung (a root or a correction) and of a Vermögensbericht answers 409 with
+  the code `weg_previous_year_correction_draft` while the year before has a correction draft, and finalizes nothing. The body
+  carries `message`, `previous_period_start` and `previous_period_end` (ISO dates of the year before) and
+  `correction_draft_id`, which the page reads to offer „Korrekturentwurf öffnen“. The message names the year before:
+  „Diese Abrechnung kann erst finalisiert werden, wenn der Korrekturentwurf der Abrechnung 01.01.2025 bis 31.12.2025
+  finalisiert oder gelöscht ist. Berechnen können Sie diese Abrechnung schon jetzt.“ For a Vermögensbericht as the year
+  before it says „des Vermögensberichts 01.01.2025 bis 31.12.2025“ instead of „der Abrechnung …“, and the refused
+  Vermögensbericht reads „Dieser Vermögensbericht kann erst finalisiert werden, … Berechnen können Sie diesen
+  Vermögensbericht schon jetzt.“ Calculating is not refused, and neither is the creation of a statement or of a correction.
+- **The ways out.** The refusal ends when the correction draft is finalized or when it is deleted
+  ([„Entwurf löschen“, #1116](#deleting-the-correction-draft-of-a-weg-statement-1116)). A draft with entries of its own in the
+  reserve ledger is not deleted (`SETTLEMENT_DELETE_HAS_LEDGER`), so for such a draft finalizing the correction is the only way out
+  and the next year stays refused until then.
+- **The year before is the statement whose closing balance the reserve starts with**: the one `ReserveLedgerService` takes
+  as the prior of the reserve history (`previous_correction_draft`, the same selection that `read` uses for the opening
+  balance, never a second rule), that is the standing statement ([above](#which-statement-stands-for-a-period-of-a-reserve-1067))
+  whose period ends the day before the statement starts, a Jahresabrechnung or a Vermögensbericht, in whichever
+  whole-property Abrechnungskreis of the reserve it lies. A Teil-Abrechnungskreis with its own reserve reads only its own
+  reserve: a draft of another reserve does not refuse it, and a draft in its own reserve refuses its next year. The draft
+  is the newest member of that chain when it is a draft (`weg_statement_chain.correction_draft_sql`); for a correction of a
+  correction it is the second correction, and the statement named is the first.
+- **Not refused**: a year before without a correction, or whose correction is finalized; a draft that was never finalized; a
+  correction draft two years before (the year before is the statement that the reserve starts with); a gap before the year
+  before (the ledger answers `RESERVE_PERIOD_GAP` as before); no statement at all before it; a draft of another Abrechnungskreis
+  that does not feed the reserve, of another property or of another organization. A Vermögensbericht of a period that a
+  standing WEG statement of its scope covers copies that statement's ledger and reads no year before, so it is not refused
+  either. Statements that already stand in the shape (finalized between PR #1068 and this rule) are neither refused nor changed.
+- **Under the lock.** The check runs under the financial-inputs lock that the creation of a correction takes too, so of a
+  correction created and a finalization of the next year that wait for it, the one that gets the lock first decides: a
+  correction first is seen by the finalization, which is refused naming it; a finalization first is finalized on the
+  statement as it stood, and the correction is created after it.
+- **Nothing frozen changes.** The refusal writes nothing: the statement stays a draft, and the payload, digest, PDF and API
+  response of every finalized statement are as before. No migration, no engine version.
+
+Example by hand (Anton holds 60 % of the property; the plan has no reserve part): Wirtschaftsplan 2025 of 20.000,00 € is a
+Hausgeld-Soll of 12.000,00 €; Hausgeld 11.000,00 € and Rücklagenanteil 1.000,00 € cover it: paid 12.000,00 €, the reserve
+takes −1.000,00 € out and closes at 0,00 €. The plan corrected to 19.000,00 € is a Soll of 11.400,00 €: the correction
+shows paid 11.400,00 €, −400,00 € and a closing balance of 600,00 €. 2026 (Soll 12.000,00 €, Hausgeld 12.000,00 €) opens and
+closes at 0,00 € while the correction is a draft, but cannot be finalized then; once the correction is finalized it opens
+and closes at 600,00 €, and with the correction deleted instead („Entwurf löschen“) it finalizes at 0,00 € and 2025 still shows paid 12.000,00 €.
+
+Executable acceptance: [weg_finalize_prior_correction_draft.feature](../features/weg_finalize_prior_correction_draft.feature),
+`backend/tests/test_weg_finalize_previous_correction_draft.py` (guard rows: a Jahresabrechnung and a Vermögensbericht after a
+Jahresabrechnung or a Vermögensbericht, two Abrechnungskreise, a Teil-Abrechnungskreis with its own reserve, a chain of
+three, the rows that are not refused, the concurrency of a correction and a finalization; the next year after the real deletion
+of the draft, and after the refused deletion of a draft with ledger entries of its own) and
+`backend/tests/test_weg_standing_statement_definition.py` for the one definition.
+
+
 ## Empty WEG draft deletion (#199)
 
 Both WEG annual settlements and asset reports offer “Entwurf löschen” on the
