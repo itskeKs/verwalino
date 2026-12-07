@@ -2664,6 +2664,22 @@ the opening balance of the year that stands in the Rücklagenbuch card.
 | Jahresabrechnung 2026 after „Finalisieren“ while 2025 has a correction draft (before: finalized with the opening balance of the old figures) | [before](docs/assets/design/finalize-previous-correction-draft/statement-refused-before-1280.png) · [after](docs/assets/design/finalize-previous-correction-draft/statement-refused-after-1280.png) | [before](docs/assets/design/finalize-previous-correction-draft/statement-refused-before-360.png) · [after](docs/assets/design/finalize-previous-correction-draft/statement-refused-after-360.png) |
 | Vermögensbericht 2026 after „Finalisieren“ while 2025 has a correction draft | [before](docs/assets/design/finalize-previous-correction-draft/report-refused-before-1280.png) · [after](docs/assets/design/finalize-previous-correction-draft/report-refused-after-1280.png) | [before](docs/assets/design/finalize-previous-correction-draft/report-refused-before-360.png) · [after](docs/assets/design/finalize-previous-correction-draft/report-refused-after-360.png) |
 
+### Vermögensbericht: finalizing waits for the correction draft of its own period (#1139)
+
+„Finalisieren“ of a Vermögensbericht is also refused while the Jahresabrechnung of its own period, whose ledger it copies, has a
+correction draft. Nothing new is drawn: the refusal uses the „Fehler:“ block and the link „Korrekturentwurf öffnen“ of
+`AssetReportDetailPage` described above (`CorrectionDraftLink`), and only the server's German text differs. It is the sentence of
+the year before and names the period of the Jahresabrechnung: „Dieser Vermögensbericht kann erst finalisiert werden, wenn der
+Korrekturentwurf der Abrechnung 01.01.2025 bis 31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diesen Vermögensbericht
+schon jetzt.“ The link opens the draft, here a Jahresabrechnung (`/weg-abrechnungen/:id`). The page recognizes both refusals by
+their codes (`weg_previous_year_correction_draft`, `weg_period_correction_draft`; `lib/correctionDraft.ts`) and treats them alike.
+„Berechnen“ keeps working and shows the reserve of the statement that stands in the Rücklagenbuch card; once the correction is
+finalized the same page shows the corrected closing balance.
+
+| Screen (synthetic records on the test database) | 1280 px | 360 px |
+| --- | --- | --- |
+| Vermögensbericht 2025 after „Finalisieren“ while the Jahresabrechnung 2025 has a correction draft (before: finalized with the old reserve) | [before](docs/assets/design/finalize-period-correction-draft/report-refused-before-1280.png) · [after](docs/assets/design/finalize-period-correction-draft/report-refused-after-1280.png) | [before](docs/assets/design/finalize-period-correction-draft/report-refused-before-360.png) · [after](docs/assets/design/finalize-period-correction-draft/report-refused-after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of

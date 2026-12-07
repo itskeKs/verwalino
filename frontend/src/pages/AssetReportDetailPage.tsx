@@ -4,7 +4,7 @@ import { WegDraftDelete } from "../components/WegDraftDelete";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { FinancialCorrectionControls } from "../components/FinancialCorrectionControls";
 import { CorrectionDraftLink } from "../components/CorrectionDraftLink";
-import { previousYearCorrectionDraft } from "../lib/correctionDraft";
+import { correctionDraftRefusal } from "../lib/correctionDraft";
 /**
  * Vermoegensbericht detail (M4, §28 IV WEG): manual reserve / receivables /
  * payables inputs (clearly labelled "Verwalter-Angabe"), compute, finalize, PDF.
@@ -116,7 +116,7 @@ export function AssetReportDetailPage() {
     } catch (err) {
       if (pageGeneration.current === current) {
         setActionError(err instanceof ApiError ? err.message : String(err));
-        setCorrectionDraft(previousYearCorrectionDraft(err));
+        setCorrectionDraft(correctionDraftRefusal(err));
       }
     } finally {
       if (pageGeneration.current === current) setBusy(false);

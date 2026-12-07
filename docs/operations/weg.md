@@ -157,6 +157,23 @@ starts with, in whichever Abrechnungskreis of the whole property it lies; a Teil
 waits only for a draft of its own reserve. A year that was finalized before the refusal existed, while the correction of the
 year before was a draft, is neither refused nor changed.
 
+## A Vermögensbericht is finalized after the correction of its own period (#1139)
+
+A Vermögensbericht shows the reserve of the Jahresabrechnung of its period, a copy of the ledger of the statement that stands.
+While that Jahresabrechnung has a correction draft („Korrekturentwurf anlegen“, not yet finalized or deleted), the statement that
+stands is the one as it was finalized, so „Finalisieren“ of the Vermögensbericht of that period (or of a correction of it) is
+refused: „Dieser Vermögensbericht kann erst finalisiert werden, wenn der Korrekturentwurf der Abrechnung 01.01.2025 bis
+31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diesen Vermögensbericht schon jetzt.“ The page shows the text with
+„Korrekturentwurf öffnen“, which leads to the draft. „Berechnen“ is never refused and shows the reserve of the statement that
+stands (Endbestand 0,00 €). Finalize the correction, and the Vermögensbericht calculates with the corrected reserve (Endbestand
+500,00 € where the correction changed it from 0,00 € to 500,00 €) and finalizes; or delete the draft („Entwurf löschen“,
+[#1116](#taking-a-correction-back-deleting-the-correction-draft-1116)), and it finalizes with Endbestand 0,00 € while the
+Jahresabrechnung 2025 still shows what it was finalized with. A draft with entries of its own in the reserve ledger is not deleted;
+then only finalizing the correction lifts the refusal. A Vermögensbericht of a period without a Jahresabrechnung is refused only for
+the year before (the sentence of [#1117](#a-year-is-finalized-after-the-correction-of-the-year-before-1117)); a draft in another
+Abrechnungskreis, of another period or of another property refuses nothing. A Vermögensbericht that was finalized before the
+correction draft existed is neither refused nor changed.
+
 ## Hausgeld after a sale: the owner on the due date owes the installment
 
 An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is
