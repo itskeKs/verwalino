@@ -51,7 +51,7 @@ from app.services.weg_settlement_service import (
     WegSettlementService,
 )
 from app.services.reserve_ledger_service import (
-    CONTRIBUTION_EXCEEDS_BOOKED, CORRECTION_ALREADY_ZERO, CORRECTION_AMOUNT_INVALID,
+    CONTRIBUTION_EXCEEDS_BOOKED, CORRECTION_ALREADY_ZERO, CORRECTION_AMOUNT_INVALID, CORRECTION_NOT_YOURS,
     ReserveLedgerService, _raise_reserve_opening_error,
 )
 
@@ -427,19 +427,29 @@ class ReserveContributionReduction(ReserveCorrectionReason):
 
 
 async def _reduce_reserve_contribution(run_id, entry_id, reduced_to, reason, auth, db):
+    """Reduce a Zuführungskorrektur to `reduced_to`, or take a correction back entirely where `reduced_to` is None."""
     service = ReserveLedgerService(db, auth.organization_id, auth.user_id)
     run = await service.subject(run_id, write=True, require_draft=False)
     try:
         async with db.begin_nested():
-            entry = await service.reduce_contribution(run, entry_id, reduced_to, reason)
+            entry = await (service.take_back(run, entry_id, reason) if reduced_to is None
+                           else service.reduce_contribution(run, entry_id, reduced_to, reason))
     except DBAPIError as exc:
-        _raise_reserve_opening_error(exc)
         constraint = getattr(getattr(exc.orig, '__cause__', None), 'constraint_name', None)
+        _raise_reserve_opening_error(exc)
         if getattr(exc.orig, 'sqlstate', None) == '23514':
+            if constraint == 'reserve_correction_inherited':
+                raise HTTPException(409, CORRECTION_NOT_YOURS) from None
             if constraint == 'reserve_amount_invalid':
                 raise HTTPException(422, CORRECTION_AMOUNT_INVALID) from None
             if constraint == 'reserve_correction_already_zero':
                 raise HTTPException(422, CORRECTION_ALREADY_ZERO) from None
+            if constraint in ('reserve_adjustment_exceeds_withdrawals', 'reserve_payout_evidence_required'):
+                original = await service.repo.get_by_id(entry_id)
+                if original is not None and original.component in ('WITHDRAWAL', 'ADJUSTMENT'):
+                    refusal = await service.take_back_refusal(original, -await service.repo.current_contribution_amount(original))
+                    if refusal:
+                        raise HTTPException(422, refusal) from None
             if constraint == 'reserve_contribution_exceeds_booked':
                 original = await service.repo.get_by_id(entry_id)
                 if original is not None:
@@ -465,7 +475,7 @@ async def reduce_reserve_contribution(run_id: uuid.UUID, entry_id: uuid.UUID, bo
 @router.post('/{run_id}/reserve-ledger/overrides/{entry_id}/delete', status_code=201)
 async def delete_reserve_contribution(run_id: uuid.UUID, entry_id: uuid.UUID, body: ReserveCorrectionReason = ReserveCorrectionReason(),
         auth: AuthContext = Depends(require_write_dep), db: AsyncSession = Depends(get_db, scope='function')):
-    return await _reduce_reserve_contribution(run_id, entry_id, Decimal('0.00'), body.reason, auth, db)
+    return await _reduce_reserve_contribution(run_id, entry_id, None, body.reason, auth, db)
 
 
 @router.get("", response_model=list[WegRunOut])

@@ -1,7 +1,7 @@
 """Explicit property/scope source queries for reserve development."""
 import json
 from decimal import Decimal
-from sqlalchemy import select, text, and_, or_, func
+from sqlalchemy import select, text, and_, or_, func, bindparam
 
 from app.models.payment import Payment
 from app.models.cost_entry import CostEntry
@@ -162,6 +162,50 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                 {'org': self._org_id, 'statement': statement_id})
         finally:
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
+
+    async def takeable_entries(self, entry_ids):
+        """The entries of `entry_ids` that a draft can take back: the one predicate of a take-back (#1143).
+
+        The run the entry belongs to is a draft, and no finalized statement of its period lists the entry in its frozen
+        reserve ledger. For a period without a finalized statement that is every entry of a draft; for the correction draft
+        of a finalized statement it is exactly its own entries, not those of the statement it corrects nor of earlier members
+        of its chain, which are listed in their frozen ledgers. `guard_reserve_ledger()` (0227) decides the same rows with
+        the same text. Read across the accounting scopes, like the history it belongs to (`finalized`, `correction_draft_id`).
+        """
+        ids = list(entry_ids)
+        if not ids:
+            return set()
+        previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+        await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+        try:
+            rows = await self._session.execute(text("""SELECT e.id FROM reserve_ledger_entry e
+                JOIN settlement_run own ON own.organization_id=e.organization_id AND own.id=e.settlement_run_id
+                WHERE e.organization_id=:org AND e.id IN :ids AND own.status='draft'
+                  AND NOT EXISTS(SELECT 1 FROM settlement_run r WHERE r.organization_id=e.organization_id
+                    AND r.property_id=e.property_id AND r.status='finalized'
+                    AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
+                    AND r.period_start=own.period_start AND r.period_end=own.period_end
+                    AND r.snapshot_payload->'reserve_ledger'->'entries' @> jsonb_build_array(jsonb_build_object('id',CAST(e.id AS text))))
+                """).bindparams(bindparam('ids', expanding=True)), {'org': self._org_id, 'ids': ids})
+            return {row[0] for row in rows}
+        finally:
+            await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
+
+    async def current_cost_gross(self, cost_id):
+        """The gross amount of the confirmed, current cost entry of the chain `cost_id` belongs to; None where it has none.
+
+        The chain follows the corrections in both directions, as `reserve_funded_amount` does, so that an entry written
+        against a cost entry that was corrected since still answers to the cost entry that stands now.
+        """
+        return await self._session.scalar(text("""WITH RECURSIVE cost_chain AS (
+              SELECT c.id,c.superseded_by_id FROM cost_entry c WHERE c.organization_id=:org AND c.id=:cost
+              UNION
+              SELECT c.id,c.superseded_by_id FROM cost_entry c
+              JOIN cost_chain prior ON c.id=prior.superseded_by_id OR c.superseded_by_id=prior.id
+              WHERE c.organization_id=:org
+            ) SELECT c.gross_amount FROM cost_entry c WHERE c.organization_id=:org AND c.id IN (SELECT id FROM cost_chain)
+              AND c.status='confirmed' AND c.superseded_by_id IS NULL ORDER BY c.id LIMIT 1"""),
+            {'org': self._org_id, 'cost': cost_id})
 
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,
