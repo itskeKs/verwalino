@@ -33,7 +33,8 @@ API_ROWS = [row for row in CASES if not any(
 def play(row, events=None):
     from tests.weg_record_world import World
 
-    world = World(soll={year: {"o": row.soll, "b": row.soll} for year in range(2020, 2031)}, pr1=row.pr1)
+    world = World(soll={year: {"o": row.soll, "b": row.soll} for year in range(2020, 2031)}, pr1=row.pr1,
+                  owns_from={"b": row.buyer} if row.buyer else {})
     for event in chronological(row.events if events is None else events):
         replay(world, event)
     return world

@@ -85,12 +85,15 @@ m4.19.0 cannot compute exactly refuses and names the older year to correct (2026
   that year was a draft it read none and wrote no key), leaves out what that member counts and adds what it left out (assigned
   month past its end, or booked after its finalization). Without the key a statement counts by value date alone, whatever the
   period before holds. A root before m4.10.0 has no levy block: it counts (closes) every Sonderzahlung dated in its period
-  whenever booked and credits none. A transition year carries a Sonderzahlung of the year before as it carries a payment, also
+  whenever booked and credits none. An assigned-month year credits only the owners its roster froze (`paid_advances`): it
+  closes the payment of an owner it does not list without crediting it, so a take-back (target) and the leaving-out of a
+  transition year (it holds that owner's payments whole) ask whether the year *credited* the payment, never only whether it
+  counted it (review round 2 of #1145; the issue's rules 2 and 4 read "counts" there). A transition year carries a Sonderzahlung of the year before as it carries a payment, also
   after a year without levy block: `payment_transition.net_received_in_period` does not gate what it catches up on the levy
   block, and the facts follow the code that froze the statements (the design text names `payment_record.py:205`, which gates
   only what is left out).
-- **Target.** A payment lands in the period of its value date; the Storno of a payment that a finalized statement counted,
-  and whose period's standing statement still counts it, in the period of its Berlin booking day, else where its payment
+- **Target.** A payment lands in the period of its value date; the Storno of a payment that a finalized statement credited,
+  and whose period's standing statement still credits it, in the period of its Berlin booking day, else where its payment
   lands. If the root of that period is finalized and does not close the movement (an assigned-month year counts a payment
   assigned to months past its end only in part), it lands in the first later period whose root closes it or that has no
   finalized statement. A statement counts a movement when its period is the target, when a finalized m4.19.0 member of its

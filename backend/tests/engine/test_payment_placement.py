@@ -132,6 +132,65 @@ def test_a_root_before_the_levy_block_closes_every_levy_payment_of_its_period_wh
     assert p.counts(x, pay("2025-11-20", "2025-11-20", kind=LEVY, assigned=(2025, 11)), credit=True) is credits
 
 
+OTHER = uuid.UUID(int=8)
+
+
+def storno_of(payment, booked):
+    q = SimpleNamespace(**{**vars(payment), "id": uuid.uuid4(), "direction": "OUT", "booked_at": when(booked),
+                           "reversed_by_id": None, "reverses_id": payment.id})
+    payment.reversed_by_id = q.id
+    return q
+
+
+@pytest.mark.parametrize("version", ["m4.3.0", "m4.4.0", "m4.10.0", "m4.11.0"])
+def test_an_assigned_month_statement_credits_only_an_owner_it_lists_and_closes_the_payment_of_any(version):
+    # Review round 2 of #1145. The roster of such a year froze `paid_advances`: an owner missing from it (Bernd, who holds the
+    # unit from the next year) was credited nothing, though the year counted his December payment by its month and closed it.
+    # Listed with 0,00 is another thing: the roster named him, so the year credited what it counted of his payments.
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12))
+    unlisted = statement(Y25, "2026-01-20", version, paid={OTHER: D("7200.00")})
+    listed_with_nothing = statement(Y25, "2026-01-20", version, paid={OTHER: D("7200.00"), OWNER: D("0.00")})
+    froze_nothing = statement(Y25, "2026-01-20", version)                            # `paid` None: unknown counts as listed
+    reading = placement(unlisted, listed_with_nothing, froze_nothing)
+    for x in (unlisted, listed_with_nothing, froze_nothing):
+        assert reading.counts(x, p)                                                  # it closes the payment either way
+    assert not reading.counts(unlisted, p, credit=True)
+    assert reading.counts(listed_with_nothing, p, credit=True) and reading.counts(froze_nothing, p, credit=True)
+
+
+def test_a_value_date_statement_credits_what_it_counts_whatever_its_roster_says():
+    x = statement(Y25, "2026-01-20", "m4.17.0", paid={OTHER: D("7200.00")})
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12))
+    assert placement(x).counts(x, p, credit=True)                                    # it names every payer (`payers`)
+
+
+def test_the_storno_of_a_payment_that_no_statement_credited_lands_where_the_payment_does():
+    p = pay("2025-12-20", "2025-12-20", assigned=(2025, 12))
+    q = storno_of(p, "2026-02-10T13:00")
+    transition = statement(Y26, "2026-02-20", "m4.17.0", transition=Y25)
+    unlisted = statement(Y25, "2026-01-20", "m4.10.0", paid={OTHER: D("7200.00")})
+    listed = statement(Y25, "2026-01-20", "m4.10.0", paid={OTHER: D("7200.00"), OWNER: D("600.00")})
+    assert not placement(unlisted, transition, rows=[p, q]).credited_before(p, q)
+    assert placement(unlisted, transition, rows=[p, q]).target(q) == Y25             # with the payment: the correction nets the pair
+    assert placement(listed, transition, rows=[p, q]).credited_before(p, q)
+    assert placement(listed, transition, rows=[p, q]).target(q) == Y26               # the year credited it: its Storno is booked here
+
+
+def test_a_transition_year_after_a_year_that_did_not_list_the_owner_leaves_out_nothing_of_his_payment():
+    # A payment of 05.01.2026 assigned to December 2025 and booked before 2025 was finalized: the year counted it by its month
+    # but, with the owner off its roster, credited nothing; the transition year `payment_transition.net_received_in_period` read
+    # it as `listed=False` and holds it whole (600,00), so it counts it, and the correction of 2025 must not.
+    r = pay("2026-01-05", "2026-01-10", assigned=(2025, 12))
+    transition = statement(Y26, "2026-12-20", "m4.17.0", transition=Y25)
+    unlisted = statement(Y25, "2026-01-20", "m4.10.0", paid={OTHER: D("7200.00")})
+    listed = statement(Y25, "2026-01-20", "m4.10.0", paid={OTHER: D("7200.00"), OWNER: D("600.00")})
+    assert placement(unlisted, transition).counts(transition, r)
+    assert not placement(listed, transition).counts(transition, r)                   # the year credited it: left out of 2026
+    assert not placement(unlisted, transition).left_out(transition, unlisted, r)
+    assert placement(listed, transition).left_out(transition, listed, r)
+    assert build_payment_record([r], *Y25, statements=[unlisted, transition], chain=unlisted.chain).entries == ()
+
+
 # ---------------------------------------------------------------------------------------------- cash and refusals
 def test_the_cash_of_a_late_booking_is_its_whole_amount_and_of_a_storno_what_the_standing_statements_hold():
     p, q = pay("2025-11-20", "2025-11-20"), pay("2025-11-20", "2026-02-10", direction="OUT")

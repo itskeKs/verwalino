@@ -135,6 +135,12 @@ class Statement:
         """The statement had a figure for the owner, so it credited him payments; unknown counts as listed."""
         return self.paid is None or owner_id in self.paid
 
+    def credits(self, owner_id: uuid.UUID) -> bool:
+        """The statement credits the owner what it counts of his payments: one that counted by the assigned month credited only
+        the owners its roster froze (`lists`) and closed the payment of any other without crediting it; a statement that
+        counts by value date or holds a record names every payer."""
+        return self.version >= BY_VALUE_DATE_FROM or self.lists(owner_id)
+
     def soll_of(self, owner_id: uuid.UUID) -> Decimal | None:
         """The Soll the statement froze for the owner, which capped the cover of his reserve shares; None: he had none."""
         return (self.plan_soll or {}).get(owner_id)
@@ -264,7 +270,12 @@ class Placement:
         period by its engine's rule; the value date from m4.12.0 (a transition year counts what the year it read leaves
         out, and leaves out what that year counts; it carries a Sonderzahlung of that year too whether or not that year had
         a levy block, as `payment_transition.net_received_in_period` does), the assigned month before. A root before m4.10.0 has no levy block: it
-        counts every Sonderzahlung dated in its period whenever booked (it closes them) and credits none (`credit`).
+        counts every Sonderzahlung dated in its period whenever booked (it closes them) and credits none (`credit`); an assigned-month
+        statement that does not list the payer closes his payment as well and credits it to nobody (`credit`, `Statement.lists`).
+
+        `credit` asks whether the statement *credited* the movement, which is what a take-back (`credited_before`) and a transition
+        year that leaves out what the year before credited (below, `left_out`) must read; without it the question is whether the
+        statement closed the movement, which is what the late step (`closes`) reads.
         """
         version = statement.version
         if version >= RECORD_FROM:
@@ -273,11 +284,13 @@ class Placement:
             return not credit and statement.period_start <= movement.value_date <= statement.period_end
         if movement.booked_at is None or movement.booked_at > statement.finalized_at:
             return False
+        if credit and not statement.credits(movement.owner_profile_id):
+            return False
         if version < BY_VALUE_DATE_FROM:
             return assigned_to_period(movement, statement.period_start, statement.period_end)
         read = self.read(statement)
         if statement.period_start <= movement.value_date <= statement.period_end:
-            return read is None or not self.counts(read, movement)
+            return read is None or not self.counts(read, movement, credit=True)
         if read is None or not (read.period_start <= movement.value_date <= read.period_end):
             return False
         return _reaches_past(movement, movement.payment_type, read.period_end) or movement.booked_at > read.finalized_at
@@ -380,10 +393,11 @@ class Placement:
         return False
 
     def left_out(self, statement: Statement, older: Statement, movement) -> bool:
-        """The transition year `statement` read `older` and left the movement out of its own period, which `older` counted
+        """The transition year `statement` read `older` and left the movement out of its own period, which `older` credited
         (an older chain relies on `older` by its rule; no amount is read)."""
         return (self.read(statement) is older and statement.period_start <= movement.value_date <= statement.period_end
-                and movement.booked_at is not None and movement.booked_at < statement.finalized_at)
+                and movement.booked_at is not None and movement.booked_at < statement.finalized_at
+                and self.counts(older, movement, credit=True))
 
     # ------------------------------------------------------------------ amounts of older statements
     def holdings(self, statement: Statement) -> tuple[dict[uuid.UUID, Decimal], set[tuple[uuid.UUID, str]]]:

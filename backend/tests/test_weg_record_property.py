@@ -90,6 +90,9 @@ class Sim:
                 owner = next(n for n, i in w.owner_ids.items() if i == r.owner_profile_id)
                 w.book(f"m{len(w.rows)}", kinds[r.payment_type], r.amount, r.value_date.isoformat(), self.now(), owner=owner,
                        direction=r.direction, assigned=(r.period_year, r.period_month))
+        elif kind == "buyer":
+            w.owns_from["b"] = event[1]       # Bernd holds a unit from this year on: an assigned-month statement of an earlier
+                                              # year does not list him and credits him nothing of what he paid
         elif kind == "fin":
             self.finalize(event[1])
         elif kind == "corr":
@@ -233,6 +236,8 @@ def counts(world: World, statement, m, *, credit: bool = False) -> bool:
         return (not credit) and m.value_date.year == year
     if m.booked_at > statement.finalized_at:
         return False
+    if credit and v < (4, 12, 0) and m.owner_profile_id not in statement.paid:
+        return False      # an assigned-month year closes the payment of an owner its roster did not name and credits it to nobody
     if v < (4, 12, 0):
         return (m.period_year if m.period_year is not None else m.value_date.year) == year
     read = None
@@ -240,7 +245,7 @@ def counts(world: World, statement, m, *, credit: bool = False) -> bool:
         earlier = [x.statement for x in world.chains.get(year - 1, []) if x.final and x.statement.finalized_at <= statement.finalized_at]
         read = earlier[-1] if earlier else None
     if m.value_date.year == year:
-        return read is None or not counts(world, read, m)
+        return read is None or not counts(world, read, m, credit=True)      # it leaves out what that year credited
     if read is None or m.value_date.year != year - 1:
         return False
     return (m.period_year or m.value_date.year) > m.value_date.year or m.booked_at > read.finalized_at
@@ -406,8 +411,12 @@ def generate(seed: int, path: str):
         return ("switch",)
 
     plain = ("switch", "upgrade", "typed", "pr1")
+    # On `AN`, in about a third of the sequences Bernd holds a unit only from a later year on (a stream of its own keeps every
+    # other sequence as it was).
+    buyer = random.Random(seed * 104729 + 3)
+    owns = [("buyer", FIRST + buyer.randint(1, LAST - 2))] if path == "AN" and buyer.random() < 0.35 else []
     if path == "AN" and rnd.random() < 0.18:
-        return template(rnd)
+        return template(rnd, owns)
     if path == "N":
         events = [e for e in (event(False) for _ in range(rnd.randint(8, 26))) if e[0] not in plain]
     else:
@@ -419,17 +428,29 @@ def generate(seed: int, path: str):
         if rnd.random() < 0.5:
             y = rnd.randint(FIRST, FIRST + LAST - 2)
             events += [("corr", y), ("fin", y), ("corr", FIRST + LAST - 1), ("fin", FIRST + LAST - 1)]
-    return events
+    return owns + events
 
 
-def template(rnd: random.Random):
+def template(rnd: random.Random, owns=()):
     """A short order of events that makes one rule matter, with random bookings around it: a levy a year without levy block
     closes (the late step reads facts), a credit a correction of the year drops (the take-back test reads the standing
     statement), a transition year that read nothing (its facts take no predecessor)."""
     y = FIRST
     extra = [("book", rnd.choice(("o", "b")), "H", rnd.choice((200, 600)), 0, rnd.randint(0, 2), 0) for _ in range(rnd.randint(0, 2))]
-    kind = rnd.choice(("levy", "dropped", "transition"))
-    if kind == "levy":
+    kind = rnd.choice(("levy", "dropped", "transition", "returned", "late"))
+    if kind in ("returned", "late"):
+        owns = [("buyer", y + 1)]
+    if kind == "returned":
+        # Bernd's December payment of 2021, which 2021 (assigned month) closes without crediting him, is returned in 2022; the
+        # transition year 2022 reads that year; 2021 is then corrected by the new engine
+        events = [("engine", "m4.10.0"), ("book", "b", "H", 600, 0, 2, 0), ("fin", y), ("year",), ("storno", 0), ("upgrade",),
+                  ("fin", y + 1), ("switch",), ("corr", y), ("fin", y), ("year",), ("fin", y + 2)]
+    elif kind == "late":
+        # a payment of February 2022 assigned to December 2021, booked before 2021 is finalized: the year closes it without
+        # crediting Bernd, the transition year 2022 holds it whole, and the correction of 2021 must not count it too
+        events = [("engine", "m4.10.0"), ("year",), ("book", "b", "H", 600, 0, 0, -1), ("fin", y), ("upgrade",), ("fin", y + 1),
+                  ("switch",), ("corr", y), ("fin", y), ("year",), ("fin", y + 2)]
+    elif kind == "levy":
         events = [("engine", rnd.choice(("m4.3.0", "m4.4.0"))), ("book", "o", "S", 1000, 0, 1, 0), ("book", "o", "H", 600, 0, 1, 0),
                   ("fin", y), ("switch",), ("year",), ("book", "o", "H", 600, 0, 1, 0), ("fin", y + 1)]
     elif kind == "dropped":
@@ -440,7 +461,7 @@ def template(rnd: random.Random):
                   ("corr", y), ("year",), ("book", "o", "H", 600, 0, 1, 0), ("upgrade",), ("fin", y + 1), ("switch",),
                   ("year",), ("fin", y + 2)]
     tail = [("year",)] * LAST + [("fin", yy) for yy in range(FIRST, FIRST + LAST)] if rnd.random() < 0.5 else []
-    return events + extra + tail
+    return list(owns) + events + extra + tail
 
 
 def run(seed: int, path: str, *, stop: bool = True):
@@ -550,10 +571,35 @@ def _read_the_standing_member(self, statement):
     return earlier[-1] if earlier else None
 
 
+def _credited_by_a_year_that_did_not_list_the_owner(self, payment, storno, at=None):
+    """The take-back test that reads an assigned-month year as having credited the payment of an owner it did not list."""
+    from unittest.mock import patch
+
+    with patch.object(Statement, "credits", lambda statement, owner: True):
+        return _CREDITED_BEFORE(self, payment, storno, at)
+
+
+def _leaves_out_what_a_year_that_did_not_list_the_owner_closed(self, statement, movement, *, credit=False):
+    """The transition year that leaves out of its own period what the year before closed, credited or not (the take-back test,
+    which asks `credit`, is left as it is)."""
+    from unittest.mock import patch
+
+    if credit:
+        return _COUNTS(self, statement, movement, credit=True)
+    with patch.object(Statement, "credits", lambda x, owner: True):
+        return _COUNTS(self, statement, movement)
+
+
+_CREDITED_BEFORE, _COUNTS = Placement.credited_before, Placement.counts
+
 MUTANTS = {
     "the late step reads holdings instead of facts": ("closes", _closes_by_holdings),
     "the take-back test ignores the standing credit": ("credited_before", _credited_without_the_standing_statement),
     "the facts take the standing member for a transition year that read none": ("read", _read_the_standing_member),
+    "the take-back test reads a year that did not list the owner as having credited him": (
+        "credited_before", _credited_by_a_year_that_did_not_list_the_owner),
+    "a transition year leaves out what a year that did not list the owner closed, though it credited him nothing": (
+        "counts", _leaves_out_what_a_year_that_did_not_list_the_owner_closed),
 }
 
 

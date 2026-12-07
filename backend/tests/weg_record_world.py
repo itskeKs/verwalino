@@ -53,7 +53,7 @@ class Member:
 class World:
     OWNERS = ("o", "b")
 
-    def __init__(self, *, soll=None, pr1: bool = True):
+    def __init__(self, *, soll=None, pr1: bool = True, owns_from=None):
         self.rows: dict[str, SimpleNamespace] = {}
         self.chains: dict[int, list[Member]] = {}
         self.soll = soll or {}           # year -> {owner: Soll} (default 12.000, or the `soll` of the world)
@@ -61,6 +61,8 @@ class World:
         self.clock = at("2020-01-01")
         self._counter = 0
         self.pr1 = pr1                   # from PR #1068 on the transition year reads the standing member of the year before
+        self.owns_from = owns_from or {}  # owner -> first year he holds a unit: an assigned-month statement of an earlier year
+                                          # does not list him (no Soll, no figure), so it credits him nothing of what he paid
         self.typed_next = False          # the next older finalization freezes a figure its rule does not give
         self.refusals: list[tuple[int, RecordRefusal]] = []
         self.typed_ids: set = set()      # the older statements whose frozen figure is typed in (their rule does not give it)
@@ -113,6 +115,10 @@ class World:
 
     def members(self, year: int) -> list[Member]:
         return self.chains.setdefault(year, [])
+
+    def listed(self, name: str, year: int) -> bool:
+        """The roster of an assigned-month statement of `year` names the owner (a value-date engine names every payer)."""
+        return self.owns_from.get(name, 0) <= year
 
     def standing(self, year: int) -> Member | None:
         finals = [m for m in self.chains.get(year, []) if m.final]
@@ -200,7 +206,10 @@ class World:
                 paid, levy = {}, {}
                 probe = SimpleNamespace(period_start=start, period_end=end, finalized_at=moment,
                                         credited_levy_payments=version >= (4, 10, 0))
-                for owner in owners:
+                for name in self.OWNERS:
+                    owner = self.owner_ids[name]
+                    if not self.listed(name, year):
+                        continue
                     mine = [r for r in rows if r.owner_profile_id == owner]
                     hausgeld, reserve = credited_before(mine, HAUSGELD, probe), credited_before(mine, RESERVE, probe)
                     paid[owner] = hausgeld + covered_reserve(hausgeld, reserve, plan[owner])
@@ -213,8 +222,9 @@ class World:
             first = next(iter(owners))
             paid[first] = paid.get(first, ZERO) + D("1.00")
             self.typed_next = False
+        roster = {o: paid.get(o, ZERO) for n, o in self.owner_ids.items() if version >= (4, 12, 0) or self.listed(n, year)}
         statement = Statement(
-            start, end, moment, engine, paid={o: paid.get(o, ZERO) for o in owners}, plan_soll=plan,
+            start, end, moment, engine, paid=roster, plan_soll={o: v for o, v in plan.items() if o in roster},
             levy_paid={o: v for o, v in levy.items() if v}, id=uuid.uuid5(uuid.NAMESPACE_URL, f"run/{year}/{member.index}"),
             chain=(members[0].statement.chain if members and members[0].final
                    else uuid.uuid5(uuid.NAMESPACE_URL, f"run/{year}/0")),

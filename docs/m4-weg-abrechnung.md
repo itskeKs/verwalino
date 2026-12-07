@@ -692,7 +692,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   Europe/Berlin, as `taken_back`, with its whole cash: December payment of 600,00 € credited by 2025 (7.200,00 €), returned on
   10.02.2026 after 2025 was finalized, January and February 2026 paid: the draft 2026 shows 600,00 € (1.200,00 € − 600,00 €),
   the finalized 2025 keeps 7.200,00 €, together 7.800,00 € for 8.400,00 € received and 600,00 € returned. A Storno booked at
-  23:30 UTC on 31.12.2025 is booked on 01.01.2026 in Berlin and counts in 2026. A payment booked after the root of its year
+  23:30 UTC on 31.12.2025 is booked on 01.01.2026 in Berlin and counts in 2026. A year counted by the assigned month
+  (m4.4.0 to m4.11.x) credited only the owners its roster froze: a payment of an owner it does not list (a buyer who holds the unit
+  from 2026) it closed without crediting, so the Storno of such a payment is no take-back and counts where the payment does
+  (a correction of 2025 nets the pair, 0,00 € for him, the bank kept 600,00 € − 600,00 €), and the year after it, which holds
+  the payments of that owner whole, is not left out of by a correction. A payment booked after the root of its year
   was finalized (November 2025 with value date 20.11.2025, booked 01.03.2026 after 2025 was finalized with 6.600,00 €) is
   credited once by the first later period without a finalized statement, `carried`: January and February 2026 paid, the draft
   2026 shows 1.800,00 € (1.200,00 € + 600,00 €), 2025 keeps 6.600,00 € also in its corrections. The correction of a year keeps
