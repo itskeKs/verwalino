@@ -72,9 +72,8 @@ async def add_monitor_plan(ids, sphere, day=3, amount='600.00', *, start='2025-0
     return params['plan']
 
 
-async def test_owner_monitor_and_ledger_share_due_dates_without_other_scope_debt(migrator_session, scope_seed):
+async def test_unit_monitor_and_ledger_share_due_dates_without_other_scope_debt(migrator_session, scope_seed):
     ids = await statement_fixture(migrator_session, scope_seed, 'owner')
-    await mutate(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (gen_random_uuid(),:org,:unit,:profile,'2020-01-01')"), ids)
     ids['plan'] = await add_monitor_plan(ids, 'scope')
     await add_monitor_plan(ids, 'second_scope', day=1, amount='1800.00')
     async with client(ids) as api:
@@ -85,7 +84,7 @@ async def test_owner_monitor_and_ledger_share_due_dates_without_other_scope_debt
             assert overdue['status'] == expected
             if expected == 'DUE':
                 assert overdue['detail'].startswith('1 ')
-            ledger = await api.get(f"/api/payments/mietkonto/owner/{ids['profile']}", params={
+            ledger = await api.get(f"/api/payments/mietkonto/unit/{ids['unit']}", params={
                 'period_start': '2025-07-01', 'period_end': '2025-07-31',
                 'accounting_scope_id': str(ids['scope']), 'economic_plan_id': str(ids['plan']), 'as_of': cutoff})
             assert ledger.status_code == 200, ledger.text
@@ -93,10 +92,25 @@ async def test_owner_monitor_and_ledger_share_due_dates_without_other_scope_debt
             assert ledger.json()['due_balance'] == ('600.00' if expected == 'DUE' else '0.00')
 
 
+async def test_a_co_owned_units_overdue_month_counts_once(migrator_session, scope_seed):
+    """A unit is one account and one claim: July of a unit owned by two owners is one overdue item, not one per owner (#1125)."""
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+    ids.update(second_person=uuid.uuid4(), second_owner=uuid.uuid4())
+    await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) VALUES (:second_person,:org,'Second','Owner','','','')"), ids)
+    await mutate(text("INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:second_owner,:org,:second_person,'')"), ids)
+    await mutate(text("UPDATE ownership_history SET mea_share=50 WHERE unit_id=:unit AND owner_profile_id=:profile"), ids)
+    await mutate(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from,mea_share) VALUES (gen_random_uuid(),:org,:unit,:second_owner,'2020-01-01',50)"), ids)
+    await add_monitor_plan(ids, 'scope')
+    async with client(ids) as api:
+        response = await api.get('/api/fristen', params={'reference_date': '2025-07-04', 'accounting_scope_id': str(ids['scope'])})
+        assert response.status_code == 200, response.text
+        overdue = next(row for row in response.json() if row['kind'] == 'OFFENE_POSTEN')
+        assert overdue['status'] == 'DUE' and overdue['detail'].startswith('1 '), overdue
+
+
 @pytest.mark.parametrize('second_end', ['2025-07-31', '2025-07-15'])
 async def test_monitor_refuses_overlapping_active_plans_including_nonidentical_periods(migrator_session, scope_seed, second_end):
     ids = await statement_fixture(migrator_session, scope_seed, 'owner')
-    await mutate(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (gen_random_uuid(),:org,:unit,:profile,'2020-01-01')"), ids)
     await add_monitor_plan(ids, 'scope')
     await add_monitor_plan(ids, 'scope', end=second_end)
     async with client(ids) as api:

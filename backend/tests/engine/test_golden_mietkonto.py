@@ -1869,3 +1869,146 @@ def test_a_refund_after_another_statement_froze_its_months_is_taken_from_the_sta
         payments, filt, YEAR_START, date(2025, 6, 30), finalized_credits=summer)
     # January to June: 6 x 100.00, and July is 60.00 now where 100.00 was credited: -40.00.
     assert sum(c.amount for c in spring) == Decimal("560.00")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The Hausgeld account of a unit (#1125): claims grouped by their debtors, credits placed in a group.
+#
+# The example of #1051: unit 2 belongs to Bernd and Carla (50 / 50) and owes 40,00 EUR a month, unit 3 to Bernd alone and owes
+# 20,00 EUR a month. Every Soll is due on the 2nd of its month here; the figures are worked by hand.
+# ---------------------------------------------------------------------------------------------------------------------
+from app.engine.types import OwnerPeriodInput  # noqa: E402
+from app.engine.unit_account import unit_account  # noqa: E402
+
+BERND, CARLA, DORA = uuid.UUID(int=101), uuid.UUID(int=102), uuid.UUID(int=103)
+HGV = PT_HAUSGELD_VORSCHUSS
+SINCE = date(2020, 1, 1)
+YEAR_2026 = (date(2026, 1, 1), date(2026, 12, 31))
+
+
+def claims(amount, months=range(1, 13)):
+    return [ExpectedCharge(2026, month, HGV, Decimal(amount), due_date=date(2026, month, 2)) for month in months]
+
+
+def credit(payer, amount, month=None, *, year=2026, value_date=None, out=False):
+    return PaymentInput(payment_id=uuid.uuid4(), payment_type=HGV, direction='OUT' if out else 'IN', amount=Decimal(amount),
+                        period_year=year if month is not None else None, period_month=month, owner_profile_id=payer,
+                        value_date=value_date or date(2026, month or 1, 2))
+
+
+def rows_of(account):
+    return [(i.item.period_year, i.item.period_month, str(i.item.soll), str(i.item.ist), str(i.item.open_amount),
+             None if i.debtors is None else sorted(d.int for d in i.debtors)) for i in account.items]
+
+
+def test_a_unit_account_has_one_claim_whoever_pays_and_a_second_payment_is_a_credit():
+    # Bernd pays 40,00 for March naming unit 2: March is settled. Carla pays 40,00 as well: March is a credit of 40,00.
+    holdings = [OwnerPeriodInput(uuid.UUID(int=2), BERND, SINCE, None, Decimal('50')),
+                OwnerPeriodInput(uuid.UUID(int=2), CARLA, SINCE, None, Decimal('50'))]
+    march = claims('40.00', [3])
+    one = unit_account(march, [credit(BERND, '40.00', 3)], holdings, as_of=date(2026, 4, 1), period=YEAR_2026)
+    assert rows_of(one) == [(2026, 3, '40.00', '40.00', '0.00', [101, 102])]
+    both = unit_account(march, [credit(BERND, '40.00', 3), credit(CARLA, '40.00', 3)], holdings,
+                        as_of=date(2026, 4, 1), period=YEAR_2026)
+    assert rows_of(both) == [(2026, 3, '40.00', '80.00', '-40.00', [101, 102])]
+    assert (both.soll_total, both.ist_total, both.balance) == (Decimal('40.00'), Decimal('80.00'), Decimal('-40.00'))
+
+
+def test_a_transfer_that_does_not_follow_the_own_soll_leaves_one_unit_open_and_the_other_a_credit():
+    # Bernd's 60,00 for March, credited 30,00 / 30,00 (credit_to_units): unit 2 owes 40,00 and Carla paid nothing, so 10,00 stay
+    # open; unit 3 owes 20,00 and holds 30,00, a credit of 10,00 owed to Bernd's own account.
+    two = unit_account(claims('40.00', [3]), [credit(BERND, '30.00', 3)],
+                       [OwnerPeriodInput(uuid.UUID(int=2), BERND, SINCE, None, Decimal('50')),
+                        OwnerPeriodInput(uuid.UUID(int=2), CARLA, SINCE, None, Decimal('50'))],
+                       as_of=date(2026, 4, 1), period=YEAR_2026)
+    three = unit_account(claims('20.00', [3]), [credit(BERND, '30.00', 3)],
+                         [OwnerPeriodInput(uuid.UUID(int=3), BERND, SINCE, None, Decimal('100'))],
+                         as_of=date(2026, 4, 1), period=YEAR_2026)
+    assert rows_of(two) == [(2026, 3, '40.00', '30.00', '10.00', [101, 102])]
+    assert rows_of(three) == [(2026, 3, '20.00', '30.00', '-10.00', [101])]
+
+
+def test_a_surplus_is_never_set_off_across_groups():
+    # From 01.07.2026 Carla owns unit 2 alone, so its claims of July to December have the debtor group {Carla}, the claims of
+    # January to June {Bernd, Carla}. Bernd pays 100,00 for January: January is a credit of 60,00 in the first group. Nothing
+    # of it settles February (the unit account sets nothing off) and nothing crosses to the second group.
+    unit = uuid.UUID(int=2)
+    holdings = [OwnerPeriodInput(unit, BERND, SINCE, date(2026, 6, 30), Decimal('50')),
+                OwnerPeriodInput(unit, CARLA, SINCE, None, Decimal('50'))]
+    account = unit_account(claims('40.00'), [credit(BERND, '100.00', 1)], holdings, as_of=date(2026, 12, 31), period=YEAR_2026)
+    rows = rows_of(account)
+    assert rows[0] == (2026, 1, '40.00', '100.00', '-60.00', [101, 102])
+    assert rows[1:6] == [(2026, m, '40.00', '0.00', '40.00', [101, 102]) for m in range(2, 7)]
+    assert rows[6:] == [(2026, m, '40.00', '0.00', '40.00', [102]) for m in range(7, 13)]
+    assert (account.soll_total, account.ist_total, account.balance) == (Decimal('480.00'), Decimal('100.00'), Decimal('380.00'))
+
+
+def test_a_payer_who_no_longer_holds_a_unit_leaves_a_credit_in_the_last_group_he_belonged_to():
+    # Bernd's half of unit 2 passes to Carla and unit 3 to Dora on 01.07.2026. On 15.08.2026 he pays 60,00 without unit and
+    # period, credited 40,00 / 20,00 by MEA: each is a credit of the January to June group of its unit; July of unit 2 stays
+    # open with 40,00, owed by Carla alone.
+    two = uuid.UUID(int=2)
+    three = uuid.UUID(int=3)
+    held_two = [OwnerPeriodInput(two, BERND, SINCE, date(2026, 6, 30), Decimal('50')),
+                OwnerPeriodInput(two, CARLA, SINCE, None, Decimal('50'))]
+    held_three = [OwnerPeriodInput(three, BERND, SINCE, date(2026, 6, 30), Decimal('100')),
+                  OwnerPeriodInput(three, DORA, date(2026, 7, 1), None, Decimal('100'))]
+    paid = date(2026, 8, 15)
+    account_two = unit_account(claims('40.00'), [credit(BERND, '40.00', None, value_date=paid)], held_two,
+                               as_of=date(2026, 12, 31), period=YEAR_2026)
+    account_three = unit_account(claims('20.00'), [credit(BERND, '20.00', None, value_date=paid)], held_three,
+                                 as_of=date(2026, 12, 31), period=YEAR_2026)
+    open_two = rows_of(account_two)
+    assert (None, None, '0.00', '40.00', '-40.00', [101, 102]) in open_two
+    assert (2026, 7, '40.00', '0.00', '40.00', [102]) in open_two
+    assert (None, None, '0.00', '20.00', '-20.00', [101]) in rows_of(account_three)
+    assert (2026, 7, '20.00', '0.00', '20.00', [103]) in rows_of(account_three)
+    assert (account_two.ist_total, account_two.balance) == (Decimal('40.00'), Decimal('440.00'))
+
+
+def test_a_claim_in_a_gap_of_the_ownership_history_has_unknown_debtors_and_no_payment_settles_it():
+    # Bernd holds the unit until 28.02.2026, Carla from 01.04.2026: the claim of March (due 02.03.) falls in the gap. It stays
+    # open, marked with unknown debtors (None). Bernd's payment for March is no payment of a debtor: it is a credit of
+    # the group he belonged to on the value date, else the last one ({Bernd}).
+    unit = uuid.UUID(int=2)
+    holdings = [OwnerPeriodInput(unit, BERND, SINCE, date(2026, 2, 28), None),
+                OwnerPeriodInput(unit, CARLA, date(2026, 4, 1), None, None)]
+    account = unit_account(claims('40.00', [2, 3, 4]), [credit(BERND, '40.00', 3)], holdings,
+                           as_of=date(2026, 5, 1), period=YEAR_2026)
+    rows = rows_of(account)
+    assert (2026, 3, '40.00', '0.00', '40.00', None) in rows
+    assert (2026, 3, '0.00', '40.00', '-40.00', [101]) in rows
+    assert (2026, 2, '40.00', '0.00', '40.00', [101]) in rows
+    assert (2026, 4, '40.00', '0.00', '40.00', [102]) in rows
+    # due on 01.05.: February 40,00 + March 40,00 - the credit 40,00 + April 40,00
+    assert account.due_balance == Decimal('80.00')
+
+
+def test_the_owners_of_the_period_come_with_their_dates_and_a_group_is_the_owners_of_the_due_date():
+    unit = uuid.UUID(int=2)
+    holdings = [OwnerPeriodInput(unit, BERND, SINCE, date(2026, 6, 30), Decimal('50')),
+                OwnerPeriodInput(unit, CARLA, SINCE, None, Decimal('50')),
+                OwnerPeriodInput(unit, DORA, date(2027, 1, 1), None, Decimal('50'))]
+    account = unit_account(claims('40.00', [6, 7]), [], holdings, as_of=date(2026, 12, 31), period=YEAR_2026)
+    assert [(o.owner_profile_id.int, o.valid_from, o.valid_to) for o in account.owners] == [
+        (101, SINCE, date(2026, 6, 30)), (102, SINCE, None)]
+    assert rows_of(account) == [(2026, 6, '40.00', '0.00', '40.00', [101, 102]), (2026, 7, '40.00', '0.00', '40.00', [102])]
+
+
+def test_a_refund_without_a_claim_is_a_negative_credit_of_the_payers_group():
+    unit = uuid.UUID(int=3)
+    holdings = [OwnerPeriodInput(unit, BERND, SINCE, None, Decimal('100'))]
+    account = unit_account(claims('20.00', [3]), [credit(BERND, '20.00', 3), credit(BERND, '20.00', 3, out=True)], holdings,
+                           as_of=date(2026, 4, 1), period=YEAR_2026)
+    assert rows_of(account) == [(2026, 3, '20.00', '0.00', '20.00', [101])]
+
+
+def test_the_owners_of_a_due_date_outside_the_period_are_named_too():
+    # The period starts on 15.01.2026; January's claim is due on 02.01. (before it) when Bernd still owns the unit until
+    # 10.01.: the account names him, or its claim of January would show debtors it does not list.
+    unit = uuid.UUID(int=2)
+    holdings = [OwnerPeriodInput(unit, BERND, SINCE, date(2026, 1, 10), Decimal('100')),
+                OwnerPeriodInput(unit, CARLA, date(2026, 1, 11), None, Decimal('100'))]
+    account = unit_account(claims('40.00', [1]), [], holdings, as_of=date(2026, 2, 1), period=(date(2026, 1, 15), date(2026, 3, 31)))
+    assert [o.owner_profile_id.int for o in account.owners] == [101, 102]
+    assert rows_of(account) == [(2026, 1, '40.00', '0.00', '40.00', [101])]

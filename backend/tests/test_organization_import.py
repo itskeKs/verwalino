@@ -851,13 +851,12 @@ async def test_import_restores_the_superseded_allocations_of_a_moved_levy_with_t
         assert (await api.patch(f"/api/ownership/{ids['history']}", json={'valid_to': '2026-06-30'})).status_code == 200
         sold = await api.post('/api/ownership', json={'unit_id': str(ids['unit']), 'owner_profile_id': str(ids['buyer']), 'valid_from': '2026-07-01'})
         assert sold.status_code == 201, sold.text
-        before = {}
-        for who in ('owner', 'buyer'):
-            statement = await api.get(f"/api/payments/mietkonto/owner/{ids[who]}", params={
-                'accounting_scope_id': str(ids['scope']), 'period_start': '2026-07-01', 'period_end': '2026-07-31'})
-            assert statement.status_code == 200, statement.text
-            before[who] = {key: statement.json()[key] for key in ('soll_total', 'ist_total', 'balance')}
-        assert (before['owner']['soll_total'], before['buyer']['soll_total']) == ('0.00', '1200.00')
+        statement = await api.get(f"/api/payments/mietkonto/unit/{ids['unit']}", params={
+            'accounting_scope_id': str(ids['scope']), 'period_start': '2026-07-01', 'period_end': '2026-07-31'})
+        assert statement.status_code == 200, statement.text
+        before = {key: statement.json()[key] for key in ('soll_total', 'ist_total', 'balance')}
+        # The unit owes the levy of 1200.00 once, whoever owns it: the moved allocation row does not count twice.
+        assert before['soll_total'] == '1200.00'
         answer = await api.post('/api/organizations/export')
         assert answer.status_code == 200, answer.text
     files = unpack(answer.content)
@@ -878,12 +877,11 @@ async def test_import_restores_the_superseded_allocations_of_a_moved_levy_with_t
         assert response.status_code == 200, response.text
         row = next(row for row in response.json() if row['id'] == mapping['special_levy'][str(levy)])
         assert [(a['owner_profile_id'], a['amount']) for a in row['allocations']] == [(mapping['owner_profile'][str(ids['buyer'])], '1200.00')]
-        # Owner accounts are the same after the restore: the superseded row is back but does not count.
-        for who, source in (('owner', 'owner'), ('buyer', 'buyer')):
-            statement = await api.get(f"/api/payments/mietkonto/owner/{mapping['owner_profile'][str(ids[source])]}", params={
-                'accounting_scope_id': scope, 'period_start': '2026-07-01', 'period_end': '2026-07-31'})
-            assert statement.status_code == 200, statement.text
-            assert {key: statement.json()[key] for key in ('soll_total', 'ist_total', 'balance')} == before[who]
+        # The unit account is the same after the restore: the superseded row is back but does not count.
+        statement = await api.get(f"/api/payments/mietkonto/unit/{mapping['unit'][str(ids['unit'])]}", params={
+            'accounting_scope_id': scope, 'period_start': '2026-07-01', 'period_end': '2026-07-31'})
+        assert statement.status_code == 200, statement.text
+        assert {key: statement.json()[key] for key in ('soll_total', 'ist_total', 'balance')} == before
     levy_id = {'levy': uuid.UUID(mapping['special_levy'][str(levy)])}
     assert await rent_db.scalar(text("SELECT count(*) FROM audit_event WHERE entity_id=:levy AND action='special_levy.allocation_moved'"), levy_id) == 1
     assert await rent_db.scalar(text('SELECT count(*) FROM special_levy_allocation WHERE special_levy_id=:levy'), levy_id) == 2
@@ -995,7 +993,7 @@ async def levy_notice_source(db, seed):
     this source keeps the one grant of the administrator who prepared and issued the notices.
     """
     ids = {key: uuid.uuid4() for key in ('property', 'scope', 'meeting', 'resolution')}
-    ids.update(org=seed['org_a_id'], actor=seed['user_a_admin_id'], owners=[])
+    ids.update(org=seed['org_a_id'], actor=seed['user_a_admin_id'], owners=[], units=[])
     for statement in (
         "INSERT INTO property(id,organization_id,name,management_type) VALUES (:property,:org,'Levy notice WEG','WEG')",
         "INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)"
@@ -1019,6 +1017,7 @@ async def levy_notice_source(db, seed):
         ):
             await db.execute(text(statement), params)
         ids['owners'].append(owner)
+        ids['units'].append(unit)
     await db.commit()
     return ids
 
@@ -1072,8 +1071,8 @@ async def levy_notice_archive(db, seed):
             Decimal(notices['issued'][key]) for key in ('principal_amount', 'fee_amount', 'interest_amount'))
         assert notices['draft']['status'] == 'draft'
         statements = {}
-        for owner in ids['owners']:
-            statement = await api.get(f'/api/payments/mietkonto/owner/{owner}', params={
+        for owner, unit in zip(ids['owners'], ids['units']):  # each owner holds one unit alone
+            statement = await api.get(f'/api/payments/mietkonto/unit/{unit}', params={
                 'accounting_scope_id': str(ids['scope']), **LEVY_NOTICE_WINDOW})
             assert statement.status_code == 200, statement.text
             statements[owner] = statement.json()
@@ -1097,9 +1096,9 @@ async def test_import_restores_the_issued_owner_notice_of_a_special_levy(
         assert restored.status_code == 200, restored.text
         mapping = restored.json()['id_map']
         scope = mapping['accounting_scope'][str(ids['scope'])]
-        for owner in ids['owners']:
-            target = mapping['owner_profile'][str(owner)]
-            statement = await api.get(f'/api/payments/mietkonto/owner/{target}', params={'accounting_scope_id': scope, **LEVY_NOTICE_WINDOW})
+        for owner, unit in zip(ids['owners'], ids['units']):
+            target = mapping['unit'][str(unit)]
+            statement = await api.get(f'/api/payments/mietkonto/unit/{target}', params={'accounting_scope_id': scope, **LEVY_NOTICE_WINDOW})
             assert statement.status_code == 200, statement.text
             assert in_target_ids(before[owner], mapping) == statement.json()
         for kind, notice in notices.items():
@@ -1528,6 +1527,11 @@ async def test_import_keeps_the_owner_account_of_a_reversed_special_payment(
         await rent_db.execute(text("INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)"),
                               {'owner': owner, 'org': rent_world['org'], 'person': person})
         await rent_db.commit()
+        unit = await api.post('/api/units', json={'property_id': prop, 'number': '1', 'usage_type': 'WOHNUNG', 'area': '70'})
+        assert unit.status_code == 201, unit.text
+        unit = unit.json()['id']
+        held = await api.post('/api/ownership', json={'unit_id': unit, 'owner_profile_id': str(owner), 'valid_from': '2020-01-01'})
+        assert held.status_code == 201, held.text
         bank = await api.post('/api/bank-accounts', json={'property_id': prop, 'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG bank'})
         assert bank.status_code == 201, bank.text
         body = {'bank_account_id': bank.json()['id'], 'direction': 'IN', 'amount': '400.00', 'value_date': '2026-03-10',
@@ -1538,7 +1542,7 @@ async def test_import_keeps_the_owner_account_of_a_reversed_special_payment(
         assert kept.status_code == 201, kept.text
         assert (await api.post(f"/api/payments/{kept.json()['id']}/book")).status_code == 200
         window = {'period_start': '2026-01-01', 'period_end': '2026-12-31'}
-        statement = await api.get(f'/api/payments/mietkonto/owner/{owner}', params=window)
+        statement = await api.get(f'/api/payments/mietkonto/unit/{unit}', params=window)
         assert statement.status_code == 200, statement.text
         before = {key: statement.json()[key] for key in ('soll_total', 'ist_total', 'balance')}
         assert before['ist_total'] == '250.00'
@@ -1549,7 +1553,7 @@ async def test_import_keeps_the_owner_account_of_a_reversed_special_payment(
         answer = await api.post('/api/organizations/import', files={'file': ('owner.tar.gz', archive.content)})
         assert answer.status_code == 200, answer.text
         ids = answer.json()['id_map']
-        statement = await api.get(f"/api/payments/mietkonto/owner/{ids['owner_profile'][str(owner)]}", params=window)
+        statement = await api.get(f"/api/payments/mietkonto/unit/{ids['unit'][unit]}", params=window)
         assert statement.status_code == 200, statement.text
         assert {key: statement.json()[key] for key in ('soll_total', 'ist_total', 'balance')} == before
         restored = await payment_rows(rent_db, [ids['payment'][p['id']] for p in pair])
@@ -2298,7 +2302,7 @@ async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_
         assert paid.status_code == 201, paid.text
         booked = await api.post(f"/api/payments/{paid.json()['id']}/book")
         assert booked.status_code == 200, booked.text
-        statement = await api.get(f'/api/payments/mietkonto/owner/{owner}', params={
+        statement = await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}", params={
             'accounting_scope_id': str(ids['scope']), **LEVY_NOTICE_WINDOW})
         assert statement.status_code == 200, statement.text
         before = statement.json()
@@ -2319,7 +2323,7 @@ async def test_import_restores_a_partly_paid_special_levy_on_a_scope_classified_
         rows = await binding_rows(rent_db, import_target['org'])
         assert rows == {mapping['accounting_scope_binding'][identifier]: {**mapped_binding(row, mapping),
             'id': mapping['accounting_scope_binding'][identifier]} for identifier, row in source.items()}
-        statement = await api.get(f"/api/payments/mietkonto/owner/{mapping['owner_profile'][str(owner)]}", params={
+        statement = await api.get(f"/api/payments/mietkonto/unit/{mapping['unit'][str(ids['units'][0])]}", params={
             'accounting_scope_id': mapping['accounting_scope'][str(ids['scope'])], **LEVY_NOTICE_WINDOW})
         assert statement.status_code == 200, statement.text
         assert in_target_ids(before, mapping) == statement.json()
@@ -2419,7 +2423,7 @@ async def test_import_restores_a_payment_that_names_a_weg_settlement_on_a_scope_
         paid = paid.json()['id']
         booked = await api.post(f'/api/payments/{paid}/book')
         assert booked.status_code == 200, booked.text
-        statement = await api.get(f'/api/payments/mietkonto/owner/{owner}', params={
+        statement = await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}", params={
             'accounting_scope_id': str(ids['scope']), **LEVY_NOTICE_WINDOW})
         assert statement.status_code == 200, statement.text
         before = statement.json()
@@ -2446,7 +2450,7 @@ async def test_import_restores_a_payment_that_names_a_weg_settlement_on_a_scope_
             mapping['settlement_run'][run], '1000.00', '2026-03-10')
         restored_payment = (await payment_rows(rent_db, [mapping['payment'][paid]]))[mapping['payment'][paid]]
         assert {k: restored_payment[k] for k in REVERSAL_COLUMNS} == {k: source_payment[k] for k in REVERSAL_COLUMNS}
-        statement = await api.get(f"/api/payments/mietkonto/owner/{mapping['owner_profile'][str(owner)]}", params={
+        statement = await api.get(f"/api/payments/mietkonto/unit/{mapping['unit'][str(ids['units'][0])]}", params={
             'accounting_scope_id': mapping['accounting_scope'][str(ids['scope'])], **LEVY_NOTICE_WINDOW})
         assert statement.status_code == 200, statement.text
         assert in_target_ids(before, mapping) == statement.json()

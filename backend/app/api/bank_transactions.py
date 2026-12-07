@@ -73,6 +73,7 @@ class MatchLineOut(BaseModel):
     lease_agreement_id: uuid.UUID | None
     tenant_profile_id: uuid.UUID | None
     owner_profile_id: uuid.UUID | None
+    unit_id: uuid.UUID | None
 
 
 class MatchSuggestionOut(BaseModel):

@@ -117,7 +117,7 @@ Never roll back to organization-wide visibility for already classified resources
 
 
 Payment aggregate adapters (0036) require an exact context once relevant classified
-finance exists. Owner statements and WEG paid-advance derivation use the explicitly
+finance exists. Unit accounts and WEG paid-advance derivation use the explicitly
 chosen plan. Other legacy statement paths return 409 until supplied a validated
 scope. Privacy operations (0037) refuse incomplete retained-reference visibility;
 exports require export grants. The legacy organization-wide deadline monitor is
@@ -145,8 +145,8 @@ does not activate source protection.
 
 Mietkonto and the tenant open-items overview offer accounting scopes using live
 `read` grants. Preparation permission is not required. Choose a rental scope for
-a lease and a WEG scope for an owner; the requested interval must fit the scope.
-An owner statement with a selected economic plan can inherit that plan's scope.
+a lease and a WEG scope for a unit's Hausgeld account; the requested interval must fit the scope.
+A unit account with a selected economic plan can inherit that plan's scope; a unit that the selected scope does not hold is not found (404).
 An explicit different scope is rejected, as is a period outside the scoped plan.
 
 The scope decides which leases and periods a caller may open, not what a lease
@@ -168,7 +168,7 @@ payment or advance booked into another scope's account counts, and only its
 amount, never the payment, reaches the caller. A Nebenkosten statement is also
 reconciled with the credits that the finalized statements of the lease froze in
 every scope, so no advance is credited twice: of those statements only the
-period and the credit per month reach the caller, never the statement. Owner accounts and WEG
+period and the credit per month reach the caller, never the statement. Unit accounts and WEG
 statements are unchanged. Nothing prevents two rental scopes on one property;
 a payment on a wrong account is booked as it happened.
 

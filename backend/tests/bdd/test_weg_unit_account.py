@@ -1,0 +1,237 @@
+"""The Hausgeld account is kept per unit (#1125), through the real API."""
+from decimal import Decimal
+from pathlib import Path
+
+from pytest_bdd import given, parsers, scenarios, then, when
+
+from tests.bdd.steps.browser_setup import create
+from tests.bdd.steps.records import create_person
+from tests.financial_coverage_helpers import attest_fixture
+
+scenarios(str(Path(__file__).resolve().parents[3] / 'features/weg_unit_account.feature'))
+
+ORGANIZATION = 'Verwaltung Alpha'
+
+
+@given('a WEG where Anna Albers owns unit 1, Bernd Brandt and Carla Brandt own unit 2 together and Bernd Brandt owns '
+       'the Stellplatz unit 3', target_fixture='weg')
+def weg(world, seed_data):
+    world.actor = world.administrator_of(ORGANIZATION)
+    world.actor_organization = ORGANIZATION
+    user = str(seed_data['user_a_admin_id'])
+    home = create(world, '/api/properties', {'name': 'WEG Gartenstraße 5', 'management_type': 'WEG', 'mea_denominator': 1000,
+        'data_audience': {'label': 'Gartenstraße', 'reason': 'Synthetic unit account',
+            'grants': [{'user_id': user, 'capabilities': ['read', 'prepare', 'approve', 'export'],
+                        'reason': 'Synthetic unit account'}]}}, keyed=True)
+    units = {number: create(world, '/api/units', {'property_id': home['id'], 'number': number, 'usage_type': usage,
+        'mea': mea, 'area': '100'})['id'] for number, usage, mea in (('1', 'WOHNUNG', '400'), ('2', 'WOHNUNG', '400'),
+        ('3', 'STELLPLATZ', '200'))}
+    owners = {name: create(world, '/api/owner-profiles', {'person_id': create_person(world, ORGANIZATION, name).id})['id']
+              for name in ('Anna Albers', 'Bernd Brandt', 'Carla Brandt')}
+    for unit, name, share in (('1', 'Anna Albers', None), ('2', 'Bernd Brandt', '50'), ('2', 'Carla Brandt', '50'),
+                              ('3', 'Bernd Brandt', None)):
+        create(world, '/api/ownership', {'unit_id': units[unit], 'owner_profile_id': owners[name],
+            'valid_from': '2020-01-01', **({'mea_share': share} if share else {})})
+    scope = create(world, '/api/accounting-scopes', {'property_id': home['id'], 'scope_type': 'WEG',
+        'label': 'WEG Gartenstraße', 'valid_from': '2026-01-01', 'whole_property': True}, keyed=True)
+    create(world, f"/api/accounting-scopes/{scope['id']}/grants", {'user_id': user,
+        'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic unit account'}, keyed=True)
+    account = create(world, '/api/bank-accounts', {'property_id': home['id'], 'accounting_scope_id': scope['id'],
+        'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
+    return {'property': home['id'], 'scope': scope['id'], 'bank': account['id'], 'units': units, 'owners': owners,
+            'user': user}
+
+
+@given('the Wirtschaftsplan 2026 of 1200 euros by MEA is finalized with the Hausgeld due on the 1st')
+def finalized_plan(world, weg):
+    basis = {'property_id': weg['property'], 'accounting_scope_id': weg['scope']}
+    plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026, 'period_start': '2026-01-01',
+        'period_end': '2026-12-31', 'monthly_due_day': 1})
+    values = {'planned_costs': [{'category_code': 'GARTENPFLEGE', 'label': 'Bewirtschaftung', 'planned_amount': '1200.00',
+        'cost_group': 'UMLAGEFAEHIG'}], 'reserve_contribution_total': '0.00'}
+    world.run(attest_fixture(world.actor, 'economic_plan', plan['id'], values))
+    answer = world.act('POST', f"/api/economic-plans/{plan['id']}/finalize", json=values)
+    assert answer.status_code == 200, world.describe_response()
+    weg['plan'] = plan['id']
+
+
+def book(world, weg, who, amount, *, payment_type='HAUSGELD_VORSCHUSS', month=None, value_date=None, unit=None):
+    payment = {'bank_account_id': weg['bank'], 'direction': 'IN', 'amount': amount, 'payment_type': payment_type,
+               'owner_profile_id': weg['owners'][who],
+               'value_date': value_date or f"2026-{month:02d}-02", **({'unit_id': weg['units'][unit]} if unit else {}),
+               **({'period_year': 2026, 'period_month': month} if month else {})}
+    created = create(world, '/api/payments', payment)
+    answer = world.act('POST', f"/api/payments/{created['id']}/book")
+    assert answer.status_code == 200, world.describe_response()
+    return created['id']
+
+
+@given(parsers.parse('Bernd Brandt paid 40 euros for March 2026 naming unit 2 and Carla Brandt paid nothing'))
+def bernd_names_unit_two(world, weg):
+    book(world, weg, 'Bernd Brandt', '40.00', month=3, unit='2')
+
+
+@given('Bernd Brandt paid 40 euros for January 2026 without a unit and Carla Brandt paid 20 euros for January 2026 without a unit')
+def january_without_unit(world, weg):
+    book(world, weg, 'Bernd Brandt', '40.00', month=1)
+    book(world, weg, 'Carla Brandt', '20.00', month=1)
+
+
+@given('Bernd Brandt paid 60 euros for March 2026 without a unit and Carla Brandt paid nothing')
+def sixty_without_unit(world, weg):
+    book(world, weg, 'Bernd Brandt', '60.00', month=3)
+
+
+@given('Bernd Brandt paid 40 euros for March 2026 without a unit and the manager reversed that payment')
+def paid_and_reversed(world, weg):
+    payment = book(world, weg, 'Bernd Brandt', '40.00', month=3)
+    answer = world.act('POST', f'/api/payments/{payment}/reverse')
+    assert answer.status_code == 201, world.describe_response()
+
+
+@given('a special levy of 1000 euros due on 1 June 2026 is allocated by MEA')
+def levy(world, weg):
+    meeting = create(world, '/api/meetings', {'property_id': weg['property'], 'meeting_date': '2026-05-15',
+        'meeting_type': 'ORDENTLICH', 'location': 'Gemeinschaftsraum Gartenstraße 5'})
+    for title in ('Begrüßung', 'Bericht der Verwaltung', 'Dachreparatur'):
+        agenda = create(world, f"/api/meetings/{meeting['id']}/agenda", {'meeting_id': meeting['id'], 'title': title})
+    assert world.act('POST', f"/api/meetings/{meeting['id']}/hold").status_code == 200
+    resolution = create(world, '/api/meetings/resolutions', {'meeting_id': meeting['id'], 'agenda_item_id': agenda['id'],
+        'wording': 'Dachreparatur durch Sonderumlage von 1.000,00 € finanzieren.',
+        'votes_yes': 2, 'votes_no': 0, 'votes_abstain': 0, 'result': 'ANGENOMMEN'})
+    create(world, f"/api/meetings/resolutions/{resolution['id']}/register", {})
+    create(world, '/api/special-levies', {'property_id': weg['property'], 'accounting_scope_id': weg['scope'],
+        'amount': '1000.00', 'due_date': '2026-06-01', 'resolution_id': resolution['id']})
+
+
+@given('Bernd Brandt paid 400 euros Sonderzahlung for June 2026 without a unit and Carla Brandt paid 200 euros')
+def levy_paid(world, weg):
+    book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', month=6, value_date='2026-06-03')
+    book(world, weg, 'Carla Brandt', '200.00', payment_type='SONDERZAHLUNG', month=6, value_date='2026-06-03')
+
+
+@given('Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit')
+def levy_paid_late(world, weg):
+    book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
+
+
+@when(parsers.parse('the manager opens the Hausgeld account of unit {unit} from {start} to {end}'), target_fixture='account')
+def open_account(world, weg, unit, start, end):
+    def parse(text, default_year):
+        names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+                 'November', 'December']
+        day, month, *year = text.split()
+        return f"{int(year[0]) if year else default_year}-{names.index(month) + 1:02d}-{int(day):02d}"
+
+    first, last = parse(start, 2026), parse(end, 2026)
+    answer = world.act('GET', f"/api/payments/mietkonto/unit/{weg['units'][unit]}", params={
+        'period_start': first, 'period_end': last, 'economic_plan_id': weg['plan'], 'accounting_scope_id': weg['scope'],
+        'as_of': '2026-12-31'})
+    assert answer.status_code == 200, world.describe_response()
+    return answer.json()
+
+
+def open_of(account, *, payment_type='HAUSGELD_VORSCHUSS'):
+    return {item['period_month']: Decimal(item['open_amount']) for item in account['open_items']
+            if item['payment_type'] == payment_type}
+
+
+@then('the account names Bernd Brandt and Carla Brandt as its owners')
+def names_owners(account, weg):
+    assert {owner['owner_profile_id'] for owner in account['owners']} == {
+        weg['owners']['Bernd Brandt'], weg['owners']['Carla Brandt']}
+    assert all(owner['valid_from'] == '2020-01-01' and owner['valid_to'] is None for owner in account['owners'])
+
+
+@then('the account shows 40 euros open for January and for February and nothing open for March')
+def unit_two_open(account):
+    assert open_of(account) == {1: Decimal('40.00'), 2: Decimal('40.00'), 3: Decimal('0.00')}
+    assert {Decimal(item['soll']) for item in account['open_items']} == {Decimal('40.00')}
+
+
+@then('the account shows 20 euros open for each of January, February and March')
+def unit_three_open(account):
+    assert open_of(account) == {1: Decimal('20.00'), 2: Decimal('20.00'), 3: Decimal('20.00')}
+
+
+@then(parsers.parse('the account shows nothing open for January and a Soll of {soll} euros'))
+def nothing_open_with_soll(account, soll):
+    assert open_of(account) == {1: Decimal('0.00')}
+    assert [Decimal(item['soll']) for item in account['open_items']] == [Decimal(soll)]
+
+
+@then('the account shows 10 euros open for March')
+def ten_open(account):
+    assert open_of(account) == {3: Decimal('10.00')}
+
+
+@then('the account shows a credit of 10 euros for March')
+def ten_credit(account):
+    assert open_of(account) == {3: Decimal('-10.00')}
+
+
+@then('the account shows 40 euros open for March')
+def forty_open(account):
+    assert open_of(account) == {3: Decimal('40.00')}
+
+
+@then('the account shows 20 euros open for March')
+def twenty_open(account):
+    assert open_of(account) == {3: Decimal('20.00')}
+
+
+@then(parsers.parse('the levy of the account is settled with {amount} euros'))
+def levy_settled(account, amount):
+    levies = [item for item in account['open_items'] if item['payment_type'] == 'SONDERZAHLUNG']
+    assert [(item['soll'], item['ist'], item['open_amount']) for item in levies] == [(f'{amount}.00',) * 2 + ('0.00',)]
+
+
+@then('the account holds a credit of 200 euros that names no period')
+def credit_without_period(account):
+    credit = [item for item in account['open_items'] if item['period_year'] is None]
+    assert [(item['payment_type'], item['soll'], item['ist'], item['open_amount']) for item in credit] == [
+        ('SONDERZAHLUNG', '0.00', '200.00', '-200.00')]
+
+
+@given(parsers.parse('Bernd Brandt transferred 60 euros on 2 March 2026 for "{purpose}"'), target_fixture='line')
+def bernd_transfer(world, weg, purpose):
+    content = ('Buchungstag;Wertstellung;Betrag;Name;Verwendungszweck\n'
+               f'02.03.2026;02.03.2026;60,00;Bernd Brandt;{purpose}\n').encode()
+    answer = world.act('POST', f"/api/bank-accounts/{weg['bank']}/imports", params={'dry_run': 'false'},
+                       files={'file': ('hausgeld.csv', content, 'text/csv')})
+    assert answer.status_code == 200, world.describe_response()
+    rows = world.look(world.actor, f"/api/bank-accounts/{weg['bank']}/transactions").json()['items']
+    return next(row['id'] for row in rows if row['purpose'] == purpose)
+
+
+@when('the manager looks at the suggestion for the bank line', target_fixture='suggestion')
+def look_at_suggestion(world, weg, line):
+    answer = world.look(world.actor, f"/api/bank-transactions?bank_account_id={weg['bank']}&status=NEU")
+    assert answer.status_code == 200, answer.text
+    rows = answer.json()['items']
+    suggestions = next(row for row in rows if row['id'] == line)['suggestions']
+    assert len(suggestions) == 1, suggestions
+    return suggestions[0]
+
+
+@then('the suggestion names unit 2 with 40 euros and unit 3 with 20 euros')
+def suggestion_names_units(weg, suggestion):
+    assert sorted((l['unit_id'], l['amount'], l['owner_profile_id']) for l in suggestion['lines']) == sorted([
+        (weg['units']['2'], '40.00', weg['owners']['Bernd Brandt']), (weg['units']['3'], '20.00', weg['owners']['Bernd Brandt'])])
+    assert suggestion['unallocated_amount'] == '0.00'
+
+
+@when('the manager accepts the suggestion as it stands')
+def accept_suggestion(world, line, suggestion):
+    lines = [{'payment_type': l['payment_type'], 'amount': l['amount'], 'period_year': l['period_year'],
+              'period_month': l['period_month'], 'owner_profile_id': l['owner_profile_id'], 'unit_id': l['unit_id']}
+             for l in suggestion['lines']]
+    answer = world.act('POST', f'/api/bank-transactions/{line}/assign', json={'lines': lines})
+    assert answer.status_code == 200, world.describe_response()
+
+
+@then('the booked payments name unit 2 with 40 euros and unit 3 with 20 euros')
+def booked_payments_name_units(world, weg):
+    payments = world.response.json()['payments']
+    assert sorted((p['unit_id'], p['amount'], p['status']) for p in payments) == sorted([
+        (weg['units']['2'], '40.00', 'booked'), (weg['units']['3'], '20.00', 'booked')])

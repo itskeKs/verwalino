@@ -179,6 +179,18 @@ class OwnerMietkontoOut(MietkontoOut):
     not_yet_due_balance: str
 
 
+class UnitOwnerOut(BaseModel):
+    owner_profile_id: uuid.UUID
+    valid_from: date
+    valid_to: date | None
+
+
+class UnitMietkontoOut(OwnerMietkontoOut):
+    """The Hausgeld account of a unit; `owners` are the owners of the unit in the period with their dates (inclusive)."""
+
+    owners: list[UnitOwnerOut]
+
+
 def _to_out(p: Payment) -> PaymentOut:
     return PaymentOut(
         reserve_cost_entry_id=str(p.reserve_cost_entry_id) if p.reserve_cost_entry_id else None,
@@ -284,9 +296,9 @@ async def lease_statement(
         dunning_notices=[IssuedDunningInfo.model_validate(row) for row in notices])
 
 
-@router.get("/mietkonto/owner/{owner_profile_id}", response_model=OwnerMietkontoOut)
-async def owner_statement(
-    owner_profile_id: uuid.UUID,
+@router.get("/mietkonto/unit/{unit_id}", response_model=UnitMietkontoOut)
+async def unit_statement(
+    unit_id: uuid.UUID,
     period_start: date,
     period_end: date,
     economic_plan_id: uuid.UUID | None = None,
@@ -296,14 +308,16 @@ async def owner_statement(
     db: AsyncSession = Depends(get_db),
 ):
     svc = PaymentService(db, auth.organization_id, auth.user_id)
-    result = await svc.account_statement_for_owner(
-        owner_profile_id, economic_plan_id, period_start, period_end, accounting_scope_id, as_of=as_of
+    result = await svc.unit_account(
+        unit_id, economic_plan_id, period_start, period_end, accounting_scope_id, as_of=as_of
     )
     statement = _mietkonto_out(result).model_dump()
     statement['open_items'] = [OwnerOpenItemOut(**row, is_due=item.is_due, due_date=item.due_date)
         for row, item in zip(statement['open_items'], result.open_items)]
-    return OwnerMietkontoOut(**statement,
-        due_balance=str(result.due_balance), not_yet_due_balance=str(result.not_yet_due_balance))
+    return UnitMietkontoOut(**statement,
+        due_balance=str(result.due_balance), not_yet_due_balance=str(result.not_yet_due_balance),
+        owners=[UnitOwnerOut(owner_profile_id=o.owner_profile_id, valid_from=o.valid_from, valid_to=o.valid_to)
+                for o in result.owners])
 
 
 @router.get("/open-items", response_model=list[LeaseOpenItemsOut])

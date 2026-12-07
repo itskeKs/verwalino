@@ -149,16 +149,16 @@ async def test_basis_is_frozen_after_mea_and_owner_history_changes(levy_db, levy
     await levy_db.commit()
     async with client(ids) as api:
         assert (await api.get("/api/special-levies", params=query(ids))).json() == [levy]
-        result = await api.get(f"/api/payments/mietkonto/owner/{ids['owners'][0]}", params={**query(ids), "period_start": "2025-06-01", "period_end": "2025-06-30"})
+        result = await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}", params={**query(ids), "period_start": "2025-06-01", "period_end": "2025-06-30"})
         assert result.status_code == 200, result.text
         assert result.json()["soll_total"] == "3000.00"
 
 
-async def test_owner_statement_without_plan_due_date_and_booked_payment(levy_db, levy_fixture):
+async def test_unit_statement_without_plan_due_date_and_booked_payment(levy_db, levy_fixture):
     ids = levy_fixture
     async with client(ids) as api:
         await create(api, ids)
-        url = f"/api/payments/mietkonto/owner/{ids['owners'][0]}"
+        url = f"/api/payments/mietkonto/unit/{ids['units'][0]}"
         for start, end, expected in [("2025-01-01", "2025-12-31", "3000.00"), ("2025-06-01", "2025-06-14", "0.00"), ("2025-06-15", "2025-06-15", "3000.00"), ("2025-06-16", "2025-12-31", "0.00")]:
             response = await api.get(url, params={**query(ids), "period_start": start, "period_end": end})
             assert response.status_code == 200, response.text
@@ -220,7 +220,7 @@ async def test_scope_roles_unknowns_and_revocation(levy_db, levy_fixture, client
     async with client(ids) as api:
         assert (await api.get("/api/special-levies", params=query(ids))).status_code == 404
         assert (await api.post("/api/special-levies", json=body(ids))).status_code == 404
-        result = await api.get(f"/api/payments/mietkonto/owner/{ids['owners'][0]}", params={**query(ids), "period_start": "2025-01-01", "period_end": "2025-12-31"})
+        result = await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}", params={**query(ids), "period_start": "2025-01-01", "period_end": "2025-12-31"})
         assert result.status_code == 404
 
 
@@ -315,7 +315,7 @@ async def test_sources_revoke_closes_levy_statement_and_audit(levy_db, levy_fixt
         domain, receipt = await grant(api, seed, ids['property'], caps=['read','prepare'])
         async with synthetic_enforcement(seed):
             assert (await api.get('/api/special-levies', params=query(ids))).status_code == 200
-            url = f"/api/payments/mietkonto/owner/{ids['owners'][0]}"
+            url = f"/api/payments/mietkonto/unit/{ids['units'][0]}"
             params = {**query(ids), 'period_start': '2025-01-01', 'period_end': '2025-12-31'}
             before = await api.get(url, params=params)
             assert before.status_code == 200, before.text
@@ -449,8 +449,9 @@ async def moves(db, levy):
                            {"id": uuid.UUID(levy["id"])})
 
 
-async def statement(api, ids, owner, start="2025-06-01", end="2025-06-30"):
-    response = await api.get(f"/api/payments/mietkonto/owner/{owner}", params={**query(ids), "period_start": start, "period_end": end})
+async def statement(api, ids, unit, start="2025-06-01", end="2025-06-30"):
+    """The Hausgeld account of the unit: it owes the levy once, whoever owns the unit on the due date (#1125)."""
+    response = await api.get(f"/api/payments/mietkonto/unit/{unit}", params={**query(ids), "period_start": start, "period_end": end})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -471,8 +472,8 @@ async def test_a_sale_recorded_after_the_levy_moves_the_unit_amount_to_the_buyer
         assert cells(moved, unit) == {str(buyer): "3000.00"}
         assert {u: cells(moved, u) for u in others} == before
         assert sum(Decimal(a["amount"]) for a in moved["allocations"]) == Decimal("10000.00")
-        assert (await statement(api, ids, seller))["soll_total"] == "0.00"
-        assert (await statement(api, ids, buyer))["soll_total"] == "3000.00"
+        # The unit owes the levy of 3000.00 once; who owes it is the allocation checked above.
+        assert (await statement(api, ids, unit))["soll_total"] == "3000.00"
     old, new = await unit_rows(levy_db, levy, unit)
     assert (old.owner_profile_id, old.amount, old.superseded_by) == (seller, Decimal("3000.00"), ids["clerk"])
     assert (new.owner_profile_id, new.amount, new.superseded_by) == (buyer, Decimal("3000.00"), None)
@@ -492,8 +493,8 @@ async def test_a_levy_due_before_the_sale_stays_with_the_seller(levy_db, levy_fi
         await end(api, ids["histories"][0], "2025-05-31")
         await start(api, unit, buyer, "2025-06-01")
         assert (await levies(api, ids))["2025-03-01"] == levy
-        assert (await statement(api, ids, seller, "2025-03-01", "2025-03-31"))["soll_total"] == "3000.00"
-        assert (await statement(api, ids, buyer, "2025-03-01", "2025-03-31"))["soll_total"] == "0.00"
+        assert (await statement(api, ids, unit, "2025-03-01", "2025-03-31"))["soll_total"] == "3000.00"
+        assert (await statement(api, ids, unit, "2025-06-01", "2025-06-30"))["soll_total"] == "0.00"
     assert await moves(levy_db, levy) == 0
     assert await levy_db.scalar(text("SELECT count(*) FROM special_levy_allocation_supersession WHERE organization_id=:org"), ids) == 0
 
@@ -598,13 +599,15 @@ async def test_payments_booked_before_the_move_stay_with_the_payer(levy_db, levy
         assert (await api.post(f"/api/payments/{paid.json()['id']}/book")).status_code == 200
         await end(api, ids["histories"][0], "2025-05-31")
         await start(api, unit, buyer, "2025-06-01")
-        gone, owed = await statement(api, ids, seller), await statement(api, ids, buyer)
-        assert (gone["soll_total"], gone["ist_total"], gone["balance"]) == ("0.00", "1000.00", "-1000.00")
-        assert (owed["soll_total"], owed["ist_total"], owed["balance"]) == ("3000.00", "0.00", "3000.00")
+        # The levy of 3000.00 is owed by the buyer and stays open; what the seller paid is a credit of the seller's group
+        # (he is no debtor of the claim), never set off against the buyer's debt.
+        account = await statement(api, ids, unit)
+        assert (account["soll_total"], account["ist_total"], account["balance"]) == ("3000.00", "1000.00", "2000.00")
+        assert [(i["soll"], i["ist"], i["open_amount"]) for i in account["open_items"]] == [
+            ("0.00", "1000.00", "-1000.00"), ("3000.00", "0.00", "3000.00")]
         assert (await api.post(f"/api/payments/{paid.json()['id']}/reverse")).status_code == 201
-        gone, owed = await statement(api, ids, seller), await statement(api, ids, buyer)
-        assert (gone["soll_total"], gone["ist_total"], gone["balance"]) == ("0.00", "0.00", "0.00")
-        assert (owed["soll_total"], owed["ist_total"], owed["balance"]) == ("3000.00", "0.00", "3000.00")
+        account = await statement(api, ids, unit)
+        assert (account["soll_total"], account["ist_total"], account["balance"]) == ("3000.00", "0.00", "3000.00")
 
 
 async def test_two_sales_end_with_the_last_owner_and_a_buy_back_with_the_seller_again(levy_db, levy_fixture):

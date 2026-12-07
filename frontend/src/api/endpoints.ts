@@ -124,7 +124,7 @@ import type {
   PaymentCreate,
   DepositAccount,
   OpenItem,
-  OwnerMietkontoResult,
+  UnitMietkontoResult,
   TenantMietkontoResult,
   DunningNotice,
   DunningSettings,
@@ -1110,19 +1110,19 @@ export function leaseStatement(
   );
 }
 
-export function ownerStatement(
-  ownerProfileId: string,
+export function unitStatement(
+  unitId: string,
   periodStart: string,
   periodEnd: string,
   economicPlanId?: string,
   accountingScopeId?: string,
   asOf?: string,
-): Promise<OwnerMietkontoResult> {
+): Promise<UnitMietkontoResult> {
   let qs = `?period_start=${periodStart}&period_end=${periodEnd}`;
   if (accountingScopeId) qs += `&accounting_scope_id=${encodeURIComponent(accountingScopeId)}`;
   if (economicPlanId) qs += `&economic_plan_id=${encodeURIComponent(economicPlanId)}`;
   if (asOf) qs += `&as_of=${encodeURIComponent(asOf)}`;
-  return api.get<OwnerMietkontoResult>(`/api/payments/mietkonto/owner/${ownerProfileId}${qs}`);
+  return api.get<UnitMietkontoResult>(`/api/payments/mietkonto/unit/${unitId}${qs}`);
 }
 
 export function leaseOpenItems(

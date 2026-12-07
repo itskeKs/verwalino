@@ -15,7 +15,7 @@ const propertyName = `${prefix} WEG`;
 const scopeName = `${prefix} WEG-Jahreskreis`;
 const CONTRACT = {
   // Coordinate these with MietkontoPage/DunningNoticesPage before the live run.
-  mode: 'Ansicht', ownerMode: 'Eigentuemer (Hausgeld)', owner: 'Eigentuemer *',
+  mode: 'Ansicht', ownerMode: 'Einheit (Hausgeld)', unit: 'Einheit *',
   dunningMode: 'Empfaengertyp *', dunningOwnerMode: 'Eigentuemer',
   periodStart: 'Zeitraum von *', periodEnd: 'Zeitraum bis *', ledgerLoad: 'Abrufen',
   dunningNew: '+ Neue Mahnung', dunningOwner: 'Eigentuemer *',
@@ -320,17 +320,17 @@ function decimal(value, expected) {
   const first = fixtures[0];
   await page.goto(base + '/mietkonto');
   await selectLabel(page, CONTRACT.mode, CONTRACT.ownerMode);
-  await chooseId(page, CONTRACT.owner, first.owner.id);
+  await chooseId(page, CONTRACT.unit, first.unit.id);
   await field(page, CONTRACT.periodStart).fill('2026-01-01');
   await field(page, CONTRACT.periodEnd).fill('2026-12-31');
   await selectScope(scope.id);
   const ledgerPredicate = response => response.request().method() === 'GET'
-    && new URL(response.url()).pathname.startsWith('/api/payments/mietkonto/owner/');
-  const { response: ledgerResponse, json: ledger } = await observe('GET', `/api/payments/mietkonto/owner/${first.owner.id}`,
+    && new URL(response.url()).pathname.startsWith('/api/payments/mietkonto/unit/');
+  const { response: ledgerResponse, json: ledger } = await observe('GET', `/api/payments/mietkonto/unit/${first.unit.id}`,
     () => button(page, CONTRACT.ledgerLoad).click());
   function assertLedgerRequest(response) {
     const url = new URL(response.url());
-    assert.equal(url.pathname, `/api/payments/mietkonto/owner/${first.owner.id}`);
+    assert.equal(url.pathname, `/api/payments/mietkonto/unit/${first.unit.id}`);
     assert.equal(url.searchParams.get('accounting_scope_id'), scope.id);
     assert.equal(url.searchParams.get('period_start'), '2026-01-01');
     assert.equal(url.searchParams.get('period_end'), '2026-12-31');
@@ -361,10 +361,10 @@ function decimal(value, expected) {
   assertLedger(ledger);
   await assertLedgerUI();
   // Ledger filter persistence may not survive reload; reselect explicitly rather
-  // than accepting an unrelated automatic GET as proof of this owner/scope.
+  // than accepting an unrelated automatic GET as proof of this unit/scope.
   await page.reload();
   await selectLabel(page, CONTRACT.mode, CONTRACT.ownerMode);
-  await chooseId(page, CONTRACT.owner, first.owner.id);
+  await chooseId(page, CONTRACT.unit, first.unit.id);
   await field(page, CONTRACT.periodStart).fill('2026-01-01');
   await field(page, CONTRACT.periodEnd).fill('2026-12-31');
   await selectScope(scope.id);

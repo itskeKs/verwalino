@@ -27,7 +27,7 @@ Feature: Special levy
     When the manager creates the roof repair levy due on 1 July 2026
     And Berta's unit is sold to Clara from 1 June 2026, recorded after the levy
     Then the levy shows 480 euros for Clara and nothing for Berta
-    And Clara's owner account shows 480 euros due and Berta's shows nothing due
+    And the account of the sold unit shows the levy of 480 euros once and names Clara as its owner
 
   Scenario: A levy due before the sale stays with the seller although the sale is recorded afterwards
     When the manager creates the roof repair levy due on 1 July 2026
