@@ -369,8 +369,8 @@ archive before any row is inserted: the payment is an owner's (`HAUSGELD_VORSCHU
 (an archived ownership row of that owner and unit that is not corrected; no date decides, so a seller's ended row counts). A
 payment of any status that names a unit, a Storno included, is checked; a payment that names none never is. An archive with a
 payment that fails is refused with **422**, code `IMPORT_PAYMENT_UNIT_REFUSED`, entity `payment`, the source IDs of the
-payments that share the first reason (in the order of the service's codes `payment_unit_not_allowed`,
-`payment_unit_wrong_property`, `payment_unit_not_owned`) and the German sentence of that reason; nothing is written, also
+payments that share the first reason (the alphabetically first code of `payment_unit_not_allowed`,
+`payment_unit_not_owned`, `payment_unit_wrong_property`) and the German sentence of that reason; nothing is written, also
 not the payments that are sound. A unit that is not in the archive, or that belongs to another property than the payment, is
 still reported first as a missing dependency (the composite key).
 
