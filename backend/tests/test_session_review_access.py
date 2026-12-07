@@ -283,7 +283,8 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     from app.deployment import TARGET
     from app.models.base import Base
     from tests.conftest import MIGRATOR_SYNC_URL
-    from tests.migration_rehearsal import project_legacy_advance_modes, project_superseded_levy_allocations
+    from tests.migration_rehearsal import (
+        project_legacy_advance_modes, project_payment_units, project_superseded_levy_allocations)
     from tests.test_letters import contract_body, create_template, issue_body
     from tests.test_reserve_ledger import reserve_world, finalize
     from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
@@ -399,7 +400,7 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
     config.set_main_option('script_location', str(Path(__file__).parents[1] / 'migrations'))
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [TARGET]
-    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225']
+    expected_ancestry = [f'{number:04}' for number in range(131, 156)] + ['0159', '0160', '0161', '0162', '0163', '0164', '0165', '0166', '0167', '0168', '0169', '0170', '0171', '0172', '0173', '0174', '0175', '0176', '0177', '0178', '0179', '0180', '0181', '0182', '0183', '0184', '0185', '0186', '0187', '0188', '0189', '0190', '0191', '0192', '0193', '0194', '0195', '0196', '0197', '0198', '0199', '0200', '0201', '0202', '0203', '0204', '0205', '0206', '0207', '0208', '0209', '0210', '0211', '0212', '0213', '0214', '0215', '0216', '0217', '0218', '0219', '0220', '0221', '0222', '0223', '0224', '0225', '0226']
     assert [r.revision for r in scripts.iterate_revisions(TARGET, '0131')] == expected_ancestry[:0:-1]
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
@@ -466,6 +467,9 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                         connection.execute(text(f'ALTER TABLE public.{table} DISABLE TRIGGER USER'))
                         connection.execute(text(f'DELETE FROM public.{table}'))
                         connection.execute(text(f'ALTER TABLE public.{table} ENABLE TRIGGER USER'))
+                # Earlier scenarios of the session committed payments that name a unit (#1124); 0226 refuses to discard
+                # them and no older schema can hold them. The final rollback restores them.
+                project_payment_units(connection)
                 retained = _chain_snapshot(connection)
                 assert any(row['unit_id'] == str(w['unit']) for row in retained['data']['unit_household'])
                 connection.execute(text('LOCK TABLE public.lease_agreement, public.lease_rent_change, '
@@ -787,7 +791,13 @@ async def test_revision_chain_head_0131_head_preserves_full_state_and_issued_pdf
                     assert [row for row in head['data'][table] if row['organization_id'] == str(w['org'])] == rows
             finally:
                 transaction.rollback()
-            assert _chain_snapshot(connection) == retained
+            # The rollback also restored the units of the payments, which `retained` was taken without (#1124).
+            restored = connection.begin()
+            try:
+                project_payment_units(connection)
+                assert _chain_snapshot(connection) == retained
+            finally:
+                restored.rollback()
             assert connection.scalar(text(
                 'SELECT session_version FROM public."user" WHERE id=:id'
             ), {'id': w['reader']}) == generation

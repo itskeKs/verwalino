@@ -32,6 +32,23 @@ def lock_for_rehearsal(db, *tables):
         db.execute(text(f'LOCK TABLE {relations} IN ACCESS EXCLUSIVE MODE'))
 
 
+def project_payment_units(connection):
+    """Clear `payment.unit_id` for a rollback-only historical projection (#1124).
+
+    Schemas before 0226 cannot name the unit of a payment, and the 0226 downgrade refuses to discard one. Earlier
+    scenarios of a session commit payments that name a unit, which the database freezes once they are booked; the
+    caller rolls the change back.
+    """
+    connection.execute(text("""
+        DO $$ DECLARE previous text := current_setting('row_security'); BEGIN
+          PERFORM set_config('row_security', 'off', true);
+          ALTER TABLE public.payment DISABLE TRIGGER USER;
+          UPDATE public.payment SET unit_id = NULL WHERE unit_id IS NOT NULL;
+          ALTER TABLE public.payment ENABLE TRIGGER USER;
+          PERFORM set_config('row_security', previous, true);
+        END $$"""))
+
+
 def project_superseded_levy_allocations(connection):
     """Drop the superseded special levy allocations and their markers for a rollback-only historical projection.
 

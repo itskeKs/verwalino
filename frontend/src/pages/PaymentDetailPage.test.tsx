@@ -109,3 +109,27 @@ it.each([
     expect(screen.queryByText(/ApiError:/)).not.toBeInTheDocument();
   } finally { get.mockRestore(); }
 });
+
+it('shows the unit an owner payment names next to the owner', async () => {
+  const payment = { id: 'bernd', property_id: 'property', bank_account_id: 'bank', payment_type: 'HAUSGELD_VORSCHUSS',
+    amount: '40.00', direction: 'IN', value_date: '2026-03-02', status: 'booked', owner_profile_id: 'owner', unit_id: 'unit-2' };
+  const rows: Record<string, unknown> = {
+    '/api/payments/bernd': payment, '/api/owner-profiles': [{ id: 'owner', person_id: 'person' }],
+    '/api/persons': [{ id: 'person', first_name: 'Bernd', last_name: 'Brandt' }],
+    '/api/units': [{ id: 'unit-1', property_id: 'property', number: '1' }, { id: 'unit-2', property_id: 'property', number: '2' }],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(rows[url] ?? [])));
+  render(<MemoryRouter initialEntries={['/zahlungen/bernd']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter>);
+  const counterparty = (await screen.findByText('Gegenpartei')).nextElementSibling!;
+  expect(counterparty).toHaveTextContent('Eigentümer: Bernd Brandt');
+  expect(counterparty).toHaveTextContent('Einheit: 2');
+});
+
+it('shows no unit for a payment that names none', async () => {
+  const payment = { id: 'plain', property_id: 'property', bank_account_id: 'bank', payment_type: 'HAUSGELD_VORSCHUSS',
+    amount: '40.00', direction: 'IN', value_date: '2026-03-02', status: 'booked', owner_profile_id: 'owner', unit_id: null };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === '/api/payments/plain' ? payment : [])));
+  render(<MemoryRouter initialEntries={['/zahlungen/plain']}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter>);
+  await screen.findByText('Gegenpartei');
+  expect(screen.queryByText(/Einheit/)).not.toBeInTheDocument();
+});
