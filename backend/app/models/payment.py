@@ -74,6 +74,9 @@ class Payment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         UUID(as_uuid=True),
         nullable=True,
     )
+    # The unit an owner payment pays (#1124, migration 0226). NULL = no unit stated: never read as a unit or as zero.
+    # Bound to the payment's property by the composite key below; frozen with the booked row, mirrored by a Storno.
+    unit_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Zweck/Typ -- the steering key for the abrechnungs-anbindung (section 6).
     payment_type: Mapped[str] = mapped_column(String(24), nullable=False)
@@ -133,6 +136,8 @@ class Payment(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             name="fk_payment_tenant_profile_id_tenant", ondelete="RESTRICT"),
         ForeignKeyConstraint(["organization_id", "owner_profile_id"], ["owner_profile.organization_id", "owner_profile.id"],
             name="fk_payment_owner_profile_id_tenant", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["organization_id", "property_id", "unit_id"], ["unit.organization_id", "unit.property_id", "unit.id"],
+            name="fk_payment_unit_property_tenant", ondelete="RESTRICT"),
         ForeignKeyConstraint(["organization_id", "lease_agreement_id"], ["lease_agreement.organization_id", "lease_agreement.id"],
             name="fk_payment_lease_agreement_id_tenant", ondelete="RESTRICT"),
         ForeignKeyConstraint(["organization_id", "settlement_run_id"], ["settlement_run.organization_id", "settlement_run.id"],

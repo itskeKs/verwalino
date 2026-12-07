@@ -20,6 +20,7 @@ import {
   listTenantProfiles,
   listOwnerProfiles,
   listPersons,
+  listUnits,
   getCostEntry,
   listRegisterEntries,
 } from "../api/endpoints";
@@ -31,6 +32,7 @@ import type {
   TenantProfile,
   OwnerProfile,
   Person,
+  Unit,
   CostEntry,
   RegisterEntry,
 } from "../api/types";
@@ -67,6 +69,7 @@ export function PaymentDetailPage() {
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
   const [persons, setPersons] = useState<Person[]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -110,8 +113,9 @@ export function PaymentDetailPage() {
       listTenantProfiles(),
       listOwnerProfiles(),
       listPersons(),
+      listUnits(),
     ])
-      .then(([p, ba, prop, lease, tp, op, per]) => {
+      .then(([p, ba, prop, lease, tp, op, per, unitRows]) => {
         setPayment(p);
         setBankAccounts(ba);
         setProperties(prop);
@@ -119,6 +123,7 @@ export function PaymentDetailPage() {
         setTenantProfiles(tp);
         setOwnerProfiles(op);
         setPersons(per);
+        setUnits(unitRows);
       })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
@@ -469,7 +474,10 @@ export function PaymentDetailPage() {
             </tr>
             <tr>
               <td>Gegenpartei</td>
-              <td>{getCounterpartyLabel()}</td>
+              <td>
+                {getCounterpartyLabel()}
+                {payment.unit_id && <div>Einheit: {units.find((unit) => unit.id === payment.unit_id)?.number ?? payment.unit_id.slice(0, 8)}</div>}
+              </td>
             </tr>
             <tr>
               <td>Mietvertrag</td>

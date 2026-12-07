@@ -55,6 +55,21 @@ require review open the split dialog; unclear amounts must be explicitly split
 completely there. A suggestion shows „Nicht aufgeteilt“ with the amount only while it leaves an
 amount open.
 
+An owner payment names the unit it pays. When an owner holds more than one unit of a WEG, the payer
+decides with the purpose of the transfer which unit a payment is for, so every owner line of the split
+dialog and the form „Neue Zahlung“ have a select „Einheit“. It lists the units of the payment's
+property that the chosen owner ever held (an uncorrected ownership entry of any date, so a seller may
+still pay old arrears) and „Nicht angegeben“; an owner who ever held exactly one unit of the property
+has it preselected. Example: the bank line „Bernd Brandt, 60,00 EUR, 02.03.2026, Hausgeld März Whg 2 und
+Stellplatz“ is split into two Hausgeld lines for March 2026, 40,00 EUR with „Einheit“ 2 and 20,00 EUR with
+„Einheit“ 3. The payments list and the payment page show „Einheit: 2“ and „Einheit: 3“ under the owner.
+Without a unit a payment keeps its meaning. The server refuses a unit the payer never held („Der Zahler war
+nie Eigentümer dieser Einheit.“), a unit of another property („Die Einheit gehört nicht zum Objekt dieser
+Zahlung.“) and a unit on a payment without an owner claim, such as rent or a reserve withdrawal („Für diesen
+Zahlungstyp kann keine Einheit angegeben werden.“); nothing of a split is booked then. A booked payment keeps
+its unit, and its Storno names the same one. Amounts, direction, type and period are never changed by the
+unit; the accounts per unit follow in later parts of #1051.
+
 For a debit, “Aufteilen” opens “Bestehende Kostenposition”. Select an active,
 confirmed cost of the bank account's property and choose “Kostenposition zuordnen”.
 The picker shows the remaining bank coverage and the original total, with the

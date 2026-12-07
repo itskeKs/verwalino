@@ -18,6 +18,8 @@ import {
   listTenantProfiles,
   listOwnerProfiles,
   listPersons,
+  listUnits,
+  listOwnership,
   createPayment,
 } from "../api/endpoints";
 import type {
@@ -30,14 +32,18 @@ import type {
   TenantProfile,
   OwnerProfile,
   Person,
+  Unit,
+  OwnershipRecord,
 } from "../api/types";
 import type { PaymentListQuery } from "../api/endpoints";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
 import { amountReader } from "../lib/germanAmount";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
+import { PaymentUnitSelect } from "../components/PaymentUnitSelect";
 import { SepaExport } from "../components/SepaExport";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
+import { chosenUnit, unitsHeldBy } from "../lib/paymentUnit";
 
 const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "Alle Status" },
@@ -95,6 +101,8 @@ export function PaymentsPage() {
   const [tenantProfiles, setTenantProfiles] = useState<TenantProfile[]>([]);
   const [ownerProfiles, setOwnerProfiles] = useState<OwnerProfile[]>([]);
   const [persons, setPersons] = useState<Person[]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
+  const [ownership, setOwnership] = useState<OwnershipRecord[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -137,8 +145,10 @@ export function PaymentsPage() {
       listTenantProfiles(),
       listOwnerProfiles(),
       listPersons(),
+      listUnits(),
+      listOwnership(),
     ])
-      .then(([pay, ba, prop, lease, tp, op, per]) => {
+      .then(([pay, ba, prop, lease, tp, op, per, unitRows, ownershipRows]) => {
         if (!current()) return;
         setLoaded({ query: params, key: queryKey });
         setPayments(pay);
@@ -148,6 +158,8 @@ export function PaymentsPage() {
         setTenantProfiles(tp);
         setOwnerProfiles(op);
         setPersons(per);
+        setUnits(unitRows);
+        setOwnership(ownershipRows);
       })
       .catch((err) => {
         if (!current()) return;
@@ -240,6 +252,10 @@ export function PaymentsPage() {
     return "-";
   }
 
+  function getUnitNumber(id: string): string {
+    return units.find((unit) => unit.id === id)?.number ?? id.slice(0, 8);
+  }
+
   function openCreate() {
     setForm(makeEmptyForm());
     setShowForm(true);
@@ -247,6 +263,10 @@ export function PaymentsPage() {
 
   const isTenantType = TENANT_TYPES.has(form.payment_type);
   const reserveProperty = bankAccounts.find(account => account.id === form.bank_account_id)?.property_id;
+  // An owner payment names the unit it pays (#1124): the units the owner held in the property of the chosen account.
+  const ownerPayment = !isTenantType && form.payment_type !== 'RUECKLAGENENTNAHME';
+  const heldUnits = unitsHeldBy(form.owner_profile_id, reserveProperty, units, ownership);
+  const unitValue = chosenUnit(form.unit_id, heldUnits);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -259,7 +279,7 @@ export function PaymentsPage() {
     if (amounts.refusal) return;
     setSaving(true);
     try {
-      const created = await createPayment({ ...form, amount });
+      const created = await createPayment({ ...form, amount, unit_id: ownerPayment ? unitValue || null : null });
       setShowForm(false);
       navigate(`/zahlungen/${created.id}`);
     } catch (err) {
@@ -365,7 +385,7 @@ export function PaymentsPage() {
                 required
                 value={form.bank_account_id}
                 onChange={(e) =>
-                  setForm({ ...form, bank_account_id: e.target.value, reserve_cost_entry_id: null, reserve_register_entry_id: null })
+                  setForm({ ...form, bank_account_id: e.target.value, unit_id: undefined, reserve_cost_entry_id: null, reserve_register_entry_id: null })
                 }
               >
                 <option value="">-- Konto wählen --</option>
@@ -386,7 +406,7 @@ export function PaymentsPage() {
                   setForm({
                     ...form,
                     payment_type: e.target.value,
-                    reserve_cost_entry_id: null, reserve_register_entry_id: null,
+                    reserve_cost_entry_id: null, reserve_register_entry_id: null, unit_id: undefined,
                     direction: e.target.value === 'RUECKLAGENENTNAHME' ? 'OUT' : form.direction,
                     // Clear counterparty when switching between tenant/owner types
                     tenant_profile_id: null,
@@ -479,6 +499,7 @@ export function PaymentsPage() {
                       ...form,
                       owner_profile_id: e.target.value || null,
                       tenant_profile_id: null,
+                      unit_id: undefined,
                     })
                   }
                 >
@@ -496,6 +517,9 @@ export function PaymentsPage() {
                   })}
                 </select>
               </label>
+            )}
+            {ownerPayment && (
+              <PaymentUnitSelect units={heldUnits} value={unitValue} onChange={(unit) => setForm({ ...form, unit_id: unit || null })} />
             )}
             {isTenantType && (
               <label>
@@ -644,7 +668,10 @@ export function PaymentsPage() {
                         {DIRECTION_LABELS[p.direction] ?? p.direction}
                       </span>
                     </td>
-                    <td>{getCounterpartyName(p)}</td>
+                    <td>
+                      {getCounterpartyName(p)}
+                      {p.unit_id && <div className="text-sm text-muted-foreground">Einheit: {getUnitNumber(p.unit_id)}</div>}
+                    </td>
                     <td style={{ fontSize: "0.85rem" }}>
                       {getAccountLabel(p.bank_account_id)}
                     </td>

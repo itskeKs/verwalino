@@ -297,12 +297,16 @@ class BankImportService:
                 end = date(start.year, start.month, monthrange(start.year, start.month)[1])
                 if end < sphere.valid_from or sphere.valid_to is not None and start > sphere.valid_to:
                     raise HTTPException(422, "Payment period is outside accounting scope")
+        payments = PaymentService(self._session, self._org_id, self._user_id)
         for line in lines:
             await self._validate_target(account, line)
             validate_payment_counterparty(
                 line["payment_type"], line.get("tenant_profile_id"), line.get("owner_profile_id"),
             )
-        payments = PaymentService(self._session, self._org_id, self._user_id)
+            # Every unit is checked before the first payment is created, so a refused line books nothing of the split.
+            await payments.require_payment_unit(
+                payment_type=line["payment_type"], owner_profile_id=line.get("owner_profile_id"),
+                property_id=account.property_id, unit_id=line.get("unit_id"))
         booked = []
         for line in lines:
             payment = await payments.create_draft(
