@@ -2052,6 +2052,10 @@ it is finalized afterwards. Owner decisions of 2026-12-03 and 2026-12-06 on #916
   before it says „des Vermögensberichts 01.01.2025 bis 31.12.2025“ instead of „der Abrechnung …“, and the refused
   Vermögensbericht reads „Dieser Vermögensbericht kann erst finalisiert werden, … Berechnen können Sie diesen
   Vermögensbericht schon jetzt.“ Calculating is not refused, and neither is the creation of a statement or of a correction.
+- **The ways out.** The refusal ends when the correction draft is finalized or when it is deleted
+  ([„Entwurf löschen“, #1116](#deleting-the-correction-draft-of-a-weg-statement-1116)). A draft with entries of its own in the
+  reserve ledger is not deleted (`SETTLEMENT_DELETE_HAS_LEDGER`), so for such a draft finalizing the correction is the only way out
+  and the next year stays refused until then.
 - **The year before is the statement whose closing balance the reserve starts with**: the one `ReserveLedgerService` takes
   as the prior of the reserve history (`previous_correction_draft`, the same selection that `read` uses for the opening
   balance, never a second rule), that is the standing statement ([above](#which-statement-stands-for-a-period-of-a-reserve-1067))
@@ -2078,12 +2082,13 @@ Hausgeld-Soll of 12.000,00 €; Hausgeld 11.000,00 € and Rücklagenanteil 1.00
 takes −1.000,00 € out and closes at 0,00 €. The plan corrected to 19.000,00 € is a Soll of 11.400,00 €: the correction
 shows paid 11.400,00 €, −400,00 € and a closing balance of 600,00 €. 2026 (Soll 12.000,00 €, Hausgeld 12.000,00 €) opens and
 closes at 0,00 € while the correction is a draft, but cannot be finalized then; once the correction is finalized it opens
-and closes at 600,00 €, and with the correction deleted instead it finalizes at 0,00 € and 2025 still shows paid 12.000,00 €.
+and closes at 600,00 €, and with the correction deleted instead („Entwurf löschen“) it finalizes at 0,00 € and 2025 still shows paid 12.000,00 €.
 
 Executable acceptance: [weg_finalize_prior_correction_draft.feature](../features/weg_finalize_prior_correction_draft.feature),
 `backend/tests/test_weg_finalize_previous_correction_draft.py` (guard rows: a Jahresabrechnung and a Vermögensbericht after a
 Jahresabrechnung or a Vermögensbericht, two Abrechnungskreise, a Teil-Abrechnungskreis with its own reserve, a chain of
-three, the rows that are not refused, the concurrency of a correction and a finalization) and
+three, the rows that are not refused, the concurrency of a correction and a finalization; the next year after the real deletion
+of the draft, and after the refused deletion of a draft with ledger entries of its own) and
 `backend/tests/test_weg_standing_statement_definition.py` for the one definition.
 
 

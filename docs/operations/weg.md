@@ -149,7 +149,9 @@ is refused: „Diese Abrechnung kann erst finalisiert werden, wenn der Korrektur
 Vermögensbericht kann erst finalisiert werden, …“, and „des Vermögensberichts“ where the year before is one). The page
 shows the text with „Korrekturentwurf öffnen“, which leads to the draft. Finalize the correction, and the next year opens
 with its closing balance (a reserve that the correction changed from 0,00 € to 500,00 € opens at 500,00 €); or delete the
-draft („Entwurf löschen“, #1116), and the next year finalizes with the closing balance of the year as it was. „Berechnen“
+draft („Entwurf löschen“, [#1116](#taking-a-correction-back-deleting-the-correction-draft-1116)), and the next year finalizes
+with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted („Entwürfe
+mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“); then only finalizing the correction lifts the refusal. „Berechnen“
 is never refused, so the figures can be looked at meanwhile. The year before is the statement whose closing balance the reserve
 starts with, in whichever Abrechnungskreis of the whole property it lies; a Teil-Abrechnungskreis with its own reserve
 waits only for a draft of its own reserve. A year that was finalized before the refusal existed, while the correction of the

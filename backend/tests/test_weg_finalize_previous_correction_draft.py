@@ -32,6 +32,7 @@ from tests.financial_coverage_helpers import attest_fixture
 from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
 from tests.test_m4_weg import _seed_weg
 from tests.test_reserve_ledger import finalize, paid, payment
+from tests.conftest import MIGRATOR_URL
 from tests.test_weg_standing_statement import add_chain, add_statement, correction, ledger, reserve_scopes, statement
 
 pytestmark = pytest.mark.asyncio
@@ -152,14 +153,31 @@ async def with_2026(api, w):
     return w
 
 
-async def drop_draft(migrator_session, w):
-    """What the deletion of a correction draft leaves (the first part of the cut, #1116, does it with its evidence): the statement
-    stands without a successor and the draft is gone. Written with the triggers off for this one transaction, as only that part
-    may clear the pointer of a finalized statement."""
-    await migrator_session.execute(text('SET LOCAL session_replication_role = replica'))
-    await migrator_session.execute(text('UPDATE settlement_run SET superseded_by_id=NULL WHERE id=CAST(:root AS uuid)'), {'root': w['root']})
-    await migrator_session.execute(text('DELETE FROM settlement_run WHERE id=CAST(:draft AS uuid)'), {'draft': w['draft']})
-    await migrator_session.commit()
+async def opening_entry(seed, w, run):
+    """An entry of its own in the reserve ledger of a draft: an opening balance of 1,00 € (the audited draft opening total).
+
+    The API refuses one on a correction draft of a finalized year, so the row is written as the deletion tests of #1116 write
+    theirs, with the guard of the table out of the way for this one transaction."""
+    engine = create_async_engine(MIGRATOR_URL)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("SELECT set_config('app.current_user_id',:actor,true),set_config('app.current_org_id',:org,true)"),
+                                     {'actor': str(seed['user_a_admin_id']), 'org': str(seed['org_a_id'])})
+            await connection.execute(text('ALTER TABLE reserve_ledger_entry DISABLE TRIGGER guard_reserve_ledger'))
+            await connection.execute(text("""INSERT INTO reserve_ledger_entry
+                (organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,created_by)
+                VALUES (:org,:property,:run,'2025-01-01','OPENING',1,'Geprüfter Anfangsbestand',:actor)"""),
+                {'org': seed['org_a_id'], 'property': uuid.UUID(w['property']), 'run': uuid.UUID(run), 'actor': seed['user_a_admin_id']})
+            await connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+            await connection.execute(text('ALTER TABLE reserve_ledger_entry ENABLE ALWAYS TRIGGER guard_reserve_ledger'))
+    finally:
+        await engine.dispose()
+
+
+async def delete_draft(api, w):
+    """„Entwurf löschen“ on the correction draft of 2025 (#1116): the draft is gone and the statement stands without a successor."""
+    answer = await api.delete(f"/api/weg-settlements/{w['draft']}")
+    assert answer.status_code == 204, answer.text
 
 
 # ---------------------------------------------------------------------------
@@ -215,18 +233,49 @@ async def test_the_next_year_is_refused_while_the_year_before_has_a_correction_d
 
 
 async def test_the_next_year_finalizes_with_the_figures_of_the_old_year_once_the_correction_draft_is_deleted(
-        client_a_admin, seed_data, migrator_session):
+        client_a_admin, seed_data):
     api = client_a_admin
     w = await with_2026(api, await with_correction_draft(api, await finalized_2025(api, seed_data)))
     assert (await finalize_answer(api, w, w['run_2026'])).status_code == 409
-    await drop_draft(migrator_session, w)
+    await delete_draft(api, w)
     calculated = await calculate(api, w, w['run_2026'])
     assert (calculated['opening_balance'], calculated['closing_balance']) == ('0.00', '0.00')
     done = await finalize_answer(api, w, w['run_2026'])
     assert done.status_code == 200, done.text
-    assert (await ledger(api, w['run_2026']))['opening_balance'] == '0.00'
+    opening = await ledger(api, w['run_2026'])
+    # The statement of 2025 that stands again is the one the reserve starts with.
+    assert (opening['opening_balance'], opening['opening_source_run_id']) == ('0.00', w['root'])
     # 2025 still shows what it was finalized with: paid 12.000,00 €.
     assert await paid_of_anton(api, w, w['root']) == '12000.00'
+    assert (await api.get(f"/api/weg-settlements/{w['draft']}")).status_code == 404
+
+
+async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_is_not_deleted_and_the_next_year_waits_for_it(
+        client_a_admin, seed_data):
+    """The way out by deleting is closed on purpose when the draft has entries of its own in the reserve ledger (#1116,
+    `SETTLEMENT_DELETE_HAS_LEDGER`): the next year stays refused, naming the draft, until the correction is finalized. By hand:
+    an opening balance of 1,00 € of its own lets the correction close at 600,00 € + 1,00 € = 601,00 €, which 2026 then opens with."""
+    api = client_a_admin
+    w = await with_2026(api, await with_correction_draft(api, await finalized_2025(api, seed_data)))
+    await opening_entry(seed_data, w, w['draft'])
+    refused_deletion = await api.delete(f"/api/weg-settlements/{w['draft']}")
+    assert refused_deletion.status_code == 409, refused_deletion.text
+    assert refused_deletion.json()['detail'] == {'code': 'SETTLEMENT_DELETE_HAS_LEDGER',
+                                                  'message': 'Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.'}
+    assert (await read_run(api, w['draft']))['status'] == 'draft'
+    # The draft stands, so the next year calculates on 2025 as finalized but is refused naming the draft.
+    calculated = await calculate(api, w, w['run_2026'])
+    assert (calculated['opening_balance'], calculated['opening_source_run_id']) == ('0.00', w['root'])
+    refused = await finalize_answer(api, w, w['run_2026'])
+    assert refused.status_code == 409, refused.text
+    assert refused.json()['detail'] == refusal(STATEMENT_AFTER_STATEMENT, w['draft'])
+    # Only finalizing the correction ends the refusal: 2026 opens with its closing balance and finalizes.
+    own = await calculate(api, w, w['draft'])
+    assert (own['opening_balance'], own['closing_balance']) == ('1.00', '601.00')
+    await finalize(api, {**w, 'run': w['draft']})
+    after = await calculate(api, w, w['run_2026'])
+    assert (after['opening_balance'], after['opening_source_run_id'], after['closing_balance']) == ('601.00', w['draft'], '601.00')
+    assert (await finalize_answer(api, w, w['run_2026'])).status_code == 200
 
 
 async def test_a_correction_of_the_later_year_is_refused_alike(client_a_admin, seed_data):
@@ -268,13 +317,14 @@ async def test_a_vermoegensbericht_of_the_next_year_calculates_but_is_refused_un
 
 
 async def test_a_vermoegensbericht_finalizes_with_the_old_opening_once_the_correction_draft_is_deleted(
-        client_a_admin, seed_data, migrator_session):
+        client_a_admin, seed_data):
     api = client_a_admin
     w = await with_correction_draft(api, await finalized_2025(api, seed_data))
     report = await asset_report(api, w, 2026)
     assert (await finalize_answer(api, w, report, REPORT)).status_code == 409
-    await drop_draft(migrator_session, w)
-    assert (await calculate(api, w, report, REPORT))['opening_balance'] == '0.00'
+    await delete_draft(api, w)
+    calculated = await calculate(api, w, report, REPORT)
+    assert (calculated['opening_balance'], calculated['opening_source_run_id']) == ('0.00', w['root'])
     done = await finalize_answer(api, w, report, REPORT)
     assert done.status_code == 200, done.text
 
