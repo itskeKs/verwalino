@@ -111,11 +111,47 @@ m4.19.0 cannot compute exactly refuses and names the older year to correct (2026
   statement counts, decided as a fact without an amount), `netted` (both halves here, nobody else holds either), `rounding` (as before).
 - **A late Sonderzahlung of a year without levy block** is not carried: the statement it would land in refuses
   (`weg_older_statement_correction_required`) naming that year, until a correction of that year counts payment and levy.
-- **The parts of an entry are still those of m4.18.0** (`_with_parts`) until they are frozen per entry (#1119), the reserve
-  ledger still reads its own (#1120). The engine version stays `m4.18.0` until then: the statements finalized between these
-  parts and the release would freeze half of the rule, so none is finalized on staging in between.
+- **The parts of an entry are those of m4.18.0 until #1119, the reserve ledger reads its own until #1120.** The engine version
+  stays `m4.18.0` until then: the statements finalized between these parts and the release would freeze half of the rule, so
+  none is finalized on staging in between.
 - **A test aid.** `exactly_once` (cash half) checks that the standing statements hold every movement an m4.19.0 statement
   counted exactly once, that a reversed pair nets to nothing and that each record sums to its figures; `backend/tests/
   weg_record_rows.py` holds the event orders with hand figures and `backend/tests/test_weg_record_property.py` replays random
   orders of every engine against it.
 
+## Amendment 2026-12-07: the parts of every entry (#1119; #916, #1002)
+
+An entry freezes what the statement holds of a movement beyond its cash: `paid`, `levy` and, new, `out` (what leaves the
+reserve for it). No migration, no table: `out` is one more key of each entry of `inputs.payment_record`, inside the digest, and
+the organization import copies the entries as they are. The engine version stays `m4.18.0` until #1120; no finalized payload,
+digest, PDF or API response changes, and a record of m4.18.0 that froze no `out` is read by the rule below.
+
+- **Own parts.** Hausgeld `paid = cash`, Sonderzahlung `levy = cash`. The shares that are not pinned share
+  `covered_reserve(H, R, Soll)` (`H` the `paid` of the Hausgeld and of the pinned entries, `R` the cash of those shares) over
+  the positive shares in the order value date, booking time, id, each at most its cash; their `out` is
+  `reserve_contribution_correction(H, R, Soll, hs, planned)` (`hs` the reserve cash of the Hausgeld entries, `λ(m)·cash/s(m)`
+  summed exactly and rounded once to the cent, `planned` the planned reserve contribution of the owner), each at most its `paid`
+  and any excess on the last; a payer credited in full has `paid = out = cash`. `λ` and `planned` are the rows of the reserve
+  ledger (the earliest finalized row of a payment first, then the draft's).
+- **Pins.** A `kept` or `taken_back` entry, and the Storno of a `netted` pair, takes the negated sums of what the other
+  standing statements hold of its unit, so that a reversed pair nets to nothing in `paid`, `levy` and `out` over the standing
+  statements. A payment this statement holds in part whose Storno takes all of it back is pinned as a pair (its Storno takes
+  the parts of the others, the payment counts as pinned); a `kept` payment is pinned only where another statement holds cash of
+  its Storno. A `taken_back` entry with `cash` 0 is stored when its `paid` or `levy` is not 0 (the paid-only take-back below).
+- **Older statements.** An older statement is *readable* for an owner when the split its ledger booked for its own period
+  (rows with `correction` `SPLIT_RESERVE` dated the end of its period, the #917 catch-up rows included) is what the rule gives over
+  its holdings: then a share's `paid` is its frozen `paid` or the cover in cover order, its `out` the rule's allocation; else his
+  share parts in it are unknown and a pin that needs them refuses (`weg_older_statement_correction_required`, naming it). A late
+  split row (dated the end of an earlier period) is attributed to the late payments of that owner and period that the same
+  ledger listed: of one unit, and its statement counted a half of that unit in its own period, it is part of the unit's `out`;
+  of one unit otherwise, not read (the ledger part books its counter-entry); of several units, a pin that meets it refuses.
+- **Paid-only take-back.** A Storno that this statement holds no cash of gets a `taken_back` entry with `cash` 0 and the pinned
+  parts when another standing statement holds the payment or the Storno, their cash of the pair nets to nothing, they are not
+  both in one statement, the pair's `paid` or `levy` over the others is not 0, and either this statement's chain counts the
+  Storno or this period is the first from its booking day whose root is not older while every statement holding the pair is older.
+- **Deferral and R4.** A correction of an older chain whose pin needs a part that cannot be read counts its half by its own rule.
+  Every other statement then refuses, naming the older statement that holds the other half, until that year's correction pins
+  against the half held here. Which entries are deferred is recomputed from the record and the older statements, never frozen.
+- **A test aid.** `exactly_once` gains the parts half (a reversed pair nets in `paid`, `levy` and `out`, an unreversed share holds a
+  `paid` between 0 and its amount, a pair held by older statements only is taken back once its period stands) and `oracle`
+  recomputes the split of an m4.19.0 statement from its record alone.

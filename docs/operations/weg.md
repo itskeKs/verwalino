@@ -130,8 +130,10 @@ the result could only be guessed, and only where a payment of the new statement 
 (`weg_previous_year_payments_unknown`), and a statement whose frozen paid Hausgeld or levy payments of an owner differ
 from what the booked payments make of them at its finalization (`weg_previous_year_payments_mismatch`, with the period named
 and the German message); correct that statement and calculate again. The draft page opens all the same and shows that
-message in its error card (a statement that needs a late Sonderzahlung of a year before `m4.10.0` is named by
-`weg_older_statement_correction_required`, with „Korrekturentwurf öffnen“ where that year has a correction draft). A payment such a statement does not count is held at
+message in its error card (a statement that needs a late Sonderzahlung of a year before `m4.10.0`, or the parts of a reserve share that
+its reserve bookings split otherwise than its payment overview, or a late booking of several payments in one amount, or a pair whose
+other half is still open (#1119), is named by `weg_older_statement_correction_required`, with „Korrekturentwurf öffnen“ where that year
+has a correction draft). A payment such a statement does not count is held at
 0,00 there and refuses nothing. A payment received in the finalized year that
 the finalized year could not count, because it was booked only after its finalization, is credited in the new year whatever
 month it is assigned to (Hausgeld of November 2025 received on 20.11.2025 and booked on 01.03.2026 is credited 600,00 € in

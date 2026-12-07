@@ -655,9 +655,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   statement freezes which payments and Stornos it counted as `snapshot_payload.inputs.payment_record`, inside the
   digest: per owner one entry per movement (a payment of the types Hausgeld, Rücklagenanteil or Sonderzahlung, or its
   Storno row) with `owner_profile_id`, `movement_id` (the payment row), `type`, `role`, `cash` (the signed amount counted
-  here) and the parts `paid` (into `paid_advances`) and `levy` (into `levy_paid`; the rest of a reserve share is its
-  reserve part). An entry with a cash of zero is not stored, an owner without movements has no entry, and a statement
-  without any stores `[]`. The figures are sums of it, exactly, to the cent: `paid_advances[owner] = Σ paid`,
+  here) and the parts `paid` (into `paid_advances`), `levy` (into `levy_paid`) and `out` (what leaves the reserve for it,
+  #1119; the rest of a reserve share is its reserve part). An entry with a cash of zero is not stored, except a `taken_back`
+  entry with a non-zero `paid` or `levy` (below), an owner without movements has no entry, and a statement without any stores `[]`. The figures are sums of it, exactly, to the cent: `paid_advances[owner] = Σ paid`,
   `levy_paid[owner] = Σ levy`. One function (`app.engine.payment_record.build_payment_record`) says which payments a
   statement counts, fed by one read of the booked owner payments of the property
   (`WegPaymentYearRepository.payment_record`, a constant number of statements however many owners and payments there
@@ -709,8 +709,44 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   unchanged) name an older statement only where a payment of this statement needs what it froze. A Sonderzahlung booked
   after the root of a year before m4.10.0 (no levy block) was finalized is not carried: the statement that would place it
   refuses with `weg_older_statement_correction_required`, naming that year (and the correction draft of it, `correction_draft_id`,
-  where it has one), until a correction of that year counts payment and levy. The parts of an entry (`paid`, `levy`, the reserve
-  part) and the reserve ledger keep their reading of m4.18.0 until #1119 and #1120; the engine version stays `m4.18.0`.
+  where it has one), until a correction of that year counts payment and levy. The reserve ledger keeps its own reading until
+  #1120; the engine version stays `m4.18.0`.
+
+- **Parts of an entry (#1119, [ADR 0018](adr/0018-frozen-payment-record.md)).** Every entry freezes `paid`, `levy` and `out`.
+  A Hausgeld payment is `paid` at its cash, a Sonderzahlung `levy` at its cash. A *pinned* entry (`kept`, `taken_back`, the Storno
+  of a `netted` pair, and a payment this statement holds in part whose Storno takes all of it back) takes the negated sums of
+  what the other standing statements of the reserve hold of its unit (the payment and its Storno): a take-back is the mirror
+  image of what the credit froze, whatever this statement's own cover would give. The reserve shares that are not pinned share
+  what the Hausgeld leaves of the Soll unpaid (`covered_reserve`; the Hausgeld counts what is `paid`, the pinned entries
+  included), over the positive shares in the order value date, booking time, id, each at most its cash; what leaves the reserve
+  for them (`out`) is `reserve_contribution_correction` (the cover plus the reserve part of the Hausgeld, summed exactly and
+  rounded once to the cent, less the planned reserve contribution), each share at most its `paid` and any excess on the last; a
+  payer credited in full (#917) has `paid = out = cash` on each share, with its sign. By hand, Soll 12.000,00 €: 2025 Hausgeld
+  11.000,00 € and a share of 1.000,00 € (cover 1.000,00 €, `paid` 1.000,00, `out` 1.000,00, 12.000,00 € in all); the share
+  is reversed on 10.02.2026; 2026 has Hausgeld 12.000,00 €: its take-back has `paid` −1.000,00 and `out` −1.000,00, so 2026
+  shows 11.000,00 € and the finalized 2025 12.000,00 €. With Hausgeld 11.500,00 € and shares of 600,00 € and 400,00 € the cover
+  is 500,00 €: `paid` and `out` of the first are 500,00 €, of the second 0,00 €, and the take-back of the first is −500,00 € in
+  both; with a plan reserve part of a tenth (Hausgeld 10.800,00 € and a share of 1.200,00 €) the share has `paid` 1.200,00 and
+  `out` 1.200,00 + 1.080,00 − 1.200,00 = 1.080,00, and its take-back −1.200,00 and −1.080,00.
+  An older statement is read for these sums and never rewritten: a record of m4.18.0 without `out`, the rule of its engine
+  for m4.4.0 to m4.17.x. It is *readable* for an owner when the split its reserve ledger booked for its own period (the rows
+  with `correction` `SPLIT_RESERVE` dated the end of its period, the #917 catch-up rows included) is what the rule gives over
+  what it holds of him; then a share's `paid` is its frozen `paid` or the cover in cover order and its `out` the rule's allocation.
+  Otherwise his share parts in it are unknown (v0.4.0 booked no split, an assigned-month record against its value-date ledger):
+  a pin that needs them refuses with `weg_older_statement_correction_required` („ihre Rücklagenbuchungen eine Zahlung anders
+  aufteilen als ihre Zahlungsübersicht“) naming that statement, and so does a pin that meets a late split row of an older
+  ledger that names several payments („sie eine nachträgliche Buchung mehrerer Zahlungen in einem Betrag über die Rücklage
+  verrechnet hat“); a unit that the older statement holds nothing of, or only a Hausgeld payment of, has its parts at 0 and
+  refuses nothing. A late split row (dated the end of an earlier period) is attributed to the late payments of that owner and
+  period its ledger listed; it is part of the `out` of a unit when its statement itself counted a half of the unit whose
+  target is its own period (a transition year, which booked it for what it took back), and is not read otherwise (the reserve
+  ledger of #1120 books its counter-entry). A Storno that an older statement took back in cash only, floored by its cover (the
+  pair nets in cash and not in `paid`), gets a `taken_back` entry with `cash` 0 and the negated parts: 2025 credited a share
+  of 1.000,00 €, the transition year 2026 took the Storno back in cash with `paid` 0, so the first statement of this engine after it
+  has `paid` −1.000,00 and `out` 0,00. A correction of an older chain whose pin needs a part that cannot be read counts its half
+  by its own rule (*deferred*); every other statement then refuses (`weg_older_statement_correction_required`, „ihr Teil einer
+  stornierten Zahlung noch offen ist“) naming the older statement that holds the other half, until the correction of that year pins
+  against it. The engine version stays `m4.18.0` and no finalized payload, digest or PDF changes.
 
 ### 2.4a Booking the monthly Hausgeld from the finalized plan (#186)
 
