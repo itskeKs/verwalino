@@ -855,8 +855,8 @@ class Placement:
     def pins_of(self, statement: Statement) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
         """(the movements an m4.19.0 statement holds as pinned, those it holds by its own rule because an older statement's part
         of their unit cannot be read): facts of its record and the older statements, recomputed and never frozen. A `kept` payment
-        is pinned only where another statement holds cash of its Storno; the halves of a payment held in part whose Storno takes
-        all of it back are pinned as a pair."""
+        is pinned only where another statement holds cash of its Storno; the halves of a `netted` pair, and of a payment held in
+        part whose Storno takes all of it back, are pinned (or deferred) as a pair."""
         pinned: set[uuid.UUID] = set()
         deferred: set[uuid.UUID] = set()
         if not statement.placed:
@@ -866,7 +866,16 @@ class Placement:
         here = {e.movement_id for e in statement.entries or ()}
         for entry in statement.entries or ():
             movement = self.rows.get(entry.movement_id) if entry.movement_id is not None else None
-            if movement is None or entry.role not in (KEPT, TAKEN_BACK):
+            if movement is None or entry.role not in (KEPT, TAKEN_BACK, NETTED):
+                continue
+            if entry.role == NETTED:
+                if movement.reverses_id is None:        # a pair this statement holds both halves of is pinned (or deferred) as one
+                    unit = self.unit_of(movement)
+                    try:
+                        self.unit_parts(movement.owner_profile_id, unit, others)
+                        pinned |= unit
+                    except Unknown:
+                        deferred |= unit
                 continue
             if movement.reverses_id is None and movement.reversed_by_id in here:
                 continue                    # a payment whose Storno is here is pinned with it

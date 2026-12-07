@@ -578,6 +578,15 @@ def test_an_older_double_listing_of_a_pair_is_no_violation_while_the_bank_amount
     assert run(seed, "AN")[1] == []
 
 
+@pytest.mark.parametrize("seed", [14930908])
+def test_a_netted_pair_that_a_correction_of_an_older_chain_could_not_pin_is_a_deferred_one(seed):
+    """Found by the fresh sweep of #1119 (seeds 14.900.001 to 15.100.000, path `AN`, one failing sequence in 200.000): the correction 2022' of an
+    assigned-month year nets a pair (a Rücklagenanteil of 1.000 and its Storno, booked in 2022 after the root was finalized) that the late split
+    row of the assigned-month year 2023 names together with another payment (`main`'s late row of several units). The pin of the pair is unknown,
+    so 2022' counts it by its own rule: the pair is deferred, which the invariant has to know (it asked only for `kept` and `taken_back` entries)."""
+    assert run(seed, "AN")[1] == []
+
+
 def _pair():
     payment = SimpleNamespace(id=uuid.UUID(int=10), amount=D("500.00"), direction="IN", reverses_id=None)
     storno = SimpleNamespace(id=uuid.UUID(int=11), amount=D("500.00"), direction="OUT", reverses_id=payment.id)
