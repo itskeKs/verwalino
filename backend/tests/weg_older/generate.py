@@ -109,7 +109,7 @@ def date_of(text):
     return datetime.fromisoformat(text).date()
 
 
-async def derive(tree, rows, at, year, row, previous, commit):
+async def derive(tree, rows, at, year, row, previous, commit, names):
     """What this tree's engine froze for the owners of the row at `at`: paid, levy, the record (m4.18.0)."""
     start, end = date_of(f"{year}-01-01"), date_of(f"{year}-12-31")
     seen = rows_as_of(rows, at)
@@ -121,7 +121,8 @@ async def derive(tree, rows, at, year, row, previous, commit):
         built = build_payment_record(seen, start, end, previous=previous, plan_soll=plan, unit_owners={OWNERS[o]: True for o in OWNERS})
         paid = {o: built.paid(OWNERS[o]) for o in OWNERS}
         levy = {o: built.levy(OWNERS[o]) for o in OWNERS if built.levy(OWNERS[o])}
-        record = [{"owner": next(o for o in OWNERS if OWNERS[o] == e.owner_profile_id), "movement": e.movement_id and str(e.movement_id),
+        by_id = {pid: name for name, pid in names.items()}
+        record = [{"owner": next(o for o in OWNERS if OWNERS[o] == e.owner_profile_id), "payment": e.movement_id and by_id[e.movement_id],
                    "type": e.type, "role": e.role, "cash": str(e.cash), "paid": str(e.paid), "levy": str(e.levy)} for e in built.entries]
         return paid, levy, record
     from app.services.payment_service import PaymentService
@@ -183,7 +184,7 @@ async def run(commit, row_id, tree):
             at = moment(when)
             standing = commit in STANDING
             previous = previous_for(statements, year, at, standing, tree) if ENGINES[commit] in ("m4.17.0", "m4.18.0") else None
-            paid, levy, record = await derive(tree, all_rows, at, year, row, previous, commit)
+            paid, levy, record = await derive(tree, all_rows, at, year, row, previous, commit, names)
             if engine == "m4.3.0":
                 levy = {}
             if typed:

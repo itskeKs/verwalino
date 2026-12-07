@@ -146,7 +146,7 @@ async def _plan(api, w, year, amount):
     return plan
 
 
-def load_older(run, fixture, anna):
+def load_older(run, fixture, anna, payments):
     """Write what an older engine froze into the statement finalized now, as older data holds it: its version, its figures, the
     record only where that engine froze one, the key of the transition (the immutability trigger of ADR 0003 is off for the
     write, as for any frozen run)."""
@@ -158,6 +158,10 @@ def load_older(run, fixture, anna):
         payload["engine_version"] = fixture["engine_version"]
         inputs = payload["inputs"]
         inputs.pop("payment_record", None)
+        if "record" in fixture["payload"]:     # a statement of m4.18.0 by `main` froze one: its entries name the payments
+            inputs["payment_record"] = [
+                {"owner_profile_id": anna, "movement_id": payments[e["payment"]] if e["payment"] else None, "type": e["type"],
+                 "role": e["role"], "cash": e["cash"], "paid": e["paid"], "levy": e["levy"]} for e in fixture["payload"]["record"]]
         inputs.pop("payment_transition", None)
         inputs.pop("levy_paid", None)
         for row in inputs["paid_advances"]:
@@ -260,7 +264,7 @@ class Property:
             run = await self.draft(event[1])
             await _finalize_statement(self.api, run)
             if event[3] != "m4.19.0":
-                load_older(run, self.fixture(event[1], len(self.finalized.get(event[1], []))), anna)
+                load_older(run, self.fixture(event[1], len(self.finalized.get(event[1], []))), anna, self.payments)
             elif self.row.new_engine:
                 label_new_engine(run)
             self.finalized.setdefault(event[1], []).append(run)

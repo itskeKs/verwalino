@@ -31,7 +31,7 @@ from app.repositories.weg_payment_year_repo import PreviousStatement
 from app.services.payment_service import PaymentService
 from tests.test_m4_weg import (
     HV, RN, SYNC_URL, _compute_statement, _derived, _draft_run, _figures, _finalize_statement, _next_statement_run,
-    _owner_payment, _roster, _sell_unit, _single_unit_weg, _statement_values,
+    _owner_payment, _roster, _sell_unit, _single_unit_weg,
 )
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world  # noqa: F401
 
@@ -1001,10 +1001,16 @@ async def test_a_finalized_year_that_cannot_be_reproduced_from_the_payments_refu
     w = await _single_unit_weg(api, seed_data, reserve='0.00')
     await _finalized_2025(api, w, payments, credited)
     run_2026 = await _next_statement_run(api, w)
-    requests = [(f'/api/weg-settlements/{run_2026}/paid-advances-derived', {})]
+    # The figure, the roster of the statement and the calculation read the same record, so all three refuse (#1118).
+    requests = [(f'/api/weg-settlements/{run_2026}/paid-advances-derived', {}), (f'/api/weg-settlements/{run_2026}/input-owners', {})]
     if computes:
-        requests.append((f'/api/weg-settlements/{run_2026}/compute', {'json': await _statement_values(api, run_2026)}))
+        requests.append((f'/api/weg-settlements/{run_2026}/compute', {'json': {'paid_advances': []}}))
     for path, arguments in requests:
+        if path.endswith('input-owners'):
+            response = await api.get(path)
+            assert response.status_code == 422, response.text
+            assert response.json()['detail']['code'] == 'weg_previous_year_payments_mismatch'
+            continue
         response = await api.post(path, **arguments)
         assert response.status_code == 422, response.text
         detail = response.json()['detail']

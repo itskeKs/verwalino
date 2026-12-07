@@ -18,18 +18,18 @@
     {
      "cash": "11000.00",
      "levy": "0.00",
-     "movement": "504f6c31-d550-51b8-a115-7886d7cd35b7",
      "owner": "o",
      "paid": "11000.00",
+     "payment": "hg",
      "role": "received",
      "type": "HAUSGELD_VORSCHUSS"
     },
     {
      "cash": "1000.00",
      "levy": "0.00",
-     "movement": "4c7ad946-d1e2-5748-a30b-4e1e881cf9a9",
      "owner": "o",
      "paid": "1000.00",
+     "payment": "sh",
      "role": "received",
      "type": "RUECKLAGENANTEIL"
     }
@@ -62,9 +62,9 @@
     {
      "cash": "12000.00",
      "levy": "0.00",
-     "movement": "0631af5a-abb9-57f8-9018-a76f535a5ce3",
      "owner": "o",
      "paid": "12000.00",
+     "payment": "hg26",
      "role": "received",
      "type": "HAUSGELD_VORSCHUSS"
     }
@@ -97,27 +97,27 @@
     {
      "cash": "11000.00",
      "levy": "0.00",
-     "movement": "504f6c31-d550-51b8-a115-7886d7cd35b7",
      "owner": "o",
      "paid": "11000.00",
+     "payment": "hg",
      "role": "received",
      "type": "HAUSGELD_VORSCHUSS"
     },
     {
      "cash": "1000.00",
      "levy": "0.00",
-     "movement": "4c7ad946-d1e2-5748-a30b-4e1e881cf9a9",
      "owner": "o",
      "paid": "0.00",
+     "payment": "sh",
      "role": "netted",
      "type": "RUECKLAGENANTEIL"
     },
     {
      "cash": "-1000.00",
      "levy": "0.00",
-     "movement": "084b51f5-7c4e-59be-8fee-d82883c8c166",
      "owner": "o",
      "paid": "0.00",
+     "payment": "q",
      "role": "netted",
      "type": "RUECKLAGENANTEIL"
     }
