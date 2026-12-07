@@ -1,11 +1,14 @@
 """An owner payment names the unit it pays (#1124), through the real API."""
+import uuid
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
+from tests.bdd.world import target_url
 
 scenarios(str(Path(__file__).resolve().parents[3] / 'features/payment_unit.feature'))
 
@@ -38,7 +41,7 @@ def weg(world, seed_data):
         'capabilities': ['read', 'prepare', 'approve', 'confirm', 'export'], 'reason': 'Synthetic payment units'}, keyed=True)
     account = create(world, '/api/bank-accounts', {'property_id': home['id'], 'accounting_scope_id': scope['id'],
         'account_type': 'LAUFEND', 'iban': 'DE89370400440532013000', 'label': 'WEG Giro'})
-    return {'bank': account['id'], 'units': units, 'owners': owners}
+    return {'bank': account['id'], 'units': units, 'owners': owners, 'user': user}
 
 
 @given(parsers.parse('Bernd Brandt transferred 60 euros on 2 March 2026 for "{purpose}"'), target_fixture='line')
@@ -116,3 +119,38 @@ def book_without_unit(world, weg):
 def booked_without_unit(world, weg):
     payment, = world.look(world.actor, f"/api/payments?owner_profile_id={weg['owners']['Bernd Brandt']}").json()
     assert (payment['status'], payment['unit_id'], Decimal(payment['amount'])) == ('booked', None, Decimal('40.00'))
+
+
+@given('a draft Hausgeld payment of 40 euros from Bernd Brandt for unit 1 that was stored without the check', target_fixture='draft')
+def stored_draft_for_unit_one(world, weg):
+    """The API refuses this draft (#1124), so it is written to the database: what an archive or a write around the API leaves."""
+    if target_url():
+        pytest.skip('Writes the draft to the local disposable database; an external installation offers no such access.')
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    identity = str(uuid.uuid4())
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        # The account is scoped: the insert is made as the administrator, whose grants let it prepare in that scope.
+        cursor.execute("SELECT set_config('app.current_org_id', organization_id::text, true), "
+                       "set_config('app.current_user_id', %s, true) FROM bank_account WHERE id = %s", (weg['user'], weg['bank']))
+        cursor.execute(
+            "INSERT INTO payment (id, organization_id, bank_account_id, property_id, direction, amount, value_date, "
+            "payment_type, owner_profile_id, period_year, period_month, unit_id, status) "
+            "SELECT %s, organization_id, id, property_id, 'IN', 40, '2026-03-02', 'HAUSGELD_VORSCHUSS', %s, 2026, 3, %s, 'draft' "
+            "FROM bank_account WHERE id = %s",
+            (identity, weg['owners']['Bernd Brandt'], weg['units']['1'], weg['bank']))
+    return identity
+
+
+@when('the manager books the draft')
+def book_the_draft(world, draft):
+    world.act('POST', f'/api/payments/{draft}/book')
+
+
+@then('the draft is refused because Bernd Brandt never owned that unit and it stays a draft')
+def refused_and_still_a_draft(world, weg, draft):
+    assert world.response.status_code == 422, world.describe_response()
+    assert world.response.json()['detail'] == UNIT_REFUSAL
+    stored = world.look(world.actor, f'/api/payments/{draft}').json()
+    assert (stored['status'], stored['booked_at'], stored['unit_id']) == ('draft', None, weg['units']['1'])

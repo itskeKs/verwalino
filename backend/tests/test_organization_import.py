@@ -1652,6 +1652,132 @@ def test_a_storno_names_the_unit_of_its_original_in_an_archived_pair(original_un
         assert refusal.value.status_code == 422 and refusal.value.detail['code'] == 'IMPORT_PAYMENT_REVERSAL_CHAIN'
 
 
+UNIT_NOT_ALLOWED = 'Für diesen Zahlungstyp kann keine Einheit angegeben werden.'
+UNIT_WRONG_PROPERTY = 'Die Einheit gehört nicht zum Objekt dieser Zahlung.'
+UNIT_NOT_OWNED = 'Der Zahler war nie Eigentümer dieser Einheit.'
+UNIT_REFUSED = 'IMPORT_PAYMENT_UNIT_REFUSED'
+NOTHING_CHANGED = 'Der Import wurde nicht ausgeführt; es wurde nichts geändert.'
+
+
+def unit_archive(*payments):
+    """An archive in memory (#1154): units 1 and 2 of property p1 and unit 3 of p2.
+
+    o1 held unit 1 until 2023 (a seller), holds unit 2 from 2030 (not yet) and has only a corrected row of unit 3;
+    o2 and o3 own unit 2 together. A payment is an owner's Hausgeld payment of o1 for p1 and unit 1 unless it says otherwise."""
+    history = [('o1', 'u1', '2015-01-01', '2023-01-01', None), ('o1', 'u2', '2030-01-01', None, None),
+               ('o2', 'u2', '2020-01-01', None, None), ('o3', 'u2', '2020-01-01', None, None),
+               ('o1', 'u3', '2015-01-01', None, '2024-05-01T10:00:00+00:00')]
+    return {'unit': [{'id': 'u1', 'property_id': 'p1'}, {'id': 'u2', 'property_id': 'p1'}, {'id': 'u3', 'property_id': 'p2'}],
+            'ownership_history': [{'id': f'h{n}', 'owner_profile_id': owner, 'unit_id': unit, 'valid_from': valid_from,
+                                   'valid_to': valid_to, 'corrected_at': corrected}
+                                  for n, (owner, unit, valid_from, valid_to, corrected) in enumerate(history)],
+            'payment': [{'id': f'pay{n}', 'status': 'booked', 'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': 'o1',
+                         'property_id': 'p1', 'unit_id': 'u1', 'value_date': '2026-03-02', **payment}
+                        for n, payment in enumerate(payments, 1)]}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('payment', [
+    {},  # a seller whose row ended before the value date
+    {'unit_id': 'u2'},  # a row that starts after the value date: any time counts, no date decides
+    {'owner_profile_id': 'o2', 'unit_id': 'u2'}, {'owner_profile_id': 'o3', 'unit_id': 'u2'},  # co-owners of one unit
+    {'unit_id': None, 'owner_profile_id': 'o9'},  # no unit stated is not a wrong unit
+    {'unit_id': None, 'payment_type': 'KALTMIETE', 'owner_profile_id': None},
+    {'payment_type': 'NACHZAHLUNG'}, {'payment_type': 'RUECKLAGENANTEIL'}, {'payment_type': 'SONDERZAHLUNG', 'status': 'draft'},
+    {'direction': 'OUT', 'reverses_id': 'pay1'},  # the Storno of a sound payment
+])
+def test_an_archived_payment_whose_unit_fits_its_payer_is_accepted(payment):
+    from app.services.organization_import_service import refuse_payment_units
+    entities = unit_archive(payment)
+    refuse_payment_units(entities)
+    # An archive of an earlier release has no `unit_id` column on its payments, and no payment at all is no refusal either.
+    refuse_payment_units({**entities, 'payment': [{key: value for key, value in row.items() if key != 'unit_id'}
+                                                  for row in entities['payment']]})
+    refuse_payment_units({key: value for key, value in entities.items() if key != 'payment'})
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('payment, reason', [
+    ({'owner_profile_id': 'o2'}, UNIT_NOT_OWNED),  # o2 never held unit 1
+    ({'owner_profile_id': 'o1', 'unit_id': 'u3', 'property_id': 'p2'}, UNIT_NOT_OWNED),  # only a corrected row of unit 3
+    ({'unit_id': 'u2', 'status': 'draft', 'owner_profile_id': 'o4'}, UNIT_NOT_OWNED),  # a draft is checked like a booked row
+    ({'payment_type': 'KALTMIETE', 'owner_profile_id': None, 'tenant_profile_id': 't1'}, UNIT_NOT_ALLOWED),
+    ({'payment_type': 'RUECKLAGENENTNAHME', 'owner_profile_id': None, 'direction': 'OUT'}, UNIT_NOT_ALLOWED),
+    ({'payment_type': 'NACHZAHLUNG', 'owner_profile_id': None, 'tenant_profile_id': 't1'}, UNIT_NOT_ALLOWED),
+    ({'property_id': 'p2'}, UNIT_WRONG_PROPERTY),  # a payment of property p2 names a unit of p1
+    ({'unit_id': 'u9'}, UNIT_WRONG_PROPERTY),  # (the composite key reports a unit that is not in the archive first)
+])
+def test_an_archived_payment_whose_unit_does_not_fit_is_refused_naming_the_row(payment, reason):
+    from fastapi import HTTPException
+    from app.services.organization_import_service import refuse_payment_units
+    with pytest.raises(HTTPException) as refusal:
+        refuse_payment_units(unit_archive({}, payment, {'owner_profile_id': 'o1', 'unit_id': None}))
+    assert refusal.value.status_code == 422
+    assert refusal.value.detail == {
+        'message': f'Eine Zahlung im Archiv nennt eine Einheit, die nicht zu ihr passt. {reason} {NOTHING_CHANGED}',
+        'code': UNIT_REFUSED, 'entity': 'payment', 'source_ids': ['pay2'], 'count': 1}
+
+
+@pytest.mark.no_db
+def test_every_archived_payment_with_the_first_reason_is_named_and_a_storno_is_checked_like_its_original():
+    from fastapi import HTTPException
+    from app.services.organization_import_service import refuse_payment_units
+    entities = unit_archive(
+        {}, {'payment_type': 'KALTMIETE', 'owner_profile_id': None}, {'owner_profile_id': 'o3'},
+        {'owner_profile_id': 'o2', 'reversed_by_id': 'pay5'},
+        {'owner_profile_id': 'o2', 'direction': 'OUT', 'reverses_id': 'pay4'})
+    with pytest.raises(HTTPException) as refusal:
+        refuse_payment_units(entities)
+    # The first reason by code is `payment_unit_not_allowed`: only its row is named, not the three that never owned the unit.
+    assert refusal.value.detail == {
+        'message': f'Eine Zahlung im Archiv nennt eine Einheit, die nicht zu ihr passt. {UNIT_NOT_ALLOWED} {NOTHING_CHANGED}',
+        'code': UNIT_REFUSED, 'entity': 'payment', 'source_ids': ['pay2'], 'count': 1}
+    del entities['payment'][1]
+    with pytest.raises(HTTPException) as refusal:
+        refuse_payment_units(entities)
+    assert refusal.value.detail == {
+        'message': f'3 Zahlungen im Archiv nennen eine Einheit, die nicht zu ihnen passt. {UNIT_NOT_OWNED} {NOTHING_CHANGED}',
+        'code': UNIT_REFUSED, 'entity': 'payment', 'source_ids': ['pay3', 'pay4', 'pay5'], 'count': 3}
+
+
+def archive_with_entity_rows(files, entity, change):
+    """The archive with the rows of one entity rewritten by `change(rows)`; hashes and counts follow."""
+    rows = change([json.loads(line) for line in files[f'entities/{entity}.jsonl'].splitlines()])
+    manifest = json.loads(files['manifest.json'])
+    manifest['row_counts'][entity] = len(rows)
+    return repack({**files, f'entities/{entity}.jsonl': b''.join(json.dumps(row).encode() + b'\n' for row in rows),
+                   'manifest.json': json.dumps(manifest).encode()})
+
+
+@pytest.mark.parametrize('forgery, reason', [('payer', UNIT_NOT_OWNED), ('type', UNIT_NOT_ALLOWED)])
+async def test_import_refuses_a_payment_whose_unit_does_not_fit_and_writes_nothing(
+    rent_world, import_target, rent_db, export_store, payment_clock, forgery, reason,
+):
+    """The Stellplatz payment of the archive is forged; the reversed pair for the flat beside it is sound and not imported."""
+    async with api_client(rent_world) as api:
+        units, pair, kept = await unit_payment_world(api, rent_db, rent_world, payment_clock)
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    files = unpack(archive.content)
+    if forgery == 'payer':
+        # The payer's only entry of the Stellplatz was corrected: it never counts, so she never held it.
+        forged = archive_with_entity_rows(files, 'ownership_history', lambda rows: [
+            {**row, 'corrected_at': '2026-01-01T00:00:00+00:00'} if row['unit_id'] == units['S'] else row for row in rows])
+    else:
+        forged = archive_with_payments(files, lambda rows: [
+            {**row, 'payment_type': 'KALTMIETE'} if row['id'] == kept else row for row in rows])
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('forged.tar.gz', forged)})
+    assert answer.status_code == 422, answer.text
+    assert answer.json()['detail'] == {
+        'message': f'Eine Zahlung im Archiv nennt eine Einheit, die nicht zu ihr passt. {reason} {NOTHING_CHANGED}',
+        'code': UNIT_REFUSED, 'entity': 'payment', 'source_ids': [kept], 'count': 1}
+    for table in ('payment', 'property', 'unit', 'ownership_history', 'owner_profile'):
+        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0
+    await rent_db.rollback()
+
+
 async def test_import_refuses_when_the_storno_link_cannot_be_restored_and_writes_nothing(
     rent_world, import_target, rent_db, export_store, payment_clock, monkeypatch,
 ):
