@@ -122,35 +122,6 @@ def _share_sum_refusal(exc: WegShareSumError) -> dict:
     }
 
 
-def require_reproduced(
-    record: PaymentRecord, previous: PreviousStatement | None, owners, field: str,
-) -> None:
-    """Refuse when what the previous statement froze for an owner is not what its payments make (#907).
-
-    What it credited is derived from the immutable payments as they were at its finalization (the record says for which
-    owners and fields that differs from the figure it froze: a statement of an engine that counted differently than the
-    rule modelled, such as an m4.4.0 statement before separate reserve shares were credited). Carrying a figure over
-    would be a guess, so the calculation is refused and the previous statement has to be corrected first. `field` is
-    `paid_advances` (the Hausgeld including the covered reserve share) or `levy_paid`; `owners` are the ids of the roster.
-    """
-    if previous is None:
-        return
-    unreproduced = set(record.unreproduced)
-    for owner_id in sorted(owners):
-        if (uuid.UUID(str(owner_id)), field) not in unreproduced:
-            continue
-        what = 'das gezahlte Hausgeld' if field == 'paid_advances' else 'die gezahlten Sonderzahlungen'
-        raise HTTPException(422, {
-            'code': 'weg_previous_year_payments_mismatch', 'field': field, 'owner_profile_id': str(owner_id),
-            'previous_period_start': previous.period_start.isoformat(),
-            'previous_period_end': previous.period_end.isoformat(),
-            'message': (f'Die Abrechnung {previous.period_start:%d.%m.%Y} bis {previous.period_end:%d.%m.%Y} lässt sich '
-                        f'aus den gebuchten Zahlungen nicht nachvollziehen: {what} eines Eigentümers weicht von dem ab, '
-                        'was die Zahlungen zum Zeitpunkt ihrer Fertigstellung ergeben. Welche Zahlungen sie bereits '
-                        'berücksichtigt hat, lässt sich deshalb nicht bestimmen. Bitte korrigieren Sie diese Abrechnung '
-                        'und berechnen Sie die Abrechnung dieses Zeitraums danach erneut.')})
-
-
 def _levy_owner_refusal(exc: WegLevyOwnerError) -> dict:
     """The structured 422 of a levy whose allocation names other owners than its due date does (#405, #681)."""
     amount = f'{exc.levy_amount:,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')
@@ -774,21 +745,27 @@ class WegSettlementService:
     async def _previous_assigned_month_statement(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, start: date,
     ) -> PreviousStatement | None:
-        """The statement that closes the day before `start` if it counted owner payments by their assigned month (#907)."""
-        from app.services.payment_service import PaymentService
+        """The statement that closes the day before `start` if it counted owner payments by their assigned month (#907).
 
-        return await PaymentService(self._session, self._org_id, self._user_id).previous_assigned_month_statement(
-            property_id, scope_id, start)
+        It gives the payload its `payment_transition` and the record its `rounding` cent and its payers. A statement counted
+        by value date (engine m4.12.0 and later) or no statement at all leaves the period as it is; one before m4.4.0
+        (its paid Hausgeld could be typed in) is no transition either: what it credited is read by the placement only where
+        a movement needs it, and refused then (`weg_previous_year_payments_unknown`).
+        """
+        previous = await WegPaymentYearRepository(self._session, self._org_id).previous_statement(property_id, scope_id, start)
+        return previous if previous is not None and previous.by_assigned_month else None
 
     async def derive_paid_advances(
         self, economic_plan_id: uuid.UUID, period_year: int,
         period_start: date | None = None, period_end: date | None = None, *, record: PaymentRecord | None = None,
+        run_id: uuid.UUID | None = None,
     ) -> list["ManualOwnerAdvance"]:
         """Read net booked Hausgeld by assigned owner, object and period (value date, since m4.12.0, #904).
 
         The paid figure of each owner is the sum of the `paid` parts of the payment record of the statement
         (`app.engine.payment_record`, #1062): nothing here derives which payments count. The calculation passes the record
-        it freezes (`record`), so that the figures and the frozen record cannot differ; the route reads it afresh.
+        it freezes (`record`), so that the figures and the frozen record cannot differ; the route reads it afresh for the
+        draft it names (`run_id`, whose chain the placement needs).
 
         Reuse the existing advance request shape for the coverage workflow and
         the engine. Plan owners and owners active within the period both belong
@@ -807,7 +784,8 @@ class WegSettlementService:
         if not start.year <= period_year <= end.year:
             raise HTTPException(422, "Reference year must belong to the settlement period")
         subject = SimpleNamespace(property_id=plan.property_id, period_start=start, period_end=end,
-                                  economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id)
+                                  economic_plan_id=plan.id, run_type='WEG_JAHRESABRECHNUNG', scope_id=scope_id,
+                                  run_id=run_id, management_mandate_id=plan.management_mandate_id)
         previous = await self._previous_assigned_month_statement(plan.property_id, scope_id, start)
         coverage = CoverageDeclarationRepository(self._session, self._org_id)
         owner_ids = await coverage.owner_ids(subject)
@@ -820,8 +798,7 @@ class WegSettlementService:
                 plan, start, end)
             record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
                 plan.property_id, start, end, previous=previous, unit_owners=await coverage.unit_owners(subject),
-                plan_soll=dated_plan_soll(shares))
-        require_reproduced(record, previous, owner_ids, 'paid_advances')
+                plan_soll=dated_plan_soll(shares), scope_id=scope_id, mandate_id=plan.management_mandate_id, run_id=run_id)
         paid = record.paid_by_owner()
         return [ManualOwnerAdvance(owner_profile_id=uuid.UUID(owner_id),
                                    paid_total=paid.get(uuid.UUID(owner_id), Decimal('0.00')))
@@ -903,15 +880,16 @@ class WegSettlementService:
             run.property_id, scope.id if scope is not None else None, run.period_start)
         record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
             run.property_id, run.period_start, run.period_end, previous=previous,
-            unit_owners=await coverage.unit_owners(run), plan_soll=dated_plan_soll(shares))
+            unit_owners=await coverage.unit_owners(run), plan_soll=dated_plan_soll(shares),
+            scope_id=scope.id if scope is not None else None, mandate_id=run.management_mandate_id, run_id=run.id)
         # The payment amount reads booked ledger truth, never a manual declaration.
         booked = await self.derive_paid_advances(
-            run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, record=record)
+            run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, record=record, run_id=run.id)
         paid = tuple(
             OwnerAdvanceInput(owner_profile_id=p.owner_profile_id, plan_advance_total=p.paid_total)
             for p in booked
         )
-        special_levies, levy_paid = await self._levy_inputs(run, reserves, record, previous, expected_owners)
+        special_levies, levy_paid = await self._levy_inputs(run, reserves, record, expected_owners)
         plan_rows = await reserves.repo.plan_rows(plan)
 
         return WegSettlementInput(
@@ -1052,8 +1030,7 @@ class WegSettlementService:
                 for position in positions]
 
     async def _levy_inputs(
-        self, run: SettlementRun, reserves: ReserveLedgerService, record: PaymentRecord,
-        previous: PreviousStatement | None, roster: set[str],
+        self, run: SettlementRun, reserves: ReserveLedgerService, record: PaymentRecord, roster: set[str],
     ) -> tuple[tuple[OwnerLevyInput, ...], tuple[OwnerAdvanceInput, ...]]:
         """The special levies falling due in the period and what each owner paid on them (#405).
 
@@ -1077,7 +1054,6 @@ class WegSettlementService:
         owners = sorted(roster | {str(levy.owner_profile_id) for levy in levies})
         await PaymentRepository(self._session, self._org_id).require_owners_computation_context(
             uuid.UUID(owner_id) for owner_id in owners)
-        require_reproduced(record, previous, owners, 'levy_paid')
         levy_paid = record.levy_by_owner()
         return levies, tuple(
             OwnerAdvanceInput(owner_profile_id=uuid.UUID(owner_id), plan_advance_total=levy_paid[uuid.UUID(owner_id)])

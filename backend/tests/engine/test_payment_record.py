@@ -16,7 +16,7 @@ from decimal import Decimal
 import pytest
 
 from app.engine.payment_record import (
-    CARRIED, NETTED, RECEIVED, ROUNDING, TAKEN_BACK, build_payment_record,
+    CARRIED, NETTED, RECEIVED, ROUNDING, TAKEN_BACK, build_payment_record, reproduce_record, unreproduced_fields,
 )
 from app.engine.payment_transition import net_received_in_period
 from app.engine.reserve_ledger import covered_reserve
@@ -34,7 +34,8 @@ NO_UNIT = {OWNER: False}       # owned one at another time, holds none in the pe
 
 
 def _record(rows, *, previous=None, plan_soll=None, unit_owners=HOLDS, period=YEAR_2026):
-    return build_payment_record(rows, *period, previous=previous, plan_soll=plan_soll or {}, unit_owners=unit_owners)
+    return build_payment_record(rows, *period, statements=[] if previous is None else [previous], previous=previous,
+                                plan_soll=plan_soll or {}, unit_owners=unit_owners)
 
 
 def _shape(record):
@@ -200,9 +201,13 @@ def test_a_credit_the_finalized_year_gave_to_a_payment_reversed_after_its_finali
 
 
 def test_only_what_the_finalized_year_credited_of_a_reversed_payment_is_taken_back():
-    # Paid in November 2025 for January 2026: Y credited nothing of it, so the Storno takes nothing back.
+    # Paid in November 2025 for January 2026: Y credited nothing of it, so the Storno takes nothing back. The payment
+    # was booked after the year end of its value date and lands here as a late booking (#1002), its Storno with it: a
+    # pair of this statement, `netted`, that no figure shows.
     original = _row(HV, '600.00', '2025-11-20', (2026, 1))
-    assert _record([original, _storno(original, booked_at=AFTER)], previous=Y).entries == ()
+    pair = _record([original, _storno(original, booked_at=AFTER)], previous=Y)
+    assert [(e.role, str(e.cash)) for e in pair.entries] == [(NETTED, '600.00'), (NETTED, '-600.00')]
+    assert (pair.paid(OWNER), pair.payers) == (D('0.00'), frozenset())
     # A refund (OUT) of 100,00 that Y credited (-100,00) and that was reversed afterwards: +100,00 comes back.
     refund = _row(HV, '100.00', '2025-12-10', (2025, 12), direction='OUT')
     record = _record([refund, _storno(refund, booked_at=AFTER)], previous=Y)
@@ -239,20 +244,25 @@ def test_a_payer_credited_in_full_takes_back_what_the_cover_of_the_finalized_yea
                                  paid={OWNER: D('6000.00')}, plan_soll={OWNER: D('6000.00')})
     hausgeld = _row(HV, '5500.00', '2025-06-01', (2025, 6))
     share = _row(RN, '1000.00', '2025-11-20', (2025, 11))
-    record = _record([hausgeld, share, _storno(share, booked_at=AFTER)], previous=previous, unit_owners=NO_UNIT)
-    assert [(e.role, e.type, str(e.cash), str(e.paid)) for e in record.entries] == [(TAKEN_BACK, RN, '-500.00', '-500.00')]
-    assert (record.paid(OWNER), record.unreproduced) == (D('-500.00'), ())
+    rows = [hausgeld, share, _storno(share, booked_at=AFTER)]
+    record = _record(rows, previous=previous, unit_owners=NO_UNIT)
+    # Y held the whole share of 1.000 as cash and the Storno takes all of it back (#1118); what comes off the paid figure of
+    # the payer is what Y credited of it.
+    assert [(e.role, e.type, str(e.cash), str(e.paid)) for e in record.entries] == [(TAKEN_BACK, RN, '-1000.00', '-500.00')]
+    assert record.paid(OWNER) == D('-500.00')
+    assert unreproduced_fields(OWNER, rows, previous) == []
 
 
 def test_a_payer_credited_in_full_whose_share_the_cover_never_credited_stays_on_the_statement_with_no_entry():
-    # Y froze Hausgeld 6.000 against a Soll of 6.000: its cover credited nothing of the share. Taken back: 0,00, which is
-    # no entry, and she is named on the statement all the same (the roster of today).
+    # Y froze Hausgeld 6.000 against a Soll of 6.000: its cover credited nothing of the share. Its cash of 1.000 is taken
+    # back, its paid part is 0,00, and she is named on the statement all the same (the roster of today).
     previous = PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0',
                                  paid={OWNER: D('6000.00')}, plan_soll={OWNER: D('6000.00')})
     hausgeld = _row(HV, '6000.00', '2025-06-01', (2025, 6))
     share = _row(RN, '1000.00', '2025-11-20', (2025, 11))
     record = _record([hausgeld, share, _storno(share, booked_at=AFTER)], previous=previous, unit_owners=NO_UNIT)
-    assert (record.entries, record.paid(OWNER), record.payers) == ((), D('0.00'), {OWNER})
+    assert [(e.role, str(e.cash), str(e.paid)) for e in record.entries] == [(TAKEN_BACK, '-1000.00', '0.00')]
+    assert (record.paid(OWNER), record.payers) == (D('0.00'), {OWNER})
     # A payer with a unit is capped and read by the assigned month: the reversed credit of 1.000 names her as well.
     assert _record([hausgeld, share, _storno(share, booked_at=AFTER)], previous=previous).payers == {OWNER}
 
@@ -267,15 +277,15 @@ def test_a_finalized_year_that_cannot_be_reproduced_is_named_per_owner_and_field
     off = PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0', paid={OWNER: D('500.00')},
                             plan_soll={OWNER: D('12000.00')}, levy_paid={OWNER: D('0.00')})
     december = _row(HV, '600.00', '2026-01-05', (2025, 12))
-    assert _record([december], previous=off).unreproduced == ((OWNER, 'paid_advances'),)
+    assert unreproduced_fields(OWNER, [december], off) == [(OWNER, 'paid_advances')]
     fine = PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0', paid={OWNER: D('600.00')},
                              plan_soll={OWNER: D('12000.00')})
-    assert _record([december], previous=fine).unreproduced == ()
+    assert unreproduced_fields(OWNER, [december], fine) == []
     levy = _row(LEVY, '800.00', '2026-01-15', (2025, 12))
     nothing = PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0', paid={OWNER: D('0.00')})
-    assert _record([levy], previous=nothing).unreproduced == ((OWNER, 'levy_paid'),)
+    assert unreproduced_fields(OWNER, [levy], nothing) == [(OWNER, 'levy_paid')]
     # Payments that do not exist: the year froze 600,00 of Hausgeld for an owner with no rows at all.
-    assert _record([], previous=off).unreproduced == ((OWNER, 'paid_advances'),)
+    assert unreproduced_fields(OWNER, [], off) == [(OWNER, 'paid_advances')]
 
 
 # --- other owners, determinism, payload -------------------------------------------------------------------------------
@@ -316,6 +326,16 @@ def _today(rows, previous, period, plan_soll, in_full):
     return (hausgeld if plan_soll is None else hausgeld + covered_reserve(hausgeld, reserve, plan_soll)), levy
 
 
+def _frozen_by_the_rule(year, rows):
+    """The year before as an assigned-month engine froze it over these payments: the figures its own rule gives."""
+    from app.engine.payment_transition import credited_before
+
+    hausgeld, reserve = credited_before(rows, HV, year), credited_before(rows, RN, year)
+    return PreviousStatement(year.period_start, year.period_end, FINALIZED, 'm4.11.0',
+                             paid={OWNER: hausgeld + covered_reserve(hausgeld, reserve, D('6000.00'))},
+                             plan_soll={OWNER: D('6000.00')}, levy_paid={OWNER: credited_before(rows, LEVY, year)})
+
+
 def _roster_today(rows, previous, period, in_full):
     """Whether the roster of a statement named the owner as a payer before the record: after a year counted by the
     assigned month by what her payments net to (`has_payments_to_settle`), otherwise because one of them counts."""
@@ -335,15 +355,25 @@ def _roster_today(rows, previous, period, in_full):
 @pytest.mark.parametrize('mode', ['holds-with-soll', 'holds-without-soll', 'in-full'])
 def test_the_sums_of_the_record_are_the_figures_the_derivation_gave_over_random_payments(mode, with_previous, base):
     year, period = BASES[base]
-    previous = None
-    if with_previous:
-        previous = PreviousStatement(year.period_start, year.period_end, FINALIZED, 'm4.11.0',
-                                     paid={OWNER: D('0.00')}, plan_soll={OWNER: D('6000.00')}, levy_paid={})
     soll = {'holds-with-soll': D('6000.00'), 'holds-without-soll': None, 'in-full': None}[mode]
     unit_owners = NO_UNIT if mode == 'in-full' else HOLDS
     for seed in range(40):
         rows = [row for payment_type in (HV, RN, LEVY) for row in _random_payments(year, period, payment_type, seed)]
-        record = build_payment_record(rows, *period, previous=previous,
+        everything = rows
+        if mode == 'in-full':
+            # The paid part of a reserve share of a payer credited in full that a year counted by the assigned month
+            # partly credited and that was reversed afterwards is frozen per entry with the parts (#1119); the cash is
+            # the one the placement gives. Here the shares that were reversed are left out of the comparison.
+            reversed_shares = {r.id for r in rows if r.payment_type == RN and r.reversed_by_id is not None}
+            rows = [r for r in rows if r.payment_type != RN or (r.id not in reversed_shares and r.reverses_id not in reversed_shares)]
+        previous = _frozen_by_the_rule(year, everything) if with_previous else None
+        # The arithmetic of the engines the placement reads older statements by gives today's figures over every payment.
+        legacy = reproduce_record(everything, *period, previous=previous, plan_soll={} if soll is None else {OWNER: soll},
+                                  unit_owners=unit_owners)
+        assert (legacy.paid(OWNER), legacy.levy(OWNER)) == _today(everything, previous, period, soll, mode == 'in-full'), (mode, seed)
+        if with_previous:
+            previous = _frozen_by_the_rule(year, rows)
+        record = build_payment_record(rows, *period, statements=[] if previous is None else [previous], previous=previous,
                                       plan_soll={} if soll is None else {OWNER: soll}, unit_owners=unit_owners)
         paid, levy = _today(rows, previous, period, soll, mode == 'in-full')
         assert (record.paid(OWNER), record.levy(OWNER)) == (paid, levy), (mode, seed)
