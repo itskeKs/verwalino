@@ -42,7 +42,7 @@ async def test_rental_monitor_limits_type_units_and_obligation_period(migrator_s
 
 
 async def test_weg_monitor_omits_tenant_debt_and_out_of_term_plan_obligations(migrator_session, scope_seed):
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
     await add_cost(ids, 'scope')
     async with client(ids) as api:
         result = await api.get('/api/fristen', params={'reference_date': '2026-12-31', 'accounting_scope_id': str(ids['scope'])})
@@ -73,7 +73,7 @@ async def add_monitor_plan(ids, sphere, day=3, amount='600.00', *, start='2025-0
 
 
 async def test_unit_monitor_and_ledger_share_due_dates_without_other_scope_debt(migrator_session, scope_seed):
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
     ids['plan'] = await add_monitor_plan(ids, 'scope')
     await add_monitor_plan(ids, 'second_scope', day=1, amount='1800.00')
     async with client(ids) as api:
@@ -94,7 +94,7 @@ async def test_unit_monitor_and_ledger_share_due_dates_without_other_scope_debt(
 
 async def test_a_co_owned_units_overdue_month_counts_once(migrator_session, scope_seed):
     """A unit is one account and one claim: July of a unit owned by two owners is one overdue item, not one per owner (#1125)."""
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
     ids.update(second_person=uuid.uuid4(), second_owner=uuid.uuid4())
     await mutate(text("INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) VALUES (:second_person,:org,'Second','Owner','','','')"), ids)
     await mutate(text("INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:second_owner,:org,:second_person,'')"), ids)
@@ -110,7 +110,7 @@ async def test_a_co_owned_units_overdue_month_counts_once(migrator_session, scop
 
 @pytest.mark.parametrize('second_end', ['2025-07-31', '2025-07-15'])
 async def test_monitor_refuses_overlapping_active_plans_including_nonidentical_periods(migrator_session, scope_seed, second_end):
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
     await add_monitor_plan(ids, 'scope')
     await add_monitor_plan(ids, 'scope', end=second_end)
     async with client(ids) as api:
@@ -165,7 +165,7 @@ async def test_malformed_lease_does_not_become_zero_overdue(migrator_session, sc
 
 
 async def test_partial_next_plan_year_is_not_silently_omitted(migrator_session, scope_seed):
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
     ids['partial'] = uuid.uuid4()
     await mutate(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,valid_to,whole_property,origin,created_by) VALUES (:partial,:org,:property,'WEG','Partial plan year','2026-01-01','2027-06-30',true,'REVIEWED',:actor)"), ids)
     await mutate(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:partial,:clerk,ARRAY['read'],:actor,'Read partial plan year')"), ids)
