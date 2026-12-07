@@ -30,12 +30,12 @@ pytestmark = pytest.mark.asyncio
 
 D = Decimal
 WEG = 'WEG_JAHRESABRECHNUNG'
-KEYS = {'a': 'scope', 'b': 'second', 'u': 'partial', 'm': 'other_reserve'}
-MANDATE = {'a': None, 'b': None, 'u': None, 'm': 'mandate'}
+KEYS = {'a': 'scope', 'b': 'second', 'u': 'partial', 'm': 'other_reserve', 'r': 'other_scope'}
+MANDATE = {'a': None, 'b': None, 'u': None, 'm': 'mandate', 'r': None}
 
 
 async def world(session, seed):
-    """One property with the four scopes, one owner and the payment `p` with its Storno `q`."""
+    """One property with its scopes, one owner and the payment `p` with its Storno `q`."""
     ids = await reserve_scopes(session, seed)
     ids.update(partial=uuid.uuid4(), unit=uuid.uuid4(), person=uuid.uuid4(), owner=uuid.uuid4(), p=uuid.uuid4(), q=uuid.uuid4())
     await session.execute(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type,mea,area,heated_area) "
@@ -44,8 +44,9 @@ async def world(session, seed):
         whole_property,origin,created_by) VALUES (:partial,:org,:property,'WEG','Scope of one unit','2020-01-01',false,'REVIEWED',:actor)"""), ids)
     await session.execute(text("INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id) "
                                "VALUES (:org,:partial,:property,:unit)"), ids)
-    await session.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
-        VALUES (:org,:partial,:actor,ARRAY['read','prepare','approve'],:actor,'Reviewed team assignment')"""), ids)
+    for key in ('partial', 'other_scope'):
+        await session.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+            VALUES (:org,:scope,:actor,ARRAY['read','prepare','approve'],:actor,'Reviewed team assignment')"""), {**ids, 'scope': ids[key]})
     await session.execute(text("INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) "
                                "VALUES (:person,:org,'Anna','Alt','','','')"), ids)
     await session.execute(text("INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:owner,:org,:person,'')"), ids)
@@ -271,3 +272,20 @@ async def test_a_whole_property_weg_scope_asks_the_guard_and_reads_every_scope_o
     finally:
         await migrator_session.execute(text('RESET ROLE'))
 
+
+async def test_a_finalized_weg_statement_cannot_belong_to_a_scope_of_another_type(migrator_session, scope_seed):
+    """Why `compatible` has no case for a scope of another type than WEG: there is none to tell. The database refuses to bind a
+    Jahresabrechnung to a scope of another type (`validate_accounting_binding`, migration 0032: "Binding accounting type
+    mismatch"), so the two `scope_type == "WEG"` conditions of `compatible` are defence in depth, and a mutant that drops them
+    gives the same answer on every row that can exist. The same insert into a WEG scope of the property goes through."""
+    from sqlalchemy.exc import DBAPIError
+
+    ids = await world(migrator_session, scope_seed)
+    with pytest.raises(DBAPIError) as refused:
+        async with migrator_session.begin_nested():
+            await freeze(migrator_session, ids, 'r', 2025)                   # `other_scope`: a whole-property scope of type MIET
+            await migrator_session.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))    # the binding is checked now, not at the commit
+    assert refused.value.orig.sqlstate == '23514'
+    async with migrator_session.begin_nested():
+        await freeze(migrator_session, ids, 'a', 2025)                       # the same in a WEG scope of the property
+        await migrator_session.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
