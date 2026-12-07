@@ -90,6 +90,35 @@ def calculated_statement_draft_retained(world):
     assert shown['lines'] and shown['balance'] is not None and shown.get('delete_restriction') is None
 
 
+@given('a calculated correction draft of an annual WEG statement belongs to Verwaltung Alpha')
+def correction_draft(world, seed_data):
+    from tests.financial_coverage_helpers import attest_fixture
+    from tests.test_reserve_ledger import finalize, paid, payment, reserve_world
+    alpha = world.administrator_of('Verwaltung Alpha')
+    weg = world.run(reserve_world(alpha, seed_data))
+    world.run(payment(alpha, weg, '100.00', kind='HAUSGELD_VORSCHUSS'))
+    world.run(finalize(alpha, weg))
+    draft = world.send(alpha, 'POST', f"/api/settlements/{weg['run']}/correction").json()['id']
+    world.run(attest_fixture(alpha, 'settlement', draft, paid(weg)))
+    assert world.send(alpha, 'POST', f'/api/weg-settlements/{draft}/compute', json=paid(weg)).status_code == 200
+    world.data['correction_draft'] = draft
+
+
+@when('Verwaltung Beta tries to delete the correction draft')
+def foreign_correction_delete(world):
+    beta = world.administrator_of('Verwaltung Beta')
+    world.data['correction_delete'] = world.send(beta, 'DELETE', f"/api/weg-settlements/{world.data['correction_draft']}")
+
+
+@then('the correction draft is not found and remains available to Verwaltung Alpha with its calculation')
+def correction_draft_retained(world):
+    assert world.data['correction_delete'].status_code == 404
+    answer = world.look(world.administrator_of('Verwaltung Alpha'), f"/api/weg-settlements/{world.data['correction_draft']}")
+    shown = answer.json()
+    assert (answer.status_code, shown['status']) == (200, 'draft')
+    assert shown['lines'] and shown['balance'] is not None and shown.get('delete_restriction') is None
+
+
 @given(parsers.parse('the organizations "{first}" and "{second}"'))
 def known_organizations(world, first, second):
     world.administrator_of(first)

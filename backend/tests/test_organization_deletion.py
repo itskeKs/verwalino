@@ -1664,6 +1664,28 @@ async def test_each_retained_voucher_kind_keeps_row_and_original_hashes(rent_wor
     await rent_db.rollback()
 
 
+async def test_erasure_retains_a_weg_correction_draft_as_the_ancestor_of_the_statement_it_corrects(rent_world, rent_db, export_store):
+    """A correction draft is deletable by its own rule (#1116), but the finalized statement names it: erasure retains both."""
+    from app.services.organization_deletion_service import run_deletion
+    w = rent_world
+    draft = await rent_db.scalar(text('''INSERT INTO settlement_run(organization_id,property_id,run_type,period_start,period_end,status,engine_version)
+      VALUES (:org,:property,'WEG_JAHRESABRECHNUNG','2026-01-01','2026-12-31','draft','legacy') RETURNING id'''), w)
+    original = await rent_db.scalar(text('''INSERT INTO settlement_run(organization_id,property_id,run_type,period_start,period_end,status,engine_version)
+      VALUES (:org,:property,'WEG_JAHRESABRECHNUNG','2026-01-01','2026-12-31','finalized','legacy') RETURNING id'''), w)
+    await rent_db.execute(text('UPDATE settlement_run SET superseded_by_id=:draft WHERE id=:original'), {'draft': draft, 'original': original})
+    await rent_db.commit()
+    async with api_client(w) as api:
+        preview = await api.post('/api/organizations/deletion')
+        assert preview.status_code == 200, preview.text
+        assert preview.json()['retention']['retained']['settlement_run']['count'] == 2
+        assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
+    async with rent_db.begin():
+        await run_deletion(rent_db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+    rows = (await rent_db.execute(text('SELECT id,status,superseded_by_id FROM settlement_run WHERE organization_id=:org ORDER BY status'), w)).all()
+    assert [(row.id, row.status, row.superseded_by_id) for row in rows] == [(draft, 'draft', None), (original, 'finalized', draft)]
+    await rent_db.rollback()
+
+
 def test_file_erasure_refuses_a_symlink_to_another_organization(tmp_path):
     import uuid
     import pytest
