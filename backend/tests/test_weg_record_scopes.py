@@ -167,3 +167,107 @@ async def test_a_whole_property_scope_of_the_reserve_that_the_user_cannot_read_r
         assert refused.value.detail == {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenabrechnung nicht gefunden.'}
     finally:
         await migrator_session.execute(text('RESET ROLE'))
+
+
+# ---------------------------------------------------------------------------------------- a user who may read one scope only
+async def revoke(session, ids, *keys):
+    """The administrator loses his grant on these scopes: what is bound to them stays, and he cannot read it."""
+    for key in keys:
+        await session.execute(text("UPDATE scope_grant SET revoked_at=clock_timestamp(),revoked_by=:actor "
+                                   "WHERE organization_id=:org AND scope_id=:scope AND user_id=:actor"), {**ids, 'scope': ids[KEYS[key]]})
+
+
+async def asked(session, call):
+    """The result of `call` and every statement the session executed for it, as (text, parameters)."""
+    seen, original = [], session.execute
+
+    async def spy(statement, parameters=None, *args, **kwargs):
+        seen.append((str(statement), dict(parameters or {})))
+        return await original(statement, parameters, *args, **kwargs)
+
+    session.execute = spy
+    try:
+        return await call(), seen
+    finally:
+        del session.execute
+
+
+async def draft_of_2025(session, ids, key):
+    """The 2025 draft of the scope `key`, calculated now, by a user who holds one scope only: the scope has a statement of 2024
+    and the other scope has a finalized statement of 2026 that holds the Storno `q`, a statement later than the draft."""
+    repo = await repository(session, ids)
+    return await repo.payment_record(
+        ids['property'], date(2025, 1, 1), date(2025, 12, 31), previous=None, unit_owners={}, plan_soll={},
+        scope_id=ids[KEYS[key]], mandate_id=mandate_of(ids, key), run_id=None)
+
+
+async def test_a_user_who_may_read_only_his_scope_is_not_locked_out_of_an_earlier_draft_of_it(migrator_session, scope_seed):
+    """Review round 2 of #1145: the history guard asked up to the end of time answered 404 here. The scope of one unit is its own
+    reserve; the whole-property scope that the user cannot read is another one, and its statement of 2026 holds `q` of a
+    payment that the unit scope never credited. By hand, the 2025 draft of the unit scope: `p` and its Storno `q` (booked
+    10.02.2026, in the future of the draft) are both its own and net to nothing, paid 0,00 €."""
+    ids = await world(migrator_session, scope_seed)
+    await freeze(migrator_session, ids, 'u', 2024)
+    await freeze(migrator_session, ids, 'a', 2026, [('q', TAKEN_BACK, '-600.00')], day=21)
+    await revoke(migrator_session, ids, 'a')
+    try:
+        record = await draft_of_2025(migrator_session, ids, 'u')
+        assert [(str(e.movement_id), e.role, str(e.cash)) for e in record.entries] == [
+            (str(ids['p']), 'netted', '600.00'), (str(ids['q']), 'netted', '-600.00')]
+        assert record.paid(ids['owner']) == D('0.00')
+    finally:
+        await migrator_session.execute(text('RESET ROLE'))
+
+
+@pytest.mark.parametrize('case', ['hidden-unit-scope', 'hidden-other-mandate', 'hidden-sibling-of-the-reserve'])
+async def test_a_whole_property_scope_still_needs_every_scope_of_the_property_readable(migrator_session, scope_seed, case):
+    """The guard stays for a whole-property WEG scope (it cannot tell what a scope it may not read belongs to): the three other
+    probes of the review, each with a hidden scope that has a later finalized statement than the draft, are still refused."""
+    hidden = {'hidden-unit-scope': 'u', 'hidden-other-mandate': 'm', 'hidden-sibling-of-the-reserve': 'b'}[case]
+    ids = await world(migrator_session, scope_seed)
+    await freeze(migrator_session, ids, 'a', 2025)
+    await freeze(migrator_session, ids, hidden, 2026, day=21)
+    await revoke(migrator_session, ids, hidden)
+    try:
+        with pytest.raises(HTTPException) as refused:
+            async with migrator_session.begin_nested():
+                await draft_of_2025(migrator_session, ids, 'a')
+        assert refused.value.status_code == 404
+        assert refused.value.detail == {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenabrechnung nicht gefunden.'}
+    finally:
+        await migrator_session.execute(text('RESET ROLE'))
+
+
+async def test_a_scope_that_is_not_a_whole_property_weg_scope_reads_its_own_rows_only_and_asks_no_guard(migrator_session, scope_seed):
+    """The statement that finds the finalized runs carries the scope itself, so that no row of another scope is read (under the
+    scope setting the database hides those the user may not read; this one asks for none of the others), and the guard over every
+    scope of the property is not asked."""
+    ids = await world(migrator_session, scope_seed)
+    await freeze(migrator_session, ids, 'u', 2024)
+    for other in 'abm':
+        await freeze(migrator_session, ids, other, 2026, day=21)
+    try:
+        repo = await repository(migrator_session, ids)
+        found, seen = await asked(migrator_session, lambda: repo.statements(ids['property'], ids['partial'], None))
+        assert len(found) == 1 and found[0].period_start.year == 2024
+        assert not any('reserve_history_access' in sql for sql, _ in seen)
+        runs = [params for sql, params in seen if "r.run_type='WEG_JAHRESABRECHNUNG'" in sql]
+        assert len(runs) == 1 and runs[0]['scope'] == ids['partial']
+    finally:
+        await migrator_session.execute(text('RESET ROLE'))
+
+
+async def test_a_whole_property_weg_scope_asks_the_guard_and_reads_every_scope_of_the_property(migrator_session, scope_seed):
+    ids = await world(migrator_session, scope_seed)
+    await freeze(migrator_session, ids, 'a', 2025)
+    await freeze(migrator_session, ids, 'u', 2026, day=21)
+    try:
+        repo = await repository(migrator_session, ids)
+        found, seen = await asked(migrator_session, lambda: repo.statements(ids['property'], ids['scope'], None))
+        assert [s.period_start.year for s in found] == [2025]
+        assert sum('reserve_history_access' in sql for sql, _ in seen) == 1
+        runs = [params for sql, params in seen if "r.run_type='WEG_JAHRESABRECHNUNG'" in sql]
+        assert len(runs) == 1 and 'scope' not in runs[0]
+    finally:
+        await migrator_session.execute(text('RESET ROLE'))
+

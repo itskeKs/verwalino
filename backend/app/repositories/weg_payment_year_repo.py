@@ -121,13 +121,21 @@ class WegPaymentYearRepository:
         whole-property WEG scopes of the same mandate (`ReserveLedgerService._history`); of two chains of one period the
         one whose root was finalized first counts (`weg_statement_chain.counting_sql`). Read like the history of the ledger
         (`ReserveLedgerRepository.finalized`) under the guard that the actor may read all of it, and not limited to the
-        periods before the statement: a later statement holds what it counted too.
+        periods before the statement: a later statement holds what it counted too. For a scope that is not a whole-property
+        WEG scope the reserve is that scope alone: only its own statements are read, and no guard is asked, so that a user
+        who may read only his scope is not locked out of a draft of it by a later statement of a scope he cannot see.
         """
         previous_scope = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
         await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
         try:
-            await self._session.execute(text("SELECT reserve_history_access(:org,:property,:end)"),
-                                        {"org": self._org_id, "property": property_id, "end": date.max})
+            current = None if scope_id is None else (await self._session.execute(text(
+                "SELECT whole_property, scope_type FROM accounting_scope WHERE organization_id=:org AND id=:id"),
+                {"org": self._org_id, "id": scope_id})).first()
+            whole = current is not None and current.whole_property and current.scope_type == "WEG"
+            own = current is not None and not whole
+            if not own:
+                await self._session.execute(text("SELECT reserve_history_access(:org,:property,:end)"),
+                                            {"org": self._org_id, "property": property_id, "end": date.max})
             found = (await self._session.execute(text(
                 "SELECT r.id, r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
                 "CAST(jsonb_build_object('payment_record', r.snapshot_payload->'inputs'->'payment_record', "
@@ -142,11 +150,9 @@ class WegPaymentYearRepository:
                 f"{scope_sql('r')}) AS scope_type, r.management_mandate_id "
                 "FROM settlement_run r "
                 "WHERE r.organization_id=:org AND r.property_id=:property AND r.status='finalized' "
-                "AND r.run_type='WEG_JAHRESABRECHNUNG' ORDER BY r.period_start, r.finalized_at, r.id"),
-                {"org": self._org_id, "property": property_id})).all()
-            current = None if scope_id is None else (await self._session.execute(text(
-                "SELECT whole_property, scope_type FROM accounting_scope WHERE organization_id=:org AND id=:id"),
-                {"org": self._org_id, "id": scope_id})).first()
+                "AND r.run_type='WEG_JAHRESABRECHNUNG' " + (f"AND {scope_sql('r')} = :scope " if own else "")
+                + "ORDER BY r.period_start, r.finalized_at, r.id"),
+                {"org": self._org_id, "property": property_id, **({"scope": scope_id} if own else {})})).all()
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) == "42501":
                 raise HTTPException(404, {"code": "RESERVE_NOT_FOUND", "message": "Rücklagenabrechnung nicht gefunden."}) from None
@@ -156,8 +162,8 @@ class WegPaymentYearRepository:
         def compatible(row) -> bool:
             if row.scope_id == scope_id:
                 return True
-            return (current is not None and row.scope_id is not None and current.whole_property and current.scope_type == "WEG"
-                    and row.whole_property and row.scope_type == "WEG" and row.management_mandate_id == mandate_id)
+            return (whole and row.scope_id is not None and row.whole_property and row.scope_type == "WEG"
+                    and row.management_mandate_id == mandate_id)
 
         rows = [row for row in found if compatible(row)]
         finalized_at = {row.id: row.finalized_at for row in found}

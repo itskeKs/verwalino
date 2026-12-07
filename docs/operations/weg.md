@@ -144,7 +144,9 @@ credited is taken back in the year of its booking day in Europe/Berlin (`taken_b
 the correction of either year ([m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4). A year counted by the assigned month
 credited only the owners on its roster: the payment of a buyer who holds the unit from the next year, returned after its
 finalization, was credited by no statement, so the correction of that year shows him 0,00 € (the pair netted) and no later year
-takes it back. Nothing is needed on an installation without a finalized
+takes it back. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
+scope; for a whole-property WEG scope every scope of the property must be readable to the user, else „Rücklagenabrechnung nicht
+gefunden.“ (404). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
 
 ## A year is finalized after the correction of the year before (#1117)
