@@ -464,7 +464,7 @@ async def test_the_year_before_is_the_statement_whose_closing_balance_the_reserv
     await actor(session, ids, 'actor')
     try:
         loaded = await SettlementRunRepository(session, ids['org']).get_by_id(drafted)
-        found = await ReserveLedgerService(session, ids['org'], ids['actor']).previous_correction_draft(loaded)
+        found = await ReserveLedgerService(session, ids['org'], ids['actor']).source_correction_draft(loaded)
         if expected is None:
             assert found is None
             return
@@ -523,7 +523,7 @@ async def test_another_organizations_correction_draft_neither_refuses_nor_leaks_
     await actor(session, ids, 'actor')
     try:
         loaded = await SettlementRunRepository(session, ids['org']).get_by_id(drafted)
-        found = await ReserveLedgerService(session, ids['org'], ids['actor']).previous_correction_draft(loaded)
+        found = await ReserveLedgerService(session, ids['org'], ids['actor']).source_correction_draft(loaded)
         assert found is not None and found.draft_id == members[0][1]
     finally:
         await session.execute(text('RESET ROLE'))
