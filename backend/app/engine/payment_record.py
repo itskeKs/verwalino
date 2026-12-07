@@ -1,14 +1,25 @@
-"""The payment record of a WEG statement: which payments and Stornos it counted (#1062, engine m4.18.0, ADR 0018).
+"""The payment record of a WEG statement: which payments and Stornos it counted (#1062, #1118, ADR 0018).
 
 One pure function, `build_payment_record`, reads the booked owner payments of a property and gives, per owner, one entry
 per movement the statement counts: a payment of the types Hausgeld, Rücklagenanteil or Sonderzahlung, or the Storno row
 of one. Everything the statement shows of those payments is a sum of the entries (`paid_by_owner`, `levy_by_owner`),
 and the owners the statement names because they paid are `payers`: no other function derives them.
 
-m4.18.0 records today's counting, it decides no amount of its own:
+Which statement counts a movement, and with how much cash, is decided by `app.engine.payment_placement` from what the
+finalized statements of the reserve froze (#1118): a payment lands in the year of its value date and a Storno of a payment
+that a finalized statement credited in the year of its Berlin booking day; a payment booked after its year was finalized
+lands, `carried`, in the first later period without a finalized statement; the cash of an entry is the signed amount less
+what the other standing statements hold of the movement. `received` is a payment dated in the period, `carried` one dated
+before it, `taken_back` the Storno of a credit another statement gave, `kept` a payment whose Storno another chain holds,
+`netted` a pair both halves of which are here and nobody else holds either, and `rounding` a cent that no payment holds
+(below). The parts of an entry (`_with_parts`) are those of m4.18.0 until the parts are frozen per entry (#1119).
 
-- a payment counts in the year of its value date (#904) and with its sign (an OUT payment is negative); a payment and its
-  Storno that this statement would count net to nothing and are two `netted` entries, whenever the Storno was booked;
+`reproduce_record` is the rule of the engines m4.12.0 to m4.18.0, which counted by value date and after a year counted by
+the assigned month (#907, `previous`) the payments around the year end once; the placement reads the amounts of such
+statements from it, and the new record takes from it the cent a month cut by the year end leaves (`rounding`):
+
+- a payment and its Storno that the statement would count net to nothing and are two `netted` entries, whenever the
+  Storno was booked;
 - after a year counted by the assigned month (#907, `previous`) the payments around the year end count once: what that
   year credited of a payment received in the period is left out of it, what it could not count of a payment received in
   its own period is `carried` here, and what it credited of a payment reversed after its finalization is `taken_back`
@@ -34,13 +45,14 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
+from app.engine.payment_placement import Placement, Statement, signed as _signed
 from app.engine.payment_transition import (
     HAUSGELD, LEVY, RESERVE, TYPES, carried, credited_before, credited_by_assigned_month, held_at, received_before,
     unseen, withdrawn,
 )
 from app.engine.reserve_ledger import covered_reserve, reserve_credited_in_full
 
-RECEIVED, CARRIED, TAKEN_BACK, NETTED, ROUNDING = "received", "carried", "taken_back", "netted", "rounding"
+RECEIVED, CARRIED, TAKEN_BACK, KEPT, NETTED, ROUNDING = "received", "carried", "taken_back", "kept", "netted", "rounding"
 ZERO = Decimal("0.00")
 _CENT = Decimal("0.01")
 _TYPE_ORDER = {HAUSGELD: 0, RESERVE: 1, LEVY: 2}
@@ -61,17 +73,13 @@ class RecordEntry:
 
 @dataclass(frozen=True)
 class PaymentRecord:
-    """The entries in a fixed order (owner, type, value date, booking time, id; rounding last), who paid, and what the
-    year before does not reproduce.
+    """The entries in a fixed order (owner, type, value date, booking time, id; rounding last) and who paid.
 
-    `payers` are the owners a statement names because of their payments (the roster of a statement). `unreproduced` is
-    not part of the frozen record: the owners and fields (`paid_advances`, `levy_paid`) for which what the year before
-    froze differs from what its payments make, so that nothing can be carried over from it (refusal of the callers).
+    `payers` are the owners a statement names because of their payments (the roster of a statement).
     """
 
     entries: tuple[RecordEntry, ...] = ()
     payers: frozenset[uuid.UUID] = frozenset()
-    unreproduced: tuple[tuple[uuid.UUID, str], ...] = ()
 
     def paid_by_owner(self) -> dict[uuid.UUID, Decimal]:
         return _sum_by_owner(self.entries, "paid")
@@ -109,21 +117,18 @@ def _sum_by_owner(entries: Iterable[RecordEntry], part: str) -> dict[uuid.UUID, 
     return {owner: total.quantize(_CENT) for owner, total in totals.items()}
 
 
-def _signed(payment) -> Decimal:
-    return payment.amount if payment.direction == "IN" else -payment.amount
-
-
 def _key(payment) -> tuple:
     """The order of movements: value date, booking time (unknown first), id. A Storno follows its payment."""
     booked = payment.booked_at
     return payment.value_date, booked is not None, booked.timestamp() if booked is not None else 0.0, str(payment.id)
 
 
-def build_payment_record(
+def reproduce_record(
     payments: Iterable, start: date, end: date, *, previous=None, plan_soll: Mapping[uuid.UUID, Decimal] | None = None,
     unit_owners: Mapping[uuid.UUID, bool] | None = None,
 ) -> PaymentRecord:
-    """The record of the statement of [start, end] over the booked owner payments of its property.
+    """The record of the statement of [start, end] as the engines m4.12.0 to m4.18.0 counted it, over the booked owner
+    payments of its property.
 
     `previous` is the finalized statement that closes the day before and counted by the assigned month (#907), else
     None; it has `period_start`, `period_end`, `finalized_at`, `credited_levy_payments`, `lists(owner)`, `soll_of(owner)`
@@ -151,11 +156,7 @@ def build_payment_record(
         if settles:
             payers.add(owner_id)
 
-    unreproduced: list[tuple[uuid.UUID, str]] = []
-    if previous is not None and previous.paid is not None:
-        for owner_id in sorted(previous.paid, key=str):
-            unreproduced.extend(_unreproduced(owner_id, rows.get(owner_id, []), previous))
-    return PaymentRecord(tuple(entries), frozenset(payers), tuple(unreproduced))
+    return PaymentRecord(tuple(entries), frozenset(payers))
 
 
 def _owner(owner_id, rows, start, end, previous, soll, in_full) -> tuple[list[RecordEntry], bool]:
@@ -297,8 +298,8 @@ def _with_parts(keyed: list[tuple[tuple, RecordEntry]], soll: Decimal | None, in
     return result
 
 
-def _unreproduced(owner_id, rows, previous) -> list[tuple[uuid.UUID, str]]:
-    """The fields of one owner for which what the year before froze is not what its payments make (#907).
+def unreproduced_fields(owner_id, rows, previous) -> list[tuple[uuid.UUID, str]]:
+    """The fields of one owner for which what an assigned-month statement froze is not what its payments make (#907).
 
     What it credited is derived from the immutable payments as they were at its finalization. When that differs from
     the figure it froze (a statement of an engine that counted differently than the rule models, such as an m4.4.0
@@ -314,3 +315,145 @@ def _unreproduced(owner_id, rows, previous) -> list[tuple[uuid.UUID, str]]:
     if credited_before(rows, LEVY, previous) != (previous.levy_paid or {}).get(owner_id, ZERO):
         found.append((owner_id, "levy_paid"))
     return found
+
+
+def build_payment_record(
+    payments: Iterable, start: date, end: date, *, statements: Iterable[Statement] = (), chain: uuid.UUID | None = None,
+    previous: Statement | None = None, plan_soll: Mapping[uuid.UUID, Decimal] | None = None,
+    unit_owners: Mapping[uuid.UUID, bool] | None = None,
+) -> PaymentRecord:
+    """The record of the statement of [start, end] over the booked owner payments of its property (#1118).
+
+    `statements` are the finalized WEG statements of the reserve, every member of every chain, and `chain` the root of the
+    chain this statement belongs to (None for a first statement of its period): the placement counts a movement here when
+    this period is its target or this chain keeps it, and takes from its cash what the standing statements of the other
+    chains hold (`app.engine.payment_placement`). It refuses (`RecordRefusal`) where an older statement it must read an
+    amount of does not reproduce its frozen figures.
+
+    `previous` is the finalized statement that closes the day before if it counted by the assigned month (#907), else None:
+    the cent a month cut by the year end leaves in the arithmetic of that year is one `rounding` entry per owner and type,
+    and a payer whose payments it credited is named by the net of his entries. `plan_soll` is the dated Hausgeld Soll per
+    owner that caps the cover of a reserve share (an owner without one: none), `unit_owners` the owners of a unit of the
+    scope at any time, mapped to whether they hold one in the period: with them `reserve_credited_in_full` decides who is
+    credited in full (#917).
+    """
+    plan_soll = plan_soll or {}
+    unit_owners = unit_owners or {}
+    rows = [p for p in payments if p.owner_profile_id is not None and p.status == "booked" and p.payment_type in TYPES]
+    placement = Placement(rows, statements, (start, end), chain, reproduce=reproduce_record, unreproduced=unreproduced_fields)
+    cash, held = placement.cash()
+    by_id = {p.id: p for p in rows}
+    roles = _roles(by_id, cash, held, placement, start, end)
+    legacy = None if previous is None else reproduce_record(
+        rows, start, end, previous=previous, plan_soll=plan_soll, unit_owners=unit_owners)
+
+    keyed_by_owner: dict[uuid.UUID, list[tuple[tuple, RecordEntry]]] = defaultdict(list)
+    for movement_id, amount in cash.items():
+        movement = by_id[movement_id]
+        original = movement if movement.reverses_id is None else by_id.get(movement.reverses_id, movement)
+        key = (_TYPE_ORDER[movement.payment_type], 0, *_key(original), 0 if movement.reverses_id is None else 1)
+        keyed_by_owner[movement.owner_profile_id].append((key, RecordEntry(
+            movement.owner_profile_id, movement_id, movement.payment_type, roles[movement_id], amount)))
+    if legacy is not None:
+        for entry in legacy.entries:
+            if entry.role == ROUNDING:
+                keyed_by_owner[entry.owner_profile_id].append(((_TYPE_ORDER[entry.type], 1), entry))
+
+    entries: list[RecordEntry] = []
+    payers: set[uuid.UUID] = set()
+    for owner_id in sorted(set(keyed_by_owner) | (legacy.payers if legacy is not None else set()), key=str):
+        soll = plan_soll.get(owner_id)
+        in_full = reserve_credited_in_full(
+            holds_unit=unit_owners.get(owner_id, False), ever_owned=owner_id in unit_owners,
+            plan_soll=soll if soll is not None else ZERO)
+        keyed = sorted(keyed_by_owner.get(owner_id, []), key=lambda item: item[0])
+        mine = _with_parts(keyed, soll, in_full)
+        if in_full and legacy is not None:
+            # What a statement after a year counted by the assigned month takes back of a reserve share of a payer credited
+            # in full is what the cover of that year credited of it, not the share (until the parts are frozen per entry).
+            credited = {e.movement_id: e.paid for e in legacy.entries if e.owner_profile_id == owner_id and e.role == TAKEN_BACK}
+            mine = [replace(e, paid=credited.get(e.movement_id, ZERO))
+                    if e.type == RESERVE and e.role == TAKEN_BACK and by_id[e.movement_id].reverses_id not in cash else e
+                    for e in mine]
+        entries.extend(mine)
+        if previous is None:
+            settles = any(entry.role != NETTED for entry in mine)
+        else:
+            # After a year counted by the assigned month a payer whose payments net to nothing has nothing to settle; a
+            # payer credited in full whom that year's reading names (#917) is named all the same, with 0,00 where the
+            # cover credited nothing of it.
+            nets = _sum_by_type(mine)
+            settles = any(nets.get(t, ZERO) != 0 for t in TYPES) or (in_full and owner_id in legacy.payers)
+        if settles:
+            payers.add(owner_id)
+    return PaymentRecord(tuple(entries), frozenset(payers))
+
+
+def _roles(by_id, cash, held, placement, start: date, end: date) -> dict[uuid.UUID, str]:
+    """The role of every movement the statement counts: where it lies, and how its pair stands among the statements.
+
+    `kept` is a payment whose Storno another chain counts (a fact; no amount of that chain is read, so a correction does not
+    wait for a statement whose figure it needs nothing of)."""
+    roles: dict[uuid.UUID, str] = {}
+    for movement_id in cash:
+        movement = by_id[movement_id]
+        if movement.reverses_id is not None:
+            roles[movement_id] = TAKEN_BACK
+        else:
+            roles[movement_id] = RECEIVED if start <= movement.value_date <= end else CARRIED
+    for movement_id in cash:
+        movement = by_id[movement_id]
+        if movement.reverses_id is None and movement.reversed_by_id in cash and held[movement_id] == 0 \
+                and held[movement.reversed_by_id] == 0:
+            roles[movement_id] = roles[movement.reversed_by_id] = NETTED
+    for movement_id in cash:
+        movement = by_id[movement_id]
+        if movement.reverses_id is None and roles[movement_id] != NETTED and movement.reversed_by_id in by_id \
+                and placement.counted_by_others(by_id[movement.reversed_by_id]):
+            roles[movement_id] = KEPT
+    return roles
+
+
+def exactly_once(
+    movements: Iterable, standing: Iterable[Statement], settled: Iterable[uuid.UUID] | None = None, holdings=None,
+) -> list[str]:
+    """The cash half of the invariant of the placement, over the standing statements of a reserve (a test aid, #1118).
+
+    On every movement that an m4.19.0 statement counts: the standing statements hold its signed amount exactly once between
+    them (their `cash` adds up to `s`), a reversed pair nets to nothing, and each record sums to the figures its statement
+    froze (`paid` to `paid_advances`, `levy` to `levy_paid`). `settled` names the movements checked, those whose target
+    statement already stands (a movement booked after the last finalization is held by none yet); None checks the movements
+    that an m4.19.0 statement counts.
+    `holdings(statement)` gives what a statement holds per movement (default: its frozen record; an older statement has
+    none and is read by `Placement.holdings`). Returns the violations as text, empty where there is none. Nothing in the
+    application calls it.
+    """
+    held = holdings or (lambda x: x.cash_of)
+    standing = list(standing)
+    movements = [m for m in movements if m.status == "booked" and m.payment_type in TYPES and m.owner_profile_id is not None]
+    by_id = {m.id: m for m in movements}
+    touched = {e.movement_id for x in standing if x.placed for e in x.entries or () if e.movement_id is not None}
+    checked = touched if settled is None else set(settled) & {m.id for m in movements}
+    total = {m.id: sum((held(x).get(m.id, ZERO) for x in standing), ZERO) for m in movements}
+    violations = []
+    for movement_id in sorted(checked, key=str):
+        movement = by_id.get(movement_id)
+        if movement is not None and total[movement_id] != _signed(movement):
+            violations.append(f"movement {movement_id} is held {total[movement_id]} by the standing statements, not {_signed(movement)}")
+    for storno in movements:
+        if storno.reverses_id in by_id and {storno.id, storno.reverses_id} <= checked \
+                and total[storno.id] + total[storno.reverses_id] != 0:
+            violations.append(f"pair {storno.reverses_id} / {storno.id} does not net to nothing: "
+                              f"{total[storno.reverses_id]} + {total[storno.id]}")
+    for x in standing:
+        if x.entries is None:
+            continue
+        for part, frozen, name in (("paid", x.paid, "paid_advances"), ("levy", x.levy_paid or {}, "levy_paid")):
+            if frozen is None:
+                continue
+            sums = _sum_by_owner(x.entries, part)
+            for owner in set(sums) | set(frozen):
+                if sums.get(owner, ZERO) != frozen.get(owner, ZERO) and (sums.get(owner, ZERO) or frozen.get(owner)):
+                    violations.append(f"statement {x.period_start} to {x.period_end}: {name} of {owner} is "
+                                      f"{frozen.get(owner, ZERO)}, its record sums to {sums.get(owner, ZERO)}")
+    return violations

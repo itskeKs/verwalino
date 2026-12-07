@@ -13,83 +13,35 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
+from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.payment_record import PaymentRecord, build_payment_record
+from app.engine.payment_placement import BY_VALUE_DATE_FROM, RECORD_FROM, RecordRefusal, Statement, engine_version
+from app.engine.payment_record import PaymentRecord, RecordEntry, build_payment_record
+from app.engine.payment_refusals import refusal_detail
 from app.engine.payment_transition import TYPES
-from app.repositories.weg_statement_chain import counting_sql, standing_sql
+from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
+from app.repositories.weg_statement_chain import chain_root_sql, counting_sql, scope_sql, standing_sql
 
-# The first engine that counts owner payments by value date (#904).
-_BY_VALUE_DATE_FROM = (4, 12, 0)
-# The first engine whose paid Hausgeld is the booked payments by their assigned month with the covered-reserve
-# rule: before it the paid figure could be typed in by hand (m4.3.0 took the booked payments, m4.4.0 added the
-# cover), so which payments such a statement counted cannot be told.
-_BY_ASSIGNED_MONTH_FROM = (4, 4, 0)
-# The first engine whose statement credits special levy payments (#405): an earlier statement had no levy block.
-_LEVY_PAYMENTS_FROM = (4, 10, 0)
-
-
-def _version(text_: str | None) -> tuple[int, ...] | None:
-    """The three components of "m<major>.<minor>.<patch>"; a missing or unparseable version is unknown."""
-    try:
-        parts = tuple(int(part) for part in (text_ or "").removeprefix("m").split("."))
-    except ValueError:
-        return None
-    return parts + (0,) * (3 - len(parts))
+# The statement that closes the day before a run starts is the `Statement` of the placement (`previous_statement`).
+PreviousStatement = Statement
 
 
 def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
     return {uuid.UUID(row["owner_profile_id"]): Decimal(row[key]) for row in rows or []}
 
 
-@dataclass(frozen=True)
-class PreviousStatement:
-    """The finalized statement that closes the day before a run starts, with what its payload froze per owner.
-
-    `paid` (the paid Hausgeld including the covered reserve share), `plan_soll` (the Soll the cover is capped by) and
-    `levy_paid` are read from `inputs` of its payload: an owner missing from `paid` was not on the statement, and one
-    missing from `plan_soll` or `levy_paid` had none. `paid` is None when the payload froze none (nothing to compare).
-    """
-
-    period_start: date
-    period_end: date
-    finalized_at: datetime
-    engine_version: str | None
-    paid: dict[uuid.UUID, Decimal] | None = None
-    plan_soll: dict[uuid.UUID, Decimal] | None = None
-    levy_paid: dict[uuid.UUID, Decimal] | None = None
-
-    def lists(self, owner_id: uuid.UUID) -> bool:
-        """The statement had a figure for the owner, so it credited him payments; unknown counts as listed."""
-        return self.paid is None or owner_id in self.paid
-
-    def soll_of(self, owner_id: uuid.UUID) -> Decimal | None:
-        """The Soll the statement froze for the owner, which capped the cover of his reserve shares; None: he had none."""
-        return (self.plan_soll or {}).get(owner_id)
-
-    @property
-    def by_value_date(self) -> bool:
-        """It counted owner payments by value date, as the run does: nothing to carry over."""
-        parts = _version(self.engine_version)
-        return parts is not None and parts >= _BY_VALUE_DATE_FROM
-
-    @property
-    def by_assigned_month(self) -> bool:
-        """It counted owner payments by their assigned month and its credited payments can be told."""
-        parts = _version(self.engine_version)
-        return parts is not None and _BY_ASSIGNED_MONTH_FROM <= parts < _BY_VALUE_DATE_FROM
-
-
-    @property
-    def credited_levy_payments(self) -> bool:
-        """It had a levy block, so it credited the levy payments of its period by their assigned month."""
-        parts = _version(self.engine_version)
-        return parts is not None and parts >= _LEVY_PAYMENTS_FROM
+def _entries(rows) -> tuple[RecordEntry, ...]:
+    """The entries of a frozen `payment_record` (#1062): ids and amounts are strings."""
+    return tuple(RecordEntry(
+        uuid.UUID(row["owner_profile_id"]), uuid.UUID(row["movement_id"]) if row["movement_id"] else None, row["type"],
+        row["role"], Decimal(row["cash"]), Decimal(row["paid"]), Decimal(row["levy"])) for row in rows or [])
 
 
 class WegPaymentYearRepository:
@@ -127,17 +79,21 @@ class WegPaymentYearRepository:
 
     async def payment_record(
         self, property_id: uuid.UUID, start: date, end: date, *, previous: PreviousStatement | None,
-        unit_owners: dict[str, bool], plan_soll: dict[uuid.UUID, Decimal],
+        unit_owners: dict[str, bool], plan_soll: dict[uuid.UUID, Decimal], scope_id: uuid.UUID | None,
+        mandate_id: uuid.UUID | None, run_id: uuid.UUID | None,
     ) -> PaymentRecord:
-        """The payment record of the statement of [start, end] of a property (#1062, engine m4.18.0).
+        """The payment record of the statement of [start, end] of a property (#1062, #1118).
 
         The one function that feeds `app.engine.payment_record.build_payment_record`: it reads the booked owner payments
-        of the property once, whatever the number of owners and payments, and the engine says which of them the statement
-        counts. `previous` is the statement that closes the day before if it counted by the assigned month (#907), else
-        None; `unit_owners` are the owners of a unit of the scope at any time (`CoverageDeclarationRepository.unit_owners`),
-        `plan_soll` the dated Hausgeld Soll per owner that caps the cover of a reserve share. The paid figures, the levy
-        figures and the roster of a statement are read from what it returns; a caller that has no Soll to give (the roster)
-        passes none and reads only `payers`, which do not depend on it.
+        of the property once, whatever the number of owners and payments, and the finalized statements of the reserve of
+        the statement once (`statements`), and the engine says which of them the statement counts and with how much cash.
+        `previous` is the statement that closes the day before if it counted by the assigned month (#907), else None;
+        `unit_owners` are the owners of a unit of the scope at any time (`CoverageDeclarationRepository.unit_owners`),
+        `plan_soll` the dated Hausgeld Soll per owner that caps the cover of a reserve share. `scope_id` and `mandate_id`
+        name the reserve, `run_id` the draft (its chain is the one its corrections belong to; None for a draft that does
+        not exist yet). The paid figures, the levy figures and the roster of a statement are read from what it returns; a
+        caller that has no Soll to give (the roster) passes none and reads only `payers`, which do not depend on it.
+        A statement that cannot be placed on top of an older one is refused (422) naming the older statement.
         """
         rows = (await self._session.execute(text(
             "SELECT p.id, p.owner_profile_id, p.payment_type, p.direction, p.amount, p.period_year, p.period_month, "
@@ -145,6 +101,102 @@ class WegPaymentYearRepository:
             "WHERE p.organization_id=:org AND p.property_id=:property AND p.owner_profile_id IS NOT NULL "
             "AND p.status='booked' AND p.payment_type = ANY(:types)"),
             {"org": self._org_id, "property": property_id, "types": list(TYPES)})).all()
-        return build_payment_record(
-            rows, start, end, previous=previous, plan_soll=plan_soll,
-            unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()})
+        statements = await self.statements(property_id, scope_id, mandate_id)
+        chain = None if run_id is None else await self._session.scalar(
+            text(f"SELECT {chain_root_sql(':run', ':org')}"), {"run": run_id, "org": self._org_id})
+        try:
+            return build_payment_record(
+                rows, start, end, statements=statements, chain=chain, previous=previous, plan_soll=plan_soll,
+                unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()})
+        except RecordRefusal as refusal:
+            draft = await ReserveLedgerRepository(self._session, self._org_id).correction_draft_id(refusal.statement.id)
+            raise HTTPException(422, refusal_detail(refusal, draft)) from None
+
+    async def statements(
+        self, property_id: uuid.UUID, scope_id: uuid.UUID | None, mandate_id: uuid.UUID | None,
+    ) -> list[Statement]:
+        """Every finalized WEG statement of the reserve of a statement, each member of each chain (#1118).
+
+        The reserve is the statements of the accounting scope and, for a whole-property WEG scope, those of the other
+        whole-property WEG scopes of the same mandate (`ReserveLedgerService._history`); of two chains of one period the
+        one whose root was finalized first counts (`weg_statement_chain.counting_sql`). Read like the history of the ledger
+        (`ReserveLedgerRepository.finalized`) under the guard that the actor may read all of it, and not limited to the
+        periods before the statement: a later statement holds what it counted too. For a scope that is not a whole-property
+        WEG scope the reserve is that scope alone: only its own statements are read, and no guard is asked, so that a user
+        who may read only his scope is not locked out of a draft of it by a later statement of a scope he cannot see.
+        """
+        previous_scope = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+        await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+        try:
+            current = None if scope_id is None else (await self._session.execute(text(
+                "SELECT whole_property, scope_type FROM accounting_scope WHERE organization_id=:org AND id=:id"),
+                {"org": self._org_id, "id": scope_id})).first()
+            whole = current is not None and current.whole_property and current.scope_type == "WEG"
+            own = current is not None and not whole
+            if not own:
+                await self._session.execute(text("SELECT reserve_history_access(:org,:property,:end)"),
+                                            {"org": self._org_id, "property": property_id, "end": date.max})
+            found = (await self._session.execute(text(
+                "SELECT r.id, r.period_start, r.period_end, r.finalized_at, r.snapshot_payload->>'engine_version' AS engine_version, "
+                "CAST(jsonb_build_object('payment_record', r.snapshot_payload->'inputs'->'payment_record', "
+                "'paid_advances', r.snapshot_payload->'inputs'->'paid_advances', "
+                "'plan_advances', r.snapshot_payload->'inputs'->'plan_advances', "
+                "'levy_paid', r.snapshot_payload->'inputs'->'levy_paid', "
+                "'payment_transition', r.snapshot_payload->'inputs'->'payment_transition') AS text) AS inputs, "
+                f"{chain_root_sql('r.id', 'r.organization_id')} AS chain, {scope_sql('r')} AS scope_id, "
+                "(SELECT a.whole_property FROM accounting_scope a WHERE a.organization_id=r.organization_id AND a.id="
+                f"{scope_sql('r')}) AS whole_property, "
+                "(SELECT a.scope_type FROM accounting_scope a WHERE a.organization_id=r.organization_id AND a.id="
+                f"{scope_sql('r')}) AS scope_type, r.management_mandate_id "
+                "FROM settlement_run r "
+                "WHERE r.organization_id=:org AND r.property_id=:property AND r.status='finalized' "
+                "AND r.run_type='WEG_JAHRESABRECHNUNG' " + (f"AND {scope_sql('r')} = :scope " if own else "")
+                + "ORDER BY r.period_start, r.finalized_at, r.id"),
+                {"org": self._org_id, "property": property_id, **({"scope": scope_id} if own else {})})).all()
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "42501":
+                raise HTTPException(404, {"code": "RESERVE_NOT_FOUND", "message": "Rücklagenabrechnung nicht gefunden."}) from None
+            raise
+        await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {"scope": previous_scope or ""})
+
+        def compatible(row) -> bool:
+            if row.scope_id == scope_id:
+                return True
+            return (whole and row.scope_id is not None and row.whole_property and row.scope_type == "WEG"
+                    and row.management_mandate_id == mandate_id)
+
+        rows = [row for row in found if compatible(row)]
+        finalized_at = {row.id: row.finalized_at for row in found}
+        roots: dict[tuple[date, date], tuple] = {}
+        for row in rows:
+            first = (finalized_at.get(row.chain, row.finalized_at), str(row.chain))
+            period = (row.period_start, row.period_end)
+            if period not in roots or first < roots[period][0]:
+                roots[period] = (first, row.chain)
+        statements = []
+        for row in rows:
+            if roots[(row.period_start, row.period_end)][1] != row.chain:
+                continue
+            inputs = json.loads(row.inputs) if row.inputs else {}
+            transition = (inputs.get("payment_transition") or {}).get("previous_period")
+            version = engine_version(row.engine_version) or (0, 0, 0)
+            owners = await self._unit_owners(property_id, row.period_start, row.period_end) \
+                if BY_VALUE_DATE_FROM <= version < RECORD_FROM else None
+            statement = Statement(
+                row.period_start, row.period_end, row.finalized_at, row.engine_version,
+                paid=_by_owner(inputs["paid_advances"], "paid_total") if inputs.get("paid_advances") is not None else None,
+                plan_soll=_by_owner(inputs.get("plan_advances"), "plan_advance_total"),
+                levy_paid=_by_owner(inputs.get("levy_paid"), "paid_total"), id=row.id, chain=row.chain,
+                entries=_entries(inputs.get("payment_record")) if inputs.get("payment_record") is not None else None,
+                transition=(date.fromisoformat(transition["start"]), date.fromisoformat(transition["end"])) if transition else None,
+                unit_owners=owners)
+            statements.append(statement)
+        return statements
+
+    async def _unit_owners(self, property_id: uuid.UUID, start: date, end: date) -> dict[uuid.UUID, bool]:
+        """What `CoverageDeclarationRepository.unit_owners` says of the period of an older statement."""
+        from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+
+        owners = await CoverageDeclarationRepository(self._session, self._org_id).unit_owners(
+            SimpleNamespace(property_id=property_id, period_start=start, period_end=end))
+        return {uuid.UUID(owner): holds for owner, holds in owners.items()}

@@ -1,0 +1,151 @@
+[
+ {
+  "correction_draft_before": "2026-01-25",
+  "engine_version": "m4.10.0",
+  "finalized_at": "2026-01-20T12:00:00+00:00",
+  "generated_by": "f5bfba6d",
+  "index": 0,
+  "payload": {
+   "paid": {
+    "b": "0.00",
+    "o": "6600.00"
+   },
+   "plan_soll": {
+    "b": "7200.00",
+    "o": "7200.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "T1'",
+  "superseded_by_id": null,
+  "year": 2025
+ },
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.18.0",
+  "finalized_at": "2027-01-20T12:00:00+00:00",
+  "generated_by": "efa14c70",
+  "index": 0,
+  "payload": {
+   "paid": {
+    "b": "0.00",
+    "o": "6600.00"
+   },
+   "plan_soll": {
+    "b": "7200.00",
+    "o": "7200.00"
+   },
+   "record": [
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-1",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-2",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-3",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-4",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-5",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-6",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-7",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-8",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-9",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-10",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    },
+    {
+     "cash": "600.00",
+     "levy": "0.00",
+     "owner": "o",
+     "paid": "600.00",
+     "payment": "26-11",
+     "role": "received",
+     "type": "HAUSGELD_VORSCHUSS"
+    }
+   ]
+  },
+  "period": [
+   "2026-01-01",
+   "2026-12-31"
+  ],
+  "row": "T1'",
+  "superseded_by_id": null,
+  "year": 2026
+ }
+]

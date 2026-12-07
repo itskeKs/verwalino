@@ -1,0 +1,26 @@
+[
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.10.0",
+  "finalized_at": "2026-01-20T12:00:00+00:00",
+  "generated_by": "f5bfba6d",
+  "index": 0,
+  "payload": {
+   "paid": {
+    "b": "0.00",
+    "o": "7200.00"
+   },
+   "plan_soll": {
+    "b": "7200.00",
+    "o": "7200.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "6",
+  "superseded_by_id": null,
+  "year": 2025
+ }
+]
