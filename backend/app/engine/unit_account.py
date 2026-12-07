@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -79,10 +79,13 @@ class OwnSoll:
 
 @dataclass(frozen=True)
 class UnitCredit:
-    """What a payment credits to one unit, signed like the payment: a receipt is positive, a refund negative."""
+    """What a payment credits to one unit, signed like the payment: a receipt is positive, a refund negative.
+    `by_open_levy` marks a credit that was weighed by the levy its payer still has open (step 3.4): the account counts it
+    under the claim of that levy (`unit_account`)."""
 
     unit_id: uuid.UUID
     amount: Decimal
+    by_open_levy: bool = False
 
 
 def _held_on(holdings: Sequence[OwnerPeriodInput], owner: uuid.UUID, day: date) -> list[uuid.UUID]:
@@ -104,12 +107,12 @@ def _held_around(holdings: Sequence[OwnerPeriodInput], owner: uuid.UUID, day: da
     return _held_on(holdings, owner, min(started)) if started else []
 
 
-def _by_weight(amount: Decimal, weights: Mapping[uuid.UUID, Decimal]) -> tuple[UnitCredit, ...]:
+def _by_weight(amount: Decimal, weights: Mapping[uuid.UUID, Decimal], by_open_levy: bool = False) -> tuple[UnitCredit, ...]:
     """One `distribute_amount` over the weights, the units in the order of their ids so that a tie of remainders goes to the
     earlier unit id. A unit that gets 0,00 gets no credit."""
     units = sorted(weights)
     shares = distribute_amount(amount, [weights[unit] for unit in units])
-    return tuple(UnitCredit(unit, share) for unit, share in zip(units, shares, strict=True) if share != ZERO)
+    return tuple(UnitCredit(unit, share, by_open_levy) for unit, share in zip(units, shares, strict=True) if share != ZERO)
 
 
 def credit_to_units(
@@ -127,9 +130,9 @@ def credit_to_units(
        type his Hausgeld Soll of M. The units with a weight above 0,00 receive the payment, by `distribute_amount` over their
        weights. A `SONDERZAHLUNG` with no levy due in M is weighed by the levy the payer still has open on each unit on the
        value date (his levy due on or before it, less the credits his earlier payments of that type gave the unit, never
-       below 0,00; owner decision of 2026-12-07). Without any weight the units the payer holds on the value date receive it
-       by their MEA, else those he held on the last day he held any before it, else those he holds from the first day he
-       holds any after it; a payer who never held a unit gets no credit.
+       below 0,00; owner decision of 2026-12-07), and its credits say so (`UnitCredit.by_open_levy`). Without any weight the
+       units the payer holds on the value date receive it by their MEA, else those he held on the last day he held any before
+       it, else those he holds from the first day he holds any after it; a payer who never held a unit gets no credit.
     4. One `distribute_amount` per payment on its signed amount, the units in the order of their ids; no other step rounds.
     5. A receipt is positive, a refund negative, and a refund is weighed like a receipt of its key.
 
@@ -188,12 +191,13 @@ def credit_to_units(
         else:
             month = (p.period_year, p.period_month) if p.period_year is not None and p.period_month is not None \
                 else (p.value_date.year, p.value_date.month)
-            if p.payment_type == PT_SONDERZAHLUNG:
-                weights = soll_in_month(p, KIND_LEVY, *month) or open_levy(p)
-            else:
-                weights = soll_in_month(p, KIND_HAUSGELD, *month)
+            weights = soll_in_month(p, KIND_LEVY if p.payment_type == PT_SONDERZAHLUNG else KIND_HAUSGELD, *month)
+            by_levy = False
+            if not weights and p.payment_type == PT_SONDERZAHLUNG:
+                weights = open_levy(p)
+                by_levy = bool(weights)
             weights = weights or by_mea(p)
-            placed = _by_weight(signed, weights) if weights else ()
+            placed = _by_weight(signed, weights, by_levy) if weights else ()
         credits[p.payment_id] = placed
         if p.payment_type == PT_SONDERZAHLUNG and p.payment_id not in reversed_ids:
             for credit in placed:
@@ -205,7 +209,7 @@ def credit_to_units(
         original = credits.get(p.reverses_id)
         if original is None:
             raise UnitCreditError("A Storno needs the credits of the payment it reverses")
-        credits[p.payment_id] = tuple(UnitCredit(credit.unit_id, -credit.amount) for credit in original)
+        credits[p.payment_id] = tuple(UnitCredit(credit.unit_id, -credit.amount, credit.by_open_levy) for credit in original)
     return {p.payment_id: credits[p.payment_id] for p in payments}
 
 
@@ -286,7 +290,7 @@ def _due(charge: ExpectedCharge) -> date:
 
 def unit_account(
     charges: Sequence[ExpectedCharge], credits: Sequence[PaymentInput], holdings: Sequence[OwnerPeriodInput],
-    *, as_of: date, period: tuple[date, date],
+    *, as_of: date, period: tuple[date, date], open_levy_credits: frozenset[uuid.UUID] = frozenset(),
 ) -> UnitAccount:
     """The account of one unit: `charges` are its claims (due dates set), `credits` what `credit_to_units` credited to it
     (booked payments carrying the payer), `holdings` its uncorrected ownership rows.
@@ -296,12 +300,19 @@ def unit_account(
     belonged to on the value date, else on the last day he held the unit before it. Inside a group the matching is the existing
     one (`account_statement`: the same key, the oldest due first); a surplus is never set off, so nothing crosses a group, and
     a claim whose due date falls in a gap of the ownership history is a group of unknown debtors that no payment settles.
+
+    `open_levy_credits` are the payment ids of the credits that `credit_to_units` weighed by the levy their payer still had
+    open (`UnitCredit.by_open_levy`; owner decision of 2026-12-07). They carry no period, and are counted under the claim of
+    that levy: the one levy claim, due on or before the value date and owed by the payer, that the other credits leave open.
+    With no such claim, or with several levies open at once (which of them a payment settles is no rule yet), they are placed
+    like any credit, by their own key.
     """
     claims = [(charge, _holders(holdings, _due(charge)) or None) for charge in charges]
     groups: dict[frozenset[uuid.UUID] | None, tuple[list[ExpectedCharge], list[PaymentInput]]] = {}
     for charge, debtors in claims:
         groups.setdefault(debtors, ([], []))[0].append(charge)
-    for credit in credits:
+
+    def place(credit: PaymentInput) -> None:
         key = (credit.period_year, credit.period_month, credit.payment_type)
         owed = sorted(((_due(charge), debtors) for charge, debtors in claims
                        if (charge.period_year, charge.period_month, charge.payment_type) == key
@@ -309,6 +320,22 @@ def unit_account(
                       key=lambda claim: (claim[0], sorted(map(str, claim[1]))))
         group = owed[0][1] if owed else _group_of_payer(holdings, credit.owner_profile_id, credit.value_date)
         groups.setdefault(group, ([], []))[1].append(credit)
+
+    for credit in credits:
+        if credit.payment_id not in open_levy_credits:
+            place(credit)
+    if open_levy_credits:
+        still_open = [(debtors, item) for debtors, (group_charges, group_credits) in groups.items() if debtors is not None
+                      for item in account_statement(group_charges, group_credits, as_of=as_of).open_items
+                      if item.payment_type == PT_SONDERZAHLUNG and item.open_amount > 0 and item.due_date is not None]
+        for credit in credits:
+            if credit.payment_id in open_levy_credits:
+                keys = {(item.period_year, item.period_month) for debtors, item in still_open
+                        if credit.owner_profile_id in debtors and item.due_date <= credit.value_date}
+                if len(keys) == 1:
+                    (year, month), = keys
+                    credit = replace(credit, period_year=year, period_month=month)
+                place(credit)
     entries: list[UnitItem] = []
     soll = ist = due_balance = not_yet_due = ZERO
     for group in sorted(groups, key=lambda g: (g is None, sorted(map(str, g or ())))):

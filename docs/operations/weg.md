@@ -199,7 +199,8 @@ Every booked owner payment is credited to units by one rule, so book it as it wa
 - A payment without a unit is credited to the units its payer owes in the month of the payment, in proportion to what he owes
   on each: Bernd owes 20,00 € on unit 2 and 20,00 € on unit 3, so his 40,00 € for March give 20,00 € each, and 60,00 € give
   30,00 € each (the weight is what he owes, not what he paid). A Sonderzahlung without a period that is paid after the levy's
-  due month is credited by the levy the payer still has open. Where nothing is owed or no plan covers the month, the units he
+  due month is credited by the levy the payer still has open and settles that levy: Bernd's 400,00 € on 15.07.2026 give
+  200,00 € to each unit, and with Carla's 200,00 € both levies show as paid. Where nothing is owed or no plan covers the month, the units he
   owns are credited in proportion to their MEA. Name the unit when a transfer meant a different split.
 - A payment that is more than a unit owes is a credit („Guthaben“) of the owners who paid it; it is not set off against the
   later claims of another owner of the unit (after a sale, the buyer starts with his own claims).

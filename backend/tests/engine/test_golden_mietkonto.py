@@ -1943,6 +1943,19 @@ def test_a_surplus_is_never_set_off_across_groups():
     assert (account.soll_total, account.ist_total, account.balance) == (Decimal('480.00'), Decimal('100.00'), Decimal('380.00'))
 
 
+def test_a_co_owner_paying_a_month_after_the_other_left_settles_it_in_the_group_that_owed_it():
+    # Bernd's half of unit 2 passes to Carla on 01.07.2026: June (due 02.06.) is owed by {Bernd, Carla}, July (due 02.07.) by {Carla}
+    # alone. Carla pays 40,00 for June on 15.07.2026. She is a debtor of June's claim, so her payment counts in June's group and
+    # settles it: June 40,00 / 40,00, open 0,00, and July stays open with 40,00. Placed by the group she belongs to on the value
+    # date ({Carla}) it would be a credit position of that group, and June would stay open with 40,00.
+    unit = uuid.UUID(int=2)
+    holdings = [OwnerPeriodInput(unit, BERND, SINCE, date(2026, 6, 30), Decimal('50')),
+                OwnerPeriodInput(unit, CARLA, SINCE, None, Decimal('50'))]
+    account = unit_account(claims('40.00', [6, 7]), [credit(CARLA, '40.00', 6, value_date=date(2026, 7, 15))], holdings,
+                           as_of=date(2026, 12, 31), period=YEAR_2026)
+    assert rows_of(account) == [(2026, 6, '40.00', '40.00', '0.00', [101, 102]), (2026, 7, '40.00', '0.00', '40.00', [102])]
+
+
 def test_a_payer_who_no_longer_holds_a_unit_leaves_a_credit_in_the_last_group_he_belonged_to():
     # Bernd's half of unit 2 passes to Carla and unit 3 to Dora on 01.07.2026. On 15.08.2026 he pays 60,00 without unit and
     # period, credited 40,00 / 20,00 by MEA: each is a credit of the January to June group of its unit; July of unit 2 stays

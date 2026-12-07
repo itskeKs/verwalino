@@ -338,6 +338,80 @@ def test_the_credits_of_500_generated_payments_add_up_to_each_payment_to_the_cen
             assert all((c.amount > 0) == (signed > 0) for c in placed)
 
 
+def test_the_period_of_a_payment_decides_its_month_not_the_month_of_its_value_date():
+    # Bernd sells his halves on 30.06.2026 and pays June's Hausgeld on 15.08.2026 with the period 2026/06. His own Soll of
+    # June was 20,00 on unit 2 and 20,00 on unit 3 (he owes nothing after June): 60,00 over 20 : 20 = 30,00 / 30,00.
+    # Read by the value date (August) he would owe nothing and the 60,00 would go by the MEA of the units he held on
+    # 30.06.2026, 400 : 200 = 40,00 / 20,00.
+    held = [OwnerPeriodInput(U2, BERND, START, date(2026, 6, 30), Decimal('50')),
+            OwnerPeriodInput(U2, CARLA, START, None, Decimal('50')),
+            OwnerPeriodInput(U3, BERND, START, date(2026, 6, 30), Decimal('100')),
+            OwnerPeriodInput(U3, DORA, date(2026, 7, 1), None, Decimal('100'))]
+    soll = [row for row in hausgeld_soll() if row.owner_id == BERND and row.month <= 6]
+    payment = pay(BERND, 'HAUSGELD_VORSCHUSS', '60.00', date(2026, 8, 15), year=2026, month=6)
+    assert shares(credits_of([payment], soll=soll, held=held), payment) == {U2: '30.00', U3: '30.00'}
+
+
+def test_the_open_levy_counts_an_earlier_value_date_before_an_earlier_booking():
+    # Booked first, but dated later: 400,00 on 20.07.2026. Booked second, but dated earlier: 100,00 on 10.07.2026. Bernd's open
+    # levy is 200,00 on each unit. By value date the 100,00 comes first: 100 over 200 : 200 = 50,00 / 50,00; the 400,00 then
+    # finds 150 : 150 open: 400 over 150 : 150 = 200,00 / 200,00. In the order of booking the 400,00 would take the open
+    # levy first (200,00 / 200,00) and the 100,00 would find none and go by MEA, 66,67 / 33,33.
+    booked_first = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 20))
+    dated_first = pay(BERND, 'SONDERZAHLUNG', '100.00', date(2026, 7, 10))
+    credits = credits_of([booked_first, dated_first])
+    assert shares(credits, dated_first) == {U2: '50.00', U3: '50.00'}
+    assert shares(credits, booked_first) == {U2: '200.00', U3: '200.00'}
+
+
+def test_a_levy_due_on_the_value_date_is_already_open_on_that_day():
+    # The levy of 01.06.2026 and a payment of 400,00 dated 01.06.2026 with the period July, where nobody owes a levy: the levy
+    # due on the value date counts as open (200,00 on each unit), so 200,00 / 200,00; not by MEA (266,67 / 133,33).
+    payment = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 6, 1), year=2026, month=7)
+    assert shares(credits_of([payment]), payment) == {U2: '200.00', U3: '200.00'}
+
+
+def test_a_levy_due_after_the_value_date_is_not_open_yet():
+    # The same payment dated 31.05.2026 finds the levy of 01.06.2026 not yet due: no open levy, so the units he holds on the
+    # value date by MEA 400 : 200 = 266,67 / 133,33.
+    payment = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 5, 31), year=2026, month=7)
+    assert shares(credits_of([payment]), payment) == {U2: '266.67', U3: '133.33'}
+
+
+def test_a_payer_with_two_ended_holdings_is_credited_to_the_units_of_the_last_day_he_held_any():
+    # Bernd held unit 3 until 31.12.2024 and unit 2 until 30.06.2026. On 15.08.2026 he pays 60,00 without unit and period
+    # (nothing owed in August): the last day he held any unit is 30.06.2026, when he held unit 2 alone: 60,00 to unit 2.
+    # Taken from the first ended holding (31.12.2024) it would be unit 3.
+    held = [OwnerPeriodInput(U3, BERND, START, date(2024, 12, 31), Decimal('100')),
+            OwnerPeriodInput(U2, BERND, START, date(2026, 6, 30), Decimal('50')),
+            OwnerPeriodInput(U2, CARLA, START, None, Decimal('50')),
+            OwnerPeriodInput(U3, DORA, date(2025, 1, 1), None, Decimal('100'))]
+    payment = pay(BERND, 'HAUSGELD_VORSCHUSS', '60.00', date(2026, 8, 15))
+    assert shares(credits_of([payment], soll=[], held=held), payment) == {U2: '60.00'}
+
+
+def marks(credits, payment):
+    """Whether each credit of a payment was weighed by the payer's open levy."""
+    return [credit.by_open_levy for credit in credits[payment.payment_id]]
+
+
+def test_only_a_credit_weighed_by_the_open_levy_says_so_and_a_storno_mirrors_it():
+    # Only step 3.4 weighs by the open levy: not a payment with its period (June: 200,00 / 200,00 by the levy due in June),
+    # not one that names its unit, not one that finds no open levy (the further 400,00 of 15.08.: MEA 266,67 / 133,33).
+    by_period = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 6, 3), year=2026, month=6)
+    assert marks(credits_of([by_period]), by_period) == [False, False]
+    named = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15), unit=U2)
+    assert marks(credits_of([named]), named) == [False]
+    late = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15))
+    further = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 8, 15))
+    credits = credits_of([late, further])
+    assert marks(credits, late) == [True, True] and marks(credits, further) == [False, False]
+    # The Storno of the late payment takes -200,00 / -200,00 with the same mark, so that it is counted where its original was.
+    storno = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15), out=True, reverses=late.payment_id)
+    credits = credits_of([late, storno])
+    assert shares(credits, storno) == {U2: '-200.00', U3: '-200.00'} and marks(credits, storno) == [True, True]
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # The Soll of a unit: the installments of its frozen lines, summed per due date, whoever owes them.
 # ---------------------------------------------------------------------------------------------------------------------
@@ -389,3 +463,138 @@ def test_a_period_lists_only_its_own_months_and_a_short_plan_charges_its_whole_a
 def test_a_unit_without_lines_has_no_soll_and_the_lines_of_another_unit_never_count():
     assert unit_expected_charges(lines_of_the_example(), uuid.UUID(int=77), *PLAN_2026,
                                  plan_start=PLAN_2026[0], plan_end=PLAN_2026[1]) == []
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The account of a unit: where a credit that was weighed by the open levy is counted (owner decision of 2026-12-07).
+#
+# The levy of 1.000,00 EUR due 01.06.2026 is a claim of 400,00 EUR on unit 2 (Bernd 200,00 + Carla 200,00) and of 200,00 EUR
+# on unit 3 (Bernd). A payment without a period that was weighed by the levy its payer still has open is counted under that
+# levy's claim, so that the claim shows what it was paid; it is not a position of its own.
+# ---------------------------------------------------------------------------------------------------------------------
+from app.engine.mietkonto import ExpectedCharge, PaymentInput  # noqa: E402
+from app.engine.unit_account import unit_account  # noqa: E402
+
+YEAR = (date(2026, 1, 1), date(2026, 12, 31))
+
+
+def levy(amount, month=6):
+    return ExpectedCharge(2026, month, 'SONDERZAHLUNG', Decimal(amount), due_date=date(2026, month, 1))
+
+
+def account_of(unit, payments, claims, *, soll=SOLL, held=HELD, mirror_the_service=True):
+    """The account of one unit as `PaymentService.unit_account` builds it: the credits the rule gives that unit, the mark of
+    those weighed by the open levy, and (like the service) neither a reversed payment nor its Storno."""
+    credits = credits_of(payments, soll=soll, held=held)
+    reversed_ids = {p.reverses_id for p in payments if p.reverses_id is not None}
+    inputs, open_levy = [], set()
+    for p in payments:
+        if mirror_the_service and (p.reverses_id is not None or p.payment_id in reversed_ids):
+            continue
+        mine = [credit for credit in credits[p.payment_id] if credit.unit_id == unit]
+        amount = sum((credit.amount for credit in mine), Decimal('0.00'))
+        if amount:
+            inputs.append(PaymentInput(
+                payment_id=p.payment_id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT',
+                amount=abs(amount), period_year=p.period_year, period_month=p.period_month, owner_profile_id=p.payer,
+                value_date=p.value_date))
+            if any(credit.by_open_levy for credit in mine):
+                open_levy.add(p.payment_id)
+    return unit_account(claims, inputs, [h for h in held if h.unit_id == unit], as_of=date(2026, 12, 31), period=YEAR,
+                        open_levy_credits=frozenset(open_levy))
+
+
+def rows(account):
+    return [(i.item.period_year, i.item.period_month, str(i.item.soll), str(i.item.ist), str(i.item.open_amount))
+            for i in account.items]
+
+
+def test_a_levy_paid_late_without_a_period_settles_the_claim_of_both_units():
+    # Bernd's 400,00 on 15.07.2026 without a period give 200,00 / 200,00 (his levy of 01.06. is open), Carla's 200,00 go to unit 2.
+    # Unit 2: Soll 400,00, Ist 200,00 + 200,00 = 400,00, open 0,00. Unit 3: Soll 200,00, Ist 200,00, open 0,00. Each is one
+    # row, the levy: no position of its own beside it.
+    payments = [pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15)), pay(CARLA, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15))]
+    assert rows(account_of(U2, payments, [levy('400.00')])) == [(2026, 6, '400.00', '400.00', '0.00')]
+    assert rows(account_of(U3, payments, [levy('200.00')])) == [(2026, 6, '200.00', '200.00', '0.00')]
+
+
+def test_the_further_sonderzahlung_after_the_levy_is_settled_stays_a_credit_of_its_own():
+    # Bernd's further 400,00 on 15.08.2026 finds no open levy: 266,67 / 133,33 by MEA, each a credit. Nothing is open, so each
+    # lands under no levy but as a credit position (no period) in the payer's group (on 15.08. Bernd and Carla hold unit 2;
+    # Bernd holds unit 3). The levy claims stay settled: unit 2 400,00 / 400,00, unit 3 200,00 / 200,00.
+    payments = [pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15)), pay(CARLA, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15)),
+                pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 8, 15))]
+    assert rows(account_of(U2, payments, [levy('400.00')])) == [
+        (None, None, '0.00', '266.67', '-266.67'), (2026, 6, '400.00', '400.00', '0.00')]
+    assert rows(account_of(U3, payments, [levy('200.00')])) == [
+        (None, None, '0.00', '133.33', '-133.33'), (2026, 6, '200.00', '200.00', '0.00')]
+
+
+def test_a_payment_larger_than_the_open_levy_leaves_the_surplus_as_a_credit_on_its_claim():
+    # Bernd pays 500,00 on 15.07.2026 without a period: his open levy is 200,00 : 200,00, so 250,00 / 250,00 (the parts add up to
+    # 500,00). Unit 2: Soll 400,00, Ist 250,00, open 150,00 (Carla paid nothing). Unit 3: Soll 200,00, Ist 250,00, open -50,00:
+    # the surplus of 50,00 stays a credit, on the claim it was paid on.
+    payments = [pay(BERND, 'SONDERZAHLUNG', '500.00', date(2026, 7, 15))]
+    assert sum((c.amount for c in credits_of(payments)[payments[0].payment_id]), Decimal('0.00')) == Decimal('500.00')
+    assert rows(account_of(U2, payments, [levy('400.00')])) == [(2026, 6, '400.00', '250.00', '150.00')]
+    assert rows(account_of(U3, payments, [levy('200.00')])) == [(2026, 6, '200.00', '250.00', '-50.00')]
+
+
+def test_the_storno_of_a_levy_paid_late_opens_the_levy_again_with_exactly_the_old_amount():
+    # Carla paid 200,00, Bernd's 400,00 (200,00 / 200,00) settled the levy, then Bernd's payment was reversed. Unit 2 is open
+    # with 400,00 - 200,00 = 200,00 again, unit 3 with 200,00: what was open before his payment.
+    paid = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15))
+    carla = pay(CARLA, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15))
+    storno = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 16), out=True, reverses=paid.payment_id)
+    for service_like in (True, False):  # the service drops both; the account is also right when it gets both
+        two = account_of(U2, [paid, carla, storno], [levy('400.00')], mirror_the_service=service_like)
+        three = account_of(U3, [paid, carla, storno], [levy('200.00')], mirror_the_service=service_like)
+        assert rows(two) == [(2026, 6, '400.00', '200.00', '200.00')]
+        assert rows(three) == [(2026, 6, '200.00', '0.00', '200.00')]
+
+
+def test_a_levy_paid_in_parts_without_a_period_is_settled_by_the_last_part():
+    # Bernd pays 100,00 on 15.07.2026: his open levy is 200 : 200, so 50,00 / 50,00. Carla pays 200,00 (unit 2). Unit 2 has
+    # Ist 50,00 + 200,00 = 250,00, open 150,00; unit 3 Ist 50,00, open 150,00. Bernd's open levy is 150 : 150 now, so his
+    # further 300,00 on 15.08.2026 give 150,00 / 150,00: unit 2 Ist 400,00 and unit 3 Ist 200,00, both settled, still one row.
+    first = pay(BERND, 'SONDERZAHLUNG', '100.00', date(2026, 7, 15))
+    carla = pay(CARLA, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15))
+    assert rows(account_of(U2, [first, carla], [levy('400.00')])) == [(2026, 6, '400.00', '250.00', '150.00')]
+    assert rows(account_of(U3, [first, carla], [levy('200.00')])) == [(2026, 6, '200.00', '50.00', '150.00')]
+    rest = pay(BERND, 'SONDERZAHLUNG', '300.00', date(2026, 8, 15))
+    assert rows(account_of(U2, [first, carla, rest], [levy('400.00')])) == [(2026, 6, '400.00', '400.00', '0.00')]
+    assert rows(account_of(U3, [first, carla, rest], [levy('200.00')])) == [(2026, 6, '200.00', '200.00', '0.00')]
+
+
+def test_of_two_levies_the_one_that_is_still_open_is_the_one_a_late_payment_settles():
+    # Unit 3 has levies of 200,00 due 01.03., 01.06. and 01.09.2026. Bernd paid the first with its period (200,00 for March).
+    # His 200,00 on 15.07.2026 without a period are weighed by what he has open then (the levies due by 15.07.: 400,00 - 200,00
+    # paid = 200,00): the claim of June, the only one open and due. The claim of September is not due yet and stays open.
+    soll = [OwnSoll(BERND, U3, KIND_LEVY, 2026, month, date(2026, month, 1), Decimal('200.00')) for month in (3, 6, 9)]
+    march = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 3, 5), year=2026, month=3)
+    late = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15))
+    account = account_of(U3, [march, late], [levy('200.00', 3), levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == [(2026, 3, '200.00', '200.00', '0.00'), (2026, 6, '200.00', '200.00', '0.00'),
+                             (2026, 9, '200.00', '0.00', '200.00')]
+
+
+def test_with_two_levies_open_at_once_the_credit_stays_a_position_of_its_own_until_the_owner_decides():
+    # Both levies of unit 3 (200,00 due 01.03. and 200,00 due 01.06.2026) are open; Bernd's 200,00 on 15.07.2026 without a
+    # period are weighed by his open levy of 400,00 and credited to unit 3. Which of the two claims they settle is no rule
+    # of #1125, so nothing is guessed: both stay open with 200,00 and the credit stays a position of its own, as before.
+    soll = [OwnSoll(BERND, U3, KIND_LEVY, 2026, 3, date(2026, 3, 1), Decimal('200.00')),
+            OwnSoll(BERND, U3, KIND_LEVY, 2026, 6, date(2026, 6, 1), Decimal('200.00'))]
+    late = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15))
+    account = account_of(U3, [late], [levy('200.00', 3), levy('200.00', 6)], soll=soll)
+    assert rows(account) == [(None, None, '0.00', '200.00', '-200.00'), (2026, 3, '200.00', '0.00', '200.00'),
+                             (2026, 6, '200.00', '0.00', '200.00')]
+
+
+def test_a_credit_marked_as_weighed_by_the_open_levy_is_counted_only_under_a_claim_its_payer_owes():
+    # The levy of unit 3 (200,00 due 01.06.2026) is Bernd's. A credit of 200,00 of Dora, who never held the unit, even if it is
+    # marked, owes nothing there: the claim stays open with 200,00 and her 200,00 are a credit position of her own group.
+    stranger = PaymentInput(payment_id=uuid.UUID(int=9001), payment_type='SONDERZAHLUNG', direction='IN', amount=Decimal('200.00'),
+                            period_year=None, period_month=None, owner_profile_id=DORA, value_date=date(2026, 7, 15))
+    account = unit_account([levy('200.00')], [stranger], [h for h in HELD if h.unit_id == U3], as_of=date(2026, 12, 31), period=YEAR,
+                           open_levy_credits=frozenset({stranger.payment_id}))
+    assert rows(account) == [(None, None, '0.00', '200.00', '-200.00'), (2026, 6, '200.00', '0.00', '200.00')]

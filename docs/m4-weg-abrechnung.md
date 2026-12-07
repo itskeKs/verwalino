@@ -837,7 +837,14 @@ annual settlement still read per owner (parts C, D and E of #1051).
   held the unit before it (else the first day after). Inside a group the matching is the existing one (`account_statement`: the
   same key, the oldest due first); the unit account sets no surplus off, and nothing ever crosses a group. A payment without
   a period year and month is no payment of a month, as in every statement: it is a position of its own (a credit) of the
-  payer's group.
+  payer's group, with one exception: a credit that `credit_to_units` weighed by the levy its payer still has open (step 3,
+  `UnitCredit.by_open_levy`) is counted under the claim of that levy, so the levy shows what was paid and is settled (the
+  owner decision of 2026-12-07: both units' levies are settled). The claim is the one levy claim of the unit that is due on
+  or before the value date, owed by the payer and still open after all other credits; the credit then sits in that claim's
+  group. A surplus beyond the levy stays a credit on its claim (negative open amount). Where no levy claim is open any more
+  (the payment was weighed by MEA), the credit stays a position of its own. Where several levies of the unit are open at
+  once, which of them a payment settles is no rule yet: the credit stays a position of its own, as for any payment without
+  a period. A reversed payment and its Storno count for nothing, so the levy is open again with exactly its old amount.
 
 **The one rule that credits a payment to units** (`credit_to_units`; a booked payment of an owner type or a `NACHZAHLUNG`
 with an owner gets credits `(unit, amount)` that add up to its signed amount to the cent, or none at all):
@@ -875,8 +882,9 @@ month; unit 3, the Stellplatz, to Bernd alone, MEA 200, 20,00 EUR a month; the p
 | Bernd 40,00 EUR for March naming unit 2 | 40,00 EUR on unit 2; Carla's further 40,00 EUR naming unit 2 make March a credit of −40,00 EUR |
 | Bernd 60,00 EUR for March, no unit | 30,00 / 30,00 EUR (the weight is the Soll, not the amount); with nothing from Carla unit 2 stays open 10,00 EUR and unit 3 is a credit of −10,00 EUR |
 | Bernd 400,00 EUR Sonderzahlung for June, levy 200,00 EUR per unit | 200,00 / 200,00 EUR |
-| the same 400,00 EUR on 15.07.2026, no period | 200,00 / 200,00 EUR (the levy of 01.06. is still open) |
-| a further 400,00 EUR on 15.08.2026, no levy open | 266,67 / 133,33 EUR (MEA 400 : 200, each a credit) |
+| the same 400,00 EUR on 15.07.2026, no period | 200,00 / 200,00 EUR (the levy of 01.06. is still open), counted under that levy: with Carla's 200,00 EUR both units' levies are settled (unit 2 400,00 of 400,00, unit 3 200,00 of 200,00) |
+| a further 400,00 EUR on 15.08.2026, no levy open | 266,67 / 133,33 EUR (MEA 400 : 200), each a credit position of its own in the payer's group; the settled levies stay settled |
+| Bernd 500,00 EUR on 15.07.2026, no period | 250,00 / 250,00 EUR (the open levy is 200 : 200): unit 3's levy of 200,00 EUR shows Ist 250,00 and a credit of −50,00 EUR |
 | Bernd 30,00 EUR Rücklagenanteil for March | 15,00 / 15,00 EUR, each a credit under its own type |
 | refund of 40,00 EUR for March (OUT) | −20,00 / −20,00 EUR |
 | 1.234,57 EUR over own Soll 1.000,00 and 333,33 EUR | 925,93 / 308,64 EUR (exact 925,9298… and 308,6401…) |

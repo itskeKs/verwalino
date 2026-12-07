@@ -1057,11 +1057,15 @@ class PaymentService:
                                    amount=amount, due_date=due) for due, amount in sorted(levies.values())]
 
         credited = []
+        open_levy: set[uuid.UUID] = set()
         for payment_id, shares in basis.credits.items():
             payment = basis.payments[payment_id]
-            amount = sum((share.amount for share in shares if share.unit_id == unit.id), Decimal('0.00'))
+            mine = [share for share in shares if share.unit_id == unit.id]
+            amount = sum((share.amount for share in mine), Decimal('0.00'))
             if amount and payment.reversed_by_id is None and payment.reverses_id is None:
                 credited.append((payment, amount))
+                if any(share.by_open_levy for share in mine):
+                    open_levy.add(payment.id)
         counted = {p.id for p in self._scope_payments_to_period([p for p, _ in credited], period_start, period_end)}
         credits = [PaymentInput(
             payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
@@ -1069,7 +1073,7 @@ class PaymentService:
             value_date=p.value_date) for p, amount in credited if p.id in counted]
         account = engine_unit_account(
             charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of or date.today(),
-            period=(period_start, period_end))
+            period=(period_start, period_end), open_levy_credits=frozenset(open_levy))
         await self._require_owner_profiles_readable(
             {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
         return account

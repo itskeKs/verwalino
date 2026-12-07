@@ -45,11 +45,29 @@ Feature: The Hausgeld account is kept per unit
     When the manager opens the Hausgeld account of unit 3 from 1 June to 30 June 2026
     Then the levy of the account is settled with 200 euros
 
-  Scenario: A levy paid after its due month without a period is credited by the open levy
+  Scenario: A levy paid after its due month without a period is credited by the open levy and settles it
     Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
-    And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit
+    And the Fristenmonitor of 20 July 2026 counts its overdue items
+    And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
+    When the manager opens the Hausgeld account of unit 2 from 1 January to 31 December 2026
+    Then the levy of the account is settled with 400 euros
     When the manager opens the Hausgeld account of unit 3 from 1 January to 31 December 2026
-    Then the account holds a credit of 200 euros that names no period
+    Then the levy of the account is settled with 200 euros
+    And the account holds no credit that names no period
+    And the Fristenmonitor of 20 July 2026 counts two overdue items fewer
+
+  Scenario: A levy payment without a period that is larger than the open levy leaves the surplus as a credit on the levy
+    Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
+    And Bernd Brandt paid 500 euros Sonderzahlung on 15 July 2026 without a period and without a unit
+    When the manager opens the Hausgeld account of unit 3 from 1 January to 31 December 2026
+    Then the levy of the account has 200 euros of Soll and 250 euros of Ist and a credit of 50 euros
+    And the account holds no credit that names no period
+
+  Scenario: The Storno of a levy paid late without a period opens the levy again with the old amount
+    Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
+    And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and the manager reversed that payment
+    When the manager opens the Hausgeld account of unit 3 from 1 January to 31 December 2026
+    Then the levy of the account is open with 200 euros
 
   Scenario: A transfer over two units of one owner is suggested per unit and booked with its units
     Given Bernd Brandt transferred 60 euros on 2 March 2026 for "Hausgeld März Whg 2 und Stellplatz"

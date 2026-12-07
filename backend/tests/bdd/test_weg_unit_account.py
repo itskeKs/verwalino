@@ -111,8 +111,41 @@ def levy_paid(world, weg):
 
 
 @given('Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit')
+def levy_paid_late_by_bernd(world, weg):
+    book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
+
+
+@given('Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt '
+       'paid 200 euros the same way')
 def levy_paid_late(world, weg):
     book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
+    book(world, weg, 'Carla Brandt', '200.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
+
+
+@given('Bernd Brandt paid 500 euros Sonderzahlung on 15 July 2026 without a period and without a unit')
+def levy_paid_late_more(world, weg):
+    book(world, weg, 'Bernd Brandt', '500.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
+
+
+@given('Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and the manager '
+       'reversed that payment')
+def levy_paid_late_and_reversed(world, weg):
+    payment = book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
+    answer = world.act('POST', f'/api/payments/{payment}/reverse')
+    assert answer.status_code == 201, world.describe_response()
+
+
+def overdue_items(world, weg, day):
+    """The number of overdue items the Fristenmonitor counts for the Abrechnungskreis on `day`."""
+    answer = world.act('GET', '/api/fristen', params={'reference_date': day, 'accounting_scope_id': weg['scope']})
+    assert answer.status_code == 200, world.describe_response()
+    row = next(item for item in answer.json() if item['kind'] == 'OFFENE_POSTEN')
+    return 0 if row['status'] == 'OK' else int(row['detail'].split()[0])
+
+
+@given('the Fristenmonitor of 20 July 2026 counts its overdue items', target_fixture='overdue_before')
+def overdue_before(world, weg):
+    return overdue_items(world, weg, '2026-07-20')
 
 
 @when(parsers.parse('the manager opens the Hausgeld account of unit {unit} from {start} to {end}'), target_fixture='account')
@@ -186,11 +219,28 @@ def levy_settled(account, amount):
     assert [(item['soll'], item['ist'], item['open_amount']) for item in levies] == [(f'{amount}.00',) * 2 + ('0.00',)]
 
 
-@then('the account holds a credit of 200 euros that names no period')
-def credit_without_period(account):
-    credit = [item for item in account['open_items'] if item['period_year'] is None]
-    assert [(item['payment_type'], item['soll'], item['ist'], item['open_amount']) for item in credit] == [
-        ('SONDERZAHLUNG', '0.00', '200.00', '-200.00')]
+@then('the account holds no credit that names no period')
+def no_credit_without_period(account):
+    assert [item for item in account['open_items'] if item['period_year'] is None] == []
+
+
+@then('the levy of the account has 200 euros of Soll and 250 euros of Ist and a credit of 50 euros')
+def levy_with_surplus(account):
+    levies = [item for item in account['open_items'] if item['payment_type'] == 'SONDERZAHLUNG']
+    assert [(item['soll'], item['ist'], item['open_amount']) for item in levies] == [('200.00', '250.00', '-50.00')]
+
+
+@then('the levy of the account is open with 200 euros')
+def levy_open(account):
+    levies = [item for item in account['open_items'] if item['payment_type'] == 'SONDERZAHLUNG']
+    assert [(item['soll'], item['ist'], item['open_amount']) for item in levies] == [('200.00', '0.00', '200.00')]
+
+
+@then('the Fristenmonitor of 20 July 2026 counts two overdue items fewer')
+def overdue_after(world, weg, overdue_before):
+    # The levy of unit 2 and the levy of unit 3 are settled; the levy of unit 1 (Anna Albers) and every month of Hausgeld stay.
+    assert overdue_before > 2
+    assert overdue_items(world, weg, '2026-07-20') == overdue_before - 2
 
 
 @given(parsers.parse('Bernd Brandt transferred 60 euros on 2 March 2026 for "{purpose}"'), target_fixture='line')
