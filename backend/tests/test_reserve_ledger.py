@@ -1454,6 +1454,41 @@ async def test_cash_ratio_excludes_units_owned_only_before_or_after_value_date(c
 
 
 @pytest.mark.asyncio
+async def test_the_unit_a_payment_names_wins_over_the_units_derived_from_its_payer(client_a_admin, seed_data, migrator_session):
+    """#1124: the payer holds two units on the value date, so a payment without a unit is read as both; one that names
+    the second unit, and the Storno that mirrors it, belong to that unit alone."""
+    from uuid import UUID
+    from types import SimpleNamespace
+    from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
+
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    api = client_a_admin
+    w = _seed_weg(seed_data)
+    connection = psycopg2.connect(MIGRATOR_SYNC_URL)
+    try:
+        with connection, connection.cursor() as cursor:
+            cursor.execute("INSERT INTO ownership_history (organization_id,unit_id,owner_profile_id,valid_from) "
+                           "VALUES (%s,%s,%s,'2000-01-01')", (str(seed_data['org_a_id']), str(w['u2']), str(w['owner_a'])))
+    finally:
+        connection.close()
+    without_unit = UUID(await payment(api, w, '1300.00', kind='HAUSGELD_VORSCHUSS', when='2025-08-05'))
+    created = await api.post('/api/payments', json={
+        'bank_account_id': w['bank_giro'], 'direction': 'IN', 'amount': '600.00', 'value_date': '2025-08-05',
+        'payment_type': 'HAUSGELD_VORSCHUSS', 'period_year': 2025, 'period_month': 8, 'owner_profile_id': w['owner_a'],
+        'unit_id': w['u2']})
+    assert created.status_code == 201, created.text
+    stated = UUID(created.json()['id'])
+    assert (await api.post(f'/api/payments/{stated}/book')).status_code == 200
+    storno = UUID((await api.post(f'/api/payments/{stated}/reverse')).json()['id'])
+    units = await ReserveLedgerRepository(migrator_session, seed_data['org_a_id']).owner_units(
+        [SimpleNamespace(id=without_unit), SimpleNamespace(id=stated), SimpleNamespace(id=storno)])
+    assert units == {without_unit: {w['u1'], w['u2']}, stated: {w['u2']}, storno: {w['u2']}}
+    assert await ReserveLedgerRepository(migrator_session, seed_data['org_a_id']).owner_units([]) == {}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('half_year_first', [False, True])
 @pytest.mark.parametrize('database_backstop', [False, True])
 async def test_imported_opening_blocks_overlapping_half_and_full_year_creation(

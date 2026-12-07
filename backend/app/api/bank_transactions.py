@@ -29,6 +29,7 @@ class AssignmentLine(BaseModel):
     lease_agreement_id: uuid.UUID | None = None
     tenant_profile_id: uuid.UUID | None = None
     owner_profile_id: uuid.UUID | None = None
+    unit_id: uuid.UUID | None = None
     reserve_cost_entry_id: uuid.UUID | None = None
     reserve_register_entry_id: uuid.UUID | None = None
     note: Annotated[str, Field(max_length=500)] | None = None

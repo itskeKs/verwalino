@@ -84,6 +84,7 @@ from app.repositories.weg_payment_year_repo import PreviousStatement, WegPayment
 from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.settlement_repo import SettlementRunRepository
+from app.repositories.ownership_history_repo import OwnershipHistoryRepository
 from app.repositories.unit_repo import UnitRepository
 
 # Tenant-bound vs owner-bound vocabulary (kept in sync with the DB CHECK in 0016
@@ -95,11 +96,11 @@ OWNER_TYPES = frozenset({"HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUN
 
 # What a Storno copies unchanged from its original (reverse_payment); direction is the
 # opposite one, and booking, retention and note are the Storno's own. The organization
-# import refuses an archived pair that differs in any of these.
+# import and the database (trg_payment_immutability) refuse a pair that differs in any of these.
 REVERSAL_COPIED_COLUMNS = (
     "bank_account_id", "property_id", "management_mandate_id", "amount", "value_date", "payment_type",
     "tenant_profile_id", "owner_profile_id", "lease_agreement_id", "period_year", "period_month",
-    "settlement_run_id", "reserve_cost_entry_id", "reserve_register_entry_id",
+    "settlement_run_id", "reserve_cost_entry_id", "reserve_register_entry_id", "unit_id",
 )
 
 
@@ -121,6 +122,10 @@ def validate_payment_counterparty(
         or payment_type in OWNER_TYPES and (owner_profile_id is None or tenant_profile_id is not None)
     ):
         raise payment_counterparty_error(payment_type)
+
+
+def payment_unit_error(code: str, message: str) -> HTTPException:
+    return HTTPException(422, {"code": code, "message": message})
 
 
 RETENTION_YEARS = 8
@@ -243,6 +248,28 @@ class PaymentService:
         self._audit = AuditRepository(session, org_id)
         self._unit_numbers: dict[uuid.UUID, str] = {}  # filled by _owner_plan_inputs, read by its refusal
 
+    async def require_payment_unit(
+        self, *, payment_type: str, owner_profile_id: uuid.UUID | None, property_id: uuid.UUID, unit_id: uuid.UUID | None,
+    ) -> None:
+        """Refuse the unit an owner payment names (#1124) before anything is written; no unit is always accepted.
+
+        The one place for creating, editing and assigning a payment from a bank line. A unit of another organization
+        looks like one that does not exist (404). Otherwise the payment must be an owner's (`OWNER_TYPES`, or a
+        `NACHZAHLUNG` that has an owner), the unit must belong to the payment's property, and the payer must hold or have
+        held it at any time (an uncorrected ownership row), so a seller may pay old arrears after the sale.
+        """
+        if unit_id is None:
+            return
+        unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
+        if unit is None:
+            raise HTTPException(404, "Unit not found")
+        if owner_profile_id is None or not (payment_type in OWNER_TYPES or payment_type == "NACHZAHLUNG"):
+            raise payment_unit_error("payment_unit_not_allowed", "Für diesen Zahlungstyp kann keine Einheit angegeben werden.")
+        if unit.property_id != property_id:
+            raise payment_unit_error("payment_unit_wrong_property", "Die Einheit gehört nicht zum Objekt dieser Zahlung.")
+        if not await OwnershipHistoryRepository(self._session, self._org_id).ever_held(owner_profile_id, unit.id):
+            raise payment_unit_error("payment_unit_not_owned", "Der Zahler war nie Eigentümer dieser Einheit.")
+
     async def _require_deposit_sources(self, payment: Payment) -> None:
         """A deposit must be attributable to its visible contract, tenant and account."""
         if payment.payment_type == 'RUECKLAGENENTNAHME':
@@ -332,6 +359,7 @@ class PaymentService:
         bank_transaction_id: uuid.UUID | None = None,
         reserve_cost_entry_id: uuid.UUID | None = None,
         reserve_register_entry_id: uuid.UUID | None = None,
+        unit_id: uuid.UUID | None = None,
     ) -> Payment:
         """Create an editable draft payment (m6 section 5; ADR-0009 E6-3).
 
@@ -373,12 +401,16 @@ class PaymentService:
             note=note,
             reserve_cost_entry_id=reserve_cost_entry_id,
             reserve_register_entry_id=reserve_register_entry_id,
+            unit_id=unit_id,
         )
         with self._session.no_autoflush:
             await self._require_deposit_sources(payment)
             await self._reserve_evidence(payment, complete=False)
         try:
             validate_payment_counterparty(payment_type, tenant_profile_id, owner_profile_id)
+            with self._session.no_autoflush:
+                await self.require_payment_unit(payment_type=payment_type, owner_profile_id=owner_profile_id,
+                                                property_id=account.property_id, unit_id=unit_id)
         except HTTPException:
             # A scoped INSERT would check prepare access before the CHECK.
             # Preserve that precedence when reporting the error before the write.
@@ -398,6 +430,7 @@ class PaymentService:
                     "amount": str(amount),
                     "bank_account_id": str(account.id),
                     "status": "draft",
+                    **({"unit_id": str(unit_id)} if unit_id is not None else {}),
                 },
             )
         )
@@ -423,6 +456,23 @@ class PaymentService:
                 for field in ('amount', 'direction', 'value_date', 'bank_account_id')):
             raise HTTPException(409, {'code': 'RESERVE_IMPORTED_DRAFT_BOUND',
                 'message': 'Betrag, Richtung, Wertstellung und Konto folgen dem importierten Bankumsatz. Bitte ergänzen Sie die Belege im Entwurf.'})
+
+        # The unit follows its owner, type and property (#1124): checked on the final state, before anything is changed.
+        if any(field in updates for field in ("unit_id", "owner_profile_id", "payment_type", "bank_account_id")):
+            account = parents.get("bank_account_id")
+            final = {name: updates[name] if name in updates else getattr(payment, name)
+                     for name in ("unit_id", "owner_profile_id", "payment_type")}
+            try:
+                with self._session.no_autoflush:
+                    await self.require_payment_unit(
+                        payment_type=final["payment_type"], owner_profile_id=final["owner_profile_id"],
+                        property_id=account.property_id if account is not None else payment.property_id,
+                        unit_id=final["unit_id"])
+            except HTTPException:
+                # A scoped write would check prepare access before the unit; keep that precedence.
+                await FinancialScopeService(self._session, self._org_id, self._user_id).enter(
+                    payment, capability=ScopeCapability.PREPARE)
+                raise
 
         # If the bank account changes, re-mirror property_id (ADR-0010).
         if "bank_account_id" in updates and updates["bank_account_id"] is not None:

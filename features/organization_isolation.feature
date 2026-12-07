@@ -227,6 +227,13 @@ Feature: Organization isolation
     Then both routes report the owners as equally missing
     And the rental receipt remains pending with no payment recorded
 
+  Scenario: A foreign unit looks missing when recording, editing or assigning an owner payment
+    Given an owner of a unit and a pending Hausgeld bank line belong to Verwaltung Alpha
+    And "Verwaltung Beta" has a unit named "Fremde Einheit"
+    When Verwaltung Alpha names the foreign unit and an unknown unit on a new payment, on a draft payment and on the bank line
+    Then all three routes report the units as equally missing
+    And the bank line remains pending and the draft payment keeps its own unit
+
   Scenario: Reminder policy belongs to the signed-in organization
     When Verwaltung Alpha saves its own dunning settings
     And Verwaltung Beta saves different dunning settings

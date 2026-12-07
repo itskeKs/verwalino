@@ -81,10 +81,23 @@ def test_the_reader_of_a_correction_draft_uses_the_one_definition_and_the_prior_
     assert 'correction_draft_sql(' in code and 'superseded_by_id' not in code
     # The statement whose closing balance a reserve starts with is chosen by `_opening_source` alone: the opening balance, the
     # asset report's copy and the refusal to finalize read it from there.
-    for name in ('read', 'previous_correction_draft'):
+    for name in ('read', 'source_correction_draft'):
         assert '_opening_source(' in inspect.getsource(getattr(ReserveLedgerService, name)), name
     choice = 'next((r for r, sphere in compatible if r.period_end < run.period_start)'
     assert inspect.getsource(ReserveLedgerService).count(choice) == 1 and choice in inspect.getsource(ReserveLedgerService._opening_source)
+
+
+def test_the_refusal_to_finalize_is_one_function_that_both_finalizations_call_once():
+    """Issue #1139: the year before (#1117) and the copied statement of the same period are answered by one function, one place."""
+    from app.services import weg_settlement_service
+    from app.services.weg_settlement_service import WegSettlementService
+    module = inspect.getsource(weg_settlement_service)
+    assert module.count('.source_correction_draft(') == 1
+    for name in ('finalize_weg', 'finalize_asset_report'):
+        assert inspect.getsource(getattr(WegSettlementService, name)).count('self._require_reserve_source_settled(') == 1, name
+    refusal = inspect.getsource(WegSettlementService._require_reserve_source_settled)
+    for code in ('weg_previous_year_correction_draft', 'weg_period_correction_draft'):
+        assert module.count(f"'{code}'") == 1 and f"'{code}'" in refusal, code
 
 
 def statement(identifier, kind=WEG, closing='500.00', start=START, end=END):
@@ -208,7 +221,7 @@ def draft_of(start, end, kind=WEG):
 async def test_the_refusal_asks_for_the_correction_draft_of_the_statement_the_opening_balance_comes_from(kind):
     rows = [(statement('2025', closing='500.00'), None), (statement('2024', closing='7.00', start=date(2024, 1, 1), end=date(2024, 12, 31)), None)]
     service = prior_service(rows, drafts={'2025': 'draft-2025', '2024': 'draft-2024'})
-    found = await service.previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31), kind))
+    found = await service.source_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31), kind))
     assert (found.statement.id, found.draft_id) == ('2025', 'draft-2025')
     service.repo.correction_draft_id.assert_awaited_once_with('2025')
     # The same statement gives the opening balance of the ledger.
@@ -218,23 +231,53 @@ async def test_the_refusal_asks_for_the_correction_draft_of_the_statement_the_op
 @pytest.mark.asyncio
 async def test_no_correction_draft_no_refusal_and_a_gap_is_left_to_the_ledger():
     rows = [(statement('2025'), None)]
-    assert await prior_service(rows).previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31))) is None
+    assert await prior_service(rows).source_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31))) is None
     # 2025 is not the year before 2027: the ledger answers `RESERVE_PERIOD_GAP`, the refusal to finalize does not guess.
     service = prior_service(rows, drafts={'2025': 'draft-2025'})
-    assert await service.previous_correction_draft(draft_of(date(2027, 1, 1), date(2027, 12, 31))) is None
+    assert await service.source_correction_draft(draft_of(date(2027, 1, 1), date(2027, 12, 31))) is None
     service.repo.correction_draft_id.assert_not_awaited()
     with pytest.raises(HTTPException) as gap:
         await service.read(draft_of(date(2027, 1, 1), date(2027, 12, 31)))
     assert gap.value.detail['code'] == 'RESERVE_PERIOD_GAP'
-    assert await prior_service([]).previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31))) is None
+    assert await prior_service([]).source_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31))) is None
 
 
 @pytest.mark.asyncio
 async def test_an_asset_report_that_copies_the_ledger_of_its_period_reads_no_year_before():
     rows = [(statement('2025'), None), (statement('2024', start=date(2024, 1, 1), end=date(2024, 12, 31)), None)]
     service = prior_service(rows, drafts={'2024': 'draft-2024'})
-    assert await service.previous_correction_draft(draft_of(START, END, REPORT)) is None
+    assert await service.source_correction_draft(draft_of(START, END, REPORT)) is None
+    # It asks for the draft of the statement it copies and of no other (#1139).
+    service.repo.correction_draft_id.assert_awaited_once_with('2025')
+
+
+@pytest.mark.asyncio
+async def test_an_asset_report_that_copies_the_ledger_of_its_period_waits_for_the_correction_draft_of_that_statement():
+    """Issue #1139: the statement whose ledger is copied is the source, as the year before is for a statement that does not copy."""
+    rows = [(statement('2025'), None), (statement('2024', start=date(2024, 1, 1), end=date(2024, 12, 31)), None)]
+    service = prior_service(rows, drafts={'2025': 'draft-2025', '2024': 'draft-2024'})
+    found = await service.source_correction_draft(draft_of(START, END, REPORT))
+    assert (found.statement.id, found.draft_id, found.copied) == ('2025', 'draft-2025', True)
+    service.repo.correction_draft_id.assert_awaited_once_with('2025')
+    # The ledger it reads is the one of the same statement.
+    assert (await service.read(draft_of(START, END, REPORT)))['closing_balance'] == '500.00'
+
+
+@pytest.mark.asyncio
+async def test_a_weg_statement_never_waits_for_a_draft_of_its_own_period():
+    """A Jahresabrechnung computes its own ledger: the draft of the statement of its period (its own chain) refuses nothing."""
+    rows = [(statement('2025'), None)]
+    service = prior_service(rows, drafts={'2025': 'draft-2025'})
+    assert await service.source_correction_draft(draft_of(START, END, WEG)) is None
     service.repo.correction_draft_id.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_year_before_is_not_a_copy():
+    """The two cases are told apart by what the answer says, so that the refusal can name the right period and code."""
+    rows = [(statement('2025'), None)]
+    found = await prior_service(rows, drafts={'2025': 'draft-2025'}).source_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31), REPORT))
+    assert (found.statement.id, found.draft_id, found.copied) == ('2025', 'draft-2025', False)
 
 
 @pytest.mark.asyncio
@@ -250,5 +293,5 @@ async def test_an_asset_report_that_copies_the_ledger_of_its_period_reads_no_yea
 async def test_only_the_statements_of_the_reserve_of_the_run_are_its_year_before(rows, current, run_scope_kind, expected):
     drafts = {row.id: f'draft-{row.id}' for row, _ in rows}
     service = prior_service(rows, current, drafts)
-    found = await service.previous_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31), run_scope_kind))
+    found = await service.source_correction_draft(draft_of(date(2026, 1, 1), date(2026, 12, 31), run_scope_kind))
     assert (found.statement.id if found else None) == expected

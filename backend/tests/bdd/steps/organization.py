@@ -15,6 +15,7 @@ from pytest_bdd import given, parsers, then, when
 
 from tests.bdd.steps.second_factor import finish_sign_in
 from tests.bdd.steps.records import (
+    PROPERTY,
     create_bank_account,
     create_person,
     create_property,
@@ -134,6 +135,12 @@ def organization_records():
 
 @given("each organization has a property, a person and a bank account of its own")
 def organizations_have_records(world, organization_records):
+    # The teardown of an export scenario truncates every domain table (``export_store``), which takes the cached
+    # records with it; a later scenario of the module in the same run would meet ids that no longer exist.
+    if organization_records and any(
+            world.look(client, f"{PROPERTY.path}/{organization_records[(name, PROPERTY.singular)].id}").status_code != 200
+            for name, client in world.organizations.items()):
+        organization_records.clear()
     if not organization_records:
         for organization in world.organizations:
             home = create_property(world, organization, f"{organization} property")

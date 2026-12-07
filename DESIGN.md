@@ -643,6 +643,36 @@ einem Eigentümer.”
 | Before (generic error) | [Desktop](docs/assets/design/payment-counterparty/before-1280.png) | [Phone](docs/assets/design/payment-counterparty/before-360.png) |
 | After (rent counterparty error) | [Desktop](docs/assets/design/payment-counterparty/after-1280.png) | [Phone](docs/assets/design/payment-counterparty/after-360.png) |
 
+### The unit an owner payment pays (#1124)
+
+An owner payment names the unit it pays: the payer decides with the purpose of the transfer which unit a payment is for, and the
+administrator records that choice. The form „Neue Zahlung“ (every type but rent, deposit and reserve withdrawal) and every owner
+line of the split dialog get one select „Einheit“ under „Eigentümer“, a plain labelled `select` like its neighbours
+(`components/PaymentUnitSelect.tsx`, `aria-label="Einheit"`). It lists the units of the payment's property that the chosen owner
+ever held (an uncorrected ownership entry of any date, so a seller who still pays arrears keeps his unit; the units of another
+property and corrected entries are not offered), by unit number, with „Nicht angegeben“ first. An owner who ever held exactly one
+unit of the property starts with it preselected; one who held several or none starts on „Nicht angegeben“. A choice made by hand
+stays until the owner changes (on the form also the payment type or the account, in the split dialog the target kind), which takes the select
+back to that default.
+„Nicht angegeben“ sends no unit: the payment keeps today's meaning. Nothing else is new: no button, no section, no hint text. In the
+split dialog the select spans the row (`form-full-width min-w-0`), so 360 px stays one column.
+
+The payments list and the payment page show „Einheit: <Nummer>“ as a second, muted line (`text-sm text-muted-foreground`) under the
+counterparty when the payment names a unit, a Storno included; a payment that names none shows nothing, no placeholder. A refusal of the
+server appears verbatim in the error line the form and the dialog already have, and the inputs stay: „Der Zahler war nie Eigentümer
+dieser Einheit.“ (a unit the payer never held), „Die Einheit gehört nicht zum Objekt dieser Zahlung.“ (a unit of another property) and
+„Für diesen Zahlungstyp kann keine Einheit angegeben werden.“ (a type without an owner claim); the select itself does not offer such a
+unit, so the refusals answer a request that bypasses the page.
+
+| The unit of an owner payment | 1280 px | 360 px |
+|---|---|---|
+| Form „Neue Zahlung“, before | [Desktop](docs/assets/design/payment-unit/form-before-1280.png) | [Phone](docs/assets/design/payment-unit/form-before-360.png) |
+| Form „Neue Zahlung“, after | [Desktop](docs/assets/design/payment-unit/form-after-1280.png) | [Phone](docs/assets/design/payment-unit/form-after-360.png) |
+| Split dialog, before | [Desktop](docs/assets/design/payment-unit/assign-before-1280.png) | [Phone](docs/assets/design/payment-unit/assign-before-360.png) |
+| Split dialog, after | [Desktop](docs/assets/design/payment-unit/assign-after-1280.png) | [Phone](docs/assets/design/payment-unit/assign-after-360.png) |
+| Payments list, after | [Desktop](docs/assets/design/payment-unit/list-after-1280.png) | [Phone](docs/assets/design/payment-unit/list-after-360.png) |
+| Payment page, after | [Desktop](docs/assets/design/payment-unit/detail-after-1280.png) | [Phone](docs/assets/design/payment-unit/detail-after-360.png) |
+
 ### Empty tenant and owner selections
 
 In the unit's new tenancy or ownership card, an empty profile list shows a
@@ -2663,6 +2693,22 @@ the opening balance of the year that stands in the Rücklagenbuch card.
 | --- | --- | --- |
 | Jahresabrechnung 2026 after „Finalisieren“ while 2025 has a correction draft (before: finalized with the opening balance of the old figures) | [before](docs/assets/design/finalize-previous-correction-draft/statement-refused-before-1280.png) · [after](docs/assets/design/finalize-previous-correction-draft/statement-refused-after-1280.png) | [before](docs/assets/design/finalize-previous-correction-draft/statement-refused-before-360.png) · [after](docs/assets/design/finalize-previous-correction-draft/statement-refused-after-360.png) |
 | Vermögensbericht 2026 after „Finalisieren“ while 2025 has a correction draft | [before](docs/assets/design/finalize-previous-correction-draft/report-refused-before-1280.png) · [after](docs/assets/design/finalize-previous-correction-draft/report-refused-after-1280.png) | [before](docs/assets/design/finalize-previous-correction-draft/report-refused-before-360.png) · [after](docs/assets/design/finalize-previous-correction-draft/report-refused-after-360.png) |
+
+### Vermögensbericht: finalizing waits for the correction draft of its own period (#1139)
+
+„Finalisieren“ of a Vermögensbericht is also refused while the Jahresabrechnung of its own period, whose ledger it copies, has a
+correction draft. Nothing new is drawn: the refusal uses the „Fehler:“ block and the link „Korrekturentwurf öffnen“ of
+`AssetReportDetailPage` described above (`CorrectionDraftLink`), and only the server's German text differs. It is the sentence of
+the year before and names the period of the Jahresabrechnung: „Dieser Vermögensbericht kann erst finalisiert werden, wenn der
+Korrekturentwurf der Abrechnung 01.01.2025 bis 31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diesen Vermögensbericht
+schon jetzt.“ The link opens the draft, here a Jahresabrechnung (`/weg-abrechnungen/:id`). The page recognizes both refusals by
+their codes (`weg_previous_year_correction_draft`, `weg_period_correction_draft`; `lib/correctionDraft.ts`) and treats them alike.
+„Berechnen“ keeps working and shows the reserve of the statement that stands in the Rücklagenbuch card; once the correction is
+finalized the same page shows the corrected closing balance.
+
+| Screen (synthetic records on the test database) | 1280 px | 360 px |
+| --- | --- | --- |
+| Vermögensbericht 2025 after „Finalisieren“ while the Jahresabrechnung 2025 has a correction draft (before: finalized with the old reserve) | [before](docs/assets/design/finalize-period-correction-draft/report-refused-before-1280.png) · [after](docs/assets/design/finalize-period-correction-draft/report-refused-after-1280.png) | [before](docs/assets/design/finalize-period-correction-draft/report-refused-before-360.png) · [after](docs/assets/design/finalize-period-correction-draft/report-refused-after-360.png) |
 
 ### WEG annual statement: special levy (#405)
 

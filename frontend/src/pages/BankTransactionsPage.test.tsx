@@ -622,6 +622,65 @@ it("nennt die Einheiten eines Eigentümers nur nach den gültigen Eigentümerzei
   }
 });
 
+async function splitIntoOwnerLine() {
+  fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
+  fireEvent.change(await screen.findByLabelText("Zahlungsart"), { target: { value: "HAUSGELD_VORSCHUSS" } });
+  const owner = await screen.findByLabelText("Eigentümer");
+  await within(owner).findByRole("option", { name: /Anna Muster/ });
+  fireEvent.change(owner, { target: { value: "owner" } });
+  fireEvent.change(screen.getByLabelText("Betrag (EUR)"), { target: { value: "850,00" } });
+  return screen.getByLabelText("Einheit");
+}
+const assignedLine = (fetchMock: ReturnType<typeof assignmentSetup>) => JSON.parse(posts(fetchMock)[0][1]!.body as string).lines[0];
+
+it("wählt für einen Eigentümer mit genau einer Einheit diese vor und sendet sie mit der Zeile", async () => {
+  const fetchMock = assignmentSetup({ ...warm, suggestions: [] });
+  const unit = await splitIntoOwnerLine();
+  expect(within(unit).getAllByRole("option").map(option => option.textContent)).toEqual(["Nicht angegeben", "1"]);
+  expect(unit).toHaveValue("unit");
+  fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
+  await screen.findByText("Keine Umsätze mit Status Neu.");
+  expect(assignedLine(fetchMock)).toMatchObject({ payment_type: "HAUSGELD_VORSCHUSS", owner_profile_id: "owner", unit_id: "unit", amount: "850.00" });
+});
+
+it("bietet bei mehreren Einheiten des Eigentümers jede an, wählt keine vor und sendet nur die gewählte", async () => {
+  const units = targets["/api/units"], ownership = targets["/api/ownership"];
+  targets["/api/units"] = [...units as unknown[], { id: "stellplatz", property_id: "property", number: "S 3" }, { id: "other-unit", property_id: "property", number: "9" }];
+  targets["/api/ownership"] = [...ownership as unknown[],
+    { id: "garage", unit_id: "stellplatz", owner_profile_id: "owner", valid_from: "2025-01-01", valid_to: "2026-01-01", corrected_at: null },
+    { id: "mistaken", unit_id: "other-unit", owner_profile_id: "owner", valid_from: "2025-01-01", valid_to: null, corrected_at: "2026-02-01T10:00:00Z" }];
+  try {
+    const fetchMock = assignmentSetup({ ...warm, suggestions: [] });
+    const unit = await splitIntoOwnerLine();
+    expect(within(unit).getAllByRole("option").map(option => option.textContent)).toEqual(["Nicht angegeben", "1", "S 3"]);
+    expect(unit).toHaveValue("");
+    fireEvent.change(unit, { target: { value: "stellplatz" } });
+    fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
+    await screen.findByText("Keine Umsätze mit Status Neu.");
+    expect(assignedLine(fetchMock)).toMatchObject({ owner_profile_id: "owner", unit_id: "stellplatz" });
+  } finally {
+    targets["/api/units"] = units;
+    targets["/api/ownership"] = ownership;
+  }
+});
+
+it("sendet keine Einheit, wenn „Nicht angegeben“ gewählt wurde", async () => {
+  const fetchMock = assignmentSetup({ ...warm, suggestions: [] });
+  const unit = await splitIntoOwnerLine();
+  fireEvent.change(unit, { target: { value: "" } });
+  expect(unit).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
+  await screen.findByText("Keine Umsätze mit Status Neu.");
+  expect(assignedLine(fetchMock)).not.toHaveProperty("unit_id");
+});
+
+it("zeigt die Einheitenauswahl nicht für eine Mietzeile", async () => {
+  assignmentSetup({ ...warm, suggestions: [] });
+  fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
+  await screen.findByLabelText("Mietvertrag");
+  expect(screen.queryByLabelText("Einheit")).not.toBeInTheDocument();
+});
+
 it("beschriftet die Zielart-Combobox exakt ohne Mietvertrags- und Eigentümeroptionen im Namen", async () => {
   assignmentSetup({ ...warm, suggestions: [{ ...suggestion, lines: [{ ...cold, payment_type: "NACHZAHLUNG", amount: "850.00" }] }] });
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
@@ -642,6 +701,7 @@ it('keeps a reserve payout without evidence as a draft and explains the next ste
   fireEvent.change(screen.getByLabelText('Betrag (EUR)'), { target: { value: '200,01' } });
   expect(screen.queryByLabelText('Mietvertrag')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Eigentümer')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Einheit')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Als Entwurf übernehmen' }));
   expect(await screen.findByText(/Rücklagenentnahme als Entwurf übernommen/)).toBeInTheDocument();
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string).lines[0]).toMatchObject({ payment_type: 'RUECKLAGENENTNAHME', amount: '200.01' });

@@ -100,9 +100,17 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             .order_by(EconomicPlan.superseded_by_id.is_not(None), EconomicPlan.period_start.desc(), EconomicPlan.id))).all())
 
     async def owner_units(self, payments):
-        """Resolve all payers' units at their individual cash value dates in one query."""
+        """The units each payment is credited to: the unit it names, else those its payer holds on its value date (#1124).
+
+        A payment that names a unit pays that unit alone, whatever else the payer holds (the payer decided it with the
+        purpose of the transfer); the others are derived from the payer's ownership at their individual cash value dates.
+        """
         if not payments:
             return {}
+        ids = [p.id for p in payments]
+        stated = await self._session.execute(select(Payment.id, Payment.unit_id).where(
+            Payment.organization_id == self._org_id, Payment.id.in_(ids), Payment.unit_id.is_not(None)))
+        result = {payment: {str(unit)} for payment, unit in stated}
         rows = await self._session.execute(select(Payment.id, OwnershipHistory.unit_id)
             .join(OwnershipHistory, (OwnershipHistory.organization_id == Payment.organization_id)
                   & (OwnershipHistory.owner_profile_id == Payment.owner_profile_id)
@@ -111,9 +119,8 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
                   & or_(OwnershipHistory.valid_to.is_(None), OwnershipHistory.valid_to > Payment.value_date))
             .join(Unit, (Unit.organization_id == OwnershipHistory.organization_id)
                   & (Unit.id == OwnershipHistory.unit_id)).where(
-                Payment.organization_id == self._org_id, Payment.id.in_([p.id for p in payments]),
+                Payment.organization_id == self._org_id, Payment.id.in_(ids), Payment.unit_id.is_(None),
                 Unit.property_id == Payment.property_id))
-        result = {}
         for payment, unit in rows:
             result.setdefault(payment, set()).add(str(unit))
         return result

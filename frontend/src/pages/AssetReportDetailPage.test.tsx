@@ -292,9 +292,11 @@ it('shows the frozen report addressee and the reporting date', async () => {
 
 const REFUSAL_TEXT = 'Dieser Vermögensbericht kann erst finalisiert werden, wenn der Korrekturentwurf der Abrechnung 01.01.2025 bis 31.12.2025 finalisiert oder gelöscht ist. Berechnen können Sie diesen Vermögensbericht schon jetzt.';
 
-function refusedFinalization(draft: Record<string, unknown> | 'unreadable') {
-  const refusal = { detail: { code: 'weg_previous_year_correction_draft', message: REFUSAL_TEXT, previous_period_start: '2025-01-01',
-    previous_period_end: '2025-12-31', correction_draft_id: 'draft-2025' } };
+const YEAR_BEFORE = { code: 'weg_previous_year_correction_draft', previous_period_start: '2025-01-01', previous_period_end: '2025-12-31' };
+const OWN_PERIOD = { code: 'weg_period_correction_draft', period_start: '2025-01-01', period_end: '2025-12-31' };
+
+function refusedFinalization(draft: Record<string, unknown> | 'unreadable', refused: Record<string, string> = YEAR_BEFORE) {
+  const refusal = { detail: { ...refused, message: REFUSAL_TEXT, correction_draft_id: 'draft-2025' } };
   vi.spyOn(window, 'confirm').mockReturnValue(true);
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/weg-settlements/asset-reports/run-1/finalize') return json(refusal, 409);
@@ -316,6 +318,22 @@ it.each([
   const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
   expect(failure).toHaveTextContent('Fehler:');
   expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', path);
+});
+
+it('shows the refusal of a finalization and opens the correction draft of the Jahresabrechnung of its own period (#1139)', async () => {
+  refusedFinalization({ id: 'draft-2025', run_type: 'WEG_JAHRESABRECHNUNG', status: 'draft', property_id: 'property-1', lines: [] }, OWN_PERIOD);
+  fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  const failure = (await screen.findByText(REFUSAL_TEXT)).closest('div')!;
+  expect(failure).toHaveTextContent('Fehler:');
+  expect(await within(failure).findByRole('link', { name: 'Korrekturentwurf öffnen' })).toHaveAttribute('href', '/weg-abrechnungen/draft-2025');
+});
+
+it('shows the refusal of its own period without a link when the correction draft cannot be read (#1139)', async () => {
+  refusedFinalization('unreadable', OWN_PERIOD);
+  fireEvent.click(await screen.findByRole('button', { name: 'Finalisieren' }));
+  await screen.findByText(REFUSAL_TEXT);
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/weg-settlements/draft-2025')).toBe(true));
+  expect(screen.queryByRole('link', { name: 'Korrekturentwurf öffnen' })).not.toBeInTheDocument();
 });
 
 it('shows the refusal without a link when the correction draft cannot be read (#1117)', async () => {

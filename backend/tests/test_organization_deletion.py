@@ -198,6 +198,56 @@ async def test_reversal_of_an_old_payment_is_retained_to_its_own_deadline_throug
     assert await db.scalar(text('SELECT last_name FROM person WHERE id=:person'), w) == 'T23 tenant'
 
 
+async def test_the_unit_a_booked_payment_names_is_retained_with_it_through_erasure(
+        rent_world, reserve_erasure_db, payment_clock):
+    """#1124: the composite key makes the unit a required dependency of the retained payment, so the erasure keeps it."""
+    from app.services.organization_deletion_service import run_deletion
+    db, w = reserve_erasure_db, rent_world
+    owner, person = uuid.uuid4(), uuid.uuid4()
+    await db.execute(text("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (:person,:org,'Olga','Owner')"),
+                     {'person': person, 'org': w['org']})
+    await db.execute(text("INSERT INTO owner_profile(id,organization_id,person_id) VALUES (:owner,:org,:person)"),
+                     {'owner': owner, 'org': w['org'], 'person': person})
+    await db.commit()
+    async with api_client(w) as api:
+        weg = await api.post('/api/properties', json={'name': 'Unit retention WEG', 'management_type': 'WEG'})
+        assert weg.status_code == 201, weg.text
+        units = {}
+        for name in ('named', 'unnamed'):
+            unit = await api.post('/api/units', json={'property_id': weg.json()['id'], 'number': name, 'usage_type': 'WOHNUNG', 'area': '50'})
+            assert unit.status_code == 201, unit.text
+            units[name] = unit.json()['id']
+            ownership = await api.post('/api/ownership', json={'unit_id': units[name], 'owner_profile_id': str(owner), 'valid_from': '2020-01-01'})
+            assert ownership.status_code == 201, ownership.text
+        bank = await api.post('/api/bank-accounts', json={'property_id': weg.json()['id'], 'account_type': 'LAUFEND',
+                                                          'iban': 'DE89370400440532013000', 'label': 'Unit retention bank'})
+        assert bank.status_code == 201, bank.text
+        payment_clock('2026-03-03T09:00:00')
+        created = await api.post('/api/payments', json={
+            'bank_account_id': bank.json()['id'], 'direction': 'IN', 'amount': '40.00', 'value_date': '2026-03-02',
+            'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': str(owner), 'period_year': 2026, 'period_month': 3,
+            'unit_id': units['named']})
+        assert created.status_code == 201, created.text
+        booked = await api.post(f"/api/payments/{created.json()['id']}/book")
+        assert booked.status_code == 200, booked.text
+        rows = (await db.execute(text("""SELECT entity,identity,retention_until FROM organization_retention_plan(:org)
+            WHERE entity IN ('payment','unit')"""), w)).all()
+        until = {(row.entity, row.identity['id']): row.retention_until for row in rows}
+        # The booked payment of 2026 is retained to 2034, and the unit it names is retained to the same day with it.
+        assert until['payment', created.json()['id']] == until['unit', units['named']] == date(2034, 12, 31)
+        assert ('unit', units['unnamed']) not in until
+        await db.rollback()
+        confirmed = await api.post('/api/organizations/deletion')
+        assert confirmed.status_code == 200, confirmed.text
+        confirmed = await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})
+        assert confirmed.status_code == 200, confirmed.text
+    await db.rollback()
+    async with db.begin():
+        assert await run_deletion(db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+    assert (await db.scalar(text('SELECT unit_id::text FROM payment WHERE id=CAST(:id AS uuid)'), {'id': created.json()['id']})) == units['named']
+    assert (await db.scalar(text('SELECT count(*) FROM unit WHERE id=CAST(:id AS uuid)'), {'id': units['named']})) == 1
+
+
 @pytest.mark.parametrize('scoped', [False, True], ids=['booked', 'scope-bound-vouchers'])
 async def test_erasure_scrubs_imported_bank_dependencies_without_rewriting_vouchers(
         rent_world, reserve_erasure_db, scoped):

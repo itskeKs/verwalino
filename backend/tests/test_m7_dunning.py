@@ -1818,7 +1818,8 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
     from alembic import command
     from alembic.config import Config
     from sqlalchemy.exc import DBAPIError
-    from tests.migration_rehearsal import project_legacy_advance_modes, project_superseded_levy_allocations
+    from tests.migration_rehearsal import (
+        project_legacy_advance_modes, project_payment_units, project_superseded_levy_allocations)
 
     client, seed = isolated_batch_seed
     payload = TestT35Interest.tenant_body(seed)
@@ -1853,6 +1854,8 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                     connection.execute(text("DELETE FROM public.settlement_line WHERE line_type='RESERVE_SOLL'"))
                     connection.execute(text('ALTER TABLE public.settlement_line ENABLE TRIGGER USER'))
                     project_superseded_levy_allocations(connection)
+                    # Nor can they name the unit of a payment (#1124), which earlier tests of the session committed.
+                    project_payment_units(connection)
                     # Schemas before 0190 cannot represent a corrected ownership row (#668). Earlier tests of the session
                     # leave some (frozen evidence); they go after the levy allocations that name them.
                     connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))
@@ -1870,7 +1873,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0225"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0226"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:

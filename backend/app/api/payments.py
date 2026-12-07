@@ -69,6 +69,7 @@ class PaymentCreate(BaseModel):
     settlement_run_id: str | None = None
     reserve_cost_entry_id: uuid.UUID | None = None
     reserve_register_entry_id: uuid.UUID | None = None
+    unit_id: uuid.UUID | None = None
     note: str | None = None
 
 
@@ -86,6 +87,7 @@ class PaymentUpdate(BaseModel):
     settlement_run_id: str | None = None
     reserve_cost_entry_id: uuid.UUID | None = None
     reserve_register_entry_id: uuid.UUID | None = None
+    unit_id: uuid.UUID | None = None
     note: str | None = None
 
 
@@ -108,6 +110,7 @@ class PaymentOut(BaseModel):
     payment_type: str
     tenant_profile_id: str | None
     owner_profile_id: str | None
+    unit_id: str | None = None
     lease_agreement_id: str | None
     period_year: int | None
     period_month: int | None
@@ -192,6 +195,7 @@ def _to_out(p: Payment) -> PaymentOut:
         payment_type=p.payment_type,
         tenant_profile_id=str(p.tenant_profile_id) if p.tenant_profile_id else None,
         owner_profile_id=str(p.owner_profile_id) if p.owner_profile_id else None,
+        unit_id=str(p.unit_id) if p.unit_id else None,
         lease_agreement_id=str(p.lease_agreement_id) if p.lease_agreement_id else None,
         period_year=p.period_year,
         period_month=p.period_month,
@@ -525,6 +529,7 @@ async def create_payment(
             settlement_run_id=uuid.UUID(body.settlement_run_id) if body.settlement_run_id else None,
             reserve_cost_entry_id=body.reserve_cost_entry_id,
             reserve_register_entry_id=body.reserve_register_entry_id,
+            unit_id=body.unit_id,
             note=body.note,
         )
     except IntegrityError as exc:
@@ -548,7 +553,7 @@ async def update_payment(
     svc = PaymentService(db, auth.organization_id, auth.user_id)
     updates: dict = {}
     for field_name, value in body.model_dump(exclude_unset=True).items():
-        if value is None and field_name not in ("reserve_cost_entry_id", "reserve_register_entry_id"):
+        if value is None and field_name not in ("reserve_cost_entry_id", "reserve_register_entry_id", "unit_id"):
             continue
         if field_name == "amount":
             updates[field_name] = _dec(value, "amount")

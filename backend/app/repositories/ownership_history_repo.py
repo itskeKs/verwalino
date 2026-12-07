@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from typing import Sequence
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, select
 
 from app.models.ownership_history import OwnershipHistory
 from app.repositories.base import TenantRepository
@@ -22,6 +22,19 @@ class OwnershipHistoryRepository(TenantRepository[OwnershipHistory]):
         ).order_by(OwnershipHistory.valid_from, OwnershipHistory.id)
         result = await self._session.execute(stmt)
         return result.scalars().all()
+
+    async def ever_held(self, owner_profile_id: uuid.UUID, unit_id: uuid.UUID) -> bool:
+        """Whether the owner holds or held the unit at any time: an uncorrected row of that owner and unit exists.
+
+        A corrected row never counts (#668), and neither does its date: a seller may pay old arrears after the sale.
+        """
+        stmt = select(OwnershipHistory.id).where(
+            OwnershipHistory.organization_id == self._org_id,
+            OwnershipHistory.owner_profile_id == owner_profile_id,
+            OwnershipHistory.unit_id == unit_id,
+            OwnershipHistory.corrected_at.is_(None),
+        ).limit(1)
+        return await self._session.scalar(stmt) is not None
 
     async def owners_at_date(
         self, unit_id: uuid.UUID, target_date: date
