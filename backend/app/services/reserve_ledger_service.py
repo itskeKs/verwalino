@@ -54,11 +54,16 @@ def _raise_reserve_opening_error(exc: DBAPIError):
         raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'}) from None
 
 
-class PriorCorrectionDraft(NamedTuple):
-    """The statement whose closing balance a reserve starts with, and the draft that corrects it (issue #1117)."""
+class SourceCorrectionDraft(NamedTuple):
+    """The statement a reserve is taken from, and the draft that corrects it (issues #1117 and #1139).
+
+    `copied` tells the two ways apart: the statement of the same period whose ledger an asset report copies, or the year before
+    whose closing balance the reserve starts with.
+    """
 
     statement: Any
     draft_id: uuid.UUID
+    copied: bool
 
 
 class ReserveLedgerService:
@@ -188,16 +193,21 @@ class ReserveLedgerService:
     def _follows(prior, run):
         return prior.period_end == run.period_start - timedelta(days=1)
 
-    async def previous_correction_draft(self, run):
-        """The year before that a statement waits for: the statement whose closing balance the reserve of the draft `run`
-        starts with, when it has a correction draft; None when it has none, when the reserve copies a ledger instead, or when
-        no statement ends the day before (the ledger answers the gap). Finalizing `run` is refused while there is one (#1117)."""
+    async def source_correction_draft(self, run):
+        """The statement the reserve of the draft `run` is taken from, when it has a correction draft; None when it has none.
+
+        One function for both ways a reserve is taken from a statement (`_opening_source`): the standing statement of the same
+        period whose ledger an asset report copies (#1139), and the year before whose closing balance the reserve starts with
+        (#1117). Finalizing `run` is refused while there is one. No statement ends the day before the run starts: the ledger
+        answers the gap, so no draft is asked.
+        """
         finalized, compatible, current_id = await self._history(run)
         copied, prior = self._opening_source(run, finalized, compatible, current_id)
-        if copied is not None or prior is None or not self._follows(prior, run):
+        source = prior if copied is None else copied
+        if source is None or (copied is None and not self._follows(prior, run)):
             return None
-        draft_id = await self.repo.correction_draft_id(prior.id)
-        return PriorCorrectionDraft(prior, draft_id) if draft_id else None
+        draft_id = await self.repo.correction_draft_id(source.id)
+        return SourceCorrectionDraft(source, draft_id, copied is not None) if draft_id else None
 
     async def read(self, run):
         if run.status == 'finalized':

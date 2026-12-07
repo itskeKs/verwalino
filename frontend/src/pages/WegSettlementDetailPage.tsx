@@ -3,7 +3,7 @@ import { WegDraftDelete } from "../components/WegDraftDelete";
 import { FinancialCoverageReview } from "../components/FinancialCoverageReview";
 import { FinancialCorrectionControls, PlanSuccessorSelector } from "../components/FinancialCorrectionControls";
 import { CorrectionDraftLink } from "../components/CorrectionDraftLink";
-import { previousYearCorrectionDraft } from "../lib/correctionDraft";
+import { correctionDraftRefusal } from "../lib/correctionDraft";
 /**
  * WEG-Jahresabrechnung detail (M4): reserve inputs, compute, finalize, PDF.
  * Per-owner breakdown with Abrechnungsspitze (Ist - Soll, WEMoG) highlighted.
@@ -253,7 +253,7 @@ export function WegSettlementDetailPage() {
     } catch (err) {
       if (pageGeneration.current === current) {
         setActionError(err instanceof ApiError ? err.message : String(err));
-        setCorrectionDraft(previousYearCorrectionDraft(err));
+        setCorrectionDraft(correctionDraftRefusal(err));
         if (err instanceof ApiError) noteCostPayments(err);
       }
     } finally {
