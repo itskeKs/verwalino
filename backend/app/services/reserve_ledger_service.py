@@ -719,8 +719,8 @@ class ReserveLedgerService:
 
         The net funding of the cost chain (`reserve_funded_amount`, which counts the entries of every run) does not fall below
         0,00 EUR, so that a positive Sonstige Korrektur that relies on an Entnahmekorrektur or a negative one is taken back
-        first, and does not rise above the gross amount of the chain's current cost entry. `guard_reserve_ledger()` decides the
-        same with the same codes.
+        first, and does not rise above the gross amount the entry was checked against (`take_back_gross_limit`: the larger of the
+        item it names and the item that counts now). `guard_reserve_ledger()` decides the same with the same codes.
         """
         funded = await self.repo.funded_amount(original.cost_entry_id)
         delta = -amount if original.component == 'ADJUSTMENT' else amount
@@ -728,7 +728,7 @@ class ReserveLedgerService:
             return {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS',
                 'message': f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({_euro(-(funded + delta))}) '
                     'übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.'}
-        gross = await self.repo.current_cost_gross(original.cost_entry_id) if delta > ZERO else None
+        gross = await self.repo.take_back_gross_limit(original.cost_entry_id) if delta > ZERO else None
         if gross is not None and funded + delta > gross:
             return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
                 'message': f'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {_euro(gross - funded)} '

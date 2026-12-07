@@ -1923,8 +1923,11 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   (422 `RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS`: “Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €)
   übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.”, so a positive Sonstige Korrektur
   or a negative one that relies on an Entnahmekorrektur of the same Kostenbeleg, also of another run, is taken back first) and does
-  not rise above the gross amount of the chain's countable cost entry, its last confirmed item (422 `RESERVE_PAYOUT_EVIDENCE_REQUIRED`: “Die
-  Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {Betrag} als Rücklagenentnahme zuordnen.”). A
+  not rise above the gross amount the entry was checked against, the larger of the gross amount of the Kostenbeleg item the entry
+  names and that of the chain's countable cost entry, its last confirmed item (422 `RESERVE_PAYOUT_EVIDENCE_REQUIRED`: “Die
+  Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {Betrag} als Rücklagenentnahme zuordnen.”); a
+  correction of the Kostenbeleg's gross amount after the entries, which retains the existing bookings, therefore never leaves an
+  Entnahmekorrektur and the positive Sonstige Korrektur that relies on it each refusing the take-back of the other. A
   Zuführungskorrektur relies on nothing and nothing relies on it: its take-back is the full reduction above, and
   `.../reduce` stays the partial change and the restoration of a Zuführungskorrektur alone. The service refuses before the guard,
   with the same codes: an entry that is not the draft's (409 `RESERVE_PERIOD_FINALIZED`: “Diese Korrektur gehört zu einer

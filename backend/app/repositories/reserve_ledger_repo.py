@@ -192,17 +192,18 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         finally:
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
-    async def current_cost_gross(self, cost_id):
-        """The gross amount of the countable item of the cost chain `cost_id` belongs to (`cost_chain`, #991); None where nothing counts.
+    async def take_back_gross_limit(self, cost_id):
+        """The gross amount a take-back may lift the funding of the cost chain `cost_id` belongs to up to; None where nothing counts.
 
-        The countable item is the last confirmed one, so that an entry written against a cost entry that was corrected since
-        answers to the item that stands now. `guard_reserve_ledger()` (0227) reads the same rule from its own frozen copy.
+        The gross amount the entry was checked against: the larger of the item `cost_id` names, where the entry was written, and the
+        countable item of the chain (`cost_chain`, #991), the last confirmed one. A correction of the gross amount that came after the
+        entry cannot trap it. `guard_reserve_ledger()` (0227) decides the same, reading the countable item from its own frozen copy.
         """
         counted = (await CostEntryRepository(self._session, self._org_id).counted_entry_ids([cost_id])).get(cost_id)
         if counted is None:
             return None
-        return await self._session.scalar(select(CostEntry.gross_amount).where(
-            CostEntry.organization_id == self._org_id, CostEntry.id == counted))
+        return await self._session.scalar(select(func.max(CostEntry.gross_amount)).where(
+            CostEntry.organization_id == self._org_id, CostEntry.id.in_((counted, cost_id))))
 
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,

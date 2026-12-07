@@ -400,8 +400,8 @@ async def test_a_draft_that_was_never_finalized_is_not_a_correction_draft(client
 # ---------------------------------------------------------------------------
 # Which statement is the year before: the reserve's prior, on rows (issue rows (d) and (e), chains, scopes)
 # ---------------------------------------------------------------------------
-async def partial_scope(session, ids):
-    """A Teil-Abrechnungskreis (not the whole property) of the property: its own reserve."""
+async def partial_scope(session, ids, capabilities=('read', 'prepare', 'approve')):
+    """A Teil-Abrechnungskreis (not the whole property) of the property: its own reserve; the administrator holds `capabilities` on it."""
     ids['partial'] = uuid.uuid4()
     await session.execute(text("""INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,
         origin,created_by) VALUES (:partial,:org,:property,'WEG','Reserve scope partial','2020-01-01',false,'REVIEWED',:actor)"""), ids)
@@ -409,7 +409,7 @@ async def partial_scope(session, ids):
     await session.execute(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,'7','WOHNUNG')"), ids)
     await session.execute(text("INSERT INTO accounting_scope_unit(organization_id,scope_id,unit_id,property_id) VALUES (:org,:partial,:unit,:property)"), ids)
     await session.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
-        VALUES (:org,:partial,:actor,ARRAY['read','prepare','approve'],:actor,'Reviewed team assignment')"""), ids)
+        VALUES (:org,:partial,:actor,CAST(:capabilities AS text[]),:actor,'Reviewed team assignment')"""), {**ids, 'capabilities': list(capabilities)})
 
 
 # Rows: the chains (states root first, scope, kind, period), then the run that is finalized (kind, scope, period) and what it is

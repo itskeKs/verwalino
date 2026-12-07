@@ -19,7 +19,9 @@ untouched. After this revision a counter-entry (`reverses_entry_id`) is accepted
   skipped for such a row). A counter-entry of an entry that is taken back to zero is refused (`reserve_correction_already_zero`).
   The funding invariants of the cost chain stay, through `reserve_funded_amount()` (0149), which counts the entries of every run:
   the net funding of the chain does not fall below 0,00 EUR (`reserve_adjustment_exceeds_withdrawals`) and does not rise above the
-  gross amount of the chain's countable cost entry, its last confirmed item (`reserve_payout_evidence_required`).
+  gross amount the entry was checked against (`reserve_payout_evidence_required`): the larger of the gross amount of the item the
+  entry names and that of the chain's countable cost entry, its last confirmed item. A later correction of the Kostenbeleg's gross
+  amount therefore cannot leave a withdrawal and the positive correction that relies on it each refusing the take-back of the other.
 * the **unit contribution** counter-entry is checked as before (cap, remaining amount, restoration).
 
 The audit event of a take-back is `reserve.override_reversed`. Its `payload_diff.reason` is a copy of the entry's reason, like that of
@@ -133,7 +135,9 @@ REPLACEMENTS = {
             WHERE c.organization_id=NEW.organization_id
           ) SELECT min(c.gross_amount) INTO gross FROM public.cost_entry c
             WHERE c.organization_id=NEW.organization_id AND c.id IN (SELECT id FROM cost_chain) AND {COUNTABLE};
-          IF gross IS NOT NULL AND funded+delta>gross THEN
+          -- The gross amount the entry was checked against: the item it names or the item that counts now, the larger of the two,
+          -- so that a correction of the gross amount after the entry cannot trap it (a take-back restores what it was written under).
+          IF gross IS NOT NULL AND funded+delta>GREATEST(gross,cost.gross_amount) THEN
             RAISE EXCEPTION 'Reserve take-back would exceed the confirmed cost amount'
               USING ERRCODE='23514',CONSTRAINT='reserve_payout_evidence_required'; END IF;
         END IF;
