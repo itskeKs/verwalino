@@ -1097,12 +1097,13 @@ Abrechnungskreis cut) is refused at issue the same way: it stays a draft with bo
 The sentence says only what is always true, that the draft and the account disagree, never that something changed since
 the draft was made: „Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 01/2026 700,00 €, im
 Mietkonto sind dafür 400,00 € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“ A draft without an
-Abrechnungskreis stores no period, so its sentence ends with one more sentence, „Wählen Sie dabei als Zeitraum ganze
-Monate.“; a draft with an Abrechnungskreis does not get it. Where nothing can be assigned to make the same draft
+Abrechnungskreis that was made before it stored its period (#1070) is read over whole calendar years, so its sentence
+ends with one more sentence, „Wählen Sie dabei als Zeitraum ganze Monate.“; a draft that stores its period (every
+draft made since, with or without an Abrechnungskreis) does not get it. Where nothing can be assigned to make the same draft
 issuable, the sentence asks for a new draft: when the lease account holds no single position for an item,
 „Die Mahnung stimmt nicht mit dem Mietkonto überein: Sie fordert für Kaltmiete 02/2026 700,00 €, dafür gibt es im
 Mietkonto keine eindeutige Position. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“
-(`dunning_item_missing`, with the whole-months sentence for a draft without an Abrechnungskreis), and when a draft
+(`dunning_item_missing`, with the whole-months sentence for a draft made before its period was stored), and when a draft
 made without an Abrechnungskreis can no longer be read, „Dieser Entwurf wurde ohne Abrechnungskreis angelegt, seine Zahlungen lassen
 sich jetzt aber nicht mehr sicher lesen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“
 (`dunning_scope_required`). While an input of the property has no Abrechnungskreis, the banner shows the sentence of that
@@ -1126,7 +1127,8 @@ above.
 
 Synthetic January rent of 700,00 EUR with a draft made without an Abrechnungskreis and 300,00 EUR paid after it, and a
 second lease whose February draft (also without an Abrechnungskreis) was made before the lease ended, from the shared
-test database; both banners end with the sentence about whole months:
+test database, taken before #1070 stored the period of such a draft (the draft was then read over whole
+calendar years), so both banners end with the sentence about whole months, which only a draft made before that carries now:
 
 | Draft refused at issue | 1280 px | 360 px |
 |---|---|---|

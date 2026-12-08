@@ -80,6 +80,26 @@ def project_reserve_take_backs(connection):
         END $$"""))
 
 
+def project_dunning_periods(connection):
+    """Clear the stored period of the dunning notices that the 0228 downgrade refuses to discard (#1070), for a rollback-only projection.
+
+    Schemas before 0228 cannot hold `dunning_notice.period_start` and `period_end`. The downgrade writes the period of an
+    open owner draft back as the key `0227`'s code read and refuses while any other notice holds one: an issued notice, a
+    cancelled draft, a tenant draft. Earlier scenarios of a session commit such notices; the caller rolls the change back.
+    The open owner drafts stay, so that the chain carries their period down and up again.
+    """
+    connection.execute(text("""
+        DO $$ DECLARE previous text := current_setting('row_security'); BEGIN
+          PERFORM set_config('row_security', 'off', true);
+          ALTER TABLE public.dunning_notice DISABLE TRIGGER USER;
+          UPDATE public.dunning_notice SET period_start = NULL, period_end = NULL
+            WHERE period_start IS NOT NULL AND NOT (status = 'draft' AND cancelled_at IS NULL
+              AND owner_profile_id IS NOT NULL AND COALESCE(jsonb_typeof(included_items->0), '') = 'object');
+          ALTER TABLE public.dunning_notice ENABLE TRIGGER USER;
+          PERFORM set_config('row_security', previous, true);
+        END $$"""))
+
+
 def project_superseded_levy_allocations(connection):
     """Drop the superseded special levy allocations and their markers for a rollback-only historical projection.
 
