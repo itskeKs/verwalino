@@ -895,7 +895,8 @@ class WegSettlementService:
         record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
             run.property_id, run.period_start, run.period_end, previous=previous,
             unit_owners=await coverage.unit_owners(run), plan_soll=dated_plan_soll(shares),
-            scope_id=scope.id if scope is not None else None, mandate_id=run.management_mandate_id, run_id=run.id)
+            scope_id=scope.id if scope is not None else None, mandate_id=run.management_mandate_id, run_id=run.id,
+            ledger_entries=ledger['entries'])
         # The payment amount reads booked ledger truth, never a manual declaration.
         booked = await self.derive_paid_advances(
             run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, record=record, run_id=run.id)
