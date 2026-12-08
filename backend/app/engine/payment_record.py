@@ -50,7 +50,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
@@ -89,10 +89,26 @@ class PaymentRecord:
     """The entries in a fixed order (owner, type, value date, booking time, id; rounding last) and who paid.
 
     `payers` are the owners a statement names because of their payments (the roster of a statement).
+
+    What the reserve ledger of the statement reads besides (#1120, `app.engine.reserve_ledger.record_ledger`), never frozen as
+    such (the ledger rows freeze what it books): `pinned`, the movements whose entries take the parts of their unit from the other
+    statements (their `out` is booked by a row of its own); `counters`, the late rows of older ledgers it counters, and `kept`,
+    those of the member it replaces that it keeps (`Placement.counters`, `Placement.kept`); `holders`, the standing older
+    statements that hold a movement it counts, or the payment of a Storno it counts; `in_full`, the owners credited in full (#917);
+    `counted`, every movement it counts (its period is the target, or its chain keeps it), with a cash or without one; `lam`, the
+    reserve cash of each Hausgeld payment and Storno that its `out` was computed with (None: unassigned), set by the reader of the
+    database (`WegPaymentYearRepository.payment_record`).
     """
 
     entries: tuple[RecordEntry, ...] = ()
     payers: frozenset[uuid.UUID] = frozenset()
+    pinned: frozenset[uuid.UUID] = frozenset()
+    counters: tuple = ()
+    kept: tuple = ()
+    holders: Mapping = field(default_factory=dict)
+    in_full: frozenset[uuid.UUID] = frozenset()
+    counted: frozenset[uuid.UUID] = frozenset()
+    lam: Mapping = field(default_factory=dict)
 
     def paid_by_owner(self) -> dict[uuid.UUID, Decimal]:
         return _sum_by_owner(self.entries, "paid")
@@ -379,13 +395,18 @@ def build_payment_record(
 
     entries: list[RecordEntry] = []
     payers: set[uuid.UUID] = set()
+    pinned: set[uuid.UUID] = set()
+    credited_in_full: set[uuid.UUID] = set()
     for owner_id in sorted(set(keyed_by_owner) | (legacy.payers if legacy is not None else set()), key=str):
         soll = plan_soll.get(owner_id)
         in_full = reserve_credited_in_full(
             holds_unit=unit_owners.get(owner_id, False), ever_owned=owner_id in unit_owners,
             plan_soll=soll if soll is not None else ZERO)
+        if in_full:
+            credited_in_full.add(owner_id)
         keyed = sorted(keyed_by_owner.get(owner_id, []), key=lambda item: item[0])
         pins, marks = _pins(placement, [entry for _, entry in keyed], by_id, take_backs)
+        pinned |= marks
         mine = _with_split(keyed, pins, marks, soll, in_full, planned.get(owner_id, ZERO), lam, by_id)
         entries.extend(mine)
         if previous is None:
@@ -399,7 +420,11 @@ def build_payment_record(
                        or sum((e.levy for e in mine), ZERO) != 0 or (in_full and owner_id in legacy.payers))
         if settles:
             payers.add(owner_id)
-    return PaymentRecord(tuple(entries), frozenset(payers))
+    counted = placement.counted_ids | {e.movement_id for e in entries if e.movement_id is not None}
+    looked_at = counted | {by_id[m].reverses_id for m in counted if by_id[m].reverses_id in by_id}
+    holders = {m: tuple(found) for m in looked_at if (found := placement.older_holders(by_id[m]))}
+    return PaymentRecord(tuple(entries), frozenset(payers), frozenset(pinned), tuple(placement.counters(entries, pinned)),
+                         tuple(placement.kept()), holders, frozenset(credited_in_full), frozenset(counted))
 
 
 def _pins(placement: Placement, entries: list[RecordEntry], by_id, take_backs) -> tuple[dict, set]:
@@ -530,7 +555,8 @@ def exactly_once(
     """
     held = holdings or (lambda x: x.cash_of)
     standing = list(standing)
-    movements = [m for m in movements if m.status == "booked" and m.payment_type in TYPES and m.owner_profile_id is not None]
+    every = [m for m in movements if m.status == "booked"]
+    movements = [m for m in every if m.payment_type in TYPES and m.owner_profile_id is not None]
     by_id = {m.id: m for m in movements}
     touched = {e.movement_id for x in standing if x.placed for e in x.entries or () if e.movement_id is not None}
     checked = touched if settled is None else set(settled) & {m.id for m in movements}
@@ -558,6 +584,45 @@ def exactly_once(
                                       f"{frozen.get(owner, ZERO)}, its record sums to {sums.get(owner, ZERO)}")
     if reader is not None:
         violations += _parts_violations(movements, standing, checked, held, reader, late_out)
+        violations += _ledger_violations(every, standing, checked, reader)
+    return violations
+
+
+def _ledger_violations(movements, standing, checked, reader: Placement) -> list[str]:
+    """The ledger half of `exactly_once` (#1120): on every movement that a statement of the new engine counts, holds or lists in
+    its ledger, the standing ledgers list its reserve cash `λ` once between them (a withdrawal its amount, a share its amount, a
+    Hausgeld payment its reserve part, a Sonderzahlung nothing, a Storno the negated `λ` of its payment); per owner what the
+    ledgers of the new engine took out of the reserve for his shares (the split rows and the rows of pinned entries; not the
+    counter-entries and the kept rows) is the `out` of his entries there."""
+    violations = []
+    placed = [x for x in standing if x.placed and x.ledger is not None]
+    by_id = {m.id: m for m in movements}
+    listed = {m for x in placed for m, amount in x.ledger.cash.items() if amount}
+
+    def lam(movement) -> Decimal:
+        if movement.payment_type == HAUSGELD:
+            return reader.lam_of(movement.id)
+        return ZERO if movement.payment_type == LEVY else _signed(movement)
+
+    for movement_id in sorted((set(checked) | listed) & set(by_id), key=str):
+        total = sum((x.ledger.cash.get(movement_id, ZERO) for x in standing if x.ledger is not None), ZERO)
+        if total != lam(by_id[movement_id]):
+            violations.append(f"movement {movement_id} is listed {total} by the standing ledgers, not its reserve cash "
+                              f"{lam(by_id[movement_id])}")
+    booked: dict[uuid.UUID, Decimal] = defaultdict(lambda: ZERO)
+    outs: dict[uuid.UUID, Decimal] = defaultdict(lambda: ZERO)
+    for x in placed:
+        for owner, taken in x.ledger.split.items():
+            booked[owner] += taken
+        for movement_id, taken in x.ledger.pinned.items():
+            if movement_id in by_id:
+                booked[by_id[movement_id].owner_profile_id] += taken
+        for entry in x.entries or ():
+            outs[entry.owner_profile_id] += entry.out or ZERO
+    for owner in sorted(set(booked) | set(outs), key=str):
+        if booked[owner] != outs[owner]:
+            violations.append(f"owner {owner}: the ledgers of the new engine took {booked[owner]} out of the reserve, the entries "
+                              f"say {outs[owner]}")
     return violations
 
 
@@ -685,6 +750,16 @@ def oracle(statement: Statement, reader: Placement) -> list[str]:
         paid_got = sum((e.paid for e in shares), ZERO)
         out_got = sum((e.out for e in shares), ZERO)
         year = statement.period_start.year
+        if statement.ledger is not None:
+            # the ledger books that `out` as the owner's own split row, and each pinned entry's `out` as a row of its own (#1120)
+            split = statement.ledger.split.get(owner, ZERO)
+            if split != out_expected:
+                found.append(f"statement {year} owner {owner}: the split row takes {split} out of the reserve, the split rule "
+                             f"gives {out_expected}")
+            for e in mine:
+                if e.movement_id in pinned and statement.ledger.pinned.get(e.movement_id, ZERO) != e.out:
+                    found.append(f"statement {year} owner {owner}: the row of the pinned entry {e.movement_id} takes "
+                                 f"{statement.ledger.pinned.get(e.movement_id, ZERO)} out of the reserve, its out is {e.out}")
         if paid_got != paid_expected:
             found.append(f"statement {year} owner {owner}: the shares are paid {paid_got}, the split rule gives {paid_expected}")
         if out_got != out_expected:

@@ -94,7 +94,7 @@ from app.services.settlement_service import WEG_PERIOD_CONFLICT, SettlementPerio
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
 
-ENGINE_VERSION = "m4.18.0"
+ENGINE_VERSION = "m4.19.0"
 
 DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SOURCE_ACCESS_REQUIRED': 'Zum Löschen dieses Entwurfs benötigen Sie Zugriff auf alle Finanzquellen des Objekts.',
@@ -253,6 +253,11 @@ class AssetReportInputs:
     bank_balances: list[BankBalanceEntry] | None = None
     receivables: list[AssetItemEntry] | None = None
     payables: list[AssetItemEntry] | None = None
+
+
+def _euro_text(amount: Decimal) -> str:
+    """An amount as the statement writes it: „1.234,50 €“, with its sign."""
+    return format(amount, ',.2f').translate(str.maketrans({',': '.', '.': ','})) + ' €'
 
 
 class WegSettlementService:
@@ -450,7 +455,7 @@ class WegSettlementService:
         inp, result = await self._compute_weg_engine(run, extras)
 
         await self._lines.delete_for_run(run.id)
-        await self._write_weg_lines(run, result)
+        await self._write_weg_lines(run, result, inp.reserve_ledger)
 
         run.engine_version = ENGINE_VERSION
         run.snapshot_payload = {**build_weg_snapshot_payload(inp, result), "financial_input_coverage": coverage}
@@ -493,7 +498,7 @@ class WegSettlementService:
         sha = sha256_hex(canonical_json(payload))
 
         await self._lines.delete_for_run(run.id)
-        await self._write_weg_lines(run, result)
+        await self._write_weg_lines(run, result, inp.reserve_ledger)
 
         now = datetime.now(timezone.utc)
         run.engine_version = ENGINE_VERSION
@@ -861,7 +866,9 @@ class WegSettlementService:
         if plan is None:
             raise HTTPException(404, "Economic plan not found")
         reserves = ReserveLedgerService(self._session, self._org_id, self._user_id)
-        ledger = await reserves.read(run)
+        # The reserve ledger is computed from the payment record (#1120): one record, which the ledger, the paid Hausgeld, the
+        # levy figures and the frozen snapshot all read (#1062).
+        ledger, record = await reserves.read_with_record(run)
         if not ledger['frozen']:
             await reserves.require_contribution_backing(run)
         if any(row['kind'] == 'UNASSIGNED' for row in ledger['entries']):
@@ -887,16 +894,14 @@ class WegSettlementService:
         provided_owners = [str(p.owner_profile_id) for p in extras.paid_advances]
         if set(provided_owners) != expected_owners or len(provided_owners) != len(set(provided_owners)):
             incomplete("owner_payment_coverage_missing", "paid_advances")
-        # The payments and Stornos the statement counts: one record, which the paid Hausgeld, the levy figures and the
-        # frozen snapshot all read (#1062).
         scope = await reserves.repo.current_scope(run)
         previous = await self._previous_assigned_month_statement(
             run.property_id, scope.id if scope is not None else None, run.period_start)
-        record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
-            run.property_id, run.period_start, run.period_end, previous=previous,
-            unit_owners=await coverage.unit_owners(run), plan_soll=dated_plan_soll(shares),
-            scope_id=scope.id if scope is not None else None, mandate_id=run.management_mandate_id, run_id=run.id,
-            ledger_entries=ledger['entries'])
+        if record is None:      # a frozen ledger: the record is read afresh
+            record = await WegPaymentYearRepository(self._session, self._org_id).payment_record(
+                run.property_id, run.period_start, run.period_end, previous=previous,
+                unit_owners=await coverage.unit_owners(run), plan_soll=dated_plan_soll(shares),
+                scope_id=scope.id if scope is not None else None, mandate_id=run.management_mandate_id, run_id=run.id)
         # The payment amount reads booked ledger truth, never a manual declaration.
         booked = await self.derive_paid_advances(
             run.economic_plan_id, run.period_start.year, run.period_start, run.period_end, record=record, run_id=run.id)
@@ -1074,7 +1079,7 @@ class WegSettlementService:
             OwnerAdvanceInput(owner_profile_id=uuid.UUID(owner_id), plan_advance_total=levy_paid[uuid.UUID(owner_id)])
             for owner_id in owners if levy_paid.get(uuid.UUID(owner_id)))
 
-    async def _write_weg_lines(self, run: SettlementRun, result: WegResult) -> None:
+    async def _write_weg_lines(self, run: SettlementRun, result: WegResult, ledger: dict | None = None) -> None:
         sort = 0
         for owner in sorted(result.owners, key=lambda o: str(o.owner_profile_id)):
             # Per-cost-position lines for this owner.
@@ -1129,9 +1134,14 @@ class WegSettlementService:
 
         # Object-wide reserve development lines (addressee NULL).
         dev = result.reserve
+        # The opening is the sum of the standing statements before this one (#1120): where a correction of an earlier year changed
+        # it after the year before was finalized, the note names the difference (a line type of its own would need a migration).
+        corrections = Decimal((ledger or {}).get('opening_corrections') or '0.00')
         self._session.add(self._line(run, None, "RESERVE_OPENING",
                                      "Erhaltungsruecklage Anfangsbestand", dev.opening_balance, sort,
-                                     note="Anfangsbestand laut Rücklagenbuch")); sort += 1
+                                     note="Anfangsbestand laut Rücklagenbuch" + (
+                                         f"; darin Anpassung aus Korrekturen früherer Abrechnungen: {_euro_text(corrections)}"
+                                         if corrections else ""))); sort += 1
         if dev.late_cash_total:
             self._session.add(self._line(run, None, 'RESERVE_LATE_CASH', 'Nachträgliche Buchungen zum abgeschlossenen Jahr',
                                          dev.late_cash_total, sort, note='Rücklagenbuch · ursprüngliche Wertstellung')); sort += 1

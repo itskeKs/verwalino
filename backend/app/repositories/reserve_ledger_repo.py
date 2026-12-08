@@ -126,28 +126,58 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             result.setdefault(payment, set()).add(str(unit))
         return result
 
-    async def finalized(self, run):
-        """The standing statements of the property up to the run's period end, each with its accounting scope (#1067).
+    async def finalized(self, run, guard_end=None):
+        """The standing statements of the property, each with its accounting scope (#1067), any period: the ledger of the
+        record reads what the later ones list too (#1120).
 
         A statement stands while its correction is a draft (`weg_statement_chain.standing`), and of two chains of one
-        period in one scope only the one finalized first counts (`weg_statement_chain.counting`).
+        period in one scope only the one finalized first counts (`weg_statement_chain.counting`). The actor must be able to
+        read the history up to `guard_end` (default: the run's period end); the caller keeps what belongs to its reserve.
         """
         # Prior-year scopes need their own live read grant, independently of the
         # selected computation scope. The narrow DB helper fails on hidden history.
         previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
         await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
         await self._session.execute(text('SELECT reserve_history_access(:org,:property,:end)'),
-            {'org': self._org_id, 'property': run.property_id, 'end': run.period_end})
+            {'org': self._org_id, 'property': run.property_id, 'end': guard_end or run.period_end})
         rows = list((await self._session.execute(select(SettlementRun, AccountingScope)
             .outerjoin(AccountingScopeBinding, (AccountingScopeBinding.organization_id == SettlementRun.organization_id)
                        & (AccountingScopeBinding.settlement_run_id == SettlementRun.id))
             .outerjoin(AccountingScope, (AccountingScope.organization_id == SettlementRun.organization_id)
                        & (AccountingScope.id == AccountingScopeBinding.scope_id)).where(
             SettlementRun.organization_id == self._org_id, SettlementRun.property_id == run.property_id,
-            standing(), counting(), SettlementRun.period_end <= run.period_end)
+            standing(), counting())
             .order_by(SettlementRun.period_end.desc(), SettlementRun.run_type.desc(), SettlementRun.id))).all())
         await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
         return rows
+
+    async def chain_members(self, run_ids):
+        """The finalized members of the chain of each run, oldest first: {run id: [(finalized_at, created_at, closing balance,
+        the run)]} (#1120: the root a late withdrawal is measured against, the member that stood when a later year was
+        finalized). A run's predecessor is the run whose `superseded_by_id` names it."""
+        ids = list(run_ids)
+        if not ids:
+            return {}
+        previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+        await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+        try:
+            found = (await self._session.execute(text(
+                "WITH RECURSIVE chain(head, id) AS ("
+                "  SELECT r.id, r.id FROM settlement_run r WHERE r.organization_id=:org AND r.id = ANY(:ids)"
+                "  UNION SELECT c.head, p.id FROM chain c JOIN settlement_run p"
+                "    ON p.organization_id=:org AND p.superseded_by_id=c.id) "
+                "SELECT c.head, r.id FROM chain c JOIN settlement_run r ON r.organization_id=:org AND r.id=c.id "
+                "WHERE r.status='finalized'"), {'org': self._org_id, 'ids': ids})).all()
+            runs = {run.id: run for run in (await self._session.scalars(select(SettlementRun).where(
+                SettlementRun.organization_id == self._org_id, SettlementRun.id.in_({row.id for row in found})))).all()}
+        finally:
+            await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
+        members = {}
+        for head, member in found:
+            run = runs.get(member)
+            if run is not None:
+                members.setdefault(head, []).append(run)
+        return {head: sorted(chain, key=lambda r: (r.finalized_at, str(r.id))) for head, chain in members.items()}
 
     async def correction_draft_id(self, statement_id):
         """The correction draft of the standing statement `statement_id`, None where it has none (`weg_statement_chain`, #1117).

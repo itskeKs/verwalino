@@ -71,6 +71,9 @@ REMAINDER = "remainder"
 # its payment overview, or one late booking holds several payments in one amount; and R4, a pair that a correction of an
 # older chain holds by its own rule while an older statement's part of it cannot be read.
 PARTS, ROW, PENDING = "parts", "row", "pending"
+# Why the reserve ledger of the record cannot be built on an older ledger (#1120): R2, a movement listed twice or not at all, and
+# R3, an opening that does not meet the closing of the year before.
+LISTED, OPENING = "listed", "opening"
 NETTED, KEPT, TAKEN_BACK = "netted", "kept", "taken_back"
 
 Period = tuple[date, "date | None"]    # (start, end); the end is None for a period that no statement names
@@ -110,6 +113,14 @@ class Ledger:
     split rows dated the end of an earlier period, (owner, that day, what the row took out of the reserve: negative for a row that
     puts something back) and `late_listed` the payments it listed as late cash (`LATE_CASH` rows of a Hausgeld payment or a
     share).
+
+    What the ledger of the record reads besides (#1120, `app.engine.reserve_ledger.record_ledger`): `cash`, the reserve effect of
+    its rows naming a movement (`payment_id`; a withdrawal row lowers the reserve), summed per movement, withdrawals included;
+    `pinned`, what its rows of pinned entries took out of the reserve per movement (an m4.19.0 ledger); `countered`, the late
+    rows its counter-entries counter, each (owner, the day of the row, the payment of its unit, the end of the period of the
+    statement whose ledger holds the row); `kept`, the late rows of an
+    older member that an m4.19.0 correction kept because another chain counters them, (owner, day, the payment of the unit,
+    what the row took out); `opening` and `closing`, its balances.
     """
 
     lam: Mapping[uuid.UUID, Decimal] = field(default_factory=dict)
@@ -117,6 +128,12 @@ class Ledger:
     split: Mapping[uuid.UUID, Decimal] = field(default_factory=dict)
     late: tuple[tuple[uuid.UUID, date, Decimal], ...] = ()
     late_listed: frozenset[uuid.UUID] = frozenset()
+    cash: Mapping[uuid.UUID, Decimal] = field(default_factory=dict)
+    pinned: Mapping[uuid.UUID, Decimal] = field(default_factory=dict)
+    countered: frozenset[tuple[uuid.UUID, date, uuid.UUID, date]] = frozenset()
+    kept: tuple[tuple[uuid.UUID, date, uuid.UUID, Decimal], ...] = ()
+    opening: Decimal = ZERO
+    closing: Decimal = ZERO
 
 
 @dataclass(frozen=True, eq=False)
@@ -489,16 +506,18 @@ class Placement:
 
     def relied(self, movement, older: Statement) -> bool:
         """Another chain relied on the older member `older` counting the movement: a member of a standing chain of another
-        period, finalized after it, counted the movement in its own period (m4.19.0: its target as of its finalization, and
-        that chain's standing statement holds less than all of it; older: the transition year that read `older` and left
-        the movement out)."""
+        period, finalized after it, counted the movement in its own period (m4.19.0: its target as of its finalization;
+        older: the transition year that read `older` and left the movement out), and that chain's standing statement does not
+        hold all of it itself: one that froze a record (m4.18.0 and later) holds less than all of it, an older one left it out
+        as well (#1120: a record of m4.18.0 that took the Storno back against that credit relies on it as the transition year
+        before it did)."""
         for period, chain_members in self.members.items():
             if period == older.period:
                 continue
             standing = self.standing(period)
             if standing is None:
                 continue
-            if standing.placed:
+            if standing.has_record:
                 if abs(standing.cash_of.get(movement.id, ZERO)) >= abs(signed(movement)):
                     continue
             elif not self.left_out(standing, older, movement):
@@ -614,6 +633,10 @@ class Placement:
                 payment = self.rows.get(movement.reverses_id)
                 payment_held = held.get(payment.id) if payment is not None and payment.id in held else (
                     self.held_by_others(payment, others) if payment is not None else ZERO)
+                if payment is not None and (payment_held * signed(payment) < 0 or abs(payment_held) > abs(signed(payment))):
+                    # R2 (#1120): older statements hold the payment more than once (an older correction counted again what a
+                    # later year had carried); the take-back would net a double listing, so the older record is corrected first
+                    raise RecordRefusal(R1, self._holder(payment, others), owner_id=movement.owner_profile_id, reason=LISTED)
                 remainder = -(payment_held + cash.get(movement.reverses_id, ZERO)) - held[movement.id]
             if remainder != 0 and (remainder * mine < 0 or abs(remainder) > abs(mine)):
                 raise RecordRefusal(R6, self._holder(movement, others), field=(
@@ -622,6 +645,11 @@ class Placement:
             if remainder != 0:
                 cash[movement.id] = remainder
         return cash, held
+
+    @property
+    def counted_ids(self) -> set[uuid.UUID]:
+        """The movements this statement counts (`counted`), as `cash` found them, a zero remainder included."""
+        return set(self._counted_ids)
 
     def _holder(self, movement, others: Sequence[Statement]) -> Statement:
         """The statement that holds the movement of a remainder outside `[0, s]`: the newest older one (any, if none is)."""
@@ -776,9 +804,10 @@ class Placement:
         shares = [i for i in mine if i[2] == RESERVE and i[3] != NETTED and i[4] != 0]
         return len(shares) > 1 and any(self._take_back(i[1], i[3], i[4]) for i in shares)
 
-    def late_attribution(self, statement: Statement) -> list[tuple[uuid.UUID, frozenset, Decimal]]:
+    def late_attribution(self, statement: Statement) -> list[tuple[uuid.UUID, frozenset, Decimal, Period]]:
         """The late split rows of an older ledger, each attributed to the late bookings of that owner dated in the period it
-        corrects that the same ledger listed: (owner, the payments it listed, what the rows took out of the reserve, summed)."""
+        corrects that the same ledger listed: (owner, the payments it listed, what the rows took out of the reserve, summed, that
+        period)."""
         key = id(statement)
         if key not in self._late_cache:
             found: dict[tuple, Decimal] = {}
@@ -790,7 +819,7 @@ class Placement:
             self._late_cache[key] = [
                 (owner, frozenset(m.id for m in self.rows.values()
                                   if m.owner_profile_id == owner and m.payment_type in (HAUSGELD, RESERVE) and m.id in listed
-                                  and period[0] <= m.value_date <= period[1]), amount)
+                                  and period[0] <= m.value_date <= period[1]), amount, period)
                 for (owner, period), amount in found.items()]
         return self._late_cache[key]
 
@@ -831,7 +860,7 @@ class Placement:
                             self.amount(x, movement)
                         except RecordRefusal as refusal:
                             raise Unknown(refusal) from None
-                for late_owner, listed, amount in (self.late_attribution(x) if rows and not self.froze_parts(x) else ()):
+                for late_owner, listed, amount, _ in (self.late_attribution(x) if rows and not self.froze_parts(x) else ()):
                     if late_owner == owner and listed & unit:
                         if not listed <= unit:
                             raise Unknown(RecordRefusal(R1, x, owner_id=owner, reason=ROW))
@@ -994,4 +1023,99 @@ class Placement:
                 raise unknown.refusal from None
             if parts[0] or parts[1]:
                 found[storno.id] = parts
+        return found
+
+    # ------------------------------------------------------------------ counter-entries (#1120)
+    def _period_ending(self, day: date) -> Period:
+        return next((p for p in self.periods if p[1] == day), (date.min, day))
+
+    def _late_rows(self, statement: Statement) -> list[tuple[uuid.UUID, frozenset, Decimal, Period]]:
+        """The late split rows a statement's ledger holds, attributed to the movements they belong to: an older ledger's rows as
+        `late_attribution` gives them, an m4.19.0 ledger's the rows of an older member it kept (`Ledger.kept`, one unit each)."""
+        if not statement.placed:
+            return self.late_attribution(statement)
+        kept = statement.ledger.kept if statement.ledger is not None else ()
+        return [(owner, self.unit_of(self.rows[payment]) if payment in self.rows else frozenset({payment}), taken,
+                 self._period_ending(day)) for owner, day, payment, taken in kept]
+
+    def _payment_of(self, unit: frozenset[uuid.UUID]) -> uuid.UUID:
+        """The payment of a unit (the movement that reverses none); a unit of an unknown movement is named by its smallest id."""
+        return next((m for m in sorted(unit, key=str) if m in self.rows and self.rows[m].reverses_id is None), min(unit, key=str))
+
+    def _countered(self) -> set[tuple[uuid.UUID, date, uuid.UUID, date]]:
+        """The late rows a standing m4.19.0 ledger of another chain has countered already, each (owner, the day of the row, the
+        payment of its unit, the end of the period of the statement whose ledger holds it): two older ledgers may each hold a row
+        of one unit for one period, and each is countered on its own."""
+        return {key for x in self.others() if x.placed and x.ledger is not None for key in x.ledger.countered}
+
+    def counters(self, entries: Iterable, pinned: set) -> list[tuple[uuid.UUID, Period, uuid.UUID, Decimal, date]]:
+        """The counter-entries („Gegenbuchung“) the draft books (decided repairs, owner decisions of 2026-12-03 and 2026-12-06):
+        a late split row of exactly one unit that another standing statement's ledger holds and that is not anchored there
+        (`anchored`: a #907 transition year counted the unit itself, its row is part of the unit's `out`), where the draft holds a
+        pinned (`pinned`) or `carried` entry of that unit and no standing m4.19.0 ledger of another chain counters it already.
+        The pin and the split of the draft are computed as if the row did not exist (`unit_parts` does not read it), so the
+        counter-entry takes it back out of the reserve: each is (owner, the period the row corrects, the payment of the unit,
+        what the row took out of the reserve, which the counter-entry books back, and the end of the period of the statement whose
+        ledger holds the row; a row is countered once, `_countered`). A row of several units that a `carried`
+        entry meets refuses (R1, „mehrerer Zahlungen in einem Betrag“) naming its statement, whose m4.19.0 correction drops it; a
+        pinned entry never meets one here (its pin reads the row and refuses or defers first)."""
+        countered = self._countered()
+        found: list[tuple[uuid.UUID, Period, uuid.UUID, Decimal, date]] = []
+        seen: set = set()
+        others = self.others()
+        for entry in entries:
+            if entry.movement_id is None or entry.movement_id not in self.rows:
+                continue
+            carried = entry.role == "carried"
+            if not carried and entry.movement_id not in pinned:
+                continue
+            unit = self.unit_of(self.rows[entry.movement_id])
+            for x in others:
+                for owner, listed, taken, period in self._late_rows(x):
+                    if owner != entry.owner_profile_id or not listed & unit:
+                        continue
+                    if not listed <= unit:
+                        if carried and not x.placed:
+                            raise RecordRefusal(R1, x, owner_id=owner, reason=ROW)
+                        continue
+                    if not x.placed and self.anchored(x, unit):
+                        continue
+                    key = (owner, period[1], self._payment_of(unit), x.period_end)
+                    if key in countered or key in seen:
+                        continue
+                    seen.add(key)
+                    found.append((owner, period, key[2], taken, x.period_end))
+        return found
+
+    def kept(self) -> list[tuple[uuid.UUID, Period, uuid.UUID, Decimal, date]]:
+        """The late rows of the member a correction replaces that it keeps (continuity, like its cash rows): those of exactly one
+        unit that a standing m4.19.0 ledger of another chain counters; a row nobody counters is dropped (the correction computes
+        the unit by its own rule), and so is one of several units. Each as `counters` gives it; the row takes it out again."""
+        replaced = self.standing(self.period) if self.chain is not None else None
+        if replaced is None:
+            return []
+        countered = self._countered()
+        found = []
+        for owner, listed, taken, period in self._late_rows(replaced):
+            if not listed:
+                continue
+            unit = self.unit_of(self.rows[next(iter(sorted(listed, key=str)))]) if any(m in self.rows for m in listed) else listed
+            if not listed <= unit:
+                continue
+            key = (owner, period[1], self._payment_of(unit), replaced.period_end)
+            if key in countered:
+                found.append((owner, period, key[2], taken, replaced.period_end))
+        return found
+
+    def older_holders(self, movement) -> list[Statement]:
+        """The standing older statements of the other chains that hold a cash of the movement (R2 of the ledger: an older record
+        that holds a movement no standing ledger lists)."""
+        found = []
+        for x in self.others():
+            if not x.placed and self.counts(x, movement):
+                try:
+                    if self.amount(x, movement) != 0:
+                        found.append(x)
+                except RecordRefusal:
+                    found.append(x)
         return found

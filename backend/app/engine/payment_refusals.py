@@ -11,7 +11,7 @@ its payment overview, a late booking of several payments in one amount, and (R4)
 
 from __future__ import annotations
 
-from app.engine.payment_placement import LEVY_WITHOUT_BLOCK, PARTS, PENDING, R1, R6, R7, ROW, RecordRefusal
+from app.engine.payment_placement import LEVY_WITHOUT_BLOCK, LISTED, OPENING, PARTS, PENDING, R1, R6, R7, ROW, RecordRefusal
 
 # What makes a statement of an older engine unusable as a ground for this one (R1; R4 is `PENDING`), as the message says it.
 REASONS = {
@@ -19,10 +19,23 @@ REASONS = {
     PARTS: "ihre Rücklagenbuchungen eine Zahlung anders aufteilen als ihre Zahlungsübersicht",
     ROW: "sie eine nachträgliche Buchung mehrerer Zahlungen in einem Betrag über die Rücklage verrechnet hat",
     PENDING: "ihr Teil einer stornierten Zahlung noch offen ist",
+    LISTED: "eine Zahlung dort doppelt oder gar nicht in der Rücklage steht",
+    OPENING: "ihr Anfangsbestand nicht zum Endbestand des Vorjahres passt",
 }
+# The same reasons for a named Vermögensbericht (design of #916, §3.5: „seine“ for „ihre“/„ihr“, „er“ for „sie“).
+REASONS_REPORT = {
+    LEVY_WITHOUT_BLOCK: "er eine nachträglich gebuchte Sonderzahlung ohne Sonderumlage ausweist",
+    PARTS: "seine Rücklagenbuchungen eine Zahlung anders aufteilen als seine Zahlungsübersicht",
+    ROW: "er eine nachträgliche Buchung mehrerer Zahlungen in einem Betrag über die Rücklage verrechnet hat",
+    PENDING: "sein Teil einer stornierten Zahlung noch offen ist",
+    LISTED: "eine Zahlung dort doppelt oder gar nicht in der Rücklage steht",
+    OPENING: "sein Anfangsbestand nicht zum Endbestand des Vorjahres passt",
+}
+REPORT = "VERMOEGENSBERICHT"
 
 
-def refusal_detail(refusal: RecordRefusal, draft_id=None) -> dict:
+def refusal_detail(refusal: RecordRefusal, draft_id=None, refused_type: str | None = None) -> dict:
+    """The `detail` of the 422; `refused_type` is the run type of the refused statement (a Vermögensbericht is called so)."""
     statement = refusal.statement
     period = f"{statement.period_start:%d.%m.%Y} bis {statement.period_end:%d.%m.%Y}"
     detail = {
@@ -45,15 +58,19 @@ def refusal_detail(refusal: RecordRefusal, draft_id=None) -> dict:
             "dieses Zeitraums danach erneut.")
     else:
         assert refusal.code == R1
-        grund = REASONS[refusal.reason]
-        head = (f"Die Abrechnung {period} wurde mit einer älteren Programmversion finalisiert. Diese Abrechnung lässt sich "
+        named_report = getattr(statement, "run_type", None) == REPORT
+        grund = (REASONS_REPORT if named_report else REASONS)[refusal.reason]
+        doc, doc_lower = ("Der Vermögensbericht", "den Vermögensbericht") if named_report else ("Die Abrechnung", "die Abrechnung")
+        this, this_lower = (("Dieser Vermögensbericht", "diesen Vermögensbericht") if refused_type == REPORT
+                            else ("Diese Abrechnung", "diese Abrechnung"))
+        head = (f"{doc} {period} wurde mit einer älteren Programmversion finalisiert. {this} lässt sich "
                 f"darauf nicht sicher aufbauen, weil {grund}.")
         if draft_id is None:
-            detail["message"] = (f"{head} Bitte legen Sie für die Abrechnung {period} einen Korrekturentwurf an, "
-                                 "finalisieren Sie ihn und berechnen Sie diese Abrechnung danach erneut.")
+            detail["message"] = (f"{head} Bitte legen Sie für {doc_lower} {period} einen Korrekturentwurf an, "
+                                 f"finalisieren Sie ihn und berechnen Sie {this_lower} danach erneut.")
         else:
             detail["correction_draft_id"] = str(draft_id)
-            detail["message"] = (f"{head} Für die Abrechnung {period} gibt es bereits einen Korrekturentwurf. Bitte "
+            detail["message"] = (f"{head} Für {doc_lower} {period} gibt es bereits einen Korrekturentwurf. Bitte "
                                  "finalisieren Sie diesen Korrekturentwurf oder löschen Sie ihn und legen Sie einen "
-                                 "neuen an; berechnen Sie diese Abrechnung danach erneut.")
+                                 f"neuen an; berechnen Sie {this_lower} danach erneut.")
     return detail
