@@ -117,3 +117,40 @@ def february_is_refused(world, hausgeld):
     assert answer.status_code == 409, world.describe_response()
     assert answer.json()['detail']['code'] == 'HAUSGELD_MONTH_DRAFT'
     assert booked_of_anna(world, hausgeld) == []
+
+
+@given('Gartenstraße 5 has a finalized plan for 2026 with a yearly Hausgeld of 12000 euros, 1000 euros of it for the reserve',
+       target_fixture='hausgeld')
+def plan_with_reserve(world, seed_data):
+    # Anna Berg holds 600 and Berta Vollständig 400 of 1000 shares: 7200 and 4800 euros a year, 600 and 400 a month.
+    return create_balance_world(world, seed_data, planned_cost='11000.00', planned_reserve='1000.00')
+
+
+@when('the manager books all twelve months of both owners from the bank account')
+def book_both_owners(world, hausgeld):
+    rows = [{key: row[key] for key in ('owner_profile_id', 'period_year', 'period_month', 'amount', 'value_date')}
+            for row in offer(world, hausgeld['plan'])]
+    assert len(rows) == 24
+    answer = world.act('POST', f"/api/economic-plans/{hausgeld['plan']}/hausgeld-booking", json={
+        'bank_account_id': hausgeld['bank'], 'rows': rows})
+    assert answer.status_code == 201, world.describe_response()
+
+
+def reserve_ledger(world, hausgeld):
+    answer = world.act('GET', f"/api/weg-settlements/{hausgeld['run']}/reserve-ledger")
+    assert answer.status_code == 200, world.describe_response()
+    return answer.json()
+
+
+@then('the Rücklagenbuch of the 2026 statement shows an Ist of 1000 euros against a Soll of 1000 euros')
+def ist_equals_soll(world, hausgeld):
+    ledger = reserve_ledger(world, hausgeld)
+    assert (ledger['planned_contributions_total'], ledger['contributions_total']) == ('1000.00', '1000.00')
+
+
+@then('the twelve bookings of Berta Vollständig carry 400 euros into the reserve, four of 33.34 euros and eight of 33.33 euros')
+def second_owner_reserve(world, hausgeld):
+    berta = [row for row in reserve_ledger(world, hausgeld)['entries']
+             if row['kind'] == 'CONTRIBUTION' and row.get('payment_id') and row['owner_profile_id'] == hausgeld['owners'][1]]
+    assert [row['amount'] for row in sorted(berta, key=lambda row: row['date'])] == ['33.34'] * 4 + ['33.33'] * 8
+    assert sum(Decimal(row['amount']) for row in berta) == Decimal('400.00')

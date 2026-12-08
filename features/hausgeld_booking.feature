@@ -22,3 +22,9 @@ Feature: Booking the monthly Hausgeld of a finalized plan in one step
     When the manager opens the Hausgeld booking of the plan
     Then February 2026 of Anna Berg is shown as a draft and no other month is
     And booking February 2026 for Anna Berg is refused and nothing is booked
+
+  Scenario: Twelve monthly bookings carry the whole yearly reserve into the Rücklagenbuch
+    Given Gartenstraße 5 has a finalized plan for 2026 with a yearly Hausgeld of 12000 euros, 1000 euros of it for the reserve
+    When the manager books all twelve months of both owners from the bank account
+    Then the Rücklagenbuch of the 2026 statement shows an Ist of 1000 euros against a Soll of 1000 euros
+    And the twelve bookings of Berta Vollständig carry 400 euros into the reserve, four of 33.34 euros and eight of 33.33 euros
