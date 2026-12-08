@@ -325,7 +325,9 @@ def outcomes(case: Case, *, invariants: bool = True, world_class=World) -> tuple
                 if year == 2025 and case.a == "assigned" and case.engine == "m4.18.0":
                     # Not a reading of the parts: before m4.19.0 no chain is sticky, and once 2026's transition year is
                     # corrected nothing relies on v0.5.0's assigned-month credit any more, so a further correction moves `sh`
-                    # to a later year (C's placement; `main` alike, recorded for #1120, whose m4.19.0 keeps it: green there).
+                    # out of 2025 (C's placement; `main` drops it from 2025 alike). Where 2026 was corrected before, its
+                    # take-back stands, so the owner is short by `sh` until 2026 is corrected again; `main` is not short
+                    # there. Recorded for #1120, whose m4.19.0 keeps the share: this check runs there and is green.
                     continue
                 again = copy.deepcopy(w)
                 refusal = apply(again, f"c{year}", len(done), case.engine)
