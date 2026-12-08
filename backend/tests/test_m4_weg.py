@@ -71,7 +71,7 @@ async def test_historical_null_plan_keeps_its_frozen_payload_and_pdf_while_defau
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute('SELECT monthly_due_day, snapshot_payload, snapshot_sha256 FROM economic_plan WHERE id=%s', (plan_id,))
         frozen_before = cursor.fetchone()
-    result = await client_a_admin.get(f"/api/payments/mietkonto/owner/{m4_seed['owner_a']}", params={
+    result = await client_a_admin.get(f"/api/payments/mietkonto/unit/{m4_seed['u1']}", params={
         'economic_plan_id': plan_id, 'period_start': '2025-03-01', 'period_end': '2025-03-31',
         'as_of': '2025-03-02'})
     assert result.status_code == 200, result.text
@@ -97,7 +97,7 @@ async def test_historical_explicit_due_days_remain_frozen_with_the_approved_mont
     plan_id = await _create_and_finalize_plan(client_a_admin, m4_seed, legacy_due_day=day, plan_year=year)
     before = (await client_a_admin.get(f'/api/economic-plans/{plan_id}')).json()
     pdf_before = (await client_a_admin.get(f'/api/economic-plans/{plan_id}/pdf')).content
-    response = await client_a_admin.get(f"/api/payments/mietkonto/owner/{m4_seed['owner_a']}", params={
+    response = await client_a_admin.get(f"/api/payments/mietkonto/unit/{m4_seed['u1']}", params={
         'economic_plan_id': plan_id, 'period_start': f'{year}-{month}-01', 'period_end': f'{year}-{month}-{last}',
         'as_of': cutoff})
     assert response.status_code == 200, response.text
@@ -1747,8 +1747,8 @@ async def test_short_plan_shows_one_monthly_hausgeld_on_every_output(client_a_ad
     assert pdf.status_code == 200, pdf.text
     text = pdf_text(pdf.content)
     assert '4.200,00 EUR 1.400,00 EUR' in text and '3 gleiche Monatsraten' in text
-    # The owner account, the dunning basis, and the Hausgeld booking charge the same instalments.
-    ledger = await api.get(f"/api/payments/mietkonto/owner/{w['anna']}", params={
+    # The unit account, the dunning basis, and the Hausgeld booking charge the same instalments.
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params={
         'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']})
     assert ledger.status_code == 200, ledger.text
     assert ledger.json()['soll_total'] == '4200.00'
@@ -1817,9 +1817,15 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     assert reloaded['engine_version'] == 'm4.18.0'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
-    for owner_id, months in ((bernd, []), (carla, [(9, '1000.00')])):
-        ledger = await api.get(f'/api/payments/mietkonto/owner/{owner_id}', params=params)
-        assert [(i['period_month'], i['soll']) for i in ledger.json()['open_items']] == months
+    # The unit account follows at once: the unit still owes its three installments of 1,000.00, and its owners are now
+    # Anna until 15 August, Bernd until 31 August and Carla from 1 September (who owes which installment is the owner on
+    # its due date; the account shows the owners with their dates).
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=params)
+    assert ledger.status_code == 200, ledger.text
+    assert [(i['period_month'], i['soll']) for i in ledger.json()['open_items']] == [
+        (7, '1000.00'), (8, '1000.00'), (9, '1000.00')]
+    assert [(o['owner_profile_id'], o['valid_to']) for o in ledger.json()['owners']] == [
+        (w['anna'], '2025-08-15'), (bernd, '2025-08-31'), (carla, None)]
 
 
 @pytest.mark.asyncio
@@ -1854,13 +1860,13 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
     # The statement's roster: the plan line's owner and everybody who owned a day of its period.
     result = await _finalize_single_run(api, w, [seller] + ([buyer] if sale_day <= w['period_end'] else []))
     soll = {o['owner_profile_id']: Decimal(o['plan_soll']) for o in result['owner_results']}
+    # The unit owes all three installments whoever owes which (#1125); who owes each is the owner on its due date,
+    # which the Hausgeld offer, dunning and the settlement's plan Soll all give each owner the same way.
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
+    assert ledger.status_code == 200, ledger.text
+    assert Decimal(ledger.json()['soll_total']) == Decimal('3000.00')
+    assert [i['period_month'] for i in ledger.json()['open_items']] == [7, 8, 9]
     for owner in (seller, buyer):
-        # The owner account (and with it dunning's basis), the Hausgeld offer, dunning and the
-        # settlement's plan Soll all give each owner the same instalments.
-        ledger = await api.get(f'/api/payments/mietkonto/owner/{owner}', params=period)
-        assert ledger.status_code == 200, ledger.text
-        assert Decimal(ledger.json()['soll_total']) == expected[owner]
-        assert [i['period_month'] for i in ledger.json()['open_items']] == months[owner]
         offered = [(row['period_month'], Decimal(row['amount'])) for row in offer if row['owner_profile_id'] == owner]
         assert [m for m, _ in offered] == months[owner]
         assert sum((a for _, a in offered), Decimal('0.00')) == expected[owner]
@@ -2162,27 +2168,38 @@ async def test_a_year_without_a_plan_freezes_an_explicit_empty_soll(client_a_adm
 
 
 @pytest.mark.asyncio
-async def test_ended_ownership_without_successor_is_refused_like_the_owner_ledger(client_a_admin, seed_data):
+async def test_ended_ownership_without_successor_is_refused_like_the_unit_account_that_needs_it(client_a_admin, seed_data):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
     old = (await api.get('/api/ownership', params={'unit_id': w['unit']})).json()[0]
     response = await api.patch(f"/api/ownership/{old['id']}", json={'valid_to': '2024-12-31'})
     assert response.status_code == 200, response.text
-    ledger = await api.get(f"/api/payments/mietkonto/owner/{w['anna']}", params={
-        'economic_plan_id': w['plan'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
-    assert ledger.status_code == 422, ledger.text
+    params = {'economic_plan_id': w['plan'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'}
+    # The account of the unit needs no owner walk for its Soll: a unit nobody owns owes its installments to unknown debtors.
+    unowned = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=params)
+    assert unowned.status_code == 200, unowned.text
+    assert (unowned.json()['soll_total'], unowned.json()['owners']) == ('12000.00', [])
     response = await api.post('/api/weg-settlements', json={'property_id': w['property'],
         'economic_plan_id': w['plan'], 'period_start': w['period_start'], 'period_end': w['period_end']})
     assert response.status_code == 201, response.text
     run = response.json()['id']
     derived = await api.post(f'/api/weg-settlements/{run}/paid-advances-derived')
     assert derived.status_code == 422, derived.text
-    assert derived.json()['detail'] == ledger.json()['detail']
     values = {'paid_advances': [{'owner_profile_id': w['anna'], 'paid_total': '0.00'}]}
     await attest_fixture(api, 'settlement', run, values)
     response = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
     assert response.status_code == 422, response.text
-    assert response.json()['detail'] == ledger.json()['detail']
+    assert response.json()['detail'] == derived.json()['detail']
+    # A payment without a unit is weighed by the walk, and a history the frozen lines cannot follow refuses it with the
+    # same sentence (#668).
+    paid = await api.post('/api/payments', json={'bank_account_id': w['bank'], 'direction': 'IN', 'amount': '100.00',
+        'value_date': '2025-03-05', 'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': w['anna'],
+        'period_year': 2025, 'period_month': 3})
+    assert paid.status_code == 201, paid.text
+    assert (await api.post(f"/api/payments/{paid.json()['id']}/book")).status_code == 200
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=params)
+    assert ledger.status_code == 422, ledger.text
+    assert ledger.json()['detail'] == derived.json()['detail']
 
 
 def test_dated_plan_soll_divides_the_planned_amount_by_the_dated_charges():
@@ -2235,7 +2252,7 @@ async def test_unit_without_owner_change_keeps_its_planned_soll(client_a_admin, 
 
 
 @pytest.mark.asyncio
-async def test_invalid_ownership_history_is_refused_like_the_owner_ledger(client_a_admin, m4_seed):
+async def test_invalid_ownership_history_is_refused_like_the_unit_account_that_needs_it(client_a_admin, m4_seed):
     api, w = client_a_admin, m4_seed
     old = (await api.get('/api/ownership', params={'unit_id': w['u1']})).json()[0]
     response = await api.patch(f"/api/ownership/{old['id']}", json={'valid_to': '2025-06-30'})
@@ -2250,7 +2267,19 @@ async def test_invalid_ownership_history_is_refused_like_the_owner_ledger(client
         'valid_from': '2025-08-01'})
     assert response.status_code == 201, response.text
     plan = await _create_and_finalize_plan(api, w)
-    ledger = await api.get(f"/api/payments/mietkonto/owner/{w['owner_a']}", params={
+    # The unit account needs no owner walk for its Soll: July of the unit has no known debtors, and the owners show the gap.
+    unowned = await api.get(f"/api/payments/mietkonto/unit/{w['u1']}", params={
+        'economic_plan_id': plan, 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
+    assert unowned.status_code == 200, unowned.text
+    owners = unowned.json()['owners']
+    assert '2025-06-30' in {o['valid_to'] for o in owners} and '2025-08-01' in {o['valid_from'] for o in owners}
+    # A payment of the former owner without a unit is weighed by the walk, which the history refuses.
+    paid = await api.post('/api/payments', json={'bank_account_id': str(w['bank_giro']), 'direction': 'IN', 'amount': '100.00',
+        'value_date': '2025-03-05', 'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': str(w['owner_a']),
+        'period_year': 2025, 'period_month': 3})
+    assert paid.status_code == 201, paid.text
+    assert (await api.post(f"/api/payments/{paid.json()['id']}/book")).status_code == 200
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['u1']}", params={
         'economic_plan_id': plan, 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
     assert ledger.status_code == 422, ledger.text
     run = (await api.post('/api/weg-settlements', json={'property_id': w['property'], 'economic_plan_id': plan,
@@ -2601,7 +2630,7 @@ async def test_resolution_levy_legacy_account_and_dunning_remain_frozen_after_li
     levy = await legacy_levy(levy_db, ids)
     params = {'accounting_scope_id': str(ids['scope']), 'period_start': '2026-07-01', 'period_end': '2026-07-31'}
     async with levy_client(ids) as api:
-        path = f"/api/payments/mietkonto/owner/{ids['owners'][0]}"
+        path = f"/api/payments/mietkonto/unit/{ids['units'][0]}"
         before = await api.get(path, params=params)
         assert before.status_code == 200 and before.json()['balance'] == '360.00', before.text
         notice = await api.post('/api/dunning/owner', json={**params,

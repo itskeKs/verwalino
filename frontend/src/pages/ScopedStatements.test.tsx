@@ -8,7 +8,7 @@ import * as endpoints from "../api/endpoints";
 vi.mock("../api/endpoints", () => ({
   listLeases: vi.fn(), listTenantProfiles: vi.fn(), listOwnerProfiles: vi.fn(), listPersons: vi.fn(),
   listUnits: vi.fn(), listProperties: vi.fn(), listEconomicPlans: vi.fn(),
-  leaseStatement: vi.fn(), ownerStatement: vi.fn(), allLeaseOpenItems: vi.fn(),
+  leaseStatement: vi.fn(), unitStatement: vi.fn(), allLeaseOpenItems: vi.fn(),
 }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 beforeEach(() => {
@@ -19,7 +19,7 @@ beforeEach(() => {
   resolved("listOwnerProfiles", [{ id: "owner", person_id: "person" }]);
   resolved("listPersons", [{ id: "person", first_name: "Test", last_name: "Person" }]);
   resolved("listUnits", [{ id: "unit", property_id: "property", number: "1" }, { id: "other-unit", property_id: "other-property", number: "2" }]);
-  resolved("listProperties", [{ id: "property", name: "Testhaus" }, { id: "other-property", name: "Anderes Haus" }]);
+  resolved("listProperties", [{ id: "property", name: "Testhaus", management_type: "WEG" }, { id: "other-property", name: "Anderes Haus", management_type: "WEG" }]);
   resolved("listEconomicPlans", [{ id: "plan", property_id: "property", plan_year: 2025, status: "finalized" }]);
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const params = new URL(input, "http://test").searchParams;
@@ -27,7 +27,7 @@ beforeEach(() => {
     return new Response(JSON.stringify({ items: [{ id: "scope", property_id: params.get("property_id") || "property", label: "Lesebereich", scope_type: params.get("scope_type"), valid_from: "2025-01-01", valid_to: null }], next_cursor: null }), { status: 200, headers: { "Content-Type": "application/json" } });
   }));
 });
-const statement = { soll_total: "7200.00", ist_total: "100.00", balance: "-7100.00", due_balance: "-7100.00", not_yet_due_balance: "0.00", open_items: [] };
+const statement = { soll_total: "7200.00", ist_total: "100.00", balance: "-7100.00", due_balance: "-7100.00", not_yet_due_balance: "0.00", open_items: [], owners: [] };
 
 it("passes the selected read scope and clears stale results and scope when changing lease", async () => {
   vi.mocked(endpoints.leaseStatement).mockResolvedValue({ ...statement, dunning_notices: [], other_scope_ist: null, due_balance: "-7100.00", not_yet_due_balance: "0.00" });
@@ -43,19 +43,19 @@ it("passes the selected read scope and clears stale results and scope when chang
   expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("");
 });
 
-it("passes owner scope and plan and freezes query controls until the response arrives", async () => {
+it("passes unit scope and plan and freezes query controls until the response arrives", async () => {
   let finish!: (value: typeof statement) => void;
-  vi.mocked(endpoints.ownerStatement).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  vi.mocked(endpoints.unitStatement).mockReturnValue(new Promise(resolve => { finish = resolve; }));
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  fireEvent.change(await screen.findByLabelText("Ansicht"), { target: { value: "owner" } });
-  fireEvent.change(screen.getByLabelText("Eigentümer *"), { target: { value: "owner" } });
+  fireEvent.change(await screen.findByLabelText("Ansicht"), { target: { value: "unit" } });
+  fireEvent.change(screen.getByLabelText("Einheit *"), { target: { value: "unit" } });
   fireEvent.change(screen.getByLabelText("Wirtschaftsplan (für Soll)"), { target: { value: "plan" } });
   await screen.findByRole("option", { name: /Lesebereich/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
   fireEvent.click(screen.getByRole("button", { name: "Abrufen" }));
   expect(screen.getByLabelText("Ansicht")).toBeDisabled();
   expect(screen.getByLabelText("Zeitraum von *")).toBeDisabled();
-  expect(endpoints.ownerStatement).toHaveBeenCalledWith("owner", expect.any(String), expect.any(String), "plan", "scope", expect.any(String));
+  expect(endpoints.unitStatement).toHaveBeenCalledWith("unit", expect.any(String), expect.any(String), "plan", "scope", expect.any(String));
   await act(async () => finish(statement));
   await screen.findByText("100,00 €");
   fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2025-01-01" } });

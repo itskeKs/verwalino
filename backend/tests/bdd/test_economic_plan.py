@@ -39,10 +39,10 @@ def annual_plan(world, period_data_cleanup, amount):
     world.data['hausgeld'] = {**data, 'plan': answer.json()}
 
 
-@when("the manager reads the owner's full-year ledger for 2026")
-def annual_owner_ledger(world):
+@when("the manager reads the unit's full-year ledger for 2026")
+def annual_unit_ledger(world):
     data = world.data['hausgeld']
-    answer = world.act('GET', f"/api/payments/mietkonto/owner/{data['owner']['id']}", params={
+    answer = world.act('GET', f"/api/payments/mietkonto/unit/{data['unit']['id']}", params={
         'period_start': '2026-01-01', 'period_end': '2026-12-31',
         'economic_plan_id': data['plan']['id']})
     assert answer.status_code == 200, world.describe_response()
@@ -121,49 +121,38 @@ def short_plan_monthly(world):
     assert '3.000,00 EUR 1.000,00 EUR' in shown['pdf']
 
 
-@when("the manager reads the seller's ledger from 15 July 2026 to 10 September 2026")
-def mid_month_seller_ledger(world):
+@when("the manager reads the unit's ledger from 15 July 2026 to 10 September 2026")
+def mid_month_unit_ledger(world):
     data = world.data['hausgeld']
-    answer = world.act('GET', f"/api/payments/mietkonto/owner/{data['owner']['id']}", params={
+    answer = world.act('GET', f"/api/payments/mietkonto/unit/{data['unit']['id']}", params={
         'period_start': '2026-07-15', 'period_end': '2026-09-10',
         'economic_plan_id': data['plan']['id']})
     assert answer.status_code == 200, world.describe_response()
 
 
-@when("the manager reads the buyer's ledger from 15 July 2026 to 10 September 2026")
-def mid_month_buyer_ledger(world):
+@then('the ledger names only the buyer as owner')
+def ledger_names_the_buyer(world):
     data = world.data['hausgeld']
-    answer = world.act('GET', f"/api/payments/mietkonto/owner/{data['buyer']['id']}", params={
-        'period_start': '2026-07-15', 'period_end': '2026-09-10',
-        'economic_plan_id': data['plan']['id']})
-    assert answer.status_code == 200, world.describe_response()
+    assert [(o['owner_profile_id'], o['valid_to']) for o in world.response.json()['owners']] == [(data['buyer']['id'], None)]
 
 
-@then('the seller is charged no Hausgeld')
-def seller_charged_nothing(world):
-    ledger = world.response.json()
-    assert (ledger['soll_total'], ledger['open_items']) == ('0.00', [])
-
-
-def read_year_ledger(world, owner):
+@when("the manager reads the unit's ledger for 2026")
+def unit_year_ledger(world):
     data = world.data['hausgeld']
-    answer = world.act('GET', f"/api/payments/mietkonto/owner/{owner}", params={
+    answer = world.act('GET', f"/api/payments/mietkonto/unit/{data['unit']['id']}", params={
         'period_start': '2026-01-01', 'period_end': '2026-12-31', 'economic_plan_id': data['plan']['id']})
     assert answer.status_code == 200, world.describe_response()
 
 
-@when("the manager reads the seller's ledger for 2026")
-def seller_year_ledger(world):
-    read_year_ledger(world, world.data['hausgeld']['owner']['id'])
+@then('the ledger names the seller until 15 July 2026 and the buyer from 16 July 2026')
+def ledger_names_both(world):
+    data = world.data['hausgeld']
+    assert [(o['owner_profile_id'], o['valid_from'], o['valid_to']) for o in world.response.json()['owners']] == [
+        (data['owner']['id'], '2020-01-01', '2026-07-15'), (data['buyer']['id'], '2026-07-16', None)]
 
 
-@when("the manager reads the buyer's ledger for 2026")
-def buyer_year_ledger(world):
-    read_year_ledger(world, world.data['hausgeld']['buyer']['id'])
-
-
-@then(parsers.parse('the {party} owes {first} to {last} at 400 euros each, {total:d} euros in total'))
-def owes_months(world, party, first, last, total):
+@then(parsers.parse('the unit owes {first} to {last} at 400 euros each, {total:d} euros in total'))
+def owes_months(world, first, last, total):
     ledger = world.response.json()
     assert [(item['period_month'], item['soll']) for item in ledger['open_items']] == [
         (month, '400.00') for month in range(MONTHS[first], MONTHS[last] + 1)]
@@ -208,10 +197,10 @@ def offer_follows_the_due_dates(world):
                        data['buyer']['id']: [(month, '400.00') for month in range(8, 13)]}
 
 
-@when("the manager reads the owner's ledger from 1 July 2026 to 30 September 2026")
+@when("the manager reads the unit's ledger from 1 July 2026 to 30 September 2026")
 def short_plan_ledger(world):
     data = world.data['hausgeld']
-    answer = world.act('GET', f"/api/payments/mietkonto/owner/{data['owner']['id']}", params={
+    answer = world.act('GET', f"/api/payments/mietkonto/unit/{data['unit']['id']}", params={
         'period_start': '2026-07-01', 'period_end': '2026-09-30',
         'economic_plan_id': data['plan']['id']})
     assert answer.status_code == 200, world.describe_response()
@@ -244,10 +233,10 @@ def resolved_plan(world, period_data_cleanup, day):
     world.data['hausgeld'] = {**data, 'plan': answer.json()}
 
 
-@when(parsers.parse("the manager reads the owner's {month} ledger on {cutoff}"))
-def owner_ledger(world, month, cutoff):
+@when(parsers.parse("the manager reads the unit's {month} ledger on {cutoff}"))
+def unit_ledger(world, month, cutoff):
     data = world.data['hausgeld']
-    answer = world.act('GET', f"/api/payments/mietkonto/owner/{data['owner']['id']}", params={
+    answer = world.act('GET', f"/api/payments/mietkonto/unit/{data['unit']['id']}", params={
         **month_params(month), 'economic_plan_id': data['plan']['id'], 'as_of': cutoff})
     assert answer.status_code == 200, world.describe_response()
 
@@ -286,8 +275,8 @@ def owner_notice(world, month, cutoff, due):
     assert '.'.join(reversed(due.split('-'))) in pdf_text(answer.content)
 
 
-@when(parsers.parse('the manager records a due day and opens the owner ledger at {width:d} pixels'))
-def open_owner_browser(browser_world, width, tmp_path):
+@when(parsers.parse('the manager records a due day and opens the unit ledger at {width:d} pixels'))
+def open_unit_browser(browser_world, width, tmp_path):
     b = browser_world
     data = b.world.data['hausgeld']
     directory = Path(__file__).resolve().parents[3] / 'docs/assets/design/hausgeld-due' if os.getenv('VERWALINO_CAPTURE_DESIGN') == '1' else tmp_path
@@ -313,8 +302,8 @@ def open_owner_browser(browser_world, width, tmp_path):
         await expect(page.get_by_text('Fälligkeit: jeweils zum 3. des Monats', exact=True)).to_be_visible()
         await page.screenshot(path=str(directory / f'after-plan-{width}.png'), full_page=True)
         await b.visit('/mietkonto')
-        await b.select('Ansicht', 'owner')
-        await b.select('Eigentümer *', data['owner']['id'])
+        await b.select('Ansicht', 'unit')
+        await b.select('Einheit *', data['unit']['id'])
         await b.select('Wirtschaftsplan (für Soll)', data['plan']['id'])
         await page.get_by_label('Zeitraum von *', exact=True).fill('2026-01-01')
         await page.get_by_label('Zeitraum bis *', exact=True).fill('2026-12-31')

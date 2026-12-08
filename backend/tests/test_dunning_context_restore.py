@@ -104,7 +104,10 @@ def notice_form(ids):
 
 
 def statement_url(ids):
-    return f"/api/payments/mietkonto/{'lease' if ids['kind'] == 'lease' else 'owner'}/{ids['lease'] if ids['kind'] == 'lease' else ids['profile']}"
+    """The statement of the lease, or the Hausgeld account of the unit the owner holds (#1125)."""
+    if ids['kind'] == 'lease':
+        return f"/api/payments/mietkonto/lease/{ids['lease']}"
+    return f"/api/payments/mietkonto/unit/{ids['unit']}"
 
 
 async def prepared_and_issued(ids):
@@ -147,8 +150,8 @@ async def test_import_restores_a_notice_another_user_prepared_with_the_archived_
         shown = await api.get(f"/api/dunning/{mapping['dunning_notice'][notice['id']]}")
         assert shown.status_code == 200, shown.text
         assert in_target_ids(notice, mapping) == shown.json()
-        subject = mapping['lease_agreement' if kind == 'lease' else 'owner_profile'][str(ids['lease'] if kind == 'lease' else ids['profile'])]
-        account = await api.get(statement_url({**ids, 'lease': subject, 'profile': subject}),
+        subject = mapping['lease_agreement' if kind == 'lease' else 'unit'][str(ids['lease'] if kind == 'lease' else ids['unit'])]
+        account = await api.get(statement_url({**ids, 'lease': subject, 'unit': subject}),
                                 params={'accounting_scope_id': mapping['accounting_scope'][str(ids['scope'])], **WINDOW})
         assert account.status_code == 200, account.text
         assert in_target_ids(statement, mapping) == account.json()

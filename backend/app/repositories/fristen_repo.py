@@ -18,7 +18,6 @@ from fastapi import HTTPException
 from app.models.cost_entry import CostEntry
 from app.repositories.cost_chain import countable
 from app.models.economic_plan import EconomicPlan
-from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
 from app.models.invoice_document import InvoiceDocument
 from app.models.lease_agreement import LeaseAgreement
 from app.models.property import Property
@@ -139,17 +138,12 @@ class FristenRepository:
             stmt = stmt.where(EconomicPlan.property_id == property_id)
         return (await self._session.execute(stmt)).scalars().all()
 
-    async def plan_owner_ids(self, plan: EconomicPlan) -> Sequence[uuid.UUID]:
-        """Frozen recipients plus dated successors; never omit a buyer's debt."""
-        owners = await CoverageDeclarationRepository(self._session, self._org_id).owner_ids(plan)
-        return [uuid.UUID(owner) for owner in sorted(owners)]
-
-    async def levy_owner_starts(
+    async def levy_unit_starts(
         self, scope_id: uuid.UUID, property_id: uuid.UUID, start: date, end: date,
     ) -> dict[uuid.UUID, date]:
-        """Find each counting recipient's first levy due date in the selected scope."""
+        """Find each unit's first counting levy due date in the selected scope (a unit's levies are one account, #1125)."""
         stmt = (
-            select(SpecialLevyAllocation.owner_profile_id, func.min(SpecialLevy.due_date))
+            select(SpecialLevyAllocation.unit_id, func.min(SpecialLevy.due_date))
             .join(SpecialLevy)
             .where(
                 SpecialLevy.organization_id == self._org_id,
@@ -158,9 +152,9 @@ class FristenRepository:
                 SpecialLevy.due_date.between(start, end),
                 counting_allocation(),
             )
-            .group_by(SpecialLevyAllocation.owner_profile_id)
+            .group_by(SpecialLevyAllocation.unit_id)
         )
-        return {owner: due for owner, due in await self._session.execute(stmt)}
+        return {unit: due for unit, due in await self._session.execute(stmt)}
 
     # ------------------------------------------------------------------
     # Retention anchor (nachrichtlich INFO)

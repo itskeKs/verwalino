@@ -18,7 +18,7 @@ async def contacts_for_clerk(ids, seed):
 
 
 async def test_owner_statement_cannot_disclose_hidden_property_sources(migrator_session, scope_seed):
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
     await contacts_for_clerk(ids, scope_seed)
     async with synthetic_enforcement(scope_seed), client(ids) as api:
         result = await api.get(url(ids, 'owner'), params={'accounting_scope_id': str(ids['scope']),
@@ -53,7 +53,7 @@ async def property_for_clerk(ids, seed, caps=('read',)):
 
 @pytest.mark.parametrize('kind', ['lease', 'owner'])
 async def test_statement_requires_complete_current_property_and_contact_sources(migrator_session, scope_seed, kind):
-    ids = await statement_fixture(migrator_session, scope_seed, kind)
+    ids = await statement_fixture(migrator_session, scope_seed, kind, owns_unit=True)
     contact_domain, contact_receipt = await contacts_for_clerk(ids, scope_seed)
     domain, receipt = await property_for_clerk(ids, scope_seed)
     async with synthetic_enforcement(scope_seed), client(ids) as api:

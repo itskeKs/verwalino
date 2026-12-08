@@ -22,7 +22,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And the PDF explains the plan, booked payments, arrears and resulting payment
     And finalization has not changed the booked Hausgeld payments
 
-  Scenario: Booked Hausgeld without an assigned year agrees with the owner ledger
+  Scenario: Booked Hausgeld without an assigned year agrees with the unit ledger
     Given Anna Berg's WEG plan is 7200 euros and her cost share is 6400 euros
     And Anna has booked 6600 euros of Hausgeld without an assigned year
     When I finalize their WEG annual settlement
@@ -30,7 +30,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And Anna's resulting payment is a 200 euro credit
     And the fully paid owner's payment equals the resolved Spitze
     And the PDF explains the plan, booked payments, arrears and resulting payment
-    And the owner's ledger is unchanged by finalization
+    And the unit's ledger is unchanged by finalization
     And finalization has not changed the booked Hausgeld payments
 
   # The statement is finalized first and the resolution of the owners' meeting is linked afterwards (#900): only then
@@ -55,7 +55,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     When I finalize their WEG annual settlement
     Then on the statement page I link the accepted resolution and Anna's Spitze reads beschlossen am 20.04.2027 without horizontal scrolling
 
-  # The statement counts receipts in the year they were received (value date, #904); the owner's ledger
+  # The statement counts receipts in the year they were received (value date, #904); the unit's ledger
   # keeps the month a payment is assigned to.
   Scenario: A payment received in January is not credited in the statement of the year it was assigned to
     Given a successor owns unit 2 from July after the plan was finalized and all costs belong to January through June
@@ -64,7 +64,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     Then the finalized statement and PDF show the successor's Hausgeld gezahlt as 0 euros and her Rückstand as 2400 euros with unit and ownership dates
     And the Abrechnungsspitze of unit 2 is minus 533,33 euros and belongs to the successor, not to its seller
     And the PDF names the value date as the basis of the paid Hausgeld
-    And the owner's ledger is unchanged by finalization
+    And the unit's ledger is unchanged by finalization
     And finalization has not changed the booked Hausgeld payments
 
   @browser
@@ -93,7 +93,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     Given Karl Weiß owns unit 2 until June and Lena Roth owns it from July
     When I finalize the asset report for their whole year
     Then the plan names Karl at the year start and the report names Lena at the year end
-    And Karl and Lena each owe six monthly Hausgeld advances of 400 euros
+    And the unit owes twelve monthly Hausgeld advances of 400 euros, six while Karl owns it and six while Lena does
     And their issued dunning notices each request only their six unpaid advances
     And the annual settlement still lists both ownership periods
 
