@@ -75,8 +75,8 @@ def foreign_hausgeld(world, financial_details):
     alpha = world.administrator_of('Verwaltung Alpha')
     beta = world.administrator_of('Verwaltung Beta')
     unknown = '00000000-0000-0000-0000-000000000000'
-    booking = {'bank_account_id': data['bank'], 'rows': [{'owner_profile_id': data['owner'], 'period_year': 2026,
-        'period_month': 1, 'amount': '600.00', 'value_date': '2026-01-05'}]}
+    booking = {'bank_account_id': data['bank'], 'rows': [{'unit_id': data['unit'], 'owner_profile_id': data['owner'],
+        'period_year': 2026, 'period_month': 1, 'amount': '600.00', 'value_date': '2026-01-05'}]}
     own = world.look(alpha, f"/api/economic-plans/{data['plan']}/hausgeld-booking")
     assert own.status_code == 200, own.text
     answers = []

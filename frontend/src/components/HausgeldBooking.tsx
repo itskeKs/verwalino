@@ -1,8 +1,9 @@
 /**
- * "Hausgeld buchen" on a finalized economic plan: one row per month of one owner, built by the
- * server from the plan lines and the ownership periods. The user picks the bank account once,
- * ticks the months that were paid, adjusts an amount or value date where it differs and confirms
- * once; the server creates and books all payments or none.
+ * "Hausgeld buchen" on a finalized economic plan: one row per month of one unit (#1126), built by the server from the
+ * unit's account: the amount is what the unit still owes for the month and the debtors are the owners of the unit on its
+ * due date (owner decision of 2026-12-01 on #1051: one claim per unit, the full amount comes from one of its owners). The
+ * user picks the bank account once, the unit and who paid, ticks the months that were paid, adjusts an amount or value
+ * date where it differs and confirms once; the server creates and books all payments or none.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -39,11 +40,12 @@ function countLabel(count: number): string {
   return count === 1 ? "1 Zahlung" : `${count} Zahlungen`;
 }
 
-// What is left of an owner's year: months to book, months waiting on a draft, or "alle gebucht".
-function monthsLabel({ open, drafts }: { open: number; drafts: number }): string {
+// What is left of a unit's year: months to book, months waiting on a draft, months without a known owner, or "alle gebucht".
+function monthsLabel({ open, drafts, unknown }: { open: number; drafts: number; unknown: number }): string {
   const parts = [];
   if (open > 0) parts.push(`${open} offen`);
   if (drafts > 0) parts.push(drafts === 1 ? "1 Entwurf" : `${drafts} Entwürfe`);
+  if (unknown > 0) parts.push(`${unknown} Eigentümer unbekannt`);
   return parts.length > 0 ? parts.join(", ") : "alle gebucht";
 }
 
@@ -51,13 +53,20 @@ function message(err: unknown): string {
   return err instanceof ApiError ? err.message : String(err);
 }
 
-export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; ownerLabel: (ownerProfileId: string) => string }) {
+interface Props {
+  plan: EconomicPlan;
+  ownerLabel: (ownerProfileId: string) => string;
+  unitLabel: (unitId: string) => string;
+}
+
+export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<HausgeldBookingRow[] | null>(null);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [accountId, setAccountId] = useState("");
-  const [ownerId, setOwnerId] = useState("");
+  const [unitPick, setUnitPick] = useState("");
+  const [payerPick, setPayerPick] = useState("");
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,29 +87,43 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
     if (open && rows === null && loadError === null) void load();
   }, [open, rows, loadError, load]);
 
-  const owners = useMemo(() => {
-    const counts = new Map<string, { open: number; drafts: number }>();
+  const units = useMemo(() => {
+    const counts = new Map<string, { open: number; drafts: number; unknown: number }>();
     for (const row of rows ?? []) {
-      const count = counts.get(row.owner_profile_id) ?? { open: 0, drafts: 0 };
+      const count = counts.get(row.unit_id) ?? { open: 0, drafts: 0, unknown: 0 };
       if (row.draft) count.drafts += 1;
+      else if (!row.booked && row.debtor_ids === null) count.unknown += 1;
       else if (!row.booked) count.open += 1;
-      counts.set(row.owner_profile_id, count);
+      counts.set(row.unit_id, count);
     }
-    return [...counts.entries()];
-  }, [rows]);
-  const ownerRows = useMemo(() => (rows ?? []).filter(row => row.owner_profile_id === ownerId), [rows, ownerId]);
+    return [...counts.entries()].sort(([a], [b]) => unitLabel(a).localeCompare(unitLabel(b), "de", { numeric: true }));
+  }, [rows, unitLabel]);
+  // The only unit is the chosen one without a choice, and so is the only owner of the chosen unit.
+  const unitId = unitPick || (units.length === 1 ? units[0][0] : "");
+  const unitRows = useMemo(() => (rows ?? []).filter(row => row.unit_id === unitId), [rows, unitId]);
+  // The unit's owners in the plan period: everybody who owes one of its months, in the order of the months and, within a
+  // month, by name.
+  const payers = useMemo(() => {
+    const seen: string[] = [];
+    for (const row of unitRows) {
+      const debtors = [...(row.debtor_ids ?? [])].sort((a, b) => ownerLabel(a).localeCompare(ownerLabel(b), "de"));
+      for (const id of debtors) if (!seen.includes(id)) seen.push(id);
+    }
+    return seen;
+  }, [unitRows, ownerLabel]);
+  const payerId = payerPick || (payers.length === 1 ? payers[0] : "");
+  // Only the months the chosen payer owes, and the months of unknown debtors, which nobody can pay.
+  const payerRows = useMemo(
+    () => unitRows.filter(row => row.debtor_ids === null || (payerId !== "" && row.debtor_ids.includes(payerId))),
+    [unitRows, payerId],
+  );
 
-  // Every month starts unticked, with the plan's amount and due day: the user ticks what was paid.
+  // Every month starts unticked, with the open amount of the unit and the plan's due day: the user ticks what was paid.
   useEffect(() => {
-    setEntries(Object.fromEntries(ownerRows.map(row => [monthKey(row), {
+    setEntries(Object.fromEntries(payerRows.map(row => [monthKey(row), {
       amount: row.amount.replace(".", ","), value_date: row.value_date, selected: false,
     }])));
-  }, [ownerRows]);
-
-  // Preselect the only owner.
-  useEffect(() => {
-    if (rows && ownerId === "" && owners.length === 1) setOwnerId(owners[0][0]);
-  }, [rows, ownerId, owners]);
+  }, [payerRows]);
 
   function update(key: string, change: Partial<Entry>) {
     setEntries(current => ({ ...current, [key]: { ...current[key], ...change } }));
@@ -108,11 +131,11 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
 
   function selectAllOpen(selected: boolean) {
     setEntries(current => Object.fromEntries(Object.entries(current).map(([key, entry]) => [
-      key, ownerRows.some(row => monthKey(row) === key && (row.booked || row.draft)) ? entry : { ...entry, selected },
+      key, payerRows.some(row => monthKey(row) === key && (row.booked || row.draft || row.debtor_ids === null)) ? entry : { ...entry, selected },
     ])));
   }
 
-  const openRows = ownerRows.filter(row => !row.booked && !row.draft && entries[monthKey(row)]);
+  const openRows = payerRows.filter(row => !row.booked && !row.draft && row.debtor_ids !== null && entries[monthKey(row)]);
   const allSelected = openRows.length > 0 && openRows.every(row => entries[monthKey(row)].selected);
   const chosen = openRows.filter(row => entries[monthKey(row)].selected);
   const invalidKeys = new Set(chosen.filter(row => {
@@ -126,7 +149,7 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
   async function handleBook() {
     if (!canBook) return;
     const confirmed = window.confirm(
-      `${countLabel(chosen.length)} über zusammen ${formatMoney(total)} für ${ownerLabel(ownerId)} buchen? ` +
+      `${countLabel(chosen.length)} über zusammen ${formatMoney(total)} für ${unitLabel(unitId)}, gezahlt von ${ownerLabel(payerId)}, buchen? ` +
         "Nach der Buchung sind die Zahlungen unveränderbar (GoBD). Korrekturen sind nur als Stornobuchung möglich.",
     );
     if (!confirmed) return;
@@ -137,7 +160,7 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
       const booked: Payment[] = await bookHausgeld(plan.id, {
         bank_account_id: accountId,
         rows: chosen.map(row => ({
-          owner_profile_id: row.owner_profile_id, period_year: row.period_year, period_month: row.period_month,
+          unit_id: row.unit_id, owner_profile_id: payerId, period_year: row.period_year, period_month: row.period_month,
           amount: normalizePlanAmount(entries[monthKey(row)].amount) as string, value_date: entries[monthKey(row)].value_date,
         })),
       });
@@ -161,7 +184,7 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
         <div id="hausgeld-booking" style={{ marginTop: "1rem" }}>
           <h2>Hausgeld buchen</h2>
           <p style={{ marginBottom: "1rem" }}>
-            Je Eigentümer und Monat des Plans {plan.plan_year}. Haken Sie die Monate an, die bezahlt wurden. Nach der Buchung sind die Zahlungen unveränderbar (GoBD); Korrekturen sind nur als Stornobuchung möglich.
+            Je Einheit und Monat des Plans {plan.plan_year}. Wählen Sie die Einheit und den Zahler und haken Sie die Monate an, die bezahlt wurden. Nach der Buchung sind die Zahlungen unveränderbar (GoBD); Korrekturen sind nur als Stornobuchung möglich.
           </p>
           {loadError && <p role="alert" className="error-text">{loadError}</p>}
           {rows && rows.length === 0 && <p>Der Plan enthält kein Hausgeld, das gebucht werden kann.</p>}
@@ -178,15 +201,31 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
                   </select>
                 </label>
                 <label>
-                  Eigentümer
-                  <select aria-label="Eigentümer" value={ownerId} onChange={e => { setOwnerId(e.target.value); setResult(null); setError(null); }}>
-                    <option value="">-- Eigentümer wählen --</option>
-                    {owners.map(([id, count]) => (
-                      <option key={id} value={id}>{ownerLabel(id)} – {monthsLabel(count)}</option>
+                  Einheit
+                  <select aria-label="Einheit" value={unitId} onChange={e => { setUnitPick(e.target.value); setPayerPick(""); setResult(null); setError(null); }}>
+                    <option value="">-- Einheit wählen --</option>
+                    {units.map(([id, count]) => (
+                      <option key={id} value={id}>{unitLabel(id)} – {monthsLabel(count)}</option>
                     ))}
                   </select>
                 </label>
+                {unitId !== "" && (
+                  <label>
+                    Zahler
+                    <select aria-label="Zahler" value={payerId} onChange={e => { setPayerPick(e.target.value); setResult(null); setError(null); }}>
+                      <option value="">-- Zahler wählen --</option>
+                      {payers.map(id => (
+                        <option key={id} value={id}>{ownerLabel(id)}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </div>
+              {unitId !== "" && payerId === "" && payers.length > 0 && (
+                <p className="text-sm text-muted-foreground" style={{ marginTop: "1rem" }}>
+                  Wählen Sie den Zahler, um die Monate zu sehen, die er schuldet.
+                </p>
+              )}
               {openRows.length > 0 && (
                 <p style={{ marginTop: "1rem" }}>
                   <button type="button" className="btn btn--small" onClick={() => selectAllOpen(!allSelected)}>
@@ -194,22 +233,23 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
                   </button>
                 </p>
               )}
-              {ownerRows.length > 0 && (
+              {payerRows.length > 0 && (
                 <div className="overflow-x-auto" style={{ marginTop: "1rem" }}>
                   <table className="data-table">
                     <thead>
                       <tr><th><span className="sr-only">Auswahl</span></th><th>Monat</th><th>Betrag (EUR) und Wertstellung</th></tr>
                     </thead>
                     <tbody>
-                      {ownerRows.map(row => {
+                      {payerRows.map(row => {
                         const key = monthKey(row);
                         const entry = entries[key];
                         const label = `${MONTHS[row.period_month - 1]} ${row.period_year}`;
+                        const unknown = row.debtor_ids === null;
                         if (!entry) return null;
                         return (
                           <tr key={key}>
                             <td>
-                              <input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked || row.draft}
+                              <input type="checkbox" aria-label={`${label} auswählen`} checked={entry.selected} disabled={row.booked || row.draft || unknown}
                                 onChange={e => update(key, { selected: e.target.checked })} />
                             </td>
                             <td>
@@ -223,7 +263,8 @@ export function HausgeldBooking({ plan, ownerLabel }: { plan: EconomicPlan; owne
                             </td>
                             <td>
                               {row.draft && <span>Entwurf unter „Zahlungen“ buchen oder verwerfen</span>}
-                              {!row.booked && !row.draft && (
+                              {unknown && !row.draft && <span className="text-sm text-muted-foreground">Eigentümer unbekannt</span>}
+                              {!row.booked && !row.draft && !unknown && (
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
                                   <input type="text" inputMode="decimal" aria-label={`Betrag ${label}`} value={entry.amount}
                                     aria-invalid={invalidKeys.has(key) ? true : undefined} style={{ width: "6.5rem", fontSize: "0.9rem" }}

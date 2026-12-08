@@ -1,19 +1,18 @@
-"""Book the monthly Hausgeld of a finalized economic plan in one step (#186).
+"""Book the monthly Hausgeld of a finalized economic plan in one step per unit (#186, #1126).
 
-The plan names owner and monthly amount, the ownership periods name who owns a unit in each
-month: `offer` lists one row per owner and month, built by the same engine call as the owner
-statement (so a booked month leaves no one-cent open item). `book` creates and books the chosen
-rows through the ordinary single-payment path (`PaymentService.create_draft` and `book`), in one
-transaction: one refused row books nothing.
+Owner decision of 2026-12-01 on #1051: a unit has one claim a month and the full amount comes from one of its owners.
+`offer` therefore lists one row per unit and month of the plan. The amount of a row is what the unit's account
+(`PaymentService.unit_account`, §2.4b) still has open for the month, and the row carries the debtors of the month's claim,
+the owners of the unit on its due date. A month counts as booked when its open amount is 0,00 or less, whoever paid it.
+`book` creates and books the chosen rows through the ordinary single-payment path (`PaymentService.create_draft` and
+`book`, the payment naming the unit), in one transaction: one refused row books nothing. Each row names the unit, the month
+and the payer, who must be one of the debtors of that month's claim.
 
-A month counts as booked when the owner statement would assign a booked, not reversed Hausgeld
-payment of that owner on the plan's property to it (`PaymentService.hausgeld_months`: the
-statement's own payment load and period scoping; a payment without a month counts by its value
-date); it is neither offered nor bookable again. A month that has a Hausgeld payment still in draft
-is offered as a draft and refused until that draft is booked or discarded, so booking the draft
-later cannot book the month twice. `book` takes the
-organization-wide financial input lock before it reads that state, so two identical requests at
-the same moment book once and the second one is refused.
+A month that has a Hausgeld draft naming the unit, or a draft of one of its debtors that names no unit, is offered as a
+draft and refused until that draft is booked or discarded, so booking the draft later cannot book the month twice
+(`PaymentService.hausgeld_drafts`; a draft without a month counts by its value date). `book` takes the organization-wide
+financial input lock before it reads that state, so two identical requests at the same moment book once and the second
+one is refused.
 """
 
 from __future__ import annotations
@@ -28,34 +27,45 @@ from typing import Sequence
 from fastapi import HTTPException
 
 from app.core.rbac import ScopeCapability
+from app.engine.mietkonto import PT_HAUSGELD_VORSCHUSS
 from app.models.economic_plan import EconomicPlan
 from app.models.payment import Payment
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
+from app.repositories.person_repo import PersonRepository
+from app.repositories.unit_repo import UnitRepository
 from app.services.financial_scope_service import FinancialScopeService
 from app.services.payment_service import PaymentService
 
-# One request books at most twelve owners for a whole year; the request holds the organization-wide
-# financial input lock while it runs. The page books one owner (twelve rows) at a time.
+# One request books at most twelve units for a whole year; the request holds the organization-wide
+# financial input lock while it runs. The page books one unit (twelve rows) at a time.
 MAX_ROWS = 144
 _MAX_AMOUNT = Decimal("1e12")  # NUMERIC(14,2): at most twelve integer digits
+_MONTHS = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November",
+           "Dezember")
 
 
 @dataclass(frozen=True)
 class HausgeldRow:
-    owner_profile_id: uuid.UUID
+    """One month of one unit. `amount` is the open amount of the unit's account (its Soll once the month is booked);
+    `debtor_ids` are the owners of the unit on the due date of the claim, None where that date falls in a gap of the
+    ownership history (unknown, not none)."""
+
+    unit_id: uuid.UUID
     period_year: int
     period_month: int
     amount: Decimal
     value_date: date
     booked: bool
     draft: bool
+    debtor_ids: tuple[uuid.UUID, ...] | None
 
 
 @dataclass(frozen=True)
 class RequestedRow:
-    owner_profile_id: uuid.UUID
+    unit_id: uuid.UUID
+    owner_profile_id: uuid.UUID  # the payer
     period_year: int
     period_month: int
     amount: str
@@ -103,36 +113,53 @@ class HausgeldBookingService:
             raise _error(422, "HAUSGELD_ACCOUNT_PROPERTY_MISMATCH",
                          "Das Bankkonto gehört nicht zum Objekt des Wirtschaftsplans.")
         amounts = [_amount(row.amount) for row in requested]
-        keys = [(row.owner_profile_id, row.period_year, row.period_month) for row in requested]
+        keys = [(row.unit_id, row.period_year, row.period_month) for row in requested]
         if len(set(keys)) != len(keys):
-            raise _error(422, "HAUSGELD_ROW_DUPLICATE", "Jeder Monat darf nur einmal je Eigentümer gebucht werden.")
-        offer = {(row.owner_profile_id, row.period_year, row.period_month): row for row in await self._rows(plan)}
-        owners = OwnerProfileRepository(self._session, self._org_id)
-        for owner_id in {key[0] for key in keys} - {key[0] for key in offer}:
-            if await owners.get_by_id(owner_id) is None:
+            raise _error(422, "HAUSGELD_ROW_DUPLICATE", "Jeder Monat darf nur einmal je Einheit gebucht werden.")
+        # A unit of another organization, of another WEG or outside the plan's Abrechnungskreis is not found (the units
+        # the selected accounting scope does not hold are hidden by the database), whoever asks for it.
+        numbers = {unit.id: unit.number for unit in await UnitRepository(self._session, self._org_id).list_by_property(
+            plan.property_id)}
+        for unit_id in dict.fromkeys(row.unit_id for row in requested):
+            if unit_id not in numbers:
+                raise _error(404, "UNIT_NOT_FOUND", "Einheit nicht gefunden.")
+        names = {}
+        for owner_id in dict.fromkeys(row.owner_profile_id for row in requested):
+            profile = await OwnerProfileRepository(self._session, self._org_id).get_by_id(owner_id)
+            if profile is None:
                 raise _error(404, "OWNER_PROFILE_NOT_FOUND", "Eigentümer nicht gefunden.")
+            person = await PersonRepository(self._session, self._org_id).get_by_id(profile.person_id)
+            names[owner_id] = ((" ".join(part for part in (person.first_name, person.last_name) if part)
+                                or person.company_name) if person is not None else None) or "Dieser Eigentümer"
+        offer = {(row.unit_id, row.period_year, row.period_month): row for row in await self._rows(plan)}
         for key in keys:
             if key not in offer:
                 raise _error(422, "HAUSGELD_ROW_NOT_OFFERED",
-                             "Für diesen Eigentümer und Monat enthält der Wirtschaftsplan kein Hausgeld.")
+                             "Für diese Einheit und diesen Monat enthält der Wirtschaftsplan kein Hausgeld.")
+        for row in requested:
+            key = (row.unit_id, row.period_year, row.period_month)
+            if row.owner_profile_id not in (offer[key].debtor_ids or ()):
+                raise _error(422, "hausgeld_payer_not_debtor",
+                             f"{names[row.owner_profile_id]} schuldet das Hausgeld der Einheit {numbers[row.unit_id]} für "
+                             f"{_MONTHS[row.period_month - 1]} {row.period_year} nicht.")
         for key in keys:
             if offer[key].booked:
                 raise _error(409, "HAUSGELD_MONTH_BOOKED",
-                             f"Für diesen Eigentümer ist der Monat {key[2]:02d}/{key[1]} bereits gebucht.")
+                             f"Für Einheit {numbers[key[0]]} ist der Monat {key[2]:02d}/{key[1]} bereits gebucht.")
         for key in keys:
             if offer[key].draft:
                 raise _error(409, "HAUSGELD_MONTH_DRAFT",
-                             f"Für diesen Eigentümer gibt es zum Monat {key[2]:02d}/{key[1]} bereits einen "
+                             f"Für Einheit {numbers[key[0]]} gibt es zum Monat {key[2]:02d}/{key[1]} bereits einen "
                              "Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, "
                              "bevor Sie den Monat hier buchen.")
 
         payments = PaymentService(self._session, self._org_id, self._user_id)
         booked: list[Payment] = []
         for row, amount in sorted(zip(requested, amounts), key=lambda pair: (
-                pair[0].period_year, pair[0].period_month, str(pair[0].owner_profile_id))):
+                pair[0].period_year, pair[0].period_month, str(pair[0].unit_id))):
             draft = await payments.create_draft(
                 bank_account_id=account.id, direction="IN", amount=amount, value_date=row.value_date,
-                payment_type="HAUSGELD_VORSCHUSS", owner_profile_id=row.owner_profile_id,
+                payment_type=PT_HAUSGELD_VORSCHUSS, owner_profile_id=row.owner_profile_id, unit_id=row.unit_id,
                 period_year=row.period_year, period_month=row.period_month)
             booked.append(await payments.book(draft.id))
         return booked
@@ -151,18 +178,28 @@ class HausgeldBookingService:
         return plan
 
     async def _rows(self, plan: EconomicPlan) -> list[HausgeldRow]:
+        """One row per unit and month of the plan: the claims of the unit's account (`PaymentService.unit_account`)."""
         payments = PaymentService(self._session, self._org_id, self._user_id)
-        charges = await payments.plan_hausgeld_charges(plan)
-        months = await payments.hausgeld_months(plan, {charge.owner_profile_id for charge in charges})
+        drafts = await payments.hausgeld_drafts(plan)
         due_day = plan.monthly_due_day or 1
-        return sorted((
-            HausgeldRow(
-                owner_profile_id=charge.owner_profile_id, period_year=charge.period_year,
-                period_month=charge.period_month, amount=charge.amount,
-                # The plan's due day of the month, clamped to its last day; the user may change it per row.
-                value_date=date(charge.period_year, charge.period_month,
-                                min(due_day, monthrange(charge.period_year, charge.period_month)[1])),
-                booked=(charge.owner_profile_id, charge.period_year, charge.period_month) in months.booked,
-                draft=(charge.owner_profile_id, charge.period_year, charge.period_month) in months.draft)
-            for charge in charges
-        ), key=lambda row: (row.period_year, row.period_month, str(row.owner_profile_id)))
+        rows = []
+        for unit_id in await payments.plan_unit_ids(plan):
+            account = await payments.unit_account(unit_id, plan.id, plan.period_start, plan.period_end)
+            for entry in account.items:
+                item = entry.item
+                # A position of money without a claim (Soll 0,00) is no month of the plan.
+                if item.payment_type != PT_HAUSGELD_VORSCHUSS or item.soll <= 0:
+                    continue
+                year, month = item.period_year, item.period_month
+                debtors = None if entry.debtors is None else tuple(sorted(entry.debtors, key=str))
+                booked = item.open_amount <= 0
+                rows.append(HausgeldRow(
+                    unit_id=unit_id, period_year=year, period_month=month,
+                    amount=item.soll if booked else item.open_amount,
+                    # The plan's due day of the month, clamped to its last day; the user may change it per row.
+                    value_date=date(year, month, min(due_day, monthrange(year, month)[1])),
+                    booked=booked,
+                    draft=(unit_id, year, month) in drafts.named
+                          or any((owner, year, month) in drafts.unnamed for owner in debtors or ()),
+                    debtor_ids=debtors))
+        return sorted(rows, key=lambda row: (row.period_year, row.period_month, str(row.unit_id)))

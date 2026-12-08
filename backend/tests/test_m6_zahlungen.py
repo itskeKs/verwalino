@@ -2991,7 +2991,7 @@ class TestHausgeldBooking:
         foreign_person = (await client_b_admin.post("/api/persons", json={"last_name": "Beta"})).json()
         foreign_owner = (await client_b_admin.post("/api/owner-profiles", json={"person_id": foreign_person["id"]})).json()
         foreign_unit = (await client_b_admin.post("/api/units", json={
-            "property_id": foreign_property["id"], "number": "1", "usage_type": "WOHNUNG", "mea": "1000", "area": "70"})).json()
+            "property_id": foreign_property["id"], "number": "1", "usage_type": "WOHNUNG", "area": "70"})).json()
         elsewhere = await _hausgeld_world(client_a_admin, plan=None)  # another WEG of the same organization
         # Another organization's plan, as a known id or an unknown one, looks the same.
         missing = [(await client_b_admin.get(base)), (await client_b_admin.post(base, json=_booking(world, "anna", [1]))),
@@ -3493,7 +3493,7 @@ class TestHausgeldBookingPerUnit:
         unknown = await client_a_admin.post(PLAN_PATH.format(plan=plan["id"]), json=body)
         assert (outside.status_code, unknown.status_code) == (404, 404), (outside.text, unknown.text)
         assert outside.json() == unknown.json()
-        payments = await client_a_admin.get("/api/payments", params={"payment_type": "HAUSGELD_VORSCHUSS"})
+        payments = await client_a_admin.get("/api/payments", params={"bank_account_id": account["id"]})
         assert payments.status_code == 200 and payments.json() == [], payments.text
 
     @pytest.mark.asyncio

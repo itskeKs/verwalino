@@ -210,8 +210,15 @@ Every booked owner payment is credited to units by one rule, so book it as it wa
   later claims of another owner of the unit (after a sale, the buyer starts with his own claims).
 - The Storno of a payment takes back exactly what the payment was credited to each unit.
 
-The deadline monitor counts an overdue month of a unit once, however many co-owners it has. Dunning, „Hausgeld buchen“ and the
-annual settlement still work per owner.
+The deadline monitor counts an overdue month of a unit once, however many co-owners it has. „Hausgeld buchen“ offers one row per
+unit and month (#1126): its amount is what the account of the unit still has open for the month, and the full amount comes from
+one of the owners of the unit on its due date, chosen as „Zahler“. Choose „Einheit“ and „Zahler“, tick the months that were paid
+and book them: the payments name the unit, so the account of the unit shows the months paid and the booking never offers them
+again. A co-owner who is not a debtor of the month is refused („<Name> schuldet das Hausgeld der Einheit <Nummer> für <Monat>
+nicht.“), and a month whose due date falls in a gap of the ownership history is marked „Eigentümer unbekannt“ and cannot be
+booked until the ownership is corrected. Payments booked per owner before are credited by their own Soll and make a month booked
+for the units they paid, so nothing has to be entered again. Dunning and the annual settlement still work per owner (parts D and
+E of #1051).
 
 ## Taking back a correction of a draft in the reserve ledger (#1143)
 

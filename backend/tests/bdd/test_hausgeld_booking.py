@@ -251,11 +251,11 @@ def anna_pays_unit_two(world, hausgeld):
 
 @then('the booking is refused with „Anna Albers schuldet das Hausgeld der Einheit 2 für März 2026 nicht.“ and nothing is '
       'booked')
-def refused_payer(world, refusal):
+def refused_payer(world, hausgeld, refusal):
     assert refusal.status_code == 422, world.describe_response()
     assert refusal.json()['detail'] == {'code': 'hausgeld_payer_not_debtor',
         'message': 'Anna Albers schuldet das Hausgeld der Einheit 2 für März 2026 nicht.'}
-    answer = world.act('GET', '/api/payments', params={'payment_type': 'HAUSGELD_VORSCHUSS'})
+    answer = world.act('GET', '/api/payments', params={'bank_account_id': hausgeld['bank'], 'payment_type': 'HAUSGELD_VORSCHUSS'})
     assert answer.status_code == 200 and answer.json() == [], world.describe_response()
 
 

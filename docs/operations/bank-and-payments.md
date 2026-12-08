@@ -211,19 +211,22 @@ Concurrent assignment conflicts remain covered by API tests.
 ## Booking the monthly Hausgeld of a finalized plan
 
 On a finalized economic plan that has not been replaced by a correction, **Hausgeld buchen**
-opens a form for the Hausgeld an owner paid. Choose the bank account of the plan's property once
-and one owner: the form lists every month of the plan period with the owner's expected amount and
-the plan's due day as value date. Nothing is ticked at first: tick the months that were paid (or
-**Alle offenen Monate auswählen** for the chosen owner), change an amount or a value date where it
+opens a form for the Hausgeld that was paid. A unit has one claim a month whoever owns it, and the full amount comes from
+one of its owners (#1126). Choose the bank account of the plan's property once, then the **Einheit** and the **Zahler**
+(with one owner he is preselected): the form lists every month of the plan period that the payer owes with what the
+unit's account still has open for it and the plan's due day as value date. Nothing is ticked at first: tick the months that
+were paid (or **Alle offenen Monate auswählen** for the chosen payer), change an amount or a value date where it
 differs, and confirm once: all ticked months are created and booked together as
-Hausgeld advances (type `HAUSGELD_VORSCHUSS`), or none if a row is refused. Months that already
-have a booked payment of that owner are shown as „gebucht“ and are not offered again, so repeating
-the action cannot book a month twice; a payment entered without a month counts for the month of its
-value date, a reversed (Storno) month is offered again. A month for which a Hausgeld payment of that
-owner exists only as a draft is shown as „Entwurf“ and is not offered either: book or discard the
-draft under „Zahlungen“ first. If a month was booked meanwhile, the refusal
+Hausgeld advances (type `HAUSGELD_VORSCHUSS`, naming the unit), or none if a row is refused. Months that the account of the
+unit shows paid are shown as „gebucht“ and are not offered again, so repeating
+the action cannot book a month twice, whichever co-owner paid it; a month paid in part is offered with the rest; a payment
+entered without a month credits no month; a reversed (Storno) month is offered again. A month for which a Hausgeld payment of
+the unit, or of the payer without a unit, exists only as a draft is shown as „Entwurf“ and is not offered either: book or
+discard the draft under „Zahlungen“ first. A payer who does not owe the month is refused with „<Name> schuldet das Hausgeld
+der Einheit <Nummer> für <Monat> nicht.“; a month whose due date falls in a gap of the ownership history reads „Eigentümer
+unbekannt“ and cannot be booked. If a month was booked meanwhile, the refusal
 reloads the form with the real state. After an owner
-change within the year the owner on a month's due date gets its row in full: the buyer's rows start with the first month whose due date (the plan's due day, moved past a weekend or a holiday) lies on or after the transfer, and a transfer inside a
+change within the year the owner on a month's due date is its debtor in full: the buyer owes the months from the first one whose due date (the plan's due day, moved past a weekend or a holiday) lies on or after the transfer, and a transfer inside a
 month leaves that month to the owner on its due date, nothing is split by days. A booked month carries the plan's reserve instalment of that month into the Rücklagenbuch (83,34 € of the 1.000,00 € of
 January for a yearly Hausgeld of 12.000,00 € of which 1.000,00 € are reserve; 83,33 € from May), so the twelve months carry
 the yearly reserve to the cent, for each owner; a payment of another amount carries its share by the ratio of the year
