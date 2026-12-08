@@ -288,7 +288,7 @@ class ReserveLedgerService:
                         if source_id and cash_plan is None:
                             raise HTTPException(404, {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenabrechnung nicht gefunden.'})
                     units = owner_units.get(payment.id, set())
-                    actual = await self.repo.hausgeld_share(signed, units, cash_plan) if cash_plan else None
+                    actual = await self.repo.hausgeld_share(signed, units, cash_plan, payment) if cash_plan else None
                 if actual is None:
                     unlinked.append(str(payment.id))
                     rows.append({'kind': 'UNASSIGNED', 'date': str(payment.value_date), 'amount': format(signed, '.2f'),
