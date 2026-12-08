@@ -40,6 +40,7 @@ from app.engine.types import OwnerPeriodInput
 from app.engine.payment_transition import (
     HAUSGELD, RESERVE, net_received_in_period as transition_net_received, own_cash_credited,
 )
+from app.engine.reserve_ledger import hausgeld_paid_month
 from app.engine.rounding import distribute_amount
 from app.engine.unit_account import (
     KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitAccount, UnitCredit, UnitCreditError, credit_key, credit_to_units,
@@ -989,10 +990,7 @@ class PaymentService:
                     marked = months.draft
                 else:
                     continue
-                if p.period_year is not None and p.period_month is not None:
-                    marked.add((owner_profile_id, p.period_year, p.period_month))
-                else:
-                    marked.add((owner_profile_id, p.value_date.year, p.value_date.month))
+                marked.add((owner_profile_id, *hausgeld_paid_month(p.period_year, p.period_month, p.value_date)))
         return months
 
     async def plan_unit_ids(self, plan: EconomicPlan) -> list[uuid.UUID]:

@@ -1758,15 +1758,29 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   `HAUSGELD_VORSCHUSS` represents combined Hausgeld: its reserve component is
   the payment multiplied by the UNIT's frozen annual reserve share divided
   by its total annual Hausgeld (all co-owner plan lines combined), rounded
-  `ROUND_HALF_UP` once per movement, a deliberate ADR-0005 exception. Historical
+  `ROUND_HALF_UP` once per movement, a deliberate ADR-0005 exception, unless the payment
+  is exactly one instalment of the plan: a payment of the Hausgeld instalment of the month it
+  pays (the month it names, else the month of its value date; the payer's own plan lines in
+  the units, else all plan lines of the units) carries exactly the plan's reserve instalment of
+  that month. The plan cuts its yearly reserve into instalments by the central largest-remainder
+  split, so 1,000.00 euros of reserve are 83.34 euros for January to April and 83.33 euros for May
+  to December, and the twelve bookings of „Hausgeld buchen“ carry exactly 1,000.00 euros, per
+  owner (#1156, ADR-0005 amendment of 2026-12-07; the year ratio had rounded each month alone to
+  83.33 euros, 999.96 euros together). A Storno or a refund of exactly an instalment carries its
+  reserve instalment with the opposite sign. A part of an instalment, several, a lump sum, a
+  refund of another amount and a payment of a month that is no instalment of the plan (before
+  it, after its last one) use the year ratio. Historical
   ownership at the payment's value date maps the payer to the unit, including
   buyers and former owners paying with a value date in their ownership period.
-  Only units owned on that date have their plan volumes combined.
-  For `n` payments, rounding differs from the sum of exact components by at most
-  `n × 0.005 €`, strictly less without exact half-cent ties (HALF_UP attains the
-  bound at ties). At a ratio of `6000/13000`, `12 × 433.33 €` gives `2,400.00 €`
-  versus `2,399.98 €` when summed before rounding; `100 × 0.01 €` gives `0.00 €`
-  versus `0.46 €`. Fractions are not redistributed between receipts.
+  Only units owned on that date have their plan volumes combined. Nothing booked is rewritten
+  and no frozen ledger changes (below). The cap of a unit correction
+  (`reserve_contribution_headroom`, migration 0149) still reads the year ratio for every payment,
+  so it can differ from these shares by up to one cent per booked month.
+  For `n` payments at the year ratio, rounding differs from the sum of exact components by at most
+  `n × 0.005 €`, strictly less without exact half-cent ties (HALF_UP
+  attains the bound at ties). At a ratio of `6000/13000`, `12 × 433.33 €` gives
+  `2,400.00 €` versus `2,399.98 €` when summed before rounding; `100 × 0.01 €` gives
+  `0.00 €` versus `0.46 €`. Fractions are not redistributed between receipts.
   A separate reserve booking may cover the reserve part of the Hausgeld Soll.
   For each owner in a draft, let `H` and `R` be signed net Hausgeld and separate
   reserve cash by value date inside the run period, and `Soll` the sum of that
