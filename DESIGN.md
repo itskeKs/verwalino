@@ -1447,8 +1447,13 @@ imports and on a design token nothing reads.
   plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
 - **Stat cards.** `StatCard` grid `grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4` (`DashboardPage.tsx`);
   "Fristen überfällig" uses `destructive` above 0, while "Überfällige Posten" uses `warning` above 0.
-  Both use `success` at 0 and `default` when their data is unavailable. The three rent figures in
-  `DashboardKpis.tsx` are bordered boxes, not `StatCard`.
+  Both use `success` at 0 and `default` when their data is unavailable. "Überfällige Posten" reads the
+  `OFFENE_POSTEN` row of `/api/fristen` by its `status`: `DUE` shows its count with the hint "Mahnwesen
+  prüfen", `OK` shows `0` with the hint "keine offenen Posten" without a scope and in a rental scope
+  (type `MIET`, passed by `AccountingScopeSelector`), and in a WEG scope it shows `—` with "Für diesen
+  Bereich nicht ausgewiesen"; without that row the card shows the same `—`, and while the overview is
+  unavailable it shows `—` with "Nicht verfügbar", never `0`. The three rent figures in `DashboardKpis.tsx` are bordered boxes, not
+  `StatCard`.
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
   for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
