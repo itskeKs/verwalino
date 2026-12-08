@@ -147,8 +147,8 @@ def check(world, shows) -> None:
 def ledger_tags(rows, names, owner) -> dict:
     """The rows of a reserve ledger of the new engine as the table writes them (`Show.ledger`): the owner's rows and the
     withdrawals, by tag, each with its effect on the reserve; rows of 0,00 and the planned rows left out."""
-    from app.engine.reserve_ledger import COUNTER, KEPT, PINNED, SPLIT_RESERVE
-
+    # the structured markers of the rows, written out (the table names them, the code under test does not decide them)
+    SPLIT_RESERVE, PINNED, COUNTER, KEPT = "SPLIT_RESERVE", "PINNED", "COUNTER", "KEPT"
     found: dict = {}
     for row in rows:
         if row["kind"] in ("PLANNED", "OVERRIDE") or row.get("owner_profile_id") not in (None, str(owner)):
@@ -157,7 +157,7 @@ def ledger_tags(rows, names, owner) -> dict:
         if row.get("payment_id"):
             tag = ("unassigned:" if row["kind"] == "UNASSIGNED" else "") + names.get(row["payment_id"], row["payment_id"])
         else:
-            prefix = {SPLIT_RESERVE: "split", PINNED: "pinned:", COUNTER: "counter:", KEPT: "kept:"}[row["correction"]]
+            prefix = {SPLIT_RESERVE: "split", PINNED: "pinned:", COUNTER: "counter:", KEPT: "kept:"}.get(row.get("correction"), "other:")
             tag = prefix + (names.get(row["movement_id"], row["movement_id"]) if row.get("movement_id") else "")
         found[tag] = found.get(tag, D("0.00")) + amount
     return {tag: str(amount) for tag, amount in found.items() if amount}
