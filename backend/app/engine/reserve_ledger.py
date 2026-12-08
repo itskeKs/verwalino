@@ -296,12 +296,11 @@ def record_ledger(
         if b.placed or a.placed or b.period_start != a.period_end + timedelta(days=1) or b.ledger.opening == a.ledger.closing:
             continue
         stood = [member for member in a.members if member[0] < b.finalized_at]
-        if not stood:
-            continue
-        index = a.members.index(stood[-1])
-        successor = a.members[index + 1] if index + 1 < len(a.members) else None
-        if successor is not None and successor[1] < b.finalized_at and b.ledger.opening == stood[-1][2]:
-            continue
+        if not stood or stood[-1] is a.members[-1]:
+            continue                # the member that stood when `b` was finalized stands still: nothing replaced it
+        successor = a.members[a.members.index(stood[-1]) + 1]
+        if successor[1] < b.finalized_at and b.ledger.opening == stood[-1][2]:
+            continue                # the shape of the owner decision of 2026-12-03 (Q3a): left as it is
         raise RecordRefusal(R1, b.statement, reason=OPENING)
     opening, corrections = standing_opening(earlier)
 

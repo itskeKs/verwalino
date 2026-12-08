@@ -671,12 +671,15 @@ class ReserveLedgerService:
     async def apply_typed_overrides(self, run, values):
         if any(getattr(values, field, None) is not None for field in ('reserve_contributions_total', 'reserve_withdrawals_total')):
             raise HTTPException(422, DERIVED_TOTAL_READ_ONLY)
-        ledger = await self.read(run)
+        # The ledger is read only where a value is typed in: computing it needs the payment record of the draft (#1120), whose
+        # refusals belong to the calculation, not to the attestation of the inputs.
+        ledger = None
         fields = {'reserve_opening_balance': ('OPENING', 'opening_balance')}
         for field, (component, total) in fields.items():
             value = getattr(values, field, None)
             if value is None:
                 continue
+            ledger = ledger or await self.read(run)
             delta = money(value) - Decimal(ledger[total])
             if not delta:
                 continue
