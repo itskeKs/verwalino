@@ -90,9 +90,11 @@ async def test_the_downgrade_names_how_many_issued_notices_and_tenant_drafts_hol
         assert not any(row in message for row in mine) and str(w['tenant']) not in message, 'no data of a row in the message'
 
         # A cancelled draft (the product never gives one a period) is neither of the two kinds: it is counted as the rest.
+        # A cancelled notice is immutable, so the cancellation is taken back by rolling its savepoint back.
+        cancellation = connection.begin_nested()
         connection.execute(text('UPDATE dunning_notice SET cancelled_at=now() WHERE id=:id'), {'id': draft})
         assert counted(refusal_of(connection, migration)) == {'issued notices': 2, 'tenant drafts': 0, 'other': 1}
-        connection.execute(text('UPDATE dunning_notice SET cancelled_at=NULL WHERE id=:id'), {'id': draft})
+        cancellation.rollback()
 
         # Without an issued notice that holds a period only the draft blocks, and deleting it clears the way.
         connection.execute(text('ALTER TABLE public.dunning_notice DISABLE TRIGGER USER'))
