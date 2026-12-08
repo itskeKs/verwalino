@@ -39,11 +39,9 @@ Leave Mailpit running for other worktrees. `scripts/test-env.sh` exports
 the inbox UI and API require no authentication. The Make targets source this file.
 
 ```sh
-# One shell owns the shared test database for this run.
-until mkdir /tmp/verwalino-testdb.lock 2>/dev/null; do sleep 10; done
-trap 'rmdir /tmp/verwalino-testdb.lock' EXIT
-source scripts/test-env.sh
-cd backend && uv run --locked --extra dev --extra ops pytest tests/bdd -q
+# One subshell owns the shared test database for this run (a direct pytest run refuses without the lock).
+( . scripts/testdb-lock.sh bdd-run && . scripts/test-env.sh \
+  && cd backend && uv run --locked --extra dev --extra ops pytest tests/bdd -q )
 # Add -k "same_statement" to select one API scenario.
 ```
 
