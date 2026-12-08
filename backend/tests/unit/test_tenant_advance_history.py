@@ -28,9 +28,17 @@ def advance_history(request, monkeypatch):
     monkeypatch.setattr(service, '_nk_advance_inputs', AsyncMock(return_value=(lease, inputs)))
     monkeypatch.setattr(SettlementRunRepository, 'frozen_advance_windows', AsyncMock(return_value=windows))
 
-    def payment(direction, amount, month):
-        inputs.append(PaymentInput(UUID(int=10 + len(inputs)), kind, direction, Decimal(amount), 2025, month,
-                                   lease_agreement_id=LEASE_ID))
+    def payment(direction, amount, month, *, stornoed=False):
+        def row(row_direction, **flags):
+            return PaymentInput(UUID(int=10 + len(inputs)), kind, row_direction, Decimal(amount), 2025, month,
+                                lease_agreement_id=LEASE_ID, **flags)
+
+        # A reversed payment is the original, marked reversed, and the Storno of the opposite direction.
+        if stornoed:
+            inputs.append(row(direction, is_reversed=True))
+            inputs.append(row('OUT' if direction == 'IN' else 'IN', is_reversal=True))
+        else:
+            inputs.append(row(direction))
 
     def finalize(start, end, total, buckets):
         # What `lease_frozen_advance_credits` (0216) answers for a statement: the credit per month, or for a
@@ -107,3 +115,94 @@ async def test_a_refund_assigned_outside_the_legacy_window_can_be_derived(advanc
     payment('OUT', '70.00', 7)
 
     assert await derive(date(2025, 7, 1)) == Decimal('-70.00')
+
+
+# ---------------------------------------------------------------------------
+# A reversal after a statement that froze no breakdown (#1036).
+# ---------------------------------------------------------------------------
+def twelve_advances(payment, *, reversed_months=()):
+    """One advance of 100.00 for each month of 2025, those of `reversed_months` reversed afterwards."""
+    for month in range(1, 13):
+        payment('IN', '100.00', month, stornoed=month in reversed_months)
+
+
+async def refusal(derive, start, end=YEAR_END):
+    with pytest.raises(HTTPException) as caught:
+        await derive(start, end)
+    assert caught.value.status_code == 409
+    assert caught.value.detail['code'] == 'advance_credit_history_missing'
+    return caught.value.detail['message']
+
+
+async def test_a_reversal_after_a_statement_without_breakdown_is_refused_naming_that_statement(advance_history):
+    payment, finalize, derive = advance_history
+    twelve_advances(payment, reversed_months=[7])
+    finalize('2025-07-01', '2025-12-31', '600.00', None)   # July to December froze 6 x 100.00, July's still standing
+
+    # July's 100.00 was reversed afterwards. Credited as it stands, January to June would take 600.00 and the two
+    # statements 1.200,00 for the 1.100,00 paid; the statement cannot be reconciled, so the derivation is refused.
+    message = await refusal(derive, date(2025, 1, 1), date(2025, 6, 30))
+    assert 'Abrechnung vom 01.07.2025 bis 31.12.2025' in message
+    assert message.endswith('Bitte erstellen Sie für diese Abrechnung eine Korrekturabrechnung und leiten Sie '
+                            'die Vorauszahlungen danach erneut ab.')
+
+
+@pytest.mark.parametrize('direction', ['IN', 'OUT'])
+async def test_a_reversed_advance_and_a_reversed_refund_both_refuse_the_statement_that_follows(advance_history, direction):
+    payment, finalize, derive = advance_history
+    payment('IN', '100.00', 7)
+    payment(direction, '40.00', 7, stornoed=True)
+    finalize('2025-07-01', '2025-12-31', '600.00', None)
+
+    await refusal(derive, date(2025, 1, 1), date(2025, 6, 30))
+
+
+async def test_a_chain_of_corrected_bookings_in_a_covered_month_is_refused_though_the_month_nets_alike(advance_history):
+    payment, finalize, derive = advance_history
+    # July: booked, reversed, booked again, reversed again, booked a third time. It nets to 100.00 as it did, but
+    # without a breakdown nobody can tell which of the reversals came after the statement froze it.
+    payment('IN', '100.00', 7, stornoed=True)
+    payment('IN', '100.00', 7, stornoed=True)
+    payment('IN', '100.00', 7)
+    finalize('2025-07-01', '2025-12-31', '100.00', None)
+
+    await refusal(derive, date(2025, 1, 1), date(2025, 6, 30))
+
+
+async def test_a_legacy_statement_that_froze_zero_is_refused_as_well(advance_history):
+    payment, finalize, derive = advance_history
+    payment('IN', '100.00', 7, stornoed=True)
+    # 0.00 in a snapshot without a breakdown is what the total reads when none was recorded, as well as a true zero.
+    finalize('2025-07-01', '2025-12-31', '0.00', None)
+
+    await refusal(derive, date(2025, 1, 1), date(2025, 6, 30))
+
+
+async def test_a_reversal_in_a_month_the_legacy_statement_did_not_cover_is_derived(advance_history):
+    payment, finalize, derive = advance_history
+    twelve_advances(payment, reversed_months=[8])
+    finalize('2025-01-01', '2025-06-30', '600.00', None)
+
+    # August is outside January to June: July to December credits the five advances left.
+    assert await derive(date(2025, 7, 1), date(2025, 12, 31)) == Decimal('500.00')
+
+
+async def test_a_reversal_in_a_covered_month_of_a_statement_with_a_breakdown_is_reconciled_not_refused(advance_history):
+    payment, finalize, derive = advance_history
+    twelve_advances(payment, reversed_months=[7])
+    finalize('2025-07-01', '2025-12-31', '600.00', [(month, '100.00') for month in range(7, 13)])
+
+    # The breakdown lists July at 100.00 against a net of 0.00: -100.00, and January to June credits 500.00.
+    assert await derive(date(2025, 1, 1), date(2025, 6, 30)) == Decimal('500.00')
+
+
+@pytest.mark.parametrize('buckets', [[], [(7, '0.00')]])
+async def test_a_reversal_of_a_month_a_breakdown_credited_at_zero_has_nothing_to_take_back(advance_history, buckets):
+    payment, finalize, derive = advance_history
+    for month in range(1, 7):
+        payment('IN', '100.00', month)
+    payment('IN', '100.00', 7, stornoed=True)   # booked after the statement froze July at zero, then reversed
+    finalize('2025-07-01', '2025-07-31', '0.00', buckets)
+
+    # Zero credited, nothing now: January to June credits its own 6 x 100.00 and the reversal changes nothing.
+    assert await derive(date(2025, 1, 1), date(2025, 6, 30)) == Decimal('600.00')

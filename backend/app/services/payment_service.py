@@ -64,6 +64,7 @@ from app.engine.mietkonto import (
     owner_expected_charges,
     tenant_expected_charges,
     tenant_refund_buckets,
+    tenant_reversal_buckets,
 )
 from app.models.audit_event import AuditEvent
 from app.models.economic_plan import EconomicPlan
@@ -1288,7 +1289,10 @@ class PaymentService:
             frozen.extend(AdvanceCredit(row.year, row.month, window.start, window.end, row.amount,
                 row.combined_amount, row.unallocated_amount) for row in window.credits)
 
-        signed_buckets = {(year, month) for year, month in tenant_refund_buckets(inputs, frozen)
+        # A reversed advance and its Storno leave the booked advances, so a statement without a breakdown cannot be
+        # told from the books that its month was credited: a reversed bucket counts like a refunded one.
+        signed_buckets = {(year, month) for year, month in
+                          tenant_refund_buckets(inputs, frozen) | tenant_reversal_buckets(inputs)
                           if period_start.year <= year <= period_end.year}
         for start, end, old_end, old_total in legacy_windows:
             affected_by_refund = any(
@@ -1303,7 +1307,10 @@ class PaymentService:
                 and self._nk_credit_buckets_change(lease, inputs, start, end, old_end, lease_end, payment_type)
             ):
                 raise HTTPException(409, {"code": "advance_credit_history_missing",
-                    "message": "Der eingefrorene Vorauszahlungsnachweis fehlt. Bitte die frühere Abrechnung korrigieren."})
+                    "message": f"Für die Abrechnung vom {start:%d.%m.%Y} bis {end:%d.%m.%Y} fehlt der eingefrorene "
+                               "Vorauszahlungsnachweis, daher lassen sich die Vorauszahlungen nicht mit ihr abgleichen. "
+                               "Bitte erstellen Sie für diese Abrechnung eine Korrekturabrechnung und leiten Sie die "
+                               "Vorauszahlungen danach erneut ab."})
 
         # A recorded breakdown lists the buckets that held an advance at finalization; the others credited zero, and
         # the engine counts them so (a refund, a reversal or a payment booked after the statement froze its month).

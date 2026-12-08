@@ -217,6 +217,7 @@ def pytest_collection_modifyitems(config, items):
                     "organization_isolation.feature": "External isolation requires two organizations; only the bootstrap organization is configured",
                     "first_run_setup.feature": "Setup requires a fresh installation; the external target already has a bootstrap organization",
                     "inbox_review_chain.feature": "needs the in-process invoice worker and direct database fixtures",
+                    "advance_credit_history.feature": "needs the in-process app to freeze a statement as older releases did",
                     "organization_deletion.feature": "needs direct database fixtures and the in-process deletion CLI",
                     "organization_export_import.feature": "needs direct database fixtures and in-process archive storage",
                     "bank_cost_correction.feature": "needs local reviewed intake and its document store",
@@ -268,6 +269,7 @@ from tests.bdd.steps.browser_users import *  # noqa: E402,F401,F403
 from tests.bdd.steps.settlement_period import *  # noqa: E402,F401,F403
 from tests.bdd.steps.heating_settlement import *  # noqa: E402,F401,F403
 from tests.bdd.steps.advance_split import *  # noqa: E402,F401,F403
+from tests.bdd.steps.advance_credit_history import *  # noqa: E402,F401,F403
 from tests.bdd.steps.login_lockout import *  # noqa: E402,F401,F403
 from tests.bdd.steps.user_creation_wait import *  # noqa: E402,F401,F403
 from tests.bdd.mailpit import mailpit  # noqa: E402,F401
