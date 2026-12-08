@@ -143,9 +143,11 @@ def _sole_owner_share_refusal(exc: WegSoleOwnerShareError, owner_name: str) -> d
         'message': (
             f'Laut Eigentümer-Historie ist {owner_name} vom {exc.span_start:%d.%m.%Y} bis zum Stichtag '
             f'{exc.span_end:%d.%m.%Y} der einzige Eigentümer von Einheit {exc.unit_number}, der MEA-Anteil ist aber '
-            f'mit {share} eingetragen statt leer, 1 oder 100. Damit trüge {owner_name} die ganze Einheit. Bitte tragen '
-            f'Sie fehlende Miteigentümer in der Eigentümer-Historie der Einheit ein oder korrigieren Sie den MEA-Anteil '
-            f'mit „Korrigieren“ und berechnen Sie die Abrechnung erneut.'),
+            f'mit {share} eingetragen statt leer, 1 oder 100. Damit trüge {owner_name} die ganze Einheit. Bitte prüfen '
+            f'Sie die Eigentümer-Historie der Einheit: Tragen Sie einen fehlenden Miteigentümer ein, oder beenden Sie '
+            f'den Eintrag von {owner_name} am Tag vor dem Wechsel und tragen Sie {owner_name} ab dem Wechsel ohne Anteil '
+            f'oder mit 100 neu ein; war der Anteil von Anfang an falsch, korrigieren Sie ihn mit „Korrigieren“. '
+            f'Berechnen Sie die Abrechnung danach erneut.'),
     }
 
 

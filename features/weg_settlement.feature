@@ -241,7 +241,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     When Bernd's ownership of unit 2 ends on 30 November 2026
     And I try to compute the WEG annual settlement of the co-owned units
     Then the calculation is refused in German, names Carla, unit 2 and the days from 01.12.2026 to the key date 31.12.2026
-    When I correct Carla's share of unit 2 to 100
+    When Carla's share of unit 2 becomes 100 from 1 December 2026
     And I compute the WEG annual settlement of the co-owned units
     Then Anna's and Carla's cost shares are 500 euros each and Bernd bears none
 

@@ -1,4 +1,5 @@
 """The issue #204 hand calculation through real HTTP and PDF output."""
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -1459,20 +1460,29 @@ def correct_share(world, co_owned, name, share):
 
 @when(parsers.parse("Bernd's ownership of unit 2 ends on {day} {month} 2026"))
 def bernds_ownership_ends(world, co_owned, day, month):
-    end_ownership(world, co_owned, 'Bernd', day, month)
+    end_ownership(world, co_owned, 'Bernd', iso_day(f'{day} {month} 2026'))
 
 
-def end_ownership(world, co_owned, name, day, month):
-    response = world.act('PATCH', f"/api/ownership/{co_owned['entries'][name]['id']}",
-                         json={'valid_to': iso_day(f'{day} {month} 2026')})
+def end_ownership(world, co_owned, name, last_day):
+    response = world.act('PATCH', f"/api/ownership/{co_owned['entries'][name]['id']}", json={'valid_to': last_day})
     assert response.status_code == 200, response.text
     co_owned['entries'][name] = response.json()
+
+
+@when(parsers.parse("Carla's share of unit 2 becomes {share} from {day} {month} 2026"))
+def carlas_share_changes(world, co_owned, share, day, month):
+    """What a buy-out is: her entry with the old share ends the day before, a new one starts with the new share."""
+    first_day = date.fromisoformat(iso_day(f'{day} {month} 2026'))
+    end_ownership(world, co_owned, 'Carla', (first_day - timedelta(days=1)).isoformat())
+    co_owned['entries']['Carla'] = create(world, '/api/ownership', {
+        'unit_id': co_owned['unit_2'], 'owner_profile_id': co_owned['owners']['Carla'],
+        'valid_from': first_day.isoformat(), 'mea_share': share})
 
 
 @when(parsers.parse("Bernd's ownership of unit 2 ends on {day} {month} 2026 and Dora owns unit 2 from 1 August 2026 "
                     "with a share of 50"))
 def bernd_leaves_and_dora_joins(world, co_owned, day, month):
-    end_ownership(world, co_owned, 'Bernd', day, month)
+    end_ownership(world, co_owned, 'Bernd', iso_day(f'{day} {month} 2026'))
     person = create_person(world, 'Verwaltung Alpha', 'Dora Dunkel')
     owner = create(world, '/api/owner-profiles', {'person_id': person.id})
     co_owned['owners']['Dora'] = owner['id']

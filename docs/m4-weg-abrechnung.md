@@ -1465,13 +1465,16 @@ its other calculation refusals; classification uses the code, never the text.
   `owner_profile_id`, `span_start`, `span_end` (the days up to the key date on which the owner is alone),
   `mea_share` and a German `message`, for example „Laut Eigentümer-Historie ist Carla Clever vom 01.12.2026 bis
   zum Stichtag 31.12.2026 der einzige Eigentümer von Einheit 2, der MEA-Anteil ist aber mit 50 eingetragen statt
-  leer, 1 oder 100. Damit trüge Carla Clever die ganze Einheit. Bitte tragen Sie fehlende Miteigentümer in der
-  Eigentümer-Historie der Einheit ein oder korrigieren Sie den MEA-Anteil mit „Korrigieren“ und berechnen Sie
-  die Abrechnung erneut.“. It is the one place where an amount would be wrong: Dora's row ends 30.11., and Carla,
-  alone with her stored 50, would bear all 500,00 € of a unit of which she and Dora bore 250,00 € each a day
-  earlier. The same data is a buy-out whose stale share was never corrected; the engine cannot tell the two
-  apart, so the manager decides. An empty share, 1 (also 1,000000) and 100 are accepted, 0 and a negative share
-  are not. The Wirtschaftsplan does not check this (§5.1a). A missing or non-positive `mea_share` of a co-owner
+  leer, 1 oder 100. Damit trüge Carla Clever die ganze Einheit. Bitte prüfen Sie die Eigentümer-Historie der
+  Einheit: Tragen Sie einen fehlenden Miteigentümer ein, oder beenden Sie den Eintrag von Carla Clever am Tag vor
+  dem Wechsel und tragen Sie Carla Clever ab dem Wechsel ohne Anteil oder mit 100 neu ein; war der Anteil von
+  Anfang an falsch, korrigieren Sie ihn mit „Korrigieren“. Berechnen Sie die Abrechnung danach erneut.“. It is
+  the one place where an amount would be wrong: Dora's row ends 30.11., and Carla, alone with her stored 50,
+  would bear all 500,00 € of a unit of which she and Dora bore 250,00 € each a day earlier. The same data is a
+  buy-out whose share was never changed; the engine cannot tell the two apart, so the manager decides. Setting
+  Carla's one entry to 100 with „Korrigieren“ would also change the days before the buy-out, where Dora's 50
+  and Carla's 100 add up to 150 and the calculation is refused by the sum check. An empty share, 1 (also
+  1,000000) and 100 are accepted, 0 and a negative share are not. The Wirtschaftsplan does not check this (§5.1a). A missing or non-positive `mea_share` of a co-owner
   keeps its own refusal („WEG-Berechnung nicht moeglich: …“), checked first.
 - **One owner twice on the same days (#747).** A unit whose ownership rows hold one owner twice on the same
   days is refused with `code: weg_owner_rows_overlap`, `unit_id`, `unit_number`, `owner_profile_id`,

@@ -359,8 +359,9 @@ leaves during the year. A sole owner needs no share, or 1 or 100: if the only ow
 statement year has any other share (Dora's row ended on 30.11. and Carla alone keeps her 50), „Berechnen“ and
 „Finalisieren“ stop with a „Fehler“ naming the unit, the owner and the days („Laut Eigentümer-Historie ist
 Carla Clever vom 01.12.2026 bis zum Stichtag 31.12.2026 der einzige Eigentümer von Einheit 2, der MEA-Anteil
-ist aber mit 50 eingetragen statt leer, 1 oder 100. …“); enter the missing co-owner or correct the share with
-„Korrigieren“. A gap earlier in the year changes nothing. If the active shares of a unit add up to
+ist aber mit 50 eingetragen statt leer, 1 oder 100. …“); enter the missing co-owner, or end the entry of the
+owner left on the day before the change and enter the owner again from the change without a share or with 100
+(for a share that was wrong from the start, „Korrigieren“ is right). A gap earlier in the year changes nothing. If the active shares of a unit add up to
 neither 1 nor 100 (0,6 and 0,3, or three times 33,33), „Berechnen“ and „Finalisieren“ stop with a
 „Fehler“ naming the unit and the period („Die Miteigentumsanteile der Eigentümer von Einheit 2
 ergeben vom 01.01.2026 bis 31.12.2026 zusammen 0,9 statt 1 oder 100.“); add the missing co-owner or
