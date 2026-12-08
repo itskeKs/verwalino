@@ -28,7 +28,7 @@ from app.engine.dunning import (
     SEGMENTED_NOTICE_FORMAT,
     STANDARD_PREMIUM,
 )
-from app.models.dunning_notice import DunningNotice
+from app.models.dunning_notice import DunningNotice, fee_resolved_on
 
 
 @dataclass
@@ -171,9 +171,12 @@ def build_dunning_html(
     )
     if new_format or (notice.fee_amount and notice.fee_amount > 0):
         fee_label = "Mahngebühr" if new_format else "Mahngebuehr"
+        resolved = fee_resolved_on(notice)
+        fee_title = (f"{fee_label} (Beschluss vom {resolved.strftime('%d.%m.%Y')})" if resolved is not None
+                     else f"{fee_label} (Stufe {notice.level})")
         summary_rows.append(
             f"<tr class='summary'>"
-            f"<td colspan='4'>{fee_label} (Stufe {notice.level})</td>"
+            f"<td colspan='4'>{fee_title}</td>"
             f"<td class='num'>{_eur(notice.fee_amount)}</td>"
             f"</tr>"
         )

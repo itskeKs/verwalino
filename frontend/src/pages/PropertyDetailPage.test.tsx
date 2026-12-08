@@ -16,6 +16,10 @@ vi.mock("../components/MeterPanel", () => ({
   MeterPanel: ({ propertyId, unitId, canWrite }: { propertyId: string; unitId?: string; canWrite: boolean }) =>
     <section aria-label="Zähler" data-property={propertyId} data-unit={unitId} data-can-write={String(canWrite)} />,
 }));
+vi.mock("../components/WegDunningFees", () => ({
+  WegDunningFees: ({ propertyId, canEdit }: { propertyId: string; canEdit: boolean }) =>
+    <section aria-label="Mahngebühren für Eigentümer" data-property={propertyId} data-can-edit={String(canEdit)} />,
+}));
 vi.mock("../api/endpoints", async (importOriginal) => ({
   ...await importOriginal<typeof endpoints>(),
   getProperty: vi.fn(), listUnits: vi.fn(), getPropertyKnowledge: vi.fn(),
@@ -409,4 +413,19 @@ it.each<[ManagementType, string, boolean]>([
     "/objekte/property/einheiten/unit-0?eigentum=neu", "/objekte/property/einheiten/unit-1?eigentum=neu",
   ]);
   expect(screen.getByRole("link", { name: "Eigentümer zuweisen, Einheit 2" })).toHaveTextContent("Eigentümer zuweisen");
+});
+
+it.each([
+  ["WEG", "OWNER_ADMIN", "true"], ["MISCH", "OWNER_ADMIN", "true"], ["WEG", "CLERK", "false"], ["WEG", "READ_ONLY", "false"],
+])("shows the owners' reminder fees of a %s property to a %s, editable: %s", async (type, role, editable) => {
+  renderMeaProperty(type as ManagementType, [], "CONFIRMED", role);
+  const section = await screen.findByLabelText("Mahngebühren für Eigentümer");
+  expect(section).toHaveAttribute("data-property", "property");
+  expect(section).toHaveAttribute("data-can-edit", editable);
+});
+
+it.each(["MIET", "SEV"])("shows no owners' reminder fees on a %s property", async type => {
+  renderMeaProperty(type as ManagementType, [], "CONFIRMED", "OWNER_ADMIN");
+  await screen.findByRole("heading", { name: "Objektdaten" });
+  expect(screen.queryByLabelText("Mahngebühren für Eigentümer")).toBeNull();
 });

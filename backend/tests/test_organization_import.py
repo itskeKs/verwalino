@@ -295,6 +295,27 @@ async def test_import_restores_the_frozen_recipients_of_a_statement_linked_to_it
     await rent_db.rollback()
 
 
+async def test_the_reminder_fees_of_a_property_travel_with_the_organization(rent_world, import_target, rent_db, export_store):
+    # Issue #1054: one row per property and level, bound to its property by a composite key; the import maps the
+    # property and keeps the amount, the level and the date of the resolution.
+    async with rent_db.begin():
+        await rent_db.execute(text("INSERT INTO weg_dunning_fee(organization_id,property_id,level,amount,resolved_on) "
+                                   "VALUES (:org,:property,1,0.00,'2026-03-10'),(:org,:property,2,5.00,'2026-03-12')"), rent_world)
+    async with api_client(rent_world) as api:
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('fees.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+    rows = await rent_db.execute(text('''SELECT property_id, level, amount, resolved_on FROM weg_dunning_fee
+        WHERE organization_id=:org ORDER BY level'''), import_target)
+    assert [(str(prop), level, amount, str(day)) for prop, level, amount, day in rows] == [
+        (ids['property'][str(rent_world['property'])], 1, Decimal('0.00'), '2026-03-10'),
+        (ids['property'][str(rent_world['property'])], 2, Decimal('5.00'), '2026-03-12')]
+    await rent_db.rollback()
+
+
 async def test_import_remaps_collisions_and_preserves_source_identity(rent_world, import_target, rent_db, export_store):
     archive = await exported(rent_world)
     async with api_client(import_target) as api:
@@ -1057,6 +1078,10 @@ async def levy_notice_archive(db, seed):
         fees = await api.put('/api/dunning/settings', json={'fee_level_1': '5.00', 'fee_level_2': '10.00',
             'fee_level_3': '15.00', 'default_interest_enabled': True})
         assert fees.status_code == 200, fees.text
+        # An owner notice charges the fee that the owners of its WEG resolved, not the organization's (#1054).
+        held = await api.put(f"/api/properties/{ids['property']}/dunning-fees", json={"fees": [
+            {"level": 1, "amount": "5.00", "resolved_on": "2026-03-10"}]})
+        assert held.status_code == 200, held.text
         issued_draft = await api.post('/api/dunning/owner', json=levy_notice_body(ids, first))
         assert issued_draft.status_code == 201, issued_draft.text
         issued = await api.post(f"/api/dunning/{issued_draft.json()['id']}/issue")
@@ -1066,7 +1091,8 @@ async def levy_notice_archive(db, seed):
         notices = {'issued': issued.json(), 'draft': draft.json()}
         # The first owner holds 30 % of 5000.00 and 2000.00, both due in March: 1500.00 + 600.00 overdue on 16.03.
         assert (notices['issued']['principal_amount'], notices['issued']['level'], notices['issued']['status']) == ('2100.00', 1, 'issued')
-        assert notices['issued']['fee_amount'] == '5.00' and Decimal(notices['issued']['interest_amount']) > 0
+        assert (notices['issued']['fee_amount'], notices['issued']['fee_resolved_on']) == ('5.00', '2026-03-10')
+        assert Decimal(notices['issued']['interest_amount']) > 0
         assert Decimal(notices['issued']['total_amount']) == sum(
             Decimal(notices['issued'][key]) for key in ('principal_amount', 'fee_amount', 'interest_amount'))
         assert notices['draft']['status'] == 'draft'

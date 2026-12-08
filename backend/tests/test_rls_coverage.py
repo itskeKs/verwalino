@@ -79,7 +79,7 @@ TENANT_TABLES = frozenset({
     # M6 Zahlungen, Mietkonto & offene Posten
     "payment", "bank_transaction", "sepa_creditor", "sepa_mandate",
     # M7 Mahnwesen
-    "dunning_notice", "dunning_scope_context", "dunning_batch", "dunning_settings",
+    "dunning_notice", "dunning_scope_context", "dunning_batch", "dunning_settings", "weg_dunning_fee",
     # M8 Eigentümerversammlung & Beschluss-Sammlung
     "owners_meeting",
     "agenda_item",

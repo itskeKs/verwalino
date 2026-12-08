@@ -181,6 +181,7 @@ __all__ = [
     "ReserveLedgerEntry",
     "BaseInterestRate",
     "DunningSettings",
+    "WegDunningFee",
 ]
 
 from app.models.operation_receipt import OperationReceipt
@@ -214,3 +215,4 @@ from app.models.settlement_run_recipient import SettlementRunRecipient
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
 
 from app.models.dunning_settings import BaseInterestRate, DunningSettings
+from app.models.weg_dunning_fee import WegDunningFee

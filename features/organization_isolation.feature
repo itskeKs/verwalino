@@ -244,6 +244,11 @@ Feature: Organization isolation
     And Verwaltung Beta saves different dunning settings
     Then each administrator reads only their own dunning settings
 
+  Scenario: Reminder fees of a WEG property belong to the organization of the property
+    Given Verwaltung Alpha holds a reminder fee for its WEG property
+    When Verwaltung Beta tries to read and change the reminder fees of that property
+    Then the property is reported as missing like an unknown property and Alpha keeps its fee
+
   Scenario: AI settings cannot be read or changed by another organization
     Given Verwaltung Alpha has configured its own AI model
     When Verwaltung Beta tries to read and change Alpha's AI settings

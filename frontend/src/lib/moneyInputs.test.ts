@@ -20,6 +20,7 @@ const decimalInputs: Record<string, Inputs> = {
   "components/MeterPanel.tsx": { other: 1, why: "meter reading" },
   "components/PreviousPlan.tsx": { open: 2 },
   "components/ReserveLedgerPanel.tsx": { open: 2 },
+  "components/WegDunningFees.tsx": { parsed: 1 },
   "pages/AssetReportDetailPage.tsx": { parsed: 3 },
   "pages/BankTransactionsPage.tsx": { open: 1, why: "reads a German amount only when it holds a comma" },
   "pages/CostEntriesPage.tsx": { parsed: 4 },

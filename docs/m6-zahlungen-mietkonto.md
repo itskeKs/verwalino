@@ -267,10 +267,46 @@ to calculate the notice for that scope.
 
 An administrator sets the three fees and enables interest under **Mahnungen → Mahneinstellungen**.
 All organization members can read the settings. Without saved settings, fees are 0.00 / 2.50 /
-2.50 EUR and interest is off. A per-notice fee override takes precedence. In individual
-tenant and owner drafts, a blank override uses the configured fee and `0,00` explicitly
-sets the fee to zero. An invalid override leaves the form open for correction.
-Individual and batch drafts use the same organization policy.
+2.50 EUR and interest is off. The fees apply to **tenant** notices only; the settings say so and
+point to the property for owners. A per-notice fee override takes precedence. In individual
+tenant and owner drafts, a blank override uses the configured fee (the fee of the owners' resolution
+for an owner notice, see below) and `0,00` explicitly sets the fee to zero. An invalid override leaves
+the form open for correction. Individual and batch drafts use the same organization policy for interest
+and for tenant fees.
+
+### Reminder fees of owner notices: held per WEG property with the resolution date (#1054)
+
+Nothing in the law or the contract says on what basis an owner owes a reminder fee; in a WEG the owners
+decide it. A WEG property (management type WEG, or MISCH, whose owners are the same owners of a
+community) therefore holds the fee per dunning level that its owners resolved, with the date of the
+resolution, in the table `weg_dunning_fee` (migration 0229): `property_id`, `level` (1 to 3), `amount`
+(not negative, two decimals) and `resolved_on`, one row per property and level. An administrator
+enters them on the property page under **Mahngebühren für Eigentümer** (three levels, the date of the
+resolution next to each amount). A saved row is replaced by a later save of the same level; every change
+is written to the audit log (`weg_dunning_fee.saved`, with the previous amount and date).
+An unchanged row is not written again.
+
+A new owner notice takes the fee of **its property and its level** from there and charges **0,00 EUR where
+no row is held**: the organization fees of the settings never apply to an owner. A row of 0,00 EUR is a
+resolved fee of nothing and is told apart from no row only by the date: the fee line of the notice and
+of its PDF reads „Mahngebühr (Beschluss vom 12.03.2026)“ exactly when a row was used, and „Mahngebühr
+(Stufe 2)“ otherwise. The fee of another property or of another level is never used. Interest is
+unchanged (it runs on the principal only, never on a fee); total = principal + interest + fee, to the cent.
+The free override fee of an owner notice stays and wins over the held fee; a notice with an override names
+no resolution, because its fee is not the resolved one.
+
+The fee and the date are frozen with the draft (the date as an internal key of the first frozen item,
+next to the property). A draft made before revision 0229 keeps the fee it stored, and so does a draft
+whose held fee is changed afterwards: issuing recomputes nothing of fee and interest, as before. The
+tenant path and `DunningSettings` are unchanged (a tenant's level 2 notice still carries 2,50 EUR by
+default). The decision is a product rule, subject to confirmation by a specialist (what an owner may
+be charged is outside this change, see ADR-0007).
+
+Hand figures (Gartenstraße 5, Anna's March Hausgeld of 400,00 EUR, reminded once): without a held
+fee the level 2 notice demands 400,00 EUR principal and a fee of 0,00 EUR, total 400,00 EUR (until
+now 402,50 EUR). With 5,00 EUR held for level 2 resolved on 12.03.2026, the level 2 notice shows
+„Mahngebühr (Beschluss vom 12.03.2026)“ 5,00 EUR and a total of 405,00 EUR; the notice of Lindenweg 2,
+which holds none, shows 0,00 EUR, and a tenant's notice still shows 2,50 EUR.
 
 The setting is read when a draft is made (`DunningService.terms`): a draft made while interest was off holds none and
 keeps none when the setting is switched on later or the draft is issued; the next notice for the same arrears is made
@@ -350,7 +386,8 @@ them apart. A corrected or reversed payment, a part payment, and a moved due dat
 advance or Hausgeld (it follows the property's federal state and holidays) do not make a new
 item. The level of the new notice is one more than the highest of these counts, capped at the
 highest level (3).
-The whole notice carries that level and that level's fee from the organization's fee table;
+The whole notice carries that level and that level's fee (a tenant notice: from the organization's fee table;
+an owner notice: the fee that the owners of its property resolved for that level, 0,00 EUR where none is held);
 items are not levelled separately. Drafts count nothing, and notices for paid-off or
 unrelated arrears do not raise the level of a later notice.
 

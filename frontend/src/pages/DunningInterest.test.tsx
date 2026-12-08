@@ -220,3 +220,20 @@ it("does not fetch current settings or offer PDF for a frozen draft", async () =
   expect(screen.queryByRole("button", { name: "PDF herunterladen" })).toBeNull();
   expect(api.get).not.toHaveBeenCalledWith("/api/dunning/settings");
 });
+
+it("names the resolution of the owners in the fee line of an owner notice, and plain Mahngebühr without one", async () => {
+  showNotice({ ...notice, owner_profile_id: "owner", fee_amount: "5.00", total_amount: "713.63", fee_resolved_on: "2026-03-12" });
+  const row = (await screen.findByText("Mahngebühr (Beschluss vom 12.03.2026)")).closest("tr")!;
+  expect(within(row).getByText("5,00 €")).toBeVisible();
+  cleanup();
+  showNotice({ ...notice, owner_profile_id: "owner", fee_resolved_on: null });
+  const plain = (await screen.findByText("Mahngebühr")).closest("tr")!;
+  expect(within(plain).getByText("0,00 €")).toBeVisible();
+  expect(screen.queryByText(/Beschluss vom/)).toBeNull();
+});
+
+it("says in the settings that the organization fees apply to tenants only and where owners' fees are held", async () => {
+  show(); await ready();
+  const note = await screen.findByText(/Die Mahngebühren gelten nur für Mieter/);
+  expect(note).toHaveTextContent("die die Eigentümer der WEG beschlossen haben und die am Objekt hinterlegt ist, sonst keine Gebühr");
+});
