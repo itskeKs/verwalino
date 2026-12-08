@@ -2,8 +2,8 @@
 
 A draft demands what the owner still owed when it was made. Issuing it reads the owner's account of the notice's
 property again, through the selection of payments the draft was made with and with the period it was made for (a draft
-in an accounting scope stores its period in the scope context, one without stores it beside its property in its first
-item): the Soll of every item stays the one the draft froze (an owner draft stores no plan or levy ids that could derive
+in an accounting scope stores its period in the scope context, one without stores it in `dunning_notice.period_start`
+and `period_end`, #1070): the Soll of every item stays the one the draft froze (an owner draft stores no plan or levy ids that could derive
 it once more), only the paid amount is read from the ledger as it is, and the Soll of a special levy comes from the
 owner's live allocations. The open principal
 (`open_principal`, the rule the draft was made with) of every item is compared with the one the account holds now, and
@@ -23,6 +23,7 @@ from decimal import Decimal
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.rbac import ScopeCapability
@@ -642,6 +643,12 @@ AFTER_THE_DRAFT = [
     pytest.param(('IN', '100.00', '2026-04-15', 2026, 3), (f'{HAUSGELD} 03/2026', '400,00', '300,00'), id='march-paid-in-april'),
     pytest.param(('OUT', '30.00', '2026-03-25', None, None), (HAUSGELD, '50,00', '80,00'), id='refund-inside-the-period'),
     pytest.param(('OUT', '30.00', '2026-06-10', None, None), None, id='refund-after-the-period'),
+    # The period is inclusive of both ends: a refund without a year valued on its last day (31 March) is read, one valued
+    # on the day after (1 April) is not; the first day (1 March) is read.
+    pytest.param(('OUT', '30.00', '2026-03-31', None, None), (HAUSGELD, '50,00', '80,00'), id='refund-on-the-last-day'),
+    pytest.param(('OUT', '30.00', '2026-04-01', None, None), None, id='refund-on-the-day-after'),
+    pytest.param(('OUT', '30.00', '2026-03-01', None, None), (HAUSGELD, '50,00', '80,00'), id='refund-on-the-first-day'),
+    pytest.param(('OUT', '30.00', '2026-02-28', None, None), None, id='refund-on-the-day-before'),
     pytest.param(('IN', '100.00', '2026-03-10', 2025, 3), None, id='march-of-the-year-before'),
 ]
 
@@ -662,18 +669,21 @@ async def test_a_payment_after_the_draft_counts_only_where_the_selection_of_the_
         assert (await issue(api, draft))['principal_amount'] == '450.00'
 
 
-async def test_the_period_of_an_owner_draft_without_a_scope_is_kept_beside_its_property_and_shown_nowhere(unscoped):
-    """The period is internal: stored in the first item with the property, never in the API, the frozen items an issued
-    notice shows, or the notice's letter."""
+async def test_the_period_of_an_owner_draft_without_a_scope_is_stored_in_its_columns_and_shown_nowhere(unscoped):
+    """The period is internal: in `period_start` and `period_end` and nowhere in the items, never in the API, the frozen
+    items an issued notice shows, or the notice's letter."""
     w = unscoped
     async with ownership_client(w) as api:
         draft = await unscoped_draft(api, w)
-        stored = await _count(w, "SELECT included_items->0->'_dunning_period' FROM dunning_notice WHERE id=:id", {'id': uuid.UUID(draft['id'])})
-        assert stored == {'start': '2026-03-01', 'end': '2026-03-31'}
+        row = {'id': uuid.UUID(draft['id'])}
+        assert await _count(w, 'SELECT period_start::text || period_end::text FROM dunning_notice WHERE id=:id', row) == '2026-03-012026-03-31'
+        assert await _count(w, "SELECT included_items->0 ? '_dunning_period' FROM dunning_notice WHERE id=:id", row) is False
         issued = await issue(api, draft)
-        stored_items = await _count(w, 'SELECT included_items FROM dunning_notice WHERE id=:id', {'id': uuid.UUID(draft['id'])})
+        assert await _count(w, 'SELECT period_start::text || period_end::text FROM dunning_notice WHERE id=:id', row) == '2026-03-012026-03-31'
+        stored_items = await _count(w, 'SELECT included_items FROM dunning_notice WHERE id=:id', row)
         for shown in (draft['included_items'], issued['included_items'], (await api.get(f"/api/dunning/{draft['id']}")).json()['included_items']):
-            assert not any(key.startswith('_dunning') for row in shown for key in row), shown
+            assert not any(key.startswith('_dunning') for row_ in shown for key in row_), shown
+        assert 'period_start' not in draft and 'period_start' not in issued
         letter = build_dunning_html(DunningNotice(
             level=1, issue_date=date(2026, 3, 20), due_date=date(2026, 4, 3), principal_amount=Decimal('400.00'),
             fee_amount=Decimal('0.00'), total_amount=Decimal('400.00'), interest_amount=Decimal('0.00'),
@@ -682,8 +692,8 @@ async def test_the_period_of_an_owner_draft_without_a_scope_is_kept_beside_its_p
 
 
 async def test_a_draft_made_before_the_period_was_kept_reads_its_items_by_their_years_and_refuses_one_without_a_year(unscoped, made_in_2026):
-    """A draft made before the period was stored (no key in its first item): its items with a year are read by those years
-    as before, and an item without a year cannot say which payments the draft read, so that draft is made anew."""
+    """A draft made before the period was stored (no columns): its items with a year are read by those years as before, and
+    an item without a year cannot say which payments the draft read, so that draft is made anew."""
     w = unscoped
     async with ownership_client(w) as api:
         march_only = await unscoped_draft(api, w)
@@ -691,9 +701,161 @@ async def test_a_draft_made_before_the_period_was_kept_reads_its_items_by_their_
         with_a_refund = await unscoped_draft(api, w)
         assert (march_only['principal_amount'], with_a_refund['principal_amount']) == ('400.00', '450.00')
         for draft in (with_a_refund, march_only):
-            await mutate(text("UPDATE dunning_notice SET included_items = jsonb_set(included_items,'{0}',(included_items->0) - '_dunning_period') WHERE id=:id"),
+            await mutate(text('UPDATE dunning_notice SET period_start=NULL, period_end=NULL WHERE id=:id'),
                          {'id': uuid.UUID(draft['id'])})
         assert await refused(api, with_a_refund, SCOPE_REQUIRED) == UNSCOPED_DRAFT_UNREADABLE
         # No item without a year: read over the year of March as before, so a payment still counts and nothing else does.
         owner_payment(w, 'IN', '100.00', '2026-03-10', year=2026, month=3)
         assert await refused(api, march_only, MOVED) == moved_sentence(f'{HAUSGELD} 03/2026', '400,00', '300,00')
+
+
+# --- the columns of the period (#1070): what the database holds and what it freezes ---------------------------------------
+
+@pytest.mark.parametrize('assignment,reason', [
+    ("period_start='2026-03-01', period_end=NULL", 'both or neither'),
+    ("period_start=NULL, period_end='2026-03-31'", 'both or neither'),
+    ("period_start='2026-03-31', period_end='2026-03-01'", 'start <= end'),
+])
+async def test_a_period_that_is_half_stored_or_ends_before_it_starts_cannot_be_written(unscoped, assignment, reason):
+    """A malformed period can no longer reach the reader: the CHECK holds both-or-neither and start <= end."""
+    w = unscoped
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        with pytest.raises(DBAPIError, match='ck_dunning_notice_period'):
+            await mutate(text(f'UPDATE dunning_notice SET {assignment} WHERE id=:id'), {'id': uuid.UUID(draft['id'])})
+        # The period of the draft that was refused is still the one it was made for, and a one-day period is allowed.
+        await mutate(text("UPDATE dunning_notice SET period_start='2026-03-31', period_end='2026-03-31' WHERE id=:id"),
+                     {'id': uuid.UUID(draft['id'])})
+
+
+@pytest.mark.parametrize('column,value', [('period_start', '2026-03-02'), ('period_end', '2026-04-30'),
+                                          ('period_start', None)])
+async def test_the_period_of_an_issued_notice_cannot_be_changed(unscoped, column, value):
+    """GoBD: the period is frozen with the draft's items. The trigger refuses a change of either column on an issued
+    notice like every other frozen column (a change of the other one to the same value is no change)."""
+    w = unscoped
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        await issue(api, draft)
+        both_null = ", period_end=NULL" if value is None else ''
+        with pytest.raises(DBAPIError, match=f'Immutability: Cannot change {column} on issued dunning_notice'):
+            await mutate(text(f'UPDATE dunning_notice SET {column}=:value{both_null} WHERE id=:id'),
+                         {'id': uuid.UUID(draft['id']), 'value': date.fromisoformat(value) if value else None})
+        assert await _count(w, 'SELECT period_start::text || period_end::text FROM dunning_notice WHERE id=:id',
+                            {'id': uuid.UUID(draft['id'])}) == '2026-03-012026-03-31'
+
+
+async def test_a_draft_in_an_accounting_scope_stores_no_period_of_its_own(owner_scopes):
+    """It keeps its period in its scope context, the one place; the columns stay null."""
+    ids = owner_scopes
+    async with client(ids) as api:
+        draft = await prepare(api, ids)
+        assert await _count(ids, 'SELECT period_start IS NULL AND period_end IS NULL FROM dunning_notice WHERE id=:id',
+                            {'id': uuid.UUID(draft['id'])}) is True
+        assert await _count(ids, 'SELECT period_start::text || period_end::text FROM dunning_scope_context WHERE dunning_notice_id=:id',
+                            {'id': uuid.UUID(draft['id'])}) == '2025-02-012025-03-31'
+
+
+# --- a draft that carried the period as a key before the upgrade (#1070) -------------------------------------------------
+
+PERIOD_KEY = 'migrations.versions.0228_dunning_notice_period'
+
+
+def _sync_engine():
+    from sqlalchemy import create_engine
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    return create_engine(MIGRATOR_SYNC_URL)
+
+
+async def test_a_draft_that_carried_the_period_key_before_the_upgrade_is_issued_after_it_with_the_same_principal(unscoped, made_in_2026):
+    """The draft of 0227 kept its period as `_dunning_period` in its first item (with no columns): the upgrade moves it into
+    the columns and takes it out of the items, and the draft is read over the same period as before. Two refunds without a
+    year (50.00 valued 10.03., 30.00 valued 10.06.) make the period matter: read over the year, the account holds 80.00
+    against the 50.00 the draft demanded."""
+    import importlib
+
+    w = unscoped
+    refund_without_a_year(w, '50.00', '2026-03-10')
+    refund_without_a_year(w, '30.00', '2026-06-10')
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        assert draft['principal_amount'] == '450.00'
+        row = {'id': uuid.UUID(draft['id'])}
+        await mutate(text("""UPDATE dunning_notice SET period_start=NULL, period_end=NULL, included_items=jsonb_set(
+            included_items, '{0,_dunning_period}', jsonb_build_object('start','2026-03-01','end','2026-03-31')) WHERE id=:id"""), row)
+        engine = _sync_engine()
+        try:
+            with engine.begin() as connection:
+                importlib.import_module(PERIOD_KEY).move_period_keys(connection)
+        finally:
+            engine.dispose()
+        assert await _count(w, 'SELECT period_start::text || period_end::text FROM dunning_notice WHERE id=:id', row) == '2026-03-012026-03-31'
+        assert await _count(w, "SELECT included_items->0 ? '_dunning_period' FROM dunning_notice WHERE id=:id", row) is False
+        # The rest of the first item stays, the link to the property included.
+        assert await _count(w, "SELECT included_items->0->>'_dunning_property_id' FROM dunning_notice WHERE id=:id", row) == w['property']
+        issued = await issue(api, draft)
+        assert (issued['principal_amount'], issued['included_items']) == ('450.00', draft['included_items'])
+
+
+@pytest.mark.parametrize('stored', [
+    "'\"not an object\"'::jsonb", "'{\"start\": \"2026-04-01\", \"end\": \"2026-03-01\"}'::jsonb",
+    "'{\"start\": \"2026-13-45\", \"end\": \"2026-03-31\"}'::jsonb", "'{\"start\": \"2026-03-01\"}'::jsonb",
+], ids=['not an object', 'ends before it starts', 'not a date', 'half a period'])
+async def test_a_malformed_key_of_a_draft_does_not_stop_the_upgrade_and_leaves_the_draft_without_a_period(unscoped, stored):
+    """A key that cannot be a period is not moved (nothing reads it), is removed with the others, and the upgrade goes on:
+    the draft is then one made before the period was stored, read over the years of its items."""
+    import importlib
+
+    w = unscoped
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        row = {'id': uuid.UUID(draft['id'])}
+        await mutate(text(f"""UPDATE dunning_notice SET period_start=NULL, period_end=NULL, included_items=jsonb_set(
+            included_items, '{{0,_dunning_period}}', {stored}) WHERE id=:id"""), row)
+        engine = _sync_engine()
+        try:
+            with engine.begin() as connection:
+                importlib.import_module(PERIOD_KEY).move_period_keys(connection)
+        finally:
+            engine.dispose()
+        assert await _count(w, 'SELECT period_start IS NULL AND period_end IS NULL FROM dunning_notice WHERE id=:id', row) is True
+        assert await _count(w, "SELECT included_items->0 ? '_dunning_period' FROM dunning_notice WHERE id=:id", row) is False
+        assert (await issue(api, draft))['principal_amount'] == '400.00'
+
+
+async def test_the_downgrade_writes_the_period_of_an_owner_draft_back_as_the_key_and_the_upgrade_moves_it_again(unscoped):
+    """0228 down and up again over an owner draft: its first item holds the key as 0227 wrote it, no column exists, and
+    the upgrade gives back the row it was, byte for byte (the other rows of the table are set aside by the rehearsal)."""
+    import importlib
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    w = unscoped
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+    row = {'id': uuid.UUID(draft['id'])}
+    migration = importlib.import_module(PERIOD_KEY)
+    engine = _sync_engine()
+    try:
+        with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+            point = connection.begin_nested()
+            try:
+                connection.execute(text('CREATE TEMP TABLE dunning_0228_fixture AS SELECT * FROM dunning_notice WHERE id=:id'), row)
+                connection.execute(text('TRUNCATE public.dunning_notice CASCADE'))
+                connection.execute(text('INSERT INTO dunning_notice SELECT * FROM dunning_0228_fixture'))
+                connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+                before = connection.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n'))
+                assert before['period_start'] == '2026-03-01' and before['period_end'] == '2026-03-31'
+                migration.downgrade()
+                columns = connection.scalar(text("SELECT count(*) FROM information_schema.columns WHERE table_name='dunning_notice' "
+                                                 "AND column_name IN ('period_start','period_end')"))
+                assert columns == 0
+                assert connection.scalar(text("SELECT included_items->0->'_dunning_period' FROM dunning_notice")) == {
+                    'start': '2026-03-01', 'end': '2026-03-31'}
+                migration.upgrade()
+                assert connection.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n')) == before
+            finally:
+                point.rollback()
+    finally:
+        engine.dispose()
