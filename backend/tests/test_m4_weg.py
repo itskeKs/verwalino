@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import psycopg2
 import uuid
+from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 
@@ -1874,16 +1875,23 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
         offered = [(row['period_month'], Decimal(row['amount'])) for row in offer if row['debtor_ids'] == [owner]]
         assert [m for m, _ in offered] == months[owner]
         assert sum((a for _, a in offered), Decimal('0.00')) == expected[owner]
-        notice = await api.post('/api/dunning/owner', json={**period, 'owner_profile_id': owner,
-            'reference_date': '2027-01-15'})
         if months[owner]:
+            # One notice per group of owners (#788, #1127): the months this owner owed.
+            first, last = months[owner][0], months[owner][-1]
+            notice = await api.post('/api/dunning/owner', json={
+                **period, 'period_start': f'2026-{first:02d}-01', 'period_end': f'2026-{last:02d}-{monthrange(2026, last)[1]:02d}',
+                'unit_id': w['unit'], 'reference_date': '2027-01-15'})
             assert notice.status_code == 201, notice.text
             assert Decimal(notice.json()['principal_amount']) == expected[owner]
             assert [i['period_month'] for i in notice.json()['included_items']] == months[owner]
-        else:
-            assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
+    # A period over both groups is refused; over one group it is the unit's whole claim.
+    whole = await api.post('/api/dunning/owner', json={**period, 'unit_id': w['unit'], 'reference_date': '2027-01-15'})
+    if seller_months and buyer_months:
+        assert whole.status_code == 422 and whole.json()['detail']['code'] == 'dunning_unit_owners_changed', whole.text
+    else:
+        assert whole.status_code == 201 and whole.json()['principal_amount'] == '3000.00', whole.text
     assert result['engine_version'] == 'm4.18.0'
 
 
@@ -2638,7 +2646,7 @@ async def test_resolution_levy_legacy_account_and_dunning_remain_frozen_after_li
         before = await api.get(path, params=params)
         assert before.status_code == 200 and before.json()['balance'] == '360.00', before.text
         notice = await api.post('/api/dunning/owner', json={**params,
-            'owner_profile_id': str(ids['owners'][0]), 'reference_date': '2026-07-02'})
+            'unit_id': str(ids['units'][0]), 'reference_date': '2026-07-02'})
         assert notice.status_code == 201, notice.text
         assert notice.json()['principal_amount'] == '360.00'
         frozen = await levy_db.scalar(text('SELECT to_jsonb(n) FROM dunning_notice n WHERE id=:id'), {'id': uuid.UUID(notice.json()['id'])})

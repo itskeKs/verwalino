@@ -38,8 +38,10 @@ Feature: Monthly Hausgeld follows the resolved calendar day
     And the installment of July is due on 2026-07-01
     And the installment of August is due on 2026-08-03
     And the ledger names the seller until 15 July 2026 and the buyer from 16 July 2026
-    When the manager creates an owner notice for the buyer as of 2027-01-15
+    When the manager creates an owner notice for the unit from 2026-08-01 to 2026-12-31 as of 2027-01-15
     Then the notice lists August to December and demands 2000 euros
+    When the manager creates an owner notice for the unit from 2026-01-01 to 2026-12-31 as of 2027-01-15
+    Then the notice is refused because the owners changed on 16.07.2026
     When the manager reads the Hausgeld booking offer of the plan
     Then the booking offers the unit once a month with 400 euros, owed by the seller from January to July and by the buyer from August to December
 

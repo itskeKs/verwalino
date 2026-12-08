@@ -583,3 +583,66 @@ class TestDsgvoRbacAndIsolation:
             f"/api/dsgvo/persons/{m9_dsgvo_seed['person_vendor']}/status"
         )
         assert r.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_issued_unit_notice_binds_each_frozen_owner_also_after_an_ownership_correction(rent_world, rent_db, export_store):
+    """The erasure of Carla Brandt finds the binding of an issued notice for unit 2 and erases nothing the notice needs (#1127).
+
+    The owners are the ids the issue froze, never the live ownership history: Carla's start is corrected after the issue to a
+    day after the items of the notice, and the binding holds. Expected: 8 years after the issue date 01.01.2026, 31.12.2034.
+    """
+    import json
+
+    w = rent_world
+    async with api_client(w) as api:
+        owners = {}
+        for name in ('Bernd', 'Carla'):
+            person = await api.post('/api/persons', json={'first_name': name, 'last_name': 'Brandt'})
+            assert person.status_code == 201, person.text
+            owner = await api.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+            assert owner.status_code == 201, owner.text
+            # Both owners sold on 1 December 2026: a person who holds a unit today has an active relationship and is not erased.
+            history = await rent_db.scalar(text("""INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,valid_to)
+                VALUES (:org,:unit,CAST(:owner AS uuid),'2026-01-01','2026-12-01') RETURNING id"""), {**w, 'owner': owner.json()['id']})
+            await rent_db.commit()  # an open transaction of this session would hold the next request of the API in a lock wait
+            owners[name] = {'person': person.json()['id'], 'owner': owner.json()['id'], 'history': history}
+        frozen = {'schema_version': 1, 'values': {
+            'person_name': 'Bernd Brandt und Carla Brandt', 'person_address': '', 'organization_name': '',
+            'owner_profile_ids': sorted(owners[name]['owner'] for name in owners)}}
+        item = {'payment_type': 'HAUSGELD_VORSCHUSS', 'period_year': 2026, 'period_month': 1, 'soll': '99.00', 'ist': '0.00',
+                'open_amount': '99.00', 'due_date': '2026-01-02'}
+        bound = await rent_db.scalar(text("""INSERT INTO dunning_notice(organization_id,unit_id,level,issue_date,due_date,
+            principal_amount,fee_amount,total_amount,included_items,frozen_display_names,status,issued_at,issued_by)
+            VALUES (:org,:unit,1,'2026-01-01','2026-02-01',99,0,99,CAST(:items AS jsonb),CAST(:frozen AS jsonb),'issued',now(),:admin)
+            RETURNING id"""), {**w, 'items': json.dumps([item]), 'frozen': json.dumps(frozen)})
+        await rent_db.commit()
+        original_sql = text('SELECT row_to_json(t)::text FROM dunning_notice t WHERE id=:bound')
+        original = await rent_db.scalar(original_sql, {'bound': bound})
+        carla = owners['Carla']
+        facts = (await rent_db.execute(text('SELECT * FROM privacy_retention_facts(:org,CAST(:subject AS uuid))'),
+                                       {**w, 'subject': carla['person']})).all()
+        assert {(f.kind, f.entity, f.until_date) for f in facts} == {('dunning_notice', bound, date(2034, 12, 31))}
+        # The retention plan of the organization keeps the owner profiles of both frozen owners with the notice's deadline.
+        plan = (await rent_db.execute(text("SELECT * FROM organization_retention_plan(:org) WHERE entity='owner_profile'"), w)).mappings().all()
+        kept = {row['identity']['id']: row['retention_until'] for row in plan}
+        assert [kept.get(owners[name]['owner']) for name in owners] == [date(2034, 12, 31)] * 2
+        # Without the catalog branch of revision 0230 the person would not be bound: the catalog before it has none.
+        assert await rent_db.scalar(text("SELECT count(*) FROM person_retention_categories() WHERE retain_when LIKE '%unit_id%'")) == 1 + (
+            await rent_db.scalar(text("SELECT count(*) FROM person_retention_categories_before0230() WHERE retain_when LIKE '%unit_id%'")))
+        await rent_db.rollback()
+        url = f"/api/dsgvo/persons/{carla['person']}"
+        expected = [{'kind': 'DUNNING', 'entity_type': 'dunning_notice', 'entity_id': str(bound), 'retention_until': '2034-12-31'}]
+        status = await api.get(url + '/status')
+        assert status.status_code == 200, status.text
+        assert (status.json()['decision'], status.json()['bindings']) == ('RESTRICT', expected)
+        # Carla's start is corrected after the issue to a day after every item of the notice: the binding holds.
+        corrected = await api.post(f"/api/ownership/{carla['history']}/correction", json={'valid_from': '2026-07-01', 'mea_share': '1'})
+        assert corrected.status_code == 201, corrected.text
+        status = await api.get(url + '/status')
+        assert (status.json()['decision'], status.json()['bindings']) == ('RESTRICT', expected)
+        erased = await api.post(url + '/request-deletion')
+        assert erased.status_code == 200, erased.text
+        assert erased.json()['applied'] == 'RESTRICTED'
+        assert await rent_db.scalar(original_sql, {'bound': bound}) == original
+        await rent_db.rollback()

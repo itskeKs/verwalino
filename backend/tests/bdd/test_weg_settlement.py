@@ -560,11 +560,14 @@ def dated_unit_ledger(world, dated_owners):
 @then('their issued dunning notices each request only their six unpaid advances')
 def dated_owner_dunning(world, dated_owners):
     w = dated_owners
-    for owner, months in [(w['owners'][1], list(range(1, 7))), (w['buyer'], list(range(7, 13)))]:
+    # One notice per group of owners of the unit (#788, #1127): a period over the sale is refused, so each notice takes the
+    # months its owners owed.
+    for months, (start, end) in [(list(range(1, 7)), ('2026-01-01', '2026-06-30')),
+                                 (list(range(7, 13)), ('2026-07-01', '2026-12-31'))]:
         notice = create(world, '/api/dunning/owner', {
-            'owner_profile_id': owner, 'economic_plan_id': w['plan'],
-            'accounting_scope_id': w['scope'], 'period_start': '2026-01-01',
-            'period_end': '2026-12-31', 'reference_date': '2027-01-15'})
+            'unit_id': w['units'][1], 'economic_plan_id': w['plan'],
+            'accounting_scope_id': w['scope'], 'period_start': start,
+            'period_end': end, 'reference_date': '2027-01-15'})
         assert notice['principal_amount'] == '2400.00'
         assert [r['period_month'] for r in notice['included_items']] == months
         assert all(r['open_amount'] == '400.00' for r in notice['included_items'])

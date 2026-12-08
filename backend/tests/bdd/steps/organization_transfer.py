@@ -243,9 +243,9 @@ def export_organization_with_levy_notices(world, rent_world, export_client):
         create(world, "/api/special-levies", {"property_id": prop["id"], "accounting_scope_id": scope["id"],
             "amount": amount, "due_date": due_date, "resolution_id": resolution["id"]})
     notices = {}
-    for owner, name in zip(owners, ("Anna", "Berta"), strict=True):
+    for unit, name in zip(units, ("Anna", "Berta"), strict=True):
         notices[name] = create(world, "/api/dunning/owner", {
-            "owner_profile_id": owner["id"], "period_start": "2026-06-01", "period_end": "2026-06-30",
+            "unit_id": unit["id"], "period_start": "2026-06-01", "period_end": "2026-06-30",
             "reference_date": "2026-06-28", "accounting_scope_id": scope["id"]})
     issued = world.act("POST", f"/api/dunning/{notices['Anna']['id']}/issue")
     assert issued.status_code == 200, world.describe_response()

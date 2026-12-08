@@ -21,7 +21,7 @@ async def creation_case(request, migrator_session, scope_seed):
     if kind == 'owner':
         body.pop('tenant_profile_id')
         body.pop('lease_agreement_id')
-        body['owner_profile_id'] = str(ids['profile'])
+        body['unit_id'] = str(ids['unit'])
         ids['plan'] = uuid.uuid4()
         await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,2025,'2025-01-01','2025-12-31','draft','fixture')"), ids)
         await mutate(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from) VALUES (:org,:unit,:profile,'2025-01-01')"), ids)
@@ -46,7 +46,8 @@ async def test_created_draft_is_readable_at_response_start(creation_case, app_rw
                 if message['type'] == 'http.response.start' and message['status'] == 201:
                     # Independent app_rw transaction: ASGITransport otherwise waits
                     # for request-scope cleanup and hides this response-boundary race.
-                    rows = (await app_rw_session.scalars(text(f'SELECT id FROM dunning_notice WHERE {kind}_profile_id=:profile'), {'profile': ids['profile']})).all()
+                    column, value = ('tenant_profile_id', ids['profile']) if kind == 'tenant' else ('unit_id', ids['unit'])
+                    rows = (await app_rw_session.scalars(text(f'SELECT id FROM dunning_notice WHERE {column}=:value'), {'value': value})).all()
                     observed.extend(str(row) for row in rows)
                     for notice_id in observed:
                         detail = await api.get(f'/api/dunning/{notice_id}')
@@ -72,7 +73,7 @@ async def test_failed_creation_rolls_back_flushed_draft(creation_case, monkeypat
     from app.services.dunning_service import DunningService
 
     ids, kind, body = creation_case
-    method = f'create_dunning_for_{kind}'
+    method = 'create_dunning_for_tenant' if kind == 'tenant' else 'create_dunning_for_unit'
     original = getattr(DunningService, method)
 
     async def refuse_after_flush(service, **values):
@@ -300,7 +301,7 @@ async def test_tenant_recipient_must_match_selected_lease(migrator_session, scop
 async def test_owner_scope_requires_bound_finalized_plan(migrator_session, scope_seed):
     ids = await statement_fixture(migrator_session, scope_seed, 'owner')
     await grant(ids, ['read', 'prepare'])
-    body = {'owner_profile_id': str(ids['profile']), 'accounting_scope_id': str(ids['scope']),
+    body = {'unit_id': str(ids['unit']), 'accounting_scope_id': str(ids['scope']),
             'period_start': '2025-01-01', 'period_end': '2025-12-31', 'reference_date': '2026-01-15'}
     async with client(ids) as api:
         result = await api.post('/api/dunning/owner', json=body)
@@ -487,6 +488,12 @@ async def test_raw_dated_successor_guard_keeps_plan_scope_period_and_recipient_b
                             # starts from the 0163 body (the surrounding transaction is rolled back).
                             with Operations.context(MigrationContext.configure(sync)):
                                 import_module('migrations.versions.0190_ownership_correction').patch_functions(reverse=True)
+                            # Revision 0230 added the unit branch after 0190; the roundtrip is the one of 0163.
+                            guard = sync.scalar(text("SELECT pg_get_functiondef('validate_dunning_context()'::regprocedure)"))
+                            for unit_before, unit_after in import_module('migrations.versions.0230_dunning_notice_unit').VALIDATION_PATCHES:
+                                assert guard.count(unit_after) == 1
+                                guard = guard.replace(unit_after, unit_before)
+                            sync.execute(text(guard))
                             before = sync.scalar(text("SELECT pg_get_functiondef('validate_dunning_context()'::regprocedure)"))
                             contexts_sql = text('SELECT to_jsonb(c) FROM dunning_scope_context c ORDER BY organization_id,dunning_notice_id')
                             before_contexts = sync.execute(contexts_sql).all()

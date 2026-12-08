@@ -41,6 +41,16 @@ async def test_0128_migration_roundtrip_before_levy_notices(migrator_session):
     migration = importlib.import_module('migrations.versions.0128_special_levy_dunning')
     successor_migration = importlib.import_module('migrations.versions.0163_dated_successor_dunning')
     ownership_migration = importlib.import_module('migrations.versions.0190_ownership_correction')
+    unit_migration = importlib.import_module('migrations.versions.0230_dunning_notice_unit')
+
+    def patch_for_units(connection, reverse):
+        """Take the unit branch of revision 0230 out of the guard (or put it back): the roundtrip below is the one of 0128 to 0163."""
+        definition = connection.scalar(text("SELECT pg_get_functiondef('validate_dunning_context()'::regprocedure)"))
+        for before, after in unit_migration.VALIDATION_PATCHES:
+            old, new = (after, before) if reverse else (before, after)
+            assert definition.count(old) == 1
+            definition = definition.replace(old, new)
+        connection.execute(text(definition))
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
@@ -49,7 +59,8 @@ async def test_0128_migration_roundtrip_before_levy_notices(migrator_session):
             before_contexts = connection.execute(contexts_sql).scalars().all()
             point = connection.begin_nested()
             try:
-                # 0190 patched this function after 0163; the roundtrip below starts from the 0163 body.
+                # 0230 and 0190 patched this function after 0163; the roundtrip below starts from the 0163 body.
+                patch_for_units(connection, reverse=True)
                 ownership_migration.patch_functions(reverse=True)
                 before_0190 = connection.scalar(text("SELECT pg_get_functiondef('validate_dunning_context()'::regprocedure)"))
                 successors = connection.execute(text("""SELECT c.dunning_notice_id
@@ -86,6 +97,7 @@ async def test_0128_migration_roundtrip_before_levy_notices(migrator_session):
                 successor_migration.upgrade()
                 assert connection.scalar(text("SELECT pg_get_functiondef('validate_dunning_context()'::regprocedure)")) == before_0190
                 ownership_migration.patch_functions()
+                patch_for_units(connection, reverse=False)
                 assert connection.scalar(text("SELECT pg_get_functiondef('validate_dunning_context()'::regprocedure)")) == before
             finally:
                 point.rollback()
@@ -96,7 +108,7 @@ async def test_0128_migration_roundtrip_before_levy_notices(migrator_session):
 
 
 def dunning_body(ids, **extra):
-    return {**query(ids), 'owner_profile_id': str(ids['owners'][0]),
+    return {**query(ids), 'unit_id': str(ids['units'][0] if 'units' in ids else ids['unit']),
             'period_start': '2026-06-01', 'period_end': '2026-06-30',
             'reference_date': '2026-06-16', **extra}
 
@@ -338,10 +350,15 @@ async def test_plan_plus_levy_keeps_hausgeld_semantics(levy_db, levy_fixture):
 
 @pytest.mark.asyncio
 async def test_frozen_coowner_allocations_not_current_ownership(levy_db, levy_fixture):
+    """Unit 1 is co-owned by owners 2 and 3 on the due date 15.06.; the levy's allocations are frozen and no change of the
+    unit's MEA afterwards moves them. One notice per unit (#1127): unit 1 demands its 3000.00 once, from both owners
+    together; unit 2 the 3000.00 of owner 2, unit 3 the 4000.00 of owner 3. Nobody owes a share."""
     ids = levy_fixture
     await levy_db.execute(text("UPDATE ownership_history SET valid_to='2026-06-15' WHERE id=:history"), {'history': ids['histories'][0]})
     for owner, share in [(ids['owners'][1], 1), (ids['owners'][2], 3)]:
         await levy_db.execute(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,mea_share) VALUES (:org,:unit,:owner,'2026-06-15',:share)"), {**ids, 'unit': ids['units'][0], 'owner': owner, 'share': share})
+    # The two owners write to one address, so that one letter reaches both.
+    await levy_db.execute(text("UPDATE person SET street='Dachweg 1',zip_code='10115',city='Berlin' WHERE id IN (SELECT person_id FROM owner_profile WHERE id=ANY(:owners))"), {'owners': [ids['owners'][1], ids['owners'][2]]})
     await levy_db.commit()
     async with client(ids) as api:
         await create(api, ids, due_date='2026-06-15')
@@ -349,12 +366,11 @@ async def test_frozen_coowner_allocations_not_current_ownership(levy_db, levy_fi
     await levy_db.execute(text('UPDATE unit SET mea=999 WHERE id=:unit'), {'unit': ids['units'][0]})
     await levy_db.commit()
     async with client(ids) as api:
-        no_share = await api.post('/api/dunning/owner', json=dunning_body(ids))
-        assert no_share.status_code == 422, no_share.text
-        for owner, expected in [(ids['owners'][1], '3750.00'), (ids['owners'][2], '6250.00')]:
-            result = await api.post('/api/dunning/owner', json=dunning_body(ids, owner_profile_id=str(owner)))
+        for unit, expected in [(ids['units'][0], '3000.00'), (ids['units'][1], '3000.00'), (ids['units'][2], '4000.00')]:
+            result = await api.post('/api/dunning/owner', json=dunning_body(ids, unit_id=str(unit)))
             assert result.status_code == 201, result.text
             assert result.json()['principal_amount'] == expected
+            assert result.json()['owner_profile_id'] is None and result.json()['unit_id'] == str(unit)
 
 
 @pytest.mark.asyncio
@@ -368,7 +384,7 @@ async def test_live_scope_roles_org_and_revoke(levy_db, levy_fixture, client_b_a
         assert (await api.post(f'/api/dunning/{notice}/issue')).status_code == 404
         wrong_scope = await api.post('/api/dunning/owner', json=dunning_body(ids, accounting_scope_id=str(ids['other_scope'])))
         assert wrong_scope.status_code in (403, 404)
-        unknown = await api.post('/api/dunning/owner', json=dunning_body(ids, owner_profile_id=str(uuid.uuid4())))
+        unknown = await api.post('/api/dunning/owner', json=dunning_body(ids, unit_id=str(uuid.uuid4())))
         assert unknown.status_code == 404
     async with client(ids, 'readonly') as api:
         assert (await api.get(f'/api/dunning/{notice}')).status_code == 200
@@ -583,8 +599,9 @@ async def test_t35_levy_interest_actual_dates_payment_and_configuration_frozen(l
 
 
 @pytest.mark.asyncio
-async def test_an_issued_notice_of_the_seller_stays_and_the_buyer_starts_at_level_one(levy_db, levy_fixture):
-    """A sale recorded after a notice moves the levy; the issued document is not rewritten (#681)."""
+async def test_an_issued_notice_of_the_seller_stays_and_the_next_notice_of_the_unit_goes_to_the_buyer_at_level_two(levy_db, levy_fixture):
+    """A sale recorded after a notice moves who owes the levy, never what the unit owes: the issued document is not rewritten
+    (#681), and the level counts per unit and item whoever owes it (#1127), so the buyer's notice is the second one."""
     from tests.test_special_levy import end, new_owner, start
     ids = levy_fixture
     await levy_db.execute(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:scope,:actor,ARRAY['read','prepare','approve','confirm','export'],:actor,'Dunning of a moved levy')"), ids)
@@ -600,20 +617,21 @@ async def test_an_issued_notice_of_the_seller_stays_and_the_buyer_starts_at_leve
         assert (issued['status'], issued['level'], issued['principal_amount']) == ('issued', 1, '3000.00')
         await end(api, ids['histories'][0], '2026-05-31')
         await start(api, ids['units'][0], buyer, '2026-06-01')
-        # The seller no longer owes the levy: nothing is overdue for them, the issued notice is unchanged.
-        gone = await api.post('/api/dunning/owner', json=dunning_body(ids, reference_date='2026-06-30'))
-        assert gone.status_code == 422, gone.text
         assert (await api.get(f'/api/dunning/{notice_id}')).json() == issued
-        # The buyer was never asked: their first notice for the levy is level 1 with the unit's amount.
-        first = await api.post('/api/dunning/owner', json=dunning_body(ids, owner_profile_id=str(buyer)))
-        assert first.status_code == 201, first.text
-        assert (first.json()['level'], first.json()['principal_amount']) == (1, '3000.00')
-        assert first.json()['included_items'][0]['due_date'] == '2026-06-15'
+        # The unit still owes the 3000.00; the owner on the due date, the buyer, is its debtor. The unit's earlier notice counts.
+        second = await api.post('/api/dunning/owner', json=dunning_body(ids, reference_date='2026-06-30'))
+        assert second.status_code == 201, second.text
+        assert (second.json()['level'], second.json()['principal_amount']) == (2, '3000.00')
+        assert second.json()['included_items'][0]['due_date'] == '2026-06-15'
+        assert second.json()['addressee'].startswith('Buyer ')
+    assert await levy_db.scalar(text("SELECT frozen_display_names->'values'->'owner_profile_ids' = jsonb_build_array(CAST(:owner AS text)) "
+                                    "FROM dunning_notice WHERE id=:id"), {'id': uuid.UUID(notice_id), 'owner': str(ids['owners'][0])})
 
 
 @pytest.mark.asyncio
-async def test_a_draft_notice_of_the_seller_is_refused_at_issue_after_the_levy_moved(levy_db, levy_fixture):
-    """A draft written before the sale demands a levy that no longer counts for the seller (#681)."""
+async def test_a_draft_is_issued_to_the_owner_of_the_due_day_after_a_sale_moved_the_levy(levy_db, levy_fixture):
+    """A draft written before a sale demands the unit's levy, which the sale does not move; it goes to the buyer, who owns
+    the unit on the due day, and the issue freezes the buyer's id (#681, #1127)."""
     from tests.test_special_levy import end, new_owner, start
     ids = levy_fixture
     await levy_db.execute(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:scope,:actor,ARRAY['read','prepare','approve','confirm','export'],:actor,'Draft of a moved levy')"), ids)
@@ -624,17 +642,12 @@ async def test_a_draft_notice_of_the_seller_is_refused_at_issue_after_the_levy_m
         draft = (await api.post('/api/dunning/owner', json=dunning_body(ids))).json()
         await end(api, ids['histories'][0], '2026-05-31')
         await start(api, ids['units'][0], buyer, '2026-06-01')
-        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
-        assert refused.status_code == 409, refused.text
-        detail = refused.json()['detail']
-        assert detail['code'] == 'dunning_levy_moved'
-        assert 'Sonderumlage' in detail['message'] and '15.06.2026' in detail['message']
-        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
-        assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
-        # The notice for the owner on the due date issues as before.
-        first = await api.post('/api/dunning/owner', json=dunning_body(ids, owner_profile_id=str(buyer)))
-        assert first.status_code == 201, first.text
-        assert (await api.post(f"/api/dunning/{first.json()['id']}/issue")).status_code == 200
+        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['addressee'].startswith('Buyer ')
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert issued.status_code == 200, issued.text
+        assert (issued.json()['principal_amount'], issued.json()['addressee'].startswith('Buyer ')) == ('3000.00', True)
+    assert await levy_db.scalar(text("SELECT frozen_display_names->'values'->'owner_profile_ids' = jsonb_build_array(CAST(:owner AS text)) "
+                                    "FROM dunning_notice WHERE id=:id"), {'id': uuid.UUID(draft['id']), 'owner': str(buyer)})
 
 
 async def draft_dunning_grants(levy_db, ids):
@@ -643,8 +656,10 @@ async def draft_dunning_grants(levy_db, ids):
 
 
 @pytest.mark.asyncio
-async def test_a_draft_is_refused_at_issue_when_the_owner_now_holds_a_share_of_the_levy(levy_db, levy_fixture):
-    """The levy still counts for the seller, but only by half of what the draft demands (#681)."""
+async def test_a_draft_is_refused_at_issue_when_the_unit_now_has_owners_at_different_addresses(levy_db, levy_fixture):
+    """The unit's levy of 3000.00 stays whole when a sale makes two owners of it (nobody pays half of it, #1127); but one
+    letter cannot go to two owners without a common address, so the draft is refused with 409 and the unit cannot be
+    dunned anew until the owners share an address."""
     from tests.test_special_levy import end, new_owner, start
     ids = levy_fixture
     await draft_dunning_grants(levy_db, ids)
@@ -659,36 +674,40 @@ async def test_a_draft_is_refused_at_issue_when_the_owner_now_holds_a_share_of_t
         await start(api, unit, buyer, '2026-06-01', '50')
         refused = await api.post(f"/api/dunning/{draft['id']}/issue")
         assert refused.status_code == 409, refused.text
-        detail = refused.json()['detail']
-        assert detail['code'] == 'dunning_levy_moved'
-        assert '15.06.2026' in detail['message'] and '3.000,00' in detail['message'] and '1.500,00' in detail['message']
+        assert refused.json()['detail'] == {'code': 'dunning_unit_addresses_differ', 'message': (
+            'Die Eigentümer der Einheit 1 haben verschiedene Anschriften. Eine Mahnung an verschiedene Anschriften ist noch nicht möglich.')}
         assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
+        again = await api.post('/api/dunning/owner', json=dunning_body(ids))
+        assert again.status_code == 409 and again.json()['detail']['code'] == 'dunning_unit_addresses_differ', again.text
+        # Both owners at one address: one notice for the whole 3000.00, addressed to both.
+        await levy_db.execute(text("UPDATE person SET street='Dachweg 1',zip_code='10115',city='Berlin' WHERE id IN (SELECT person_id FROM owner_profile WHERE id=ANY(:owners))"), {'owners': [seller, buyer]})
+        await levy_db.commit()
         fresh = await api.post('/api/dunning/owner', json=dunning_body(ids))
-        assert fresh.status_code == 201 and fresh.json()['principal_amount'] == '1500.00'
+        assert fresh.status_code == 201 and fresh.json()['principal_amount'] == '3000.00'
         assert (await api.post(f"/api/dunning/{fresh.json()['id']}/issue")).status_code == 200
 
 
 @pytest.mark.asyncio
-async def test_a_draft_is_refused_at_issue_after_a_share_correction_between_co_owners(levy_db, levy_fixture):
+async def test_a_share_correction_between_co_owners_moves_no_amount_of_the_units_notice(levy_db, levy_fixture):
+    """No amount is split by share (#1051): when the share of one co-owner is corrected the unit's draft still demands the
+    whole 3000.00 and issues."""
     from tests.test_special_levy import correct_row, end, new_owner, start
     ids = levy_fixture
     await draft_dunning_grants(levy_db, ids)
     first, second = await new_owner(levy_db, ids), await new_owner(levy_db, ids)
+    await levy_db.execute(text("UPDATE person SET street='Dachweg 1',zip_code='10115',city='Berlin' WHERE id IN (SELECT person_id FROM owner_profile WHERE id=ANY(:owners))"), {'owners': [first, second]})
+    await levy_db.commit()
     async with client(ids, 'actor') as api:
         await end(api, ids['histories'][0], '2025-12-31')
         first_row = await start(api, ids['units'][0], first, '2026-01-01', '50')
         await start(api, ids['units'][0], second, '2026-01-01', '50')
         await create(api, ids, due_date='2026-06-15')
-        draft = (await api.post('/api/dunning/owner', json=dunning_body(ids, owner_profile_id=str(first)))).json()
-        assert draft['principal_amount'] == '1500.00'
+        draft = (await api.post('/api/dunning/owner', json=dunning_body(ids))).json()
+        assert draft['principal_amount'] == '3000.00'
         await correct_row(api, first_row, '2026-01-01', '70')
-        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
-        assert refused.status_code == 409, refused.text
-        assert refused.json()['detail']['code'] == 'dunning_levy_moved'
-        # The co-owner whose share shrank was not asked yet, the one whose draft still matches issues.
-        unchanged = (await api.post('/api/dunning/owner', json=dunning_body(ids, owner_profile_id=str(second)))).json()
-        assert unchanged['principal_amount'] == '1250.00'
-        assert (await api.post(f"/api/dunning/{unchanged['id']}/issue")).status_code == 200
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert issued.status_code == 200, issued.text
+        assert issued.json()['principal_amount'] == '3000.00'
 
 
 async def hausgeld_draft(levy_db, levy_fixture):
@@ -702,8 +721,9 @@ async def hausgeld_draft(levy_db, levy_fixture):
 
 
 @pytest.mark.asyncio
-async def test_a_draft_is_refused_at_issue_after_a_sale_moved_its_hausgeld_to_the_buyer(levy_db, levy_fixture):
-    """The draft demands July's 400,00 EUR of the seller; a sale with effect from the due date makes the buyer owe it (#898)."""
+async def test_a_draft_is_issued_to_the_buyer_after_a_sale_moved_its_hausgeld_to_the_buyer(levy_db, levy_fixture):
+    """The draft demands July's 400,00 EUR of the unit; a sale with effect from the due date makes the buyer its debtor (#898):
+    the amount stays the unit's, the notice goes to the owner on the due date (#1127)."""
     from tests.test_special_levy import end, new_owner, start
     ids, body = await hausgeld_draft(levy_db, levy_fixture)
     buyer = await new_owner(levy_db, ids)
@@ -714,21 +734,11 @@ async def test_a_draft_is_refused_at_issue_after_a_sale_moved_its_hausgeld_to_th
         assert (draft['principal_amount'], draft['included_items'][0]['due_date']) == ('400.00', '2026-07-01')
         await end(api, ids['histories'][0], '2026-06-30')
         await start(api, ids['units'][0], buyer, '2026-07-01')
-        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
-        assert refused.status_code == 409, refused.text
-        detail = refused.json()['detail']
-        assert detail['code'] == 'dunning_hausgeld_moved'
-        assert detail['message'] == (
-            'Die Mahnung fordert für das Hausgeld 07/2026 (fällig am 01.07.2026) 400,00 €, diesem Eigentümer sind '
-            'nach einem Eigentümerwechsel oder einer Korrektur der Eigentümer-Historie dafür aber nur noch 0,00 € '
-            'zugeordnet. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.')
-        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
-        assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
-        # The notice for the owner on the due date issues.
-        fresh = await api.post('/api/dunning/owner', json={**body, 'owner_profile_id': str(buyer)})
-        assert fresh.status_code == 201, fresh.text
-        assert fresh.json()['principal_amount'] == '400.00'
-        assert (await api.post(f"/api/dunning/{fresh.json()['id']}/issue")).status_code == 200
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert issued.status_code == 200, issued.text
+        assert (issued.json()['principal_amount'], issued.json()['addressee'].startswith('Buyer ')) == ('400.00', True)
+    assert await levy_db.scalar(text("SELECT frozen_display_names->'values'->'owner_profile_ids' = jsonb_build_array(CAST(:owner AS text)) "
+                                    "FROM dunning_notice WHERE id=:id"), {'id': uuid.UUID(draft['id']), 'owner': str(buyer)})
 
 
 @pytest.mark.asyncio
