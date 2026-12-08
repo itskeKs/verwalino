@@ -104,6 +104,11 @@ DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SCOPE_DEPENDENCY': 'Dieser Entwurf besitzt eine unveränderbare Zuordnung zu einem Abrechnungskreis und kann nicht gelöscht werden.',
     'SETTLEMENT_DELETE_HAS_EVIDENCE': 'Dieser Entwurf wird von aufbewahrungspflichtigen Nachweisen verwendet und kann nicht gelöscht werden.',
 }
+# The sentence of the same code for the draft of a correction (#1137): the draft stays, and the way on is taking its entries back
+# (they are never deleted) and finalizing the correction, which then shows the figures of the statement it corrects.
+CORRECTION_DRAFT_LEDGER_MESSAGE = (
+    'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. '
+    'Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.')
 
 
 def _share_sum_refusal(exc: WegShareSumError) -> dict:
@@ -264,7 +269,12 @@ class WegSettlementService:
         code = await self._runs.weg_delete_reason(run_id)
         if code == 'NOT_FOUND':
             raise HTTPException(404, 'WEG settlement run not found')
-        return {'code': code, 'message': DELETE_MESSAGES[code]} if code is not None else None
+        if code is None:
+            return None
+        message = DELETE_MESSAGES[code]
+        if code == 'SETTLEMENT_DELETE_HAS_LEDGER' and await self._runs.corrected_run(run_id) is not None:
+            message = CORRECTION_DRAFT_LEDGER_MESSAGE
+        return {'code': code, 'message': message}
 
     async def delete_draft(self, run_id: uuid.UUID, *, asset_report=False) -> None:
         """Delete a WEG draft for good; nothing but one audit event remains.

@@ -226,7 +226,9 @@ The remaining assignment checks still require blind acceptance.
 Run the separate owner-draft check with automatic interest off, before enabling it for Anna.
 Use unpaid 2026 Hausgeld of 400.00 € per month, with Karl Weiß owning January–June and
 Lena Roth owning July–December. Create Karl's notice, then Lena's, for the 2026 plan as of
-15.01.2027. Each draft opens immediately with 2400.00 € principal and exactly its six months.
+15.01.2027. Each draft opens immediately with 2400.00 € principal and exactly its six months. With interest off
+the **Beträge** card shows „Verzugszinsen“ as „nicht berechnet“ with the sentence why, not „0,00 €“; enabling the
+setting afterwards changes neither draft.
 
 Separately, create a manual plan for one owner with all shares, 7,200.00 € in annual costs
 and zero reserve. Calculate the 600.00 € monthly advance, cancel finalization, return to

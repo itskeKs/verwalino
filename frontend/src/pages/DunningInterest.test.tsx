@@ -173,12 +173,33 @@ it.each(["READ_ONLY", "UNKNOWN"])("%s cannot create even with a creation URL", a
   expect(screen.queryByLabelText("Basiszinssatz (%)")).toBeNull();
   expect(screen.queryByRole("button", { name: "+ Neue Mahnung" })).toBeNull(); expect(api.post).not.toHaveBeenCalled();
 });
-it("keeps legacy zero-interest letters and the issued-only PDF action unchanged", async () => {
-  vi.mocked(api.get).mockImplementation(async url => url === "/api/dunning/notice" ? { ...notice, interest_amount: "0.00", interest_snapshot: null, total_amount: "700.00" } : []);
-  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
-  await screen.findByText("Verzugszinsen"); expect(screen.getAllByText("0,00 €")).toHaveLength(2);
+const withoutInterest = { ...notice, interest_amount: "0.00", interest_snapshot: null, total_amount: "700.00" };
+it("says why an issued notice without a stored calculation shows no interest figure, and keeps the PDF action", async () => {
+  showNotice(withoutInterest);
+  const row = (await screen.findByText("Verzugszinsen")).closest("tr")!;
+  expect(within(row).getByText("nicht berechnet")).toBeVisible();
+  expect(screen.getAllByText("0,00 €")).toHaveLength(1); // the fee only: "0,00 €" never stands for interest that was not calculated
+  expect(screen.getByText(/Für diese Mahnung wurden keine Verzugszinsen berechnet\./)).toHaveTextContent(
+    "Sie werden nur berechnet, wenn „Verzugszinsen automatisch berechnen“ unter „Mahneinstellungen“ beim Anlegen des Entwurfs eingeschaltet ist; " +
+    "eine später eingeschaltete Einstellung ändert eine bestehende Mahnung nicht. Eine ausgestellte Mahnung ist unveränderbar.");
+  expect(within(screen.getByText("Gesamtsumme").closest("tr")!).getByText("700,00 €")).toBeVisible();
   expect(screen.queryByText("Eingefrorene Zinsberechnung")).toBeNull();
   expect(screen.getByRole("button", { name: "PDF herunterladen" })).toBeVisible();
+});
+it("tells the manager of a draft without interest to make the draft anew", async () => {
+  showNotice({ ...withoutInterest, status: "draft" });
+  expect(await screen.findByText(/Für diese Mahnung wurden keine Verzugszinsen berechnet\./)).toHaveTextContent(
+    "Sollen Verzugszinsen enthalten sein, löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.");
+  expect(screen.queryByText(/Eine ausgestellte Mahnung ist unveränderbar/)).toBeNull();
+});
+it("shows a calculated interest of 0,00 € as a figure without the explanation", async () => {
+  const { items: [item] } = notice.interest_snapshot;
+  showNotice({ ...notice, interest_amount: "0.00", total_amount: "700.00",
+    interest_snapshot: { ...notice.interest_snapshot, items: [{ ...item, days: 1, interest: "0.00" }] } });
+  const row = (await screen.findByText("Verzugszinsen")).closest("tr")!;
+  expect(within(row).getByText("0,00 €")).toBeVisible();
+  expect(screen.queryByText("nicht berechnet")).toBeNull();
+  expect(screen.queryByText(/keine Verzugszinsen berechnet/)).toBeNull();
 });
 
 it("ignores stale settings from another organization", async () => {

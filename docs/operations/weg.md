@@ -54,10 +54,14 @@ gelöscht.“ and its card offers „Korrekturentwurf anlegen“ again. Its figu
 is rewritten, and the list of statements shows the year once, finalized, without a draft. A finalized statement shows no „Entwurf
 löschen“.
 
-A correction draft stays, and says why, when it has entries of its own in the reserve ledger („Entwürfe mit Rücklagenbuch-Einträgen
-können nicht gelöscht werden.“; a reversal does not lift the refusal, because it is another entry of the same draft, and neither does „Korrektur
-zurücknehmen“ in the Rücklagenbuch: take the entries back and finalize the correction, which then shows the figures of the statement it corrects) or a payment
-names it („Entwürfe mit Buchungen können nicht gelöscht werden.“).
+A correction draft stays, and says why, when it has entries of its own in the reserve ledger or a payment names it
+(„Entwürfe mit Buchungen können nicht gelöscht werden.“). With entries of its own it says how to go on: „Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.“ The entries are
+never deleted, and taking one back („Korrektur zurücknehmen“ in the Rücklagenbuch, [#1143](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143))
+appends a counter-entry, which is one more entry of the same draft: the sentence stays and „Entwurf löschen“ stays away also when every entry
+was taken back. The way on is to take the entries back and finalize the correction, which then shows the figures of the statement it corrects
+(Hausgeld gezahlt and the reserve as the corrected statement shows them), and the year after finalizes. An entry that links a booked
+payment cannot be taken back; such a draft is finalized with it. An ordinary draft (one that corrects no statement) keeps „Entwürfe mit
+Rücklagenbuch-Einträgen können nicht gelöscht werden.“.
 A finalized correction is never deleted („Nur nicht ersetzte Entwürfe können gelöscht werden.“); of a chain of corrections only the
 newest member, a draft, goes, and the finalized correction before it stands again. In an Abrechnungskreis the member who deletes needs
 the same right that begins a correction (`approve` on the statement it corrects). The year after a statement whose correction is a
@@ -163,9 +167,10 @@ Vermögensbericht kann erst finalisiert werden, …“, and „des Vermögensber
 shows the text with „Korrekturentwurf öffnen“, which leads to the draft. Finalize the correction, and the next year opens
 with its closing balance (a reserve that the correction changed from 0,00 € to 500,00 € opens at 500,00 €); or delete the
 draft („Entwurf löschen“, [#1116](#taking-a-correction-back-deleting-the-correction-draft-1116)), and the next year finalizes
-with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted („Entwürfe
-mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“); then only finalizing the correction lifts the refusal, also after the entries
-were taken back („Korrektur zurücknehmen“, [below](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143)). „Berechnen“
+with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted (it says „Dieser Korrekturentwurf hat eigene Einträge im
+Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“), and neither is a draft that a payment or an allocation correction names; then only finalizing the correction lifts the
+refusal, also after the entries were taken back („Korrektur zurücknehmen“, [below](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143)). „Berechnen“
 is never refused, so the figures can be looked at meanwhile. The year before is the statement whose closing balance the reserve
 starts with, in whichever Abrechnungskreis of the whole property it lies; a Teil-Abrechnungskreis with its own reserve
 waits only for a draft of its own reserve. A year that was finalized before the refusal existed, while the correction of the
@@ -231,8 +236,9 @@ Rücklagenbuch of a correction draft that closes at 0,00 €: Endbestand −120,
 is refused („Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die verbleibenden Entnahmen.
 Bitte nehmen Sie zuerst diese Korrekturen zurück.“), because it would leave the receipt with negative withdrawals; take back the 30,00 € (−100,00 €)
 and then the Entnahmekorrektur: 0,00 €, Entnahmen 0,00 €, Sonstige Korrekturen 0,00 €, all six rows listed. A correction draft that has
-entries of its own, also taken back, is not deleted („Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“): „Berechnen“,
-„Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
+entries of its own, also taken back, is not deleted (its page keeps the sentence „Dieser Korrekturentwurf hat eigene Einträge im
+Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“ and offers no „Entwurf löschen“): „Berechnen“, „Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 
