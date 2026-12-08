@@ -152,14 +152,14 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
 - **Deferral and R4.** A correction of an older chain whose pin needs a part that cannot be read counts the credit of that unit
   by its own rule (*deferred*): a `kept` payment, or a pair that it holds both halves of (`netted`), as one. A take-back never
   defers: a `taken_back` Storno (also one it holds with a part of its payment) whose pin needs a part that cannot be read refuses
-  (R1, naming that older statement) in a correction as in any other statement. R4 is one rule over every deferred unit of
-  every standing statement: while anything is deferred, every statement refuses except one that replaces a standing statement
-  of an older engine (a correction of a year an older engine finalized, which pins what it can read and defers a credit it
-  cannot pin). The refusal names, of
-  all the older statements a deferred part cannot be read of (the holder of the other half, a split its ledger booked otherwise,
-  a late row of several units, an amount that is not reproduced), the first by period; one statement stands per period, so the
-  order is total, and the named statement is of an older engine, so its correction is never refused by R4. When it stands, the
-  correction pins against what the deferred one holds. Which entries are deferred, and by which older statement, is recomputed
+  in a correction as in any other statement (R1, or R6/R7 for an amount not reproduced), naming that older statement. R4 is
+  one rule over every deferred unit of every standing statement: while anything is deferred, every statement refuses except
+  one that replaces a standing statement of an older engine (a correction of a year an older engine finalized, which pins
+  what it can read and defers a credit it cannot pin). The refusal names, of all the older statements a deferred part cannot
+  be read of (the holder of the other half, a split its ledger booked otherwise, a late row of several units, an amount that
+  is not reproduced), the first by period; one statement stands per period, so the order is total, and the named statement
+  is of an older engine, so its correction is never refused by R4. When it stands, the correction pins against what the
+  deferred one holds. Which entries are deferred, and by which older statement, is recomputed
   from the record and the older statements, never frozen.
   - *Sound*: what is deferred is a credit, and its own rule is what the year of the payment credits by its cover (rule 1),
     which is the figure the take-back of the Storno's year mirrors once that year is corrected. The own rule of a take-back is
