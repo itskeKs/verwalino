@@ -24,6 +24,13 @@ Feature: Booking the monthly Hausgeld of a finalized plan in one step per unit
     Then February 2026 of unit 1 is shown as a draft and no other month is
     And booking February 2026 of unit 1 paid by Anna Berg is refused and nothing is booked
 
+  Scenario: A draft without a month holds the month of its value date and the refusal does not promise that booking it settles the month
+    Given Gartenstraße 5 has a finalized plan for 2026 with a monthly Hausgeld of 600 euros for Anna Berg
+    And a draft Hausgeld payment of 600 euros for Anna Berg dated 2 March 2026 without a period exists
+    When the manager opens the Hausgeld booking of the plan
+    Then March 2026 of unit 1 is shown as a draft and no other month is
+    And booking March 2026 of unit 1 paid by Anna Berg is refused with the sentence for a draft without a month and nothing is booked
+
   Scenario: Twelve monthly bookings carry the whole yearly reserve into the Rücklagenbuch
     Given Gartenstraße 5 has a finalized plan for 2026 with a yearly Hausgeld of 12000 euros, 1000 euros of it for the reserve
     When the manager books all twelve months of both units from the bank account, each paid by its owner

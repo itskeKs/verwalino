@@ -10,7 +10,9 @@ and the payer, who must be one of the debtors of that month's claim.
 
 A month that has a Hausgeld draft naming the unit, or a draft of one of its debtors that names no unit, is offered as a
 draft and refused until that draft is booked or discarded, so booking the draft later cannot book the month twice
-(`PaymentService.hausgeld_drafts`; a draft without a month counts by its value date). `book` takes the organization-wide
+(`PaymentService.hausgeld_drafts`; a draft without a month counts by its value date). The refusal of a month held by a
+draft without a month says so and does not send the user to book it: booked as it is, that payment is a position of its own
+in the unit's account and settles no month (§2.4b), so the month would be offered again. `book` takes the organization-wide
 financial input lock before it reads that state, so two identical requests at the same moment book once and the second
 one is refused.
 """
@@ -59,6 +61,7 @@ class HausgeldRow:
     value_date: date
     booked: bool
     draft: bool
+    draft_without_month: bool  # a draft that holds the month names none (it counts by its value date); only `book` reads it
     debtor_ids: tuple[uuid.UUID, ...] | None
 
 
@@ -147,6 +150,16 @@ class HausgeldBookingService:
                 raise _error(409, "HAUSGELD_MONTH_BOOKED",
                              f"Für Einheit {numbers[key[0]]} ist der Monat {key[2]:02d}/{key[1]} bereits gebucht.")
         for key in keys:
+            if offer[key].draft_without_month:
+                # Booked as it is, such a draft is a position of its own in the unit's account and leaves the month open:
+                # sending the user to book it would lead into a second booking of the same receipt.
+                raise _error(409, "HAUSGELD_MONTH_DRAFT",
+                             f"Für Einheit {numbers[key[0]]} gibt es zum Monat {key[2]:02d}/{key[1]} einen "
+                             "Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, "
+                             "weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der "
+                             "Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über "
+                             "„Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen "
+                             "Sie den Monat hier.")
             if offer[key].draft:
                 raise _error(409, "HAUSGELD_MONTH_DRAFT",
                              f"Für Einheit {numbers[key[0]]} gibt es zum Monat {key[2]:02d}/{key[1]} bereits einen "
@@ -201,5 +214,7 @@ class HausgeldBookingService:
                     booked=booked,
                     draft=(unit_id, year, month) in drafts.named
                           or any((owner, year, month) in drafts.unnamed for owner in debtors or ()),
+                    draft_without_month=(unit_id, year, month) in drafts.named_without_month
+                          or any((owner, year, month) in drafts.unnamed_without_month for owner in debtors or ()),
                     debtor_ids=debtors))
         return sorted(rows, key=lambda row: (row.period_year, row.period_month, str(row.unit_id)))

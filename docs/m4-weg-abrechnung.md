@@ -754,9 +754,20 @@ the payer as `owner_profile_id`), all or none.
   payment received (IN) that is still a draft and was not discarded (`cancelled_at` empty) names the unit, or names no unit
   and its payer is one of the month's debtors; it is assigned to a month by `hausgeld_paid_month` (the month it names, else
   the month of its value date) within the plan period. A draft of a payer without a unit marks every unit that payer owes
-  in that month (Bernd, who owns units 2 and 3, marks both). `POST` refuses such a month with 409 `HAUSGELD_MONTH_DRAFT`
-  until the draft is booked or discarded: the month would otherwise be booked twice once the draft is booked. A booked
-  month is refused first (`HAUSGELD_MONTH_BOOKED`). A draft naming another unit, another month or another property, a refund
+  in that month (Bernd, who owns units 2 and 3, marks both), and it marks the month for every payer that is chosen: Bernd's
+  draft without a unit also blocks unit 2's month when Carla is the payer. `POST` refuses such a month with 409
+  `HAUSGELD_MONTH_DRAFT` until the draft is booked or discarded: the month would otherwise be booked twice once the draft is
+  booked. A booked month is refused first (`HAUSGELD_MONTH_BOOKED`).
+  **A draft without a month** (no period year and month, or only one of them) holds the month of its value date, but booked
+  as it is it settles no month: a booked payment without a period year and month is a position of its own in the unit's
+  account (§2.4b), so the month would be offered again at its full amount and booking it here would record the receipt
+  twice (a draft of 600,00 € dated 02.03.2026 without a month, booked under „Zahlungen“, leaves March open with 600,00 € next
+  to a position of its own of 600,00 €; booking March here afterwards gives a year's Ist of 1.200,00 € for one receipt). The refusal of such a month, same status and code, therefore does not promise that booking the draft settles
+  it: „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
+  and “Speichern”, then “Buchen”; “Entwurf verwerfen” or, for a draft bound to a bank transaction where the user may release
+  it, “Zuordnung lösen”). A draft that names its month keeps the sentence „Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.“ The offer row and its `draft` flag are the same
+  for both; the API carries no flag for a missing month, only this refusal tells them apart. What counts as booked is not
+  changed by this: a booked payment without a month stays a position of its own, as in §2.4b. A draft naming another unit, another month or another property, a refund
   (OUT), another payment type and a discarded draft mark nothing; a month without any payment has `draft: false`, not an
   unknown state (#566, part B). `POST` takes the organization-wide financial input lock before it reads that state, so
   two identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).

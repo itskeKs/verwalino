@@ -2,7 +2,7 @@
 from decimal import Decimal
 from pathlib import Path
 
-from pytest_bdd import given, scenarios, then, when
+from pytest_bdd import given, parsers, scenarios, then, when
 
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.steps.records import create_person
@@ -134,10 +134,20 @@ def february_draft(world, hausgeld):
     assert answer.json()['status'] == 'draft'
 
 
-@then('February 2026 of unit 1 is shown as a draft and no other month is')
-def february_is_a_draft(offered, hausgeld):
+@given('a draft Hausgeld payment of 600 euros for Anna Berg dated 2 March 2026 without a period exists')
+def march_draft_without_a_period(world, hausgeld):
+    answer = world.act('POST', '/api/payments', json={
+        'bank_account_id': hausgeld['bank'], 'direction': 'IN', 'amount': '600.00', 'value_date': '2026-03-02',
+        'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': hausgeld['owners'][0]})
+    assert answer.status_code == 201, world.describe_response()
+    assert (answer.json()['status'], answer.json()['period_year'], answer.json()['period_month']) == ('draft', None, None)
+
+
+@then(parsers.parse('{month} 2026 of unit 1 is shown as a draft and no other month is'))
+def a_month_is_a_draft(offered, hausgeld, month):
     unit_one = hausgeld['units'][0]
-    assert {row['period_month'] for row in offered if row['unit_id'] == unit_one and row['draft']} == {2}
+    assert {row['period_month'] for row in offered if row['unit_id'] == unit_one and row['draft']} == {
+        {'February': 2, 'March': 3}[month]}
     assert not any(row['draft'] for row in offered if row['unit_id'] != unit_one)
     assert not any(row['booked'] for row in offered)
 
@@ -147,6 +157,22 @@ def february_is_refused(world, hausgeld):
     answer = post_booking(world, hausgeld, [requested(hausgeld['units'][0], hausgeld['owners'][0], 2, '600.00')])
     assert answer.status_code == 409, world.describe_response()
     assert answer.json()['detail']['code'] == 'HAUSGELD_MONTH_DRAFT'
+    assert booked_of_anna(world, hausgeld) == []
+
+
+@then('booking March 2026 of unit 1 paid by Anna Berg is refused with the sentence for a draft without a month and '
+      'nothing is booked')
+def march_is_refused_without_a_promise(world, hausgeld):
+    answer = post_booking(world, hausgeld, [requested(hausgeld['units'][0], hausgeld['owners'][0], 3, '600.00')])
+    assert answer.status_code == 409, world.describe_response()
+    detail = answer.json()['detail']
+    assert detail['code'] == 'HAUSGELD_MONTH_DRAFT'
+    # The draft names no month, so booked as it is it would not settle March: the sentence must not send the user to book it.
+    assert detail['message'] == (
+        'Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner '
+        'Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der '
+        'Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und '
+        'Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.')
     assert booked_of_anna(world, hausgeld) == []
 
 
