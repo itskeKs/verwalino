@@ -766,7 +766,9 @@ the payer as `owner_profile_id`), all or none.
   it: „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
   and “Speichern”, then “Buchen”; “Entwurf verwerfen” or, for a draft bound to a bank transaction where the user may release
   it, “Zuordnung lösen”). A draft that names its month keeps the sentence „Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.“ The offer row and its `draft` flag are the same
-  for both; the API carries no flag for a missing month, only this refusal tells them apart. What counts as booked is not
+  for both; the API carries no flag for a missing month, only this refusal tells them apart. The row on the page therefore says one
+  sentence that is true for both and does not promise that booking alone settles the month: „Entwurf unter „Zahlungen“ mit Monat
+  buchen oder verwerfen“ (`HausgeldBooking.tsx`). What counts as booked is not
   changed by this: a booked payment without a month stays a position of its own, as in §2.4b. A draft naming another unit, another month or another property, a refund
   (OUT), another payment type and a discarded draft mark nothing; a month without any payment has `draft: false`, not an
   unknown state (#566, part B). `POST` takes the organization-wide financial input lock before it reads that state, so

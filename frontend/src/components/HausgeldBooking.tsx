@@ -262,7 +262,7 @@ export function HausgeldBooking({ plan, ownerLabel, unitLabel }: Props) {
                               )}
                             </td>
                             <td>
-                              {row.draft && <span>Entwurf unter „Zahlungen“ buchen oder verwerfen</span>}
+                              {row.draft && <span>Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen</span>}
                               {unknown && !row.draft && <span className="text-sm text-muted-foreground">Eigentümer unbekannt</span>}
                               {!row.booked && !row.draft && !unknown && (
                                 <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>

@@ -221,8 +221,8 @@ Hausgeld advances (type `HAUSGELD_VORSCHUSS`, naming the unit), or none if a row
 unit shows paid are shown as „gebucht“ and are not offered again, so repeating
 the action cannot book a month twice, whichever co-owner paid it; a month paid in part is offered with the rest; a payment
 entered without a month credits no month; a reversed (Storno) month is offered again. A month for which a Hausgeld payment of
-the unit, or of an owner of the month without a unit, exists only as a draft is shown as „Entwurf“ and is not offered either:
-book or discard the draft under „Zahlungen“ first. A draft without a month („Periode Jahr“ and „Periode Monat“ not both filled
+the unit, or of an owner of the month without a unit, exists only as a draft is shown as „Entwurf“ and is not offered either; its row reads „Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen“:
+book it with a month or discard it under „Zahlungen“ first. A draft without a month („Periode Jahr“ and „Periode Monat“ not both filled
 in) holds the month of its value date but, booked as it is, settles no month (it is a position of its own in the unit's
 account): its refusal says so, and the way to settle the month is to open the draft under „Zahlungen“, enter Monat and Jahr
 under „Bearbeiten“ and book it there, or to discard it and book the month here. A payer who does not owe the month is refused with „<Name> schuldet das Hausgeld

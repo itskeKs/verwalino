@@ -180,7 +180,8 @@ it("shows a month with a draft as a draft, offers no inputs for it and never sub
   expect(within(dataRows()[1]).queryByText("gebucht")).not.toBeInTheDocument();
   expect(within(dataRows()[1]).getByRole("checkbox")).toBeDisabled();
   expect(within(dataRows()[1]).queryByLabelText(/Betrag/)).not.toBeInTheDocument();
-  expect(within(dataRows()[1]).getByText(/Entwurf unter „Zahlungen“ buchen oder verwerfen/)).toBeVisible();
+  // One sentence for a draft with and without a month: booking a draft without a month settles no month.
+  expect(within(dataRows()[1]).getByText("Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen")).toBeVisible();
   expect(within(dataRows()[0]).queryByText("Entwurf")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 11 offen, 1 Entwurf");
   selectAll();
