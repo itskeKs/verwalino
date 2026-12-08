@@ -1119,3 +1119,37 @@ class Placement:
                 except RecordRefusal:
                     found.append(x)
         return found
+
+    def _split_unread(self, statement: Statement, owner: uuid.UUID) -> bool:
+        """The split an older ledger booked for its own period is not what the split rule gives over what its statement holds of
+        the owner (an assigned-month record beside its value-date ledger): what it took out of the reserve for a share it does
+        not hold is unknown. A statement that froze its parts, or whose ledger is not known, is read by its record."""
+        if statement.placed or self.froze_parts(statement) or statement.ledger is None:
+            return False
+        if statement.entries is not None:
+            items = [(e.owner_profile_id, e.movement_id, e.type, e.role, e.cash, e.paid, e.levy) for e in statement.entries]
+        else:
+            items = self._derived(statement)
+        mine = [item for item in items if item[0] == owner]
+        rule = self._split_rule(statement, owner, mine)
+        return rule is None or sum(rule[1].values(), ZERO) != statement.ledger.split.get(owner, ZERO)
+
+    def unread_listings(self, entries: Iterable, pinned: set) -> None:
+        """R1 (parts, #1120): a `carried` entry that this statement counts by its own rule (repair (b)) while an older ledger of
+        another chain listed its reserve cash in its own period, whose statement does not hold it and whose split cannot be read
+        for the owner (`_split_unread`): that split may have taken the movement out of the reserve already, which the split of
+        this statement would do a second time. The statement refuses, naming the older statement; its correction computes the
+        movement by the rule of the new engine."""
+        others = [x for x in self.others() if not x.placed]
+        for entry in entries:
+            if entry.role != "carried" or entry.movement_id in pinned or entry.movement_id not in self.rows:
+                continue
+            movement = self.rows[entry.movement_id]
+            if movement.payment_type == LEVY or (movement.payment_type == HAUSGELD and not self.lam_of(movement.id)):
+                continue
+            for x in others:
+                if not (x.period_start <= movement.value_date <= x.period_end) or x.ledger is None \
+                        or movement.id not in x.ledger.lam or self.holdings(x)[0].get(movement.id, ZERO) != 0:
+                    continue
+                if self._split_unread(x, entry.owner_profile_id):
+                    raise RecordRefusal(R1, x, owner_id=entry.owner_profile_id, reason=PARTS)

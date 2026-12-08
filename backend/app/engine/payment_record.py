@@ -420,6 +420,7 @@ def build_payment_record(
                        or sum((e.levy for e in mine), ZERO) != 0 or (in_full and owner_id in legacy.payers))
         if settles:
             payers.add(owner_id)
+    placement.unread_listings(entries, pinned)
     counted = placement.counted_ids | {e.movement_id for e in entries if e.movement_id is not None}
     looked_at = counted | {by_id[m].reverses_id for m in counted if by_id[m].reverses_id in by_id}
     holders = {m: tuple(found) for m in looked_at if (found := placement.older_holders(by_id[m]))}
@@ -598,6 +599,9 @@ def _ledger_violations(movements, standing, checked, reader: Placement) -> list[
     placed = [x for x in standing if x.placed and x.ledger is not None]
     by_id = {m.id: m for m in movements}
     listed = {m for x in placed for m, amount in x.ledger.cash.items() if amount}
+    if any(x.placed and x.ledger is None for x in standing):
+        # a statement of the new engine without its ledger (a test of the record alone): only what a ledger touched is checked
+        checked = {e.movement_id for x in placed for e in x.entries or ()} & set(checked)
 
     def lam(movement) -> Decimal:
         if movement.payment_type == HAUSGELD:

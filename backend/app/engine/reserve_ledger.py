@@ -223,7 +223,8 @@ def record_ledger(
 
     1. *Cash.* `L[m]` is the reserve cash the other standing ledgers list of `m`. For each movement the record counts, and each
        one a finalized member of the own chain listed (continuity), one row: a payment `λ(m) - L[m]`, a Storno
-       `-(L[p] + S[p]) - L[q]` (`S[p]`: this ledger's row of its payment). A withdrawal is listed by the statement of its period,
+       `-(L[p] + S[p]) - L[q]` (`S[p]`: this ledger's row of its payment); an owner payment of a period whose standing statement
+       is an asset report, booked after it was finalized, which no payment record counts, is listed like a late withdrawal. A withdrawal is listed by the statement of its period,
        or by a later one where it was booked after the root of its period was finalized: `λ(w) - L[w]`. The kind is the one of
        its value date's period (`CONTRIBUTION`, `WITHDRAWAL`), else `LATE_CASH` with that component.
     2. *Out.* Per owner the split, minus the `out` of the entries that are not pinned (dated the period end; the part of the
@@ -286,9 +287,14 @@ def record_ledger(
                 and not listed.get(movement_id) and lam_of(movement)):
             refuse(older, LISTED)
 
-    def late(movement) -> bool:
+    def late(movement, *, reports_only: bool = False) -> bool:
+        """Booked after the root of the standing statement of its value-date period was finalized (with `reports_only`: where that
+        statement is an asset report, which no payment record reads: the reserve cash of an owner payment booked after it is
+        listed by the next ledger, as a withdrawal is)."""
         home = next((x for x in others if x.period_start <= movement.value_date <= x.period_end), None)
-        return home is not None and movement.booked_at is not None and home.root_finalized_at < movement.booked_at
+        if home is None or (reports_only and getattr(home.statement, 'run_type', None) != 'VERMOEGENSBERICHT'):
+            return False
+        return movement.booked_at is not None and home.root_finalized_at < movement.booked_at
 
     # Opening: the standing sum of the statements before this one; R3 where an older correction left two of them apart.
     earlier = sorted((x for x in others if x.period_end < start), key=lambda x: x.period_start)
@@ -331,7 +337,8 @@ def record_ledger(
             if remainder:
                 cash_row(movement, remainder, 'WITHDRAWAL')
             continue
-        if movement.owner_profile_id is None or not (movement.id in counted or sticky):
+        if movement.owner_profile_id is None or not (
+                movement.id in counted or sticky or (movement.value_date < start and late(movement, reports_only=True))):
             continue
         amount = lam_of(movement)
         if amount is None:
