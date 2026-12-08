@@ -25,6 +25,7 @@ NOTICE = ('Nach der Löschung ist keine Anmeldung mehr möglich; aufbewahrungspf
 # Mutable configuration retained for structural/delete-privilege reasons, not
 # frozen voucher content. Canonical rule/fact fields remain guard-protected.
 ERASURE_SCRUB_COLUMNS = {
+    # Not for a line that retained evidence still needs on the day of the run (#1056, run_deletion).
     'bank_transaction': ('counterparty_name', 'counterparty_iban', 'purpose'),
     'tenant_profile': ('notes',),
     'lease_agreement': ('notes',),
@@ -44,8 +45,9 @@ ERASURE_SCRUB_COLUMNS = {
 }
 
 
-def retained_hash(name, row):
-    scrubbed = set(ERASURE_SCRUB_COLUMNS.get(name, ()))
+def retained_hash(name, row, *, keep_text=False):
+    # A row whose scrub columns stay readable (keep_text) is hashed whole: the check then proves them unchanged.
+    scrubbed = set() if keep_text else set(ERASURE_SCRUB_COLUMNS.get(name, ()))
     if scrubbed:
         row = {k: v for k, v in row.items() if k not in scrubbed | {'updated_at', 'search_vector'}}
     if name == 'person':
@@ -313,6 +315,14 @@ async def run_deletion(db, org, *, now=None, nowait=False):
             'key': item['identity'], 'id': item['identity'].get('id'),
             'until': item['retention_until'].isoformat(), 'basis': item['legal_basis']})
     person_ids = [item['id'] for item in retained.get('person', []) if date.fromisoformat(item['until']) >= now.date()]
+    # Owner decision of 2026-11-08 on #419 (ADR-0012): a bank line that retained evidence still needs keeps counterparty
+    # name, IBAN and purpose, readable for the operator only, through its retention end; every other line is scrubbed.
+    bank_text_ids = {item['id'] for item in retained.get('bank_transaction', [])
+                     if date.fromisoformat(item['until']) >= now.date()}
+
+    def row_hash(name, row):
+        return retained_hash(name, row, keep_text=name == 'bank_transaction' and row['id'] in bank_text_ids)
+
     persons = (await db.execute(text('SELECT to_jsonb(p) FROM person p WHERE organization_id=:org'), {'org': org})).scalars().all()
     user_emails = (await db.execute(text('SELECT email FROM "user" WHERE organization_id=:org'), {'org': org})).scalars().all()
     scrub = payload_scrubber(persons, person_ids, user_emails, now)
@@ -336,7 +346,7 @@ async def run_deletion(db, org, *, now=None, nowait=False):
             if key not in keep:
                 unretained_tables.add(name)
             if key in keep and name not in {'user', 'membership'} and (name != 'person' or row['id'] in person_ids):
-                hashes[(name, key)] = retained_hash(name, row)
+                hashes[(name, key)] = row_hash(name, row)
                 if row.get('storage_uri'):
                     retained_uris.add(row['storage_uri'])
                 payload = row.get('payload_diff') or {}
@@ -364,8 +374,11 @@ async def run_deletion(db, org, *, now=None, nowait=False):
                      "'{}'::jsonb" if column == 'details_json' else
                      "'Gelöscht '||id::text" if column == 'stable_key' else 'CAST(:marker AS text)')
             assignments.append(f'"{column}"={value}')
-        await db.execute(text(f'UPDATE public."{name}" SET ' + ','.join(assignments) + ' WHERE organization_id=:org'),
-                         {'org': org, 'marker': 'Gelöscht'})
+        where, params = ' WHERE organization_id=:org', {'org': org, 'marker': 'Gelöscht'}
+        if name == 'bank_transaction':
+            where += ' AND NOT(id=ANY(CAST(:kept AS uuid[])))'
+            params['kept'] = sorted(bank_text_ids)
+        await db.execute(text(f'UPDATE public."{name}" SET ' + ','.join(assignments) + where), params)
     # Dependency order is obtained from real FKs. Retained parent closure means
     # only wholly unretained branches are removed. A guard failure rolls back.
     from app.services.organization_import_service import foreign_keys
@@ -394,7 +407,7 @@ async def run_deletion(db, org, *, now=None, nowait=False):
     for (name, key), digest in hashes.items():
         row = await db.scalar(text(f'SELECT to_jsonb(t) FROM public."{name}" t WHERE organization_id=:org '
             'AND to_jsonb(t) @> CAST(:key AS jsonb)'), {'org': org, 'key': key.decode()})
-        if row is None or retained_hash(name, row) != digest:
+        if row is None or row_hash(name, row) != digest:
             raise RuntimeError('Retained record changed during erasure')
     await db.execute(text("UPDATE organization SET name='Gelöschte Organisation '||id::text WHERE id=:org"), {'org': org})
     completion_id = await audit(db, org, None, 'organization.deletion.completed')
