@@ -17,4 +17,4 @@ Feature: Dunning level of special levies
   Scenario: A levy reminded twice and still open gets the level 3 notice
     Given Anna was reminded about the first levy on 10 June and again on 12 June 2026
     When the manager creates a notice for Anna's June levy arrears as of 14 June 2026
-    Then the notice is a level 3 dunning with 2.50 fee and 3002.50 total
+    Then the notice is a level 3 dunning with 0.00 fee and 3000.00 total

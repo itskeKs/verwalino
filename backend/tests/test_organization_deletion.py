@@ -763,6 +763,22 @@ async def test_retained_text_inventory(rent_db):
     assert not missing, '\n'.join(f'{table}.{column}' for table, column in missing)
 
 
+async def test_erasure_deletes_the_reminder_fees_a_property_holds(rent_world, rent_db, export_store):
+    from app.services.organization_deletion_service import run_deletion
+    w = rent_world
+    async with rent_db.begin():
+        await rent_db.execute(text("INSERT INTO weg_dunning_fee(organization_id,property_id,level,amount,resolved_on) "
+                                   "VALUES (:org,:property,2,5.00,'2026-03-12')"), w)
+    async with api_client(w) as api:
+        assert (await api.post('/api/organizations/deletion')).status_code == 200
+        assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
+    async with rent_db.begin():
+        await rent_db.execute(text("SELECT set_config('app.current_user_id','',true)"))
+        assert await run_deletion(rent_db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+    assert await rent_db.scalar(text('SELECT count(*) FROM weg_dunning_fee WHERE organization_id=:org'), w) == 0
+    await rent_db.rollback()
+
+
 async def test_every_organization_table_has_lifecycle_trigger(rent_db):
     missing = (await rent_db.execute(text('''SELECT c.relname FROM pg_class c
       WHERE c.relnamespace='public'::regnamespace AND c.relkind='r'
@@ -1158,6 +1174,8 @@ async def test_retention_catalog_classifies_every_organization_table(rent_db):
                  'settlement_run_recipient'):
         assert by_name[name] == 'retain', name
     assert by_name['sepa_mandate'] == 'delete'
+    # The reminder fees of a WEG property are configuration: erased with the organization, never retained (#1054).
+    assert by_name['weg_dunning_fee'] == 'delete'
     await rent_db.execute(text('CREATE TRIGGER immutable_probe BEFORE DELETE ON sepa_mandate FOR EACH ROW EXECUTE FUNCTION protect_scope_evidence()'))
     assert await rent_db.scalar(text("SELECT disposition FROM organization_retention_catalog() WHERE entity='sepa_mandate'")) == 'retain'
     # A new table is discovered without updating a hand-maintained table list.

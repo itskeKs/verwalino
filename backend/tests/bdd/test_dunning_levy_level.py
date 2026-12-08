@@ -31,7 +31,7 @@ def create_notice(world, reference_date):
 
 @given("Anna was reminded about the first levy on 10 June and again on 12 June 2026")
 def reminded_twice(world):
-    for reference_date, expected in (("2026-06-10", (1, "0.00", "3000.00")), ("2026-06-12", (2, "2.50", "3002.50"))):
+    for reference_date, expected in (("2026-06-10", (1, "0.00", "3000.00")), ("2026-06-12", (2, "0.00", "3000.00"))):
         notice = create_notice(world, reference_date)
         assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == expected, notice
         issued = world.act("POST", f"/api/dunning/{notice['id']}/issue")

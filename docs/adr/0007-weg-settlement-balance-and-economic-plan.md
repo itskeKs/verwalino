@@ -436,3 +436,16 @@ unit 1 is refused. The one reader in this change is the reserve ledger: for a pa
 instead of the units the payer held on the value date (`ReserveLedgerRepository.owner_units`). Everything else still reads a payer
 per owner until the later parts of #1051 (B to K); the headroom guard of a manual reserve contribution derives the units as before
 (part H).
+
+## Amendment 2026-12-08 (#1054)
+
+Owner dunning: the reminder fee follows the resolution of the WEG. Nothing says on what basis an owner owes a fee, so an owner
+notice no longer takes the organization's fee of the dunning settings (0,00 / 2,50 / 2,50 EUR by default), which stays what it is
+for tenants. A WEG property (management type WEG, or MISCH) holds the fee that its owners resolved per dunning level, with the date
+of the resolution, in the table `weg_dunning_fee` (migration 0229; one row per property and level, entered by the administrator on
+the property page, every change audited). A new owner notice charges the fee of its property and level and 0,00 EUR where none is
+held; the fee line of the notice and of its PDF names the date („Mahngebühr (Beschluss vom 12.03.2026)“) exactly when a row was used,
+so a held 0,00 EUR is told apart from no row. Interest is unchanged, the free override fee of an owner notice stays (owner decision
+of 2026-12-01), and issued notices and drafts keep the amounts they were made with. Decided as a product rule on #785 (question 8),
+subject to confirmation by a specialist; what an owner may be charged is outside the change. Details and hand figures:
+[../m6-zahlungen-mietkonto.md](../m6-zahlungen-mietkonto.md#reminder-fees-of-owner-notices-held-per-weg-property-with-the-resolution-date-1054).

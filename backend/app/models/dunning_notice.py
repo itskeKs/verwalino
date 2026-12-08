@@ -37,12 +37,23 @@ LEASE_SOURCE_KEY = "_dunning_lease_id"
 # Internal snapshot metadata of an owner notice: the property (WEG) its items belong to. The next
 # notice of the owner counts earlier demands only within the same property.
 PROPERTY_SOURCE_KEY = "_dunning_property_id"
+# Internal snapshot metadata of an owner notice whose fee is the one the owners of its WEG resolved (#1054): the ISO date of
+# that resolution, in the first item. It is the one place of the date: the fee line of the notice and of its PDF read it, and a
+# notice without it (a tenant notice, a free override fee, one made before revision 0229) names no resolution.
+FEE_RESOLUTION_KEY = "_dunning_fee_resolved_on"
 # Internal snapshot metadata that 0227's code wrote into the first item of an owner draft made without an accounting scope
 # (#1065), {"start": ISO date, "end": ISO date}. Since revision 0228 (#1070) the period of every draft without an
 # accounting scope, tenant and owner, is the columns `period_start` and `period_end`, and the revision moved the key of
 # the drafts into them. The frozen items of a notice issued before it still hold the key; nothing reads it, and the API
 # leaves it out of what it shows like the other internal keys.
 PERIOD_SOURCE_KEY = "_dunning_period"
+
+
+def fee_resolved_on(notice: "DunningNotice") -> date | None:
+    """The day the owners resolved the fee of this notice, or None where the notice names no resolution."""
+    items = notice.included_items
+    stored = items[0].get(FEE_RESOLUTION_KEY) if items else None
+    return date.fromisoformat(stored) if stored else None
 
 
 class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):

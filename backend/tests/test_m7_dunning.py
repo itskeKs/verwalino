@@ -1820,7 +1820,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
     from sqlalchemy.exc import DBAPIError
     from tests.migration_rehearsal import (
         project_dunning_periods, project_legacy_advance_modes, project_payment_units, project_reserve_take_backs,
-        project_superseded_levy_allocations)
+        project_superseded_levy_allocations, project_weg_dunning_fees)
 
     client, seed = isolated_batch_seed
     payload = TestT35Interest.tenant_body(seed)
@@ -1861,6 +1861,8 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                     project_reserve_take_backs(connection)
                     # Nor the period of an issued notice, a cancelled draft or a tenant draft (#1070).
                     project_dunning_periods(connection)
+                    # Nor the reminder fees that WEG properties hold (#1054).
+                    project_weg_dunning_fees(connection)
                     # Schemas before 0190 cannot represent a corrected ownership row (#668). Earlier tests of the session
                     # leave some (frozen evidence); they go after the levy allocations that name them.
                     connection.execute(text('DELETE FROM public.ownership_history WHERE corrected_at IS NOT NULL'))
@@ -1878,7 +1880,7 @@ async def test_0174_downgrade_refuses_default_policy_notice_without_interest(iso
                         with connection.begin_nested():
                             command.downgrade(cfg, "0173")
                     historical.rollback()
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0228"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0229"
             assert connection.scalar(text("SELECT to_regclass('public.dunning_settings')")) is not None
             assert connection.scalar(text("SELECT count(*) FROM dunning_notice WHERE id=:id"), params) == 1
     finally:
@@ -2116,6 +2118,14 @@ FEES_5_AND_10 = ("5.00", "10.00")
 async def _set_dunning_fees(api, level_2, level_3):
     response = await api.put("/api/dunning/settings", json={
         **DUNNING_DEFAULT_SETTINGS, "fee_level_2": level_2, "fee_level_3": level_3})
+    assert response.status_code == 200, response.text
+
+
+async def _hold_fees(api, property_id, level_2, level_3):
+    """The fees the owners of a WEG property resolved for the levels 2 and 3 (#1054): an owner notice reads these, not the organization's."""
+    response = await api.put(f"/api/properties/{property_id}/dunning-fees", json={"fees": [
+        {"level": 2, "amount": level_2, "resolved_on": "2026-03-12"},
+        {"level": 3, "amount": level_3, "resolved_on": "2026-03-12"}]})
     assert response.status_code == 200, response.text
 
 
@@ -2407,7 +2417,7 @@ async def test_owner_notices_for_two_levies_raise_a_combined_notice_by_one_level
 
         await notice("2026-06-01", "2026-06-30", "2026-06-16", (1, "0.00", "3000.00"))
         await notice("2026-07-01", "2026-07-31", "2026-07-16", (1, "0.00", "3000.00"))
-        await notice("2026-06-01", "2026-07-31", "2026-07-20", (2, "2.50", "6002.50"), issue=False)
+        await notice("2026-06-01", "2026-07-31", "2026-07-20", (2, "0.00", "6000.00"), issue=False)
 
 
 @pytest.mark.asyncio
@@ -2483,17 +2493,17 @@ async def test_a_levy_never_demanded_does_not_inherit_the_demands_of_the_other_l
         await create(api, ids, due_date="2026-06-25")
         # Another owner's two notices for the same levy A are not owner 1's demands.
         await _levy_notice(api, ids, 2, "2026-06-10", (1, "0.00", "4000.00"))
-        await _levy_notice(api, ids, 2, "2026-06-12", (2, "2.50", "4002.50"))
+        await _levy_notice(api, ids, 2, "2026-06-12", (2, "0.00", "4000.00"))
         await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
-        second = await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "3002.50"))
+        second = await _levy_notice(api, ids, 0, "2026-06-12", (2, "0.00", "3000.00"))
         frozen = (await api.get(f"/api/dunning/{second['id']}")).json()
         frozen_pdf = (await api.get(f"/api/dunning/{second['id']}/pdf")).content
         await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-20")
 
-        # B was never demanded: level 1, no fee (the old key made it level 3 with 2.50 fee, total 3002.50).
+        # B was never demanded: level 1, no fee (the old key made it level 3, total 3000.00).
         await _levy_notice(api, ids, 0, "2026-06-28", (1, "0.00", "3000.00"))
         # Now B was demanded once.
-        await _levy_notice(api, ids, 0, "2026-06-29", (2, "2.50", "3002.50"), issue=False)
+        await _levy_notice(api, ids, 0, "2026-06-29", (2, "0.00", "3000.00"), issue=False)
 
         assert (await api.get(f"/api/dunning/{second['id']}")).json() == frozen
         assert (await api.get(f"/api/dunning/{second['id']}/pdf")).content == frozen_pdf
@@ -2508,10 +2518,10 @@ async def test_a_levy_demanded_twice_is_level_three_and_a_discarded_draft_counts
         await create(api, ids, due_date="2026-06-05")
         await create(api, ids, due_date="2026-06-25")
         await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
-        draft = await _levy_notice(api, ids, 0, "2026-06-11", (2, "2.50", "3002.50"), issue=False)
+        draft = await _levy_notice(api, ids, 0, "2026-06-11", (2, "0.00", "3000.00"), issue=False)
         assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
-        await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "3002.50"))
-        await _levy_notice(api, ids, 0, "2026-06-14", (3, "2.50", "3002.50"))
+        await _levy_notice(api, ids, 0, "2026-06-12", (2, "0.00", "3000.00"))
+        await _levy_notice(api, ids, 0, "2026-06-14", (3, "0.00", "3000.00"))
 
 
 @pytest.mark.asyncio
@@ -2520,7 +2530,7 @@ async def test_each_levy_keeps_its_own_count_across_reminders_and_a_combined_not
     ids = levy_fixture
     await _grant_levy_actor(levy_db, ids)
     async with client(ids, "actor") as api:
-        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _hold_fees(api, ids["property"], *FEES_5_AND_10)
         for due in ("2026-06-05", "2026-06-25", "2026-06-29"):
             await create(api, ids, due_date=due)
         await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
@@ -2546,7 +2556,7 @@ async def test_a_part_payment_keeps_the_identity_of_the_levy_it_reduces(levy_db,
     ids = levy_fixture
     await _grant_levy_actor(levy_db, ids)
     async with client(ids, "actor") as api:
-        await _set_dunning_fees(api, *FEES_5_AND_10)
+        await _hold_fees(api, ids["property"], *FEES_5_AND_10)
         await create(api, ids, due_date="2026-06-05")
         await create(api, ids, due_date="2026-06-25")
         await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "3000.00"))
@@ -2570,7 +2580,7 @@ async def test_two_units_of_one_owner_are_one_item_per_levy(levy_db, levy_fixtur
         await create(api, ids, due_date="2026-06-05")
         await create(api, ids, due_date="2026-06-25")
         await _levy_notice(api, ids, 0, "2026-06-10", (1, "0.00", "6000.00"))
-        await _levy_notice(api, ids, 0, "2026-06-12", (2, "2.50", "6002.50"))
+        await _levy_notice(api, ids, 0, "2026-06-12", (2, "0.00", "6000.00"))
         await _pay_levy_share(api, ids, 0, "6000.00", "2026-06-20")
         await _levy_notice(api, ids, 0, "2026-06-28", (1, "0.00", "6000.00"))
 
@@ -2594,7 +2604,7 @@ async def test_co_owners_of_a_levy_each_count_their_own_demands(levy_db, levy_fi
         await create(api, ids, due_date="2026-06-05")
         await create(api, ids, due_date="2026-06-25")
         await _levy_notice(api, ids, 2, "2026-06-10", (1, "0.00", "6250.00"))
-        await _levy_notice(api, ids, 2, "2026-06-12", (2, "2.50", "6252.50"))
+        await _levy_notice(api, ids, 2, "2026-06-12", (2, "0.00", "6250.00"))
         # Owner 2 never was reminded: the co-owner's two notices for the same levy are not owner 2's demands.
         await _levy_notice(api, ids, 1, "2026-06-10", (1, "0.00", "3750.00"))
         await _pay_levy_share(api, ids, 1, "3750.00", "2026-06-20")
@@ -2651,11 +2661,11 @@ async def test_hausgeld_level_survives_a_moved_due_date(ownership_world):
 
         expected_due = ["2026-01-06"]
         await notice("2026-02-20", (1, "0.00", "400.00"))
-        await notice("2026-03-05", (2, "2.50", "402.50"))
+        await notice("2026-03-05", (2, "0.00", "400.00"))
         moved = await api.put(f"/api/properties/{w['property']}", json={"federal_state": "BY"})
         assert moved.status_code == 200, moved.text
         expected_due[0] = "2026-01-07"
-        await notice("2026-03-20", (3, "2.50", "402.50"), issue=False)
+        await notice("2026-03-20", (3, "0.00", "400.00"), issue=False)
 
 
 async def _insert_issued_notice(db, w, lease, items, *, level=1):
@@ -2813,7 +2823,8 @@ async def test_notice_without_lease_link_does_not_escalate_other_months_of_anoth
 # Owner 1 of the levy fixture holds 300 of the 1000 MEA of WEG A, so a levy of 10000.00 there is a
 # share of 3000.00. The second WEG B has one unit of 1000 MEA, so a levy of 7000.00 there is
 # 7000.00 for its only owner. Both levies fall due on 15 June, so the item key (type, month, due date)
-# is the same in both WEGs. The default fees are 0.00, 2.50 and 2.50; a notice adds its level's fee.
+# is the same in both WEGs. The organization's fees are the tenants'; these WEGs hold no fee, so every owner notice
+# carries 0.00 and its total is its principal (#1054).
 async def _second_weg(levy_db, ids, holders):
     """A second WEG of the organization: own property, scope, bank account and levy resolution, with one
     unit of 1000 MEA held by the (owner index, share) pairs of holders."""
@@ -2889,9 +2900,9 @@ async def test_an_owner_notice_in_one_weg_never_raises_the_level_of_a_notice_in_
         assert (_stored_property(first_a), _stored_property(first_b)) == (str(ids["property"]), str(other["property"]))
         letters = [await _issued_letter(api, first_a), await _issued_letter(api, first_b)]
         # A was demanded once, whatever happened in B (level 3 before: B's notice counted for A) ...
-        await _weg_notice(api, ids, 0, "2026-06-17", (2, "2.50", "3002.50"))
+        await _weg_notice(api, ids, 0, "2026-06-17", (2, "0.00", "3000.00"))
         # ... and B was demanded once (A's two notices do not count).
-        await _weg_notice(api, other, 0, "2026-06-18", (2, "2.50", "7002.50"), issue=False)
+        await _weg_notice(api, other, 0, "2026-06-18", (2, "0.00", "7000.00"), issue=False)
         assert [await _issued_letter(api, first_a), await _issued_letter(api, first_b)] == letters
 
 
@@ -2905,13 +2916,13 @@ async def test_a_paid_levy_in_one_weg_and_a_part_payment_in_the_other_keep_their
         await create(api, ids, due_date="2026-06-15")
         await create(api, other, due_date="2026-06-15", amount="7000.00")
         await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"))
-        await _weg_notice(api, ids, 0, "2026-06-17", (2, "2.50", "3002.50"))
+        await _weg_notice(api, ids, 0, "2026-06-17", (2, "0.00", "3000.00"))
         await _pay_levy_share(api, ids, 0, "3000.00", "2026-06-20")
         # A is paid; its two demands are not B's: level 1, the whole 7000.00 (level 3 with 7002.50 before).
         await _weg_notice(api, other, 0, "2026-06-28", (1, "0.00", "7000.00"))
         # 2000.00 of B are paid: the remaining 5000.00 are the same item, demanded once.
         await _pay_levy_share(api, other, 0, "2000.00", "2026-06-29")
-        await _weg_notice(api, other, 0, "2026-06-30", (2, "2.50", "5002.50"), issue=False)
+        await _weg_notice(api, other, 0, "2026-06-30", (2, "0.00", "5000.00"), issue=False)
 
 
 @pytest.mark.asyncio
@@ -2927,7 +2938,7 @@ async def test_a_combined_notice_counts_only_the_demands_of_its_own_weg(levy_db,
         await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "3000.00"))
         await _weg_notice(api, other, 0, "2026-06-16", (1, "0.00", "7000.00"))
         # June of A was demanded once, July never: level 2 for both (level 3 before: B's June notice counted).
-        await _weg_notice(api, ids, 0, "2026-07-20", (2, "2.50", "6002.50"),
+        await _weg_notice(api, ids, 0, "2026-07-20", (2, "0.00", "6000.00"),
                           period=("2026-06-01", "2026-07-31"), issue=False)
 
 
@@ -2949,7 +2960,7 @@ async def test_two_units_of_an_owner_in_one_weg_stay_one_item_next_to_another_we
         await create(api, other, due_date="2026-06-15", amount="7000.00")
         await _weg_notice(api, ids, 0, "2026-06-16", (1, "0.00", "6000.00"))
         await _weg_notice(api, other, 0, "2026-06-16", (1, "0.00", "7000.00"))
-        await _weg_notice(api, ids, 0, "2026-06-17", (2, "2.50", "6002.50"), issue=False)
+        await _weg_notice(api, ids, 0, "2026-06-17", (2, "0.00", "6000.00"), issue=False)
 
 
 @pytest.mark.asyncio
@@ -2964,11 +2975,11 @@ async def test_co_owners_of_a_unit_count_their_own_demands_in_each_weg(levy_db, 
         await create(api, ids, due_date="2026-06-15")
         await create(api, other, due_date="2026-06-15", amount="8000.00")
         await _weg_notice(api, ids, 1, "2026-06-16", (1, "0.00", "3000.00"))
-        await _weg_notice(api, ids, 1, "2026-06-17", (2, "2.50", "3002.50"))
+        await _weg_notice(api, ids, 1, "2026-06-17", (2, "0.00", "3000.00"))
         # Owner 1 demanded twice in A, never in B; owner 0 never at all.
         await _weg_notice(api, other, 1, "2026-06-18", (1, "0.00", "6000.00"))
         await _weg_notice(api, other, 0, "2026-06-18", (1, "0.00", "2000.00"))
-        await _weg_notice(api, other, 1, "2026-06-19", (2, "2.50", "6002.50"), issue=False)
+        await _weg_notice(api, other, 1, "2026-06-19", (2, "0.00", "6000.00"), issue=False)
 
 
 def _add_second_weg(w):
@@ -3121,8 +3132,8 @@ async def test_a_hausgeld_notice_in_one_weg_never_raises_the_level_of_a_notice_i
         assert (_stored_property(first_a), _stored_property(first_b)) == (w["property"], second["property_b"])
         letters = [await _issued_letter(api, first_a), await _issued_letter(api, first_b)]
         # The same arrears in the same WEG still escalate, and B's notice does not count for A (level 3 before).
-        await notice("a", "2026-03-25", (2, "2.50", "402.50"))
-        await notice("b", "2026-03-26", (2, "2.50", "202.50"), issue=False)
+        await notice("a", "2026-03-25", (2, "0.00", "400.00"))
+        await notice("b", "2026-03-26", (2, "0.00", "200.00"), issue=False)
         assert [await _issued_letter(api, first_a), await _issued_letter(api, first_b)] == letters
 
 
