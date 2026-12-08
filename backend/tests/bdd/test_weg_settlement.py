@@ -1457,6 +1457,57 @@ def correct_share(world, co_owned, name, share):
     co_owned['entries'][name] = response.json()
 
 
+@when(parsers.parse("Bernd's ownership of unit 2 ends on {day} {month} 2026"))
+def bernds_ownership_ends(world, co_owned, day, month):
+    end_ownership(world, co_owned, 'Bernd', day, month)
+
+
+def end_ownership(world, co_owned, name, day, month):
+    response = world.act('PATCH', f"/api/ownership/{co_owned['entries'][name]['id']}",
+                         json={'valid_to': iso_day(f'{day} {month} 2026')})
+    assert response.status_code == 200, response.text
+    co_owned['entries'][name] = response.json()
+
+
+@when(parsers.parse("Bernd's ownership of unit 2 ends on {day} {month} 2026 and Dora owns unit 2 from 1 August 2026 "
+                    "with a share of 50"))
+def bernd_leaves_and_dora_joins(world, co_owned, day, month):
+    end_ownership(world, co_owned, 'Bernd', day, month)
+    person = create_person(world, 'Verwaltung Alpha', 'Dora Dunkel')
+    owner = create(world, '/api/owner-profiles', {'person_id': person.id})
+    co_owned['owners']['Dora'] = owner['id']
+    co_owned['entries']['Dora'] = create(world, '/api/ownership', {
+        'unit_id': co_owned['unit_2'], 'owner_profile_id': owner['id'], 'valid_from': '2026-08-01', 'mea_share': '50'})
+
+
+@then('the calculation is refused in German, names Carla, unit 2 and the days from 01.12.2026 to the key date 31.12.2026')
+def sole_owner_refusal(co_owned):
+    response = co_owned['response']
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert (detail['code'], detail['unit_number'], detail['owner_profile_id'], detail['span_start'], detail['span_end']) == (
+        'weg_sole_owner_share_mismatch', '2', co_owned['owners']['Carla'], '2026-12-01', '2026-12-31')
+    for expected in ('Carla Clever', 'Einheit 2', '01.12.2026', '31.12.2026', 'statt leer, 1 oder 100', '„Korrigieren“'):
+        assert expected in detail['message']
+
+
+def owner_costs_by_name(co_owned):
+    """The cost share of every owner who bears one; an owner of the year's start without a share (Bernd) has 0.00 or no row."""
+    costs = {name: o['owner_cost_total'] for name, oid in co_owned['owners'].items()
+             for o in co_owned['statement']['owner_results'] if o['owner_profile_id'] == oid}
+    return {name: amount for name, amount in costs.items() if amount != '0.00'}
+
+
+@then("Anna's and Carla's cost shares are 500 euros each and Bernd bears none")
+def sole_owner_cost_shares(co_owned):
+    assert owner_costs_by_name(co_owned) == {'Anna': '500.00', 'Carla': '500.00'}
+
+
+@then("Anna's cost share is 500 euros and Carla's and Dora's are 250 euros each, Bernd bears none")
+def gap_cost_shares(co_owned):
+    assert owner_costs_by_name(co_owned) == {'Anna': '500.00', 'Carla': '250.00', 'Dora': '250.00'}
+
+
 @then("the history of unit 2 shows Carla's two earlier entries as corrected, with who corrected them and when")
 def history_shows_the_correction(world, co_owned):
     response = world.act('GET', '/api/ownership', params={'unit_id': co_owned['unit_2']})

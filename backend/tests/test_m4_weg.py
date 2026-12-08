@@ -3015,6 +3015,36 @@ def test_a_levy_allocated_before_the_owner_rule_is_refused_naming_levy_unit_and_
         assert expected in detail['message']
 
 
+def test_a_sole_owner_with_a_stale_share_on_the_key_date_is_refused_naming_unit_owner_and_period_in_german():
+    from app.engine.weg import WegSoleOwnerShareError
+    from app.services.weg_settlement_service import _sole_owner_share_refusal
+    unit, owner = uuid.uuid4(), uuid.uuid4()
+    detail = _sole_owner_share_refusal(
+        WegSoleOwnerShareError(unit, '2', owner, date(2026, 12, 1), date(2026, 12, 31), Decimal('50.000000')), 'Carla Clever')
+    assert {key: detail[key] for key in ('code', 'unit_id', 'unit_number', 'owner_profile_id', 'span_start', 'span_end',
+                                          'mea_share')} == {
+        'code': 'weg_sole_owner_share_mismatch', 'unit_id': str(unit), 'unit_number': '2', 'owner_profile_id': str(owner),
+        'span_start': '2026-12-01', 'span_end': '2026-12-31', 'mea_share': '50.000000'}
+    for expected in ('Carla Clever', 'Einheit 2', '01.12.2026', '31.12.2026', 'mit 50 eingetragen statt leer, 1 oder 100',
+                     'Eigentümer-Historie', '„Korrigieren“'):
+        assert expected in detail['message']
+
+
+def test_two_overlapping_rows_of_one_owner_are_refused_naming_unit_owner_and_days_in_german():
+    from app.engine.weg import WegOwnerOverlapError
+    from app.services.weg_settlement_service import _owner_overlap_refusal
+    unit, owner = uuid.uuid4(), uuid.uuid4()
+    detail = _owner_overlap_refusal(
+        WegOwnerOverlapError(unit, '1', owner, date(2026, 3, 1), date(2026, 9, 30)), 'Anna Alt')
+    assert {key: detail[key] for key in ('code', 'unit_id', 'unit_number', 'owner_profile_id', 'period_start',
+                                          'period_end')} == {
+        'code': 'weg_owner_rows_overlap', 'unit_id': str(unit), 'unit_number': '1', 'owner_profile_id': str(owner),
+        'period_start': '2026-03-01', 'period_end': '2026-09-30'}
+    for expected in ('Anna Alt', 'Einheit 1', '01.03.2026', '30.09.2026', 'mehrfach zugleich', 'Eigentümer-Historie'):
+        assert expected in detail['message']
+    assert 'Miteigentum' not in detail['message']
+
+
 # ---------------------------------------------------------------------------
 # #904: the Jahresabrechnung counts an owner's payment in the year it was received (value date)
 # ---------------------------------------------------------------------------

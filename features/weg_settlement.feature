@@ -236,6 +236,21 @@ Feature: WEG settlement and the owner's Hausgeld balance
     Then Anna's cost share is 500 euros and Bernd's and Carla's are 250 euros each
     And the history of unit 2 shows Carla's two earlier entries as corrected, with who corrected them and when
 
+  Scenario: A sole owner with a share other than 1 or 100 on the key date refuses the calculation until the share is corrected
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with 1000 euros of costs by MEA
+    When Bernd's ownership of unit 2 ends on 30 November 2026
+    And I try to compute the WEG annual settlement of the co-owned units
+    Then the calculation is refused in German, names Carla, unit 2 and the days from 01.12.2026 to the key date 31.12.2026
+    When I correct Carla's share of unit 2 to 100
+    And I compute the WEG annual settlement of the co-owned units
+    Then Anna's and Carla's cost shares are 500 euros each and Bernd bears none
+
+  Scenario: A gap in the co-owner list inside the year changes no amount
+    Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with 1000 euros of costs by MEA
+    When Bernd's ownership of unit 2 ends on 30 June 2026 and Dora owns unit 2 from 1 August 2026 with a share of 50
+    And I compute the WEG annual settlement of the co-owned units
+    Then Anna's cost share is 500 euros and Carla's and Dora's are 250 euros each, Bernd bears none
+
   Scenario: Co-owner shares that do not add up refuse the calculation and name the unit
     Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 0.5 and 0.5, both units of 500 MEA with 1000 euros of costs by MEA
     When I correct Bernd's share of unit 2 to 0.6
