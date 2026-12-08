@@ -1076,7 +1076,9 @@ def test_report_retention_empty_downgrade_restores_functions_and_upgrade_is_reve
                         connection.execute(text("UPDATE settlement_run SET snapshot_payload=snapshot_payload-'addressees' WHERE id=ANY(:ids)"),
                                            {'ids': addressed_reports})
                         connection.execute(text('ALTER TABLE settlement_run ENABLE TRIGGER USER'))
-                    # This projection describes 0162's bodies: peel off what 0218 (recipients of a Spitze) and 0171 added.
+                    # This projection describes 0162's bodies: peel off what 0230 (owners of a unit notice), 0218 (recipients
+                    # of a Spitze) and 0171 added, newest first.
+                    import_module('migrations.versions.0230_dunning_notice_unit').retention(reverse=True)
                     import_module('migrations.versions.0218_weg_statement_recipients').retention(reverse=True)
                     bank_cost = import_module('migrations.versions.0171_bank_cost_assignment')
                     bank_cost.retention(reverse=True)

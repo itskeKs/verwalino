@@ -175,6 +175,41 @@ def _contact_policies(unit_aware):
                f"USING(dunning_scope_access(organization_id,id,'read',tenant_profile_id,owner_profile_id{unit}))")
 
 
+def retention(reverse=False):
+    """The two retention function bodies this revision changes; `reverse` projects them back (as 0218's helper does)."""
+    previous = import_module('migrations.versions.0159_person_retention_bindings')
+    if reverse:
+        plan = _definition('organization_retention_plan(uuid)')
+        if plan.count(PLAN_EDGE) != 1:
+            raise RuntimeError('organization_retention_plan lacks the edge of 0230; refusing to rewrite it')
+        op.get_bind().execute(text(plan.replace(PLAN_EDGE, '', 1)))
+        previous._copy_function('person_retention_categories_before0230()', 'person_retention_categories_before0230',
+                                'person_retention_categories')
+        op.execute('DROP FUNCTION person_retention_categories_before0230()')
+        return
+    previous._copy_function('person_retention_categories()', 'person_retention_categories',
+                            'person_retention_categories_before0230')
+    op.execute('REVOKE ALL ON FUNCTION person_retention_categories_before0230() FROM PUBLIC,app_rw,app_worker,app_review')
+    op.get_bind().execute(text(r'''
+    CREATE OR REPLACE FUNCTION public.person_retention_categories() RETURNS TABLE(
+      entity_type text,kind text,retain_when text,recipient_join text,until_sql text,coherent_sql text,access_sql text)
+      LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $catalog$
+      SELECT * FROM public.person_retention_categories_before0230()
+      UNION ALL SELECT 'dunning_notice','DUNNING',
+        $q$t.status='issued' AND t.unit_id IS NOT NULL$q$,
+        $q$JOIN LATERAL jsonb_array_elements_text(CASE WHEN t.unit_id IS NOT NULL AND t.status='issued'
+            THEN t.frozen_display_names->'values'->'owner_profile_ids' END) f(owner) ON true
+          JOIN public.owner_profile o ON o.id=f.owner::uuid AND o.person_id=$2$q$,
+        $q$public.retention_source_until('dunning_notice',to_jsonb(t))$q$,
+        $q$t.organization_id=$1 AND o.organization_id=$1$q$,'true';
+    $catalog$;
+    '''))
+    plan = _definition('organization_retention_plan(uuid)')
+    if plan.count(PLAN_MARKER) != 1:
+        raise RuntimeError('organization_retention_plan is not the function text that the release chain produced')
+    op.get_bind().execute(text(plan.replace(PLAN_MARKER, PLAN_EDGE + PLAN_MARKER)))
+
+
 def upgrade():
     op.execute('LOCK TABLE public.dunning_notice, public.dunning_scope_context IN ACCESS EXCLUSIVE MODE')
     check = _counterparty_check()
@@ -328,27 +363,7 @@ def upgrade():
     for before, after in VALIDATION_PATCHES:
         _patch('public.validate_dunning_context()', before, after)
 
-    previous._copy_function('person_retention_categories()', 'person_retention_categories',
-                            'person_retention_categories_before0230')
-    op.execute('REVOKE ALL ON FUNCTION person_retention_categories_before0230() FROM PUBLIC,app_rw,app_worker,app_review')
-    op.get_bind().execute(text(r'''
-    CREATE OR REPLACE FUNCTION public.person_retention_categories() RETURNS TABLE(
-      entity_type text,kind text,retain_when text,recipient_join text,until_sql text,coherent_sql text,access_sql text)
-      LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $catalog$
-      SELECT * FROM public.person_retention_categories_before0230()
-      UNION ALL SELECT 'dunning_notice','DUNNING',
-        $q$t.status='issued' AND t.unit_id IS NOT NULL$q$,
-        $q$JOIN LATERAL jsonb_array_elements_text(CASE WHEN t.unit_id IS NOT NULL AND t.status='issued'
-            THEN t.frozen_display_names->'values'->'owner_profile_ids' END) f(owner) ON true
-          JOIN public.owner_profile o ON o.id=f.owner::uuid AND o.person_id=$2$q$,
-        $q$public.retention_source_until('dunning_notice',to_jsonb(t))$q$,
-        $q$t.organization_id=$1 AND o.organization_id=$1$q$,'true';
-    $catalog$;
-    '''))
-    plan = _definition('organization_retention_plan(uuid)')
-    if plan.count(PLAN_MARKER) != 1:
-        raise RuntimeError('organization_retention_plan is not the function text that the release chain produced')
-    op.get_bind().execute(text(plan.replace(PLAN_MARKER, PLAN_EDGE + PLAN_MARKER)))
+    retention()
 
     _contact_policies(unit_aware=True)
 
@@ -360,14 +375,8 @@ def downgrade():
                            'the 0229 runtime cannot read it and the column would be lost')
     _contact_policies(unit_aware=False)
 
-    plan = _definition('organization_retention_plan(uuid)')
-    if plan.count(PLAN_EDGE) != 1:
-        raise RuntimeError('organization_retention_plan lacks the edge of 0230; refusing to rewrite it')
-    op.get_bind().execute(text(plan.replace(PLAN_EDGE, '', 1)))
+    retention(reverse=True)
     previous = import_module('migrations.versions.0159_person_retention_bindings')
-    previous._copy_function('person_retention_categories_before0230()', 'person_retention_categories_before0230',
-                            'person_retention_categories')
-    op.execute('DROP FUNCTION person_retention_categories_before0230()')
     previous._copy_function('validate_dunning_context_before0230()', 'validate_dunning_context_before0230',
                             'validate_dunning_context')
     op.execute('DROP FUNCTION validate_dunning_context_before0230()')
