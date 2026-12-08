@@ -7,7 +7,7 @@ database in `test_weg_standing_statement.py`.
 """
 import inspect
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from types import SimpleNamespace as S
 from unittest.mock import AsyncMock
 
@@ -81,7 +81,7 @@ def test_the_reader_of_a_correction_draft_uses_the_one_definition_and_the_prior_
     assert 'correction_draft_sql(' in code and 'superseded_by_id' not in code
     # The statement whose closing balance a reserve starts with is chosen by `_opening_source` alone: the opening balance, the
     # asset report's copy and the refusal to finalize read it from there.
-    for name in ('read', 'source_correction_draft'):
+    for name in ('read_with_record', 'source_correction_draft'):
         assert '_opening_source(' in inspect.getsource(getattr(ReserveLedgerService, name)), name
     choice = 'next((r for r, sphere in compatible if r.period_end < run.period_start)'
     assert inspect.getsource(ReserveLedgerService).count(choice) == 1 and choice in inspect.getsource(ReserveLedgerService._opening_source)
@@ -100,9 +100,11 @@ def test_the_refusal_to_finalize_is_one_function_that_both_finalizations_call_on
         assert module.count(f"'{code}'") == 1 and f"'{code}'" in refusal, code
 
 
-def statement(identifier, kind=WEG, closing='500.00', start=START, end=END):
+def statement(identifier, kind=WEG, closing='500.00', start=START, end=END, opening='0.00'):
+    finalized = datetime(end.year + 1, 1, 10, 12, tzinfo=timezone.utc)
     return S(id=identifier, run_type=kind, status='finalized', period_start=start, period_end=end, management_mandate_id=None,
-             snapshot_payload={'reserve_ledger': {'closing_balance': closing, 'entries': []}})
+             finalized_at=finalized, created_at=finalized, engine_version='m4.18.0',
+             snapshot_payload={'reserve_ledger': {'opening_balance': opening, 'closing_balance': closing, 'entries': []}})
 
 
 def scope(identifier, whole_property=True):
@@ -111,14 +113,20 @@ def scope(identifier, whole_property=True):
 
 def draft(kind=WEG, start=START, end=END):
     return S(id='draft', run_type=kind, status='draft', period_start=start, period_end=end, management_mandate_id=None,
-             economic_plan_id=None)
+             economic_plan_id=None, property_id='property')
 
 
 def ledger_service(rows, current=None):
+    """The service over a fake repository; the payment record of the draft is empty (#1120: the ledger is computed from it, which
+    needs the database) and every statement is a chain of its own."""
+    from app.engine.payment_record import PaymentRecord
+
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = S(finalized=AsyncMock(return_value=rows), current_scope=AsyncMock(return_value=current),
                      plans=AsyncMock(return_value=[]), owner_units=AsyncMock(return_value={}),
-                     entries=AsyncMock(return_value=[]), payments=AsyncMock(return_value=[]))
+                     entries=AsyncMock(return_value=[]), payments=AsyncMock(return_value=[]),
+                     chain_members=AsyncMock(return_value={}))
+    service._record = AsyncMock(return_value=PaymentRecord())
     return service
 
 
@@ -157,8 +165,10 @@ async def test_an_asset_report_does_not_copy_a_statement_of_another_accounting_s
 
 @pytest.mark.asyncio
 async def test_the_next_period_opens_with_the_closing_of_the_standing_statement():
-    rows = [(statement('root', closing='500.00'), None), (statement('older', closing='7.00', start=date(2024, 1, 1),
-                                                                    end=date(2024, 12, 31)), None)]
+    # 2025 opened at the 7,00 the year before closed with; the next period opens at what the standing statements add up to
+    # (#1120): 0,00 + 7,00 + (500,00 - 7,00) = 500,00, the closing of the standing statement
+    rows = [(statement('root', closing='500.00', opening='7.00'), None), (statement('older', closing='7.00', start=date(2024, 1, 1),
+                                                                                       end=date(2024, 12, 31)), None)]
     ledger = await ledger_service(rows).read(draft(WEG, date(2026, 1, 1), date(2026, 12, 31)))
     assert ledger['opening_balance'] == '500.00' and ledger['opening_source_run_id'] == 'root'
 

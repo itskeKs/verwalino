@@ -16,7 +16,9 @@ compute when nothing is open and be refused naming the expected year when someth
 in every order, the invariant (`exactly_once` with its parts half) holds in every state, and every state reaches one in which nothing
 is refused. The expected name comes from the rule alone (`_expected_name`), never from the placement. 2024' holds nothing of the
 pairs: it is computed in every state and not followed. The property test draws none of these shapes (its world never books two
-late rows of several units that name pairs one correction holds), so this enumeration is their guard.
+late rows of several units that name pairs one correction holds), so this enumeration is their guard. From #1120 the first year
+without a statement also carries the payment of its own that each such late year listed in its row, and refuses (R1, row) naming
+the first of these years that still stands as an older one, until its correction drops the row (`_expected_row`).
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.engine.payment_placement import (
-    LEVY_WITHOUT_BLOCK, PENDING, R1, Ledger, Placement, RecordRefusal, Statement,
+    LEVY_WITHOUT_BLOCK, PENDING, R1, ROW, Ledger, Placement, RecordRefusal, Statement,
 )
 from app.engine.payment_record import build_payment_record, exactly_once, reproduce_record, unreproduced_fields
 
@@ -149,7 +151,7 @@ def finalize(history: History, members, year: int, chain=None):
     ident = uuid.uuid4()
     statement = Statement(*period(year), history.at(), "m4.19.0", paid=frozen.paid_by_owner(), plan_soll=PLAN, id=ident,
                           chain=chain or ident, entries=frozen.entries, levy_paid=frozen.levy_by_owner(),
-                          unit_owners={OWNER: True}, ledger=Ledger())
+                          unit_owners={OWNER: True}, ledger=None)     # a record alone: this walk computes no reserve ledger
     after = {y: list(chain_members) for y, chain_members in members.items()}
     after.setdefault(year, []).append(statement)
     after[year].sort(key=lambda s: s.finalized_at)
@@ -174,6 +176,14 @@ def _expected_name(history: History, members) -> int | None:
     return min(named, default=None)
 
 
+def _expected_row(history: History, members) -> int | None:
+    """The rule by hand for the first year without a statement (#1120): it carries the payment of its own that a late year booked
+    after 2024 was finalized (`own`), which that year's late split row for 2024 names together with a pair (a row of several units);
+    while that year stands as an older one the statement refuses (R1, row) naming it, the first by period; the correction of the
+    year drops the row."""
+    return min((year for year in history.own if not placed(members, year)), default=None)
+
+
 def walk(history: History) -> list[str]:
     """Every order of the corrections that compute, from 2025' on; the problems found (empty when the rule holds)."""
     problems: list[str] = []
@@ -192,6 +202,8 @@ def walk(history: History) -> list[str]:
             refused = refusal(history, members, year)
             got = None if refused is None else (refused.code, refused.reason, refused.statement.period_start.year)
             want = None if replaces or name is None else (R1, PENDING, name)
+            if want is None and year == history.next and (row := _expected_row(history, members)) is not None:
+                want = (R1, ROW, row)
             if got != want:
                 problems.append(f"after {path}: {year} ({'replaces an older statement' if replaces else 'no older one'}) "
                                 f"refused {got}, expected {want}")
