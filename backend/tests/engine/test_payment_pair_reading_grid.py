@@ -34,7 +34,7 @@ finalized) that the engine lets through:
   admissible correction that makes progress); from every state some order reaches the end (no dead end);
 - at the end every year shows the figure by hand, per owner; a further correction of each year gives it again (a chain);
 - the invariant (`exactly_once` with its parts half and the oracle) holds in every state;
-- `main` (`test_payment_pair_reading_grid_main.py`): wherever `origin/main`'s engine gives the figure by hand at the end of an
+- `main` (`pair_reading_grid_main.py`): wherever `origin/main`'s engine gives the figure by hand at the end of an
   order, this engine gives it too in that order.
 """
 from __future__ import annotations
@@ -390,9 +390,9 @@ def test_a_pair_held_across_older_and_new_years_ends_at_the_hand_figures_in_ever
                     assert shown == figures, (order, shown, figures)
 
 
-def test_main_shows_the_hand_figures_only_where_this_engine_does_and_misses_the_take_back_elsewhere():
-    """The literals of `main` are a subset of the hand figures (they were kept so), and the finding of review round 4 is one of
-    the orders `main` gets right: 2025 readable (v0.5.0), 2026 v0.5.1 with a share of its own, 2025 corrected first."""
+def test_the_literals_of_main_hold_the_finding_of_review_round_4_at_the_hand_figures():
+    """The finding of review round 4 is one of the orders `main` gets right (2025 readable by v0.5.0, 2026 by v0.5.1 with a share of
+    its own of 1.000,00 €, 2025 corrected first: 12.000,00 € each year), and the table holds all 1.280 orders it was cut from."""
     assert MAIN["readable>v0.5.1 hA11000 hB12000+b1000"].startswith("abc acb")
     assert MAIN["readable>v0.5.1 hA11000 hB12000+b1000"].split("=")[1].split(";")[0] == "12000/12000/12000"
     assert sum(len(part.split("=")[0].split()) for text in MAIN.values() for part in text.split("; ")) == 1280
