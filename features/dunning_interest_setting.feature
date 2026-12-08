@@ -4,6 +4,7 @@ Feature: Dunning interest follows the setting of the day the draft is made
 
   Scenario: Unpaid January rent accrues interest from the day after its due date
     # January 2026 rent is due on the third working day, 6 January (1 January is a holiday, Saturday does not count).
+    # The property has no federal state; in BW, BY and ST 6 January is a holiday and the rent is due on 7 January.
     # The base rate of the first half of 2026 is 1.27 %, with 5 points 6.27 % a year. Interest runs from 7 January
     # through 1 March, 25 + 28 + 1 = 54 days: 400.00 x 6.27 x 54 / 36500 = 3.7104, so 3.71 EUR.
     Given a rental agreement of 400 EUR rent and 0 EUR advance payment per month in 2026

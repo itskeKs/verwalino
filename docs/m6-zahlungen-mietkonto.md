@@ -310,7 +310,8 @@ When a required half-year is missing, the API returns 409 and the user sees whic
 
 For 400 EUR January rent unpaid on 1 March 2026 the residential notice records 54 days at 6.27 % (the rent is due on
 the third working day, 6 January, so interest runs from 7 January): 400,00 EUR x 6.27 x 54 / 36500 = 3,71 EUR, total
-403,71 EUR; the Hausgeld of an owner is due on 2 January (§ 193 BGB, 1 January is a holiday), 58 days, 3,99 EUR.
+403,71 EUR. That holds for a property outside Baden-Württemberg, Bavaria and Saxony-Anhalt or without a federal state;
+there 6 January is a holiday, the rent is due on 7 January, and the notice records 53 days and 3,64 EUR. In every state the Hausgeld of an owner is due on 2 January (§ 193 BGB, 1 January is a holiday), 58 days, 3,99 EUR.
 
 For 100 EUR due 7 April 2026, the residential notice through 31 October records 84 days
 at 6.27% (1.44 EUR) and 123 days at 6.52% (2.20 EUR), totaling 3.64 EUR in interest.
