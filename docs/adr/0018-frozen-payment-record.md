@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-02
-- Issues: [#1062](https://github.com/itskeKs/verwalino/issues/1062) (the record, engine `m4.18.0`), [#916](https://github.com/itskeKs/verwalino/issues/916) and [#1002](https://github.com/itskeKs/verwalino/issues/1002) (the take-backs and late bookings that build on it); the design is the comment „Design for way A“ on #916; builds on [ADR 0003](0003-gobd-immutability-mechanism.md)
+- Issues: [#1062](https://github.com/itskeKs/verwalino/issues/1062) (the record, engine `m4.18.0`), [#916](https://github.com/itskeKs/verwalino/issues/916) and [#1002](https://github.com/itskeKs/verwalino/issues/1002) (the take-backs and late bookings that build on it), [#1120](https://github.com/itskeKs/verwalino/issues/1120) (the reserve ledger from the record, engine `m4.19.0`); the design is the comment „Design for way A“ on #916; builds on [ADR 0003](0003-gobd-immutability-mechanism.md)
 
 ## Context
 
@@ -44,7 +44,8 @@ That is the cause of the wrong amounts of #916 and #1002.
   a property in one read (a constant number of statements however many owners and payments there are) and calls it. The
   paid figures of the statement and of `/paid-advances-derived`, the levy figures, the statement roster and its coverage
   check read the output of that function. `backend/tests/test_weg_payment_record_guard.py` fails when one of them
-  derives payments on its own again. The reserve ledger keeps its own reading until the engine that makes it read the record.
+  derives payments on its own again. The reserve ledger kept its own reading until the engine that makes it read the record
+  (`m4.19.0`, the amendment of 2026-12-08).
 - **Why the payload and not a table.** The record is a fact of one statement and must be as immutable as the statement:
   inside the payload it is covered by `snapshot_sha256` and by the immutability trigger of ADR 0003 for free. A table
   would need a migration, row-level security, composite foreign keys, an immutability trigger and a retention-catalog
@@ -59,7 +60,7 @@ That is the cause of the wrong amounts of #916 and #1002.
 
 ## Consequences
 
-- Every `m4.18.0` draft and finalized WEG statement carries `inputs.payment_record` inside the digest. The only visible
+- Every draft and finalized WEG statement of `m4.18.0` and later carries `inputs.payment_record` inside the digest. The only visible
   change is the engine version label on the statement page and in the PDF. No migration.
 - A later reader of a frozen statement reads the record instead of the statements in force at its own moment; the
   engines that add take-backs by booking day and late bookings build on it and say which roles they add.
@@ -215,3 +216,136 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
   `paid` between 0 and its amount, a pair held by older statements only is taken back once its period stands, a statement
   deferred no take-back when it was finalized) and `oracle` recomputes the split of an m4.19.0 statement from its record alone,
   with its pinned entries as they were when it was finalized.
+
+## Amendment 2026-12-08: the reserve ledger from the record (#1120; #916, #1002)
+
+The Rücklagenbuch of a statement is computed from its payment record. Engine `m4.19.0`; no migration, no table and no new
+`settlement_line.line_type`. The payload keeps its shape: the rows of `reserve_ledger.entries` gain the key `movement_id` and the
+values `PINNED`, `COUNTER` and `KEPT` of `correction`, and `reserve_ledger` gains `opening_corrections`; the organization import
+remaps `movement_id` with every other id. A statement of an older engine is read and never rewritten (ADR 0003); the only
+repairs are the two the owner decided (2026-12-02, 2026-12-03, 2026-12-06): the take-back of a Storno an older engine did not
+make, and the credit of a late booking no older statement credited, each with the counter-entry of the older statement's row.
+
+- **One function.** `app.engine.reserve_ledger.record_ledger` takes the record of the statement (`PaymentRecord`: its entries, the
+  `pinned` movements, the owners `in_full`, the `counters` and `kept` rows, the `holders` of older statements, the movements it
+  `counted`, a zero cash included, and the reserve cash `lam`), the standing ledgers of the other periods of the reserve (`Booked`:
+  one statement per period, the standing WEG statement, else the standing asset report, as #1067 defines them
+  (`weg_statement_chain`), with the finalized members of its chain), the ledgers of the finalized members of its own chain and
+  the booked movements, and returns the rows, the opening balance and `opening_corrections`. It selects nothing by value-date window or
+  booking time: the selection of `ReserveLedgerService` (`booked_at > finalized_at`, the consumed set, the late-delta loop that
+  re-covered the split of a closed year, the #917 catch-up loop, `_reserve_credited_in_full`, the Storno's read of its
+  original's row) is gone. `ReserveLedgerService.read_with_record` builds the record once; the ledger, the paid Hausgeld, the levy
+  figures and the frozen snapshot read that one record.
+- **The reserve cash `λ`.** A Rücklagenanteil and a withdrawal its signed amount, a Sonderzahlung 0,00, a Hausgeld payment the
+  earliest row of a finalized ledger that lists it, else its reserve assignment, else its plan share, else `UNASSIGNED` (the
+  calculation refuses until it is assigned, an assignment of 0,00 books 0,00), a Storno the negated `λ` of its payment.
+  `L[m]` is what the standing ledgers of the other periods list of a movement `m`.
+- **Rule 1, cash rows.** For each movement the record counts and each one a finalized member of the own chain listed
+  (continuity: a correction lists again what the statement it replaces listed, and nothing it did not): a payment `λ − L`, a Storno
+  `−(L[p] + S[p]) − L[q]` (`p` its payment, `S[p]` this ledger's row of `p`). A withdrawal is listed by the statement of its
+  value-date period, by a later one where it was booked after the root of its period was finalized, or by a correction of a
+  chain that listed it: `λ − L`. Kind `CONTRIBUTION` or `WITHDRAWAL` in the period of the value date, else `LATE_CASH` with that
+  component and the value date. A Hausgeld payment without a reserve part keeps its row of 0,00 where no other ledger lists it.
+  What another ledger lists is never listed again, so no movement is listed twice or, among the standing ledgers, not at all.
+- **Rule 2, out rows.** What leaves the reserve for a share is the `out` of its entry (#1119). Per owner the split, the
+  negated sum of the `out` of his entries that are not pinned (dated the last day of the period, `correction` `SPLIT_RESERVE`): a
+  `CONTRIBUTION` row for the entries of the period and a `LATE_CASH` row (component `CONTRIBUTION`) for the `carried` ones, beside
+  their late cash, so that the statement's line of the owner's contribution and its line of late bookings keep their meaning
+  (both rows are the owner's own split, `Ledger.split`); per pinned entry one `LATE_CASH` row (component `CONTRIBUTION`), the negated `out`, with `correction` `PINNED`,
+  the `movement_id` of the entry and the reason „Rücklagenanteil zurückgenommen (Zahlung vom TT.MM.JJJJ)“. A payer credited in
+  full (#917) has `out = paid = cash` on each of his shares and so leaves the reserve through his split row (reason „Rücklagenanteil
+  in der Abrechnung dem Eigentümer ohne Einheit gutgeschrieben“); there is no catch-up row.
+- **Rule 3, counter-entries** (owner decisions of 2026-12-03 and 2026-12-06 on #916). An older ledger books a *late split row*
+  (dated the end of an earlier period) for what a late booking or a Storno changed in the split of that period. Such a row of
+  exactly one unit, not anchored (a #907 transition year that counted the unit itself holds it in the unit's `out`), that meets a
+  pinned or `carried` entry of that unit in the draft, is countered by the first m4.19.0 statement holding such an entry, unless a
+  standing m4.19.0 ledger of another chain counters it already: a `LATE_CASH` row (component `CONTRIBUTION`), the row negated,
+  dated the end of the period the row corrects, `correction` `COUNTER`, `movement_id` the payment of the unit, `row_period_end` the
+  end of the period of the statement whose ledger holds the row (two older ledgers may each hold a row of one unit for one period,
+  and each is countered once), reason
+  „Gegenbuchung der nachträglichen Rücklagenbuchung der Abrechnung {Zeitraum}“ (the period the row corrects). The pin and the split of the draft are computed as
+  if the row did not exist, so the counter-entry takes it back out of the reserve. One rule for every component of the unit: a
+  Rücklagenanteil Storno (C2), a late Rücklagenanteil (L08), a Hausgeld Storno (L06), a late Hausgeld payment (L07); none is
+  refused and the user does nothing. An m4.19.0 correction of the year that holds the row keeps a countered row (`correction`
+  `KEPT`, the row itself, so that it still nets with the counter-entry of the other chain) and drops an uncountered one (the
+  correction computes the unit by its own rule). A row of several units that a `carried` entry meets refuses with R1 („… eine
+  nachträgliche Buchung mehrerer Zahlungen in einem Betrag über die Rücklage verrechnet hat“) naming the statement that booked it,
+  whose m4.19.0 correction drops it. A `carried` entry whose reserve cash an older ledger listed in its own period while its
+  statement does not hold it (an assigned-month record beside its value-date ledger) refuses with R1 (parts) naming that statement
+  where its split cannot be read for the owner (§ readability of #1119): that split may have taken the movement out of the reserve
+  already, and the draft would take it out a second time.
+- **Rule 4, the opening.** `opening_balance` is the opening of the first standing statement of the reserve plus the sum of
+  `closing − opening` of the standing statements before this one; `opening_corrections` is that minus the closing of the prior, so a
+  correction of an earlier year that was finalized after the later year changes nothing in the later year and the next year opens
+  with the difference. The closing is computed as before; `RESERVE_PERIOD_GAP` stays.
+- **R2** („eine Zahlung dort doppelt oder gar nicht in der Rücklage steht“, `weg_older_statement_correction_required`, as R1 with
+  the reason `listed`) refuses the ledger where (1) the other standing ledgers list a movement this statement is responsible for
+  other than 0 or `λ` once; (2) a Storno it counts finds its payment listed, with its own rows, other than 0 or `λ` once, or its
+  Storno listed while none lists the payment; (3) another standing older record counts a movement of another period with
+  `λ ≠ 0` that no standing ledger lists, outside the continuity of its own chain; and (decision (a) below) (4) a Storno it counts
+  finds its payment held more than once by the other standing statements. It names the older ledger that lists the movement last,
+  or the older record that holds it. **R3** („ihr Anfangsbestand nicht zum Endbestand des Vorjahres passt“) refuses where two
+  consecutive standing statements `a` and `b`, `b` the older one, are both of an older engine, `b` opened otherwise than `a`
+  closes, and the member of `a`'s chain that stood when `b` was finalized was since replaced by a correction (an older engine's,
+  as `a` is one of an older engine): not where that correction was created before `b` was finalized and `b` opened at the closing
+  of the member that stood (owner decision of 2026-12-03: left as it is, row Q3a, `opening_corrections` carries the difference),
+  and never for a gap an m4.19.0 correction left; it names `b`. R3 is checked before the cash rows. The way out of both is the way of every R1: a correction of the named
+  statement, finalized, then calculating again. A refusal names a Vermögensbericht as such („Der Vermögensbericht … wurde mit
+  einer älteren Programmversion finalisiert“) and calls a refused Vermögensbericht „Dieser Vermögensbericht“.
+- **Asset reports and the history.** A Vermögensbericht of a period that a standing WEG statement of its scope covers copies that
+  statement's ledger; otherwise it computes rules 1 to 4 over the record of its period. No payment record reads an asset report, so
+  an owner payment of such a period booked after the report was finalized is counted by no record: the next ledger lists its
+  reserve cash, as it lists a late withdrawal. The ledger reads the standing statements of
+  every period of its reserve, later ones too (they list what they list): a whole-property reserve asks the history guard
+  `reserve_history_access` up to the last period, as the record already did, so a user who may not read one of them gets the
+  generic `RESERVE_NOT_FOUND`; a Teil-Abrechnungskreis with its own reserve reads its own statements.
+- **Test aids.** `exactly_once` gains the ledger half: on every movement a statement of the new engine counts, holds or lists the
+  standing ledgers list `λ` once between them (withdrawals included), and per owner what the ledgers of the new engine took out of
+  the reserve (split rows and pinned rows, not counter-entries and kept rows) is the `out` of his entries; `oracle` gains the row
+  half (the split row is the negated unpinned `out`, each pinned row the negated `out` of its entry). The ledger columns of
+  `backend/tests/weg_record_rows.py` (rows 16, 31, 42, C2, L06 to L10, Q3a, Q3b, Q3m; the fixtures of `backend/tests/weg_older/` now
+  capture the ledger that the older tree's own `ReserveLedgerService.read` booked) and the property test of
+  `backend/tests/test_weg_record_property.py` run both paths, the older engines and then m4.19.0; its exemption for a pair listed
+  twice by older statements is gone, the four seeds that needed it (8041515, 8130590, 8134522, 9637661) are the refusals of R2
+  clause 4.
+
+### Decisions of this amendment that the issue does not settle
+
+(a) **R2 on the record, clause 4.** The double listing of PR #1145: a correction of an older engine counts a payment by its value
+date that the transition year after it had already carried, its Storno booked after that year; each half of the pair is then held
+twice by older statements. The statement that takes the Storno back would net the double listing instead of taking back what was
+credited once. The placement refuses (`Placement.cash`): a Storno the statement counts whose payment the other standing statements
+hold with the opposite sign or beyond its amount (outside `[0, s]`) refuses with R2, naming the older statement that holds the
+payment last (the newest by `finalized_at`, then id). The way out is the correction of that older year by this engine, which counts the
+payment where it belongs; the second step of the same history (the carrying year corrected by this engine first, seed 9637661) is
+refused alike. This is what the lines of PR #1145 on #1120 asked of R2, and it is why the property test needs no exemption.
+
+(b) **Reliance on a record of m4.18.0 and later.** A correction of an older chain keeps an older member's credit of a movement where
+another chain *relied* on it (`Placement.relied`): a standing statement of another period, finalized after that member, counted the
+movement in its own period (m4.19.0: its target as of its finalization) or read the older member and left the movement out (a
+transition year), and that statement does not hold all of the movement itself. Until this amendment only a standing statement of
+m4.19.0 could rely by holding less than all of it; now every standing statement that froze a record (m4.18.0 and later) does, and a
+statement without a record keeps the transition year's test. Reason: 2025 by v0.5.0 credited by its assigned month a share valued
+2026, and 2026's transition year was corrected at m4.18.0, a record that holds the take-back of that credit. A further correction of
+2025 then found nothing relying on its credit and dropped the share (2025 11.000,00 € instead of 12.000,00 €), and with #1119 the
+take-back in 2026 stood, so the owner was 1.000,00 € short until 2026 was corrected again (line `1161-m418-further-correction-short`
+on #1120); the same state arises one year earlier, 2024 by its assigned month and 2025, 2026 by v0.5.1
+(`1161-m418-interim-one-year-earlier`). `backend/tests/engine/test_payment_pair_reading_grid.py` runs the further correction of every
+year for both engines and draws the assigned-month year one year earlier.
+
+(c) **The opening adjustment is a note, not a line type.** `opening_corrections` is a field of the ledger and the Rücklagenbuch shows
+it as the line „Anpassung aus Korrekturen früherer Abrechnungen“. On the statement its sum would be a line of its own, which needs a
+new value of `settlement_line.line_type` (a migration of its CHECK constraint), and the issue allows none. The line `RESERVE_OPENING`
+(„Erhaltungsruecklage Anfangsbestand“) therefore keeps its amount, the opening balance of the ledger, and its note names the
+adjustment where it is not zero: „Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“
+(the amount with its sign). The payload carries `opening_corrections` in `reserve_ledger`.
+
+## Consequences of the amendment of 2026-12-08
+
+- From `m4.19.0` a payment is listed once over all standing ledgers of a reserve and what leaves the reserve for it is what the
+  record says; a Storno or a late booking moves nothing between closed years. A correction of an earlier year changes the next
+  statements' opening only through `opening_corrections`, never a later year's figures.
+- A statement of an older engine that cannot carry the new one refuses naming the year to correct, one correction at a time, the
+  earliest older year first (R1, R4, R6 and R7 as before; R2 and R3 are two more reasons of the R1 refusal, with the same status
+  and the same way out).
+- Every finalized payload, digest, PDF and API response of an older statement is unchanged.
