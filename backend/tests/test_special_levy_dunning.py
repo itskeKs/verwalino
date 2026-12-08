@@ -115,7 +115,7 @@ async def test_levy_without_plan_real_dunning_payment_issue_pdf(levy_db, levy_fi
     await levy_db.commit()
     async with client(ids, 'actor') as api:
         await create(api, ids, due_date='2026-06-15')
-        statement = await api.get(f"/api/payments/mietkonto/owner/{ids['owners'][0]}", params={**query(ids), 'period_start': '2026-06-01', 'period_end': '2026-06-30'})
+        statement = await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}", params={**query(ids), 'period_start': '2026-06-01', 'period_end': '2026-06-30'})
         assert statement.status_code == 200, statement.text
         assert statement.json()['balance'] == '3000.00'
         async with client(ids, 'readonly') as reader:
@@ -210,7 +210,7 @@ async def test_monitor_refuses_adjacent_plans_using_the_same_monthly_payment(lev
                     value_date='2025-07-03', period_year=2025, period_month=7)
         await book_payment(api, ids, '600.00', payment_type=payment_type,
             value_date='2025-07-03', period_year=2025, period_month=7)
-        url = f"/api/payments/mietkonto/owner/{ids['profile']}"
+        url = f"/api/payments/mietkonto/unit/{ids['unit']}"
         for (start, end), plan in zip(windows, plans, strict=True):
             statement = await api.get(url, params={**query(ids), 'economic_plan_id': str(plan),
                 'period_start': start, 'period_end': end, 'as_of': '2025-07-30'})

@@ -210,10 +210,7 @@ PROBES: dict[str, Probe] = {
     "GET /api/payments/export.csv": Probe(TENANT_PAYMENT),
     "GET /api/payments/mietkonto/lease/{lease_agreement_id}": Probe(
         row("lease_agreement", lease_agreement_id="id"), query={"as_of": "2026-11-01"}),
-    "GET /api/payments/mietkonto/owner/{owner_profile_id}": Probe(
-        row("owner_profile", owner_profile_id="id"), status=200, query={"as_of": "2026-07-02"},
-        because="in preparation mode the owner is never looked up: the statement is built from the visible "
-                "payments, so it is empty for a foreign and for a random id alike"),
+    "GET /api/payments/mietkonto/unit/{unit_id}": Probe(row("unit", unit_id="id"), query={"as_of": "2026-07-02"}),
     "GET /api/payments/open-items": Probe(SCOPE),
     "GET /api/payments/open-items/lease/{lease_agreement_id}": Probe(row("lease_agreement", lease_agreement_id="id")),
     "GET /api/payments/{payment_id}": Probe(row("payment", payment_id="id")),

@@ -110,7 +110,7 @@ pays in the next year is credited to her and leaves the reserve whatever the tak
 Hausgeld and a new share of 400,00 € the next year credits −600,00 € and the reserve closes at 0,00 €. If the finalized
 year is of an engine before `m4.4.0`, the statement of the next year is refused until that
 year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
-The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
+The Hausgeld account of a unit (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
@@ -191,6 +191,33 @@ the year before (the sentence of [#1117](#a-year-is-finalized-after-the-correcti
 Abrechnungskreis, of another period or of another property refuses nothing. A Vermögensbericht that was finalized before the
 correction draft existed is neither refused nor changed.
 
+## The Hausgeld account of a unit: one claim, one account (#1125)
+
+Under the owner decision of 2026-12-01 the co-owners of a unit are one party: the unit owes its Hausgeld once, and
+nobody pays a share. „Mietkonto“ → „Einheit (Hausgeld)“ shows that account for one unit: choose „Einheit *“
+(„<WEG-Objekt> · Einheit <Nummer>“), the Wirtschaftsplan of its WEG-Objekt (for the Soll) and the period, then „Abrufen“.
+The line „Eigentümer im Zeitraum“ names the owners, with dates where they change, and a claim whose due date falls in a gap
+of the ownership history is marked „Eigentümer unbekannt“ (fix the history under „Eigentum“; no payment settles such a claim).
+
+Every booked owner payment is credited to units by one rule, so book it as it was paid:
+
+- A payment that names its unit („Einheit“ on the payment or on the split line, which „Vorschlag übernehmen“ fills for a
+  suggestion that names its unit) is credited in full to that unit.
+- A payment without a unit is credited to the units its payer owes in the month of the payment, in proportion to what he owes
+  on each: Bernd owes 20,00 € on unit 2 and 20,00 € on unit 3, so his 40,00 € for March give 20,00 € each, and 60,00 € give
+  30,00 € each (the weight is what he owes, not what he paid). A Sonderzahlung without a period that is paid after the levy's
+  due month is credited by the levy the payer still has open and settles that levy: Bernd's 400,00 € on 15.07.2026 give
+  200,00 € to each unit, and with Carla's 200,00 € both levies show as paid; two levies paid late one after the other (15.07. and 15.10.) are
+  settled one after the other, the second payment settling the levy that is still open. Where levies of two different months are open at
+  once, such a payment settles neither and stays a credit until the owner decides which it settles. Where nothing is owed or no plan covers the month, the units he
+  owns are credited in proportion to their MEA. Name the unit when a transfer meant a different split.
+- A payment that is more than a unit owes is a credit („Guthaben“) of the owners who paid it; it is not set off against the
+  later claims of another owner of the unit (after a sale, the buyer starts with his own claims).
+- The Storno of a payment takes back exactly what the payment was credited to each unit.
+
+The deadline monitor counts an overdue month of a unit once, however many co-owners it has. Dunning, „Hausgeld buchen“ and the
+annual settlement still work per owner.
+
 ## Taking back a correction of a draft in the reserve ledger (#1143)
 
 In the Rücklagenbuch of a draft („Korrektur erfassen“), also of the correction draft of a finalized statement, a correction of
@@ -216,7 +243,7 @@ year after opens from it. The right is the one that „Korrektur erfassen“ ask
 ## Hausgeld after a sale: the owner on the due date owes the installment
 
 An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is
-split by days (#898, owner decisions on #788). The owner account, owner dunning, the Fristen monitor, „Hausgeld
+split by days (#898, owner decisions on #788). The Hausgeld account of a unit, owner dunning, the Fristen monitor, „Hausgeld
 buchen“ and the annual settlement's Hausgeld-Soll read the same dated charges, so they agree. With Hausgeld of
 400,00 € due on the 1st, Karl owner until 15.07.2026 and Lena from 16.07.2026, Karl owes January to July (July is
 due on 01.07.2026) and Lena August to December (August is due on Monday 03.08.2026, the 1st is a Saturday): Karl's
@@ -430,8 +457,8 @@ through its scope, with export access to it and to its sources, so a caller with
 no levy data: without the export right on the scope the answer is 404 „Accounting scope not
 accessible“, and with it but without access to the scope's sources 404 „Complete report sources not
 exportable“ for the CSV exports and „Complete financial export sources not accessible“ for DATEV.
-Reads with the levy's scope are unchanged. The existing
-owner account counts the share once as `SONDERZAHLUNG` in the
+Reads with the levy's scope are unchanged. The Hausgeld account of the
+unit counts the levy once as `SONDERZAHLUNG` in the
 due month, even without an economic plan; regularly booked special payments
 reduce the open amount. Under `/sonderumlagen`, property and read scope are
 selected; write roles explicitly select the creation scope as well as amount
@@ -454,7 +481,7 @@ start or end across the due date or correcting a co-owner's share moves the unit
 levy to the owners of the due date, co-owners by their shares, to the cent, in the same transaction
 and with the audit entry `special_levy.allocation_moved`. Allocation rows stay immutable: the old rows
 get a marker (who and when, table `special_levy_allocation_supersession`) and stop counting, the levy
-list, the owner account, dunning, the Fristen monitor and the annual settlement read the counting rows
+list, the unit account, dunning, the Fristen monitor and the annual settlement read the counting rows
 only. A levy due before the change stays with the seller; payments already booked stay with the owner
 who paid; an issued dunning notice of the seller is not rewritten, and the buyer's first notice for the
 levy is level 1. When the sale is recorded in two steps nothing moves until the buyer is added (the

@@ -300,8 +300,8 @@ def roof_shares(world):
     levy = world.data['levy']
     assert levy['due_date'] == '2026-07-01'
     assert sorted(row['amount'] for row in levy['allocations']) == ['480.00', '720.00']
-    for owner, expected in zip(world.data['levy_owners'], ['720.00', '480.00'], strict=True):
-        answer = world.act('GET', f"/api/payments/mietkonto/owner/{owner['id']}", params={
+    for unit, expected in zip(world.data['levy_units'], ['720.00', '480.00'], strict=True):
+        answer = world.act('GET', f"/api/payments/mietkonto/unit/{unit['id']}", params={
             'accounting_scope_id': world.data['scope']['id'], 'period_start': '2026-07-01', 'period_end': '2026-07-31'})
         assert answer.status_code == 200, world.describe_response()
         assert answer.json()['balance'] == expected
@@ -347,13 +347,13 @@ def levy_names_only_the_owner_on_the_due_date(world, recipient, other):
     assert people[other] not in levy_amounts(world)
 
 
-@then("Clara's owner account shows 480 euros due and Berta's shows nothing due")
-def owner_accounts_follow_the_levy(world):
-    for owner, expected in ((world.data['levy_buyer'], '480.00'), (world.data['levy_owners'][1], '0.00')):
-        answer = world.act('GET', f"/api/payments/mietkonto/owner/{owner['id']}", params={
-            'accounting_scope_id': world.data['scope']['id'], 'period_start': '2026-07-01', 'period_end': '2026-07-31'})
-        assert answer.status_code == 200, world.describe_response()
-        assert answer.json()['balance'] == expected
+@then('the account of the sold unit shows the levy of 480 euros once and names Clara as its owner')
+def unit_account_follows_the_levy(world):
+    answer = world.act('GET', f"/api/payments/mietkonto/unit/{world.data['levy_units'][1]['id']}", params={
+        'accounting_scope_id': world.data['scope']['id'], 'period_start': '2026-07-01', 'period_end': '2026-07-31'})
+    assert answer.status_code == 200, world.describe_response()
+    assert (answer.json()['balance'], [row['soll'] for row in answer.json()['open_items']]) == ('480.00', ['480.00'])
+    assert [o['owner_profile_id'] for o in answer.json()['owners']] == [world.data['levy_buyer']['id']]
 
 
 async def capture(browser, screen):

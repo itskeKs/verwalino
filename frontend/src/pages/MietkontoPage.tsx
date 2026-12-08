@@ -1,8 +1,8 @@
 /**
- * Mietkonto page -- Soll/Ist/Saldo + offene Posten per lease or owner.
+ * Mietkonto page -- Soll/Ist/Saldo + offene Posten per lease or unit.
  *
- * M6 Mietkonto: select a lease or owner, date range, then view the
- * account statement. Only the due balance is labelled as arrears.
+ * M6 Mietkonto: select a lease or a unit (its Hausgeld account, one claim whoever owes it, #1125), date range,
+ * then view the account statement. Only the due balance is labelled as arrears.
  */
 
 import { useEffect, useState, useCallback } from "react";
@@ -16,7 +16,7 @@ import {
   listUnits,
   listProperties,
   leaseStatement,
-  ownerStatement,
+  unitStatement,
   listEconomicPlans,
 } from "../api/endpoints";
 import type {
@@ -26,7 +26,7 @@ import type {
   Person,
   Unit,
   Property,
-  OwnerMietkontoResult,
+  UnitMietkontoResult,
   TenantMietkontoResult,
   EconomicPlan,
 } from "../api/types";
@@ -35,8 +35,8 @@ import { ApiError } from "../api/client";
 import { PAYMENT_TYPE_LABELS } from "../lib/paymentTypes";
 import { HAUSGELD_DUE_DATE_RULE, hausgeldDueDayLabel, regularHausgeldDueDate } from "../lib/hausgeldDueDate";
 
-type ViewMode = "lease" | "owner";
-type StatementItem = (OwnerMietkontoResult | TenantMietkontoResult)["open_items"][number];
+type ViewMode = "lease" | "unit";
+type StatementItem = (UnitMietkontoResult | TenantMietkontoResult)["open_items"][number];
 
 export function MietkontoPage() {
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
@@ -52,13 +52,14 @@ export function MietkontoPage() {
   // Selection
   const [viewMode, setViewMode] = useState<ViewMode>("lease");
   const [selectedLeaseId, setSelectedLeaseId] = useState("");
-  const [selectedOwnerId, setSelectedOwnerId] = useState("");
+  const [selectedUnitId, setSelectedUnitId] = useState("");
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [scopeId, setScopeId] = useState<string | null>(null);
+  const selectedUnit = units.find(unit => unit.id === selectedUnitId);
   const scopePropertyId = viewMode === "lease"
     ? units.find(unit => unit.id === leases.find(lease => lease.id === selectedLeaseId)?.unit_id)?.property_id
-    : economicPlans.find(plan => plan.id === selectedPlanId)?.property_id;
-  const selectedPlan = viewMode === "owner" ? economicPlans.find(plan => plan.id === selectedPlanId) : undefined;
+    : selectedUnit?.property_id;
+  const selectedPlan = viewMode === "unit" ? economicPlans.find(plan => plan.id === selectedPlanId) : undefined;
   const currentYear = new Date().getFullYear();
   const [periodStart, setPeriodStart] = useState(`${currentYear}-01-01`);
   const [periodEnd, setPeriodEnd] = useState(`${currentYear}-12-31`);
@@ -67,8 +68,9 @@ export function MietkontoPage() {
     return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   });
 
-  // Result
-  const [result, setResult] = useState<OwnerMietkontoResult | TenantMietkontoResult | null>(null);
+  // Result, and the period it was read for (the header names the owners relative to it)
+  const [result, setResult] = useState<UnitMietkontoResult | TenantMietkontoResult | null>(null);
+  const [resultPeriod, setResultPeriod] = useState<[string, string]>(["", ""]);
   const [querying, setQuerying] = useState(false);
 
   const loadLookups = useCallback(() => {
@@ -123,13 +125,42 @@ export function MietkontoPage() {
     return `${propName}${unitLabel} - ${name} (ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : ""})`;
   }
 
-  function getOwnerLabel(op: OwnerProfile): string {
-    return getPersonName(op.person_id);
+  function getOwnerName(ownerProfileId: string): string {
+    const profile = ownerProfiles.find((op) => op.id === ownerProfileId);
+    return profile ? getPersonName(profile.person_id) : "-";
+  }
+
+  // The units whose Hausgeld account exists: the units of WEG objects, listed as "<WEG-Objekt> · Einheit <Nummer>".
+  const wegUnits = units
+    .map((unit) => ({ unit, property: properties.find((p) => p.id === unit.property_id) }))
+    .filter(({ property }) => property !== undefined && (property.management_type === "WEG" || property.management_type === "MISCH"))
+    .sort((a, b) => (a.property!.name.localeCompare(b.property!.name, "de") || a.unit.number.localeCompare(b.unit.number, "de", { numeric: true })));
+
+  // "Eigentümer im Zeitraum: Bernd Brandt (bis 30.06.2026), Carla Brandt" -- dates only where the owners change.
+  function ownersLine(owners: UnitMietkontoResult["owners"]): string {
+    const [start, end] = resultPeriod;
+    if (owners.length === 0) return "Eigentümer im Zeitraum: keiner eingetragen";
+    const byDateThenName = [...owners].sort((a, b) => a.valid_from.localeCompare(b.valid_from)
+      || getOwnerName(a.owner_profile_id).localeCompare(getOwnerName(b.owner_profile_id), "de"));
+    return "Eigentümer im Zeitraum: " + byDateThenName.map((owner) => {
+      const dates = [
+        owner.valid_from > start ? `ab ${formatDate(owner.valid_from)}` : null,
+        owner.valid_to !== null && owner.valid_to < end ? `bis ${formatDate(owner.valid_to)}` : null,
+      ].filter(Boolean).join(" ");
+      return dates ? `${getOwnerName(owner.owner_profile_id)} (${dates})` : getOwnerName(owner.owner_profile_id);
+    }).join(", ");
+  }
+
+  // A claim whose due date falls in a gap of the ownership history has unknown debtors, not none.
+  function ownerUnknown(item: StatementItem): boolean {
+    if (!result || !("owners" in result) || !("due_date" in item) || !item.due_date) return false;
+    const due = item.due_date;
+    return !result.owners.some((owner) => owner.valid_from <= due && (owner.valid_to === null || due <= owner.valid_to));
   }
 
   async function handleQuery() {
     if (viewMode === "lease" && !selectedLeaseId) return;
-    if (viewMode === "owner" && !selectedOwnerId) return;
+    if (viewMode === "unit" && !selectedUnitId) return;
     if (!periodStart || !periodEnd) return;
     if (!asOf) return;
 
@@ -141,8 +172,8 @@ export function MietkontoPage() {
         const r = await leaseStatement(selectedLeaseId, periodStart, periodEnd, scopeId || undefined, asOf);
         setResult(r);
       } else {
-        const r = await ownerStatement(
-          selectedOwnerId,
+        const r = await unitStatement(
+          selectedUnitId,
           periodStart,
           periodEnd,
           selectedPlanId || undefined,
@@ -151,6 +182,7 @@ export function MietkontoPage() {
         );
         setResult(r);
       }
+      setResultPeriod([periodStart, periodEnd]);
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -188,13 +220,11 @@ export function MietkontoPage() {
     );
   }
 
-  // What an owner account without a plan shows: no Hausgeld-Soll, and the payments of the chosen property only.
-  const noPlanNote = viewMode === "owner" && !selectedPlanId && (
+  // What a unit account without a plan shows: no Hausgeld-Soll, and the payments of the unit's property that are credited to it.
+  const noPlanNote = viewMode === "unit" && !selectedPlanId && (
     <p className="muted col-span-full">
       Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“ bucht Zahlungen, nicht das Soll.{" "}
-      {scopeId
-        ? "Als Ist zählen nur die Zahlungen für das Objekt des gewählten Abrechnungskreises."
-        : "Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis nur die seines Objekts."}
+      Als Ist zählen die Zahlungen der Eigentümer des Objekts, soweit sie dieser Einheit zugerechnet werden.
     </p>
   );
 
@@ -222,7 +252,7 @@ export function MietkontoPage() {
               }}
             >
               <option value="lease">Mietvertrag (Mieter)</option>
-              <option value="owner">Eigentümer (Hausgeld)</option>
+              <option value="unit">Einheit (Hausgeld)</option>
             </select>
           </label>
 
@@ -246,17 +276,23 @@ export function MietkontoPage() {
           ) : (
             <>
               <label>
-                Eigentümer *
+                Einheit *
                 <select
                   required
-                  aria-label="Eigentümer *"
-                  value={selectedOwnerId}
-                  onChange={(e) => { setSelectedOwnerId(e.target.value); setScopeId(null); }}
+                  aria-label="Einheit *"
+                  value={selectedUnitId}
+                  onChange={(e) => {
+                    const unit = units.find((u) => u.id === e.target.value);
+                    setSelectedUnitId(e.target.value);
+                    // A plan of another WEG-Objekt does not belong to the unit.
+                    if (unit && selectedPlan && selectedPlan.property_id !== unit.property_id) setSelectedPlanId("");
+                    setScopeId(null);
+                  }}
                 >
-                  <option value="">-- Eigentümer wählen --</option>
-                  {ownerProfiles.map((op) => (
-                    <option key={op.id} value={op.id}>
-                      {getOwnerLabel(op)}
+                  <option value="">-- Einheit wählen --</option>
+                  {wegUnits.map(({ unit, property }) => (
+                    <option key={unit.id} value={unit.id}>
+                      {property!.name} · Einheit {unit.number}
                     </option>
                   ))}
                 </select>
@@ -269,7 +305,7 @@ export function MietkontoPage() {
                 >
                   <option value="">Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)</option>
                   {economicPlans
-                    .filter((ep) => ep.status === "finalized")
+                    .filter((ep) => ep.status === "finalized" && (!selectedUnit || ep.property_id === selectedUnit.property_id))
                     .map((ep) => {
                       const prop = properties.find((p) => p.id === ep.property_id);
                       return (
@@ -283,10 +319,10 @@ export function MietkontoPage() {
             </>
           )}
 
-          <AccountingScopeSelector key={`${viewMode}:${selectedLeaseId}:${selectedOwnerId}:${selectedPlanId}`}
+          <AccountingScopeSelector key={`${viewMode}:${selectedLeaseId}:${selectedUnitId}:${selectedPlanId}`}
             propertyId={scopePropertyId} kind={viewMode === "lease" ? "MIET" : "WEG"}
             capability="read" value={scopeId} onChange={setScopeId} />
-          {viewMode === "owner" && selectedPlanId && <p className="muted">Ohne Auswahl wird der Abrechnungskreis des Wirtschaftsplans verwendet.</p>}
+          {viewMode === "unit" && selectedPlanId && <p className="muted">Ohne Auswahl wird der Abrechnungskreis des Wirtschaftsplans verwendet.</p>}
           {selectedPlan && <p className="muted col-span-full">{hausgeldDueDayLabel(selectedPlan.monthly_due_day)}. {HAUSGELD_DUE_DATE_RULE}</p>}
           {!result && noPlanNote}
           <label>
@@ -329,6 +365,7 @@ export function MietkontoPage() {
       {result && (
         <div className="card">
           <h2>Kontoauszug</h2>
+          {"owners" in result && <p className="mb-3">{ownersLine(result.owners)}</p>}
           {noPlanNote && <div className="mb-3">{noPlanNote}</div>}
 
           {/* Summary */}
@@ -418,6 +455,9 @@ export function MietkontoPage() {
                           Fällig am {formatDate(item.due_date)}
                         </span>}
                         {movedNote(item)}
+                        {ownerUnknown(item) && <span className="block text-xs text-muted-foreground">
+                          Eigentümer unbekannt
+                        </span>}
                       </td>
                       <td>
                         {"combined_advance" in item && item.combined_advance

@@ -98,6 +98,17 @@ def url(row):
     return f"/api/ownership/{row['id']}"
 
 
+async def pay_without_unit(api, world, owner, *, month=1):
+    """A booked Hausgeld payment of the owner without a unit: the unit account weighs it by the owner walk (#1125)."""
+    seed_financial_inputs(world)  # the bank account of the property
+    created = await api.post("/api/payments", json={
+        "bank_account_id": world["bank"], "direction": "IN", "amount": "100.00", "value_date": f"2026-{month:02d}-05",
+        "payment_type": "HAUSGELD_VORSCHUSS", "owner_profile_id": world[owner], "period_year": 2026, "period_month": month})
+    assert created.status_code == 201, created.text
+    booked = await api.post(f"/api/payments/{created.json()['id']}/book")
+    assert booked.status_code == 200, booked.text
+
+
 async def end_owner(api, row, end="2026-06-30"):
     response = await api.patch(url(row), json={"valid_to": end})
     assert response.status_code == 200, response.text
@@ -164,13 +175,15 @@ async def test_owner_dunning_uses_the_same_plan_window_and_transfers_as_the_acco
     await create_owner(api, w, valid_to='2026-06-30')
     await create_owner(api, w, 'buyer', valid_from='2026-07-01')
     plan = await finalize_plan(api, w, planned_amount='4800.00')
+    period = {'period_start': start, 'period_end': end, 'economic_plan_id': plan}
+    # The unit account owes the whole window whoever owns the unit on each due date; dunning is per owner.
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
+    assert ledger.status_code == 200, ledger.text
+    unit_months = sorted(set(months['seller']) | set(months['buyer']))
+    assert Decimal(ledger.json()['soll_total']) == Decimal('400.00') * len(unit_months)
+    assert [r['period_month'] for r in ledger.json()['open_items']] == unit_months
     for owner in ('seller', 'buyer'):
-        period = {'period_start': start, 'period_end': end, 'economic_plan_id': plan}
-        ledger = await api.get(f"/api/payments/mietkonto/owner/{w[owner]}", params=period)
-        assert ledger.status_code == 200, ledger.text
         expected = Decimal('400.00') * len(months[owner])
-        assert Decimal(ledger.json()['soll_total']) == expected
-        assert [r['period_month'] for r in ledger.json()['open_items']] == months[owner]
         notice = await api.post('/api/dunning/owner', json={**period,
             'owner_profile_id': w[owner], 'reference_date': '2028-01-15'})
         if not months[owner]:
@@ -190,7 +203,12 @@ async def test_owner_dunning_refuses_the_same_history_gap_as_the_account(client_
     await create_owner(api, w, valid_to='2026-06-30')
     plan = await finalize_plan(api, w, planned_amount='4800.00')
     period = {'period_start': '2026-01-01', 'period_end': '2026-12-31', 'economic_plan_id': plan}
-    ledger = await api.get(f"/api/payments/mietkonto/owner/{w['seller']}", params=period)
+    # A unit with a gap in its history owes to unknown debtors; only a payment that the owner walk must weigh is refused.
+    unowned = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
+    assert unowned.status_code == 200, unowned.text
+    assert unowned.json()['soll_total'] == '4800.00'
+    await pay_without_unit(api, w, 'seller')
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
     notice = await api.post('/api/dunning/owner', json={**period,
         'owner_profile_id': w['seller'], 'reference_date': '2027-01-15'})
     for response in (ledger, notice):
@@ -1037,15 +1055,17 @@ async def test_hausgeld_soll_follows_the_corrected_start_date(client_a_admin, ow
     buyer = await create_owner(api, w, "buyer", valid_from="2026-09-01")  # the real start was 1 July
     plan = await finalize_plan(api, w, planned_amount="4800.00")
     period = {"period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": plan}
-    gap = await api.get(f"/api/payments/mietkonto/owner/{w['seller']}", params=period)
+    await pay_without_unit(api, w, "seller")
+    gap = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
     assert gap.status_code == 422, gap.text
     assert gap.json()["detail"]["code"] == "hausgeld_ownership_invalid"
     assert (await correct(api, buyer, valid_from="2026-07-01")).status_code == 201
-    for owner, months in (("seller", range(1, 7)), ("buyer", range(7, 13))):
-        ledger = await api.get(f"/api/payments/mietkonto/owner/{w[owner]}", params=period)
-        assert ledger.status_code == 200, ledger.text
-        assert Decimal(ledger.json()["soll_total"]) == Decimal("2400.00")
-        assert [r["period_month"] for r in ledger.json()["open_items"]] == list(months)
+    ledger = await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params=period)
+    assert ledger.status_code == 200, ledger.text
+    assert Decimal(ledger.json()["soll_total"]) == Decimal("4800.00")
+    assert [r["period_month"] for r in ledger.json()["open_items"]] == list(range(1, 13))
+    assert [(o["owner_profile_id"], o["valid_from"], o["valid_to"]) for o in ledger.json()["owners"]] == [
+        (w["seller"], "2026-01-01", "2026-06-30"), (w["buyer"], "2026-07-01", None)]
 
 
 # SQL functions that decide on the dates of an ownership row skip corrected rows (migration 0190); the
@@ -1104,8 +1124,10 @@ async def test_a_start_corrected_under_a_finalized_plan_names_the_unit_and_the_p
     plan = await finalize_plan(api, w, planned_amount="4800.00")  # frozen: only the seller owns at the plan start
     period = {"period_start": "2026-01-01", "period_end": "2026-12-31"}
 
+    await pay_without_unit(api, w, "seller")  # the unit account refuses only a payment its owner walk must weigh
+
     async def ledger(owner, economic_plan):
-        return await api.get(f"/api/payments/mietkonto/owner/{w[owner]}", params={**period, "economic_plan_id": economic_plan})
+        return await api.get(f"/api/payments/mietkonto/unit/{w['unit']}", params={**period, "economic_plan_id": economic_plan})
 
     def assert_names_the_way_out(response):
         assert response.status_code == 422, response.text
@@ -1121,10 +1143,9 @@ async def test_a_start_corrected_under_a_finalized_plan_names_the_unit_and_the_p
     hausgeld = await api.get(f"/api/economic-plans/{plan}/hausgeld-booking")
     assert hausgeld.status_code == 422 and hausgeld.json()["detail"]["code"] == "hausgeld_ownership_invalid", hausgeld.text
     renewed = await finalize_correction_plan(api, plan)
-    # By hand: 4.800,00 split 60 : 40 gives 2.880,00 and 1.920,00 a year, 240,00 and 160,00 a month.
-    for owner, total, monthly in (("seller", "2880.00", "240.00"), ("buyer", "1920.00", "160.00")):
-        answer = await ledger(owner, renewed)
-        assert answer.status_code == 200, answer.text
-        assert Decimal(answer.json()["soll_total"]) == Decimal(total)
-        assert [(r["period_month"], Decimal(r["soll"])) for r in answer.json()["open_items"]] == [
-            (month, Decimal(monthly)) for month in range(1, 13)]
+    # By hand: 4.800,00 split 60 : 40 gives 2.880,00 and 1.920,00 a year, 240,00 and 160,00 a month: the unit owes 400,00 a month.
+    answer = await ledger("seller", renewed)
+    assert answer.status_code == 200, answer.text
+    assert Decimal(answer.json()["soll_total"]) == Decimal("4800.00")
+    assert [(r["period_month"], Decimal(r["soll"])) for r in answer.json()["open_items"]] == [
+        (month, Decimal("400.00")) for month in range(1, 13)]

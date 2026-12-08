@@ -152,11 +152,12 @@ class FinancialScopeService:
             "SELECT 1 FROM property p WHERE p.organization_id=:org AND property_has_classified_finance(:org,p.id))"),
             {'org': self.org_id}))
 
-    async def select_report_scope(self, scope_id, *, scope_type, period_start, period_end, lease_id=None, owner_id=None):
+    async def select_report_scope(self, scope_id, *, scope_type, period_start, period_end, lease_id=None, owner_id=None,
+                                  property_id=None):
         """Read-only statement context, including an inherited plan context."""
         if period_start > period_end:
             raise HTTPException(422, 'Report period must not end before it starts')
-        sphere = await self.select_read_scope(scope_id, lease_id=lease_id, owner_id=owner_id)
+        sphere = await self.select_read_scope(scope_id, lease_id=lease_id, owner_id=owner_id, property_id=property_id)
         if sphere is None:
             return None
         if sphere.scope_type != scope_type:
