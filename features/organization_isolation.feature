@@ -38,6 +38,13 @@ Feature: Organization isolation
     When Verwaltung Beta tries to read and book the monthly Hausgeld of Alpha's plan
     Then the plan looks missing for both requests and Alpha has no booked Hausgeld month
 
+  Scenario: A Hausgeld booking cannot name another organization's unit or payer
+    Given a payment, economic plan and annual WEG settlement belong to Verwaltung Alpha
+    And Verwaltung Beta has a unit and an owner of its own
+    When Verwaltung Alpha tries to book the Hausgeld of its own plan naming Beta's unit and then Beta's owner as the payer
+    Then both bookings are answered like a booking that names a record that does not exist
+    And Alpha has no booked Hausgeld month
+
   Scenario: Another organization cannot read a unit's due-date schedule
     Given a payment, economic plan and annual WEG settlement belong to Verwaltung Alpha
     When Verwaltung Beta requests Alpha's unit ledger at a selected due-date cutoff

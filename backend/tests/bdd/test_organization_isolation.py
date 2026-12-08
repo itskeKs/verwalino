@@ -98,6 +98,53 @@ def foreign_hausgeld_missing(world, foreign_hausgeld):
     assert [p for p in payments if p['period_month'] is not None] == []
 
 
+@given("Verwaltung Beta has a unit and an owner of its own")
+def beta_unit_and_owner(world, financial_details):
+    from tests.bdd.steps.records import create_person, create_property, create_unit
+
+    beta = world.administrator_of("Verwaltung Beta")
+    home = create_property(world, "Verwaltung Beta", "Beta WEG")
+    unit = create_unit(world, "Verwaltung Beta", "1", property_id=home.id)
+    person = create_person(world, "Verwaltung Beta", "Beta Eigentümer")
+    owner = world.send(beta, "POST", "/api/owner-profiles", json={"person_id": person.id})
+    assert owner.status_code == 201, owner.text
+    world.data["isolated_beta"] = {"unit": unit.id, "owner": owner.json()["id"]}
+
+
+@when("Verwaltung Alpha tries to book the Hausgeld of its own plan naming Beta's unit and then Beta's owner as the payer",
+      target_fixture="foreign_booking_answers")
+def alpha_names_beta_records(world, financial_details):
+    data, beta = world.data["isolated_owner_schedule"], world.data["isolated_beta"]
+    alpha = world.administrator_of("Verwaltung Alpha")
+    unknown = "00000000-0000-0000-0000-000000000000"
+    path = f"/api/economic-plans/{data['plan']}/hausgeld-booking"
+
+    def booking(unit, payer):
+        return {"bank_account_id": data["bank"], "rows": [{"unit_id": unit, "owner_profile_id": payer, "period_year": 2026,
+            "period_month": 1, "amount": "600.00", "value_date": "2026-01-05"}]}
+
+    answers = []
+    for foreign, missing in ((booking(beta["unit"], data["owner"]), booking(unknown, data["owner"])),
+                             (booking(data["unit"], beta["owner"]), booking(data["unit"], unknown))):
+        answers.append((world.send(alpha, "POST", path, json=foreign), world.send(alpha, "POST", path, json=missing)))
+    return answers
+
+
+@then("both bookings are answered like a booking that names a record that does not exist")
+def foreign_booking_looks_missing(foreign_booking_answers):
+    for foreign, missing in foreign_booking_answers:
+        assert foreign.status_code == missing.status_code == 404, (foreign.text, missing.text)
+        assert foreign.json() == missing.json()
+
+
+@then("Alpha has no booked Hausgeld month")
+def alpha_has_no_booked_month(world, foreign_booking_answers):
+    data = world.data["isolated_owner_schedule"]
+    alpha = world.administrator_of("Verwaltung Alpha")
+    payments = world.look(alpha, f"/api/payments?owner_profile_id={data['owner']}&payment_type=HAUSGELD_VORSCHUSS").json()
+    assert [p for p in payments if p["period_month"] is not None] == []
+
+
 @given("Verwaltung Alpha has finalized an annual WEG statement and its owners' meeting accepted it",
        target_fixture="resolved_statement")
 def resolved_statement(world, seed_data):

@@ -125,12 +125,12 @@ NO_MATCH = "a filter by another organization's id matches nothing"
 
 PLAN_INPUTS = {"planned_costs": [], "reserve_contribution_total": "0.00"}
 HAUSGELD_IDS = other(
-    "x.id AS plan_id, b.id AS bank_account_id, o.id AS owner_profile_id",
+    "x.id AS plan_id, b.id AS bank_account_id, o.id AS owner_profile_id, u.id AS unit_id",
     '"economic_plan" x JOIN "bank_account" b ON b.organization_id = x.organization_id '
-    'JOIN "owner_profile" o ON o.organization_id = x.organization_id')
+    'JOIN "owner_profile" o ON o.organization_id = x.organization_id JOIN "unit" u ON u.organization_id = x.organization_id')
 HAUSGELD_BOOKING = {"bank_account_id": "{bank_account_id}", "rows": [{
-    "owner_profile_id": "{owner_profile_id}", "period_year": 2025, "period_month": 1, "amount": "10.00",
-    "value_date": "2025-01-05"}]}
+    "unit_id": "{unit_id}", "owner_profile_id": "{owner_profile_id}", "period_year": 2025, "period_month": 1,
+    "amount": "10.00", "value_date": "2025-01-05"}]}
 WEG_INPUTS = {"reserve_override_reason": "Reviewed synthetic opening balance", "reserve_opening_balance": "0.00", "paid_advances": []}
 REPORT_INPUTS = {"reserve_override_reason": "Reviewed synthetic opening balance", "reserve_opening_balance": "0.00",
                  "bank_balances": [], "receivables": [], "payables": []}
