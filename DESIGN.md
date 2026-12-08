@@ -1152,6 +1152,45 @@ möglich.“ until a release extends the table; it wraps at 360 px.
 |---|---|---|
 | With stored table ending 31.12.2026 | [View](docs/assets/design/dunning-settings/base-rate-notice-1280.png) | [View](docs/assets/design/dunning-settings/base-rate-notice-360.png) |
 
+The note under the fees of the card says what they are for: „Die Mahngebühren gelten nur für Mieter.
+Mahnungen an Eigentümer berechnen die Gebühr, die die Eigentümer der WEG beschlossen haben und die am
+Objekt hinterlegt ist, sonst keine Gebühr. Die Einstellungen gelten für neue Einzelmahnungen und
+Mahnläufe. Die Voreinstellung für Stufe 1 beträgt 0,00 €.“ It wraps at 360 px.
+
+**Reminder fees of owners, held at the property (#1054).** The property page of a WEG or mixed (MISCH)
+property has a card **Mahngebühren für Eigentümer** between „Objektdaten“ and the units (other
+management types do not show it). A muted sentence says that the fee per dunning level is the one the
+owners of the WEG resolved, that without a held fee a reminder to an owner of this property carries no fee
+(0,00 €) and that the fees of the Mahneinstellungen apply to tenants only. The card holds one row per level
+in the standard responsive form grid (two columns from 480 px, stacked below): the money field „Gebühr
+Stufe 1 – Zahlungserinnerung (EUR)“ (and „Stufe 2 – Mahnung“, „Stufe 3 – Letzte Mahnung“; it follows
+„Money input“, so `5,00`, `5.00` and `1.250,50` are read, the stored amount pre-fills as `1.250,50`) and
+the date input „Beschluss vom (Stufe n)“ next to it. An empty level shows the placeholder „nicht
+beschlossen“; a level that was saved as `0,00` shows `0,00` and its date (a resolved fee of nothing, not an
+empty level). The administrator saves all levels with one button **Mahngebühren speichern** and receives
+the inline confirmation „Mahngebühren gespeichert.“ (`role="status"`); other members see the same fields
+read-only and no button. A level needs both an amount and a date: „Stufe 2: Bitte das Datum des
+Eigentümerbeschlusses angeben.“; a negative or three-decimal amount is refused in the form with „Gebühr
+Stufe 2: Bitte eine nichtnegative Zahl wie 1.234,56 mit höchstens zwei Nachkommastellen eingeben.“ (the API
+answers the same case with „Mahngebühr Stufe 2: Bitte einen Betrag ab 0,00 € mit höchstens zwei
+Nachkommastellen eingeben.“), and a held fee cannot be emptied, only changed: „Stufe 2: Eine hinterlegte
+Gebühr lässt sich ändern, zum Beispiel auf 0,00 €, aber nicht leeren.“ Errors are `role="alert"` and keep
+what was typed. The fee line of a notice that used a held fee reads „Mahngebühr (Beschluss vom 12.03.2026)“
+on the notice page and in the PDF; every other notice keeps „Mahngebühr“ (page) and „Mahngebühr (Stufe n)“
+(PDF).
+
+| Reminder fees of owners | 1280 px | 360 px |
+|---|---|---|
+| Property page, before | [View](docs/assets/design/weg-dunning-fee/property-before-1280.png) | [View](docs/assets/design/weg-dunning-fee/property-before-360.png) |
+| Property page, after (level 2 held) | [View](docs/assets/design/weg-dunning-fee/property-after-1280.png) | [View](docs/assets/design/weg-dunning-fee/property-after-360.png) |
+| Mahneinstellungen note, before | [View](docs/assets/design/weg-dunning-fee/settings-before-1280.png) | [View](docs/assets/design/weg-dunning-fee/settings-before-360.png) |
+| Mahneinstellungen note, after | [View](docs/assets/design/weg-dunning-fee/settings-after-1280.png) | [View](docs/assets/design/weg-dunning-fee/settings-after-360.png) |
+| Notice of an owner, before (fee 2,50 €) | [View](docs/assets/design/weg-dunning-fee/notice-before-1280.png) | [View](docs/assets/design/weg-dunning-fee/notice-before-360.png) |
+| Notice of an owner, after (Beschluss vom 12.03.2026) | [View](docs/assets/design/weg-dunning-fee/notice-after-1280.png) | [View](docs/assets/design/weg-dunning-fee/notice-after-360.png) |
+
+Synthetic records on the test database; the „before“ notice is a notice with a fee of 2,50 € made with the
+free override fee, which is stored like a notice of the earlier rule.
+
 When the calculation requires an accounting scope and none was selected,
 the existing error above **Neue Mahnung anlegen** says „Wählen Sie einen
 eindeutigen Abrechnungskreis und prüfen Sie noch nicht zugeordnete Daten,

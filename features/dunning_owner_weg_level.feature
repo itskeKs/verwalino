@@ -19,4 +19,4 @@ Feature: Dunning level of an owner across WEGs
     Given Anna was reminded about her June levy in Gartenstraße 5 on 16 June 2026
     And Anna was reminded about her June levy in Lindenweg 2 on 16 June 2026
     When the manager creates a notice for Anna's June levy arrears in Gartenstraße 5 as of 17 June 2026
-    Then the notice is a level 2 dunning with 2.50 fee and 3002.50 total
+    Then the notice is a level 2 dunning with 0.00 fee and 3000.00 total

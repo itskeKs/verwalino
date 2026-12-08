@@ -22,7 +22,9 @@ from app.core.live_principal import get_live_admin_db, get_live_writer_db
 
 from app.core.tenant import AuthContext, get_current_user, get_db, require_admin_dep, require_write_dep
 from app.engine.dunning import NOTICE_FORMAT_KEY
-from app.models.dunning_notice import LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
+from app.models.dunning_notice import (
+    FEE_RESOLUTION_KEY, LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice, fee_resolved_on,
+)
 from app.repositories.dunning_notice_repo import DunningNoticeRepository
 from app.repositories.dunning_settings_repo import DunningSettingsRepository
 from app.services.dunning_pdf import render_dunning_pdf
@@ -32,6 +34,9 @@ from app.services.dunning_scope_service import DunningScopeService
 from app.core.rbac import ScopeCapability
 
 router = APIRouter(prefix="/api/dunning", tags=["dunning"])
+
+# What a frozen item stores for the service and the renderer, never for the client.
+INTERNAL_ITEM_KEYS = {NOTICE_FORMAT_KEY, LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, FEE_RESOLUTION_KEY}
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +166,9 @@ class DunningOut(BaseModel):
     due_date: date
     principal_amount: str
     fee_amount: str
+    # The day the owners of the WEG resolved this notice's fee; None for a tenant notice, a free override fee and a notice
+    # made before the fee was held per property (#1054).
+    fee_resolved_on: date | None = None
     total_amount: str
     interest_amount: str
     interest_snapshot: dict | None
@@ -185,11 +193,12 @@ def _to_out(n: DunningNotice) -> DunningOut:
         due_date=n.due_date,
         principal_amount=str(n.principal_amount),
         fee_amount=str(n.fee_amount),
+        fee_resolved_on=fee_resolved_on(n),
         total_amount=str(n.total_amount),
         interest_amount=str(n.interest_amount),
         interest_snapshot=n.interest_snapshot,
         included_items=(
-            [{key: value for key, value in row.items() if key not in {NOTICE_FORMAT_KEY, LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY}} for row in n.included_items]
+            [{key: value for key, value in row.items() if key not in INTERNAL_ITEM_KEYS} for row in n.included_items]
             if n.included_items is not None else None
         ),
         status="cancelled" if n.cancelled_at else n.status,

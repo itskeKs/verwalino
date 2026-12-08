@@ -7,6 +7,15 @@ from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
 
+MARCH = {"March": 3}
+
+
+def iso_date(text):
+    """'12 March 2026' as 2026-03-12; the feature only names March."""
+    day, month, year = text.split()
+    return f"{int(year):04d}-{MARCH[month]:02d}-{int(day):02d}"
+
+
 scenarios(str(Path(__file__).resolve().parents[3] / "features" / "dunning_owner_hausgeld_level.feature"))
 
 
@@ -48,6 +57,15 @@ def create_notice(world, name, day):
     return response.json()
 
 
+@given(parsers.parse("the owners of {name} resolved a fee of {amount} euros for level {level:d} on {resolved}"))
+def resolved_fee(world, name, amount, level, resolved):
+    data = world.data["hausgeld_wegs"]
+    day = iso_date(resolved)
+    answer = world.act("PUT", f"/api/properties/{data['properties'][name]}/dunning-fees", json={
+        "fees": [{"level": level, "amount": amount, "resolved_on": day}]})
+    assert answer.status_code == 200, world.describe_response()
+
+
 @given(parsers.parse("Anna was reminded about the Hausgeld of March 2026 in {name} as of {day:d} March 2026"))
 def reminded(world, name, day):
     notice = create_notice(world, name, day)
@@ -86,3 +104,13 @@ def statement_open(world, name, amount):
         "period_start": "2026-03-01", "period_end": "2026-03-31", "economic_plan_id": data["plans"][name]})
     assert response.status_code == 200, world.describe_response()
     assert response.json()["balance"] == amount, response.json()
+
+
+@then("the notice names no fee resolution")
+def notice_without_resolution(world):
+    assert world.data["notice"]["fee_resolved_on"] is None, world.data["notice"]
+
+
+@then(parsers.parse("the notice names the fee resolution of {resolved}"))
+def notice_with_resolution(world, resolved):
+    assert world.data["notice"]["fee_resolved_on"] == iso_date(resolved)

@@ -393,7 +393,7 @@ export function DunningNoticeDetailPage() {
               </td>
             </tr>
             <tr>
-              <td>Mahngebühr</td>
+              <td>{notice.fee_resolved_on ? `Mahngebühr (Beschluss vom ${formatDate(notice.fee_resolved_on)})` : "Mahngebühr"}</td>
               <td style={{ fontFamily: "var(--mono)" }}>
                 {formatMoney(centsFromDecimal(notice.fee_amount))}
               </td>

@@ -116,6 +116,11 @@ async def prepared_and_issued(ids):
         fees = await admin.put('/api/dunning/settings', json={
             'fee_level_1': '5.00', 'fee_level_2': '10.00', 'fee_level_3': '15.00', 'default_interest_enabled': True})
         assert fees.status_code == 200, fees.text
+        if ids['kind'] != 'lease':
+            # An owner notice charges the fee that the owners of its WEG resolved, not the organization's (#1054).
+            held = await admin.put(f"/api/properties/{ids['property']}/dunning-fees", json={"fees": [
+                {"level": 1, "amount": "5.00", "resolved_on": "2026-03-10"}]})
+            assert held.status_code == 200, held.text
     path, form = notice_form(ids)
     async with levy_client(ids, 'preparer') as preparer:
         drafted = await preparer.post(path, json=form)

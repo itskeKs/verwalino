@@ -1434,6 +1434,8 @@ export interface DunningNotice {
   due_date: string;
   principal_amount: string;
   fee_amount: string;
+  /** The day the owners of the WEG resolved the fee of this owner notice; null for a tenant notice, a free override fee and a notice made before. */
+  fee_resolved_on: string | null;
   interest_amount: string;
   interest_snapshot: DunningInterestSnapshot | null;
   total_amount: string;
@@ -1442,6 +1444,13 @@ export interface DunningNotice {
   issued_at: string | null;
   issued_by: string | null;
   note: string | null;
+}
+
+/** The reminder fee that the owners of a WEG property resolved for one dunning level (#1054). */
+export interface WegDunningFee {
+  level: 1 | 2 | 3;
+  amount: string;
+  resolved_on: string;
 }
 
 export interface DunningSettings {

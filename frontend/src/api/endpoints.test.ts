@@ -180,6 +180,8 @@ callCases.push(
   { name: "setAdvancePaymentsDerived", run: () => endpoints.setAdvancePaymentsDerived("run-1", 2026), method: "patch", args: ["/api/settlements/run-1/advance-payments-derived?period_year=2026"] },
   { name: "getDunningSettings", run: () => endpoints.getDunningSettings(), method: "get", args: ["/api/dunning/settings"] },
   { name: "saveDunningSettings", run: () => endpoints.saveDunningSettings(BODY), method: "put", args: ["/api/dunning/settings", BODY] },
+  { name: "getWegDunningFees", run: () => endpoints.getWegDunningFees("p1"), method: "get", args: ["/api/properties/p1/dunning-fees"] },
+  { name: "saveWegDunningFees wraps the levels", run: () => endpoints.saveWegDunningFees("p1", [{ level: 2, amount: "5.00", resolved_on: "2026-03-12" }]), method: "put", args: ["/api/properties/p1/dunning-fees", { fees: [{ level: 2, amount: "5.00", resolved_on: "2026-03-12" }] }] },
   { name: "listDunningNotices encodes filters in stable order", run: () => endpoints.listDunningNotices({ tenant_profile_id: "t 1", level: 2, status: "ENTWURF" }), method: "get", args: ["/api/dunning?tenant_profile_id=t%201&level=2&status=ENTWURF"] },
   { name: "getDunningNotice", run: () => endpoints.getDunningNotice("d1"), method: "get", args: ["/api/dunning/d1"] },
   { name: "createDunningForTenant", run: () => endpoints.createDunningForTenant(BODY), method: "post", args: ["/api/dunning/tenant", BODY] },

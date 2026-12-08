@@ -129,6 +129,7 @@ import type {
   TenantMietkontoResult,
   DunningNotice,
   DunningSettings,
+  WegDunningFee,
   DunningCreateTenant,
   DunningCreateOwner,
   Meeting,
@@ -1158,6 +1159,14 @@ export function setAdvancePaymentsDerived(
 
 export function getDunningSettings(): Promise<DunningSettings> {
   return api.get<DunningSettings>("/api/dunning/settings");
+}
+
+export function getWegDunningFees(propertyId: string): Promise<WegDunningFee[]> {
+  return api.get<WegDunningFee[]>(`/api/properties/${propertyId}/dunning-fees`);
+}
+
+export function saveWegDunningFees(propertyId: string, fees: WegDunningFee[]): Promise<WegDunningFee[]> {
+  return api.put<WegDunningFee[]>(`/api/properties/${propertyId}/dunning-fees`, { fees });
 }
 
 export type DunningSettingsBody = Omit<DunningSettings, "base_rate_covered_until">;
