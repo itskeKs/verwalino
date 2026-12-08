@@ -100,7 +100,7 @@ export function WegDunningFees({ propertyId, canEdit }: { propertyId: string; ca
   return (
     <section className="card" aria-labelledby="weg-dunning-fees-heading" style={{ marginBottom: "1.5rem" }}>
       <h2 id="weg-dunning-fees-heading">Mahngebühren für Eigentümer</h2>
-      <p className="muted">
+      <p className="muted mb-3">
         Die Gebühr je Mahnstufe, die die Eigentümer dieser WEG beschlossen haben, mit dem Datum des Beschlusses.
         Ohne hinterlegte Gebühr berechnet eine Mahnung an Eigentümer dieses Objekts keine Mahngebühr (0,00&nbsp;€).
         Die Mahngebühren der Mahneinstellungen gelten nur für Mieter.
