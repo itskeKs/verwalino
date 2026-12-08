@@ -832,19 +832,19 @@ annual settlement still read per owner (parts C, D and E of #1051).
   open, the page marks it „Eigentümer unbekannt“, no payment settles it, and it counts as overdue. The response adds
   `owners`, the owners of the unit in the period (and of every due date it lists) with their inclusive dates, which the
   page shows as „Eigentümer im Zeitraum: …“.
-- **Placing a credit.** A credit counts in the group of its key's claim (period year, month and type) when the payer is one of
-  that claim's debtors; otherwise it is a credit of the group the payer belonged to on the value date, else on the last day he
-  held the unit before it (else the first day after). Inside a group the matching is the existing one (`account_statement`: the
-  same key, the oldest due first); the unit account sets no surplus off, and nothing ever crosses a group. A payment without
-  a period year and month is no payment of a month, as in every statement: it is a position of its own (a credit) of the
-  payer's group, with one exception: a credit that `credit_to_units` weighed by the levy its payer still has open (step 3,
-  `UnitCredit.by_open_levy`) is counted under the claim of that levy, so the levy shows what was paid and is settled (the
-  owner decision of 2026-12-07: both units' levies are settled). The claim is the one levy claim of the unit that is due on
-  or before the value date, owed by the payer and still open after all other credits; the credit then sits in that claim's
-  group. A surplus beyond the levy stays a credit on its claim (negative open amount). Where no levy claim is open any more
-  (the payment was weighed by MEA), the credit stays a position of its own. Where several levies of the unit are open at
-  once, which of them a payment settles is no rule yet: the credit stays a position of its own, as for any payment without
-  a period. A reversed payment and its Storno count for nothing, so the levy is open again with exactly its old amount.
+- **Placing a credit.** The account never chooses which claim a credit settles; the credit carries it. A credit counts under the
+  key of its own period (period year, month and type), except a credit that `credit_to_units` weighed by the levy its payer still
+  had open (step 3): that one carries the levy claim it was weighed by (`UnitCredit.levy_claim`, the (year, month) of the levy's
+  due date) and counts under it (`credit_key`), so the levy shows what was paid and is settled (the owner decision of 2026-12-07:
+  both units' levies are settled). A credit counts in the group of its key's claim when the payer is one of that claim's debtors;
+  otherwise it is a credit of the group the payer belonged to on the value date, else on the last day he held the unit before it
+  (else the first day after). Inside a group the matching is the existing one (`account_statement`: the same key, the oldest due
+  first, so two levies due in one month are one claim whose older part is paid first); the unit account sets no surplus off, and
+  nothing ever crosses a group. A payment without a period year and month is no payment of a month, as in every statement: it is
+  a position of its own (a credit) of the payer's group, apart from the credit that names a levy claim. That includes a payment
+  without a period dated in the due month of a levy: it is weighed by that month's levy (M is the month of its value date) but
+  names no claim. A surplus beyond the levy stays a credit on its claim (negative open amount). A reversed payment and its Storno
+  count for nothing, so the levy is open again with exactly its old amount.
 
 **The one rule that credits a payment to units** (`credit_to_units`; a booked payment of an owner type or a `NACHZAHLUNG`
 with an owner gets credits `(unit, amount)` that add up to its signed amount to the cent, or none at all):
@@ -856,8 +856,20 @@ with an owner gets credits `(unit, amount)` that add up to its signed amount to 
    Soll of M (the owner walk on that unit's lines alone, which includes the planned reserve). The units with a weight above 0,00
    receive the payment, one in full, several by `distribute_amount` over the weights. A `SONDERZAHLUNG` with no levy due in M
    (a levy paid after its due month without a period, owner decision of 2026-12-07) is weighed by the levy the payer still has
-   open per unit on the value date: his levy due on or before it minus what his earlier `SONDERZAHLUNG` payments (earlier by value
-   date, on one date by booking time; a reversed payment and its Storno count for nothing) credited the unit, never below 0,00.
+   open per unit on the value date: his levy due on or before it minus what his earlier `SONDERZAHLUNG` payments credited the
+   unit, never below 0,00. *Earlier* is by value date, on one date by booking time, then by id: the payments are walked in that
+   order, whatever the order they were booked in, and what a payment finds open is what the payments before it left open (a
+   reversed payment and its Storno count for nothing, so a Storno takes the payment out of what later payments find). This walk
+   also says which levy claim the credit settles. A claim is a levy's due month (the key every account matches by; levies due in
+   one month are one claim); it is open on a unit when what the payer owes of it there by the value date exceeds what the account
+   counts under it, that is the credits of his earlier payments counted under its key, by their period or by the claim they were
+   weighed by. When exactly one claim is open on a unit, the credit of that unit names it, and so does the Storno's mirror.
+   When no claim is open although the unit's pool is (a refund that no claim holds reopened it), the credit names none. When
+   claims of two or more different months are open on the unit at once, the credit names none and stays a position of its own,
+   both levies staying open, whatever the amount, also when the payment covers all of them in full or equals one of them: that
+   is the owner's open question (A: the oldest open claim first, a payment that covers more than the oldest goes on to the next;
+   B: leave it as it is), decided in one function, `levy_claim_to_settle` (option A also changes how the payment is split over
+   the claims).
    Where no unit has a weight (no finalized plan or levy covers M, which is unknown and never 0,00, or the payer owes nothing in
    M and has no open levy), the units he holds on the value date receive it by their MEA, else those he held on the last day he
    held any before it, else those he holds from the first day he holds any after it (a buyer paying ahead). A payer who never
@@ -885,6 +897,10 @@ month; unit 3, the Stellplatz, to Bernd alone, MEA 200, 20,00 EUR a month; the p
 | the same 400,00 EUR on 15.07.2026, no period | 200,00 / 200,00 EUR (the levy of 01.06. is still open), counted under that levy: with Carla's 200,00 EUR both units' levies are settled (unit 2 400,00 of 400,00, unit 3 200,00 of 200,00) |
 | a further 400,00 EUR on 15.08.2026, no levy open | 266,67 / 133,33 EUR (MEA 400 : 200), each a credit position of its own in the payer's group; the settled levies stay settled |
 | Bernd 500,00 EUR on 15.07.2026, no period | 250,00 / 250,00 EUR (the open levy is 200 : 200): unit 3's levy of 200,00 EUR shows Ist 250,00 and a credit of −50,00 EUR |
+| a second levy of 1.000,00 EUR due 01.09.2026; Bernd 400,00 EUR on 15.07. and 400,00 EUR on 15.10., Carla 200,00 EUR on each day, no period | 15.07.: only the levy of June is due, 200,00 / 200,00 EUR under June, Carla 200,00 EUR on unit 2 under June. 15.10.: June is paid, September is the one open claim, 200,00 / 200,00 EUR under September, Carla 200,00 EUR on unit 2. Every levy of both units is settled, no position without a period, whatever the order the four payments were booked in |
+| the same, then the Storno of Bernd's payment of 15.07. | the payment of 15.07. and its Storno count for nothing, so on 15.10. June and September are both open on unit 3: 200,00 EUR do not name one, the credit stays a position of its own and both levies are open with 200,00 EUR (the owner's open question; a replacement booked with the value date 15.07. restores the two settled levies, one dated after 15.10. does not) |
+| two levies of 200,00 EUR due 01.06. and 20.06.2026 (one claim, June); Bernd 200,00 EUR on 25.07. and 200,00 EUR on 15.08., no period | each 200,00 EUR counts under June and the account's matching pays the older levy first: after the first payment the levy of 01.06. is settled and the one of 20.06. is open with 200,00 EUR, after the second both are settled |
+| levies of 200,00 EUR due 01.03. and 01.06.2026, both open; Bernd 200,00 EUR or 400,00 EUR on 15.07., no period | the credit of 200,00 or 400,00 EUR stays a position of its own and both levies stay open (several claims open on the unit: the owner's open question, also where the payment covers both) |
 | Bernd 30,00 EUR Rücklagenanteil for March | 15,00 / 15,00 EUR, each a credit under its own type |
 | refund of 40,00 EUR for March (OUT) | −20,00 / −20,00 EUR |
 | 1.234,57 EUR over own Soll 1.000,00 and 333,33 EUR | 925,93 / 308,64 EUR (exact 925,9298… and 308,6401…) |

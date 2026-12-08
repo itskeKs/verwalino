@@ -23,7 +23,7 @@ import pytest
 
 from app.engine.types import OwnerPeriodInput
 from app.engine.unit_account import (
-    KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitCredit, UnitCreditError, credit_to_units,
+    KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitCredit, UnitCreditError, credit_key, credit_to_units,
 )
 
 pytestmark = pytest.mark.no_db
@@ -390,26 +390,34 @@ def test_a_payer_with_two_ended_holdings_is_credited_to_the_units_of_the_last_da
     assert shares(credits_of([payment], soll=[], held=held), payment) == {U2: '60.00'}
 
 
-def marks(credits, payment):
-    """Whether each credit of a payment was weighed by the payer's open levy."""
-    return [credit.by_open_levy for credit in credits[payment.payment_id]]
+def claims_of(credits, payment):
+    """The levy claim (year, month) each credit of a payment was weighed by, None where it was weighed by nothing of the kind."""
+    return [credit.levy_claim for credit in credits[payment.payment_id]]
 
 
-def test_only_a_credit_weighed_by_the_open_levy_says_so_and_a_storno_mirrors_it():
+def test_only_a_credit_weighed_by_the_open_levy_names_its_claim_and_a_storno_mirrors_it():
     # Only step 3.4 weighs by the open levy: not a payment with its period (June: 200,00 / 200,00 by the levy due in June),
-    # not one that names its unit, not one that finds no open levy (the further 400,00 of 15.08.: MEA 266,67 / 133,33).
+    # not one that names its unit, not one that finds no open levy (the further 400,00 of 15.08.: MEA 266,67 / 133,33). The
+    # levy of the example is due 01.06.2026, so the claim of the payment of 15.07. is (2026, 6).
     by_period = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 6, 3), year=2026, month=6)
-    assert marks(credits_of([by_period]), by_period) == [False, False]
+    assert claims_of(credits_of([by_period]), by_period) == [None, None]
     named = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 7, 15), unit=U2)
-    assert marks(credits_of([named]), named) == [False]
-    late = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15))
+    assert claims_of(credits_of([named]), named) == [None]
+    late_payment = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15))
     further = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 8, 15))
-    credits = credits_of([late, further])
-    assert marks(credits, late) == [True, True] and marks(credits, further) == [False, False]
-    # The Storno of the late payment takes -200,00 / -200,00 with the same mark, so that it is counted where its original was.
-    storno = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15), out=True, reverses=late.payment_id)
-    credits = credits_of([late, storno])
-    assert shares(credits, storno) == {U2: '-200.00', U3: '-200.00'} and marks(credits, storno) == [True, True]
+    credits = credits_of([late_payment, further])
+    assert claims_of(credits, late_payment) == [(2026, 6), (2026, 6)] and claims_of(credits, further) == [None, None]
+    # The Storno of the late payment takes -200,00 / -200,00 with the same claim, so that it names where its original was.
+    storno = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 7, 15), out=True, reverses=late_payment.payment_id)
+    credits = credits_of([late_payment, storno])
+    assert shares(credits, storno) == {U2: '-200.00', U3: '-200.00'} and claims_of(credits, storno) == [(2026, 6), (2026, 6)]
+
+
+def test_a_credit_is_counted_under_its_claim_else_under_the_period_of_its_payment():
+    own = UnitCredit(U2, Decimal('10.00'))
+    claim = UnitCredit(U2, Decimal('10.00'), (2026, 6))
+    assert credit_key(own, 2026, 8) == (2026, 8) and credit_key(own, None, None) == (None, None)
+    assert credit_key(claim, None, None) == (2026, 6) and credit_key(claim, 2026, 8) == (2026, 6)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -478,30 +486,32 @@ from app.engine.unit_account import unit_account  # noqa: E402
 YEAR = (date(2026, 1, 1), date(2026, 12, 31))
 
 
-def levy(amount, month=6):
-    return ExpectedCharge(2026, month, 'SONDERZAHLUNG', Decimal(amount), due_date=date(2026, month, 1))
+def levy(amount, month=6, day=1):
+    return ExpectedCharge(2026, month, 'SONDERZAHLUNG', Decimal(amount), due_date=date(2026, month, day))
 
 
-def account_of(unit, payments, claims, *, soll=SOLL, held=HELD, mirror_the_service=True):
-    """The account of one unit as `PaymentService.unit_account` builds it: the credits the rule gives that unit, the mark of
-    those weighed by the open levy, and (like the service) neither a reversed payment nor its Storno."""
-    credits = credits_of(payments, soll=soll, held=held)
+def credit_inputs(unit, payments, credits, *, mirror_the_service=True):
+    """What `PaymentService.unit_account` hands the engine for one unit: its share of each payment, counted under its
+    `credit_key`, and (like the service) neither a reversed payment nor its Storno."""
     reversed_ids = {p.reverses_id for p in payments if p.reverses_id is not None}
-    inputs, open_levy = [], set()
+    inputs = []
     for p in payments:
         if mirror_the_service and (p.reverses_id is not None or p.payment_id in reversed_ids):
             continue
         mine = [credit for credit in credits[p.payment_id] if credit.unit_id == unit]
         amount = sum((credit.amount for credit in mine), Decimal('0.00'))
         if amount:
+            year, month = credit_key(mine[0], p.period_year, p.period_month)
             inputs.append(PaymentInput(
                 payment_id=p.payment_id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT',
-                amount=abs(amount), period_year=p.period_year, period_month=p.period_month, owner_profile_id=p.payer,
-                value_date=p.value_date))
-            if any(credit.by_open_levy for credit in mine):
-                open_levy.add(p.payment_id)
-    return unit_account(claims, inputs, [h for h in held if h.unit_id == unit], as_of=date(2026, 12, 31), period=YEAR,
-                        open_levy_credits=frozenset(open_levy))
+                amount=abs(amount), period_year=year, period_month=month, owner_profile_id=p.payer, value_date=p.value_date))
+    return inputs
+
+
+def account_of(unit, payments, claims, *, soll=SOLL, held=HELD, mirror_the_service=True):
+    """The account of one unit as `PaymentService.unit_account` builds it."""
+    inputs = credit_inputs(unit, payments, credits_of(payments, soll=soll, held=held), mirror_the_service=mirror_the_service)
+    return unit_account(claims, inputs, [h for h in held if h.unit_id == unit], as_of=date(2026, 12, 31), period=YEAR)
 
 
 def rows(account):
@@ -590,11 +600,333 @@ def test_with_two_levies_open_at_once_the_credit_stays_a_position_of_its_own_unt
                              (2026, 6, '200.00', '0.00', '200.00')]
 
 
-def test_a_credit_marked_as_weighed_by_the_open_levy_is_counted_only_under_a_claim_its_payer_owes():
-    # The levy of unit 3 (200,00 due 01.06.2026) is Bernd's. A credit of 200,00 of Dora, who never held the unit, even if it is
-    # marked, owes nothing there: the claim stays open with 200,00 and her 200,00 are a credit position of her own group.
+def test_a_credit_under_a_claim_its_payer_does_not_owe_is_a_credit_of_the_group_of_its_payer():
+    # The levy of unit 3 (200,00 due 01.06.2026) is Bernd's. A credit of 200,00 of Dora, who never held the unit, even under
+    # the key of that claim, owes nothing there: the claim stays open with 200,00 and her 200,00 are a credit of her own group.
     stranger = PaymentInput(payment_id=uuid.UUID(int=9001), payment_type='SONDERZAHLUNG', direction='IN', amount=Decimal('200.00'),
-                            period_year=None, period_month=None, owner_profile_id=DORA, value_date=date(2026, 7, 15))
-    account = unit_account([levy('200.00')], [stranger], [h for h in HELD if h.unit_id == U3], as_of=date(2026, 12, 31), period=YEAR,
-                           open_levy_credits=frozenset({stranger.payment_id}))
-    assert rows(account) == [(None, None, '0.00', '200.00', '-200.00'), (2026, 6, '200.00', '0.00', '200.00')]
+                            period_year=2026, period_month=6, owner_profile_id=DORA, value_date=date(2026, 7, 15))
+    account = unit_account([levy('200.00')], [stranger], [h for h in HELD if h.unit_id == U3], as_of=date(2026, 12, 31), period=YEAR)
+    assert rows(account) == [(2026, 6, '0.00', '200.00', '-200.00'), (2026, 6, '200.00', '0.00', '200.00')]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Which levy claim a payment without a period settles (review round 2 of PR #1162).
+#
+# One walk decides it: `credit_to_units` takes the payments in the order of their value dates, and the credit it weighs by the
+# levy its payer still has open says which levy that was. The account files the credit under exactly that claim and selects
+# nothing itself, so a second payment finds the first one's levy settled and settles the next.
+#
+# The world: levies of 1.000,00 EUR due 01.06. and 01.09.2026; by MEA each is Bernd 200,00 on unit 2, Bernd 200,00 on unit 3
+# and Carla 200,00 on unit 2. The claims of the accounts: unit 2 400,00 and unit 3 200,00 per levy.
+# ---------------------------------------------------------------------------------------------------------------------
+from app.engine.dunning import find_overdue_items  # noqa: E402
+
+AFTER = date(2026, 12, 1)  # every levy of the world is due by then
+
+
+def levy_rows(owner, unit, months=(6, 9), amount='200.00', day=1):
+    return [OwnSoll(owner, unit, KIND_LEVY, 2026, month, date(2026, month, day), Decimal(amount)) for month in months]
+
+
+def two_levies():
+    return levy_rows(BERND, U2) + levy_rows(BERND, U3) + levy_rows(CARLA, U2)
+
+
+def late(owner, amount, day, *, out=False, reverses=None):
+    """A Sonderzahlung without a period and without a unit."""
+    return pay(owner, 'SONDERZAHLUNG', amount, day, out=out, reverses=reverses)
+
+
+def overdue_levies(account, day=AFTER):
+    return [(item.period_year, item.period_month) for item in find_overdue_items(
+        account.open_items, day, grace_days=0, current_year=2026) if item.payment_type == 'SONDERZAHLUNG']
+
+
+def settled_rows(rows_of_unit, claim_amount):
+    return [(2026, 6, claim_amount, claim_amount, '0.00'), (2026, 9, claim_amount, claim_amount, '0.00')]
+
+
+def test_two_levies_paid_late_one_after_the_other_without_a_period_are_both_settled():
+    # Unit 3 has levies of 200,00 due 01.06. and 01.09.2026, owed by Bernd, who pays 200,00 on 15.07. and 200,00 on 15.10.,
+    # both without a period and without a unit. On 15.07. only the levy of June is due: it is the one open levy, 200,00 to
+    # unit 3 under June. On 15.10. the levies due are June 200,00 and September 200,00, of which June is paid: September is
+    # the one open levy, 200,00 under September. Unit 3: June Soll 200,00, Ist 200,00; September Soll 200,00, Ist 200,00; no
+    # row without a period, nothing open, nothing overdue (Fristenmonitor).
+    soll = levy_rows(BERND, U3)
+    payments = [late(BERND, '200.00', date(2026, 7, 15)), late(BERND, '200.00', date(2026, 10, 15))]
+    account = account_of(U3, payments, [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == settled_rows(None, '200.00')
+    assert account.balance == Decimal('0.00') and overdue_levies(account) == []
+    # After the first payment alone the levy of September is not paid, and only that one is open.
+    first = account_of(U3, payments[:1], [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(first) == [(2026, 6, '200.00', '200.00', '0.00'), (2026, 9, '200.00', '0.00', '200.00')]
+
+
+def test_the_two_late_levy_payments_of_both_co_owners_settle_the_levies_of_the_co_owned_unit_too():
+    # Bernd pays 400,00 and Carla 200,00 on 15.07., the same on 15.10., all without a period and without a unit. 15.07.:
+    # Bernd's open levy is June, 200 : 200 -> 200,00 / 200,00 under June; Carla's 200,00 go to unit 2 under June. 15.10.:
+    # June is paid for both, September is the one open levy of each: 200,00 / 200,00 and 200,00 under September.
+    # Unit 2: per levy Soll 400,00 = Ist 200,00 + 200,00; unit 3: per levy Soll 200,00 = Ist 200,00; no position of its own.
+    payments = [late(BERND, '400.00', date(2026, 7, 15)), late(CARLA, '200.00', date(2026, 7, 15)),
+                late(BERND, '400.00', date(2026, 10, 15)), late(CARLA, '200.00', date(2026, 10, 15))]
+    two = account_of(U2, payments, [levy('400.00', 6), levy('400.00', 9)], soll=two_levies())
+    three = account_of(U3, payments, [levy('200.00', 6), levy('200.00', 9)], soll=two_levies())
+    assert rows(two) == settled_rows(None, '400.00') and rows(three) == settled_rows(None, '200.00')
+    assert overdue_levies(two) == [] and overdue_levies(three) == []
+
+
+def test_carla_alone_paying_the_levies_of_the_co_owned_unit_one_after_the_other_settles_her_part_of_each():
+    # Carla pays 200,00 on 15.07. and 200,00 on 15.10. without a period; Bernd pays nothing. Her open levy is June on 15.07.
+    # and September on 15.10. (June paid): unit 2 June Ist 200,00 of 400,00, September Ist 200,00 of 400,00; no row without a
+    # period; both levies are open with Bernd's part, 200,00 each.
+    payments = [late(CARLA, '200.00', date(2026, 7, 15)), late(CARLA, '200.00', date(2026, 10, 15))]
+    account = account_of(U2, payments, [levy('400.00', 6), levy('400.00', 9)], soll=two_levies())
+    assert rows(account) == [(2026, 6, '400.00', '200.00', '200.00'), (2026, 9, '400.00', '200.00', '200.00')]
+
+
+def test_the_walk_takes_the_payments_by_value_date_whatever_the_order_of_booking():
+    # The payment of 15.10. is booked before the one of 15.07. By value date the one of 15.07. comes first and settles June,
+    # the one of 15.10. then finds only September open: the same accounts as when booked in order. Taken by booking, the
+    # payment of 15.10. would find June and September both open (several levies open, a position of its own) and the
+    # payment of 15.07. would find June paid by nobody.
+    october = late(BERND, '200.00', date(2026, 10, 15))
+    july = late(BERND, '200.00', date(2026, 7, 15))
+    account = account_of(U3, [october, july], [levy('200.00', 6), levy('200.00', 9)], soll=levy_rows(BERND, U3))
+    assert rows(account) == settled_rows(None, '200.00') and overdue_levies(account) == []
+
+
+def test_the_storno_of_the_first_late_payment_leaves_the_second_one_without_a_claim_to_settle():
+    # Bernd's payments of 200,00 on 15.07. (June) and 15.10. (September) are both counted; then the one of 15.07. is reversed.
+    # A reversed payment and its Storno count for nothing in the walk, so it is as if the payment of 15.07. never happened:
+    # on 15.10. the levies of June and September are both due and both open, and 200,00 do not say which of the two they pay
+    # (the owner's open question). The payment of 15.10. is therefore a position of its own again and both levies are open
+    # with 200,00: June, which the reversal opened again, and September, which lost its payment with it.
+    soll = levy_rows(BERND, U3)
+    first = late(BERND, '200.00', date(2026, 7, 15))
+    second = late(BERND, '200.00', date(2026, 10, 15))
+    storno = late(BERND, '200.00', date(2026, 7, 15), out=True, reverses=first.payment_id)
+    account = account_of(U3, [first, second, storno], [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == [(None, None, '0.00', '200.00', '-200.00'), (2026, 6, '200.00', '0.00', '200.00'),
+                             (2026, 9, '200.00', '0.00', '200.00')]
+    assert overdue_levies(account) == [(2026, 6), (2026, 9)]
+
+
+def test_the_storno_of_the_last_late_payment_opens_the_last_levy_again_and_leaves_the_first_settled():
+    # The payment of 15.10. is reversed: the walk sees the payment of 15.07. alone, June stays settled by it, September is
+    # open again with exactly 200,00.
+    soll = levy_rows(BERND, U3)
+    first = late(BERND, '200.00', date(2026, 7, 15))
+    second = late(BERND, '200.00', date(2026, 10, 15))
+    storno = late(BERND, '200.00', date(2026, 10, 15), out=True, reverses=second.payment_id)
+    account = account_of(U3, [first, second, storno], [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == [(2026, 6, '200.00', '200.00', '0.00'), (2026, 9, '200.00', '0.00', '200.00')]
+    assert overdue_levies(account) == [(2026, 9)]
+
+
+def test_a_replacement_booked_with_the_value_date_of_the_reversed_payment_settles_both_levies_again():
+    # The payment of 15.07. is reversed and booked again with the same value date: the walk sees the payment of 15.07. and the
+    # one of 15.10. exactly as before the reversal, June and September are settled.
+    soll = levy_rows(BERND, U3)
+    first = late(BERND, '200.00', date(2026, 7, 15))
+    second = late(BERND, '200.00', date(2026, 10, 15))
+    storno = late(BERND, '200.00', date(2026, 7, 15), out=True, reverses=first.payment_id)
+    again = late(BERND, '200.00', date(2026, 7, 15))
+    account = account_of(U3, [first, second, storno, again], [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == settled_rows(None, '200.00')
+
+
+def test_a_replacement_dated_after_the_second_payment_finds_both_levies_open_and_stays_a_position_of_its_own():
+    # The payment of 15.07. is reversed and replaced on 20.10. By value date the walk takes 15.10. first: June and September
+    # are both open, a position of its own (nothing says which one 200,00 pay); on 20.10. both are still open (a position of
+    # its own settles nothing), so the replacement is one too. Both levies stay open with 200,00 and two credits of 200,00
+    # lie beside them: the owner's open question (A: the oldest first would settle June and September).
+    soll = levy_rows(BERND, U3)
+    first = late(BERND, '200.00', date(2026, 7, 15))
+    second = late(BERND, '200.00', date(2026, 10, 15))
+    storno = late(BERND, '200.00', date(2026, 7, 15), out=True, reverses=first.payment_id)
+    again = late(BERND, '200.00', date(2026, 10, 20))
+    account = account_of(U3, [first, second, storno, again], [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == [(None, None, '0.00', '400.00', '-400.00'), (2026, 6, '200.00', '0.00', '200.00'),
+                             (2026, 9, '200.00', '0.00', '200.00')]
+
+
+def test_two_levies_due_in_the_same_month_are_one_claim_whose_older_part_is_paid_first():
+    # Levies of 200,00 due 01.06. and 20.06.2026 (Bernd, unit 3) are claims of the same month: the account keys by month and
+    # matches the oldest due first. On 25.07. both are due and unpaid: one claim (June) is open, 200,00 under June pay the
+    # levy of 01.06.; on 15.08. 200,00 of the claim are open and the second 200,00 under June pay the levy of 20.06.
+    soll = [OwnSoll(BERND, U3, KIND_LEVY, 2026, 6, date(2026, 6, 1), Decimal('200.00')),
+            OwnSoll(BERND, U3, KIND_LEVY, 2026, 6, date(2026, 6, 20), Decimal('200.00'))]
+    claims = [levy('200.00', 6, 1), levy('200.00', 6, 20)]
+    first = late(BERND, '200.00', date(2026, 7, 25))
+    one = account_of(U3, [first], claims, soll=soll)
+    assert [(i.item.due_date, str(i.item.ist), str(i.item.open_amount)) for i in one.items] == [
+        (date(2026, 6, 1), '200.00', '0.00'), (date(2026, 6, 20), '0.00', '200.00')]
+    both = account_of(U3, [first, late(BERND, '200.00', date(2026, 8, 15))], claims, soll=soll)
+    assert [(i.item.due_date, str(i.item.ist), str(i.item.open_amount)) for i in both.items] == [
+        (date(2026, 6, 1), '200.00', '0.00'), (date(2026, 6, 20), '200.00', '0.00')]
+
+
+def test_a_payment_with_a_period_settles_its_levy_first_and_the_late_one_without_a_period_settles_the_other():
+    # Bernd pays 200,00 for June with its period (10.06.), then 200,00 on 15.10. without a period. On 15.10. June is paid by
+    # the payment with its period, so September is the one open levy: both settled, no row without a period.
+    soll = levy_rows(BERND, U3)
+    june = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 6, 10), year=2026, month=6)
+    october = late(BERND, '200.00', date(2026, 10, 15))
+    account = account_of(U3, [june, october], [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == settled_rows(None, '200.00')
+
+
+def test_a_levy_paid_ahead_with_its_period_leaves_the_other_levy_to_the_late_payment_without_a_period():
+    # Bernd pays the levy of 01.09. ahead on 05.08. with the period 2026/09 (200,00); on 15.10. he pays 200,00 without a
+    # period. Both levies are due then, September is paid, June is the one open levy: June is settled by the late payment.
+    soll = levy_rows(BERND, U3)
+    september = pay(BERND, 'SONDERZAHLUNG', '200.00', date(2026, 8, 5), year=2026, month=9)
+    october = late(BERND, '200.00', date(2026, 10, 15))
+    account = account_of(U3, [september, october], [levy('200.00', 6), levy('200.00', 9)], soll=soll)
+    assert rows(account) == settled_rows(None, '200.00')
+
+
+def test_a_levy_due_on_the_value_date_settles_its_claim_and_one_due_the_day_after_does_not():
+    # 400,00 dated 01.06.2026 with the period July (no levy due in July): the levy due that very day is already open, 200,00 /
+    # 200,00, under June: unit 3 June Soll 200,00, Ist 200,00. Dated 31.05. the levy is not due yet, the 400,00 go by MEA
+    # 266,67 / 133,33 and stay credits under their own period July: June is open with 200,00, July holds -133,33 on unit 3.
+    on_the_day = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 6, 1), year=2026, month=7)
+    day_before = pay(BERND, 'SONDERZAHLUNG', '400.00', date(2026, 5, 31), year=2026, month=7)
+    assert rows(account_of(U3, [on_the_day], [levy('200.00')])) == [(2026, 6, '200.00', '200.00', '0.00')]
+    assert rows(account_of(U3, [day_before], [levy('200.00')])) == [
+        (2026, 6, '200.00', '0.00', '200.00'), (2026, 7, '0.00', '133.33', '-133.33')]
+
+
+def test_an_open_amount_that_comes_only_from_a_refund_names_no_claim():
+    # Bernd's levy of 01.06. on unit 3 (200,00) is settled by his 200,00 of 15.07. (claim June). His refund of 90,00 on 20.07.
+    # finds nothing open and goes by MEA 400 : 200: -60,00 / -30,00, a credit position of its own. On 25.07. his open levy is
+    # 200,00 - (200,00 - 30,00) = 30,00 for the units' pool, but no claim is open on unit 3 (June is paid): his 100,00 go to
+    # unit 3 (the only unit with an open levy) and name no claim, they stay a position of its own.
+    soll = levy_rows(BERND, U3, months=(6,))
+    paid = late(BERND, '200.00', date(2026, 7, 15))
+    refund = late(BERND, '90.00', date(2026, 7, 20), out=True)
+    again = late(BERND, '100.00', date(2026, 7, 25))
+    credits = credits_of([paid, refund, again], soll=soll)
+    assert claims_of(credits, paid) == [(2026, 6)] and shares(credits, refund) == {U2: '-60.00', U3: '-30.00'}
+    assert shares(credits, again) == {U3: '100.00'} and claims_of(credits, again) == [None]
+
+
+def test_a_payment_that_covers_two_open_levies_in_full_stays_a_position_of_its_own_until_the_owner_decides():
+    # The owner's question in its sharpest form: levies of 200,00 due 01.03. and 01.06. (Bernd, unit 3) are both open and
+    # 400,00 on 15.07. cover both in full. No rule of the issue or of the owner decision says that this settles them, so
+    # nothing is guessed: a credit of 400,00 of its own beside both open levies (option A would settle both, B leaves it).
+    soll = [OwnSoll(BERND, U3, KIND_LEVY, 2026, 3, date(2026, 3, 1), Decimal('200.00')),
+            OwnSoll(BERND, U3, KIND_LEVY, 2026, 6, date(2026, 6, 1), Decimal('200.00'))]
+    account = account_of(U3, [late(BERND, '400.00', date(2026, 7, 15))], [levy('200.00', 3), levy('200.00', 6)], soll=soll)
+    assert rows(account) == [(None, None, '0.00', '400.00', '-400.00'), (2026, 3, '200.00', '0.00', '200.00'),
+                             (2026, 6, '200.00', '0.00', '200.00')]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Random sequences: the walk and the account never disagree about which claim a credit settles.
+# ---------------------------------------------------------------------------------------------------------------------
+def random_world(rng):
+    """Unit 2 of Bernd and Carla; unit 3 of Bernd, of Carla or of both; one to three levies per unit (two may fall in the same
+    month), each owed by every owner of the unit with an amount of his own; a Hausgeld Soll of 20,00 per owner and month."""
+    owners_of = {U2: [BERND, CARLA], U3: rng.choice([[BERND], [CARLA], [BERND, CARLA]])}
+    held = [OwnerPeriodInput(unit, owner, START, None, Decimal(100 // len(owners))) for unit, owners in owners_of.items()
+            for owner in owners]
+    soll, claims = [], {unit: [] for unit in owners_of}
+    for unit, owners in owners_of.items():
+        for _ in range(rng.randint(1, 3)):
+            due = date(2026, rng.randint(1, 12), rng.randint(1, 28))
+            amounts = {owner: (Decimal(rng.randint(5_000, 40_000)) / 100).quantize(Decimal('0.01')) for owner in owners}
+            soll += [OwnSoll(owner, unit, KIND_LEVY, 2026, due.month, due, amount) for owner, amount in amounts.items()]
+            claims[unit].append(ExpectedCharge(2026, due.month, 'SONDERZAHLUNG', sum(amounts.values()), due_date=due))
+        for month in range(1, 13):
+            due = date(2026, month, 2)
+            soll += [OwnSoll(owner, unit, KIND_HAUSGELD, 2026, month, due, Decimal('20.00')) for owner in owners]
+            claims[unit].append(ExpectedCharge(2026, month, 'HAUSGELD_VORSCHUSS', Decimal('20.00') * len(owners), due_date=due))
+    return held, soll, claims, owners_of
+
+
+def random_payments(rng, soll, owners_of):
+    """Two to nine owner payments, most of them a Sonderzahlung, most of them without a period and without a unit; a fifth of
+    them reversed by a Storno. The amount is often what a payer owes of a levy, so that equal and covering amounts occur."""
+    payments = []
+    for _ in range(rng.randint(2, 9)):
+        payer = rng.choice([BERND, CARLA])
+        own_levies = [row.amount for row in soll if row.owner_id == payer and row.kind == KIND_LEVY]
+        amount = rng.choice(own_levies + [sum(rng.sample(own_levies, k=min(2, len(own_levies))), Decimal('0.00'))]) \
+            if own_levies and rng.random() < .5 else (Decimal(rng.randint(1, 80_000)) / 100).quantize(Decimal('0.01'))
+        kind = rng.choice(['SONDERZAHLUNG'] * 3 + ['HAUSGELD_VORSCHUSS'])
+        day = date(2026, rng.randint(1, 12), rng.randint(1, 28))
+        year, month = (2026, rng.randint(1, 12)) if rng.random() < .25 else (None, None)
+        unit = rng.choice([u for u, owners in owners_of.items() if payer in owners]) if rng.random() < .1 else None
+        out = rng.random() < .1
+        payment = pay(payer, kind, str(amount), day, year=year, month=month, unit=unit, out=out)
+        payments.append(payment)
+        if rng.random() < .2:
+            payments.append(pay(payer, kind, str(amount), day, year=year, month=month, unit=unit, out=not out,
+                                reverses=payment.payment_id))
+    return payments
+
+
+def test_the_walk_and_the_account_agree_on_the_claim_of_every_credit_over_random_sequences():
+    rng = random.Random(20261208)
+    marked_credits = 0
+    for _ in range(300):
+        held, soll, claims, owners_of = random_world(rng)
+        payments = random_payments(rng, soll, owners_of)
+        credits = credit_to_units(payments, soll, held, MEA)
+        reversed_ids = {p.reverses_id for p in payments if p.reverses_id is not None}
+        counted = [p for p in payments if p.reverses_id is None and p.payment_id not in reversed_ids]
+        walk = sorted(counted, key=lambda p: (p.value_date, p.booked_at, p.payment_id))
+
+        # Every payment is credited to the cent, a Storno is its original negated unit for unit, and the order in which the
+        # payments are handed over changes nothing.
+        for p in payments:
+            assert sum((c.amount for c in credits[p.payment_id]), Decimal('0.00')) == p.signed_amount
+            if p.reverses_id is not None:
+                assert credits[p.payment_id] == tuple(
+                    UnitCredit(c.unit_id, -c.amount, c.levy_claim) for c in credits[p.reverses_id])
+        shuffled = payments[:]
+        rng.shuffle(shuffled)
+        assert credit_to_units(shuffled, soll, held, MEA) == credits
+
+        def due_of(payer, unit, claim, day):
+            return sum((row.amount for row in soll if (row.owner_id, row.unit_id, row.kind) == (payer, unit, KIND_LEVY)
+                        and (row.due_date.year, row.due_date.month) == claim and row.due_date <= day), Decimal('0.00'))
+
+        def paid_of(payer, unit, claim, before):
+            return sum((c.amount for q in before if q.payer == payer and q.payment_type == 'SONDERZAHLUNG'
+                        for c in credits[q.payment_id]
+                        if c.unit_id == unit and (c.levy_claim or (q.period_year, q.period_month)) == claim), Decimal('0.00'))
+
+        # A claim is named only while it was the one levy claim its payer had open on that unit.
+        for index, p in enumerate(walk):
+            for c in credits[p.payment_id]:
+                if c.levy_claim is None:
+                    continue
+                marked_credits += 1
+                open_claims = {(row.due_date.year, row.due_date.month) for row in soll
+                               if (row.owner_id, row.unit_id, row.kind) == (p.payer, c.unit_id, KIND_LEVY) and row.due_date <= p.value_date
+                               and due_of(p.payer, c.unit_id, (row.due_date.year, row.due_date.month), p.value_date)
+                               > paid_of(p.payer, c.unit_id, (row.due_date.year, row.due_date.month), walk[:index])}
+                assert open_claims == {c.levy_claim}
+
+        for unit in owners_of:
+            credited = [(p, c) for p in counted for c in credits[p.payment_id] if c.unit_id == unit]
+            account = unit_account(claims[unit], credit_inputs(unit, payments, credits),
+                                   [h for h in held if h.unit_id == unit], as_of=date(2026, 12, 31), period=YEAR)
+            # The positions add up to the claims less the payments credited to the unit.
+            assert account.soll_total == sum((charge.amount for charge in claims[unit]), Decimal('0.00'))
+            assert account.ist_total == sum((c.amount for _, c in credited), Decimal('0.00'))
+            assert account.balance == account.soll_total - account.ist_total
+            assert sum((entry.item.open_amount for entry in account.items), Decimal('0.00')) == account.balance
+            # Each credit sits under exactly the key it names: its claim, else its own period; none under a claim it did not
+            # name, so no claim shows open what a credit weighed by it paid, and none of them lies in a position of its own.
+            expected, shown = {}, {}
+            for p, c in credited:
+                key = (*(c.levy_claim or (p.period_year, p.period_month)), p.payment_type)
+                expected[key] = expected.get(key, Decimal('0.00')) + c.amount
+            for entry in account.items:
+                key = (entry.item.period_year, entry.item.period_month, entry.item.payment_type)
+                shown[key] = shown.get(key, Decimal('0.00')) + entry.item.ist
+            assert {k: v for k, v in shown.items() if v} == {k: v for k, v in expected.items() if v}
+    assert marked_credits > 150  # the sequences do reach the rule under test

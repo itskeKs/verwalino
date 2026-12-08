@@ -42,7 +42,7 @@ from app.engine.payment_transition import (
 )
 from app.engine.rounding import distribute_amount
 from app.engine.unit_account import (
-    KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitAccount, UnitCredit, UnitCreditError, credit_to_units,
+    KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitAccount, UnitCredit, UnitCreditError, credit_key, credit_to_units,
     unit_account as engine_unit_account, unit_expected_charges,
 )
 from app.engine.mietkonto import (
@@ -1057,23 +1057,24 @@ class PaymentService:
                                    amount=amount, due_date=due) for due, amount in sorted(levies.values())]
 
         credited = []
-        open_levy: set[uuid.UUID] = set()
         for payment_id, shares in basis.credits.items():
             payment = basis.payments[payment_id]
             mine = [share for share in shares if share.unit_id == unit.id]
             amount = sum((share.amount for share in mine), Decimal('0.00'))
             if amount and payment.reversed_by_id is None and payment.reverses_id is None:
-                credited.append((payment, amount))
-                if any(share.by_open_levy for share in mine):
-                    open_levy.add(payment.id)
-        counted = {p.id for p in self._scope_payments_to_period([p for p, _ in credited], period_start, period_end)}
-        credits = [PaymentInput(
-            payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
-            period_year=p.period_year, period_month=p.period_month, owner_profile_id=p.owner_profile_id,
-            value_date=p.value_date) for p, amount in credited if p.id in counted]
+                credited.append((payment, amount, mine[0]))
+        counted = {p.id for p in self._scope_payments_to_period([p for p, _, _ in credited], period_start, period_end)}
+        credits = []
+        for p, amount, share in credited:
+            if p.id in counted:
+                # Counted under the claim `credit_to_units` weighed it by, else under its own period (`credit_key`).
+                year, month = credit_key(share, p.period_year, p.period_month)
+                credits.append(PaymentInput(
+                    payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
+                    period_year=year, period_month=month, owner_profile_id=p.owner_profile_id, value_date=p.value_date))
         account = engine_unit_account(
             charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of or date.today(),
-            period=(period_start, period_end), open_levy_credits=frozenset(open_levy))
+            period=(period_start, period_end))
         await self._require_owner_profiles_readable(
             {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
         return account

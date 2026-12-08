@@ -56,6 +56,33 @@ Feature: The Hausgeld account is kept per unit
     And the account holds no credit that names no period
     And the Fristenmonitor of 20 July 2026 counts two overdue items fewer
 
+  Scenario: Two levies paid late one after the other without a period are both settled
+    Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
+    And a second special levy of 1000 euros due on 1 September 2026 is allocated by MEA
+    And the Fristenmonitor of 20 October 2026 counts its overdue items
+    And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
+    And Bernd Brandt paid 400 euros Sonderzahlung on 15 October 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
+    When the manager opens the Hausgeld account of unit 3 from 1 January to 31 December 2026
+    Then both levies of the account are settled with 200 euros
+    And the account holds no credit that names no period
+    When the manager opens the Hausgeld account of unit 2 from 1 January to 31 December 2026
+    Then both levies of the account are settled with 400 euros
+    And the account holds no credit that names no period
+    And the Fristenmonitor of 20 October 2026 counts four overdue items fewer
+
+  Scenario: Two levies paid late are settled whatever the order in which the payments were booked
+    Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
+    And a second special levy of 1000 euros due on 1 September 2026 is allocated by MEA
+    And the Fristenmonitor of 20 October 2026 counts its overdue items
+    And Bernd Brandt paid 400 euros Sonderzahlung on 15 October 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
+    And Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt paid 200 euros the same way
+    When the manager opens the Hausgeld account of unit 3 from 1 January to 31 December 2026
+    Then both levies of the account are settled with 200 euros
+    And the account holds no credit that names no period
+    When the manager opens the Hausgeld account of unit 2 from 1 January to 31 December 2026
+    Then both levies of the account are settled with 400 euros
+    And the Fristenmonitor of 20 October 2026 counts four overdue items fewer
+
   Scenario: A levy payment without a period that is larger than the open levy leaves the surplus as a credit on the levy
     Given a special levy of 1000 euros due on 1 June 2026 is allocated by MEA
     And Bernd Brandt paid 500 euros Sonderzahlung on 15 July 2026 without a period and without a unit

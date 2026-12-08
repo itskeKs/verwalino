@@ -11,6 +11,15 @@ from tests.financial_coverage_helpers import attest_fixture
 scenarios(str(Path(__file__).resolve().parents[3] / 'features/weg_unit_account.feature'))
 
 ORGANIZATION = 'Verwaltung Alpha'
+MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November',
+          'December']
+COUNTS = {'two': 2, 'four': 4}
+
+
+def iso(text, default_year=2026):
+    """"15 July 2026" (the year may be left out) as 2026-07-15."""
+    day, month, *year = text.split()
+    return f"{int(year[0]) if year else default_year}-{MONTHS.index(month) + 1:02d}-{int(day):02d}"
 
 
 @given('a WEG where Anna Albers owns unit 1, Bernd Brandt and Carla Brandt own unit 2 together and Bernd Brandt owns '
@@ -89,8 +98,8 @@ def paid_and_reversed(world, weg):
     assert answer.status_code == 201, world.describe_response()
 
 
-@given('a special levy of 1000 euros due on 1 June 2026 is allocated by MEA')
-def levy(world, weg):
+def special_levy(world, weg, due_date):
+    """A levy of 1.000,00 EUR by MEA with its own meeting and Beschluss."""
     meeting = create(world, '/api/meetings', {'property_id': weg['property'], 'meeting_date': '2026-05-15',
         'meeting_type': 'ORDENTLICH', 'location': 'Gemeinschaftsraum Gartenstraße 5'})
     for title in ('Begrüßung', 'Bericht der Verwaltung', 'Dachreparatur'):
@@ -101,7 +110,17 @@ def levy(world, weg):
         'votes_yes': 2, 'votes_no': 0, 'votes_abstain': 0, 'result': 'ANGENOMMEN'})
     create(world, f"/api/meetings/resolutions/{resolution['id']}/register", {})
     create(world, '/api/special-levies', {'property_id': weg['property'], 'accounting_scope_id': weg['scope'],
-        'amount': '1000.00', 'due_date': '2026-06-01', 'resolution_id': resolution['id']})
+        'amount': '1000.00', 'due_date': due_date, 'resolution_id': resolution['id']})
+
+
+@given('a special levy of 1000 euros due on 1 June 2026 is allocated by MEA')
+def levy(world, weg):
+    special_levy(world, weg, '2026-06-01')
+
+
+@given('a second special levy of 1000 euros due on 1 September 2026 is allocated by MEA')
+def second_levy(world, weg):
+    special_levy(world, weg, '2026-09-01')
 
 
 @given('Bernd Brandt paid 400 euros Sonderzahlung for June 2026 without a unit and Carla Brandt paid 200 euros')
@@ -115,11 +134,11 @@ def levy_paid_late_by_bernd(world, weg):
     book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
 
 
-@given('Bernd Brandt paid 400 euros Sonderzahlung on 15 July 2026 without a period and without a unit and Carla Brandt '
-       'paid 200 euros the same way')
-def levy_paid_late(world, weg):
-    book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
-    book(world, weg, 'Carla Brandt', '200.00', payment_type='SONDERZAHLUNG', value_date='2026-07-15')
+@given(parsers.parse('Bernd Brandt paid 400 euros Sonderzahlung on {day} without a period and without a unit and Carla Brandt '
+                     'paid 200 euros the same way'))
+def levy_paid_late(world, weg, day):
+    book(world, weg, 'Bernd Brandt', '400.00', payment_type='SONDERZAHLUNG', value_date=iso(day))
+    book(world, weg, 'Carla Brandt', '200.00', payment_type='SONDERZAHLUNG', value_date=iso(day))
 
 
 @given('Bernd Brandt paid 500 euros Sonderzahlung on 15 July 2026 without a period and without a unit')
@@ -143,20 +162,14 @@ def overdue_items(world, weg, day):
     return 0 if row['status'] == 'OK' else int(row['detail'].split()[0])
 
 
-@given('the Fristenmonitor of 20 July 2026 counts its overdue items', target_fixture='overdue_before')
-def overdue_before(world, weg):
-    return overdue_items(world, weg, '2026-07-20')
+@given(parsers.parse('the Fristenmonitor of {day} counts its overdue items'), target_fixture='overdue_before')
+def overdue_before(world, weg, day):
+    return overdue_items(world, weg, iso(day))
 
 
 @when(parsers.parse('the manager opens the Hausgeld account of unit {unit} from {start} to {end}'), target_fixture='account')
 def open_account(world, weg, unit, start, end):
-    def parse(text, default_year):
-        names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
-                 'November', 'December']
-        day, month, *year = text.split()
-        return f"{int(year[0]) if year else default_year}-{names.index(month) + 1:02d}-{int(day):02d}"
-
-    first, last = parse(start, 2026), parse(end, 2026)
+    first, last = iso(start), iso(end)
     answer = world.act('GET', f"/api/payments/mietkonto/unit/{weg['units'][unit]}", params={
         'period_start': first, 'period_end': last, 'economic_plan_id': weg['plan'], 'accounting_scope_id': weg['scope'],
         'as_of': '2026-12-31'})
@@ -236,11 +249,18 @@ def levy_open(account):
     assert [(item['soll'], item['ist'], item['open_amount']) for item in levies] == [('200.00', '0.00', '200.00')]
 
 
-@then('the Fristenmonitor of 20 July 2026 counts two overdue items fewer')
-def overdue_after(world, weg, overdue_before):
-    # The levy of unit 2 and the levy of unit 3 are settled; the levy of unit 1 (Anna Albers) and every month of Hausgeld stay.
-    assert overdue_before > 2
-    assert overdue_items(world, weg, '2026-07-20') == overdue_before - 2
+@then(parsers.parse('the Fristenmonitor of {day} counts {count} overdue items fewer'))
+def overdue_after(world, weg, overdue_before, day, count):
+    # The levies of the units 2 and 3 are settled; the levy of unit 1 (Anna Albers) and every month of Hausgeld stay.
+    assert overdue_before > COUNTS[count]
+    assert overdue_items(world, weg, iso(day)) == overdue_before - COUNTS[count]
+
+
+@then(parsers.parse('both levies of the account are settled with {amount} euros'))
+def both_levies_settled(account, amount):
+    levies = [item for item in account['open_items'] if item['payment_type'] == 'SONDERZAHLUNG']
+    assert [(item['period_month'], item['soll'], item['ist'], item['open_amount']) for item in levies] == [
+        (6, f'{amount}.00', f'{amount}.00', '0.00'), (9, f'{amount}.00', f'{amount}.00', '0.00')]
 
 
 @given(parsers.parse('Bernd Brandt transferred 60 euros on 2 March 2026 for "{purpose}"'), target_fixture='line')
