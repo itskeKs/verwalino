@@ -328,7 +328,7 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `infra/docker-compose.site.yml`, `infra/Caddyfile.site` | optional hosted site network/hardening and public Caddy import; [runbook](docs/operations/website-hosting.md) |
 | `install.sh` | one-command release installer; checksum/signature checks and digest-pinned portable init/start |
 | `scripts/build-release-bundle.sh` | shared flat release payload/checksum assembly for releases and the install matrix |
-| `scripts/install-scenarios.sh` | four install journeys on disposable VMs; JSON/Markdown reports and failure artifacts |
+| `scripts/install-scenarios.sh` | five install journeys on disposable VMs, the last one a backup and restore; JSON/Markdown reports and failure artifacts |
 | `scripts/test-install.py`, `scripts/test-self-host.py`, `scripts/test-install-scenarios.py` | installer, portable stack and scenario-report contracts; fake downloads/Docker, no database |
 | `scripts/acceptance-env.sh`, `scripts/test-acceptance-env.py` | per-PR acceptance instance of a commit on the shared test database (start, organization, erase, stop); fake uv/npm/Alembic/app contracts, no database ([acceptance](docs/acceptance/README.md#where-a-run-happens)) |
 | `.github/workflows/release-image.yaml` | stable tags only: publishes/signs release platforms and installer assets |

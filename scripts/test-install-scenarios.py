@@ -22,10 +22,10 @@ RELEASE_TARGET = next(ast.literal_eval(node.value) for node in ast.parse(
                                             for target in node.targets))
 DIGEST = "sha256:" + "a" * 64
 NAMES = ["Fresh install reaches setup", "Second run is harmless",
-         "Busy port is refused", "Restart keeps data"]
+         "Busy port is refused", "Restart keeps data", "Restore returns to the backup"]
 
 SHIM = r'''
-import hashlib, json, os, pathlib, signal, socket, sys, time
+import hashlib, json, os, pathlib, signal, socket, sys, tarfile, time
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 base = pathlib.Path(os.environ["MATRIX_TEST_STATE"])
 state_file = base / "state.json"
@@ -34,6 +34,39 @@ with (base / "calls.jsonl").open("a") as log:
     log.write(json.dumps([name, args]) + "\n")
 def save():
     state_file.write_text(json.dumps(state))
+def databases():
+    # The fake database server: databases by name, each holding the administrators created in it.
+    return state.setdefault("databases", {"hausverwaltung": {"admins": {}}})
+def archive_step(args):
+    # python -m app.selfhost_backup as the image runs it, on the directory mounted as /backup. The archive
+    # is a real tar of dump, documents and manifest; only the document bytes are synthetic.
+    mount = pathlib.Path(args[args.index("--volume") + 1].rsplit(":", 1)[0])
+    after = args.index("app") + 1
+    if args[after] == "-c":
+        # A helper that hands the module's source over as a program: a file it reads and that a release does
+        # not ship comes out empty, and Python runs the empty program without producing an archive.
+        sys.exit(0 if not args[after + 1] else "Unexpected archive program")
+    action = args[after + 2]
+    if action == "target":
+        print(os.environ["MATRIX_RELEASE_TARGET"])
+    elif action == "pack":
+        schema, image, fingerprint = args[after + 3:after + 6]
+        (mount / "documents.tar.gz").write_bytes(b"synthetic documents")
+        (mount / "manifest.json").write_text(json.dumps({"format": "verwalino-selfhost", "schema_head": schema,
+                                                           "app_image": image, "config_fingerprint": fingerprint}))
+        with tarfile.open(mount / "archive.tar", "w") as archive:
+            for member in ("db.dump", "documents.tar.gz", "manifest.json"):
+                archive.add(mount / member, arcname=member, recursive=False)
+    elif action == "verify":
+        with tarfile.open(mount / "archive.tar") as archive:
+            manifest = json.load(archive.extractfile("manifest.json"))
+            (mount / "db.dump").write_bytes(archive.extractfile("db.dump").read())
+        print(manifest["schema_head"])
+    elif action in ("stage-documents", "swap-documents", "discard-documents"):
+        state[action] = state.get(action, 0) + 1
+        save()
+    elif action != "check-documents":
+        sys.exit("Unexpected archive action")
 if name == "nc" and "-z" in args:
     # The doctor probes a port; only the dummy listener below answers.
     try:
@@ -81,6 +114,8 @@ elif name == "docker":
         sys.exit("Unexpected Docker command")
     elif "logs" in args:
         print("synthetic compose logs")
+    elif "--entrypoint" in args:
+        archive_step(args)
     elif "ps" in args and "--format" in args:
         if state.get("running"):
             print("running|" + ("" if args[-1] == "caddy" else "healthy") + "|" + args[-1] + "-id")
@@ -90,14 +125,52 @@ elif name == "docker":
                 print("synthetic-app")
         else:
             print("synthetic status")
+    elif "pg_dump" in args:
+        sys.stdout.buffer.write(b"PGDMP" + json.dumps(databases()[args[args.index("-d") + 1]]).encode())
+    elif "pg_restore" in args:
+        dump = sys.stdin.buffer.read()
+        if not dump.startswith(b"PGDMP"):
+            sys.exit("pg_restore: error: input file does not appear to be a valid archive")
+        if "--list" not in args:
+            target = args[args.index("-d") + 1]
+            if target not in databases():
+                sys.exit("pg_restore: error: database does not exist")
+            databases()[target] = {"admins": {}} if os.environ.get("MATRIX_RESTORE_EMPTY") else json.loads(dump[5:])
+            save()
+    elif "createdb" in args:
+        databases()[args[-1]] = {"admins": {}}
+        save()
+    elif "dropdb" in args:
+        databases().pop(args[-1], None)
+        save()
     elif "psql" in args:
-        if any("SELECT count(*)" in arg for arg in args):
-            print("1" if state.get("admin") else "0")
+        sql = args[-1]
+        if sql.startswith("SELECT version_num FROM"):
+            print(os.environ["MATRIX_RELEASE_TARGET"])
+        elif sql.startswith("SELECT 1 FROM pg_database WHERE datname='"):
+            if sql.split("'")[1] in databases():
+                print("1")
+        elif sql.startswith("ALTER DATABASE "):
+            source, target = sql.split()[2], sql.split()[5]
+            moved = databases().pop(source)
+            if os.environ.get("MATRIX_RESTORE_KEEPS_CHANGES") and source == "hausverwaltung_restore":
+                # A restore that swaps nothing in: the live data stay as they were.
+                moved = databases().pop("hausverwaltung_previous")
+            databases()[target] = moved
+            save()
+        elif sql.startswith("DROP DATABASE "):
+            databases().pop(sql.split()[2], None)
+            save()
+        elif "SELECT count(*)" in sql:
+            print(len(databases()["hausverwaltung"]["admins"]))
         else:
             sys.stdin.read()
             print("t")
     elif "bootstrap" in args:
-        state["admin"] = hashlib.sha256(sys.stdin.readline().strip().encode()).hexdigest()
+        admins = databases()["hausverwaltung"]["admins"]
+        admins[args[args.index("--email") + 1]] = {
+            "hash": hashlib.sha256(sys.stdin.readline().strip().encode()).hexdigest(),
+            "user_id": f"user-{len(admins) + 1}", "organization_id": f"org-{len(admins) + 1}"}
         save()
     elif "stop" in args:
         if args[-1] != "app":
@@ -115,24 +188,46 @@ elif name == "curl":
     url = args[-1]
     if not state.get("running"):
         sys.exit(7)
+    status, body = 200, ""
     if url.endswith("/api/health/ready"):
-        print('{"status":"ready"}')
+        body = '{"status":"ready"}'
     elif url.endswith("/api/setup"):
-        print(os.environ.get("MATRIX_SETUP", '{"required":true}'))
+        body = os.environ.get("MATRIX_SETUP", '{"required":true}')
     elif url.endswith("/setup"):
-        print('<!doctype html><html><div id="root"></div></html>')
+        body = '<!doctype html><html><div id="root"></div></html>'
     elif url.endswith("/api/auth/login"):
-        body = json.loads(sys.stdin.read())
+        request = json.loads(sys.stdin.read())
         state["logins"] = state.get("logins", 0) + 1
         save()
         if (os.environ.get("MATRIX_FAIL_LOGIN") == str(state["logins"])
-                or (state["logins"] == 2 and state.get("recreations") != 1)
-                or hashlib.sha256(body["password"].encode()).hexdigest() != state.get("admin")):
+                or (state["logins"] == 2 and state.get("recreations") != 1)):
             sys.exit(22)
-        print('{"user_id":"test-user","organization_id":"test-org","role":"OWNER_ADMIN"}')
+        admin = databases()["hausverwaltung"]["admins"].get(request["email"])
+        if admin is None or hashlib.sha256(request["password"].encode()).hexdigest() != admin["hash"]:
+            status = 401
+        else:
+            body = json.dumps({"user_id": admin["user_id"], "organization_id": admin["organization_id"],
+                               "role": "OWNER_ADMIN"})
     else:
         sys.exit("Unexpected URL")
+    if "--write-out" in args:
+        print(status, end="")  # The body went to --output.
+    elif status >= 400 and "--fail" in args:
+        sys.exit(22)
+    else:
+        print(body)
 '''
+
+
+def scenario_tools():
+    """The tools the harness links into the PATH of its installer children, read from the harness itself."""
+    source = (ROOT / "scripts/install-scenarios.sh").read_text().split("<<'PY'\n", 1)[1].rsplit("\nPY\n", 1)[0]
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.For) and isinstance(node.iter, ast.Tuple):
+            names = [item.value for item in node.iter.elts if isinstance(item, ast.Constant)]
+            if "openssl" in names:
+                return names
+    raise AssertionError("install-scenarios.sh no longer lists the tools of its installer PATH")
 
 
 def process_group(pid):
@@ -149,9 +244,10 @@ class InstallScenarioTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.bin = self.base / "bin"
         self.bin.mkdir()
-        for name in ("awk", "bash", "cat", "chmod", "cp", "df", "dirname", "grep", "ln", "mkdir",
-                     "mktemp", "mv", "openssl", "rm", "rmdir", "sed", "shasum", "stat"):
-            (self.bin / name).symlink_to(shutil.which(name))
+        # The same tools as the harness gives its children: a helper that needs one more fails here, not only on a runner.
+        for name in scenario_tools():
+            if name not in ("docker", "curl", "nc") and (path := shutil.which(name)):
+                (self.bin / name).symlink_to(path)
         (self.bin / "python3").symlink_to(sys.executable)
         for name in ("docker", "curl", "nc"):
             path = self.bin / name
@@ -164,20 +260,33 @@ class InstallScenarioTests(unittest.TestCase):
         self.bundle = self.base / "bundle with spaces"
         self.report = self.base / "report with spaces"
 
-    def build_bundle(self):
-        result = run(["bash", str(ROOT / "scripts/build-release-bundle.sh"), str(self.bundle)],
+    def build_bundle(self, checkout=ROOT):
+        result = run(["bash", str(checkout / "scripts/build-release-bundle.sh"), str(self.bundle)],
                                 env=dict(self.env, DIGEST=DIGEST), capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         # Checkout bundles are unsigned; production release signing stays in its workflow.
         (self.bundle / "SHA256SUMS.sigstore.json").write_text("{}\n")
 
-    def scenario_command(self):
-        return ["bash", str(ROOT / "scripts/install-scenarios.sh"), "--bundle", str(self.bundle),
+    def scenario_command(self, checkout=ROOT):
+        return ["bash", str(checkout / "scripts/install-scenarios.sh"), "--bundle", str(self.bundle),
                 "--version", "v0.0.0", "--report", str(self.report)]
 
-    def run_scenarios(self):
-        self.build_bundle()
-        return run(self.scenario_command(), env=self.env, capture_output=True, text=True, timeout=30)
+    def run_scenarios(self, checkout=ROOT):
+        self.build_bundle(checkout)
+        return run(self.scenario_command(checkout), env=self.env, capture_output=True, text=True, timeout=60)
+
+    def scratch_checkout(self, **edits):
+        """A copy of the files the harness and the release payload come from, each edited as {path: (old, new)}."""
+        checkout = self.base / "scratch checkout"
+        for path in ("install.sh", ".env.example", "scripts/self-host.sh", "scripts/build-release-bundle.sh",
+                     "scripts/install-scenarios.sh", "infra/docker-compose.yml", "infra/Caddyfile", "infra/db/prod-init.sh"):
+            (checkout / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / path, checkout / path)
+        for path, (old, new) in edits.items():
+            text = (checkout / path).read_text()
+            self.assertIn(old, text, f"{path} no longer contains the text this contract edits")
+            (checkout / path).write_text(text.replace(old, new, 1))
+        return checkout
 
     def rows(self):
         report = json.loads((self.report / "scenarios.json").read_text())
@@ -231,7 +340,7 @@ class InstallScenarioTests(unittest.TestCase):
             marker = scratch / "doctor.json"
             env = dict(os.environ, TMPDIR=str(scratch), INSTALL_CONTRACT_BLOCK_DOCTOR=str(marker))
             command = [sys.executable, "-B", __file__,
-                       "InstallScenarioTests.test_four_scenarios_pass_with_reporter_compatible_steps_and_cleanup"]
+                       "InstallScenarioTests.test_five_scenarios_pass_with_reporter_compatible_steps_and_cleanup"]
             with (scratch / "runner.log").open("w") as output:
                 try:
                     # Give the nested suite time to stop its own group and
@@ -296,18 +405,19 @@ class InstallScenarioTests(unittest.TestCase):
                 runner.communicate(timeout=0.1)
         self.assert_doctor_stopped(doctor, docker, group)
 
-    def test_four_scenarios_pass_with_reporter_compatible_steps_and_cleanup(self):
+    def test_five_scenarios_pass_with_reporter_compatible_steps_and_cleanup(self):
         result = self.run_scenarios()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         rows = self.rows()
-        self.assertEqual([row["outcome"] for row in rows], ["passed"] * 4)
+        self.assertEqual([row["outcome"] for row in rows], ["passed"] * 5)
         for row in rows:
             self.assertTrue(row["steps"])
             self.assertTrue(all(step["outcome"] == "passed" for step in row["steps"]))
             self.assertIsNone(row["error"])
             self.assertEqual(row["artifacts"], [])
-        self.assertEqual(json.loads((self.base / "state.json").read_text())["logins"], 2)
         state = json.loads((self.base / "state.json").read_text())
+        # Before the restart, after it, the organization created after the backup (twice) and the first administrator.
+        self.assertEqual(state["logins"], 5)
         self.assertEqual(state["recreations"], 1)
         self.assertEqual(state["volume_checks"], 1)
         calls = [args for name, args in self.calls() if name == "docker"]
@@ -318,14 +428,85 @@ class InstallScenarioTests(unittest.TestCase):
                        "--filter", "label=com.docker.compose.volume=documents"], calls)
         self.assertTrue((self.base / "listener.stopped").exists())
         self.assertIn("Restart keeps data | passed", (self.report / "summary.md").read_text())
+        self.assertIn("Restore returns to the backup | passed", (self.report / "summary.md").read_text())
         self.assertNotIn("Setup token:", result.stdout + result.stderr)
         self.assert_cleaned()
+
+    def archive_actions(self, calls):
+        """The actions of the archive module, with the index of their call."""
+        return [(i, args[args.index("app.selfhost_backup") + 1]) for i, args in enumerate(calls)
+                if "app.selfhost_backup" in args]
+
+    def test_restore_follows_the_backup_and_replaces_what_came_after_it(self):
+        result = self.run_scenarios()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = [args for name, args in self.calls() if name == "docker"]
+        actions = self.archive_actions(calls)
+        first = lambda action: next(i for i, name in actions if name == action)
+        later = next(i for i, args in enumerate(calls) if "bootstrap" in args and "later@example.org" in args)
+        dump = next(i for i, args in enumerate(calls) if "pg_dump" in args)
+        restored = next(i for i, args in enumerate(calls) if "pg_restore" in args and "--list" not in args)
+        # The backup comes first, then the change, then a stopped installation is restored and started again.
+        self.assertLess(first("pack"), later)
+        self.assertLess(dump, first("pack"))
+        self.assertTrue(any(args[-1] == "stop" for args in calls[later:restored]), "the restore needs a stopped installation")
+        self.assertLess(later, first("verify"))
+        self.assertLess(first("verify"), restored)
+        self.assertLess(restored, first("swap-documents"))
+        self.assertTrue(any("up" in args and args[-1] == "app" for args in calls[restored:]))
+        # The administrator created after the backup is gone; the first one is back with its own identity.
+        admins = json.loads((self.base / "state.json").read_text())["databases"]["hausverwaltung"]["admins"]
+        self.assertEqual(list(admins), ["install@example.org"])
+        self.assertEqual(admins["install@example.org"]["user_id"], "user-1")
+        self.assertNotIn("hausverwaltung_previous", json.loads((self.base / "state.json").read_text())["databases"])
+
+    def failed_step(self, row):
+        failed = [step for step in row["steps"] if step["outcome"] == "failed"]
+        self.assertEqual(len(failed), 1, row["steps"])
+        return failed[0]
+
+    def assert_restore_scenario_fails(self, result, step, error_type, message=""):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        rows = self.rows()
+        self.assertEqual([row["outcome"] for row in rows], ["passed"] * 4 + ["failed"])
+        row = rows[4]
+        self.assertEqual(self.failed_step(row)["name"], step)
+        self.assertEqual(row["error"]["type"], error_type)
+        self.assertIn(message, row["error"]["message"])
+        self.assertEqual(len(row["artifacts"]), 2)
+        self.assert_cleaned()
+
+    def test_restore_that_keeps_what_came_after_the_backup_fails_the_scenario(self):
+        self.env["MATRIX_RESTORE_KEEPS_CHANGES"] = "1"
+        self.assert_restore_scenario_fails(
+            self.run_scenarios(), "The organization created after the backup is gone",
+            "install.AssertionError", "created after the backup must be gone")
+
+    def test_restore_that_loses_the_first_administrator_fails_its_sign_in(self):
+        self.env["MATRIX_RESTORE_EMPTY"] = "1"
+        self.assert_restore_scenario_fails(
+            self.run_scenarios(), "Log in with the first administrator and the same identity", "install.CommandError")
+
+    def test_helper_that_reads_a_file_the_release_does_not_ship_fails_the_backup(self):
+        # The helper before #880 handed backend/app/selfhost_backup.py to Python; a release has no backend/.
+        checkout = self.scratch_checkout(**{"scripts/self-host.sh": (
+            "app -m app.selfhost_backup \\\n", 'app -c "$(cat "$ROOT/backend/app/selfhost_backup.py")" \\\n')})
+        self.assertFalse(list((self.base / "scratch checkout").glob("backend")))
+        self.assert_restore_scenario_fails(
+            self.run_scenarios(checkout), "Back up the running installation", "install.CommandError")
+
+    def test_installation_with_a_file_the_release_does_not_ship_is_refused(self):
+        checkout = self.scratch_checkout(**{"install.sh": (
+            'cd "$directory"\n', 'mkdir -p "$directory/backend/app" && : > "$directory/backend/app/selfhost_backup.py"\ncd "$directory"\n')})
+        self.assert_restore_scenario_fails(
+            self.run_scenarios(checkout), "The installation holds only what a release ships",
+            "install.AssertionError", "backend/app/selfhost_backup.py")
 
     def test_restart_fails_when_documents_named_volume_is_missing(self):
         self.env["MATRIX_MISSING_DOCUMENTS"] = "1"
         result = self.run_scenarios()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        row = self.rows()[-1]
+        row = self.rows()[3]
         self.assertEqual(row["outcome"], "failed")
         self.assertEqual(row["error"]["type"], "install.AssertionError")
         self.assertIn("documents", row["error"]["message"])
@@ -335,7 +516,7 @@ class InstallScenarioTests(unittest.TestCase):
         self.env["MATRIX_FAIL_LOGIN"] = "2"
         result = self.run_scenarios()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        row = self.rows()[-1]
+        row = self.rows()[3]
         self.assertEqual(row["outcome"], "failed")
         self.assertEqual(row["error"]["type"], "install.CommandError")
         self.assertTrue(any(step["outcome"] == "failed" for step in row["steps"]))
@@ -350,7 +531,7 @@ class InstallScenarioTests(unittest.TestCase):
         result = self.run_scenarios()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         rows = self.rows()
-        self.assertEqual([row["outcome"] for row in rows], ["failed", "skipped", "skipped", "skipped"])
+        self.assertEqual([row["outcome"] for row in rows], ["failed", "skipped", "skipped", "skipped", "skipped"])
         self.assertEqual(rows[0]["error"]["type"], "install.AssertionError")
         self.assertEqual(len(rows[0]["artifacts"]), 2)
         self.assert_cleaned()
