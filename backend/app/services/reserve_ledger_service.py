@@ -12,7 +12,7 @@ from app.engine.payment_placement import PLACED_FROM, RecordRefusal, engine_vers
 from app.engine.payment_refusals import refusal_detail
 from app.engine.reserve_ledger import (
     SPLIT_RESERVE, Booked, money, planned_reserve_per_owner,
-    record_ledger, reserve_totals,
+    record_ledger, reserve_totals, standing_opening,
 )
 from app.models.audit_event import AuditEvent
 from app.models.reserve_ledger_entry import ReserveLedgerEntry
@@ -393,6 +393,25 @@ class ReserveLedgerService:
         chain = (await self.repo.chain_members([run.id])).get(run.id, [])
         return [frozen_ledger(member) for member in chain if member.id != run.id]
 
+    async def head(self, run):
+        """What a write of the draft `run` reads of its ledger without its rows: whether it is frozen, its opening balance and where
+        that comes from. It needs no payment record (#1120), so a correction of the opening or a reasoned correction is not held
+        back by what only the calculation refuses; the rows of a draft come from `read`."""
+        if run.status == 'finalized':
+            return await self.read(run)
+        finalized, compatible, current_id = await self._history(run)
+        copied, prior = self._opening_source(run, finalized, compatible, current_id)
+        if copied is not None:
+            return await self.read(copied)
+        if prior and not self._follows(prior, run):
+            raise HTTPException(409, {'code': 'RESERVE_PERIOD_GAP', 'message': 'Bitte schließen Sie die Lücke zum letzten finalisierten Rücklagenzeitraum.'})
+        earlier = [x for x in await self._booked(run, compatible) if x.period_end < run.period_start]
+        opening, _ = standing_opening(earlier)
+        opening += sum((entry.amount for entry in await self.repo.entries(run) if not entry.payment_id
+                        and entry.component == 'OPENING' and run.period_start <= entry.entry_date <= run.period_end), ZERO)
+        return {'frozen': False, 'opening_balance': format(money(opening), '.2f'),
+                'opening_source_run_id': str(prior.id) if prior else None}
+
     async def read_display(self, run):
         ledger = await self.read(run)
         entries = await self.repo.display_entries(ledger['entries'])
@@ -459,7 +478,8 @@ class ReserveLedgerService:
 
     async def add(self, run, component, amount=None, reason='', payment_id=None, cost_entry_id=None, register_entry_id=None, unit_id=None,
                   expected_opening_balance=None, corrected_opening_balance=None):
-        ledger = await self.read(run)
+        # Linking a payout and assigning a payment read the rows of the draft; every other correction its head only.
+        ledger = await (self.read(run) if component == 'FUNDING' or component == 'CONTRIBUTION' and payment_id else self.head(run))
         if ledger['frozen']:
             raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'})
         if not reason.strip():
@@ -564,7 +584,7 @@ class ReserveLedgerService:
         original = next((entry for entry in await self.repo.entries(run) if entry.id == entry_id), None)
         if original is None:
             raise HTTPException(404, {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenkorrektur nicht gefunden.'})
-        if (await self.read(run))['frozen']:
+        if (await self.head(run))['frozen']:
             raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'})
         if original.id not in await self.repo.takeable_entries([original.id]):
             raise HTTPException(409, CORRECTION_NOT_YOURS)
@@ -679,7 +699,7 @@ class ReserveLedgerService:
             value = getattr(values, field, None)
             if value is None:
                 continue
-            ledger = ledger or await self.read(run)
+            ledger = ledger or await self.head(run)
             delta = money(value) - Decimal(ledger[total])
             if not delta:
                 continue
@@ -689,5 +709,5 @@ class ReserveLedgerService:
             if not reason or not reason.strip():
                 raise HTTPException(422, {'code': 'RESERVE_CORRECTION_REASON_REQUIRED', 'message': 'Manuelle Rücklagenwerte benötigen eine Begründung.'})
             await self.add(run, component, delta, reason)
-            ledger = await self.read(run)
+            ledger = await self.head(run)
         return ledger
