@@ -312,7 +312,17 @@ A notice's fee override still applies when provided.
 New individual drafts and batch previews read the organization policy. When interest is enabled,
 the detail and issued PDF show the saved calculation split at published rate changes and
 partial payments. A missing published rate prevents draft creation and names the affected
-half-year. Existing notices keep their saved amounts. In **Mietkonto**, **Ausgestellte Mahnungen**
+half-year. Existing notices keep their saved amounts. The setting is read when the draft is made: a
+draft made while **Verzugszinsen automatisch berechnen** was off holds no interest calculation, switching the setting on
+later changes neither that draft nor a notice issued from it, and the next notice made for the same arrears carries the
+interest. The **Beträge** card of such a notice shows „Verzugszinsen“ as „nicht berechnet“, never as „0,00 €“, and says
+why: „Für diese Mahnung wurden keine Verzugszinsen berechnet. Sie werden nur berechnet, wenn „Verzugszinsen automatisch
+berechnen“ unter „Mahneinstellungen“ beim Anlegen des Entwurfs eingeschaltet ist; eine später eingeschaltete Einstellung
+ändert eine bestehende Mahnung nicht.“ A draft adds „Sollen Verzugszinsen enthalten sein, löschen Sie diesen Entwurf und
+erstellen Sie die Mahnung neu.“, an issued notice „Eine ausgestellte Mahnung ist unveränderbar.“ (it stays as it was
+issued, GoBD). The issued PDF of such a notice already carried no interest row and the line „Verzugszinsen sind nicht
+enthalten.“. A calculated interest that rounds to zero is still shown as „0,00 €“ beside the „Eingefrorene Zinsberechnung“.
+In **Mietkonto**, **Ausgestellte Mahnungen**
 lists fees and interest for the selected lease as information separate from the account balance.
 The unscoped statement links to **Mahnungen** for historical notices without a verified lease. See the
 [interest calculation](../m6-zahlungen-mietkonto.md#default-interest-on-dunning-notices)

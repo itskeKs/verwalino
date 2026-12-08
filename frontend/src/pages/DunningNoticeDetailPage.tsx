@@ -64,6 +64,22 @@ const LEVEL_LABELS: Record<number, string> = {
   3: "Letzte Mahnung",
 };
 
+/**
+ * Why a notice shows no interest: its interest is calculated when the draft is made and only when the organization's
+ * "Verzugszinsen automatisch berechnen" is on at that moment (a notice without a stored calculation, `interest_snapshot`,
+ * holds none). Neither switching it on later nor issuing the draft calculates it; a draft is made anew, an issued notice
+ * is immutable (GoBD).
+ */
+function noInterestReason(status: string) {
+  const rule =
+    "Für diese Mahnung wurden keine Verzugszinsen berechnet. Sie werden nur berechnet, wenn „Verzugszinsen automatisch " +
+    "berechnen“ unter „Mahneinstellungen“ beim Anlegen des Entwurfs eingeschaltet ist; eine später eingeschaltete " +
+    "Einstellung ändert eine bestehende Mahnung nicht.";
+  if (status === "draft") return `${rule} Sollen Verzugszinsen enthalten sein, löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.`;
+  if (status === "issued") return `${rule} Eine ausgestellte Mahnung ist unveränderbar.`;
+  return rule;
+}
+
 /** The premium that was applied and the unit usage it follows from; the PDF carries the same sentence. */
 function premiumRule(premium: 5 | 9) {
   const head = "Der Aufschlag richtet sich nach der Nutzung der Einheit: ";
@@ -382,10 +398,12 @@ export function DunningNoticeDetailPage() {
                 {formatMoney(centsFromDecimal(notice.fee_amount))}
               </td>
             </tr>
-            {(notice.interest_snapshot || notice.interest_amount !== undefined) && <tr>
+            <tr>
               <td>Verzugszinsen</td>
-              <td style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(notice.interest_amount))}</td>
-            </tr>}
+              {notice.interest_snapshot
+                ? <td style={{ fontFamily: "var(--mono)" }}>{formatMoney(centsFromDecimal(notice.interest_amount))}</td>
+                : <td>nicht berechnet</td>}
+            </tr>
             <tr>
               <td>
                 <strong>Gesamtsumme</strong>
@@ -403,6 +421,7 @@ export function DunningNoticeDetailPage() {
             </tr>
           </tbody>
         </table>
+        {!notice.interest_snapshot && <p className="muted" style={{ marginTop: "0.75rem" }}>{noInterestReason(notice.status)}</p>}
       </div>
 
       {notice.interest_snapshot && <section className="card" style={{ marginBottom: "1.5rem" }}>

@@ -52,7 +52,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     And the reserve of the draft still closes with -70 euros
     When the manager takes back the Sonstige Korrektur of 30 euros and then the Entnahmekorrektur
     Then the reserve of the draft closes with 0 euros and shows no Entnahmen and no Sonstige Korrekturen
-    And the draft keeps its six entries and cannot be deleted
+    And the draft keeps its six entries and cannot be deleted, and the refusal says how to go on
     When the manager finalizes the correction draft
     Then the correction shows paid 12000 euros and a reserve closing balance of 0 euros
     And the statement it corrects shows the same figures

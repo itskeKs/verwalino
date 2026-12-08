@@ -1039,6 +1039,25 @@ Synthetic commercial-unit notice (April rent 700,00 EUR, 600,00 EUR paid, second
 | Before | [View](docs/assets/design/dunning-premium-rule/before-9-points-1280.png) | [View](docs/assets/design/dunning-premium-rule/before-9-points-360.png) |
 | After | [View](docs/assets/design/dunning-premium-rule/after-9-points-1280.png) | [View](docs/assets/design/dunning-premium-rule/after-9-points-360.png) |
 
+A notice without a stored interest calculation (its draft was made while **Verzugszinsen automatisch berechnen**
+was off) shows `Verzugszinsen` as „nicht berechnet“ in the `Beträge` card, never as „0,00 €“, and the card ends with a
+muted sentence that says why: „Für diese Mahnung wurden keine Verzugszinsen berechnet. Sie werden nur berechnet, wenn
+„Verzugszinsen automatisch berechnen“ unter „Mahneinstellungen“ beim Anlegen des Entwurfs eingeschaltet ist; eine später
+eingeschaltete Einstellung ändert eine bestehende Mahnung nicht.“ A draft adds „Sollen Verzugszinsen enthalten sein,
+löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“, an issued notice „Eine ausgestellte Mahnung ist
+unveränderbar.“ The card `Eingefrorene Zinsberechnung` stays absent. A calculated interest that rounds to zero keeps its
+figure „0,00 €“ and its card. The sentence wraps within the page width at 360 px.
+
+Synthetic January rent of 400,00 EUR, a notice as of 1 March 2026 made with interest off, as a draft and issued, from
+the shared test database; before the change the row read „0,00 €“ and nothing said why (the issued notice differs from
+the draft only by its status and the last sentence):
+
+| Notice without interest | 1280 px | 360 px |
+|---|---|---|
+| Before, draft | [View](docs/assets/design/dunning-no-interest/before-draft-1280.png) | [View](docs/assets/design/dunning-no-interest/before-draft-360.png) |
+| After, draft | [View](docs/assets/design/dunning-no-interest/after-draft-1280.png) | [View](docs/assets/design/dunning-no-interest/after-draft-360.png) |
+| After, issued | [View](docs/assets/design/dunning-no-interest/after-issued-1280.png) | [View](docs/assets/design/dunning-no-interest/after-issued-360.png) |
+
 When a draft is issued, the API freezes the payment destination together with the
 addressee names: the single eligible active current account (LAUFEND) with IBAN
 for the notice's property and accounting scope is used automatically; with
@@ -2702,8 +2721,11 @@ ordinary draft stays „Diesen leeren Entwurf endgültig löschen?“. On succes
 or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturentwurf wurde gelöscht.“ between the heading and the GoBD
 notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
 list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
-keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a finalized
-statement shows neither button nor sentence. No new component, colour or token.
+keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a correction
+draft with entries of its own in the reserve ledger says how to go on („Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch
+und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“, #1137) where an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“, the
+page shows whichever sentence the server sends; a finalized statement shows neither button nor sentence. No new component, colour or token.
 
 Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
 is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app
