@@ -4675,6 +4675,11 @@ INHERITED_SENTENCE = 'Diese Korrektur gehört zu einer finalisierten Abrechnung 
 PAYMENT_LINK_SENTENCE = 'Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.'
 FINALIZED_SENTENCE = 'Die Rücklage dieses Zeitraums ist finalisiert.'
 ALREADY_TAKEN_BACK_SENTENCE = 'Diese Korrektur ist bereits vollständig aufgehoben. Es ist kein Restbetrag mehr vorhanden.'
+# What a correction draft with reserve-ledger entries of its own says when it cannot be deleted (#1137): it names the way on (take the
+# entries back, finalize the correction). The text of the issue, word for word; an ordinary WEG draft keeps its own sentence.
+CORRECTION_LEDGER_REFUSAL = {'code': 'SETTLEMENT_DELETE_HAS_LEDGER',
+                             'message': 'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. '
+                                        'Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.'}
 
 
 def exceeds_sentence(excess):
@@ -5254,12 +5259,14 @@ async def test_the_draft_keeps_its_rows_so_it_is_not_deleted_but_finalizes_with_
     pdf_before = (await api.get(f'/api/weg-settlements/{root}/pdf')).content
     entries = [await add_entry(api, w, draft, 'WITHDRAWAL', '100.00'), await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00'),
                await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')]
+    # #1137: the way the sentence names is the way taken here. The sentence is the same with entries and after all of them were taken back.
+    assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
     for entry in (entries[1], entries[2], entries[0]):
         assert (await take_back(api, draft, entry)).status_code == 201
     shown = (await api.get(f'/api/weg-settlements/{draft}')).json()
-    assert shown['delete_restriction']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert shown['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
     deleted = await api.delete(f'/api/weg-settlements/{draft}')
-    assert deleted.status_code == 409 and deleted.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_REFUSAL)
     finalized = await finalize_declared(api, w, draft)
     assert finalized['status'] == 'finalized'
     assert Decimal(str(await paid_of_anton(api, w, draft))) == Decimal(str(corrected_paid)) == Decimal('12000.00')
@@ -5821,9 +5828,9 @@ async def test_a_teil_abrechnungskreis_finalizes_its_correction_draft_with_the_f
 
     # Row (c): the draft keeps its rows, so it is not deleted; it finalizes with the figures of the statement it corrects.
     shown = (await api.get(f'/api/weg-settlements/{draft}')).json()
-    assert shown['delete_restriction']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert shown['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
     deleted = await api.delete(f'/api/weg-settlements/{draft}')
-    assert deleted.status_code == 409 and deleted.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_REFUSAL)
     assert (await teil_finalize(api, w, draft, cost['id']))['status'] == 'finalized'
     assert await teil_paid(api, w, draft) == await teil_paid(api, w, root) == Decimal('12000.00')
     ledger = await ledger_of(api, draft)

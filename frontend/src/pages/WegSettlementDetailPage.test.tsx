@@ -308,6 +308,17 @@ it('keeps the question of an ordinary draft when nothing is corrected', async ()
   expect(ask).toHaveBeenCalledWith("Diesen leeren Entwurf endgültig löschen?");
 });
 
+it('shows the sentence the server gives for a correction draft with reserve-ledger entries, without a way to delete it', async () => {
+  const sentence = 'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. '
+    + 'Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.';
+  install([{ ...draft(), corrected_run_id: '10000000-0000-0000-0000-0000000000a1',
+    delete_restriction: { code: 'SETTLEMENT_DELETE_HAS_LEDGER', message: sentence } }]);
+  show();
+  expect(await screen.findByText(sentence)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Entwurf löschen' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.')).not.toBeInTheDocument();
+});
+
 it('shows a concurrent booking refusal and removes the unavailable delete action', async () => {
   const { ApiError } = await import('../api/client');
   install();

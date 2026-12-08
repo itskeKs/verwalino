@@ -2679,8 +2679,11 @@ ordinary draft stays „Diesen leeren Entwurf endgültig löschen?“. On succes
 or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturentwurf wurde gelöscht.“ between the heading and the GoBD
 notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
 list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
-keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a finalized
-statement shows neither button nor sentence. No new component, colour or token.
+keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a correction
+draft with entries of its own in the reserve ledger says how to go on („Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch
+und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“, #1137) where an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“, the
+page shows whichever sentence the server sends; a finalized statement shows neither button nor sentence. No new component, colour or token.
 
 Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
 is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app

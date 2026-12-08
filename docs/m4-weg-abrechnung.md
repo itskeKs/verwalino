@@ -2149,9 +2149,11 @@ it is finalized afterwards. Owner decisions of 2026-12-03 and 2026-12-06 on #916
   Vermögensbericht reads „Dieser Vermögensbericht kann erst finalisiert werden, … Berechnen können Sie diesen
   Vermögensbericht schon jetzt.“ Calculating is not refused, and neither is the creation of a statement or of a correction.
 - **The ways out.** The refusal ends when the correction draft is finalized or when it is deleted
-  ([„Entwurf löschen“, #1116](#deleting-the-correction-draft-of-a-weg-statement-1116)). A draft with entries of its own in the
-  reserve ledger is not deleted (`SETTLEMENT_DELETE_HAS_LEDGER`), so for such a draft finalizing the correction is the only way out
-  and the next year stays refused until then.
+  ([„Entwurf löschen“, #1116](#deleting-the-correction-draft-of-a-weg-statement-1116)). A draft that stays (entries of its own in the
+  reserve ledger, `SETTLEMENT_DELETE_HAS_LEDGER`; a payment that names it, `SETTLEMENT_DELETE_HAS_BOOKINGS`; an allocation correction
+  that names it as affected, `SETTLEMENT_DELETE_HAS_EVIDENCE`) is not deleted, so for it finalizing the correction is the only way out
+  and the next year stays refused until then. For the entries of the reserve ledger the refusal says so
+  ([#1137](#deleting-the-correction-draft-of-a-weg-statement-1116)): take the entries back, then finalize.
 - **The year before is the statement whose closing balance the reserve starts with**: the one `ReserveLedgerService` takes
   as the prior of the reserve history (`source_correction_draft`, the same selection that `read` uses for the opening
   balance, never a second rule), that is the standing statement ([above](#which-statement-stands-for-a-period-of-a-reserve-1067))
@@ -2213,8 +2215,9 @@ corrected and keep it after the correction is finalized. Owner decision of 2026-
   wrong for a period that is the statement's own).
 - **The ways out.** The refusal ends when the correction draft is finalized (the Vermögensbericht then copies the correction and
   shows its closing balance) or deleted ([„Entwurf löschen“, #1116](#deleting-the-correction-draft-of-a-weg-statement-1116):
-  it copies the statement that stands again). A draft with entries of its own in the reserve ledger is not deleted
-  (`SETTLEMENT_DELETE_HAS_LEDGER`), so there finalizing the correction is the only way.
+  it copies the statement that stands again). A draft that stays (entries of its own in the reserve
+  ledger, a payment or an allocation correction that names it) is not deleted (`SETTLEMENT_DELETE_HAS_LEDGER`, `…_HAS_BOOKINGS`,
+  `…_HAS_EVIDENCE`), so there finalizing the correction is the only way.
 - **Not refused**: a Jahresabrechnung of the period without a correction draft or whose correction is finalized; a draft that was
   never finalized; no Jahresabrechnung of the period (then the reserve starts with the year before, and only a draft of that
   year refuses, with the code of #1117); a draft of another period; of another property or organization; or in another
@@ -2317,10 +2320,16 @@ kind names as its successor is a correction draft. For it the booked cash of its
 statement it corrects), nor are its Abrechnungskreis assignment, its confirmation and its receipts. These still refuse, with the
 codes and German sentences of every WEG draft: a payment that names the draft or any other booking
 (`SETTLEMENT_DELETE_HAS_BOOKINGS`, „Entwürfe mit Buchungen können nicht gelöscht werden.“), entries of its own in the reserve ledger
-(`SETTLEMENT_DELETE_HAS_LEDGER`, „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; a reversal does not
+(`SETTLEMENT_DELETE_HAS_LEDGER`; a reversal does not
 lift the refusal, because it is another entry of the same draft, and neither does taking an entry back with „Korrektur
 zurücknehmen“ ([#1143](#maintenance-reserve-ledger-36)): the counter-entry is one more row of the draft, so the draft that took
-its entries back is finalized with the figures of the statement it corrects, not deleted) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
+its entries back is finalized with the figures of the statement it corrects, not deleted. The sentence is the one of the code and of the
+draft (#1137): `WegSettlementService.delete_restriction` asks `corrected_run` (the finalized statement that names the draft as its
+successor, the `corrected_run_id` of the page) only for this code. A correction draft says „Dieser Korrekturentwurf hat eigene Einträge im
+Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“, an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the code, the rule of the
+database function and the 409 of `DELETE` are the same for both. An entry that links a booked payment (`FUNDING`) cannot be taken back
+(„Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.“), so such a draft only finalizes) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
 finalized statement and a statement that a run replaces answer `SETTLEMENT_DELETE_NOT_DRAFT` („Nur nicht ersetzte Entwürfe können
 gelöscht werden.“). An ordinary draft of a first statement keeps today's rule: its confirmation, receipts and Abrechnungskreis
 assignment keep it (`SETTLEMENT_DELETE_HAS_EVIDENCE`, `SETTLEMENT_DELETE_SCOPE_DEPENDENCY`); only the draft of a correction
