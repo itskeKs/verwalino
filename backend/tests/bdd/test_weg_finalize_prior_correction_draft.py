@@ -22,6 +22,7 @@ from tests.bdd.test_weg_standing_statement import (
     book, coverage, draft_statement, finalize_statement, finalized_plan, one_owner_property, correction_of)
 from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
+from tests.test_reserve_ledger import CORRECTION_LEDGER_REFUSAL
 
 pytestmark = pytest.mark.usefixtures('period_data_cleanup')
 scenarios(str(Path(__file__).resolve().parents[3] / 'features/weg_finalize_prior_correction_draft.feature'))
@@ -236,13 +237,13 @@ def draft_nets_to_zero(world, weg):
     assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
 
 
-@then('the draft keeps its six entries and cannot be deleted')
+@then('the draft keeps its six entries and cannot be deleted, and the refusal says how to go on')
 def draft_keeps_entries(world, weg):
     ledger = world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()
     assert len([row for row in ledger['entries'] if row['kind'] == 'OVERRIDE']) == 6
     refused = world.act('DELETE', f"/api/weg-settlements/{weg['draft']}")
     assert refused.status_code == 409, world.describe_response()
-    assert refused.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert refused.json()['detail'] == CORRECTION_LEDGER_REFUSAL
 
 
 @when('the manager finalizes the correction draft')

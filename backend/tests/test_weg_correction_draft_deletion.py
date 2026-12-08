@@ -19,7 +19,7 @@ from app.repositories.weg_statement_chain import standing_sql
 from tests.conftest import MIGRATOR_URL
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_m4_weg import _seed_weg
-from tests.test_reserve_ledger import finalize, paid, payment, reserve_world
+from tests.test_reserve_ledger import CORRECTION_LEDGER_REFUSAL, finalize, paid, payment, reserve_world
 from tests.test_scoped_account_statements import mutate
 from tests.test_weg_draft_deletion import asset_draft
 from tests.test_weg_standing_statement import correction
@@ -212,19 +212,39 @@ async def test_a_finalized_correction_cannot_be_deleted(client_a_admin, migrator
     assert (await frozen(migrator_session, original), await frozen(migrator_session, done)) == before
 
 
-async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_stays_and_says_why(
-        client_a_admin, migrator_session, seed_data):
+@pytest.mark.parametrize('kind', [WEG, REPORT])
+async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_stays_and_says_how_to_go_on(
+        client_a_admin, migrator_session, seed_data, kind):
+    """#1137: the code stays `SETTLEMENT_DELETE_HAS_LEDGER`; the sentence of a correction draft names the way on."""
     api = client_a_admin
-    w, original = await finalized_original(api, seed_data, WEG)
+    w, original = await finalized_original(api, seed_data, kind)
     draft = await correction(api, original)
-    await calculate(api, w, WEG, draft)
+    await calculate(api, w, kind, draft)
     await ledger_entry(seed_data, w, draft)
     before = await working_data(migrator_session, draft)
-    assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] == LEDGER
+    assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
     answer = await api.delete(f'/api/weg-settlements/{draft}')
-    assert (answer.status_code, answer.json()['detail']) == (409, LEDGER)
+    assert (answer.status_code, answer.json()['detail']) == (409, CORRECTION_LEDGER_REFUSAL)
     assert await working_data(migrator_session, draft) == before
     assert await pointer(migrator_session, original) == uuid.UUID(draft)
+
+
+@pytest.mark.parametrize('kind', [WEG, REPORT])
+async def test_an_ordinary_draft_with_reserve_ledger_entries_keeps_the_sentence_of_every_weg_draft(client_a_admin, seed_data, kind):
+    """An ordinary draft corrects no statement, so "finalize the correction" would be no advice: it keeps its sentence (#1137)."""
+    api = client_a_admin
+    if kind == WEG:
+        run = (await reserve_world(api, seed_data))['run']
+    else:
+        run = await asset_draft(api, _seed_weg(seed_data), 2025)
+    opening = await api.post(f'/api/weg-settlements/{run}/reserve-ledger/overrides', json={
+        'component': 'OPENING', 'amount': '1.00', 'reason': 'Geprüfter Anfangsbestand'})
+    assert opening.status_code == 201, opening.text
+    shown = (await api.get(f'/api/weg-settlements/{run}')).json()
+    assert shown['corrected_run_id'] is None and shown['delete_restriction'] == LEDGER
+    answer = await api.delete(f'/api/weg-settlements/{run}')
+    assert (answer.status_code, answer.json()['detail']) == (409, LEDGER)
+    assert (await api.get(f'/api/weg-settlements/{run}')).status_code == 200
 
 
 async def test_a_correction_draft_that_a_payment_names_stays_and_says_why(client_a_admin, migrator_session, seed_data):
