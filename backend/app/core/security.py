@@ -21,7 +21,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
-from app.core.config import settings
+from app.core.config import SESSION_MAX_AGE_CEILING_SECONDS, settings
 
 # ---------------------------------------------------------------------------
 # Password hashing -- Argon2id (architecture.md section 4.3)
@@ -73,9 +73,12 @@ _serializer = URLSafeTimedSerializer(settings.session_secret)
 _SALT = "hv-session"
 # 16 random bytes, URL-safe base64 without padding: the id of one session, never reused.
 _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{22}")
-# A revocation outlives the token's own expiry by this margin, so that a clock that differs a little between the
-# application and the database never lets a row go while its token still verifies.
+# A revocation outlives the longest a token can verify by this margin, so that a clock that differs a little between
+# the application and the database never lets a row go while its token still verifies.
 REVOCATION_CLOCK_MARGIN = timedelta(minutes=5)
+# How long after its issue a token can verify under any maximum age the configuration accepts, and so how long a
+# sign-out must be remembered: not the current maximum age, which an operator may raise later (issue #976).
+REVOCATION_RETENTION = timedelta(seconds=SESSION_MAX_AGE_CEILING_SECONDS) + REVOCATION_CLOCK_MARGIN
 
 
 def create_session_token(
@@ -132,7 +135,7 @@ def decode_session_token(token: str) -> dict[str, Any] | None:
 
 @dataclass(frozen=True)
 class SessionToken:
-    """A verified token: who it names, which session it is and how long a revocation of it has to be kept."""
+    """A verified token: who it names, which session it is and until when a revocation of it has to be kept."""
 
     user_id: uuid.UUID
     organization_id: uuid.UUID
@@ -158,5 +161,5 @@ def read_session_token(token: str) -> SessionToken | None:
         organization_id=uuid.UUID(data["oid"]),
         session_version=data.get("sv", 0),
         digest=hashlib.sha256(identity.encode()).digest(),
-        revoke_until=issued_at + timedelta(seconds=settings.session_max_age_seconds) + REVOCATION_CLOCK_MARGIN,
+        revoke_until=issued_at + REVOCATION_RETENTION,
     )
