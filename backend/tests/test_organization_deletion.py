@@ -249,8 +249,9 @@ async def test_the_unit_a_booked_payment_names_is_retained_with_it_through_erasu
 
 
 @pytest.mark.parametrize('scoped', [False, True], ids=['booked', 'scope-bound-vouchers'])
-async def test_erasure_scrubs_imported_bank_dependencies_without_rewriting_vouchers(
+async def test_erasure_keeps_the_text_of_imported_bank_lines_that_retained_vouchers_need(
         rent_world, reserve_erasure_db, scoped):
+    """Owner decision of 2026-11-08 on #419: evidence of a booking inside its retention keeps its text, locked, until the end."""
     from sqlalchemy.exc import DBAPIError
     from app.services.organization_deletion_service import retained_hash, run_deletion
     db, w = reserve_erasure_db, rent_world
@@ -293,15 +294,41 @@ async def test_erasure_scrubs_imported_bank_dependencies_without_rewriting_vouch
     assert {row['id']: retained_hash('payment', row) for row in after} == {
         row['id']: retained_hash('payment', row) for row in expected}
     lines = (await db.execute(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE organization_id=:org'), w)).scalars().all()
+    # The 15.00 line no retained record needs is gone; the two lines the booked payments name remain.
     assert {row['id'] for row in lines} == {row['bank_transaction_id'] for row in expected}
+    assert transactions['15.00']['id'] not in {row['id'] for row in lines}
+    # By hand: a booking of 2026 is retained to 2034-12-31, long after the day of this run, so the line it names is
+    # readable for the operator until then, byte for byte, and unknown values were never replaced.
+    texts = {transactions['700.00']['id']: ('Unregistered Payer', 'DE89370400440532013000', 'Private rent reference'),
+             transactions['125.00']['id']: ('Another Payer', 'DE89370400440532013000', 'Private draft reference')}
     for row in lines:
         original = next(item for item in before_lines if item['id'] == row['id'])
+        assert row == original
         assert row['bank_account_id'] == bank
-        assert row['import_hash'] == original['import_hash']
-        personal = {'counterparty_name', 'counterparty_iban', 'purpose', 'updated_at'}
-        assert {key: value for key, value in row.items() if key not in personal} == {
-            key: value for key, value in original.items() if key not in personal}
-        assert all(row[column] == 'Gelöscht' for column in ('counterparty_name', 'counterparty_iban', 'purpose'))
+        assert (row['counterparty_name'], row['counterparty_iban'], row['purpose']) == texts[row['id']]
+    state = await db.scalar(text('SELECT retention FROM organization_deletion WHERE organization_id=:org'), w)
+    # Never earlier than the bookings' 2034-12-31; a scope binding made later in the year than that anchor can only extend it.
+    assert {item['id'] for item in state['retained']['bank_transaction']} == set(texts)
+    assert all(item['until'] >= '2034-12-31' for item in state['retained']['bank_transaction'])
+    for row in lines:
+        # The retained-record hash of the line covers its three text columns: the default one, which leaves them out, differs.
+        recorded = state['record_hashes']['bank_transaction:' + json.dumps({'id': row['id']}, separators=(',', ':'))]
+        assert recorded == retained_hash('bank_transaction', row, keep_text=True) != retained_hash('bank_transaction', row)
+    # A second run finds the erasure done and changes nothing.
+    await db.rollback()
+    async with db.begin():
+        assert not await run_deletion(db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=9))
+    assert {row['id']: row for row in (await db.execute(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE organization_id=:org'), w)).scalars()} == {
+        row['id']: row for row in lines}
+    assert await db.scalar(text('SELECT retention FROM organization_deletion WHERE organization_id=:org'), w) == state
+    await db.rollback()
+    # Only the operator reaches the line now: its former owner has no session, and another organization's administrator
+    # neither lists it nor finds a trace of it.
+    async with api_client(w) as former_owner, api_client(w, foreign=True) as foreign:
+        assert (await former_owner.get('/api/bank-transactions', params={'status': 'ALL'})).status_code == 401
+        listing = await foreign.get('/api/bank-transactions', params={'status': 'ALL', 'limit': 100})
+        assert listing.status_code == 200, listing.text
+        assert {row['id'] for row in listing.json()['items']}.isdisjoint({row['id'] for row in lines})
     account = await db.scalar(text('SELECT to_jsonb(b) FROM bank_account b WHERE id=CAST(:id AS uuid)'), {'id': bank})
     assert account == before_account
     assert account['account_type'] == 'LAUFEND'
@@ -312,6 +339,131 @@ async def test_erasure_scrubs_imported_bank_dependencies_without_rewriting_vouch
     assert await db.scalar(text('''SELECT count(*) FROM payment p LEFT JOIN bank_transaction b
         ON (b.organization_id,b.bank_account_id,b.id)=(p.organization_id,p.bank_account_id,p.bank_transaction_id)
         WHERE p.organization_id=:org AND p.bank_transaction_id IS NOT NULL AND b.id IS NULL'''), w) == 0
+    await db.rollback()
+
+
+BANK_IBAN = 'DE02120300000000202051'
+
+
+@pytest.mark.parametrize('run_day,text_kept', [(date(2034, 12, 31), True), (date(2035, 1, 1), False)],
+                         ids=['on-the-last-day-of-retention', 'the-day-after'])
+async def test_erasure_keeps_bank_text_to_the_latest_dependent_end_and_scrubs_it_after(
+        rent_world, reserve_erasure_db, payment_clock, run_day, text_kept):
+    """#1056: whether a retained bank line still shows its text is decided by its retention end on the day of the run."""
+    from app.services.organization_deletion_service import retained_hash, run_deletion
+    db, w = reserve_erasure_db, rent_world
+    statement = ('Buchungstag;Wertstellung;Betrag;Name;IBAN;Verwendungszweck;Währung\n'
+        f'15.03.2016;15.03.2016;500,00;Erna Alt;{BANK_IBAN};Miete 03/2016;EUR\n'
+        f'15.04.2016;15.04.2016;510,00;Rudi Storno;{BANK_IBAN};Miete 04/2016;EUR\n'
+        f'01.03.2026;01.03.2026;650,00;Lisa Beispiel;{BANK_IBAN};Miete 03/2026;EUR\n'
+        '01.04.2026;01.04.2026;640,00;Nadja Namenlos;;;EUR\n'
+        '03.04.2026;03.04.2026;15,00;Unlinked Payer;;Private unassigned reference;EUR\n').encode()
+    texts = {'500.00': ('Erna Alt', BANK_IBAN, 'Miete 03/2016'), '510.00': ('Rudi Storno', BANK_IBAN, 'Miete 04/2016'),
+             '650.00': ('Lisa Beispiel', BANK_IBAN, 'Miete 03/2026'), '640.00': ('Nadja Namenlos', None, None)}
+    async with api_client(w) as api:
+        unit = await api.post('/api/units', json={'property_id': str(w['property']), 'number': '2016', 'usage_type': 'WOHNUNG', 'area': '60'})
+        assert unit.status_code == 201, unit.text
+        old_lease = await api.post('/api/leases', json={'unit_id': unit.json()['id'], 'tenant_profile_id': str(w['tenant']),
+            'valid_from': '2016-01-01', 'base_rent': '500.00', 'advance_payment': '100.00'})
+        assert old_lease.status_code == 201, old_lease.text
+        bank = await api.post('/api/bank-accounts', json={'property_id': str(w['property']), 'account_type': 'LAUFEND',
+                                                          'iban': 'DE89370400440532013000', 'label': 'Bank text retention'})
+        assert bank.status_code == 201, bank.text
+        imported = await api.post(f"/api/bank-accounts/{bank.json()['id']}/imports", params={'dry_run': 'false'},
+                                  files={'file': ('text.csv', statement, 'text/csv')})
+        assert imported.status_code == 200, imported.text
+        page = await api.get('/api/bank-transactions', params={'bank_account_id': bank.json()['id']})
+        assert page.status_code == 200, page.text
+        transactions = {row['amount']: row['id'] for row in page.json()['items']}
+        assert len(transactions) == 5
+
+        async def book(amount, lease, year, month, booked_on):
+            payment_clock(booked_on)
+            assigned = await api.post(f'/api/bank-transactions/{transactions[amount]}/assign', json={'lines': [{
+                'payment_type': 'KALTMIETE', 'amount': amount, 'tenant_profile_id': str(w['tenant']),
+                'lease_agreement_id': str(lease), 'period_year': year, 'period_month': month}]})
+            assert assigned.status_code == 200, assigned.text
+            assert assigned.json()['payments'][0]['status'] == 'booked'
+            return assigned.json()['payments'][0]['id']
+
+        await book('500.00', old_lease.json()['id'], 2016, 3, '2016-03-16T09:00:00')
+        reversed_payment = await book('510.00', old_lease.json()['id'], 2016, 4, '2016-04-16T09:00:00')
+        await book('650.00', w['lease'], 2026, 3, '2026-11-08T09:00:00')
+        await book('640.00', w['lease'], 2026, 4, '2026-11-08T09:00:00')
+        reversal = await api.post(f'/api/payments/{reversed_payment}/reverse')
+        assert reversal.status_code == 201, reversal.text
+        # By hand from the domain: the 2016 booking is retained for eight years from the end of its year, to 2024-12-31,
+        # and nothing newer needs its line. The Storno of 2026-11-08 runs to 2034-12-31 and requires its original, which
+        # requires the line. The bookings of 2026 run to 2034-12-31. The 15.00 line is no record's dependency.
+        plan = {row.identity['id']: row.retention_until for row in (await db.execute(text(
+            "SELECT identity,retention_until FROM organization_retention_plan(:org) WHERE entity='bank_transaction'"), w)).all()}
+        assert plan == {transactions['500.00']: date(2024, 12, 31), transactions['510.00']: date(2034, 12, 31),
+                        transactions['650.00']: date(2034, 12, 31), transactions['640.00']: date(2034, 12, 31)}
+        await db.rollback()
+        before = {row['id']: row for row in (await db.execute(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE organization_id=:org'), w)).scalars()}
+        await db.rollback()
+        assert (await api.post('/api/organizations/deletion')).status_code == 200
+        assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
+    run = datetime(run_day.year, run_day.month, run_day.day, 12, tzinfo=timezone.utc)
+    async with db.begin():
+        assert await run_deletion(db, w['org'], now=run)
+    after = {row['id']: row for row in (await db.execute(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE organization_id=:org'), w)).scalars()}
+    # The unreferenced line is gone. The line of the expired 2016 booking stays as the structural dependency it is, scrubbed.
+    assert set(after) == set(transactions.values()) - {transactions['15.00']}
+    scrubbed = ('Gelöscht', 'Gelöscht', 'Gelöscht')
+    columns = ('counterparty_name', 'counterparty_iban', 'purpose')
+    state = await db.scalar(text('SELECT retention FROM organization_deletion WHERE organization_id=:org'), w)
+    assert {item['id']: item['until'] for item in state['retained']['bank_transaction']} == {
+        key: value.isoformat() for key, value in plan.items()}
+    for amount, text_of_line in texts.items():
+        row, original = after[transactions[amount]], before[transactions[amount]]
+        kept = text_kept and amount != '500.00'
+        assert tuple(row[column] for column in columns) == (text_of_line if kept else scrubbed), amount
+        # Amount, dates, status, account and import hash never change; a kept line changes in no byte.
+        assert {key: value for key, value in row.items() if key not in (*columns, 'updated_at')} == {
+            key: value for key, value in original.items() if key not in (*columns, 'updated_at')}
+        if kept:
+            assert row == original
+    for amount in texts:
+        row = after[transactions[amount]]
+        recorded = state['record_hashes']['bank_transaction:' + json.dumps({'id': row['id']}, separators=(',', ':'))]
+        assert recorded == retained_hash('bank_transaction', row, keep_text=text_kept and amount != '500.00'), amount
+    await db.rollback()
+
+
+async def test_erasure_refuses_when_a_kept_bank_line_changes_in_any_of_its_three_text_columns(
+        rent_world, reserve_erasure_db, monkeypatch):
+    """#1056: the retained-record check covers counterparty name, IBAN and purpose of a line whose text is kept."""
+    from app.services import organization_deletion_service as service
+    db, w = reserve_erasure_db, rent_world
+    async with api_client(w) as api:
+        bank, transactions, payments = await import_erasure_payments(api, w)
+        await db.rollback()
+        assert (await api.post('/api/organizations/deletion')).status_code == 200
+        assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
+    kept, unreferenced = transactions['700.00']['id'], transactions['15.00']['id']
+    before = await db.scalar(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE id=CAST(:id AS uuid)'), {'id': kept})
+    await db.rollback()
+    scrub_payloads = service.scrub_retained_payloads
+    for column in ('counterparty_name', 'counterparty_iban', 'purpose'):
+        async def rewrite(session, org, tables, hashes, scrub, column=column):
+            # After the hashes were taken and before the final check, as a defect in the erasure would.
+            await session.execute(text(f'UPDATE bank_transaction SET {column}=:value WHERE id=CAST(:id AS uuid)'),
+                                  {'value': 'Rewritten', 'id': kept})
+            await scrub_payloads(session, org, tables, hashes, scrub)
+        monkeypatch.setattr(service, 'scrub_retained_payloads', rewrite)
+        with pytest.raises(RuntimeError, match='Retained record changed during erasure'):
+            async with db.begin():
+                await service.run_deletion(db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+        # The refused run rolled back as a whole: the line and the unreferenced line are as before, the erasure is still due.
+        assert await db.scalar(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE id=CAST(:id AS uuid)'), {'id': kept}) == before
+        assert await db.scalar(text('SELECT count(*) FROM bank_transaction WHERE id=CAST(:id AS uuid)'), {'id': unreferenced}) == 1
+        assert await db.scalar(text('SELECT status FROM organization_deletion WHERE organization_id=:org'), w) == 'cooling_off'
+        await db.rollback()
+    monkeypatch.setattr(service, 'scrub_retained_payloads', scrub_payloads)
+    async with db.begin():
+        assert await service.run_deletion(db, w['org'], now=datetime.now(timezone.utc) + timedelta(days=8))
+    assert await db.scalar(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE id=CAST(:id AS uuid)'), {'id': kept}) == before
     await db.rollback()
 
 
@@ -494,7 +646,9 @@ async def test_erasure_keeps_payment_retention_conditional_with_or_without_scope
     assert (await rent_db.execute(text('SELECT to_jsonb(b) FROM accounting_scope_binding b WHERE organization_id=:org ORDER BY id'), w)).scalars().all() == binding_rows
     retained_bank = (await rent_db.execute(text('SELECT counterparty_name,counterparty_iban,purpose FROM bank_transaction WHERE id=CAST(:id AS uuid)'),
         {'id': transaction})).one_or_none()
-    assert retained_bank == (('Gelöscht', 'Gelöscht', 'Gelöscht') if scoped else None)
+    # The scope-bound draft keeps its bank line, retained to the binding's end in 2034, with its text as imported
+    # ("Gartenservice", no IBAN, "Reparatur"); an unknown IBAN stays NULL. Unscoped, no retained record needs the line.
+    assert retained_bank == (('Gartenservice', None, 'Reparatur') if scoped else None)
     # The retained scope-bound rent draft has the existing 0147 person handling:
     # unlike a booked voucher it does not prevent tenant anonymization.
     person = (await rent_db.execute(text('SELECT last_name,anonymized_at FROM person WHERE id=:person'), w)).one()
