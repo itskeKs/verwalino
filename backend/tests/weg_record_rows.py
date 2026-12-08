@@ -624,19 +624,30 @@ add("C2'-pin", "C2' (R1 row): a Storno of one of two late payments behind one la
                                               "hg27": ("received", "12000.00")}, paid="12300.00")),
     later="R1 names 2026 (one late row +900 for l1 and l2) -> 2026' computes without it; 2027 12.300", **_SOLL12)
 
+_D1 = (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.4.0"),
+       storno("sh", "2026-02-10T13:00"), pay("hg26", H, 10000, "2026-03-01"), pay("sh26", R, 400, "2026-03-02"),
+       fin(2026, "2026-12-20", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01"))
+_D1_AFTER = (Show(2025, idx=1, lands={"sh": ("kept", "1000.00")}, paid="12000.00", parts={"sh": ("1000.00", Z, "1000.00")}),
+             Show(2026, idx=1, lands={"q": TAKEN_1000, "sh26": ("received", "400.00")}, paid="9400.00",
+                  parts={"q": ("-1000.00", Z, "-1000.00"), "sh26": ("400.00", Z, "400.00")}),
+             Show(2027, live=True, lands={"hg27": ("received", "12000.00")}, paid="12000.00"))
 add("D1", "D1: two older years that cannot be read for one owner, each holding one half of a pair: the correction of the first "
           "counts its half by its own rule, the other years wait, the correction of the second pins against it",
-    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.4.0"),
-     storno("sh", "2026-02-10T13:00"), pay("hg26", H, 10000, "2026-03-01"), pay("sh26", R, 400, "2026-03-02"),
-     fin(2026, "2026-12-20", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01")),
-    (), older=True, refuses=((2027, R1_CODE, 2025, "parts"), (2027, R1_CODE, 2026, "pending")),
+    _D1, (), older=True, refuses=((2027, R1_CODE, 2025, "parts"), (2027, R1_CODE, 2026, "pending")),
     way_out=(cor(2025, "2027-03-10"), fin(2025, "2027-03-11"), ("then",), cor(2026, "2027-03-12"), fin(2026, "2027-03-13")),
-    shows_after=(Show(2025, idx=1, lands={"sh": ("kept", "1000.00")}, paid="12000.00", parts={"sh": ("1000.00", Z, "1000.00")}),
-                 Show(2026, idx=1, lands={"q": TAKEN_1000, "sh26": ("received", "400.00")}, paid="9400.00",
-                      parts={"q": ("-1000.00", Z, "-1000.00"), "sh26": ("400.00", Z, "400.00")}),
-                 Show(2027, live=True, lands={"hg27": ("received", "12000.00")}, paid="12000.00")),
+    shows_after=_D1_AFTER,
     later="R1 names 2025 -> 2025' counts sh by its own rule (deferred) -> R4 names 2026 -> 2026' pins q against it; 2025' 12.000, "
           "2026' 9.400, 2027 12.000; Σ 33.400 = bank", **_SOLL12)
+
+add("D1r", "D1r (review round 3 of PR #1161): D1 with the Storno's year corrected first: its take-back cannot be read against 2025 "
+           "and never defers, so the correction of 2026 waits for 2025's; then as D1",
+    (*_D1, cor(2026, "2027-03-05")), (), older=True,
+    refuses=((2026, R1_CODE, 2025, "parts"), (2027, R1_CODE, 2026, "pending")),
+    way_out=(cor(2025, "2027-03-10"), fin(2025, "2027-03-11"), ("then",), fin(2026, "2027-03-13")),
+    shows_after=_D1_AFTER,
+    later="2026' refused R1 parts naming 2025 (a take-back never defers) -> 2025' counts sh by its own rule (deferred) -> R4 "
+          "names 2026 -> 2026' pins q; 2025' 12.000, 2026' 9.400 (not 11.000 / 10.000: Σ 21.400 = the bank's 11.000 + 1.000 - "
+          "1.000 + 10.000 + 400), 2027 12.000", **_SOLL12)
 
 add("D2", "D2: a typed-in year credits p, the year after it takes q back and carries a late share behind one late row of both: "
           "the correction of the first year counts its half by its own rule, the other years wait for the second",

@@ -825,17 +825,23 @@ class Placement:
                 out += part.out
         return paid, levy, out
 
-    def pin(self, owner: uuid.UUID, unit: frozenset[uuid.UUID], *, storno=None) -> tuple[Decimal, Decimal, Decimal] | None | bool:
+    def pin(
+        self, owner: uuid.UUID, unit: frozenset[uuid.UUID], *, storno=None, take_back: bool = False,
+    ) -> tuple[Decimal, Decimal, Decimal] | None | bool:
         """What the other standing statements hold of a unit (negate it for the entry that takes it back): None where an
-        older statement cannot be read and this statement corrects an older chain, which counts its own half by its own rule
-        (*deferred*); any other statement refuses naming the older one. With a `storno` (the pin of a `kept` payment): False
-        where the other statements hold no cash of it, which leaves nothing to pin."""
+        older statement cannot be read and this statement corrects an older chain and holds the credit of the unit (a `kept`
+        payment, or a `netted` pair as one), which it counts by its own rule (*deferred*): that is what the year of the Storno
+        credited it with, which that year's correction then pins against. A take-back (`take_back`: a `taken_back` Storno,
+        also one held with a part of its payment) never defers: its parts are the mirror of the credit, which its own rule does
+        not give (its negative cash would sit among the shares and take their cover, review round 3 of PR #1161); it refuses
+        like any other statement, naming the older statement it cannot read, whose correction comes first. With a `storno`
+        (the pin of a `kept` payment): False where the other statements hold no cash of it, which leaves nothing to pin."""
         try:
             if storno is not None and not self._held_by_others(storno):
                 return False
             return self.unit_parts(owner, unit, self.others())
         except Unknown as unknown:
-            if self.correction_of_older_chain(None):
+            if not take_back and self.correction_of_older_chain(None):
                 return None
             raise unknown.refusal from None
 
@@ -858,7 +864,8 @@ class Placement:
         of their unit cannot be read, each with the first older statement that part cannot be read of): facts of its record and the
         older statements, recomputed and never frozen. A `kept` payment is pinned only where another statement holds cash of its
         Storno; the halves of a `netted` pair, and of a payment held in part whose Storno takes all of it back, are pinned (or
-        deferred) as a pair."""
+        deferred) as a pair. What `pin` lets a statement freeze deferred is a credit; a take-back found here is a statement
+        finalized against that rule (the invariant names it)."""
         pinned: set[uuid.UUID] = set()
         deferred: dict[uuid.UUID, Statement] = {}
         if not statement.placed:
@@ -900,11 +907,11 @@ class Placement:
 
     def pending(self) -> None:
         """R4, one rule over every deferred unit of every standing statement: while an m4.19.0 correction of an older chain holds
-        a unit by its own rule (deferred, `pins_of`) because an older standing statement's part of it cannot be read (the other
-        half, a split its ledger booked otherwise, a late row of several units, an amount not reproduced; both halves may be its
-        own, a `netted` pair), every statement refuses except one that replaces a standing statement of an older engine: a
-        correction of such a year is a step on the way out (it pins what it can read and defers what it cannot) and is never
-        refused here. The refusal names, of all the older statements a deferred part cannot be read of, the first by period (one
+        the credit of a unit by its own rule (deferred, `pin`, `pins_of`) because an older standing statement's part of it cannot
+        be read (the other half, a split its ledger booked otherwise, a late row of several units, an amount not reproduced; both
+        halves may be its own, a `netted` pair), every statement refuses except one that replaces a standing statement of an
+        older engine: a correction of such a year is a step on the way out (it pins what it can read, defers a credit it cannot
+        pin, and refuses a take-back it cannot pin, naming an older statement of an earlier period) and is never refused here. The refusal names, of all the older statements a deferred part cannot be read of, the first by period (one
         statement stands per period, so the order is total; its owner is the first by id among the owners of the units deferred for
         it). That statement is of an older engine, so its correction is one of those let through; once it stands, the deferrals are
         recomputed."""

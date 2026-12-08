@@ -466,7 +466,8 @@ def generate(seed: int, path: str):
     buyer = random.Random(seed * 104729 + 3)
     owns = [("buyer", FIRST + buyer.randint(1, LAST - 2))] if path == "AN" and buyer.random() < 0.35 else []
     if path == "AN" and rnd.random() < 0.18:
-        return template(rnd, owns)
+        # a quarter of the templates is the split pair (a stream of its own keeps every other sequence as it was)
+        return template(rnd, owns, split=random.Random(seed * 49999 + 7).random() < 0.25)
     if path == "N":
         events = [e for e in (event(False) for _ in range(rnd.randint(8, 26))) if e[0] not in plain]
     else:
@@ -481,13 +482,14 @@ def generate(seed: int, path: str):
     return owns + events
 
 
-def template(rnd: random.Random, owns=()):
+def template(rnd: random.Random, owns=(), split: bool = False):
     """A short order of events that makes one rule matter, with random bookings around it: a levy a year without levy block
     closes (the late step reads facts), a credit a correction of the year drops (the take-back test reads the standing
-    statement), a transition year that read nothing (its facts take no predecessor)."""
+    statement), a transition year that read nothing (its facts take no predecessor), a pair split over two older years whose
+    Storno's year is corrected first (`split`: a take-back never defers)."""
     y = FIRST
     extra = [("book", rnd.choice(("o", "b")), "H", rnd.choice((200, 600)), 0, rnd.randint(0, 2), 0) for _ in range(rnd.randint(0, 2))]
-    kind = rnd.choice(("levy", "dropped", "transition", "returned", "late", "share", "share", "deferral"))
+    kind = "split" if split else rnd.choice(("levy", "dropped", "transition", "returned", "late", "share", "share", "deferral"))
     if kind in ("returned", "late"):
         owns = [("buyer", y + 1)]
     if kind == "returned":
@@ -516,6 +518,20 @@ def template(rnd: random.Random, owns=()):
         events = [("engine", "m4.10.0"), ("book", "o", "R", 1000, 0, 0, 0), ("book", "o", "H", rnd.choice((200, 600)), 0, 2, 1),
                   ("fin", y), ("year",), ("storno", 0), ("upgrade",), ("typed",), ("fin", y + 1), ("switch",), ("corr", y),
                   ("fin", y), ("year",), ("fin", y + 2)]
+    elif kind == "split":
+        # review round 3 of PR #1161: an older year that cannot be read credits a reserve share (v0.4.0 books no split; v0.5.0
+        # assigns a share valued in the next year to its December), the share is reversed in the next year, which `main` finalizes
+        # with a Hausgeld and a share of its own (its ledger splits that share without the Storno: it cannot be read either). The
+        # new engine corrects the Storno's year first: its take-back cannot be read against the first year and never defers, so
+        # the way out corrects the first year, which counts its credit by its own rule, and the take-back mirrors it (rows D1, D1r)
+        first = [("book", "o", "H", rnd.choice((200, 600, 1200)), 0, 1, 0)]
+        if rnd.random() < 0.5:
+            first = [("engine", "m4.4.0"), *first, ("book", "o", "R", rnd.choice((400, 1000)), 0, 1, 0), ("fin", y), ("year",)]
+        else:
+            first = [("engine", "m4.10.0"), *first, ("year",), ("book", "o", "R", rnd.choice((400, 1000)), 0, 0, -1), ("fin", y)]
+        events = [*first, ("storno", 1), ("engine", "m4.17.0"), ("book", "o", "H", rnd.choice((200, 600, 1200)), 0, 1, 0),
+                  ("book", "o", "R", rnd.choice((200, 400, 1000)), 0, 1, 0), ("fin", y + 1), ("switch",), ("corr", y + 1),
+                  ("fin", y + 1), ("corr", y), ("fin", y), ("year",), ("fin", y + 2)]
     elif kind == "levy":
         events = [("engine", rnd.choice(("m4.3.0", "m4.4.0"))), ("book", "o", "S", 1000, 0, 1, 0), ("book", "o", "H", 600, 0, 1, 0),
                   ("fin", y), ("switch",), ("year",), ("book", "o", "H", 600, 0, 1, 0), ("fin", y + 1)]
@@ -740,6 +756,14 @@ def _pinned_out_is_its_paid(keyed, pins, marks, *rest):
             for e in _WITH_SPLIT(keyed, pins, marks, *rest)]
 
 
+_PIN = Placement.pin
+
+
+def _take_back_defers(self, owner, unit, *, storno=None, take_back=False):
+    """The rule of review round 3 of PR #1161: a take-back that cannot be pinned is deferred like a credit."""
+    return _PIN(self, owner, unit, storno=storno)
+
+
 MUTANTS = {
     "the late step reads holdings instead of facts": (Placement, "closes", _closes_by_holdings),
     "the take-back test ignores the standing credit": (Placement, "credited_before", _credited_without_the_standing_statement),
@@ -757,6 +781,7 @@ MUTANTS = {
     "the late split rows of an older ledger are attributed to no unit": (Placement, "late_attribution", lambda self, statement: []),
     "a correction of an older chain never defers": (Placement, "correction_of_older_chain", lambda self, statement: False),
     "R4 is removed: a deferred pair makes no other year wait": (Placement, "pending", lambda self: None),
+    "a take-back defers like a credit": (Placement, "pin", _take_back_defers),
 }
 
 

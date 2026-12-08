@@ -743,14 +743,19 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   ledger of #1120 books its counter-entry). A Storno that an older statement took back in cash only, floored by its cover (the
   pair nets in cash and not in `paid`), gets a `taken_back` entry with `cash` 0 and the negated parts: 2025 credited a share
   of 1.000,00 €, the transition year 2026 took the Storno back in cash with `paid` 0, so the first statement of this engine after it
-  has `paid` −1.000,00 and `out` 0,00. A correction of an older chain whose pin needs a part that cannot be read counts its half
-  by its own rule (*deferred*; a pair it holds both halves of counts as one). While any unit of any standing statement is
-  deferred, every statement refuses (R4, `weg_older_statement_correction_required`, „ihr Teil einer stornierten Zahlung noch offen
+  has `paid` −1.000,00 and `out` 0,00. A correction of an older chain whose pin needs a part that cannot be read counts the
+  credit of that unit by its own rule (*deferred*: a `kept` payment, or a pair it holds both halves of as one). A take-back is
+  never deferred: it refuses like any other statement, naming the older statement it cannot read, which lies in an earlier
+  period, so the year of the credit is corrected first (2025 by v0.4.0 credits Hausgeld 11.000,00 € and a share of 1.000,00 €,
+  the share is reversed on 10.02.2026, 2026 by v0.5.1 holds the Storno, Hausgeld 10.000,00 € and a share of 400,00 €: the
+  correction of 2026 waits for 2025's; 2025' 12.000,00 €, 2026' 10.000 − 1.000 + 400 = 9.400,00 €). While any unit of any
+  standing statement is deferred, every statement refuses (R4, `weg_older_statement_correction_required`, „ihr Teil einer stornierten Zahlung noch offen
   ist“) except a correction of a year an older engine finalized, which is never refused by R4. The refusal names, over all deferred
   units, the first by period of the older statements a part cannot be read of (the holder of the other half, a late row of several
   units, a split its ledger booked otherwise); its message asks for a correction of that statement, which is one of those let
   through and then pins against what the deferred one holds. Each such correction replaces an older statement, so the corrections
-  end every wait in any order (ADR 0018). The engine version stays `m4.18.0` and no finalized payload, digest or PDF changes.
+  end every wait, the earliest older year first where a take-back waits for it (ADR 0018). The engine version stays `m4.18.0` and
+  no finalized payload, digest or PDF changes.
 
 ### 2.4a Booking the monthly Hausgeld from the finalized plan (#186)
 

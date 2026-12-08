@@ -404,8 +404,9 @@ def build_payment_record(
 
 def _pins(placement: Placement, entries: list[RecordEntry], by_id, take_backs) -> tuple[dict, set]:
     """(the parts that the other standing statements hold of the unit of each pinned entry of one owner, per movement; the
-    movements that count as pinned). A pin is None where an older statement cannot be read and this statement counts its half by
-    its own rule (*deferred*): the entry is then no pinned one.
+    movements that count as pinned). A pin is None where an older statement cannot be read and this statement counts the credit
+    of the unit by its own rule (*deferred*, a `kept` payment or a `netted` pair): the entry is then no pinned one. A take-back
+    never defers (`Placement.pin`).
 
     A `kept` or `taken_back` entry takes the parts of its unit, and a pair this statement holds both halves of (a `netted` pair,
     or a payment it holds in part whose Storno takes all of it back, the rest being another statement's) is pinned as a pair:
@@ -432,12 +433,13 @@ def _pins(placement: Placement, entries: list[RecordEntry], by_id, take_backs) -
         else:
             if entry.role in (KEPT, TAKEN_BACK):
                 parts = placement.pin(entry.owner_profile_id, placement.unit_of(movement),
-                                      storno=by_id.get(movement.reversed_by_id) if entry.role == KEPT else None)
+                                      storno=by_id.get(movement.reversed_by_id) if entry.role == KEPT else None,
+                                      take_back=entry.role == TAKEN_BACK)
                 if parts:
                     pins[entry.movement_id] = (parts, True)
                     marks.add(entry.movement_id)
             continue
-        parts = placement.pin(entry.owner_profile_id, placement.unit_of(movement))
+        parts = placement.pin(entry.owner_profile_id, placement.unit_of(movement), take_back=entry.role == TAKEN_BACK)
         if parts:
             storno = movement.reversed_by_id if movement.reverses_id is None else movement.id
             pins[storno] = (parts, False)
@@ -519,8 +521,9 @@ def exactly_once(
     `Placement.unit_parts` does, its anchored late rows included), the pair that only older statements hold and one of them
     took back in cash only is taken back once the period it belongs to stands (`missed take-back`), a pair whose parts cannot
     be read is a deferred one that no statement of the new engine finalized after it has overtaken unless that statement
-    replaced one of an older engine (R4 lets only such a correction through while a pair is open), and an unreversed share
-    holds a `paid` of at most its amount and the sign of it; every statement of the new engine passes `oracle`. `late_out(owner, unit)` gives what
+    replaced one of an older engine (R4 lets only such a correction through while a pair is open), what is deferred is a
+    credit and never a take-back, and an unreversed share holds a `paid` of at most its amount and the sign of it; every
+    statement of the new engine passes `oracle`. `late_out(owner, unit)` gives what
     the anchored late split rows of the older ledgers add to the `out` of a unit, written out again by the caller (None where a
     row names several units); without it the placement's own reading is used. Returns the violations as text, empty where there
     is none. Nothing in the application calls it.
@@ -622,6 +625,9 @@ def _parts_violations(movements, standing, checked, held, reader: Placement, lat
                               f"{later.period_start.year}: {parts}")
     for x in standing:
         if x.placed and x.entries is not None:
+            roles = {e.movement_id: e.role for e in x.entries}
+            violations += [f"statement {x.period_start.year}: the take-back {m} is deferred (only a credit counts by its own rule)"
+                           for m in sorted(deferred[x.id], key=str) if roles.get(m) == TAKEN_BACK]
             violations += oracle(x, reader)
     return violations
 
@@ -637,8 +643,8 @@ def oracle(statement: Statement, reader: Placement) -> list[str]:
     """What the split of an m4.19.0 statement is, recomputed from its record alone and written out again (a test aid, #1119).
 
     Per owner: `base` is the cash of the Hausgeld that no pin took the place of plus the `paid` of the pinned entries, `R` the
-    cash of the shares that are not pinned (netted pairs apart; a `kept` or `taken_back` entry whose pin was deferred is a
-    share like any other, `Placement.pins_of`), `Soll` what the statement froze, `hs` the reserve part of the Hausgeld entries rounded
+    cash of the shares that are not pinned (netted pairs apart; a `kept` entry whose pin was deferred is a share like any
+    other, `Placement.pins_of`), `Soll` what the statement froze, `hs` the reserve part of the Hausgeld entries rounded
     once. Their `paid` adds up to `min(max(R, 0), max(Soll - base, 0))` and their `out` to the correction of that cover
     (`max(0, cover + hs - planned)` where there is one); a payer credited in full has `paid = out = R`; no Soll: nothing.
     """
