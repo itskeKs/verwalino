@@ -1,5 +1,4 @@
 """The issue #204 hand calculation through real HTTP and PDF output."""
-from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -1469,53 +1468,33 @@ def end_ownership(world, co_owned, name, last_day):
     co_owned['entries'][name] = response.json()
 
 
-@when(parsers.parse("Carla's share of unit 2 becomes {share} from {day} {month} 2026"))
-def carlas_share_changes(world, co_owned, share, day, month):
-    """What a buy-out is: her entry with the old share ends the day before, a new one starts with the new share."""
-    first_day = date.fromisoformat(iso_day(f'{day} {month} 2026'))
-    end_ownership(world, co_owned, 'Carla', (first_day - timedelta(days=1)).isoformat())
-    co_owned['entries']['Carla'] = create(world, '/api/ownership', {
-        'unit_id': co_owned['unit_2'], 'owner_profile_id': co_owned['owners']['Carla'],
-        'valid_from': first_day.isoformat(), 'mea_share': share})
-
-
-@when(parsers.parse("Bernd's ownership of unit 2 ends on {day} {month} 2026 and Dora owns unit 2 from 1 August 2026 "
-                    "with a share of 50"))
-def bernd_leaves_and_dora_joins(world, co_owned, day, month):
-    end_ownership(world, co_owned, 'Bernd', iso_day(f'{day} {month} 2026'))
-    person = create_person(world, 'Verwaltung Alpha', 'Dora Dunkel')
-    owner = create(world, '/api/owner-profiles', {'person_id': person.id})
-    co_owned['owners']['Dora'] = owner['id']
-    co_owned['entries']['Dora'] = create(world, '/api/ownership', {
-        'unit_id': co_owned['unit_2'], 'owner_profile_id': owner['id'], 'valid_from': '2026-08-01', 'mea_share': '50'})
-
-
-@then('the calculation is refused in German, names Carla, unit 2 and the days from 01.12.2026 to the key date 31.12.2026')
-def sole_owner_refusal(co_owned):
+def sole_owner_refusal(co_owned, owner, name, unit, start, end):
     response = co_owned['response']
     assert response.status_code == 422, response.text
     detail = response.json()['detail']
     assert (detail['code'], detail['unit_number'], detail['owner_profile_id'], detail['span_start'], detail['span_end']) == (
-        'weg_sole_owner_share_mismatch', '2', co_owned['owners']['Carla'], '2026-12-01', '2026-12-31')
-    for expected in ('Carla Clever', 'Einheit 2', '01.12.2026', '31.12.2026', 'statt leer, 1 oder 100', '„Korrigieren“'):
+        'weg_sole_owner_share_mismatch', unit, co_owned['owners'][owner], start, end)
+    for expected in (name, f'Einheit {unit}', f'{end[8:]}.{end[5:7]}.{end[:4]}', 'statt leer, 1 oder 100', '„Korrigieren“'):
         assert expected in detail['message']
 
 
-def owner_costs_by_name(co_owned):
-    """The cost share of every owner who bears one; an owner of the year's start without a share (Bernd) has 0.00 or no row."""
-    costs = {name: o['owner_cost_total'] for name, oid in co_owned['owners'].items()
-             for o in co_owned['statement']['owner_results'] if o['owner_profile_id'] == oid}
-    return {name: amount for name, amount in costs.items() if amount != '0.00'}
+@then('the calculation is refused in German, names Carla, unit 2 and the days from 01.12.2026 to the key date 31.12.2026')
+def gap_reaching_the_key_date_refusal(co_owned):
+    sole_owner_refusal(co_owned, 'Carla', 'Carla Clever', '2', '2026-12-01', '2026-12-31')
 
 
-@then("Anna's and Carla's cost shares are 500 euros each and Bernd bears none")
-def sole_owner_cost_shares(co_owned):
-    assert owner_costs_by_name(co_owned) == {'Anna': '500.00', 'Carla': '500.00'}
+@then('the calculation is refused in German, names Anna, unit 1 and the whole year up to the key date 31.12.2026')
+def stale_sole_owner_share_refusal(co_owned):
+    sole_owner_refusal(co_owned, 'Anna', 'Anna Alt', '1', '2026-01-01', '2026-12-31')
 
 
-@then("Anna's cost share is 500 euros and Carla's and Dora's are 250 euros each, Bernd bears none")
-def gap_cost_shares(co_owned):
-    assert owner_costs_by_name(co_owned) == {'Anna': '500.00', 'Carla': '250.00', 'Dora': '250.00'}
+@when(parsers.parse("I correct Anna's share of unit 1 to {share}"))
+def correct_annas_share(world, co_owned, share):
+    entry = co_owned['entries']['Anna']
+    response = world.act('POST', f"/api/ownership/{entry['id']}/correction",
+                         json={'valid_from': entry['valid_from'], 'mea_share': share})
+    assert response.status_code == 201, response.text
+    co_owned['entries']['Anna'] = response.json()
 
 
 @then("the history of unit 2 shows Carla's two earlier entries as corrected, with who corrected them and when")

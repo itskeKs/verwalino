@@ -1458,8 +1458,10 @@ its other calculation refusals; classification uses the code, never the text.
   (= 99,99), 0,6 / 0,3 and 60 / 30 are refused.
 - A sole owner weighs 1 whatever value `mea_share` carries, and in every span but the one that holds the key
   date that is all that is looked at: a gap in the co-owner list inside the year (Bernd 50 until 30.06., Dora 50
-  from 01.08., Carla 50 all year) is accepted and moves no amount, because only the owners of the key date are
-  charged (`m4.14.0`, #899). **The one exception is the key date (#747, owner decision, option B):** a unit
+  from 01.08., Carla 50 all year) is accepted by the engine and moves no amount, because only the owners of the
+  key date are charged (`m4.14.0`, #899); the product refuses such a history earlier, in the dated Hausgeld Soll
+  of the frozen plan (a transfer must replace a previous owner, `hausgeld_ownership_invalid`, §5.3a, M6 §2.2).
+  **The one exception is the key date (#747, owner decision, option B):** a unit
   whose ONE owner on the key date has a `mea_share` that is neither empty, 1 nor 100 refuses the calculation
   with HTTP 422 and the structured detail `code: weg_sole_owner_share_mismatch`, `unit_id`, `unit_number`,
   `owner_profile_id`, `span_start`, `span_end` (the days up to the key date on which the owner is alone),
