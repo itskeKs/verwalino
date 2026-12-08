@@ -1332,3 +1332,68 @@ def unbacked_correction_action(world, reserve_scenario, browser_world, tmp_path)
     assert len(ledger['entries']) == len(before['entries']) + 1
     reversal = next(row for row in ledger['entries'] if row.get('reverses_entry_id') == w['correction'])
     assert reversal['amount'] == '-300.00'
+
+
+@when('I finalize the annual statement and begin a correction of it')
+def finalize_and_begin_correction(world, reserve_scenario):
+    w = reserve_scenario
+    values = {'paid_advances': [{'owner_profile_id': w['owner_a'], 'paid_total': '0.00'}]}
+    world.run(attest_fixture(world.actor, 'settlement', w['run'], values))
+    response = world.act('POST', f"/api/weg-settlements/{w['run']}/finalize", json=values)
+    assert response.status_code == 200, response.text
+    w['closing'] = world.act('GET', f"/api/weg-settlements/{w['run']}/reserve-ledger").json()['closing_balance']
+    correction = world.act('POST', f"/api/settlements/{w['run']}/correction")
+    assert correction.status_code == 201, correction.text
+    w['draft'] = correction.json()['id']
+
+
+@when('I record a withdrawal correction of 100 euros and an adjustment of minus 50 euros against a confirmed receipt with an accepted resolution')
+def record_corrections(world, reserve_scenario):
+    from tests.financial_coverage_helpers import reserve_evidence
+    w = reserve_scenario
+    category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == 'INSTANDSETZUNG')
+    cost = create(world, '/api/cost-entries', {'property_id': w['property'], 'accounting_scope_id': w['scope'],
+        'cost_category_id': category['id'], 'cost_category_plan_version': category['plan_version'],
+        'document_number': 'RE-Dachrinne', 'invoice_date': '2025-02-01', 'service_period_from': '2025-01-01',
+        'service_period_to': '2025-12-31', 'gross_amount': '1000.00', 'owner_distribution_key': 'MEA',
+        'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
+    assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200
+    w['ce_garten'] = cost['id']
+    evidence = world.run(reserve_evidence(world.actor, w))
+    w['entries'] = {}
+    for component, amount in (('WITHDRAWAL', '100.00'), ('ADJUSTMENT', '-50.00')):
+        response = world.act('POST', f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides", json={
+            'component': component, 'amount': amount, 'reason': 'Beleg und Beschluss geprüft',
+            'cost_entry_id': evidence['reserve_cost_entry_id'], 'register_entry_id': evidence['reserve_register_entry_id']})
+        assert response.status_code == 201, response.text
+        w['entries'][component] = response.json()['id']
+
+
+@then('the correction draft closes 150 euros below the finalized statement')
+def draft_below_statement(world, reserve_scenario):
+    from decimal import Decimal
+    w = reserve_scenario
+    closing = world.act('GET', f"/api/weg-settlements/{w['draft']}/reserve-ledger").json()['closing_balance']
+    assert Decimal(closing) == Decimal(w['closing']) - Decimal('150.00')
+
+
+@when('I take back the adjustment and then the withdrawal correction with a reason')
+def take_both_back(world, reserve_scenario):
+    w = reserve_scenario
+    w['counters'] = []
+    for component in ('ADJUSTMENT', 'WITHDRAWAL'):
+        response = world.act('POST', f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides/{w['entries'][component]}/delete",
+                             json={'reason': 'Versehentlich erfasst'})
+        assert response.status_code == 201, response.text
+        w['counters'].append(response.json()['id'])
+
+
+@then('each is reversed by one counter-entry and the correction draft closes like the finalized statement')
+def reversed_by_counter_entries(world, reserve_scenario):
+    w = reserve_scenario
+    ledger = world.act('GET', f"/api/weg-settlements/{w['draft']}/reserve-ledger").json()
+    assert ledger['closing_balance'] == w['closing']
+    rows = {row['id']: row for row in ledger['entries'] if row['kind'] == 'OVERRIDE'}
+    for component, amount, counter in (('ADJUSTMENT', '50.00', w['counters'][0]), ('WITHDRAWAL', '-100.00', w['counters'][1])):
+        assert (rows[counter]['component'], rows[counter]['amount'], rows[counter]['reverses_entry_id']) == (
+            component, amount, w['entries'][component])

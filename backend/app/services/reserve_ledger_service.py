@@ -32,6 +32,10 @@ DERIVED_TOTAL_READ_ONLY = {'code': 'RESERVE_DERIVED_TOTAL_READ_ONLY', 'message':
 CONTRIBUTION_EXCEEDS_BOOKED = {'code': 'RESERVE_CONTRIBUTION_EXCEEDS_BOOKED', 'message': 'Die Zuführungskorrektur darf den Rücklagenanteil des gebuchten Hausgelds der Einheit nicht überschreiten.'}
 CORRECTION_ALREADY_ZERO = {'code': 'RESERVE_AMOUNT_INVALID', 'message': 'Diese Korrektur ist bereits vollständig aufgehoben. Es ist kein Restbetrag mehr vorhanden.'}
 CORRECTION_AMOUNT_INVALID = {'code': 'RESERVE_AMOUNT_INVALID', 'message': 'Bitte geben Sie einen anderen, nicht negativen Korrekturbetrag ein.'}
+CORRECTION_NOT_YOURS = {'code': 'RESERVE_PERIOD_FINALIZED',
+    'message': 'Diese Korrektur gehört zu einer finalisierten Abrechnung und kann hier nicht zurückgenommen werden.'}
+PAYMENT_LINK_STAYS = {'code': 'RESERVE_INPUT_INVALID', 'message': 'Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.'}
+CORRECTION_KIND_INVALID = {'code': 'RESERVE_INPUT_INVALID', 'message': 'Sie können nur eine Zuführungskorrektur mit Einheitenbezug ändern oder löschen.'}
 
 
 def _euro(amount):
@@ -473,8 +477,25 @@ class ReserveLedgerService:
 
     async def read_display(self, run):
         ledger = await self.read(run)
-        return {**ledger, 'entries': await self.repo.display_entries(ledger['entries']),
+        entries = await self.repo.display_entries(ledger['entries'])
+        if not ledger['frozen']:
+            entries = await self._mark_take_backs(entries)
+        return {**ledger, 'entries': entries,
                 'contribution_headroom': [] if ledger['frozen'] else await self.repo.contribution_options(run)}
+
+    async def _mark_take_backs(self, entries):
+        """Tell each correction row whether the draft can take it back (`can_take_back`, #1143), for display only.
+
+        The row is one the user can take back by kind (an Entnahmekorrektur or a Sonstige Korrektur that no counter-entry
+        has taken back yet, a Zuführungskorrektur with a unit) and the predicate of a take-back holds
+        (`ReserveLedgerRepository.takeable_entries`). Never part of a frozen payload: the computation reads `read()`.
+        """
+        taken_back = {row['reverses_entry_id'] for row in entries if row.get('reverses_entry_id')}
+        candidates = {row['id'] for row in entries if row['kind'] == 'OVERRIDE' and not row.get('reverses_entry_id')
+                      and (row['component'] in ('WITHDRAWAL', 'ADJUSTMENT') and row['id'] not in taken_back
+                           or row['component'] == 'CONTRIBUTION' and row.get('unit_id'))}
+        takeable = {str(entry) for entry in await self.repo.takeable_entries(uuid.UUID(entry) for entry in candidates)}
+        return [{**row, 'can_take_back': row['id'] in takeable} if row['kind'] == 'OVERRIDE' else row for row in entries]
 
     async def require_contribution_backing(self, run):
         unit_number = await self.repo.unsupported_contribution_unit(run)
@@ -615,14 +636,31 @@ class ReserveLedgerService:
             'message': ('Für diese Korrektur ist kein positiver Restbetrag mehr möglich. Bitte verwenden Sie „Korrektur löschen“.'
                 if limit <= ZERO else f'Sie können für diese Korrektur höchstens {_euro(limit)} beibehalten.')}
 
-    async def reduce_contribution(self, run, entry_id, reduced_to, reason):
+    async def _original(self, run, entry_id):
+        """The entry of this ledger that a draft is asked to change or take back, after the refusals of every kind of it.
+
+        The order of the refusals is the order of the guard: no such entry in this ledger, a finalized ledger, an entry the
+        draft cannot take back (it belongs to a finalized statement: the predicate of `ReserveLedgerRepository.takeable_entries`,
+        the same the guard decides), a link of a booked payment.
+        """
         original = next((entry for entry in await self.repo.entries(run) if entry.id == entry_id), None)
         if original is None:
             raise HTTPException(404, {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenkorrektur nicht gefunden.'})
-        if (await self.read(run))['frozen'] or await self.repo.has_finalized_opening_period(run):
+        if (await self.read(run))['frozen']:
             raise HTTPException(409, {'code': 'RESERVE_PERIOD_FINALIZED', 'message': 'Die Rücklage dieses Zeitraums ist finalisiert.'})
-        if original.component != 'CONTRIBUTION' or original.unit_id is None or original.payment_id or original.reverses_entry_id:
-            raise HTTPException(422, {'code': 'RESERVE_INPUT_INVALID', 'message': 'Sie können nur eine Zuführungskorrektur mit Einheitenbezug ändern oder löschen.'})
+        if original.id not in await self.repo.takeable_entries([original.id]):
+            raise HTTPException(409, CORRECTION_NOT_YOURS)
+        if original.payment_id:
+            raise HTTPException(422, PAYMENT_LINK_STAYS)
+        return original
+
+    async def reduce_contribution(self, run, entry_id, reduced_to, reason):
+        original = await self._original(run, entry_id)
+        return await self._reduce(run, original, reduced_to, reason)
+
+    async def _reduce(self, run, original, reduced_to, reason):
+        if original.component != 'CONTRIBUTION' or original.unit_id is None or original.reverses_entry_id:
+            raise HTTPException(422, CORRECTION_KIND_INVALID)
         if not reason.strip():
             raise HTTPException(422, {'code': 'RESERVE_CORRECTION_REASON_REQUIRED', 'message': 'Bitte begründen Sie die Rücklagenkorrektur.'})
         current = await self.repo.current_contribution_amount(original)
@@ -645,6 +683,57 @@ class ReserveLedgerService:
                 'old_amount': format(current, '.2f'), 'new_amount': format(target, '.2f'), 'reason': reason.strip()}))
         await self.invalidate_computation(run)
         return entry
+
+    async def take_back(self, run, entry_id, reason):
+        """Take back a correction of the draft entirely, by one counter-entry (#1143).
+
+        A Zuführungskorrektur is reduced to zero, as before. An Entnahmekorrektur or a Sonstige Korrektur is reversed by one
+        counter-entry of the same component, the negated remainder, that names the same Kostenbeleg and Beschluss: the
+        evidence the original passed is not asked again, but the funding of the cost chain stays inside its limits.
+        """
+        original = await self._original(run, entry_id)
+        if original.component not in ('WITHDRAWAL', 'ADJUSTMENT') or original.reverses_entry_id:
+            return await self._reduce(run, original, ZERO, reason)
+        if not reason.strip():
+            raise HTTPException(422, {'code': 'RESERVE_CORRECTION_REASON_REQUIRED', 'message': 'Bitte begründen Sie die Rücklagenkorrektur.'})
+        remaining = await self.repo.current_contribution_amount(original)
+        if remaining == ZERO:
+            raise HTTPException(422, CORRECTION_ALREADY_ZERO)
+        refusal = await self.take_back_refusal(original, -remaining)
+        if refusal:
+            raise HTTPException(422, refusal)
+        entry = await self.repo.create(ReserveLedgerEntry(
+            property_id=run.property_id, settlement_run_id=run.id, entry_date=run.period_end,
+            component=original.component, amount=-remaining, reason=reason.strip(), created_by=self.user_id,
+            reverses_entry_id=original.id, cost_entry_id=original.cost_entry_id, register_entry_id=original.register_entry_id))
+        await AuditRepository(self.session, self.org_id).create(AuditEvent(
+            actor_user_id=self.user_id, entity_type='settlement_run', entity_id=run.id,
+            action='reserve.override_reversed', payload_diff={
+                'entry_id': str(entry.id), 'reverses_entry_id': str(original.id), 'component': original.component,
+                'amount': format(-remaining, '.2f'), 'cost_entry_id': str(original.cost_entry_id), 'reason': reason.strip()}))
+        await self.invalidate_computation(run)
+        return entry
+
+    async def take_back_refusal(self, original, amount):
+        """The refusal of a counter-entry of `amount` for an Entnahme- or Sonstige Korrektur, None where it keeps the funding in bounds.
+
+        The net funding of the cost chain (`reserve_funded_amount`, which counts the entries of every run) does not fall below
+        0,00 EUR, so that a positive Sonstige Korrektur that relies on an Entnahmekorrektur or a negative one is taken back
+        first, and does not rise above the gross amount the entry was checked against (`take_back_gross_limit`: the larger of the
+        item it names and the item that counts now). `guard_reserve_ledger()` decides the same with the same codes.
+        """
+        funded = await self.repo.funded_amount(original.cost_entry_id)
+        delta = -amount if original.component == 'ADJUSTMENT' else amount
+        if funded + delta < ZERO:
+            return {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS',
+                'message': f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({_euro(-(funded + delta))}) '
+                    'übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.'}
+        gross = await self.repo.take_back_gross_limit(original.cost_entry_id) if delta > ZERO else None
+        if gross is not None and funded + delta > gross:
+            return {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+                'message': f'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens {_euro(gross - funded)} '
+                    'als Rücklagenentnahme zuordnen.'}
+        return None
 
     async def invalidate_computation(self, run):
         await SettlementLineRepository(self.session, self.org_id).delete_for_run(run.id)

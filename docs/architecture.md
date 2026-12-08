@@ -105,8 +105,8 @@ in the same organization (for example Maria Eva Muster) protect their original
 spans. If `Gelöscht` would exceed the 2,000-character reason limit, only the
 identifying spans use `*`; surrounding text is not truncated. Audit selection
 requires the same organization, settlement-run entity, entry ID and original
-reason for `reserve.override_added`, `reserve.contribution_reduced` and
-`reserve.contribution_restored`. Other JSON fields, metadata and historical
+reason for `reserve.override_added`, `reserve.contribution_reduced`,
+`reserve.contribution_restored` and, since revision 0227, `reserve.override_reversed`. Other JSON fields, metadata and historical
 `prev_event_hash` remain unchanged; the old hash does not certify modified bytes.
 
 Private person context is established/restored only around actual anonymization.
@@ -170,6 +170,15 @@ result at 200.00. Deleting an already-zero correction returns 422
 Es ist kein Restbetrag mehr vorhanden.” The named database constraint is
 `reserve_correction_already_zero`. Existing reduction events, references and
 payloads remain unchanged; restoration never reassigns their audit evidence.
+
+The same `.../delete` route takes back an Entnahmekorrektur or a Sonstige Korrektur of a draft, also of the correction draft of a
+finalized statement (#1143, revision 0227): `ReserveLedgerService.take_back` appends one counter-entry of the same component with the
+negated remainder, the original's Kostenbeleg and Beschluss, writes exactly one `reserve.override_reversed` event (entry id,
+`reverses_entry_id`, component, amount, cost entry, reason, actor) and invalidates the draft computation in the same transaction. Which
+entries a draft can take back is one predicate, decided by `ReserveLedgerRepository.takeable_entries` and by `guard_reserve_ledger()`
+alike (the entry's own run is a draft and no finalized statement of its period lists it in its frozen ledger); a Zuführungskorrektur
+keeps the full reduction and its `reserve.contribution_reduced` event. See the
+[reserve correction rules](m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 
 Direct SQL INSERT is not a supported application path for these corrections.
 The `app_rw` INSERT privilege lets the service persist ledger entries; it does

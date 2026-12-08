@@ -344,6 +344,31 @@ def foreign_reserve_correction(world):
         world.send(beta, 'POST', path + '/delete', json={'reason': 'Foreign deletion'})]
 
 
+@given('an audited draft reserve withdrawal correction belongs to Verwaltung Alpha')
+def reserve_withdrawal_for_isolation(world, seed_data):
+    from tests.financial_coverage_helpers import reserve_evidence
+    from tests.test_reserve_ledger import reserve_world
+    alpha = world.administrator_of('Verwaltung Alpha')
+    w = world.run(reserve_world(alpha, seed_data))
+    evidence = world.run(reserve_evidence(alpha, w))
+    added = world.send(alpha, 'POST', f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides", json={
+        'component': 'WITHDRAWAL', 'amount': '100.00', 'reason': 'Reviewed withdrawal',
+        'cost_entry_id': evidence['reserve_cost_entry_id'], 'register_entry_id': evidence['reserve_register_entry_id']})
+    assert added.status_code == 201, added.text
+    path = f"/api/weg-settlements/{w['run']}/reserve-ledger/overrides/{added.json()['id']}"
+    world.data['reserve_correction'] = (w, path)
+    world.data['reserve_ledger_before'] = world.look(alpha, path.rsplit('/overrides/', 1)[0]).json()
+
+
+@when('Verwaltung Beta tries to take back that withdrawal correction')
+def foreign_reserve_take_back(world):
+    _, path = world.data['reserve_correction']
+    beta = world.administrator_of('Verwaltung Beta')
+    world.data['reserve_refusals'] = [
+        world.send(beta, 'POST', path + '/delete', json={'reason': 'Foreign take-back'}),
+        world.send(beta, 'POST', path + '/reduce', json={'reduced_to': '0.00', 'reason': 'Foreign reduction'})]
+
+
 @then('the reserve contribution correction is not found and remains unchanged')
 def reserve_correction_unchanged(world):
     _, path = world.data['reserve_correction']

@@ -1654,7 +1654,7 @@ export interface ReserveLedger {
   booking_basis: string;
   entries: { kind: string; component?: ReserveComponent; date: string; amount: string; reason?: string;
     payment_note?: string | null; cost_document_number?: string | null; register_sequence_number?: number | null; owner_name?: string | null;
-    id?: string; reverses_entry_id?: string; current_amount?: string; payment_id?: string; cost_entry_id?: string; register_entry_id?: string; unit_id?: string; unit_number?: string; owner_profile_id?: string }[];
+    id?: string; reverses_entry_id?: string; current_amount?: string; can_take_back?: boolean; payment_id?: string; cost_entry_id?: string; register_entry_id?: string; unit_id?: string; unit_number?: string; owner_profile_id?: string }[];
 }
 
 
