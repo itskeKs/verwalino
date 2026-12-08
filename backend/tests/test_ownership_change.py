@@ -1149,3 +1149,40 @@ async def test_a_start_corrected_under_a_finalized_plan_names_the_unit_and_the_p
     assert Decimal(answer.json()["soll_total"]) == Decimal("4800.00")
     assert [(r["period_month"], Decimal(r["soll"])) for r in answer.json()["open_items"]] == [
         (month, Decimal("400.00")) for month in range(1, 13)]
+
+
+async def test_after_a_co_owners_half_passes_on_the_first_of_july_the_month_is_offered_to_the_remaining_owner(
+    client_a_admin, ownership_world,
+):
+    """Bernd (`seller`) and Carla (`buyer`) own the unit 50 : 50 and its plan 4.800,00 EUR a year: 400,00 EUR a month, 200,00 EUR each.
+
+    On 01.07.2026 Bernd's half passes to Carla (his row ends on 30.06., hers goes on). The unit still owes 400,00 EUR in
+    every month, once: January to June are owed by Bernd and Carla together, July to December by Carla alone (#1126).
+    July is offered to Carla, not to Bernd: he is refused with the sentence, she books it naming the unit."""
+    w, api = ownership_world, client_a_admin
+    bernd = await create_owner(api, w, mea_share="50")
+    await create_owner(api, w, "buyer", mea_share="50")
+    plan = await finalize_plan(api, w, planned_amount="4800.00")
+    seed_financial_inputs(w)
+    await end_owner(api, bernd)
+
+    path = f"/api/economic-plans/{plan}/hausgeld-booking"
+    offer = (await api.get(path)).json()
+    assert [(row["unit_id"], row["period_month"], row["amount"]) for row in offer] == [
+        (w["unit"], month, "400.00") for month in range(1, 13)]
+    both = sorted([w["seller"], w["buyer"]])
+    assert [sorted(row["debtor_ids"]) for row in offer] == [both] * 6 + [[w["buyer"]]] * 6
+
+    def july(payer):
+        return {"bank_account_id": w["bank"], "rows": [{"unit_id": w["unit"], "owner_profile_id": w[payer], "period_year": 2026,
+                "period_month": 7, "amount": "400.00", "value_date": "2026-07-01"}]}
+
+    refused = await api.post(path, json=july("seller"))
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == {"code": "hausgeld_payer_not_debtor",
+                                        "message": "seller T26 synthetic schuldet das Hausgeld der Einheit 1 für Juli 2026 nicht."}
+    booked = await api.post(path, json=july("buyer"))
+    assert booked.status_code == 201, booked.text
+    assert [(p["owner_profile_id"], p["unit_id"], p["amount"]) for p in booked.json()] == [(w["buyer"], w["unit"], "400.00")]
+    offer = (await api.get(path)).json()
+    assert [row["period_month"] for row in offer if row["booked"]] == [7]

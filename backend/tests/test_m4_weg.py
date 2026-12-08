@@ -1755,8 +1755,8 @@ async def test_short_plan_shows_one_monthly_hausgeld_on_every_output(client_a_ad
     assert [(i['period_month'], i['soll']) for i in ledger.json()['open_items']] == [
         (7, '1400.00'), (8, '1400.00'), (9, '1400.00')]
     offer = (await api.get(f"/api/economic-plans/{w['plan']}/hausgeld-booking")).json()
-    assert [(row['period_month'], row['amount']) for row in offer if row['owner_profile_id'] == w['anna']] == [
-        (7, '1400.00'), (8, '1400.00'), (9, '1400.00')]
+    assert [(row['unit_id'], row['period_month'], row['amount']) for row in offer] == [
+        (w['unit'], 7, '1400.00'), (w['unit'], 8, '1400.00'), (w['unit'], 9, '1400.00')]
     # The statement of the same period shows the whole plan as Soll, the reserve part as 3 x 400.00.
     result = await _finalize_single_run(api, w, [w['anna']])
     owner = result['owner_results'][0]
@@ -1866,8 +1866,12 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
     assert ledger.status_code == 200, ledger.text
     assert Decimal(ledger.json()['soll_total']) == Decimal('3000.00')
     assert [i['period_month'] for i in ledger.json()['open_items']] == [7, 8, 9]
+    # The offer is one row per month of the unit with the unit's whole installment, 1,000.00 whoever owes it; the row
+    # carries the owner on its due date as its one debtor.
+    assert [(row['unit_id'], row['period_month'], row['amount']) for row in offer] == [
+        (w['unit'], month, '1000.00') for month in (7, 8, 9)]
     for owner in (seller, buyer):
-        offered = [(row['period_month'], Decimal(row['amount'])) for row in offer if row['owner_profile_id'] == owner]
+        offered = [(row['period_month'], Decimal(row['amount'])) for row in offer if row['debtor_ids'] == [owner]]
         assert [m for m, _ in offered] == months[owner]
         assert sum((a for _, a in offered), Decimal('0.00')) == expected[owner]
         notice = await api.post('/api/dunning/owner', json={**period, 'owner_profile_id': owner,

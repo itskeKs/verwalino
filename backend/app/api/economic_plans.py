@@ -143,7 +143,8 @@ class EconomicPlanOut(BaseModel):
 
 
 class HausgeldRowIn(BaseModel):
-    owner_profile_id: uuid.UUID
+    unit_id: uuid.UUID
+    owner_profile_id: uuid.UUID  # the payer: one of the debtors of the month's claim
     period_year: int
     period_month: int
     amount: str
@@ -155,9 +156,16 @@ class HausgeldBookingIn(BaseModel):
     rows: list[HausgeldRowIn] = Field(min_length=1, max_length=MAX_ROWS)
 
 
-class HausgeldRowOut(HausgeldRowIn):
+class HausgeldRowOut(BaseModel):
+    unit_id: uuid.UUID
+    period_year: int
+    period_month: int
+    amount: str
+    value_date: date
     booked: bool
     draft: bool
+    # The owners of the unit on the due date of the month's claim; null: that date falls in a gap of the ownership history.
+    debtor_ids: list[uuid.UUID] | None
 
 
 def _dec(value: str, field: str) -> Decimal:
@@ -368,11 +376,12 @@ async def get_hausgeld_booking(
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_live_member_db),
 ):
-    """One row per owner and month of a finalized plan; booked and draft months are marked, not hidden."""
+    """One row per unit and month of a finalized plan; booked and draft months are marked, not hidden."""
     rows = await HausgeldBookingService(db, auth.organization_id, auth.user_id).offer(plan_id)
     return [HausgeldRowOut(
-        owner_profile_id=row.owner_profile_id, period_year=row.period_year, period_month=row.period_month,
-        amount=format(row.amount, ".2f"), value_date=row.value_date, booked=row.booked, draft=row.draft) for row in rows]
+        unit_id=row.unit_id, period_year=row.period_year, period_month=row.period_month,
+        amount=format(row.amount, ".2f"), value_date=row.value_date, booked=row.booked, draft=row.draft,
+        debtor_ids=None if row.debtor_ids is None else list(row.debtor_ids)) for row in rows]
 
 
 @router.post("/{plan_id}/hausgeld-booking", response_model=list[PaymentOut], status_code=201)

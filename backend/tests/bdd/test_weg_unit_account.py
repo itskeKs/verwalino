@@ -22,9 +22,8 @@ def iso(text, default_year=2026):
     return f"{int(year[0]) if year else default_year}-{MONTHS.index(month) + 1:02d}-{int(day):02d}"
 
 
-@given('a WEG where Anna Albers owns unit 1, Bernd Brandt and Carla Brandt own unit 2 together and Bernd Brandt owns '
-       'the Stellplatz unit 3', target_fixture='weg')
-def weg(world, seed_data):
+def create_brandt_world(world, seed_data):
+    """The WEG of #1051: Anna Albers alone in unit 1, Bernd and Carla Brandt (50 : 50) in unit 2, Bernd alone in unit 3."""
     world.actor = world.administrator_of(ORGANIZATION)
     world.actor_organization = ORGANIZATION
     user = str(seed_data['user_a_admin_id'])
@@ -51,8 +50,14 @@ def weg(world, seed_data):
             'user': user}
 
 
-@given('the Wirtschaftsplan 2026 of 1200 euros by MEA is finalized with the Hausgeld due on the 1st')
-def finalized_plan(world, weg):
+@given('a WEG where Anna Albers owns unit 1, Bernd Brandt and Carla Brandt own unit 2 together and Bernd Brandt owns '
+       'the Stellplatz unit 3', target_fixture='weg')
+def weg(world, seed_data):
+    return create_brandt_world(world, seed_data)
+
+
+def finalize_brandt_plan(world, weg):
+    """The Wirtschaftsplan 2026 of 1.200,00 EUR by MEA, Hausgeld 40,00 / 40,00 / 20,00 EUR a month, due on the 1st."""
     basis = {'property_id': weg['property'], 'accounting_scope_id': weg['scope']}
     plan = create(world, '/api/economic-plans', {**basis, 'plan_year': 2026, 'period_start': '2026-01-01',
         'period_end': '2026-12-31', 'monthly_due_day': 1})
@@ -62,6 +67,11 @@ def finalized_plan(world, weg):
     answer = world.act('POST', f"/api/economic-plans/{plan['id']}/finalize", json=values)
     assert answer.status_code == 200, world.describe_response()
     weg['plan'] = plan['id']
+
+
+@given('the Wirtschaftsplan 2026 of 1200 euros by MEA is finalized with the Hausgeld due on the 1st')
+def finalized_plan(world, weg):
+    finalize_brandt_plan(world, weg)
 
 
 def book(world, weg, who, amount, *, payment_type='HAUSGELD_VORSCHUSS', month=None, value_date=None, unit=None):

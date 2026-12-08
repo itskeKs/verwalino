@@ -1106,20 +1106,36 @@ export interface EconomicPlan {
   } | null;
 }
 
-/** One owner and month of a finalized plan's Hausgeld; `booked` rows already have a booked payment, `draft` rows a draft that is not booked or discarded yet. */
+/**
+ * One unit and month of a finalized plan's Hausgeld (#1126): `amount` is what the unit's account still has open for the month
+ * (the unit's Soll of a booked month). `booked` rows have nothing open any more, `draft` rows a draft that is not booked or
+ * discarded yet. `debtor_ids` are the owners of the unit on the due date of the month's claim, one of whom pays it; null
+ * where that date falls in a gap of the ownership history (the debtors are unknown, nobody can pay the month).
+ */
 export interface HausgeldBookingRow {
-  owner_profile_id: string;
+  unit_id: string;
   period_year: number;
   period_month: number;
   amount: string;
   value_date: string;
   booked: boolean;
   draft: boolean;
+  debtor_ids: string[] | null;
+}
+
+/** A month of a unit to book: `owner_profile_id` is the payer, one of the month's debtors. */
+export interface HausgeldBookingRequestRow {
+  unit_id: string;
+  owner_profile_id: string;
+  period_year: number;
+  period_month: number;
+  amount: string;
+  value_date: string;
 }
 
 export interface HausgeldBookingRequest {
   bank_account_id: string;
-  rows: Omit<HausgeldBookingRow, "booked" | "draft">[];
+  rows: HausgeldBookingRequestRow[];
 }
 
 export interface EconomicPlanCreate {

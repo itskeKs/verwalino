@@ -890,57 +890,97 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   `backend/tests/weg_older/`, `backend/tests/engine/test_reserve_ledger.py`, `backend/tests/engine/test_payment_pair_reading_grid.py` and
   the property test `backend/tests/test_weg_record_property.py`.
 
-### 2.4a Booking the monthly Hausgeld from the finalized plan (#186)
+### 2.4a Booking the monthly Hausgeld from the finalized plan (#186, #1126)
 
-On a finalized, not superseded plan, "Hausgeld buchen" books the Hausgeld an owner paid in one
-confirmation instead of one payment form per month. `GET /api/economic-plans/{id}/hausgeld-booking`
-lists one row per owner and month of the plan period; `POST` on the same path creates and books the
-chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month` set), all or none.
+On a finalized, not superseded plan, "Hausgeld buchen" books the Hausgeld that was paid in one
+confirmation instead of one payment form per month. Under the owner decision of 2026-12-01 on #1051 a unit has **one
+claim per month and the full amount comes from one of its owners** (§2.4b): the action offers one row per unit and
+month and asks who paid. `GET /api/economic-plans/{id}/hausgeld-booking` lists those rows; `POST` on the same path
+creates and books the chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year`, `period_month` and `unit_id` set,
+the payer as `owner_profile_id`), all or none.
 
-- **Rows** come from `PaymentService.plan_hausgeld_charges`, the call behind the owner account and
-  the dunning (§2.2 of [M6](m6-zahlungen-mietkonto.md#22-owner-expected-amount-per-owner-from-the-finalized-economic-plan)):
-  the amount of a row is the owner's expected Hausgeld of that month (the largest-remainder
-  installments of the plan's months, at most twelve, so a booked month never leaves a one-cent open
-  item; `monthly_amount` is only the first installment). A month with a zero amount is not offered. An owner with several units gets
-  the summed amount. The value date is prefilled with the plan's due day of that month (clamped to the
-  last day, without the § 193 BGB shift of the statement's due date) and stays editable, like the amount.
-- **Owner change within the year:** rows follow the owner account exactly: the owner on an
-  installment's due date owes it in full and gets its row, the other owner gets none (#898). Karl until
-  15 July, Lena from 16 July, 400.00 a month, due on the 1st: Karl is offered January to July
-  (July is due on 01.07.), Lena August to December (August is due on Monday 03.08.), no month is split.
-  A change on the due date itself gives the month to the buyer, one day later to the seller. A plan that
-  starts or ends inside a month moves the due date of its first and last installment into the plan
-  period (§5.3a). A unit without an owner in a plan month is a data error
-  the statement already refuses (`hausgeld_ownership_invalid`); the offer refuses it the same way and books nothing.
-- **Booked months** are marked `booked` and not offered again. The set is read by
-  `PaymentService.hausgeld_months` from the payments the owner statement counts as Ist: the
-  owner's payments of the plan's property (`list_for_owner`), kept by `_scope_payments_to_period` over
-  the plan period, and only booked, not reversed, non-Storno rows (the engine's Ist filter). The month
-  assignment is this action's own rule, because the statement never files a payment without a month
-  under a month: a Hausgeld payment received (direction IN) covers the month it names (`period_year`
-  and `period_month`); a payment without a month, or with a month but no year, covers the month of its
-  value date. A payment that names the plan year but no month and whose value date lies outside that
-  year (December 2026 Hausgeld entered with year 2026, no month, value date 05.01.2027) is counted by
-  the statement in 2026 but marks no month here, so the month stays offered; tick only what was not
-  paid yet (#566). The statement keeps a payment out of the plan period when its month, its year or, without
-  a year, its value date lies outside it: 600.00 with value date 05.01.2026 and no month marks January
-  2026, the same payment dated 05.01.2027 marks nothing. A Storno frees the month
-  again. `POST` takes the organization-wide financial input lock before it reads that state, so two
-  identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).
-- **Months with a draft:** the same read marks `draft` for a Hausgeld payment received (IN) that is
-  still a draft and was not discarded (`cancelled_at` empty), assigned to a month by the rule above.
-  The offer shows such a month with `draft: true` (a booked month can carry both flags) and `POST`
-  refuses it with 409 `HAUSGELD_MONTH_DRAFT` until the draft is booked or discarded: the month would
-  otherwise be booked twice once the draft is booked. A booked month is refused first
-  (`HAUSGELD_MONTH_BOOKED`). The draft of another owner, another month or another property, a
-  refund (OUT), another payment type, a discarded draft and a reversed booking mark nothing; a month
-  without any payment has `draft: false`, not an unknown state (#566, part B).
-- **Request:** one bank account of the plan's property (else 422) and at most 144 rows, each one an
-  offered row (`owner_profile_id`, `period_year`, `period_month`), named once, with a positive
-  decimal string amount of at most two places and a value date. A foreign plan, account or owner
-  answers 404; a plan that is not finalized or is superseded answers 409. Each row goes through
-  `PaymentService.create_draft` and `book`, so account rules, accounting scope, audit events and
-  retention are those of a single payment; any refusal rolls back every row.
+- **Rows** are read from the Hausgeld account of every unit of the plan (`PaymentService.plan_unit_ids`, the units of
+  its frozen `OWNER_ADVANCE` lines with an amount; the plan's Abrechnungskreis decides which they are) by
+  `PaymentService.unit_account` over the plan period, one row per month of the unit's Soll. The amount of a row is the
+  month's open amount in that account: the unit's Soll of the month less what `credit_to_units` credits to the unit for it
+  from booked, not reversed Hausgeld payments (§2.4b); with nothing credited it is the unit's Soll, the sum of the
+  largest-remainder installments of its lines, split no further. A month with a zero Soll is not offered. The value date is
+  prefilled with the plan's due day of that month (clamped to the last day, without the § 193 BGB shift of the statement's
+  due date) and stays editable, like the amount. A row carries `debtor_ids`: the debtors of the month's claim, the owners
+  of the unit on its due date (uncorrected ownership rows, #788/#898).
+- **Booked months.** A month is `booked` when its open amount is 0,00 or less; it is neither offered nor bookable again
+  (409 `HAUSGELD_MONTH_BOOKED`). A month with a smaller credit is offered with its open amount: payments of Bernd (40,00 €)
+  and Carla (20,00 €) for March booked per owner before the unit was named are credited by their own Soll (20,00 € and
+  20,00 € of Bernd to units 2 and 3, 20,00 € of Carla to unit 2): March of unit 2 (40,00 − 20,00 − 20,00) and of unit 3
+  (20,00 − 20,00) are booked, and with Bernd's payment alone unit 2's March is offered with 20,00 €. A Storno is credited
+  back to the same unit, so the month is offered again with its open amount, and a month with a Storno and a new booking
+  counts as booked by the new booking. A payment that names no month is no credit of any month: the account files it as a
+  position of its own (it is not the statement's, either), so its value-date month stays offered; before #1126 the action
+  read it as paying that month (#566). No migration and no reconciliation: months booked before are payments per owner
+  without a unit, and the account credits them as before.
+- **Owner change within the year.** The row of a month is the unit's, whoever owns it; its debtors follow the ownership
+  history on the due date: the owner on an installment's due date owes it in full (#898), no month is split. Karl until
+  15 July, Lena from 16 July, 400.00 a month, due on the 1st: one row of 400,00 € for every month, Karl the debtor of
+  January to July (July is due on 01.07.), Lena of August to December (August is due on Monday 03.08.). A change on the
+  due date itself gives the month to the buyer, one day later to the seller. A plan that starts or ends inside a month
+  moves the due date of its first and last installment into the plan period (§5.3a). A month whose due date falls in a
+  gap of the ownership history has `debtor_ids: null` (unknown, not an empty list and not 0,00): the row keeps its amount,
+  the page marks it „Eigentümer unbekannt“, and nobody can pay it (the request is refused as below). The offer refuses
+  with 422 `hausgeld_ownership_invalid` only where `credit_to_units` must weigh a payment that names no unit by a history
+  the frozen lines cannot follow (§2.4b), as the account does.
+- **Months with a draft.** A month is shown with `draft: true` (a booked month can carry both flags) when a Hausgeld
+  payment received (IN) that is still a draft and was not discarded (`cancelled_at` empty) holds it. **One rule:** a draft
+  holds a unit's month only where booking it would count for that month in the unit's account (§2.4b), that is, where its
+  payer owes that month for that unit (is one of the month's debtors; `owes_claim` in `engine/unit_account.py`, the one test
+  that the account files a credit in the claim's group by, that the request check below refuses a payer by, and that the draft
+  hold reads), for a draft that names the unit and for one that names none alike. The month a draft stands for is
+  `hausgeld_paid_month`: the month it names when year and month are both filled, else the month of its value date, within
+  the plan period. A draft that names a unit holds that unit's month only; a draft that names none holds every unit its payer
+  owes in that month (Bernd, who owns units 2 and 3, holds both), and a held month is held for every payer that is chosen:
+  Bernd's draft also holds unit 2's month when Carla is the payer (co-owners are one party with one claim). **A draft whose
+  payer does not owe the month holds nothing.** Karl owns unit 2 until 30.06.2026, Lena from 01.07.2026: Karl's standing
+  order runs on and his 400,00 € of 05.09.2026 are entered under „Zahlungen“ naming unit 2 (the form there preselects the
+  only unit a payer ever held). Booked, they are Karl's own position in the account, as §2.4b files them, and settle no month
+  of Lena's; so September of unit 2 stays offered to Lena, and booking Karl's draft afterwards leaves September's Ist at
+  400,00 € (it shows under Karl as 0,00 € Soll, 400,00 € Ist). The mirror holds the same way: Lena's advance for May, Karl's
+  month, holds nothing and Karl's May stays bookable. `POST` refuses a month that a draft holds with 409
+  `HAUSGELD_MONTH_DRAFT` until the draft is booked or discarded: the month would otherwise be booked twice once the draft is
+  booked. A booked month is refused first (`HAUSGELD_MONTH_BOOKED`). The class guard `tests/test_hausgeld_draft_hold.py`
+  walks the draft states (payer: owner of the month, former owner, future owner, co-owner with a share, owner of another
+  unit only, owner of two units; the draft names the unit or none; period month and year, none, year only or month only,
+  and a period month other than the value-date month), follows every way out the refusal names and asserts that the month
+  is paid exactly once, and that a month a draft does not hold is bookable and is not changed by booking that draft.
+  **A draft without a month** (no period year and month, or only one of them) holds the month of its value date where its payer owes that month, but booked
+  as it is it settles no month: a booked payment without a period year and month is a position of its own in the unit's
+  account (§2.4b), so the month would be offered again at its full amount and booking it here would record the receipt
+  twice (a draft of 600,00 € dated 02.03.2026 without a month, booked under „Zahlungen“, leaves March open with 600,00 € next
+  to a position of its own of 600,00 €; booking March here afterwards gives a year's Ist of 1.200,00 € for one receipt). The refusal of such a month, same status and code, therefore does not promise that booking the draft settles
+  it: „Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.“ The payment page of a draft offers exactly these ways (“Bearbeiten” with the fields “Monat” and “Jahr”
+  and “Speichern”, then “Buchen”; “Entwurf verwerfen” or, for a draft bound to a bank transaction where the user may release
+  it, “Zuordnung lösen”). A draft that names its month keeps the sentence „Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.“ The offer row and its `draft` flag are the same
+  for both; the API carries no flag for a missing month, only this refusal tells them apart. The row on the page therefore says one
+  sentence that is true for both and does not promise that booking alone settles the month: „Entwurf unter „Zahlungen“ mit Monat
+  buchen oder verwerfen“ (`HausgeldBooking.tsx`). What counts as booked is not
+  changed by this: a booked payment without a month stays a position of its own, as in §2.4b. A draft naming another unit, another month or another property, a draft of a payer who does not owe the month, a refund
+  (OUT), another payment type and a discarded draft hold nothing; a month without any payment has `draft: false`, not an
+  unknown state (#566, part B). `POST` takes the organization-wide financial input lock before it reads that state, so
+  two identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).
+- **Request:** one bank account of the plan's property (else 422) and at most 144 rows, each one an offered row of a unit
+  (`unit_id`, `period_year`, `period_month`) with the payer (`owner_profile_id`), a positive decimal string amount of at
+  most two places and a value date. A unit or month is named once: two rows for the same unit and month, even with two
+  payers, are 422 `HAUSGELD_ROW_DUPLICATE`. The payer must be one of the debtors of that month's claim, else 422
+  `hausgeld_payer_not_debtor` with „<Name> schuldet das Hausgeld der Einheit <Nummer> für <Monat> nicht.“ (for example „Anna
+  Albers schuldet das Hausgeld der Einheit 2 für März 2026 nicht.“); a month of unknown debtors has no payer, so every payer
+  is refused. A foreign plan, bank account, unit or payer answers 404, so does a unit of another WEG or outside the plan's
+  Abrechnungskreis, like one that does not exist; a unit of the plan's property and Abrechnungskreis that the plan does not
+  plan, or a month it does not have, is 422 `HAUSGELD_ROW_NOT_OFFERED`; a plan that is not finalized or is superseded
+  answers 409. Each row goes through `PaymentService.create_draft` (with `unit_id`, #1124) and `book`, so account rules,
+  accounting scope, audit events and retention are those of a single payment; any refusal rolls back every row.
+- **Money.** Every row books exactly the amount entered, as one payment crediting its unit in full (§2.4b, rule 1): nothing
+  is split by share, so the payments of a request add up to the amounts entered to the cent and no rounding cent arises
+  here. The user may change amount and value date per row; a part payment leaves the rest of the month open to the cent
+  (40,00 − 13,37 = 26,63, offered again) and an overpayment books the month.
+
 - Engine `m4.4.0` stores `plan_reserve_soll` beside `plan_soll`, `paid`, `account_balance`
   and `payment_amount` in the existing hashed per-owner result. Migration `0181`
   allows the separate `RESERVE_SOLL` statement line. The API and PDF read frozen values;
@@ -1005,8 +1045,8 @@ the payment came from. „Mietkonto“ → „Einheit (Hausgeld)“ reads that a
 `PaymentService.unit_account`, engine `engine/unit_account.py`); it replaced the account per owner, a co-owner
 having seen half of the unit's Soll and only his own payments. The Fristenmonitor and the payment suggestions
 on „Umsätze“ read it too. Nothing is written: the account is a read, no payment is changed, and payments booked per owner
-before are credited by the rule below with the per-owner weights they were made for. Dunning, „Hausgeld buchen“ and the
-annual settlement still read per owner (parts C, D and E of #1051).
+before are credited by the rule below with the per-owner weights they were made for. „Hausgeld buchen“ reads this account
+since #1126 (§2.4a); dunning and the annual settlement still read per owner (parts D and E of #1051).
 
 - **Soll of the unit.** The installments of the frozen `OWNER_ADVANCE` lines of the unit, summed per due date, whoever owes
   them (`unit_expected_charges`): a line's annual amount is split into largest-remainder installments, one per month of the
@@ -1227,7 +1267,7 @@ for shares that do not add up (§4.3.3) names „Korrigieren“ as the way out.
 Hausgeld Soll walks the live history. A start corrected after the finalization can therefore leave the
 history unfollowable for the frozen lines (a frozen line without an owner at its dates, or an owner
 without a line). The Hausgeld account, the dunning, the Hausgeld offer
-(`GET /api/economic-plans/{id}/hausgeld-booking`) and the annual settlement then answer 422
+(`GET /api/economic-plans/{id}/hausgeld-booking`, only where a payment without a unit needs the walk, §2.4a) and the annual settlement then answer 422
 `hausgeld_ownership_invalid` with `unit_id`, `unit_number` and a German `message` that names the unit and
 the way out: open the finalized plan, „Korrektur erstellen“, and finalize the correction plan, which is
 computed from the corrected history. The correction dialog says so before saving. Frozen figures and PDFs
@@ -1607,7 +1647,7 @@ Rationale: Hausgeld is a **monthly constant installment payable in advance** —
 A plan period may be as short as one day (`validate_settlement_period`, up to twelve months; see "Property settlement periods" above).
 The plan has **one installment per calendar month its period touches, at most twelve**:
 `plan_instalment_count(period_start, period_end)` in `engine/periods.py`. The plan engine, the
-Hausgeld ledger (owner account, owner dunning, "Hausgeld buchen"), the settlement's plan Soll and
+Hausgeld ledger (unit account, owner dunning, "Hausgeld buchen"), the settlement's plan Soll and
 the planned reserve schedule of the reserve ledger all read that one function, so the installments
 of a unit sum to its `planned_amount` to the cent for every accepted period. The annual advance
 (the owner's whole share of the plan, whatever its length) is split by the central
@@ -1685,7 +1725,7 @@ of the last installment moves to the plan's last day when the regular one lies a
 shifted). Plan 15.07.–10.09.2026, 3.000,00 € (3 × 1.000,00 €), due on the 1st: July is due on
 Wednesday 15.07., August on Monday 03.08., September on 01.09. Unit sold with effect from 10.07. or
 15.07.: the seller owned no due date and owes nothing, the buyer owes 3.000,00 € in the owner
-account, in dunning, in „Hausgeld buchen“ and as the settlement's plan Soll (before #662 the seller
+account, in dunning, as the only debtor of the three rows of „Hausgeld buchen“ and as the settlement's plan Soll (before #662 the seller
 was charged 290,32 € of July). Sold with effect from 20.07.: the seller owns July's due date and owes
 July, 1.000,00 € (before #898 the 17 plan days of July were shared, 294,12 € and 705,88 €), the
 buyer owes August and September, 2.000,00 €. Sold with effect from 05.09., after September's due
