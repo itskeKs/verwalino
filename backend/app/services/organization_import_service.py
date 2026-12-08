@@ -25,7 +25,7 @@ from app.core.uploads import MAX_UPLOAD_BYTES
 from app.deployment import TARGET
 from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes
 from app.services.organization_export_service import inventory
-from app.services.payment_service import REVERSAL_COPIED_COLUMNS
+from app.services.payment_service import REVERSAL_COPIED_COLUMNS, payment_unit_refusal
 from app.services.quota_service import lock_quota, require_counts
 
 # Bounded synchronous product import; larger transfers need a worker increment.
@@ -272,6 +272,40 @@ def payment_reversal_pairs(rows):
     return pairs
 
 
+def refuse_payment_units(entities):
+    """Refuse an archive in which a payment names a unit that does not fit it, before any row is inserted (#1154).
+
+    The rule is the one `PaymentService.require_payment_unit` applies when a payment is created, edited, assigned and
+    booked (`payment_unit_refusal`); the facts come from the archive: the property of each archived unit and the archived
+    uncorrected ownership rows, so a seller's ended row still counts and a corrected row never does. It applies to every
+    payment row that names a unit, a Storno and a draft included, and a payment without a unit is never checked. The
+    composite key has already ensured that the unit exists in the archive and belongs to the payment's property.
+    The refusal lists the source ids of the rows that share the first reason (code order) and writes nothing.
+    """
+    property_of = {row.get('id'): row.get('property_id') for row in entities.get('unit', [])}
+    held = {(row.get('owner_profile_id'), row.get('unit_id')) for row in entities.get('ownership_history', [])
+            if row.get('corrected_at') is None}
+    refused = {}
+    for row in entities.get('payment', []):
+        unit = row.get('unit_id')
+        if unit is None:
+            continue
+        refusal = payment_unit_refusal(
+            payment_type=row.get('payment_type'), owner_profile_id=row.get('owner_profile_id'),
+            payment_property_id=row.get('property_id'), unit_property_id=property_of.get(unit),
+            payer_held=(row.get('owner_profile_id'), unit) in held)
+        if refusal is not None:
+            refused.setdefault(refusal, []).append(row['id'])
+    if not refused:
+        return
+    refusal = min(refused, key=lambda found: found.code)
+    ids = sorted(refused[refusal])
+    subject = ('Eine Zahlung im Archiv nennt eine Einheit, die nicht zu ihr passt.' if len(ids) == 1 else
+               f'{len(ids)} Zahlungen im Archiv nennen eine Einheit, die nicht zu ihnen passt.')
+    refuse(f'{subject} {refusal.message} Der Import wurde nicht ausgeführt; es wurde nichts geändert.',
+           code='IMPORT_PAYMENT_UNIT_REFUSED', entity='payment', source_ids=ids, count=len(ids))
+
+
 def notices_without_context(entities):
     """Archived IDs of the dunning notices that belong to a scope but have no `dunning_scope_context` row.
 
@@ -453,6 +487,7 @@ async def import_organization(db, auth, source):
             details = [{'entity': name, 'source_ids': sorted(ids), 'count': len(ids)} for name, ids in sorted(missing.items())]
             logger.warning('organization import missing_dependencies=%s', json.dumps(details))
             refuse('Fehlende Abhängigkeiten: Der Export enthält nicht alle benötigten Datensätze.', missing_dependencies=details)
+        refuse_payment_units(entities)
         if stripped := notices_without_context(entities):
             refuse('Der Kontext einer Mahnung fehlt im Archiv: Sie gehört zu einem Abrechnungskreis, ihr Kontext ist aber nicht enthalten.',
                    code='IMPORT_DUNNING_CONTEXT_MISSING', entity='dunning_notice', source_ids=stripped, count=len(stripped))

@@ -33,6 +33,7 @@ export function reduceReserveContribution(runId: string, entryId: string, reduce
   return api.post(`/api/weg-settlements/${runId}/reserve-ledger/overrides/${entryId}/reduce`, { reduced_to: reducedTo, reason });
 }
 
+/** Takes a correction back entirely: a Zuführungskorrektur is reduced to zero, an Entnahmekorrektur or a Sonstige Korrektur is reversed by one counter-entry (#1143). */
 export function deleteReserveContribution(runId: string, entryId: string, reason: string): Promise<{ id: string }> {
   return api.post(`/api/weg-settlements/${runId}/reserve-ledger/overrides/${entryId}/delete`, { reason });
 }

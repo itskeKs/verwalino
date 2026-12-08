@@ -141,8 +141,8 @@ the existing command and its preview; `0161` adds no category list or deadline.
 Only the command's actual anonymization branch establishes private context for
 a nested person trigger. It may change complete identifying name spans in live
 `reserve_ledger_entry.reason` and the exact `payload_diff.reason` copies of
-`reserve.override_added`, `reserve.contribution_reduced` and
-`reserve.contribution_restored`. Organization, settlement run, entry ID and
+`reserve.override_added`, `reserve.contribution_reduced`,
+`reserve.contribution_restored` and (revision 0227) `reserve.override_reversed`. Organization, settlement run, entry ID and
 original reason must match; all other columns and JSON fields compare equal.
 Known longer identities remain intact. A one-character `*` replaces identifying
 spans if `Gelöscht` would overflow the accepted 2,000-character reason; no

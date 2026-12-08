@@ -1,7 +1,7 @@
 """Explicit property/scope source queries for reserve development."""
 import json
 from decimal import Decimal
-from sqlalchemy import select, text, and_, or_, func
+from sqlalchemy import select, text, and_, or_, func, bindparam
 
 from app.models.payment import Payment
 from app.models.cost_entry import CostEntry
@@ -16,8 +16,9 @@ from app.models.unit import Unit
 from app.models.owner_profile import OwnerProfile
 from app.models.person import Person
 from app.repositories.base import TenantRepository
+from app.repositories.cost_entry_repo import CostEntryRepository
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
-from app.engine.reserve_ledger import monthly_reserve_entries
+from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries
 
 
 class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
@@ -163,6 +164,47 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         finally:
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
+    async def takeable_entries(self, entry_ids):
+        """The entries of `entry_ids` that a draft can take back: the one predicate of a take-back (#1143).
+
+        The run the entry belongs to is a draft, and no finalized statement of its period lists the entry in its frozen
+        reserve ledger. For a period without a finalized statement that is every entry of a draft; for the correction draft
+        of a finalized statement it is exactly its own entries, not those of the statement it corrects nor of earlier members
+        of its chain, which are listed in their frozen ledgers. `guard_reserve_ledger()` (0227) decides the same rows with
+        the same text. Read across the accounting scopes, like the history it belongs to (`finalized`, `correction_draft_id`).
+        """
+        ids = list(entry_ids)
+        if not ids:
+            return set()
+        previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+        await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+        try:
+            rows = await self._session.execute(text("""SELECT e.id FROM reserve_ledger_entry e
+                JOIN settlement_run own ON own.organization_id=e.organization_id AND own.id=e.settlement_run_id
+                WHERE e.organization_id=:org AND e.id IN :ids AND own.status='draft'
+                  AND NOT EXISTS(SELECT 1 FROM settlement_run r WHERE r.organization_id=e.organization_id
+                    AND r.property_id=e.property_id AND r.status='finalized'
+                    AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT')
+                    AND r.period_start=own.period_start AND r.period_end=own.period_end
+                    AND r.snapshot_payload->'reserve_ledger'->'entries' @> jsonb_build_array(jsonb_build_object('id',CAST(e.id AS text))))
+                """).bindparams(bindparam('ids', expanding=True)), {'org': self._org_id, 'ids': ids})
+            return {row[0] for row in rows}
+        finally:
+            await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
+
+    async def take_back_gross_limit(self, cost_id):
+        """The gross amount a take-back may lift the funding of the cost chain `cost_id` belongs to up to; None where nothing counts.
+
+        The gross amount the entry was checked against: the larger of the item `cost_id` names, where the entry was written, and the
+        countable item of the chain (`cost_chain`, #991), the last confirmed one. A correction of the gross amount that came after the
+        entry cannot trap it. `guard_reserve_ledger()` (0227) decides the same, reading the countable item from its own frozen copy.
+        """
+        counted = (await CostEntryRepository(self._session, self._org_id).counted_entry_ids([cost_id])).get(cost_id)
+        if counted is None:
+            return None
+        return await self._session.scalar(select(func.max(CostEntry.gross_amount)).where(
+            CostEntry.organization_id == self._org_id, CostEntry.id.in_((counted, cost_id))))
+
     async def current_scope(self, run):
         return await self._session.scalar(select(AccountingScope).join(AccountingScopeBinding,
             (AccountingScopeBinding.organization_id == AccountingScope.organization_id)
@@ -217,10 +259,22 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         numbers = {c['unit_id']: c['unit_number'] for c in cells}
         return [{**row, 'unit_number': numbers[row['unit_id']]} for row in rows]
 
-    async def hausgeld_share(self, amount, units, plan):
+    async def hausgeld_share(self, amount, units, plan, payment=None):
+        """The reserve part of a Hausgeld payment: its amount times the units' reserve over their Hausgeld, rounded once.
+
+        A payment that is exactly an instalment of the plan carries the plan's reserve instalment of the month it pays
+        (#1156), so that twelve instalments carry the yearly reserve to the cent; every other amount, and a call without
+        the payment, the ratio of the whole year.
+        """
+        planned, owners = await self.plan_cells(plan), plan.snapshot_payload['result']['owners']
+        if payment is not None:
+            exact = hausgeld_instalment_reserve(
+                amount, str(payment.owner_profile_id), set(units), planned, owners, plan.period_start, plan.period_end,
+                *hausgeld_paid_month(payment.period_year, payment.period_month, payment.value_date))
+            if exact is not None:
+                return exact
         return await self._session.scalar(text('SELECT reserve_hausgeld_share(:amount,:units,CAST(:planned AS jsonb),CAST(:owners AS jsonb))'),
-            {'amount': amount, 'units': list(units), 'planned': json.dumps(await self.plan_cells(plan)),
-             'owners': json.dumps(plan.snapshot_payload['result']['owners'])})
+            {'amount': amount, 'units': list(units), 'planned': json.dumps(planned), 'owners': json.dumps(owners)})
 
     async def unit(self, run, unit_id):
         return await self._session.scalar(select(Unit).where(Unit.organization_id == self._org_id,

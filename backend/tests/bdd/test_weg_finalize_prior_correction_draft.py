@@ -5,15 +5,22 @@ hand with the split-payer rule `R_c = min(max(R, 0), max(Soll - H, 0))` (the res
 2025 with a Hausgeld of 11.000,00 € and a Rücklagenanteil of 1.000,00 € against a Soll of 12.000,00 € takes 1.000,00 € out and closes
 at 0,00 €; corrected to a Soll of 11.500,00 € it takes 500,00 € out and closes at 500,00 €. 2026 has a Soll of 12.000,00 € and a
 Hausgeld of 12.000,00 € and no reserve part, so it opens and closes with what 2025 closed with.
+
+The take-back scenarios (#1143) add a confirmed Kostenbeleg K of 1.000,00 € without a payment and an accepted Beschluss. The
+funding of K is what its withdrawals add and its adjustments take away: an Entnahmekorrektur of 100,00 € leaves a reserve closing of
+-100,00 €, a Sonstige Korrektur of -50,00 € a further -50,00 €, one of 30,00 € gives 30,00 € back: -120,00 € in all. Taking the
+Entnahmekorrektur back first would leave the receipt with -30,00 € withdrawals, so the positive correction goes first.
 """
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.bdd.steps.browser_setup import create
 from tests.bdd.test_weg_standing_statement import (
     book, coverage, draft_statement, finalize_statement, finalized_plan, one_owner_property, correction_of)
-from tests.financial_coverage_helpers import attest_fixture
+from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures('period_data_cleanup')
@@ -79,14 +86,21 @@ def call(world, weg, run, action, values, path='weg-settlements'):
     world.act('POST', f'/api/{path}/{run}/{action}', json=values)
 
 
+def statement_values(weg):
+    """The data basis; a Kostenbeleg without a payment (#1143) is declared „im Jahr nicht gezahlt“, so that no statement charges it."""
+    if 'evidence' not in weg:
+        return coverage(weg)
+    return {**coverage(weg), 'cost_payments': [{'cost_entry_id': weg['evidence']['cost_entry_id']}]}
+
+
 @when('I calculate the 2026 statement')
 def calculate_2026(world, weg):
-    call(world, weg, weg['run_2026'], 'compute', coverage(weg))
+    call(world, weg, weg['run_2026'], 'compute', statement_values(weg))
 
 
 @when('I finalize the 2026 statement')
 def finalize_2026(world, weg):
-    call(world, weg, weg['run_2026'], 'finalize', coverage(weg))
+    call(world, weg, weg['run_2026'], 'finalize', statement_values(weg))
 
 
 @when('I calculate the 2026 asset report')
@@ -135,3 +149,124 @@ def refusal_leads_to_the_draft(world, weg):
 def finalized(world, weg):
     assert world.response.status_code == 200, world.describe_response()
     assert world.response.json()['status'] == 'finalized'
+
+
+TAKE_BACK_REFUSAL = ('Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die verbleibenden '
+                     'Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.')
+
+
+@given(parsers.parse('a correction draft of the 2025 statement is open without a corrected plan'))
+def open_plain_correction_draft(world, weg):
+    weg['draft'] = correction_of(world, weg['run_2025'])
+
+
+@given(parsers.parse('a confirmed Kostenbeleg of {gross:d} euros without a payment and an accepted Beschluss'))
+def kostenbeleg_and_beschluss(world, weg, gross):
+    category = next(row for row in world.act('GET', '/api/cost-categories').json() if row['code'] == 'INSTANDSETZUNG')
+    cost = create(world, '/api/cost-entries', {**weg['basis'], 'cost_category_id': category['id'],
+        'cost_category_plan_version': category['plan_version'], 'document_number': 'Dachrinne', 'invoice_date': '2025-02-01',
+        'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31', 'gross_amount': f'{gross}.00',
+        'owner_distribution_key': 'MEA', 'tenant_apportionable': 'NICHT_UMLAGEFAEHIG', 'source': 'MANUAL'})
+    assert world.act('POST', f"/api/cost-entries/{cost['id']}/confirm").status_code == 200, world.describe_response()
+    evidence = world.run(reserve_evidence(world.actor, {'property': weg['basis']['property_id'], 'ce_garten': cost['id']}))
+    weg['evidence'] = {'cost_entry_id': cost['id'], 'register_entry_id': evidence['reserve_register_entry_id']}
+    weg['entries'] = {}
+
+
+def record(world, weg, component, amount):
+    response = world.act('POST', f"/api/weg-settlements/{weg['draft']}/reserve-ledger/overrides", json={
+        'component': component, 'amount': f'{amount}.00', 'reason': 'Beleg geprüft', **weg['evidence']})
+    assert response.status_code == 201, world.describe_response()
+    weg['entries'][(component, amount)] = response.json()['id']
+
+
+def take_back(world, weg, component, amount):
+    weg['subject'] = weg['draft']
+    entry = weg['entries'][(component, amount)]
+    world.act('POST', f"/api/weg-settlements/{weg['draft']}/reserve-ledger/overrides/{entry}/delete", json={'reason': 'Versehentlich erfasst'})
+
+
+@when(parsers.parse('the manager records an Entnahmekorrektur of {withdrawal:d} euros, a Sonstige Korrektur of {negative:d} euros '
+                    'and a Sonstige Korrektur of {positive:d} euros on the draft'))
+def record_three(world, weg, withdrawal, negative, positive):
+    record(world, weg, 'WITHDRAWAL', withdrawal)
+    record(world, weg, 'ADJUSTMENT', negative)
+    record(world, weg, 'ADJUSTMENT', positive)
+
+
+@when(parsers.parse('the manager records an Entnahmekorrektur of {withdrawal:d} euros on the draft'))
+def record_withdrawal(world, weg, withdrawal):
+    record(world, weg, 'WITHDRAWAL', withdrawal)
+
+
+@when(parsers.parse('the manager takes back the Sonstige Korrektur of {amount:d} euros'))
+def take_back_adjustment(world, weg, amount):
+    take_back(world, weg, 'ADJUSTMENT', amount)
+
+
+@when('the manager takes back the Entnahmekorrektur')
+def take_back_withdrawal(world, weg):
+    (_, amount), = [key for key in weg['entries'] if key[0] == 'WITHDRAWAL']
+    take_back(world, weg, 'WITHDRAWAL', amount)
+
+
+@when(parsers.parse('the manager takes back the Sonstige Korrektur of {amount:d} euros and then the Entnahmekorrektur'))
+def take_back_adjustment_then_withdrawal(world, weg, amount):
+    take_back_adjustment(world, weg, amount)
+    assert world.response.status_code == 201, world.describe_response()
+    take_back_withdrawal(world, weg)
+
+
+@then(parsers.parse('the reserve of the draft closes with {closing:d} euros'))
+@then(parsers.parse('the reserve of the draft still closes with {closing:d} euros'))
+def draft_closing(world, weg, closing):
+    ledger = world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()
+    assert ledger['closing_balance'] == f'{closing}.00', ledger
+
+
+@then('the take-back is refused because the positive corrections of the receipt of 30,00 € exceed the remaining withdrawals')
+def take_back_refused(world):
+    assert world.response.status_code == 422, world.describe_response()
+    assert world.response.json()['detail'] == {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', 'message': TAKE_BACK_REFUSAL}
+
+
+@then('the reserve of the draft closes with 0 euros and shows no Entnahmen and no Sonstige Korrekturen')
+def draft_nets_to_zero(world, weg):
+    ledger = world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
+
+
+@then('the draft keeps its six entries and cannot be deleted')
+def draft_keeps_entries(world, weg):
+    ledger = world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()
+    assert len([row for row in ledger['entries'] if row['kind'] == 'OVERRIDE']) == 6
+    refused = world.act('DELETE', f"/api/weg-settlements/{weg['draft']}")
+    assert refused.status_code == 409, world.describe_response()
+    assert refused.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+
+
+@when('the manager finalizes the correction draft')
+def finalize_draft(world, weg):
+    values = statement_values(weg)
+    world.run(attest_fixture(world.actor, 'settlement', weg['draft'], values))
+    world.act('POST', f"/api/weg-settlements/{weg['draft']}/finalize", json=values)
+
+
+def paid_of(world, weg, run):
+    shown = world.act('GET', f'/api/weg-settlements/{run}').json()
+    return Decimal(str(next(row['paid'] for row in shown['owner_results'] if row['owner_profile_id'] == weg['owner'])))
+
+
+@then(parsers.parse('the correction shows paid {paid:d} euros and a reserve closing balance of {closing:d} euros'))
+def correction_figures(world, weg, paid, closing):
+    assert world.response.status_code == 200, world.describe_response()
+    assert paid_of(world, weg, weg['draft']) == Decimal(paid)
+    ledger = world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()
+    assert (ledger['closing_balance'], ledger['frozen']) == (f'{closing}.00', True)
+
+
+@then('the statement it corrects shows the same figures')
+def statement_it_corrects(world, weg):
+    assert paid_of(world, weg, weg['run_2025']) == paid_of(world, weg, weg['draft'])
+    ledger = world.act('GET', f"/api/weg-settlements/{weg['run_2025']}/reserve-ledger").json()
+    assert ledger['closing_balance'] == world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()['closing_balance']

@@ -224,7 +224,10 @@ owner exists only as a draft is shown as „Entwurf“ and is not offered either
 draft under „Zahlungen“ first. If a month was booked meanwhile, the refusal
 reloads the form with the real state. After an owner
 change within the year the owner on a month's due date gets its row in full: the buyer's rows start with the first month whose due date (the plan's due day, moved past a weekend or a holiday) lies on or after the transfer, and a transfer inside a
-month leaves that month to the owner on its due date, nothing is split by days. Single payments and the bank statement
+month leaves that month to the owner on its due date, nothing is split by days. A booked month carries the plan's reserve instalment of that month into the Rücklagenbuch (83,34 € of the 1.000,00 € of
+January for a yearly Hausgeld of 12.000,00 € of which 1.000,00 € are reserve; 83,33 € from May), so the twelve months carry
+the yearly reserve to the cent, for each owner; a payment of another amount carries its share by the ratio of the year
+([M4](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36), #1156). Single payments and the bank statement
 assignment stay as they are. Details: [M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
 scenarios in [hausgeld_booking.feature](../../features/hausgeld_booking.feature).
 

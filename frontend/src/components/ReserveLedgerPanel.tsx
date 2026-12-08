@@ -11,6 +11,7 @@ const labels: Record<string, string> = { PLANNED: 'Geplant (Soll)', CONTRIBUTION
   OVERRIDE: 'Begründete Korrektur', OPENING: 'Anfangsbestand', ADJUSTMENT: 'Sonstige Korrektur', FUNDING: 'Finanzierte Entnahme verknüpfen',
   LATE_CASH: 'Nachträgliche Buchungen zum abgeschlossenen Jahr', UNASSIGNED: 'Ohne Planbezug' };
 const componentLabels: Record<string, string> = { ...labels, CONTRIBUTION: 'Zuführungskorrektur', PAYMENT_ASSIGNMENT: 'Gebuchte Zuführung', WITHDRAWAL: 'Entnahmekorrektur', OPENING: 'Korrektur Anfangsbestand' };
+const reversalLabels: Record<string, string> = { WITHDRAWAL: 'Rücknahme einer Entnahmekorrektur', ADJUSTMENT: 'Rücknahme einer sonstigen Korrektur' };
 const normalizeAmount = (raw: string) => (/^-?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(raw.trim()) ? raw.trim().replaceAll('.', '') : raw.trim()).replace(',', '.');
 const validAmount = (amount: string) => /^-?\d+(\.\d{1,2})?$/.test(amount);
 const cents = (amount: string) => {
@@ -39,6 +40,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   const [reducedTo, setReducedTo] = useState('');
   const [reductionReason, setReductionReason] = useState('');
   const [reductionError, setReductionError] = useState('');
+  const [takeBack, setTakeBack] = useState<ReserveLedger['entries'][number] | null>(null);
+  const [takeBackReason, setTakeBackReason] = useState('');
+  const [takeBackError, setTakeBackError] = useState('');
   const [sources, setSources] = useState<{ payments: Payment[]; costs: CostEntry[]; register: RegisterEntry[] } | null>(null);
   const [payment, setPayment] = useState('');
   const [unit, setUnit] = useState('');
@@ -47,6 +51,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
   const lockReasonId = useId();
   const reasonHintId = useId();
   const reductionReasonHintId = useId();
+  const takeBackReasonHintId = useId();
   const normalized = normalizeAmount(amount);
   const openingDifference = ledger && validAmount(normalized) ? decimalAmount(cents(normalized) - cents(ledger.opening_balance)) : null;
   const locked = status !== 'draft' || ledger?.frozen;
@@ -118,6 +123,22 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
     finally { setSaving(false); }
   }
 
+  async function takeBackCorrection() {
+    setTakeBackError('');
+    if (!takeBackReason.trim()) {
+      setTakeBackError('Bitte begründen Sie die Rücklagenkorrektur.'); return;
+    }
+    if (!takeBack?.id || locked) return;
+    setSaving(true);
+    try {
+      await deleteReserveContribution(runId, takeBack.id, takeBackReason.trim());
+      setTakeBack(null); setVersion(v => v + 1); onChanged();
+    } catch (err) { setTakeBackError(err instanceof Error ? err.message : 'Korrektur konnte nicht zurückgenommen werden.'); }
+    finally { setSaving(false); }
+  }
+
+  const takenBack = new Set(ledger?.entries.filter(entry => entry.reverses_entry_id && entry.component !== 'CONTRIBUTION').map(entry => entry.reverses_entry_id));
+
   return <section className="card" style={{ marginBottom: '1rem' }} aria-label="Rücklagenbuch">
     <h2>Erhaltungsrücklage · Rücklagenbuch</h2>
     <p>Ist-Bewegungen nach Wertstellung. Geplante Zuführungen erhöhen den verfügbaren Bestand erst mit der Zahlung.</p>
@@ -141,17 +162,21 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
           <tbody>{ledger.entries.map((entry, index) => <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
             <td style={{ whiteSpace: 'nowrap' }}>{formatDate(entry.date)}</td>
             <td style={{ overflowWrap: 'anywhere' }}>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}
-              {entry.reverses_entry_id && <div>{cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur'}</div>}
+              {entry.reverses_entry_id && <div>{(entry.component && reversalLabels[entry.component]) || (cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur')}</div>}
+              {entry.id && takenBack.has(entry.id) && <div>Zurückgenommen</div>}
               {entry.current_amount !== undefined && <div>Verbleibende Korrektur: {formatMoney(centsFromDecimal(entry.current_amount))}</div>}
               {entry.reason && <div style={{ overflowWrap: 'anywhere' }}>{entry.reason}</div>}
               {entry.owner_name && <div>Eigentümer: {entry.owner_name}</div>}
               {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: {entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</a></div>}
               {entry.unit_id && <div>Einheit: {entry.unit_number ?? 'Nicht verfügbar'}</div>}
               {entry.cost_entry_id && <div><a className="link" href={`/kosten/${entry.cost_entry_id}`}>Kostenbeleg: {entry.cost_document_number || 'Beleg öffnen'}</a></div>}
-              {!locked && entry.id && entry.current_amount !== undefined &&
-                <button className="btn" disabled={disabled} onClick={() => {
+              {!locked && entry.id && entry.can_take_back && (entry.current_amount !== undefined
+                ? <button className="btn" disabled={disabled} onClick={() => {
                   setReduction(entry); setReducedTo(entry.current_amount!.replace('.', ',')); setReductionReason(''); setReductionError('');
-                }}>Korrektur ändern / löschen</button>}
+                }}>Korrektur ändern / löschen</button>
+                : <button className="btn" disabled={disabled} onClick={() => {
+                  setTakeBack(entry); setTakeBackReason(''); setTakeBackError('');
+                }}>Korrektur zurücknehmen</button>)}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
             </td><td style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
           </tr>)}</tbody></table>
@@ -181,6 +206,27 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
             <button className="btn btn--primary" disabled={saving || disabled} type="submit">Korrektur speichern</button>
             <button className="btn btn--danger" disabled={saving || disabled} type="button" onClick={() => void reduce(true)}>Korrektur löschen</button>
             <button className="btn" disabled={saving} type="button" onClick={() => setReduction(null)}>Abbrechen</button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={takeBack !== null} onOpenChange={value => { if (!saving && !value) setTakeBack(null); }}>
+      <DialogContent className="reserve-correction-dialog">
+        <DialogTitle>Korrektur zurücknehmen</DialogTitle>
+        <DialogDescription>Die Korrektur bleibt im Rücklagenbuch sichtbar. Eine Gegenbuchung in gleicher Höhe mit Ihrer Begründung hebt sie auf.</DialogDescription>
+        <form noValidate onSubmit={event => { event.preventDefault(); void takeBackCorrection(); }}>
+          <fieldset disabled={saving || disabled} className="form-grid" style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+            <p>{takeBack?.component ? componentLabels[takeBack.component] ?? takeBack.component : ''} · {formatMoney(centsFromDecimal(takeBack?.amount ?? '0.00'))}
+              {takeBack?.cost_entry_id && <> · Kostenbeleg: {takeBack.cost_document_number || 'Beleg'}</>}</p>
+            <div>
+              <label>Begründung *<textarea required maxLength={2000} aria-describedby={takeBackReasonHintId} value={takeBackReason} onChange={event => setTakeBackReason(event.target.value)} /></label>
+              <p id={takeBackReasonHintId} className="text-sm text-muted-foreground">{reasonPrivacyHint}</p>
+            </div>
+            {takeBackError && <p role="alert" className="error-text">{takeBackError}</p>}
+          </fieldset>
+          <div className="form-actions">
+            <button className="btn btn--primary" disabled={saving || disabled} type="submit">Zurücknehmen</button>
+            <button className="btn" disabled={saving} type="button" onClick={() => setTakeBack(null)}>Abbrechen</button>
           </div>
         </form>
       </DialogContent>

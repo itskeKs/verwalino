@@ -4660,3 +4660,1249 @@ async def test_the_headroom_revision_downgrade_restores_the_uncapped_function(mi
         assert await migrator_session.scalar(privileges, {'signature': signature}) == acl
     finally:
         await savepoint.rollback()
+
+
+# ---------------------------------------------------------------------------
+# A correction draft takes back its own reserve-ledger entries (#1143)
+#
+# Hand figures of the issue: one owner, Hausgeld-Soll 12.000,00 € in 2025; 2025 booked Hausgeld 11.000,00 € and Rücklagenanteil
+# 1.000,00 €, so the Jahresabrechnung 2025 takes 1.000,00 € out of the reserve and closes at 0,00 € (paid 12.000,00 €). The Kostenbeleg
+# K of 1.000,00 € is confirmed and has no payment (no statement charges it), the Beschluss B is accepted. The funding of K is
+# `reserve_funded_amount`: an Entnahmekorrektur adds its amount, a Sonstige Korrektur takes it away (a negative one adds).
+# ---------------------------------------------------------------------------
+TAKE_BACK_REASON = 'Versehentlich erfasst'
+INHERITED_SENTENCE = 'Diese Korrektur gehört zu einer finalisierten Abrechnung und kann hier nicht zurückgenommen werden.'
+PAYMENT_LINK_SENTENCE = 'Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.'
+FINALIZED_SENTENCE = 'Die Rücklage dieses Zeitraums ist finalisiert.'
+ALREADY_TAKEN_BACK_SENTENCE = 'Diese Korrektur ist bereits vollständig aufgehoben. Es ist kein Restbetrag mehr vorhanden.'
+
+
+def exceeds_sentence(excess):
+    return (f'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs ({excess}) übersteigen die verbleibenden '
+            'Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.')
+
+
+def evidence_body(w, component, amount, reason='Erfasst'):
+    return {'component': component, 'amount': amount, 'reason': reason, 'cost_entry_id': w['cost'], 'register_entry_id': w['register']}
+
+
+async def make_cost(api, w, gross='1000.00', number='Dachrinne'):
+    """The confirmed Kostenbeleg K without a payment, copied from the seed cost, and the accepted Beschluss B."""
+    seed_cost = (await api.get(f"/api/cost-entries/{w['ce_garten']}")).json()
+    response = await api.post('/api/cost-entries', json={
+        **{key: seed_cost[key] for key in ('property_id', 'cost_category_id', 'invoice_date', 'service_period_from',
+            'service_period_to', 'owner_distribution_key', 'tenant_distribution_key', 'tenant_apportionable')},
+        'gross_amount': gross, 'document_number': number})
+    assert response.status_code == 201, response.text
+    cost = response.json()['id']
+    assert (await api.post(f'/api/cost-entries/{cost}/confirm')).status_code == 200
+    return cost
+
+
+async def take_back_world(api, seed):
+    """The Jahresabrechnung 2025 finalized (closing 0,00 €), K and B, and the correction draft of the statement."""
+    from tests.test_weg_finalize_previous_correction_draft import finalized_2025
+    from tests.test_weg_standing_statement import correction
+    w = await finalized_2025(api, seed)
+    w['cost'] = await make_cost(api, w)
+    evidence = await reserve_evidence(api, {**w})
+    w['register'] = evidence['reserve_register_entry_id']
+    w['draft'] = await correction(api, w['root'])
+    return w
+
+
+def declared(w):
+    """The data basis of a statement that has K: the Kostenbeleg is declared „im Jahr nicht gezahlt“, so it is charged to nobody."""
+    return {**paid(w), 'cost_payments': [{'cost_entry_id': w['cost']}]}
+
+
+async def finalize_declared(api, w, run):
+    values = declared(w)
+    await attest_fixture(api, 'settlement', run, values)
+    response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def ledger_of(api, run):
+    response = await api.get(f'/api/weg-settlements/{run}/reserve-ledger')
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def add_entry(api, w, run, component, amount, reason='Erfasst'):
+    response = await api.post(f'/api/weg-settlements/{run}/reserve-ledger/overrides', json=evidence_body(w, component, amount, reason))
+    assert response.status_code == 201, response.text
+    return response.json()['id']
+
+
+async def take_back(api, run, entry, reason=TAKE_BACK_REASON):
+    return await api.post(f'/api/weg-settlements/{run}/reserve-ledger/overrides/{entry}/delete', json={'reason': reason})
+
+
+async def funding_of(session, seed, cost):
+    """The net funding of the cost chain, as the guard sees it."""
+    from uuid import UUID
+    from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
+    await session.execute(text("SELECT set_config('app.current_user_id',:actor,true), set_config('app.current_org_id',:org,true)"),
+        {'actor': str(seed['user_a_admin_id']), 'org': str(seed['org_a_id'])})
+    return await ReserveLedgerRepository(session, seed['org_a_id']).funded_amount(UUID(cost))
+
+
+def own_rows(ledger):
+    return [row for row in ledger['entries'] if row['kind'] == 'OVERRIDE']
+
+
+@pytest.mark.asyncio
+async def test_a_correction_draft_takes_back_its_own_corrections_one_by_one_in_the_order_the_funding_allows(
+        client_a_admin, seed_data, app_rw_session):
+    """Rows (a) and (b) of the issue: Endbestand and the funding of K after each step."""
+    api, seed = client_a_admin, seed_data
+    w = await take_back_world(api, seed)
+    draft = w['draft']
+    assert (await ledger_of(api, draft))['closing_balance'] == '0.00'
+    assert await funding_of(app_rw_session, seed, w['cost']) == Decimal('0.00')
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-100.00', Decimal('100.00'))
+    negative = await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00')
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-150.00', Decimal('150.00'))
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-120.00', Decimal('120.00'))
+    assert ledger['overdrawn'] is True
+    # Each of the three own corrections offers a take-back; the corrections of nothing else do.
+    assert [row['can_take_back'] for row in own_rows(ledger)] == [True, True, True]
+
+    taken = await take_back(api, draft, negative)
+    assert taken.status_code == 201, taken.text
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-70.00', Decimal('70.00'))
+    counter = next(row for row in own_rows(ledger) if row['id'] == taken.json()['id'])
+    assert (counter['component'], counter['amount'], counter['reverses_entry_id'], counter['reason']) == (
+        'ADJUSTMENT', '50.00', negative, TAKE_BACK_REASON)
+    assert (counter['cost_entry_id'], counter['register_entry_id']) == (w['cost'], w['register'])
+    original = next(row for row in own_rows(ledger) if row['id'] == negative)
+    assert original['can_take_back'] is False and counter['can_take_back'] is False
+
+    before = len(own_rows(ledger))
+    refused = await take_back(api, draft, withdrawal)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', 'message': exceeds_sentence('30,00 €')}
+    ledger = await ledger_of(api, draft)
+    assert len(own_rows(ledger)) == before and await funding_of(app_rw_session, seed, w['cost']) == Decimal('70.00')
+
+    assert (await take_back(api, draft, positive)).status_code == 201
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-100.00', Decimal('100.00'))
+    assert (await take_back(api, draft, withdrawal)).status_code == 201
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
+    assert await funding_of(app_rw_session, seed, w['cost']) == Decimal('0.00')
+    assert len(own_rows(ledger)) == 6 and not any(row['can_take_back'] for row in own_rows(ledger))
+
+
+async def take_back_report_world(api, seed):
+    """A finalized Vermögensbericht 2025 that computes its own ledger (no Jahresabrechnung of the period), K, B and its correction draft."""
+    from tests.test_weg_correction_draft_deletion import asset_values
+    from tests.test_weg_draft_deletion import asset_draft
+    from tests.test_weg_standing_statement import correction
+    w = _seed_weg(seed)
+    w['cost'] = await make_cost(api, w)
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    run = await asset_draft(api, w, 2025)
+    await attest_fixture(api, 'settlement', run, asset_values(w))
+    finalized = await api.post(f'/api/weg-settlements/asset-reports/{run}/finalize', json=asset_values(w))
+    assert finalized.status_code == 200, finalized.text
+    w['root'] = run
+    w['draft'] = await correction(api, run)
+    return w
+
+
+async def take_back_ordinary_world(api, seed):
+    """A Jahresabrechnung draft of 2025 with no finalized statement: K, B and the draft itself."""
+    w = await reserve_world(api, seed)
+    w['cost'] = await make_cost(api, w)
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    w['draft'] = w['run']
+    return w
+
+
+async def world_of(api, seed, family):
+    return await {'statement': take_back_world, 'report': take_back_report_world, 'ordinary': take_back_ordinary_world}[family](api, seed)
+
+
+async def counters_of(api, run, entry):
+    return [row for row in own_rows(await ledger_of(api, run)) if row.get('reverses_entry_id') == entry]
+
+
+async def audit_events(session, run, action):
+    return (await session.execute(text("""SELECT payload_diff,actor_user_id FROM audit_event
+        WHERE entity_id=CAST(:run AS uuid) AND action=:action ORDER BY occurred_at"""), {'run': run, 'action': action})).all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('family', ['statement', 'report', 'ordinary'])
+@pytest.mark.parametrize('kind', ['withdrawal', 'negative adjustment', 'positive adjustment'])
+async def test_each_own_correction_is_taken_back_by_one_counter_entry_on_every_kind_of_draft(
+        client_a_admin, seed_data, migrator_session, family, kind):
+    """A correction draft of a Jahresabrechnung and of a Vermögensbericht that computes its own ledger, and an ordinary draft."""
+    api = client_a_admin
+    w = await world_of(api, seed_data, family)
+    draft = w['draft']
+    start = Decimal((await ledger_of(api, draft))['closing_balance'])
+    component, amount, added = {'withdrawal': ('WITHDRAWAL', '100.00', Decimal('-100.00')),
+        'negative adjustment': ('ADJUSTMENT', '-50.00', Decimal('-50.00')),
+        'positive adjustment': ('ADJUSTMENT', '30.00', Decimal('30.00'))}[kind]
+    kept = Decimal('0.00')
+    if kind == 'positive adjustment':
+        # A positive Sonstige Korrektur lowers what the receipt's withdrawals are; it needs an Entnahmekorrektur to relate to.
+        await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+        kept = Decimal('-100.00')
+    entry = await add_entry(api, w, draft, component, amount)
+    assert Decimal((await ledger_of(api, draft))['closing_balance']) == start + kept + added
+    taken = await take_back(api, draft, entry)
+    assert taken.status_code == 201, taken.text
+    ledger = await ledger_of(api, draft)
+    assert Decimal(ledger['closing_balance']) == start + kept
+    counters = await counters_of(api, draft, entry)
+    assert len(counters) == 1 and counters[0]['id'] == taken.json()['id']
+    assert (counters[0]['component'], Decimal(counters[0]['amount']), counters[0]['reason']) == (component, -Decimal(amount), TAKE_BACK_REASON)
+    assert (counters[0]['cost_entry_id'], counters[0]['register_entry_id']) == (w['cost'], w['register'])
+    assert next(row for row in own_rows(ledger) if row['id'] == entry)['can_take_back'] is False
+    events = await audit_events(migrator_session, draft, 'reserve.override_reversed')
+    assert len(events) == 1 and events[0].actor_user_id == seed_data['user_a_admin_id']
+    assert events[0].payload_diff == {'entry_id': counters[0]['id'], 'reverses_entry_id': entry, 'component': component,
+        'amount': format(-Decimal(amount), '.2f'), 'cost_entry_id': w['cost'], 'reason': TAKE_BACK_REASON}
+    assert await audit_events(migrator_session, draft, 'reserve.contribution_reduced') == []
+
+
+async def inherited_world(api, seed):
+    """A Jahresabrechnung 2025 with an Entnahmekorrektur of its own, finalized, and the correction draft of it: the entry is inherited."""
+    from tests.test_weg_finalize_previous_correction_draft import plan
+    from tests.test_weg_standing_statement import correction, statement
+    w = _seed_weg(seed)
+    w['plan_2025'] = await plan(api, w, 2025, '16000.00')
+    await payment(api, w, '11000.00', kind='HAUSGELD_VORSCHUSS', when='2025-02-01')
+    await payment(api, w, '1000.00', when='2025-02-01')
+    w['cost'] = await make_cost(api, w)
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    w['root'] = await statement(api, w, 2025, plan=w['plan_2025'], finalized=False)
+    w['inherited'] = await add_entry(api, w, w['root'], 'WITHDRAWAL', '100.00')
+    await finalize_declared(api, w, w['root'])
+    w['draft'] = await correction(api, w['root'])
+    return w
+
+
+async def insert_counter(session, seed, run, entry, *, component, amount, reason='Direct take-back', date_='2025-12-31'):
+    """INSERT a counter-entry of `entry` as `app_rw`, so that only the guard decides; the constraint it names, None when it accepts."""
+    await session.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true)"),
+        {'org': str(seed['org_a_id']), 'actor': str(seed['user_a_admin_id'])})
+    original = (await session.execute(text("""SELECT property_id,cost_entry_id,register_entry_id,unit_id,payment_id
+        FROM reserve_ledger_entry WHERE id=CAST(:entry AS uuid)"""), {'entry': entry})).one()
+    try:
+        async with session.begin_nested():
+            await session.execute(text("""INSERT INTO reserve_ledger_entry
+                (organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,created_by,cost_entry_id,register_entry_id,
+                 unit_id,reverses_entry_id)
+                VALUES (:org,:property,CAST(:run AS uuid),:day,:component,:amount,:reason,:actor,:cost,:register,:unit,CAST(:entry AS uuid))"""),
+                {'org': seed['org_a_id'], 'actor': seed['user_a_admin_id'], 'property': original.property_id, 'run': run,
+                 'day': date.fromisoformat(date_), 'component': component, 'amount': Decimal(amount), 'reason': reason,
+                 'cost': original.cost_entry_id, 'register': original.register_entry_id, 'unit': original.unit_id, 'entry': entry})
+    except DBAPIError as refused:
+        assert refused.orig.sqlstate == '23514'
+        return refused.orig.__cause__.constraint_name
+    return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('route', ['delete', 'reduce'])
+async def test_an_inherited_correction_cannot_be_taken_back_by_the_correction_draft(
+        client_a_admin, seed_data, app_rw_session, route):
+    api = client_a_admin
+    w = await inherited_world(api, seed_data)
+    ledger = await ledger_of(api, w['draft'])
+    inherited = next(row for row in own_rows(ledger) if row['id'] == w['inherited'])
+    assert inherited['can_take_back'] is False
+    url = f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides/{w['inherited']}/{route}"
+    refused = await api.post(url, json={'reason': TAKE_BACK_REASON, **({'reduced_to': '0.00'} if route == 'reduce' else {})})
+    assert refused.status_code == 409, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_PERIOD_FINALIZED', 'message': INHERITED_SENTENCE}
+    assert await counters_of(api, w['draft'], w['inherited']) == []
+    # The guard decides the same, with the constraint of its own.
+    assert await insert_counter(app_rw_session, seed_data, w['draft'], w['inherited'], component='WITHDRAWAL', amount='-100.00') == 'reserve_correction_inherited'
+
+
+@pytest.mark.asyncio
+async def test_an_entry_that_a_finalized_vermoegensbericht_lists_is_not_taken_back_while_the_jahresabrechnung_is_a_draft(
+        client_a_admin, seed_data, app_rw_session):
+    from tests.test_weg_correction_draft_deletion import asset_values
+    from tests.test_weg_draft_deletion import asset_draft
+    api = client_a_admin
+    w = await take_back_ordinary_world(api, seed_data)
+    entry = await add_entry(api, w, w['run'], 'WITHDRAWAL', '100.00')
+    assert next(row for row in own_rows(await ledger_of(api, w['run'])) if row['id'] == entry)['can_take_back'] is True
+    # The Vermögensbericht of the period computes its own ledger while the Jahresabrechnung is a draft, and lists the entry.
+    report = await asset_draft(api, w, 2025)
+    await attest_fixture(api, 'settlement', report, asset_values(w))
+    finalized = await api.post(f'/api/weg-settlements/asset-reports/{report}/finalize', json=asset_values(w))
+    assert finalized.status_code == 200, finalized.text
+    listed = [row.get('id') for row in (await ledger_of(api, report))['entries']]
+    assert entry in listed
+    refused = await take_back(api, w['run'], entry)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_PERIOD_FINALIZED', 'message': INHERITED_SENTENCE}
+    assert next(row for row in own_rows(await ledger_of(api, w['run'])) if row['id'] == entry)['can_take_back'] is False
+    assert await counters_of(api, w['run'], entry) == []
+    assert await insert_counter(app_rw_session, seed_data, w['run'], entry, component='WITHDRAWAL', amount='-100.00') in (
+        'reserve_period_finalized', 'reserve_correction_inherited')
+
+
+@pytest.mark.asyncio
+async def test_a_payment_link_is_not_taken_back_and_nothing_is_written(client_a_admin, seed_data, app_rw_session):
+    """A FUNDING is 0,00 € and repeats the payment's own Kostenbeleg and Beschluss; a counter-entry of one is impossible."""
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    evidence = {'reserve_cost_entry_id': w['cost'], 'reserve_register_entry_id': w['register']}
+    cash = await payment(api, w, '300.00', kind='RUECKLAGENENTNAHME', direction='OUT', evidence=evidence)
+    linked = await api.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides", json={
+        'component': 'FUNDING', 'amount': '0.00', 'reason': 'Ausgeführte Reparatur', 'payment_id': cash,
+        'cost_entry_id': w['cost'], 'register_entry_id': w['register']})
+    assert linked.status_code == 201, linked.text
+    link = linked.json()['id']
+    before = await ledger_of(api, w['draft'])
+    for route, body in (('delete', {}), ('reduce', {'reduced_to': '0.00'})):
+        refused = await api.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides/{link}/{route}",
+                                 json={'reason': TAKE_BACK_REASON, **body})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()['detail'] == {'code': 'RESERVE_INPUT_INVALID', 'message': PAYMENT_LINK_SENTENCE}
+    assert await ledger_of(api, w['draft']) == before
+    assert await insert_counter(app_rw_session, seed_data, w['draft'], link, component='WITHDRAWAL', amount='0.00') in (
+        'reserve_contribution_reduction_invalid', 'reserve_amount_invalid', 'reserve_correction_already_zero')
+
+
+@pytest.mark.asyncio
+async def test_a_payment_assignment_is_not_taken_back_either(client_a_admin, seed_data, app_rw_session):
+    api = client_a_admin
+    w = await unit_correction_world(api, seed_data)
+    path = f"/api/weg-settlements/{w['run']}/reserve-ledger"
+    ledger = (await api.get(path)).json()
+    assignment = next(row['id'] for row in ledger['entries'] if row.get('payment_id') == w['cash'] and row.get('id'))
+    refused = await take_back(api, w['run'], assignment)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_INPUT_INVALID', 'message': PAYMENT_LINK_SENTENCE}
+    assert (await api.get(path)).json() == ledger
+    assert await insert_counter(app_rw_session, seed_data, w['run'], assignment, component='CONTRIBUTION', amount='-1.00') == 'reserve_contribution_reduction_invalid'
+
+
+@pytest.mark.asyncio
+async def test_a_counter_entry_and_an_entry_taken_back_are_refused_with_the_sentences_of_today(client_a_admin, seed_data, app_rw_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft = w['draft']
+    entry = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    counter = (await take_back(api, draft, entry)).json()['id']
+    # A counter-entry is no entry to take back.
+    refused = await take_back(api, draft, counter)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_INPUT_INVALID',
+        'message': 'Sie können nur eine Zuführungskorrektur mit Einheitenbezug ändern oder löschen.'}
+    assert await insert_counter(app_rw_session, seed_data, draft, counter, component='WITHDRAWAL', amount='100.00') == 'reserve_contribution_reduction_invalid'
+    # An entry that is taken back to zero has nothing left.
+    again = await take_back(api, draft, entry)
+    assert again.status_code == 422, again.text
+    assert again.json()['detail'] == {'code': 'RESERVE_AMOUNT_INVALID', 'message': ALREADY_TAKEN_BACK_SENTENCE}
+    assert await insert_counter(app_rw_session, seed_data, draft, entry, component='WITHDRAWAL', amount='-100.00') == 'reserve_correction_already_zero'
+    assert len(await counters_of(api, draft, entry)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reason', [None, '', '   '])
+async def test_a_take_back_needs_a_reason_in_the_service_and_in_the_guard(client_a_admin, seed_data, app_rw_session, reason):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'ADJUSTMENT', '-50.00')
+    url = f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides/{entry}/delete"
+    refused = await api.post(url, json={} if reason is None else {'reason': reason})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail']['code'] == 'RESERVE_CORRECTION_REASON_REQUIRED'
+    assert await counters_of(api, w['draft'], entry) == []
+    assert await insert_counter(app_rw_session, seed_data, w['draft'], entry, component='ADJUSTMENT', amount='50.00',
+                                reason=reason or '') == 'reserve_correction_reason_required'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('component,amount,partial', [('WITHDRAWAL', '100.00', '-40.00'), ('ADJUSTMENT', '-50.00', '20.00')])
+async def test_a_partial_change_of_a_withdrawal_or_adjustment_is_refused_in_the_service_and_in_the_guard(
+        client_a_admin, seed_data, app_rw_session, component, amount, partial):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], component, amount)
+    refused = await api.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides/{entry}/reduce",
+                             json={'reduced_to': '40.00', 'reason': 'Teilweise'})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_INPUT_INVALID',
+        'message': 'Sie können nur eine Zuführungskorrektur mit Einheitenbezug ändern oder löschen.'}
+    assert await counters_of(api, w['draft'], entry) == []
+    assert await insert_counter(app_rw_session, seed_data, w['draft'], entry, component=component, amount=partial) == 'reserve_amount_invalid'
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_is_finalized_meanwhile_refuses_the_take_back_in_the_service_and_in_the_guard(
+        client_a_admin, seed_data, app_rw_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    assert (await take_back(api, w['draft'], entry)).status_code == 201
+    await finalize_declared(api, w, w['draft'])
+    other = await add_entry_after_finalization(api, w, w['draft'])
+    refused = await take_back(api, w['draft'], entry)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_PERIOD_FINALIZED', 'message': FINALIZED_SENTENCE}
+    assert other.status_code == 409
+    assert await insert_counter(app_rw_session, seed_data, w['draft'], entry, component='WITHDRAWAL', amount='100.00') == 'reserve_period_finalized'
+
+
+async def add_entry_after_finalization(api, w, run):
+    return await api.post(f'/api/weg-settlements/{run}/reserve-ledger/overrides', json=evidence_body(w, 'WITHDRAWAL', '1.00'))
+
+
+@pytest.mark.asyncio
+async def test_the_funding_order_holds_when_the_relying_correction_belongs_to_another_run(client_a_admin, seed_data, app_rw_session):
+    """A positive Sonstige Korrektur of the draft of 2026 relies on the Entnahmekorrektur of the correction draft of 2025."""
+    from tests.test_weg_finalize_previous_correction_draft import with_2026
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    withdrawal = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    await with_2026(api, w)
+    other = await api.post(f"/api/weg-settlements/{w['run_2026']}/reserve-ledger/overrides",
+                           json={**evidence_body(w, 'ADJUSTMENT', '30.00'), 'reason': 'Aus dem Jahr 2026'})
+    assert other.status_code == 201, other.text
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == Decimal('70.00')
+    refused = await take_back(api, w['draft'], withdrawal)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', 'message': exceeds_sentence('30,00 €')}
+    assert await counters_of(api, w['draft'], withdrawal) == []
+    assert await insert_counter(app_rw_session, seed_data, w['draft'], withdrawal, component='WITHDRAWAL',
+                                amount='-100.00') == 'reserve_adjustment_exceeds_withdrawals'
+    # Taken back first, the withdrawal goes.
+    assert (await take_back(api, w['run_2026'], other.json()['id'])).status_code == 201
+    assert (await take_back(api, w['draft'], withdrawal)).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_take_back_never_lifts_the_funding_above_the_gross_amount_of_the_receipt(client_a_admin, seed_data, app_rw_session):
+    """K is 1.000,00 €: after W 1.000,00, A +30,00 and A +20,00 and W 40,00 the funding is 990,00 € and 10,00 € can still be added."""
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft = w['draft']
+    await add_entry(api, w, draft, 'WITHDRAWAL', '1000.00')
+    thirty = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    await add_entry(api, w, draft, 'ADJUSTMENT', '20.00')
+    await add_entry(api, w, draft, 'WITHDRAWAL', '40.00')
+    assert await funding_of(app_rw_session, seed_data, w['cost']) == Decimal('990.00')
+    refused = await take_back(api, draft, thirty)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+        'message': 'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens 10,00 € als Rücklagenentnahme zuordnen.'}
+    assert await counters_of(api, draft, thirty) == []
+    assert await insert_counter(app_rw_session, seed_data, draft, thirty, component='ADJUSTMENT',
+                                amount='-30.00') == 'reserve_payout_evidence_required'
+
+
+@pytest.mark.asyncio
+async def test_a_cost_entry_that_was_corrected_after_the_entry_was_written_does_not_trap_it(client_a_admin, seed_data, app_rw_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    withdrawal = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    corrected = await api.post(f"/api/cost-entries/{w['cost']}/correction", json={'document_number': 'Dachrinne berichtigt'})
+    assert corrected.status_code == 201, corrected.text
+    assert (await api.post(f"/api/cost-entries/{corrected.json()['id']}/confirm")).status_code == 200
+    # The entry names the cost entry that stands no more; it can still be added to no further, but it can be taken back.
+    assert await funding_of(app_rw_session, seed_data, corrected.json()['id']) == Decimal('100.00')
+    taken = await take_back(api, w['draft'], withdrawal)
+    assert taken.status_code == 201, taken.text
+    assert await funding_of(app_rw_session, seed_data, corrected.json()['id']) == Decimal('0.00')
+    assert (await ledger_of(api, w['draft']))['closing_balance'] == '0.00'
+
+
+async def correct_cost(api, cost, **fields):
+    """The Kostenbeleg corrected and confirmed as the user does it; the id of the item that counts from then on."""
+    corrected = await api.post(f'/api/cost-entries/{cost}/correction', json=fields)
+    assert corrected.status_code == 201, corrected.text
+    assert (await api.post(f"/api/cost-entries/{corrected.json()['id']}/confirm")).status_code == 200
+    return corrected.json()['id']
+
+
+# A take-back lifts the funding of a cost chain back to a value the entry was written under. The bound of that lift is the gross
+# amount the entry was checked against: the larger of the item it names and the item that counts now, so that a correction of the
+# Kostenbeleg's gross amount that came after the entry cannot trap it (review round 1 of PR #1151). Hand figures, K 1.000,00 €:
+#   W 100,00 and +30,00 give funding 70,00 €; K is corrected to 80,00 € (70 <= 80, a valid correction);
+#   +30,00 taken back: 70 + 30 = 100 <= max(1.000,00; 80,00) = 1.000,00: allowed, Endbestand -100,00, funding 100,00;
+#   W taken back: 100 - 100 = 0: allowed, Endbestand 0,00, funding 0,00 (the state before the corrections);
+#   W taken back first: 70 - 100 = -30 < 0: refused with „(30,00 €)“, as before.
+@pytest.mark.asyncio
+async def test_a_take_back_is_not_trapped_by_a_gross_amount_that_was_lowered_after_the_entries(client_a_admin, seed_data, app_rw_session):
+    api, seed = client_a_admin, seed_data
+    w = await take_back_world(api, seed)
+    draft = w['draft']
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    lowered = await correct_cost(api, w['cost'], gross_amount='80.00')
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, lowered)) == ('-70.00', Decimal('70.00'))
+
+    refused = await take_back(api, draft, withdrawal)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', 'message': exceeds_sentence('30,00 €')}
+    assert await counters_of(api, draft, withdrawal) == []
+
+    taken = await take_back(api, draft, positive)
+    assert taken.status_code == 201, taken.text
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, lowered)) == ('-100.00', Decimal('100.00'))
+    counter = (await counters_of(api, draft, positive))[0]
+    assert (counter['component'], counter['amount'], counter['cost_entry_id']) == ('ADJUSTMENT', '-30.00', w['cost'])
+
+    assert (await take_back(api, draft, withdrawal)).status_code == 201
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
+    assert await funding_of(app_rw_session, seed, lowered) == Decimal('0.00')
+    assert not any(row['can_take_back'] for row in own_rows(ledger))
+
+
+@pytest.mark.asyncio
+async def test_the_guard_decides_the_lowered_gross_amount_like_the_service(client_a_admin, seed_data, app_rw_session):
+    """The same state at the database: the withdrawal first is refused for its funding, the positive correction first is accepted."""
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft = w['draft']
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    await correct_cost(api, w['cost'], gross_amount='80.00')
+    assert await insert_counter(app_rw_session, seed_data, draft, withdrawal, component='WITHDRAWAL',
+                                amount='-100.00') == 'reserve_adjustment_exceeds_withdrawals'
+    assert await insert_counter(app_rw_session, seed_data, draft, positive, component='ADJUSTMENT', amount='-30.00') is None
+
+
+@pytest.mark.asyncio
+async def test_a_gross_amount_lowered_below_the_funding_does_not_trap_the_take_backs_either(client_a_admin, seed_data, app_rw_session):
+    """K is corrected to 50,00 € while the funding is 70,00 €: the correction of the Kostenbeleg itself is not refused by the
+    reserve, so the draft must still be brought back: +30: 70 + 30 = 100 <= max(1.000,00; 50,00); W: 100 - 100 = 0."""
+    api, seed = client_a_admin, seed_data
+    w = await take_back_world(api, seed)
+    draft = w['draft']
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    lowered = await correct_cost(api, w['cost'], gross_amount='50.00')
+    assert await funding_of(app_rw_session, seed, lowered) == Decimal('70.00')
+    assert (await take_back(api, draft, positive)).status_code == 201
+    assert (await take_back(api, draft, withdrawal)).status_code == 201
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, lowered)) == ('0.00', Decimal('0.00'))
+
+
+@pytest.mark.asyncio
+async def test_a_raised_gross_amount_is_the_bound_where_the_entries_were_written_below_it(client_a_admin, seed_data, app_rw_session):
+    """K 1.000,00 €: W 1.000,00 (funding 1.000,00), +500,00 (500,00), W 500,00 (1.000,00). Taking back the +500,00 would give
+    1.500,00 > 1.000,00: refused, 'noch höchstens 0,00 €'. K corrected to 1.500,00 €: 1.500 <= max(1.000; 1.500): allowed."""
+    api, seed = client_a_admin, seed_data
+    w = await take_back_world(api, seed)
+    draft = w['draft']
+    await add_entry(api, w, draft, 'WITHDRAWAL', '1000.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '500.00')
+    await add_entry(api, w, draft, 'WITHDRAWAL', '500.00')
+    refused = await take_back(api, draft, positive)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_PAYOUT_EVIDENCE_REQUIRED',
+        'message': 'Die Rücknahme ist nicht möglich: Sie können diesem Kostenbeleg noch höchstens 0,00 € als Rücklagenentnahme zuordnen.'}
+    raised = await correct_cost(api, w['cost'], gross_amount='1500.00')
+    assert (await take_back(api, draft, positive)).status_code == 201
+    assert await funding_of(app_rw_session, seed, raised) == Decimal('1500.00')
+
+
+@pytest.mark.asyncio
+async def test_a_chain_of_two_cost_corrections_keeps_the_evidence_of_each_entry(client_a_admin, seed_data, app_rw_session):
+    """K 1.000,00 -> K' 80,00 -> K'' 60,00. Against K: W 100,00 and +30,00 (funding 70,00). Against K': W 10,00 (80,00) and +5,00 (75,00).
+    Taken back last in, first out, each against the larger gross amount of the item it names and the item that counts (K''):
+    +5: 75 + 5 = 80 <= max(80; 60); W 10: 80 - 10 = 70; +30: 70 + 30 = 100 <= max(1.000; 60); W 100: 100 - 100 = 0,00."""
+    api, seed = client_a_admin, seed_data
+    w = await take_back_world(api, seed)
+    draft = w['draft']
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    first = await correct_cost(api, w['cost'], gross_amount='80.00')
+    again = {**w, 'cost': first}
+    withdrawal_2 = await add_entry(api, again, draft, 'WITHDRAWAL', '10.00')
+    positive_2 = await add_entry(api, again, draft, 'ADJUSTMENT', '5.00')
+    second = await correct_cost(api, first, gross_amount='60.00')
+    assert await funding_of(app_rw_session, seed, second) == Decimal('75.00')
+    # Last in, first out: each take-back restores the funding the entry was written under, against the item it names.
+    for entry in (positive_2, withdrawal_2, positive, withdrawal):
+        taken = await take_back(api, draft, entry)
+        assert taken.status_code == 201, taken.text
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, second)) == ('0.00', Decimal('0.00'))
+
+
+@pytest.mark.asyncio
+async def test_the_draft_keeps_its_rows_so_it_is_not_deleted_but_finalizes_with_the_figures_it_corrects(
+        client_a_admin, seed_data, migrator_session):
+    """Row (c) and the second half of row (b): the take-backs net to nothing; delete stays refused; the year after opens from it."""
+    from tests.test_weg_finalize_previous_correction_draft import paid_of_anton, with_2026
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft, root = w['draft'], w['root']
+    corrected_paid = await paid_of_anton(api, w, root)
+    frozen_before = (await migrator_session.execute(text("SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:run AS uuid)"),
+                                                    {'run': root})).one()
+    pdf_before = (await api.get(f'/api/weg-settlements/{root}/pdf')).content
+    entries = [await add_entry(api, w, draft, 'WITHDRAWAL', '100.00'), await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00'),
+               await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')]
+    for entry in (entries[1], entries[2], entries[0]):
+        assert (await take_back(api, draft, entry)).status_code == 201
+    shown = (await api.get(f'/api/weg-settlements/{draft}')).json()
+    assert shown['delete_restriction']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    deleted = await api.delete(f'/api/weg-settlements/{draft}')
+    assert deleted.status_code == 409 and deleted.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    finalized = await finalize_declared(api, w, draft)
+    assert finalized['status'] == 'finalized'
+    assert Decimal(str(await paid_of_anton(api, w, draft))) == Decimal(str(corrected_paid)) == Decimal('12000.00')
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total'], ledger['frozen']) == ('0.00', '0.00', '0.00', True)
+    assert len(own_rows(ledger)) == 6 and not any('can_take_back' in row for row in ledger['entries'])
+    # The statement it corrects is as it was, byte for byte.
+    frozen_after = (await migrator_session.execute(text("SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:run AS uuid)"),
+                                                   {'run': root})).one()
+    assert tuple(frozen_after) == tuple(frozen_before)
+    assert (await api.get(f'/api/weg-settlements/{root}/pdf')).content == pdf_before
+    # The year after opens from it and finalizes (the correction draft no longer waits).
+    await with_2026(api, w)
+    await attest_fixture(api, 'settlement', w['run_2026'], declared(w))
+    computed = await api.post(f"/api/weg-settlements/{w['run_2026']}/compute", json=declared(w))
+    assert computed.status_code == 200, computed.text
+    later = await ledger_of(api, w['run_2026'])
+    assert (later['opening_balance'], later['closing_balance']) == ('0.00', '0.00')
+    assert (await api.post(f"/api/weg-settlements/{w['run_2026']}/finalize", json=declared(w))).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_the_corrected_statement_is_byte_equal_after_the_first_entry_and_after_each_take_back(client_a_admin, seed_data, migrator_session):
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    async def frozen_root():
+        row = (await migrator_session.execute(text("SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:run AS uuid)"),
+                                              {'run': w['root']})).one()
+        return tuple(row), (await api.get(f"/api/weg-settlements/{w['root']}/pdf")).content
+    before = await frozen_root()
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    assert await frozen_root() == before
+    assert (await take_back(api, w['draft'], entry)).status_code == 201
+    assert await frozen_root() == before
+
+
+@pytest.mark.asyncio
+async def test_a_foreign_organization_and_another_property_find_nothing_to_take_back(client_a_admin, client_b_admin, seed_data):
+    from uuid import uuid4
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    unknown = uuid4()
+    for route, body in (('delete', {'reason': TAKE_BACK_REASON}), ('reduce', {'reduced_to': '0.00', 'reason': TAKE_BACK_REASON})):
+        foreign = await client_b_admin.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides/{entry}/{route}", json=body)
+        missing = await client_b_admin.post(f'/api/weg-settlements/{unknown}/reserve-ledger/overrides/{unknown}/{route}', json=body)
+        assert (foreign.status_code, foreign.json()) == (missing.status_code, missing.json()) and foreign.status_code == 404
+    other = await reserve_world(api, seed_data)
+    for route, body in (('delete', {'reason': TAKE_BACK_REASON}), ('reduce', {'reduced_to': '0.00', 'reason': TAKE_BACK_REASON})):
+        wrong = await api.post(f"/api/weg-settlements/{other['run']}/reserve-ledger/overrides/{entry}/{route}", json=body)
+        assert wrong.status_code == 404, wrong.text
+        assert wrong.json()['detail']['code'] == 'RESERVE_NOT_FOUND'
+    assert len(await counters_of(api, w['draft'], entry)) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_take_back_asks_for_the_right_of_adding_an_entry_and_a_read_only_role_is_refused(
+        client_a_admin, client_a_readonly, seed_data, monkeypatch):
+    from fastapi import HTTPException
+    from app.core.rbac import ScopeCapability
+    from app.services.financial_scope_service import FinancialScopeService
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    for route, body in (('delete', {'reason': TAKE_BACK_REASON}), ('reduce', {'reduced_to': '0.00', 'reason': TAKE_BACK_REASON})):
+        refused = await client_a_readonly.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides/{entry}/{route}", json=body)
+        assert refused.status_code == 403, refused.text
+    asked = []
+    enter = FinancialScopeService.enter
+
+    async def record(service, run, *args, **kwargs):
+        asked.append(kwargs.get('capability'))
+        if kwargs.get('capability') == ScopeCapability.PREPARE and refuse:
+            raise HTTPException(404, {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenabrechnung nicht gefunden.'})
+        return await enter(service, run, *args, **kwargs)
+
+    refuse = False
+    monkeypatch.setattr(FinancialScopeService, 'enter', record)
+    added = await api.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides", json=evidence_body(w, 'ADJUSTMENT', '-1.00'))
+    asked_to_add = list(asked)
+    del asked[:]
+    taken = await take_back(api, w['draft'], entry)
+    assert (added.status_code, taken.status_code) == (201, 201)
+    assert ScopeCapability.PREPARE in asked_to_add and ScopeCapability.PREPARE in asked
+    refuse = True
+    adding = await api.post(f"/api/weg-settlements/{w['draft']}/reserve-ledger/overrides", json=evidence_body(w, 'ADJUSTMENT', '-1.00'))
+    taking = await take_back(api, w['draft'], entry)
+    assert (adding.status_code, adding.json()) == (taking.status_code, taking.json())
+
+
+@pytest.mark.asyncio
+async def test_two_take_backs_of_one_entry_write_one_counter_entry_and_the_second_is_told(client_a_admin, seed_data):
+    import asyncio
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    first, second = await asyncio.gather(take_back(api, w['draft'], entry, 'Erste Sitzung'), take_back(api, w['draft'], entry, 'Zweite Sitzung'))
+    assert sorted((first.status_code, second.status_code)) == [201, 422]
+    loser = first if first.status_code == 422 else second
+    assert loser.json()['detail'] == {'code': 'RESERVE_AMOUNT_INVALID', 'message': ALREADY_TAKEN_BACK_SENTENCE}
+    assert len(await counters_of(api, w['draft'], entry)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_take_back_and_the_deletion_of_the_draft_leave_one_winner(client_a_admin, seed_data):
+    import asyncio
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    taken, deleted = await asyncio.gather(take_back(api, w['draft'], entry), api.delete(f"/api/weg-settlements/{w['draft']}"))
+    assert (taken.status_code, deleted.status_code) == (201, 409)
+    assert deleted.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert len(await counters_of(api, w['draft'], entry)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_take_back_and_the_finalization_of_the_draft_are_serialized(client_a_admin, seed_data):
+    import asyncio
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    values = declared(w)
+    await attest_fixture(api, 'settlement', w['draft'], values)
+    finalized, taken = await asyncio.gather(api.post(f"/api/weg-settlements/{w['draft']}/finalize", json=values), take_back(api, w['draft'], entry))
+    assert taken.status_code in (201, 409), taken.text
+    ledger = await ledger_of(api, w['draft'])
+    counters = [row for row in own_rows(ledger) if row.get('reverses_entry_id') == entry]
+    if taken.status_code == 409:
+        assert taken.json()['detail'] == {'code': 'RESERVE_PERIOD_FINALIZED', 'message': FINALIZED_SENTENCE}
+        assert finalized.status_code == 200 and counters == []
+    else:
+        assert len(counters) == 1
+    assert len(counters) <= 1
+
+
+async def contribution_world(api, seed, family):
+    """A correction draft of a finalized statement whose unit u1 still has Hausgeld headroom (the fixture of the reduction tests)."""
+    from tests.test_weg_correction_draft_deletion import asset_values
+    from tests.test_weg_standing_statement import correction
+    w = await unit_correction_world(api, seed)
+    if family == 'statement':
+        response = await api.post('/api/weg-settlements', json={'property_id': w['property'], 'economic_plan_id': w['plan'],
+            'period_start': '2025-01-01', 'period_end': '2025-12-31'})
+        assert response.status_code == 201, response.text
+        w['root'] = response.json()['id']
+        await finalize(api, {**w, 'run': w['root']})
+    else:
+        await attest_fixture(api, 'settlement', w['run'], asset_values(w))
+        done = await api.post(f"/api/weg-settlements/asset-reports/{w['run']}/finalize", json=asset_values(w))
+        assert done.status_code == 200, done.text
+        w['root'] = w['run']
+    w['draft'] = await correction(api, w['root'])
+    return w
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('family', ['statement', 'report'])
+async def test_a_unit_contribution_correction_of_a_correction_draft_is_reduced_restored_and_taken_back(
+        client_a_admin, seed_data, migrator_session, family):
+    """Row (e): E + 100,00 €, after „Korrektur löschen“ E, finalized E, and the following year opens at E."""
+    from tests.test_weg_correction_draft_deletion import asset_values
+    api = client_a_admin
+    w = await contribution_world(api, seed_data, family)
+    draft = w['draft']
+    path = f'/api/weg-settlements/{draft}/reserve-ledger'
+    start = Decimal((await ledger_of(api, draft))['closing_balance'])
+    assert Decimal(next(u for u in (await ledger_of(api, draft))['contribution_headroom'] if u['unit_id'] == w['u1'])['remaining']) >= Decimal('100.00')
+    added = await api.post(path + '/overrides', json={'component': 'CONTRIBUTION', 'unit_id': w['u1'], 'amount': '100.00', 'reason': 'Abgeglichen'})
+    assert added.status_code == 201, added.text
+    entry = added.json()['id']
+    ledger = await ledger_of(api, draft)
+    assert Decimal(ledger['closing_balance']) == start + Decimal('100.00')
+    assert next(row for row in own_rows(ledger) if row['id'] == entry)['can_take_back'] is True
+    # Partial change and restoration stay the Zuführungskorrektur's own; each is one counter-entry.
+    reduced = await api.post(f'{path}/overrides/{entry}/reduce', json={'reduced_to': '40.00', 'reason': 'Teilweise'})
+    assert reduced.status_code == 201, reduced.text
+    restored = await api.post(f'{path}/overrides/{entry}/reduce', json={'reduced_to': '100.00', 'reason': 'Wiederhergestellt'})
+    assert restored.status_code == 201, restored.text
+    assert [Decimal(row['amount']) for row in await counters_of(api, draft, entry)] == [Decimal('-60.00'), Decimal('60.00')]
+    taken = await take_back(api, draft, entry)
+    assert taken.status_code == 201, taken.text
+    assert Decimal((await ledger_of(api, draft))['closing_balance']) == start
+    assert len(await audit_events(migrator_session, draft, 'reserve.contribution_reduced')) == 2
+    assert len(await audit_events(migrator_session, draft, 'reserve.contribution_restored')) == 1
+    assert await audit_events(migrator_session, draft, 'reserve.override_reversed') == []
+    # The correction finalizes with the figures it corrects and the following year opens at them.
+    values = paid(w) if family == 'statement' else asset_values(w)
+    await attest_fixture(api, 'settlement', draft, values)
+    done = await api.post(f"/api/weg-settlements/{'asset-reports/' if family == 'report' else ''}{draft}/finalize", json=values)
+    assert done.status_code == 200, done.text
+    assert Decimal((await ledger_of(api, draft))['closing_balance']) == start
+    from tests.test_weg_standing_statement import report
+    following = await report(api, w, 2026)
+    assert Decimal((await ledger_of(api, following))['opening_balance']) == start
+
+
+@pytest.mark.asyncio
+async def test_person_erasure_scrubs_the_reason_of_a_take_back_in_the_ledger_and_in_its_audit_event(
+        client_a_admin, seed_data, migrator_session):
+    """The audit event of a take-back (#1143) keeps a copy of the reason, so the erasure path of 0161 must find it too."""
+    api = client_a_admin
+    person = (await api.post('/api/persons', json={'first_name': 'Eva', 'last_name': 'Muster'})).json()['id']
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00', 'Abstimmung mit Eva Muster')
+    taken = await take_back(api, w['draft'], entry, 'Rücknahme nach Rückfrage bei Eva Muster')
+    assert taken.status_code == 201, taken.text
+    before = await reserve_erasure_rows(migrator_session, seed_data['org_a_id'])
+    assert any(row['action'] == 'reserve.override_reversed' and 'Eva Muster' in row['payload_diff']['reason'] for row in before[1].values())
+    response = await api.post(f'/api/dsgvo/persons/{person}/request-deletion')
+    assert response.status_code == 200, response.text
+    ledger, audit = await reserve_erasure_rows(migrator_session, seed_data['org_a_id'])
+    assert ledger[taken.json()['id']]['reason'] == 'Rücknahme nach Rückfrage bei Gelöscht'
+    reversed_events = [row for row in audit.values() if row['action'] == 'reserve.override_reversed']
+    assert [row['payload_diff']['reason'] for row in reversed_events if row['payload_diff']['entry_id'] == taken.json()['id']] == [
+        'Rücknahme nach Rückfrage bei Gelöscht']
+    # Only the two entries of this test: the organization is shared, and another test keeps copies of the name there on purpose.
+    mine = {entry, taken.json()['id']}
+    assert not any('Eva Muster' in row['payload_diff'].get('reason', '') for row in audit.values()
+                   if row['action'].startswith('reserve.') and row['payload_diff'].get('entry_id') in mine)
+
+
+def run_revision_step(step, sync_session):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    with Operations.context(MigrationContext.configure(sync_session.connection())):
+        step()
+
+
+@pytest.mark.asyncio
+async def test_revision_0227_puts_the_previous_function_texts_back_and_changes_neither_privileges_nor_the_retention_catalog(migrator_session):
+    from importlib import import_module
+    from tests.migration_rehearsal import project_reserve_take_backs
+    migration = import_module('migrations.versions.0227_reserve_ledger_take_back')
+    definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
+    properties = text('SELECT proacl::text,prosecdef,proconfig::text,pg_get_userbyid(proowner) FROM pg_proc WHERE oid=CAST(:signature AS regprocedure)')
+    catalog = text("SELECT * FROM public.organization_retention_catalog() WHERE entity='reserve_ledger_entry'")
+    signatures = [f'public.{name}' for name in (migration.GUARD, migration.AUDIT_GUARD, migration.ERASURE)]
+    savepoint = await migrator_session.begin_nested()
+    try:
+        current = {name: await migrator_session.scalar(definition, {'signature': name}) for name in signatures}
+        kept = {name: (await migrator_session.execute(properties, {'signature': name})).one() for name in signatures}
+        retained = (await migrator_session.execute(catalog)).all()
+        assert [row[2] for row in retained] == ['retain']
+        assert 'reserve_correction_inherited' in current[signatures[0]]
+        assert all('reserve.override_reversed' in current[name] for name in signatures[1:])
+        await migrator_session.run_sync(lambda sync: project_reserve_take_backs(sync.connection()))
+        await migrator_session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
+        previous = {name: await migrator_session.scalar(definition, {'signature': name}) for name in signatures}
+        assert 'reserve_correction_inherited' not in previous[signatures[0]]
+        assert "IF (NEW.component='OPENING' OR NEW.reverses_entry_id IS NOT NULL) AND EXISTS" in previous[signatures[0]]
+        assert not any('reserve.override_reversed' in previous[name] for name in signatures[1:])
+        assert {name: (await migrator_session.execute(properties, {'signature': name})).one() for name in signatures} == kept
+        assert (await migrator_session.execute(catalog)).all() == retained
+        await migrator_session.run_sync(lambda sync: run_revision_step(migration.upgrade, sync))
+        assert {name: await migrator_session.scalar(definition, {'signature': name}) for name in signatures} == current
+        assert (await migrator_session.execute(catalog)).all() == retained
+    finally:
+        await savepoint.rollback()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('direction', ['upgrade', 'downgrade'])
+async def test_revision_0227_refuses_a_function_text_that_is_not_its_own_and_writes_nothing(migrator_session, direction):
+    from importlib import import_module
+    from tests.migration_rehearsal import project_reserve_take_backs
+    migration = import_module('migrations.versions.0227_reserve_ledger_take_back')
+    signature = f'public.{migration.GUARD}'
+    definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
+    savepoint = await migrator_session.begin_nested()
+    try:
+        await migrator_session.run_sync(lambda sync: project_reserve_take_backs(sync.connection()))
+        if direction == 'upgrade':
+            await migrator_session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
+            altered = (await migrator_session.scalar(definition, {'signature': signature})).replace(
+                "IF NEW.cost_entry_id IS NOT NULL OR NEW.component IN", "IF NEW.cost_entry_id IS NOT NULL  OR NEW.component IN")
+        else:
+            altered = (await migrator_session.scalar(definition, {'signature': signature})).replace(
+                "'reserve_correction_inherited'", "'reserve_correction_inherited_by_hand'")
+        assert altered != ''
+        await migrator_session.execute(text(altered))
+        audit = await migrator_session.scalar(definition, {'signature': f'public.{migration.AUDIT_GUARD}'})
+        with pytest.raises(RuntimeError, match='does not hold the text that revision 0227'):
+            await migrator_session.run_sync(lambda sync: run_revision_step(getattr(migration, direction), sync))
+        assert await migrator_session.scalar(definition, {'signature': signature}) == altered
+        assert await migrator_session.scalar(definition, {'signature': f'public.{migration.AUDIT_GUARD}'}) == audit
+    finally:
+        await savepoint.rollback()
+
+
+@pytest.mark.asyncio
+async def test_revision_0227_downgrade_refuses_while_a_withdrawal_has_been_taken_back(client_a_admin, seed_data, migrator_session):
+    from importlib import import_module
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    entry = await add_entry(api, w, w['draft'], 'WITHDRAWAL', '100.00')
+    assert (await take_back(api, w['draft'], entry)).status_code == 201
+    migration = import_module('migrations.versions.0227_reserve_ledger_take_back')
+    definition = text('SELECT pg_get_functiondef(CAST(:signature AS regprocedure))')
+    signature = f'public.{migration.GUARD}'
+    savepoint = await migrator_session.begin_nested()
+    try:
+        current = await migrator_session.scalar(definition, {'signature': signature})
+        with pytest.raises(DBAPIError, match='Cannot downgrade 0227'):
+            await migrator_session.run_sync(lambda sync: run_revision_step(migration.downgrade, sync))
+    finally:
+        await savepoint.rollback()
+    assert await migrator_session.scalar(definition, {'signature': signature}) == current
+
+
+@pytest.mark.asyncio
+async def test_a_teil_abrechnungskreis_with_its_own_reserve_takes_back_the_entries_of_its_correction_draft(migrator_session, scope_seed):
+    """Row (f), at the database: the same predicate per run, read from the rows of the reserve's own scope; the whole-property reserve stays."""
+    from uuid import uuid4
+    from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
+    from tests.test_financial_scope_boundary import actor
+    from tests.test_weg_finalize_previous_correction_draft import partial_scope
+    from tests.test_weg_standing_statement import add_chain, reserve_scopes
+    session = migrator_session
+    ids = await reserve_scopes(session, scope_seed)
+    await partial_scope(session, ids)
+    (whole,) = await add_chain(session, ids, 'scope', ['finalized'])
+    root, draft = await add_chain(session, ids, 'partial', ['finalized', 'draft'])
+    # An entry of the finalized statement and one of its correction draft, written as the retained rows of older data are written.
+    inherited, own = uuid4(), uuid4()
+    await session.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:actor,true)"),
+                          {'org': str(ids['org']), 'actor': str(ids['actor'])})
+    await session.execute(text('ALTER TABLE reserve_ledger_entry DISABLE TRIGGER guard_reserve_ledger'))
+    for entry, run in ((inherited, root), (own, draft)):
+        await session.execute(text("""INSERT INTO reserve_ledger_entry
+            (id,organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,unit_id,created_by)
+            VALUES (:entry,:org,:property,:run,'2025-12-31','CONTRIBUTION',100,'Geprüfte Zuführungskorrektur',:unit,:actor)"""),
+            {**ids, 'entry': entry, 'run': run})
+    await session.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+    await session.execute(text('ALTER TABLE reserve_ledger_entry ENABLE ALWAYS TRIGGER guard_reserve_ledger'))
+    await actor(session, ids, 'actor')
+    await session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': str(ids['partial'])})
+    assert await ReserveLedgerRepository(session, ids['org']).takeable_entries([inherited, own]) == {own}
+    counter = text("""INSERT INTO reserve_ledger_entry
+        (organization_id,property_id,settlement_run_id,entry_date,component,amount,reason,unit_id,reverses_entry_id,created_by)
+        VALUES (:org,:property,:draft,'2025-12-31','CONTRIBUTION',-100,'Zurückgenommen',:unit,:entry,:actor)""")
+    with pytest.raises(DBAPIError) as refused:
+        async with session.begin_nested():
+            await session.execute(counter, {**ids, 'draft': draft, 'entry': inherited})
+    assert refused.value.orig.__cause__.constraint_name == 'reserve_correction_inherited'
+    await session.execute(counter, {**ids, 'draft': draft, 'entry': own})
+    assert await session.scalar(text('SELECT count(*) FROM reserve_ledger_entry WHERE reverses_entry_id=:entry'), {'entry': own}) == 1
+    # The whole-property reserve has no entry and none was written for it.
+    assert await session.scalar(text('SELECT count(*) FROM reserve_ledger_entry WHERE settlement_run_id=:run'), {'run': whole}) == 0
+
+
+async def rows_of(query, **params):
+    """The rows of a query as the migrator reads them, on a connection of its own (the fixture's session is committed and closed)."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from tests.conftest import MIGRATOR_URL
+    engine = create_async_engine(MIGRATOR_URL)
+    try:
+        async with engine.connect() as connection:
+            return (await connection.execute(text(query), params)).all()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_teil_abrechnungskreis_with_its_own_reserve_takes_back_its_corrections_through_the_api(
+        migrator_session, app_rw_session, worker_tenant, scope_seed):
+    """Row (f) with the figures of rows (a) and (b): the statements are rows at the database (this test does not calculate a Teil-Abrechnungskreis
+    statement), every Kostenbeleg, Beschluss, correction and take-back goes through the API with the guard enabled.
+
+    The finalized statement of the Teil-Abrechnungskreis has a correction draft; K 1.000,00 € is bound to the Teil-Abrechnungskreis. Endbestand
+    0,00 -> W 100 -100 -> A -50 -150 -> A +30 -120; take back -50: -70; W refused „(30,00 €)“, also at the guard; +30: -100; W: 0,00.
+    The whole-property reserve of the same property has a statement of its own that stays byte for byte as it was.
+    """
+    from tests.financial_coverage_helpers import reserve_evidence
+    from tests.test_scope_grants import bind
+    from tests.test_weg_finalize_previous_correction_draft import partial_scope
+    from tests.test_weg_standing_statement import add_chain, reserve_scopes
+    api, seed, session = worker_tenant[0], scope_seed, migrator_session
+    ids = await reserve_scopes(session, seed)
+    await partial_scope(session, ids, ('read', 'prepare', 'confirm', 'approve'))  # the administrator also confirms the Kostenbeleg
+    await bind(session, ids, scope=ids['partial'])  # the property's one bank account belongs to the Teil-Abrechnungskreis
+    (whole,) = await add_chain(session, ids, 'scope', ['finalized'])
+    root, draft = (str(run) for run in await add_chain(session, ids, 'partial', ['finalized', 'draft']))
+    category = await session.scalar(text("SELECT id FROM cost_category WHERE code='GRUNDSTEUER' AND plan_version=1"))
+    await session.commit()
+    created = await api.post('/api/cost-entries', json={
+        'accounting_scope_id': str(ids['partial']), 'property_id': str(ids['property']), 'cost_category_id': str(category),
+        'invoice_date': '2025-06-01', 'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31', 'gross_amount': '1000.00',
+        'document_number': 'Dachrinne', 'tenant_apportionable': 'UMLAGEFAEHIG'})
+    assert created.status_code == 201, created.text
+    assert (await api.post(f"/api/cost-entries/{created.json()['id']}/confirm")).status_code == 200
+    w = {'property': str(ids['property']), 'ce_garten': created.json()['id'], 'cost': created.json()['id']}
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    frozen = "SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:run AS uuid)"
+    whole_before = tuple((await rows_of(frozen, run=str(whole)))[0])
+
+    assert (await ledger_of(api, draft))['closing_balance'] == '0.00'
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    negative = await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-120.00', Decimal('120.00'))
+    assert [row['can_take_back'] for row in own_rows(ledger)] == [True, True, True]
+
+    assert (await take_back(api, draft, negative)).status_code == 201
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-70.00', Decimal('70.00'))
+    refused = await take_back(api, draft, withdrawal)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', 'message': exceeds_sentence('30,00 €')}
+    assert await counters_of(api, draft, withdrawal) == []
+    assert await insert_counter(app_rw_session, seed, draft, withdrawal, component='WITHDRAWAL',
+                                amount='-100.00') == 'reserve_adjustment_exceeds_withdrawals'
+    assert (await take_back(api, draft, positive)).status_code == 201
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-100.00', Decimal('100.00'))
+    assert (await take_back(api, draft, withdrawal)).status_code == 201
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
+    assert await funding_of(app_rw_session, seed, w['cost']) == Decimal('0.00')
+    assert len(own_rows(ledger)) == 6 and not any(row['can_take_back'] for row in own_rows(ledger))
+    # Nothing was written for the statement it corrects or for the whole-property reserve, and the latter is byte for byte as it was.
+    count = "SELECT count(*) FROM reserve_ledger_entry WHERE settlement_run_id=CAST(:run AS uuid)"
+    assert [(await rows_of(count, run=run))[0][0] for run in (str(whole), root, draft)] == [0, 0, 6]
+    assert tuple((await rows_of(frozen, run=str(whole)))[0]) == whole_before
+
+
+# ---------------------------------------------------------------------------
+# A Teil-Abrechnungskreis with its own reserve, built entirely through the API (#1143, row f)
+#
+# One property whose only Abrechnungskreis is a Teil-Abrechnungskreis (not the whole property) with unit 1 and its owner Anna; her
+# account, plans, payments, Kostenbeleg, statements and corrections are all bound to it by the product's own routes. Nothing is a row
+# written at the database: the guard of `reserve_ledger_entry` decides every entry and take-back.
+# ---------------------------------------------------------------------------
+async def teil_post(api, path, payload, **kwargs):
+    answer = await api.post(path, json=payload, **kwargs)
+    assert answer.status_code == 201, (path, answer.status_code, answer.text)
+    return answer.json()
+
+
+async def teil_world(api, seed):
+    """The Teil-Abrechnungskreis: property, unit 1 (MEA 1000 of 1000), owner Anna, the scope with the administrator's grants, its account."""
+    from uuid import uuid4
+    prop = await teil_post(api, '/api/properties', {'name': 'WEG Teilkreis', 'management_type': 'WEG', 'mea_denominator': 1000})
+    unit = await teil_post(api, '/api/units', {'property_id': prop['id'], 'number': '1', 'usage_type': 'WOHNUNG', 'area': '70', 'mea': '1000'})
+    person = await teil_post(api, '/api/persons', {'first_name': 'Anna', 'last_name': 'Albers'})
+    owner = await teil_post(api, '/api/owner-profiles', {'person_id': person['id']})
+    await teil_post(api, '/api/ownership', {'unit_id': unit['id'], 'owner_profile_id': owner['id'], 'valid_from': '2020-01-01'})
+    scope = await teil_post(api, '/api/accounting-scopes', {
+        'property_id': prop['id'], 'scope_type': 'WEG', 'label': 'Teil-Abrechnungskreis', 'valid_from': '2020-01-01',
+        'whole_property': False, 'units': [{'unit_id': unit['id'], 'owner_profile_id': owner['id']}]},
+        headers={'Idempotency-Key': str(uuid4())})
+    await teil_post(api, f"/api/accounting-scopes/{scope['id']}/grants", {
+        'user_id': str(seed['user_a_admin_id']), 'capabilities': ['read', 'prepare', 'confirm', 'approve'],
+        'reason': 'Synthetic Teil-Abrechnungskreis'}, headers={'Idempotency-Key': str(uuid4())})
+    bank = await teil_post(api, '/api/bank-accounts', {'property_id': prop['id'], 'account_type': 'LAUFEND',
+        'iban': 'DE89370400440532013000', 'label': 'WEG Giro', 'accounting_scope_id': scope['id']})
+    return {'property': prop['id'], 'u1': unit['id'], 'owner_a': owner['id'], 'scope': scope['id'], 'bank_giro': bank['id']}
+
+
+async def teil_plan(api, w, year, *, administration, reserve):
+    """A finalized plan of the Teil-Abrechnungskreis: Gartenpflege 4.000,00 €, Verwalter `administration`, reserve part `reserve`."""
+    plan = await teil_post(api, '/api/economic-plans', {'property_id': w['property'], 'plan_year': year,
+        'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31', 'accounting_scope_id': w['scope']})
+    values = {'planned_costs': [
+        {'category_code': 'GARTENPFLEGE', 'label': 'Gartenpflege', 'planned_amount': '4000.00', 'cost_group': 'UMLAGEFAEHIG'},
+        {'category_code': 'WEG_VERWALTERKOSTEN', 'label': 'Verwalter', 'planned_amount': administration, 'cost_group': 'NICHT_UMLAGEFAEHIG'}],
+        'reserve_contribution_total': reserve}
+    await attest_fixture(api, 'economic_plan', plan['id'], values)
+    finalized = await api.post(f"/api/economic-plans/{plan['id']}/finalize", json=values)
+    assert finalized.status_code == 200, finalized.text
+    return plan['id']
+
+
+async def teil_payment(api, w, amount, kind, when):
+    payment = await teil_post(api, '/api/payments', {'bank_account_id': w['bank_giro'], 'direction': 'IN', 'amount': amount,
+        'value_date': when, 'payment_type': kind, 'period_year': int(when[:4]), 'period_month': int(when[5:7]),
+        'owner_profile_id': w['owner_a']})
+    booked = await api.post(f"/api/payments/{payment['id']}/book")
+    assert booked.status_code == 200, booked.text
+    return payment['id']
+
+
+def teil_values(w, *costs):
+    """The data basis of a statement: Anna's paid advance is read from the bookings; each Kostenbeleg is declared „im Jahr nicht gezahlt“."""
+    return {'paid_advances': [{'owner_profile_id': w['owner_a'], 'paid_total': '0.00'}],
+            **({'cost_payments': [{'cost_entry_id': cost} for cost in costs]} if costs else {})}
+
+
+async def teil_statement(api, w, plan, year, *costs, finalize=True):
+    run = (await teil_post(api, '/api/weg-settlements', {'property_id': w['property'], 'economic_plan_id': plan,
+        'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31'}))['id']
+    if finalize:
+        await teil_finalize(api, w, run, *costs)
+    return run
+
+
+async def teil_finalize(api, w, run, *costs):
+    await attest_fixture(api, 'settlement', run, teil_values(w, *costs))
+    answer = await api.post(f'/api/weg-settlements/{run}/finalize', json=teil_values(w, *costs))
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def teil_paid(api, w, run):
+    shown = (await api.get(f'/api/weg-settlements/{run}')).json()
+    return Decimal(next(row['paid'] for row in shown['owner_results'] if row['owner_profile_id'] == w['owner_a']))
+
+
+@pytest.mark.asyncio
+async def test_a_teil_abrechnungskreis_finalizes_its_correction_draft_with_the_figures_it_corrects_after_the_take_backs(
+        worker_tenant, migrator_session, app_rw_session):
+    """Rows (a) to (c) of the issue in a Teil-Abrechnungskreis with its own reserve, all through the API with the guard enabled.
+
+    Hand figures: Anna's Soll 12.000,00 € (Gartenpflege 4.000,00 + Verwalter 8.000,00, no reserve part), Hausgeld 11.000,00 € and
+    Rücklagenanteil 1.000,00 € booked in 2025: paid 12.000,00 €, Endbestand 0,00 €. The Kostenbeleg K of 1.000,00 € is confirmed after that
+    and declared „im Jahr nicht gezahlt“. On the correction draft: W 100 -> -100,00, A -50 -> -150,00, A +30 -> -120,00; take back -50:
+    -70,00; W refused „(30,00 €)“; +30: -100,00; W: 0,00. The draft keeps its six rows (no deletion), finalizes with paid 12.000,00 € and
+    Endbestand 0,00 € like the statement it corrects, and 2026 (Hausgeld 12.000,00 €) opens and closes at 0,00 € and finalizes.
+    """
+    api, seed = worker_tenant
+    from tests.test_weg_standing_statement import correction
+    w = await teil_world(api, seed)
+    plan = await teil_plan(api, w, 2025, administration='8000.00', reserve='0.00')
+    await teil_payment(api, w, '11000.00', 'HAUSGELD_VORSCHUSS', '2025-02-01')
+    await teil_payment(api, w, '1000.00', 'RUECKLAGENANTEIL', '2025-02-01')
+    root = await teil_statement(api, w, plan, 2025)
+    assert await teil_paid(api, w, root) == Decimal('12000.00')
+    assert (await ledger_of(api, root))['closing_balance'] == '0.00'
+    category = await migrator_session.scalar(text("SELECT id FROM cost_category WHERE code='GARTENPFLEGE' AND plan_version=1"))
+    await migrator_session.commit()
+    cost = await teil_post(api, '/api/cost-entries', {
+        'accounting_scope_id': w['scope'], 'property_id': w['property'], 'cost_category_id': str(category),
+        'invoice_date': '2025-06-01', 'service_period_from': '2025-01-01', 'service_period_to': '2025-12-31', 'gross_amount': '1000.00',
+        'document_number': 'Dachrinne', 'tenant_apportionable': 'UMLAGEFAEHIG'})
+    assert (await api.post(f"/api/cost-entries/{cost['id']}/confirm")).status_code == 200
+    w['cost'], w['ce_garten'] = cost['id'], cost['id']
+    w['register'] = (await reserve_evidence(api, w))['reserve_register_entry_id']
+    draft = await correction(api, root)
+    frozen = "SELECT snapshot_payload,snapshot_sha256 FROM settlement_run WHERE id=CAST(:run AS uuid)"
+    root_before = tuple((await rows_of(frozen, run=root))[0])
+    pdf_before = (await api.get(f'/api/weg-settlements/{root}/pdf')).content
+
+    assert (await ledger_of(api, draft))['closing_balance'] == '0.00'
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    negative = await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00')
+    positive = await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-120.00', Decimal('120.00'))
+    assert [row['can_take_back'] for row in own_rows(await ledger_of(api, draft))] == [True, True, True]
+    assert (await take_back(api, draft, negative)).status_code == 201
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-70.00', Decimal('70.00'))
+    refused = await take_back(api, draft, withdrawal)
+    assert refused.status_code == 422, refused.text
+    assert refused.json()['detail'] == {'code': 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', 'message': exceeds_sentence('30,00 €')}
+    assert (await take_back(api, draft, positive)).status_code == 201
+    assert ((await ledger_of(api, draft))['closing_balance'], await funding_of(app_rw_session, seed, w['cost'])) == ('-100.00', Decimal('100.00'))
+    assert (await take_back(api, draft, withdrawal)).status_code == 201
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
+    assert await funding_of(app_rw_session, seed, w['cost']) == Decimal('0.00')
+    assert len(own_rows(ledger)) == 6 and not any(row['can_take_back'] for row in own_rows(ledger))
+
+    # Row (c): the draft keeps its rows, so it is not deleted; it finalizes with the figures of the statement it corrects.
+    shown = (await api.get(f'/api/weg-settlements/{draft}')).json()
+    assert shown['delete_restriction']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    deleted = await api.delete(f'/api/weg-settlements/{draft}')
+    assert deleted.status_code == 409 and deleted.json()['detail']['code'] == 'SETTLEMENT_DELETE_HAS_LEDGER'
+    assert (await teil_finalize(api, w, draft, cost['id']))['status'] == 'finalized'
+    assert await teil_paid(api, w, draft) == await teil_paid(api, w, root) == Decimal('12000.00')
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total'], ledger['frozen']) == ('0.00', '0.00', '0.00', True)
+    assert len(own_rows(ledger)) == 6 and not any('can_take_back' in row for row in ledger['entries'])
+    # The statement it corrects is as it was, byte for byte.
+    assert tuple((await rows_of(frozen, run=root))[0]) == root_before
+    assert (await api.get(f'/api/weg-settlements/{root}/pdf')).content == pdf_before
+
+    # The year after starts from the Endbestand of the finalized correction and finalizes.
+    plan_2026 = await teil_plan(api, w, 2026, administration='8000.00', reserve='0.00')
+    await teil_payment(api, w, '12000.00', 'HAUSGELD_VORSCHUSS', '2026-02-01')
+    run_2026 = await teil_statement(api, w, plan_2026, 2026, cost['id'], finalize=False)
+    await attest_fixture(api, 'settlement', run_2026, teil_values(w, cost['id']))
+    computed = await api.post(f'/api/weg-settlements/{run_2026}/compute', json=teil_values(w, cost['id']))
+    assert computed.status_code == 200, computed.text
+    later = await ledger_of(api, run_2026)
+    assert (later['opening_balance'], later['closing_balance']) == ('0.00', '0.00')
+    assert (await teil_finalize(api, w, run_2026, cost['id']))['status'] == 'finalized'
+
+
+@pytest.mark.asyncio
+async def test_a_unit_contribution_correction_of_a_teil_abrechnungskreis_is_reduced_restored_and_taken_back_through_the_api(
+        worker_tenant, migrator_session):
+    """A Zuführungskorrektur (full, partial, restored) of the correction draft of a Teil-Abrechnungskreis, through the API.
+
+    Hand figures: the plan has costs of 7.000,00 € (Gartenpflege 4.000,00, Verwalter 3.000,00) and a reserve part of 6.000,00 € (Soll 13.000,00 €),
+    so of the Hausgeld of 1.300,00 € booked on 01.02.2025 the reserve share is 6.000 / 13.000 x 1.300 = 600,00 €. The manager assigned 100,00 € of
+    that payment to the reserve before the plan existed, so the Endbestand E of the statement is 100,00 € and unit 1 has a headroom of
+    600,00 - 100,00 = 500,00 €. The correction draft: +100,00 -> E + 100 = 200,00; reduced to 40,00 (counter-entry -60,00): 140,00; restored
+    to 100,00 (+60,00): 200,00; „Korrektur löschen“ (-100,00): E = 100,00, headroom 500,00 again. The draft finalizes with E and the following
+    year opens at E.
+    """
+    api, seed = worker_tenant
+    from tests.test_weg_standing_statement import correction
+    w = await teil_world(api, seed)
+    cash = await teil_payment(api, w, '1300.00', 'HAUSGELD_VORSCHUSS', '2025-02-01')
+    # A draft Vermögensbericht of the period carries the manual assignment; the plan is finalized after it, as in the reduction tests.
+    report = (await teil_post(api, '/api/weg-settlements/asset-reports', {
+        'property_id': w['property'], 'accounting_scope_id': w['scope'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'}))['id']
+    assigned = await api.post(f'/api/weg-settlements/{report}/reserve-ledger/overrides', json={
+        'component': 'CONTRIBUTION', 'payment_id': cash, 'amount': '100.00', 'reason': 'Partial cash assignment'})
+    assert assigned.status_code == 201, assigned.text
+    plan = await teil_plan(api, w, 2025, administration='3000.00', reserve='6000.00')
+    root = await teil_statement(api, w, plan, 2025)
+    draft = await correction(api, root)
+
+    def headroom(ledger):
+        return next(unit['remaining'] for unit in ledger['contribution_headroom'] if unit['unit_id'] == w['u1'])
+    path = f'/api/weg-settlements/{draft}/reserve-ledger'
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], headroom(ledger)) == ('100.00', '500.00')
+    added = await api.post(path + '/overrides', json={'component': 'CONTRIBUTION', 'unit_id': w['u1'], 'amount': '100.00', 'reason': 'Abgeglichen'})
+    assert added.status_code == 201, added.text
+    entry = added.json()['id']
+    ledger = await ledger_of(api, draft)
+    assert ledger['closing_balance'] == '200.00'
+    assert next(row for row in own_rows(ledger) if row['id'] == entry)['can_take_back'] is True
+    reduced = await api.post(f'{path}/overrides/{entry}/reduce', json={'reduced_to': '40.00', 'reason': 'Teilweise'})
+    assert reduced.status_code == 201, reduced.text
+    assert (await ledger_of(api, draft))['closing_balance'] == '140.00'
+    restored = await api.post(f'{path}/overrides/{entry}/reduce', json={'reduced_to': '100.00', 'reason': 'Wiederhergestellt'})
+    assert restored.status_code == 201, restored.text
+    assert (await ledger_of(api, draft))['closing_balance'] == '200.00'
+    assert [Decimal(row['amount']) for row in await counters_of(api, draft, entry)] == [Decimal('-60.00'), Decimal('60.00')]
+    taken = await take_back(api, draft, entry)
+    assert taken.status_code == 201, taken.text
+    ledger = await ledger_of(api, draft)
+    assert (ledger['closing_balance'], headroom(ledger)) == ('100.00', '500.00')
+    assert [Decimal(row['amount']) for row in await counters_of(api, draft, entry)] == [Decimal('-60.00'), Decimal('60.00'), Decimal('-100.00')]
+    assert len(await audit_events(migrator_session, draft, 'reserve.contribution_reduced')) == 2
+    assert len(await audit_events(migrator_session, draft, 'reserve.contribution_restored')) == 1
+    assert await audit_events(migrator_session, draft, 'reserve.override_reversed') == []
+    # The correction finalizes with the Endbestand of the statement it corrects, and the following year opens at it.
+    await teil_finalize(api, w, draft)
+    assert (await ledger_of(api, draft))['closing_balance'] == '100.00'
+    plan_2026 = await teil_plan(api, w, 2026, administration='3000.00', reserve='6000.00')
+    run_2026 = await teil_statement(api, w, plan_2026, 2026, finalize=False)
+    await attest_fixture(api, 'settlement', run_2026, teil_values(w))
+    computed = await api.post(f'/api/weg-settlements/{run_2026}/compute', json=teil_values(w))
+    assert computed.status_code == 200, computed.text
+    assert (await ledger_of(api, run_2026))['opening_balance'] == '100.00'

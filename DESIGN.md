@@ -662,7 +662,7 @@ counterparty when the payment names a unit, a Storno included; a payment that na
 server appears verbatim in the error line the form and the dialog already have, and the inputs stay: „Der Zahler war nie Eigentümer
 dieser Einheit.“ (a unit the payer never held), „Die Einheit gehört nicht zum Objekt dieser Zahlung.“ (a unit of another property) and
 „Für diesen Zahlungstyp kann keine Einheit angegeben werden.“ (a type without an owner claim); the select itself does not offer such a
-unit, so the refusals answer a request that bypasses the page.
+unit, so the refusals answer a request that bypasses the page. The same sentences answer „Buchen“ on the page of a draft whose stored unit its payer never held (#1154), in the action error line that page already has; nothing is booked.
 
 | The unit of an owner payment | 1280 px | 360 px |
 |---|---|---|
@@ -2257,6 +2257,26 @@ or a reasoned, payment-specific contribution correction resolves it. The
 “Gebuchte Zuführung” form offers “Zahlung ohne Planbezug” for these entries. A payment
 assignment stays between zero and the signed payment amount; structured reserve
 refusals display their German message while retaining the amount and reason.
+
+A correction that the draft can take back offers “Korrektur zurücknehmen” in its row (an Entnahmekorrektur or a Sonstige Korrektur;
+a Zuführungskorrektur keeps “Korrektur ändern / löschen”). The server marks the rows (`can_take_back`): an entry inherited from the
+finalized statement a correction draft corrects, the opening, the link of a booked payment and a counter-entry offer no action. The
+dialog “Korrektur zurücknehmen” is the reduction dialog in its plainest form: “Die Korrektur bleibt im Rücklagenbuch sichtbar. Eine
+Gegenbuchung in gleicher Höhe mit Ihrer Begründung hebt sie auf.”, the row (kind, amount, Kostenbeleg), “Begründung *” with the
+personal-data hint, “Zurücknehmen” and “Abbrechen”. A refusal shows the server's sentence in the dialog and keeps the reason. The
+counter-entry row reads “Rücknahme einer Entnahmekorrektur” or “Rücknahme einer sonstigen Korrektur” (a Zuführungskorrektur keeps
+“Verringerung …” and “Wiederherstellung einer Zuführungskorrektur”); the original row says “Zurückgenommen”, derived from the
+counter-entry in the same list, and offers no action. No new component, token or layout rule: the dialog and the row action reuse
+`components/ui/dialog` and `btn`. The plan rows (“Geplant (Soll)”, 24 in the example) are hidden in the screenshots so that the
+corrections fit one screen; the page shows them.
+
+| Reserve ledger of a correction draft (#1143) | 1280 px | 360 px |
+|---|---|---|
+| Before: no action on an Entnahmekorrektur or a Sonstige Korrektur | [Desktop](docs/assets/design/reserve-take-back/before-1280.png) | [Phone](docs/assets/design/reserve-take-back/before-360.png) |
+| After: „Korrektur zurücknehmen“ on the three own corrections | [Desktop](docs/assets/design/reserve-take-back/after-1280.png) | [Phone](docs/assets/design/reserve-take-back/after-360.png) |
+| The dialog | [Desktop](docs/assets/design/reserve-take-back/dialog-1280.png) | [Phone](docs/assets/design/reserve-take-back/dialog-360.png) |
+| After a take-back: counter-entry row and „Zurückgenommen“ | [Desktop](docs/assets/design/reserve-take-back/taken-back-1280.png) | [Phone](docs/assets/design/reserve-take-back/taken-back-360.png) |
+| A refused take-back keeps the reason | [Desktop](docs/assets/design/reserve-take-back/refusal-1280.png) | [Phone](docs/assets/design/reserve-take-back/refusal-360.png) |
 
 Payment capture offers “Rücklagenentnahme”, defaults its direction to “Ausgang”,
 and requires a confirmed cost receipt AND an accepted resolution before booking.
