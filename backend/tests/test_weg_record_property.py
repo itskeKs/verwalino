@@ -485,8 +485,8 @@ def generate(seed: int, path: str):
 def template(rnd: random.Random, owns=(), split: bool = False):
     """A short order of events that makes one rule matter, with random bookings around it: a levy a year without levy block
     closes (the late step reads facts), a credit a correction of the year drops (the take-back test reads the standing
-    statement), a transition year that read nothing (its facts take no predecessor), a pair split over two older years whose
-    Storno's year is corrected first (`split`: a take-back never defers)."""
+    statement), a transition year that read nothing (its facts take no predecessor), a pair split over two older years that
+    are corrected in either order (`split`: a take-back never defers, a credit is never pinned to an older take-back)."""
     y = FIRST
     extra = [("book", rnd.choice(("o", "b")), "H", rnd.choice((200, 600)), 0, rnd.randint(0, 2), 0) for _ in range(rnd.randint(0, 2))]
     kind = "split" if split else rnd.choice(("levy", "dropped", "transition", "returned", "late", "share", "share", "deferral"))
@@ -519,19 +519,24 @@ def template(rnd: random.Random, owns=(), split: bool = False):
                   ("fin", y), ("year",), ("storno", 0), ("upgrade",), ("typed",), ("fin", y + 1), ("switch",), ("corr", y),
                   ("fin", y), ("year",), ("fin", y + 2)]
     elif kind == "split":
-        # review round 3 of PR #1161: an older year that cannot be read credits a reserve share (v0.4.0 books no split; v0.5.0
-        # assigns a share valued in the next year to its December), the share is reversed in the next year, which `main` finalizes
-        # with a Hausgeld and a share of its own (its ledger splits that share without the Storno: it cannot be read either). The
-        # new engine corrects the Storno's year first: its take-back cannot be read against the first year and never defers, so
-        # the way out corrects the first year, which counts its credit by its own rule, and the take-back mirrors it (rows D1, D1r)
+        # review rounds 3 and 4 of PR #1161: an older year credits a reserve share (v0.4.0 books no split; v0.5.0 assigns a share
+        # valued in the next year to its December; or v0.5.0 readable), the share is reversed in the next year, which `main`
+        # finalizes, with or without a share of its own beside the take-back (beside it, its own rule pools them: it cannot be
+        # read). The new engine corrects the two years in either order: a take-back that cannot be read against the first year
+        # never defers, and a credit is never pinned to an older year's own reading of its take-back (rows D1, D1r; the order
+        # walk of `tests/engine/test_payment_pair_reading_grid.py`)
         first = [("book", "o", "H", rnd.choice((200, 600, 1200)), 0, 1, 0)]
-        if rnd.random() < 0.5:
-            first = [("engine", "m4.4.0"), *first, ("book", "o", "R", rnd.choice((400, 1000)), 0, 1, 0), ("fin", y), ("year",)]
-        else:
+        older = rnd.choice(("m4.4.0", "assigned", "readable"))
+        if older == "assigned":
             first = [("engine", "m4.10.0"), *first, ("year",), ("book", "o", "R", rnd.choice((400, 1000)), 0, 0, -1), ("fin", y)]
+        else:
+            first = [("engine", "m4.4.0" if older == "m4.4.0" else "m4.10.0"), *first,
+                     ("book", "o", "R", rnd.choice((400, 1000)), 0, 1, 0), ("fin", y), ("year",)]
+        own = [("book", "o", "R", rnd.choice((200, 400, 1000)), 0, 1, 0)] if rnd.random() < 0.75 else []
+        corrections = [y + 1, y] if rnd.random() < 0.5 else [y, y + 1]
         events = [*first, ("storno", 1), ("engine", "m4.17.0"), ("book", "o", "H", rnd.choice((200, 600, 1200)), 0, 1, 0),
-                  ("book", "o", "R", rnd.choice((200, 400, 1000)), 0, 1, 0), ("fin", y + 1), ("switch",), ("corr", y + 1),
-                  ("fin", y + 1), ("corr", y), ("fin", y), ("year",), ("fin", y + 2)]
+                  *own, ("fin", y + 1), ("switch",), *(e for year in corrections for e in (("corr", year), ("fin", year))),
+                  ("year",), ("fin", y + 2)]
     elif kind == "levy":
         events = [("engine", rnd.choice(("m4.3.0", "m4.4.0"))), ("book", "o", "S", 1000, 0, 1, 0), ("book", "o", "H", 600, 0, 1, 0),
                   ("fin", y), ("switch",), ("year",), ("book", "o", "H", 600, 0, 1, 0), ("fin", y + 1)]

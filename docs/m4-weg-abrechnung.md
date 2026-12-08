@@ -729,9 +729,18 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   both; with a plan reserve part of a tenth (Hausgeld 10.800,00 € and a share of 1.200,00 €) the share has `paid` 1.200,00 and
   `out` 1.200,00 + 1.080,00 − 1.200,00 = 1.080,00, and its take-back −1.200,00 and −1.080,00.
   An older statement is read for these sums and never rewritten: a record of m4.18.0 without `out`, the rule of its engine
-  for m4.4.0 to m4.17.x. It is *readable* for an owner when the split its reserve ledger booked for its own period (the rows
-  with `correction` `SPLIT_RESERVE` dated the end of its period, the #917 catch-up rows included) is what the rule gives over
-  what it holds of him; then a share's `paid` is its frozen `paid` or the cover in cover order and its `out` the rule's allocation.
+  for m4.4.0 to m4.17.x. The parts of a pair are those of its credit, what the cover of the year that credits the payment gives
+  it, so an older statement's half of a pair is read only as a figure of that credit. It is *readable* for an owner when the
+  split its reserve ledger booked for its own period (the rows with `correction` `SPLIT_RESERVE` dated the end of its period,
+  the #917 catch-up rows included) is what the rule gives over what it holds of him, and it holds no take-back of a share (the
+  Storno of a share in cash, not netted there) beside another share of his: its own rule put the take-back's negative cash
+  among his shares, so their pooled cover is a figure of neither. Then a share's `paid` is its frozen `paid` or the cover in
+  cover order and its `out` the rule's allocation. An older take-back is read only beside an older credit (both halves older:
+  the take-back in cash only, below); beside a credit of this engine (held by the statement that pins, or by one that froze its
+  parts) it is unknown, so a correction of the payment's year counts the credit by its own rule and the Storno's year mirrors it
+  when it is corrected (2025 by v0.5.0 credits Hausgeld 11.000,00 € and a share of 1.000,00 €, reversed on 10.02.2026; 2026 by
+  v0.5.1 holds the Storno beside Hausgeld 12.000,00 € and a share of its own of 1.000,00 €, which its rule covers with nothing
+  together: 2025' 12.000,00 €, 2026' 12.000 − 1.000 + 1.000 = 12.000,00 €, in either order of the corrections).
   Otherwise his share parts in it are unknown (v0.4.0 booked no split, an assigned-month record against its value-date ledger):
   a pin that needs them refuses with `weg_older_statement_correction_required` („ihre Rücklagenbuchungen eine Zahlung anders
   aufteilen als ihre Zahlungsübersicht“) naming that statement, and so does a pin that meets a late split row of an older
@@ -741,9 +750,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   period its ledger listed; it is part of the `out` of a unit when its statement itself counted a half of the unit whose
   target is its own period (a transition year, which booked it for what it took back), and is not read otherwise (the reserve
   ledger of #1120 books its counter-entry). A Storno that an older statement took back in cash only, floored by its cover (the
-  pair nets in cash and not in `paid`), gets a `taken_back` entry with `cash` 0 and the negated parts: 2025 credited a share
-  of 1.000,00 €, the transition year 2026 took the Storno back in cash with `paid` 0, so the first statement of this engine after it
-  has `paid` −1.000,00 and `out` 0,00. A correction of an older chain whose pin needs a part that cannot be read counts the
+  pair nets in cash and not in `paid`; both halves held by older statements, the take-back the owner's only share in its
+  statement), gets a `taken_back` entry with `cash` 0 and the negated parts in the first period from the Storno's booking day
+  whose root does not exist yet or froze its parts (so a further correction of that statement takes it back again): 2025
+  credited a share of 1.000,00 €, the transition year 2026 took the Storno back in cash with `paid` 0, so the first statement of
+  this engine after it has `paid` −1.000,00 and `out` 0,00. A correction of an older chain whose pin needs a part that cannot be read counts the
   credit of that unit by its own rule (*deferred*: a `kept` payment, or a pair it holds both halves of as one). A take-back is
   never deferred: it refuses like any other statement, naming the older statement it cannot read, which lies in an earlier
   period, so the year of the credit is corrected first (2025 by v0.4.0 credits Hausgeld 11.000,00 € and a share of 1.000,00 €,

@@ -138,17 +138,27 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
   statements. A payment this statement holds in part whose Storno takes all of it back is pinned as a pair (its Storno takes
   the parts of the others, the payment counts as pinned); a `kept` payment is pinned only where another statement holds cash of
   its Storno. A `taken_back` entry with `cash` 0 is stored when its `paid` or `levy` is not 0 (the paid-only take-back below).
-- **Older statements.** An older statement is *readable* for an owner when the split its ledger booked for its own period
-  (rows with `correction` `SPLIT_RESERVE` dated the end of its period, the #917 catch-up rows included) is what the rule gives over
-  its holdings: then a share's `paid` is its frozen `paid` or the cover in cover order, its `out` the rule's allocation; else his
-  share parts in it are unknown and a pin that needs them refuses (`weg_older_statement_correction_required`, naming it). A late
+- **Older statements.** The parts of a pair are those of its credit: what the cover of the year that credits the payment
+  gives it (row 16 of #916), which a take-back mirrors. An older statement (one that froze no parts: every engine before this
+  one, and a record of m4.18.0 without `out`) is therefore read only as a figure of a credit. It is *readable* for an owner
+  when the split its ledger booked for its own period (rows with `correction` `SPLIT_RESERVE` dated the end of its period, the
+  #917 catch-up rows included) is what the rule gives over its holdings and it holds no take-back of a share (the Storno of a
+  share in cash, not netted there) beside another share of his (the design's "a #907 take-back beside another share": its own
+  rule put the take-back's negative cash among his shares, so their pooled cover is a figure of neither); then a share's `paid`
+  is its frozen `paid` or the cover in cover order, its `out` the rule's allocation. An older take-back is read only beside an
+  older credit, where both halves of the pair are older (what its figure took back, floored by its cover, which the paid-only
+  take-back below completes); beside a credit of this engine (the statement that pins holds it, or one of the others that froze
+  its parts does) it is unknown. Every other share part of his in an older statement is unknown, and a pin that needs it
+  refuses (`weg_older_statement_correction_required`, naming it) or, in a correction of an older chain, defers a credit (below). A late
   split row (dated the end of an earlier period) is attributed to the late payments of that owner and period that the same
   ledger listed: of one unit, and its statement counted a half of that unit in its own period, it is part of the unit's `out`;
   of one unit otherwise, not read (the ledger part books its counter-entry); of several units, a pin that meets it refuses.
 - **Paid-only take-back.** A Storno that this statement holds no cash of gets a `taken_back` entry with `cash` 0 and the pinned
   parts when another standing statement holds the payment or the Storno, their cash of the pair nets to nothing, they are not
   both in one statement, the pair's `paid` or `levy` over the others is not 0, and either this statement's chain counts the
-  Storno or this period is the first from its booking day whose root is not older while every statement holding the pair is older.
+  Storno or this period is the first from its booking day whose root does not exist yet or froze its parts (so a further
+  correction of that root takes the pair back again) while every statement holding the pair is older (before m4.19.0). Its
+  parts are read as above: both halves older, the take-back the owner's only share in its statement; otherwise it refuses.
 - **Deferral and R4.** A correction of an older chain whose pin needs a part that cannot be read counts the credit of that unit
   by its own rule (*deferred*): a `kept` payment, or a pair that it holds both halves of (`netted`), as one. A take-back never
   defers: a `taken_back` Storno (also one it holds with a part of its payment) whose pin needs a part that cannot be read refuses
@@ -163,8 +173,14 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
   from the record and the older statements, never frozen.
   - *Sound*: what is deferred is a credit, and its own rule is what the year of the payment credits by its cover (rule 1),
     which is the figure the take-back of the Storno's year mirrors once that year is corrected. The own rule of a take-back is
-    no such figure: its negative cash would sit among the shares of its year and take their cover, and the credit would later
-    be pinned to that. A take-back is therefore only ever pinned. A statement finalized while a unit is deferred is a
+    no such figure: its negative cash sits among the shares of its year and takes their cover, so a credit pinned to it would
+    freeze that year's pooled arithmetic as the credit. A take-back of this engine is therefore only ever pinned, to a credit
+    of this engine or of a readable older statement; an older statement's take-back is read only beside an older credit and
+    only where it is the owner's only share there, where what its figure took back is its floored cover and nothing else (the
+    case the paid-only take-back completes); beside a credit of this engine it is unknown, so the correction of the payment's
+    year counts the credit by its own rule (deferred) and the correction of the Storno's year pins against it. Which
+    statement deferred or pinned what is read as of its finalization by the test aids (`oracle`, `exactly_once`): a later
+    correction of another year can make a deferred part readable or a pinned one unreadable. A statement finalized while a unit is deferred is a
     correction of an older year, which reads every part it pins or defers it itself; no new year and no further correction of
     a statement of this engine is finalized on top of an open unit.
   - *Ends*: let μ be the number of periods whose standing statement an older engine finalized. Every finalization R4 lets
@@ -174,8 +190,11 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
     booking day or a later one, after the statement that credited its payment (a correction that drops the credit sends the
     Storno after the payment), and an older ledger lists a movement as late only at or before the statement that counts it
     (#916 §3.6). So the correction of the earliest older statement is refused neither by R4 nor by that rule, and at most μ
-    corrections end every wait; a take-back waits for the year of its credit, which is corrected first. R1, R6, R7 and the
-    levy refusal also name older statements, so R4 never refuses the way out of another refusal.
+    corrections end every wait; a take-back waits for the year of its credit, which is corrected first. A credit of this
+    engine beside an older take-back defers in a correction of an older chain, and any other statement that reads it (a new
+    year's paid-only take-back) refuses naming the take-back's year, an older statement whose correction is let through and
+    reads that credit. R1, R6, R7 and the levy refusal also name older statements, so R4 never refuses the way out of another
+    refusal. The order walk `tests/engine/test_payment_pair_reading_grid.py` checks it over every order of its grid.
   - *Amends the design of #916*: its R4 (§3.5, §3.6 iii) let only the named year's correction through, per deferral, and across
     deferrals named the one it met first. Two units that cannot be read in two different years then made each year's correction
     wait for the other (review round 2 of PR #1161), and a correction of the named year that another rule refuses (a late
@@ -185,7 +204,14 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
     well (review round 3 of PR #1161): row D1 corrected from 2026 first let 2026' count the Storno of 1.000,00 € among its
     shares, which took the cover of its share of 400,00 € (2026' 10.000,00 € instead of 9.400,00 €), and 2025' then pinned
     its credit to that (11.000,00 € instead of 12.000,00 €): the owner was credited 21.000,00 € of the 21.400,00 € the bank
-    holds against an unpaid Soll of 24.000,00 €. Now the correction of 2026 waits for 2025's and the figures are D1's.
+    holds against an unpaid Soll of 24.000,00 €. Now the correction of 2026 waits for 2025's and the figures are D1's. Its
+    reading of older statements (§3.3; rule 2 of #1119) read a take-back in an older year by that year's own rule wherever its
+    ledger's split matched the rule over its holdings, which a pooled cover of 0 always does (review round 4 of PR #1161: 2025
+    by v0.5.0 credits 11.000,00 € and a share of 1.000,00 €; 2026 by v0.5.1 holds the Storno beside Hausgeld 12.000,00 € and a
+    share of 1.000,00 €; 2025 corrected first pinned its credit to that take-back's `paid` 0: 2025' 11.000,00 €, 2026'
+    12.000,00 €, 1.000,00 € short of the bank). Now a take-back beside another share is not readable, as §3.3 lists it, and an
+    older take-back is never read beside a credit of this engine: 2025' 12.000,00 €, 2026' 12.000,00 € in either order.
 - **A test aid.** `exactly_once` gains the parts half (a reversed pair nets in `paid`, `levy` and `out`, an unreversed share holds a
-  `paid` between 0 and its amount, a pair held by older statements only is taken back once its period stands) and `oracle`
-  recomputes the split of an m4.19.0 statement from its record alone.
+  `paid` between 0 and its amount, a pair held by older statements only is taken back once its period stands, a statement
+  deferred no take-back when it was finalized) and `oracle` recomputes the split of an m4.19.0 statement from its record alone,
+  with its pinned entries as they were when it was finalized.

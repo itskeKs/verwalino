@@ -21,9 +21,11 @@ gives the typed-in figure. A movement a statement does not count is held at 0, n
 
 - *Parts* (#1119): what a statement holds of a movement besides its cash, `paid`, `levy` and `out` (what leaves the reserve
   for a reserve share). An m4.19.0 record freezes them per entry; an older statement is read (`Placement.held_parts`) only
-  for the owners whose split it booked (`Ledger.split`, its own period) equals what the split rule gives over its holdings
-  (*readable*), and its late split rows (`Ledger.late`) belong to the unit (a movement, or a payment with its Storno) whose
-  movements its ledger listed late in the period they correct. The parts of the other statements of the reserve that a
+  for the owners whose split it booked (`Ledger.split`, its own period) equals what the split rule gives over its holdings and
+  who hold no take-back of a share beside another share there (*readable*); an older take-back is read only beside an older
+  credit, never as the figure of a credit of this engine (the parts of a pair are those of its credit). Its late split rows
+  (`Ledger.late`) belong to the unit (a movement, or a payment with its Storno) whose movements its ledger listed late in the
+  period they correct. The parts of the other statements of the reserve that a
   statement reads of a unit are its *pin* (`Placement.pin`): where an older one cannot be read, a correction of an older
   chain counts its half by its own rule (*deferred*) and, while anything is deferred, every statement but a correction of a
   year an older engine finalized refuses, naming the first by period of the older statements a deferred part cannot be read
@@ -742,7 +744,7 @@ class Placement:
             if any(i[7] is None for i in mine):
                 rule = self._split_rule(statement, owner, mine)
                 booked = ZERO if statement.ledger is None else statement.ledger.split.get(owner, ZERO)
-                readable = rule is not None and sum(rule[1].values(), ZERO) == booked
+                readable = rule is not None and sum(rule[1].values(), ZERO) == booked and not self._take_back_beside(mine)
             shares = sorted((i for i in mine if i[2] == RESERVE and i[3] != NETTED), key=self._cover_key)
             keys = {id(i): (i[1] if i[1] is not None else ("rounding", n)) for n, i in enumerate(shares)}
             for i in mine:
@@ -760,6 +762,19 @@ class Placement:
                 else:
                     parts[movement_id] = Part(role, cash, paid, levy, ZERO)
         return parts
+
+    def _take_back(self, movement_id, role: str, cash: Decimal) -> bool:
+        """An entry takes back a reserve share: the Storno of a share held in cash and not netted with its payment there."""
+        movement = self.rows.get(movement_id) if movement_id is not None else None
+        return (movement is not None and movement.reverses_id is not None and movement.payment_type == RESERVE
+                and role != NETTED and cash != 0)
+
+    def _take_back_beside(self, mine: list[tuple]) -> bool:
+        """An older statement holds a take-back of a reserve share beside another share of the owner (design of #916, §3.3: "a
+        #907 take-back beside another share" is not readable): its own rule put the take-back's negative cash among the shares,
+        so what their pooled cover gives each of them is no figure of the credit, whatever split its ledger booked."""
+        shares = [i for i in mine if i[2] == RESERVE and i[3] != NETTED and i[4] != 0]
+        return len(shares) > 1 and any(self._take_back(i[1], i[3], i[4]) for i in shares)
 
     def late_attribution(self, statement: Statement) -> list[tuple[uuid.UUID, frozenset, Decimal]]:
         """The late split rows of an older ledger, each attributed to the late bookings of that owner dated in the period it
@@ -793,10 +808,19 @@ class Placement:
 
     def unit_parts(
         self, owner: uuid.UUID, unit: frozenset[uuid.UUID], others: Sequence[Statement], *, rows: bool = True,
+        credit: bool = False,
     ) -> tuple[Decimal, Decimal, Decimal]:
         """(paid, levy, out) that the statements `others` hold of a unit; an older statement is read as `held_parts` says, its
         amounts only where they are reproduced, its late split rows (`rows`; they decide `out` only) where they belong to exactly
-        this unit and it counted the unit itself (anchored). Raises `Unknown` where an older statement's part cannot be read."""
+        this unit and it counted the unit itself (anchored). Raises `Unknown` where an older statement's part cannot be read.
+
+        The parts of a pair are those of its credit (row 16): an older statement's take-back of a share is what its own rule took
+        back, which mirrors no credit of this engine. It is read only beside an older credit (both halves older: what decided
+        repair (a) takes back); where the credit is this engine's (`credit`: the reader holds it, or a statement of `others`
+        that froze its parts does), the take-back is unknown."""
+        payment = next((m for m in unit if m in self.rows and self.rows[m].reverses_id is None), None)
+        credit = credit or (payment is not None and any(
+            self.froze_parts(y) and y.cash_of.get(payment, ZERO) != 0 for y in others))
         paid = levy = out = ZERO
         for x in others:
             if not x.placed:
@@ -818,7 +842,7 @@ class Placement:
                 part = held.get(m)
                 if part is None:
                     continue
-                if part.paid is None:
+                if part.paid is None or (credit and not self.froze_parts(x) and self._take_back(m, part.role, part.cash)):
                     raise Unknown(RecordRefusal(R1, x, owner_id=owner, reason=PARTS))
                 paid += part.paid
                 levy += part.levy
@@ -839,7 +863,7 @@ class Placement:
         try:
             if storno is not None and not self._held_by_others(storno):
                 return False
-            return self.unit_parts(owner, unit, self.others())
+            return self.unit_parts(owner, unit, self.others(), credit=not take_back)
         except Unknown as unknown:
             if not take_back and self.correction_of_older_chain(None):
                 return None
@@ -881,7 +905,7 @@ class Placement:
                 if movement.reverses_id is None:        # a pair this statement holds both halves of is pinned (or deferred) as one
                     unit = self.unit_of(movement)
                     try:
-                        self.unit_parts(movement.owner_profile_id, unit, others)
+                        self.unit_parts(movement.owner_profile_id, unit, others, credit=True)
                         pinned |= unit
                     except Unknown as unknown:
                         deferred.update(dict.fromkeys(unit, unknown.refusal.statement))
@@ -894,7 +918,7 @@ class Placement:
             try:
                 if storno is not None and not self._held_by_others_of(others, storno):
                     continue
-                self.unit_parts(movement.owner_profile_id, unit, others)
+                self.unit_parts(movement.owner_profile_id, unit, others, credit=entry.role != TAKEN_BACK)
             except Unknown as unknown:
                 deferred[movement.id] = unknown.refusal.statement
                 continue
@@ -931,11 +955,12 @@ class Placement:
             raise RecordRefusal(R1, unread, owner_id=owner, reason=PENDING)
 
     def _t2(self, storno) -> Period:
-        """The first period from the Storno's booking day on whose root is not of an older engine."""
+        """The first period from the Storno's booking day on whose root is not of an older engine: none yet, or one that froze
+        its parts (so a further correction of the root that took a pair back by decided repair (a) takes it back again)."""
         home = self.period_of(berlin_day(storno.booked_at))
         while True:
             root = self.root(home)
-            if root is None or root.placed:
+            if root is None or root.placed or self.froze_parts(root):
                 return home
             home = self.next_period(home)
 

@@ -56,7 +56,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 from app.engine.payment_placement import (
-    KEPT, NETTED, TAKEN_BACK, Placement, Statement, allocate_split, cents, order_key as _key, signed as _signed,
+    KEPT, NETTED, TAKEN_BACK, Placement, Statement, allocate_split, cents, order_key as _key, rows_as_of, signed as _signed,
 )
 from app.engine.payment_transition import (
     HAUSGELD, LEVY, RESERVE, TYPES, carried, credited_before, credited_by_assigned_month, held_at, received_before,
@@ -521,9 +521,9 @@ def exactly_once(
     `Placement.unit_parts` does, its anchored late rows included), the pair that only older statements hold and one of them
     took back in cash only is taken back once the period it belongs to stands (`missed take-back`), a pair whose parts cannot
     be read is a deferred one that no statement of the new engine finalized after it has overtaken unless that statement
-    replaced one of an older engine (R4 lets only such a correction through while a pair is open), what is deferred is a
-    credit and never a take-back, and an unreversed share holds a `paid` of at most its amount and the sign of it; every
-    statement of the new engine passes `oracle`. `late_out(owner, unit)` gives what
+    replaced one of an older engine (R4 lets only such a correction through while a pair is open), what a statement deferred
+    when it was finalized is a credit and never a take-back, and an unreversed share holds a `paid` of at most its amount and
+    the sign of it; every statement of the new engine passes `oracle`. `late_out(owner, unit)` gives what
     the anchored late split rows of the older ledgers add to the `out` of a unit, written out again by the caller (None where a
     row names several units); without it the placement's own reading is used. Returns the violations as text, empty where there
     is none. Nothing in the application calls it.
@@ -627,9 +627,17 @@ def _parts_violations(movements, standing, checked, held, reader: Placement, lat
         if x.placed and x.entries is not None:
             roles = {e.movement_id: e.role for e in x.entries}
             violations += [f"statement {x.period_start.year}: the take-back {m} is deferred (only a credit counts by its own rule)"
-                           for m in sorted(deferred[x.id], key=str) if roles.get(m) == TAKEN_BACK]
+                           for m in sorted(_then(reader, x).deferred_of(x), key=str) if roles.get(m) == TAKEN_BACK]
             violations += oracle(x, reader)
     return violations
+
+
+def _then(reader: Placement, statement: Statement) -> Placement:
+    """The reader as it stood when the statement was finalized: what it pinned and deferred is what it could read then (a
+    later correction of another year can make a pinned part unreadable for a recomputation, or a deferred one readable)."""
+    return Placement(rows_as_of(reader.rows.values(), statement.finalized_at),
+                     [x for x in reader.all_statements() if x.finalized_at <= statement.finalized_at], statement.period, None,
+                     reproduce=reader._reproduce, unreproduced=reader._unreproduced, lam=reader._lam)
 
 
 def _replaced_an_older_one(reader: Placement, statement: Statement) -> bool:
@@ -644,15 +652,16 @@ def oracle(statement: Statement, reader: Placement) -> list[str]:
 
     Per owner: `base` is the cash of the Hausgeld that no pin took the place of plus the `paid` of the pinned entries, `R` the
     cash of the shares that are not pinned (netted pairs apart; a `kept` entry whose pin was deferred is a share like any
-    other, `Placement.pins_of`), `Soll` what the statement froze, `hs` the reserve part of the Hausgeld entries rounded
-    once. Their `paid` adds up to `min(max(R, 0), max(Soll - base, 0))` and their `out` to the correction of that cover
+    other, `Placement.pins_of` over what stood when the statement was finalized: a deferral is what the statement could not
+    read then, which the later correction of the year it named makes readable), `Soll` what the statement froze, `hs` the
+    reserve part of the Hausgeld entries rounded once. Their `paid` adds up to `min(max(R, 0), max(Soll - base, 0))` and their `out` to the correction of that cover
     (`max(0, cover + hs - planned)` where there is one); a payer credited in full has `paid = out = R`; no Soll: nothing.
     """
     found = []
     by_owner: dict = defaultdict(list)
     for entry in statement.entries or ():
         by_owner[entry.owner_profile_id].append(entry)
-    pinned = reader.pins_of(statement)[0]
+    pinned = _then(reader, statement).pins_of(statement)[0]
     for owner, mine in by_owner.items():
         shares = [e for e in mine if e.type == RESERVE and e.role != NETTED and e.movement_id not in pinned]
         base = sum((e.cash for e in mine if e.type == HAUSGELD and e.movement_id not in pinned), ZERO) + sum(
