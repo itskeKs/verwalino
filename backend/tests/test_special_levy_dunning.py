@@ -710,10 +710,35 @@ async def test_a_share_correction_between_co_owners_moves_no_amount_of_the_units
         assert issued.json()['principal_amount'] == '3000.00'
 
 
-async def hausgeld_draft(levy_db, levy_fixture):
-    """A scoped draft for the owner of unit 1 with July 2026's Hausgeld of 400,00 EUR, due on 01.07. (#898)."""
+@pytest.mark.asyncio
+async def test_a_draft_is_refused_at_issue_when_another_levy_fell_due_on_its_day_and_raised_the_units_soll(levy_db, levy_fixture):
+    """The draft demands the 3000.00 of the levy due 15.06.2026 (10000.00 by the MEA 300 of 1000 of unit 1). A second levy of
+    5000.00 due the same day gives the unit 1500.00 more, so its Soll of that day is 4500.00 and the draft no longer says
+    what the unit owes: the issue is refused with the code of the levy guard (#681, #1127), the draft stays a draft."""
+    ids = levy_fixture
+    await draft_dunning_grants(levy_db, ids)
+    async with client(ids, 'actor') as api:
+        await create(api, ids, due_date='2026-06-15')
+        draft = (await api.post('/api/dunning/owner', json=dunning_body(ids))).json()
+        assert (draft['principal_amount'], draft['included_items'][0]['soll']) == ('3000.00', '3000.00')
+        await create(api, ids, due_date='2026-06-15', amount='5000.00')
+        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()['detail']
+        assert detail['code'] == 'dunning_levy_moved'
+        assert '15.06.2026' in detail['message'] and '3.000,00' in detail['message'] and '4.500,00' in detail['message']
+        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
+        # The draft made after the second levy demands what the unit owes now and is issued.
+        assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
+        fresh = await api.post('/api/dunning/owner', json=dunning_body(ids))
+        assert fresh.status_code == 201 and fresh.json()['principal_amount'] == '4500.00', fresh.text
+        assert (await api.post(f"/api/dunning/{fresh.json()['id']}/issue")).status_code == 200
+
+
+async def hausgeld_draft(levy_db, levy_fixture, amount='400.00'):
+    """A scoped draft for the owner of unit 1 with July 2026's Hausgeld of 400,00 EUR (or `amount`), due on 01.07. (#898)."""
     ids = {**levy_fixture, 'profile': levy_fixture['owners'][0], 'unit': levy_fixture['units'][0]}
-    ids['plan'] = await add_monitor_plan(ids, 'scope', day=1, amount='400.00', start='2026-01-01', end='2026-12-31')
+    ids['plan'] = await add_monitor_plan(ids, 'scope', day=1, amount=amount, start='2026-01-01', end='2026-12-31')
     await draft_dunning_grants(levy_db, ids)
     body = dunning_body(ids, economic_plan_id=str(ids['plan']), period_start='2026-07-01', period_end='2026-07-31',
                         reference_date='2026-07-15')
@@ -753,6 +778,37 @@ async def test_a_draft_is_issued_when_the_sale_leaves_its_hausgeld_with_the_sell
         await start(api, ids['units'][0], buyer, '2026-07-02')
         issued = await api.post(f"/api/dunning/{draft['id']}/issue")
         assert issued.status_code == 200, issued.text
+
+
+@pytest.mark.asyncio
+async def test_a_draft_is_refused_at_issue_when_a_corrected_plan_charges_its_unit_another_hausgeld(levy_db, levy_fixture):
+    """The draft freezes July's Hausgeld of 40,00 EUR. A plan whose lines are corrected to 45,00 EUR charges the unit 45,00 EUR
+    for July. Nothing was paid, and the paid amounts of the draft are read against the Soll it froze, so only the Soll of the
+    unit read again can see this: a notice over 40,00 EUR is not issued (#898, #1127)."""
+    ids, body = await hausgeld_draft(levy_db, levy_fixture, amount='40.00')
+    async with client(ids, 'actor') as api:
+        created = await api.post('/api/dunning/owner', json=body)
+        assert created.status_code == 201, created.text
+        draft = created.json()
+        assert (draft['principal_amount'], draft['included_items'][0]['soll']) == ('40.00', '40.00')
+        # A finalized plan is corrected by a new plan, which a draft of the old one does not follow; the lines of this plan are
+        # changed in place instead, in one transaction that lifts their freeze only for this change.
+        await levy_db.execute(text('ALTER TABLE economic_plan_line DISABLE TRIGGER trg_economic_plan_line_immutability'))
+        await levy_db.execute(text("UPDATE economic_plan_line SET planned_amount=540,monthly_amount=45 WHERE economic_plan_id=:plan"), ids)
+        await levy_db.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))
+        await levy_db.execute(text('ALTER TABLE economic_plan_line ENABLE TRIGGER trg_economic_plan_line_immutability'))
+        await levy_db.commit()
+        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()['detail']
+        assert detail['code'] == 'dunning_hausgeld_moved'
+        assert '07/2026' in detail['message'] and '40,00 €' in detail['message'] and '45,00 €' in detail['message']
+        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
+        # The draft made from the corrected plan demands 45,00 EUR and is issued.
+        assert (await api.delete(f"/api/dunning/{draft['id']}")).status_code == 204
+        fresh = await api.post('/api/dunning/owner', json=body)
+        assert fresh.status_code == 201 and fresh.json()['principal_amount'] == '45.00', fresh.text
+        assert (await api.post(f"/api/dunning/{fresh.json()['id']}/issue")).status_code == 200
 
 
 @pytest.mark.asyncio

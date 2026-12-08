@@ -81,10 +81,12 @@ async def book(api, ids, owner, amount, month, *, unit="2", direction="IN"):
     assert booked.status_code == 200, booked.text
 
 
-async def legacy_notice(w, owner, *, status, level=1, notice_id=None):
-    """An owner notice of the time before the unit decision: it names one owner and the first month of the unit's plan."""
+async def legacy_notice(w, owner, *, status, level=1, notice_id=None, property_id=None):
+    """An owner notice of the time before the unit decision: it names one owner and the first month of the unit's plan.
+
+    It belongs to the WEG of the world unless `property_id` names another one (its first item stores the property)."""
     item = {"payment_type": "HAUSGELD_VORSCHUSS", "period_year": 2026, "period_month": 1, "soll": "20.00", "ist": "0.00",
-            "open_amount": "20.00", "due_date": "2026-01-02", "_dunning_property_id": w["property"]}
+            "open_amount": "20.00", "due_date": "2026-01-02", "_dunning_property_id": property_id or w["property"]}
     notice_id = notice_id or uuid.uuid4()
     issued = status == "issued"
     async with get_tenant_session(w["org_a_id"]) as db:
@@ -193,7 +195,12 @@ async def test_two_legacy_notices_of_the_owners_count_once_and_the_fee_is_held_o
         created = await notice(api, ids, "2", end="2026-01-31")
         assert (created["level"], created["fee_amount"], created["total_amount"]) == (2, "2.50", "42.50"), created
         assert created["fee_resolved_on"] == "2026-03-10"
-        # A legacy notice of another WEG property does not count.
+        # A legacy notice of another WEG property does not count: Bernd was also reminded once about January of another
+        # property, which would make his count 2 (level 3, fee 5,00) if it counted for this unit's January.
+        await legacy_notice(w, ids["bernd"], status="issued", property_id=str(uuid.uuid4()))
+        again = await notice(api, ids, "2", end="2026-01-31")
+        assert (again["level"], again["fee_amount"], again["total_amount"]) == (2, "2.50", "42.50"), again
+        # No legacy notice names February: it starts at level 1.
         assert (await notice(api, ids, "2", start="2026-02-01", end="2026-02-28"))["level"] == 1
 
 
@@ -253,6 +260,31 @@ async def test_owners_at_different_addresses_refuse_the_notice_at_creation_and_a
         assert (created.status_code, created.json()["detail"]) == (409, message), created.text
         # An owner without a stored address counts as another address; a sole owner without one is addressed by name.
         assert (await api.get(f"/api/dunning/{draft['id']}")).json()["status"] == "draft"
+
+
+async def test_a_sale_recorded_after_the_draft_refuses_its_issue_when_its_months_now_have_two_groups(ownership_world):
+    w = ownership_world
+    async with ownership_client(w) as api:
+        ids = await cut_world(api, w)
+        # Anna owns unit 1 alone: January and February, 2 x 40,00, are one group and one claim of 80,00 on Anna Albers.
+        draft = await notice(api, ids, "1", end="2026-02-28")
+        assert (draft["principal_amount"], draft["addressee"]) == ("80.00", "Anna Albers")
+        # Recorded afterwards: Anna sold with effect from 01.02.2026 and Dora owns the unit from that day. February (due
+        # 02.02.) is now owed by Dora, January (due 02.01.) by Anna, and one letter cannot go to both groups.
+        ended = await api.patch(f"/api/ownership/{ids['anna_row']['id']}", json={"valid_to": "2026-01-31"})
+        assert ended.status_code == 200, ended.text
+        await create_owner(api, {"unit": ids["units"]["1"], "dora": ids["dora"]}, "dora", valid_from="2026-02-01")
+        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == {"code": "dunning_unit_owners_changed", "message": (
+            "Im gewählten Zeitraum wechselten die Eigentümer der Einheit 1 am 01.02.2026. "
+            "Bitte wählen Sie einen Zeitraum davor oder danach.")}
+        assert (await api.get(f"/api/dunning/{draft['id']}")).json()["status"] == "draft"
+        # Each group is dunned on its own, as at creation.
+        anna = await notice(api, ids, "1", end="2026-01-31")
+        dora = await notice(api, ids, "1", start="2026-02-01", end="2026-02-28")
+        assert [(n["principal_amount"], n["addressee"]) for n in (anna, dora)] == [
+            ("40.00", "Anna Albers"), ("40.00", "Dora Dietz")]
 
 
 async def test_a_draft_that_names_one_owner_cannot_be_issued_but_can_be_discarded(ownership_world):
