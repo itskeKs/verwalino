@@ -5,7 +5,8 @@ Feature: A payment reversal is retained from its booking year in German time
   the booking year, the project's provisional rule.
 
   Scenario Outline: A reversal is retained from the year of the day it was booked on in Germany
-    Given an operating cost advance of 100 euros that was booked on 05.07.2026
+    Given an administrator of "Verwaltung Alpha" is signed in
+    And an operating cost advance of 100 euros that was booked on 05.07.2026
     When the advance is reversed on <booked> German time
     Then the reversal is retained until <until>
 

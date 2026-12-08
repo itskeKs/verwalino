@@ -2280,9 +2280,7 @@ class TestPaymentAPI:
 # ===========================================================================
 class TestMietkontoAPI:
     @pytest.mark.asyncio
-    async def test_cutoff_keeps_full_year_and_defaults_to_today(self, client_a_clerk, m6_seed):
-        from unittest.mock import patch
-
+    async def test_cutoff_keeps_full_year_and_defaults_to_today(self, client_a_clerk, m6_seed, payment_clock):
         for month in range(1, 11):
             for kind, amount in [('KALTMIETE', '600.00' if month == 4 else '700.00'),
                                  ('NK_VORAUSZAHLUNG', '150.00')]:
@@ -2314,11 +2312,16 @@ class TestMietkontoAPI:
             if original_items is None:
                 original_items = amounts
             assert amounts == original_items
-        with patch('app.services.payment_service.date') as clock:
-            clock.today.return_value = date(2026, 11, 1)
+        # Without a cutoff it is today in German time (#749): the November positions fall due on 04.11.2026, which begins at
+        # 2026-11-03 23:00 UTC (CET, UTC+1).
+        for instant, due, future in [('2026-11-01T12:00:00+01:00', '100.00', '1700.00'),
+                                     ('2026-11-03T22:59:59', '100.00', '1700.00'),
+                                     ('2026-11-03T23:59:59+01:00', '100.00', '1700.00'),
+                                     ('2026-11-04T00:00:00+01:00', '950.00', '850.00'),
+                                     ('2026-11-03T23:30:00', '950.00', '850.00')]:
+            payment_clock(instant)
             response = await client_a_clerk.get(url, params=params)
-        assert response.json()['due_balance'] == '100.00'
-        assert response.json()['not_yet_due_balance'] == '1700.00'
+            assert (response.json()['due_balance'], response.json()['not_yet_due_balance']) == (due, future), instant
         invalid = await client_a_clerk.get(url, params={**params, 'as_of': 'invalid'})
         assert invalid.status_code == 422
 
