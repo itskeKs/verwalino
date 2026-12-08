@@ -61,7 +61,7 @@ function confidenceLabel(c: number): string {
   if (c >= 0.8) return "Hoch";
   if (c >= 0.5) return "Mittel";
   if (c > 0) return "Niedrig";
-  return "-";
+  return "—";
 }
 
 function formatBytes(bytes: number): string {

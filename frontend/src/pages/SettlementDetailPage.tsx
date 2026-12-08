@@ -447,14 +447,14 @@ export function SettlementDetailPage() {
   }
 
   function getLeaseInfo(): string {
-    if (!run?.lease_agreement_id) return "-";
+    if (!run?.lease_agreement_id) return "—";
     const lease = leases.find((l) => l.id === run.lease_agreement_id);
     if (!lease) return run.lease_agreement_id.slice(0, 8);
     return `ab ${formatDate(lease.valid_from)}${lease.valid_to ? ` bis ${formatDate(lease.valid_to)}` : " (laufend)"}`;
   }
 
   function getCategoryLabel(code: string | null): string {
-    if (!code) return "-";
+    if (!code) return "—";
     const cat = categories.find((c) => c.code === code);
     return cat ? `${cat.code} ${cat.label}` : code;
   }

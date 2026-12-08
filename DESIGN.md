@@ -1571,7 +1571,8 @@ the affected file.
   for the texts the backend writes: the PDF renderers, the engine and statement labels and the mail
   templates. Deviation: the WEG annual statement PDF and the WEG engine are exempt there, and the WEG
   settlement page and the dunning notices page from the punctuation rules, until the open changes that
-  own them have landed.
+  own them have landed; the guard fails on an exemption whose file no longer holds what it is exempt
+  for, so the entry goes with the fix.
 - Cost category labels are stored by migration 0005 partly with ASCII spellings ("Muellbeseitigung",
   "Entwaesserung / Abwasser"). Every place that shows a label (the cost form, the statement lines and
   PDF, the reports, the DATEV sources, the previous-plan proposal) reads it through
@@ -1689,7 +1690,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
-| Empty value | `—` (kit, newer pages), `-` (older tables), `–` (`BankTransactionsPage.tsx`) | `MandatePage.tsx`, `InvoiceDocumentsPage.tsx`, `BankTransactionsPage.tsx`, respectively |
+| Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
 
 ### German amounts in the money forms

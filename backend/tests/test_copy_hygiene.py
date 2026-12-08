@@ -7,7 +7,7 @@ backend writes: the PDF renderers (`services/*_pdf.py`), the engine labels (`eng
 write statement lines and refusals, and the German mail templates.
 
 A source file is read as a syntax tree. Its text is every string constant that is not a docstring and that reads
-as text: it holds a space or markup, or it is a capitalised word. Enum values (`UMLAGEFAEHIG`), snapshot keys
+as text: it holds a space or markup, or it is a capitalised word (also hyphenated or with a trailing mark). Enum values (`UMLAGEFAEHIG`), snapshot keys
 (`subtotal_umlagefaehig`) and URL paths keep their ASCII form and are not text in this sense. A file of other
 open work is in ``EXEMPT`` with its reason; an entry whose file no longer has a hit fails, so it is removed with
 the fix.
@@ -41,7 +41,9 @@ def _is_text(value: str) -> bool:
     """A constant that a person reads, not a code, a key or a path."""
     if re.fullmatch(r"[A-Z0-9_]+", value) or re.fullmatch(r"[a-z0-9_./:?=#&-]+", value):
         return False
-    return bool(re.search(r"[\s<]", value)) or bool(re.fullmatch(r"[A-ZÄÖÜ][a-zäöüß]+", value))
+    # One capitalised word reads as text, also with a trailing mark ("Rueckstand:") or joined to more words by a
+    # hyphen ("Eigentuemer-Historie"); a lowercase word stays a code or a key.
+    return bool(re.search(r"[\s<]", value)) or bool(re.fullmatch(r"[A-ZÄÖÜ][a-zäöüß]+(?:-[A-Za-zÄÖÜäöüß]+)*[:;,.!?)]*", value))
 
 
 def _docstrings(tree: ast.AST) -> set[int]:
@@ -95,6 +97,9 @@ def test_an_exempt_file_still_has_the_spelling_its_open_change_will_fix(name, re
     ('f"<td>Hauptforderung (Summe Rueckstaende)</td>{x}"', 1),
     ('note = "nicht umlagefaehig"', 1),
     ('title = "Maerz"', 1),
+    ('label = "Rueckstand:"', 1),
+    ('label = "Eigentuemer-Historie"', 1),
+    ('label = "Snapshot-Pruefsumme"', 1),
     ('"""Zufuehrung in a docstring is not read."""\nx = 1', 0),
     ('x = "UMLAGEFAEHIG"\ny = "subtotal_umlagefaehig"\nz = "/passwort-zuruecksetzen"', 0),
     ('label = "Zuführung Erhaltungsrücklage"', 0),

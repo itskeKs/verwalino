@@ -16,9 +16,9 @@ const scopeName = `${prefix} WEG-Jahreskreis`;
 const CONTRACT = {
   // Coordinate these with MietkontoPage/DunningNoticesPage before the live run.
   mode: 'Ansicht', ownerMode: 'Einheit (Hausgeld)', unit: 'Einheit *',
-  dunningMode: 'Empfaengertyp *', dunningOwnerMode: 'Eigentuemer',
+  dunningMode: 'Empfaengertyp *', dunningOwnerMode: 'Eigentümer',
   periodStart: 'Zeitraum von *', periodEnd: 'Zeitraum bis *', ledgerLoad: 'Abrufen',
-  dunningNew: '+ Neue Mahnung', dunningOwner: 'Eigentuemer *',
+  dunningNew: '+ Neue Mahnung', dunningOwner: 'Eigentümer *',
   dunningProperty: 'WEG-Objekt *', referenceDate: 'Stichtag',
   dunningStart: 'Zeitraum von *', dunningEnd: 'Zeitraum bis *',
   dunningCreate: 'Mahnung erstellen',
@@ -164,7 +164,7 @@ function decimal(value, expected) {
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
   await field(page, 'Verwaltungsart *').selectOption({ label: 'WEG' });
-  await field(page, 'Strasse').fill('Synthetischer Sonderumlagenweg 33');
+  await field(page, 'Straße').fill('Synthetischer Sonderumlagenweg 33');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -184,7 +184,7 @@ function decimal(value, expected) {
     await button(page, '+ Neue Einheit').click();
     const unitName = `${prefix} Einheit ${index}`;
     await field(page, 'Nummer *').fill(unitName);
-    await field(page, 'Flaeche (m2)').fill('70');
+    await field(page, 'Fläche (m²)').fill('70');
     await field(page, 'MEA (Miteigentumsanteil)').fill(mea);
     const { json: unit } = await observe('POST', '/api/units', () => button(page, 'Speichern').click(), 201);
     assert.equal(unit.property_id, property.id);
@@ -201,13 +201,13 @@ function decimal(value, expected) {
     await searchList('Personen suchen');
     await page.getByRole('link', { name, exact: true }).click();
     const { json: owner } = await observe('POST', '/api/owner-profiles',
-      () => button(page, 'Als Eigentuemer kennzeichnen').click(), 201);
+      () => button(page, 'Als Eigentümer kennzeichnen').click(), 201);
     assert.equal(owner.person_id, person.id);
     await page.goto(unitUrl);
     await button(page, '+ Eigentum').click();
-    await selectLabel(page, 'Eigentuemer *', name);
-    await field(page, 'Gueltig ab *').fill('2026-01-01');
-    await field(page, 'Gueltig bis').fill('');
+    await selectLabel(page, 'Eigentümer *', name);
+    await field(page, 'Gültig ab *').fill('2026-01-01');
+    await field(page, 'Gültig bis').fill('');
     await field(page, 'MEA-Anteil').fill('1');
     const { json: ownership } = await observe('POST', '/api/ownership', () => button(page, 'Speichern').click(), 201);
     assert.equal(ownership.unit_id, unit.id);

@@ -8,8 +8,11 @@ All addressees and positions use NAMES (no UUIDs in the rendered document),
 consistent with settlement_pdf.py.
 
 [section 18/fachlich] The exact layout, legal wording, and Zustellungsnachweis
-requirements are product/legal decisions. Older notices retain their original
-rendering, including the original explanatory text.
+requirements are product/legal decisions. Older notices keep their original
+structure and explanatory text; the spelling of that boilerplate follows today's
+text when a notice is rendered again (owner decisions on #50 of 2026-11-11 and
+#619 of 2026-11-13). The frozen snapshot and every PDF already mailed are stored
+and stay as they were.
 """
 
 from __future__ import annotations
@@ -261,8 +264,8 @@ def build_dunning_html(
         payment_sentence = """auf unser Konto
     zu überweisen."""
         destination_block = ""
-    # After the body text: nothing for legacy notices (byte-identical
-    # rendering), the destination table for new ones.
+    # After the body text: nothing for legacy notices (their structure is
+    # unchanged; the spelling is today's), the destination table for new ones.
     after_body = f"  {destination_block}\n" if destination_block else ""
 
     interest_hint = (

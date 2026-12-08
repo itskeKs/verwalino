@@ -235,7 +235,7 @@ export function PaymentsPage() {
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
-    if (!person) return "-";
+    if (!person) return "—";
     const parts = [person.first_name, person.last_name].filter(Boolean);
     return parts.length > 0 ? parts.join(" ") : "—";
   }
@@ -249,7 +249,7 @@ export function PaymentsPage() {
       const op = ownerProfiles.find((o) => o.id === payment.owner_profile_id);
       return op ? getPersonName(op.person_id) : "—";
     }
-    return "-";
+    return "—";
   }
 
   function getUnitNumber(id: string): string {

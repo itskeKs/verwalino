@@ -149,13 +149,13 @@ export function DunningNoticeDetailPage() {
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
-    if (!person) return "-";
+    if (!person) return "—";
     const parts = [person.first_name, person.last_name].filter(Boolean);
     return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getRecipientLabel(): string {
-    if (!notice) return "-";
+    if (!notice) return "—";
     if (notice.tenant_profile_id) {
       const tp = tenantProfiles.find((t) => t.id === notice.tenant_profile_id);
       return tp ? `Mieter: ${getPersonName(tp.person_id)}` : "—";
@@ -164,7 +164,7 @@ export function DunningNoticeDetailPage() {
       const op = ownerProfiles.find((o) => o.id === notice.owner_profile_id);
       return op ? `Eigentümer: ${getPersonName(op.person_id)}` : "—";
     }
-    return "-";
+    return "—";
   }
 
   const isDraft = notice?.status === "draft";

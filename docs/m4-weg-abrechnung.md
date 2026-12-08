@@ -1709,7 +1709,9 @@ only. Page (advance column) and PDF (plan-amount and advance columns, and the se
 table) read `is_twelve_month_period(period_start, period_end)` in `engine/periods.py` (page:
 `lib/planPeriod.ts`, tested against the same periods): a period whose last day is the day before the
 next anniversary of its first day, the longest period a plan may have, is a year, and a twelve-month
-plan keeps its original wording character for character (GoBD).
+plan keeps its original wording; a reprint renders today's spelling of that boilerplate (owner decisions on #50 of
+2026-11-11 and #619 of 2026-11-13), while the stored lines, the frozen snapshot and a PDF that was handed out earlier
+stay as they were.
 
 | Plan period | Plan amount heading | Advance heading |
 |---|---|---|

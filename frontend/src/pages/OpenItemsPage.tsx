@@ -87,7 +87,7 @@ export function OpenItemsPage() {
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
-    if (!person) return "-";
+    if (!person) return "—";
     const parts = [person.first_name, person.last_name].filter(Boolean);
     return parts.length > 0 ? parts.join(" ") : "—";
   }

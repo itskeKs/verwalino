@@ -62,7 +62,8 @@ def _esc(text: str | None) -> str:
 def _amount_labels(plan: EconomicPlan) -> tuple[str, str]:
     """Header of the plan amount and the name of the owner advance: „Jahr“ only for a twelve-month plan.
 
-    The wording of a twelve-month plan is the original one, character for character (GoBD); any
+    The wording of a twelve-month plan is the original one; only its spelling follows today's text
+    when the plan is rendered again (#637; the stored lines and the frozen snapshot do not change); any
     shorter plan names its amounts after its period (#751). Page and PDF decide alike (frontend
     `planAdvanceLabel`).
     """

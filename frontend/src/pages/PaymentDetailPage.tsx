@@ -153,13 +153,13 @@ export function PaymentDetailPage() {
 
   function getPersonName(personId: string): string {
     const person = persons.find((p) => p.id === personId);
-    if (!person) return "-";
+    if (!person) return "—";
     const parts = [person.first_name, person.last_name].filter(Boolean);
     return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getCounterpartyLabel(): string {
-    if (!payment) return "-";
+    if (!payment) return "—";
     if (payment.tenant_profile_id) {
       const tp = tenantProfiles.find((t) => t.id === payment.tenant_profile_id);
       return tp ? `Mieter: ${getPersonName(tp.person_id)}` : "—";
@@ -168,11 +168,11 @@ export function PaymentDetailPage() {
       const op = ownerProfiles.find((o) => o.id === payment.owner_profile_id);
       return op ? `Eigentümer: ${getPersonName(op.person_id)}` : "—";
     }
-    return "-";
+    return "—";
   }
 
   function getLeaseLabel(): string {
-    if (!payment?.lease_agreement_id) return "-";
+    if (!payment?.lease_agreement_id) return "—";
     const lease = leases.find((l) => l.id === payment.lease_agreement_id);
     if (!lease) return payment.lease_agreement_id.slice(0, 8);
     const tp = tenantProfiles.find((t) => t.id === lease.tenant_profile_id);

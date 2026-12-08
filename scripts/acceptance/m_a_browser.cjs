@@ -121,10 +121,10 @@ async function viewportChecks(url) {
     const cost = await created.json();
     if (uncertainResult) { assert.equal(cost.id, uncertainResult.id); assert.equal(created.request().headers()['idempotency-key'], firstKey); }
     await page.waitForURL(base + '/kosten/' + cost.id);
-    const confirmed = await responseAfter('/api/cost-entries/' + cost.id + '/confirm', () => page.getByRole('button', { name: 'Bestaetigen', exact: true }).click());
+    const confirmed = await responseAfter('/api/cost-entries/' + cost.id + '/confirm', () => page.getByRole('button', { name: 'Bestätigen', exact: true }).click());
     assert.equal(confirmed.status(), 200, await confirmed.text());
     await page.reload();
-    await page.getByRole('heading', { name: 'Verknuepfte Belege', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Verknüpfte Belege', exact: true }).waitFor();
     await page.getByRole('link', { name: 'Ansehen', exact: true }).click();
     const released = await (await context.request.get(base + '/api/invoice-documents/' + document.id)).json();
     assert.equal(released.cost_entry_id, cost.id); assert.ok(released.released_at);

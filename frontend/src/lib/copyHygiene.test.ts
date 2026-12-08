@@ -38,21 +38,25 @@ function withoutComments(text: string): string {
 // (`{...props}`, `[...rows]`, `, ...rest`) follows an opening bracket, a comma or a space.
 const threeDots = /(?<=[\p{L}\p{N})}"'`])\.\.\./u;
 const abbreviation = /\bz\.B\./;
-// An empty value shown as a hyphen or en dash: `x ?? "-"`, `x || "–"`, `cond ? y : "-"`, `cond ? "-" : y`. A sign
-// (`value < 0 ? "-" : ""`) is not one.
+// An empty value shown as a hyphen or en dash: `x ?? "-"`, `x || "–"`, `cond ? y : "-"`, `cond ? "-" : y`,
+// `return "-"`, `() => "-"`. A sign (`value < 0 ? "-" : ""`) is not one.
 const emptyMarkers = [
   /(\?\?|\|\|)\s*(["'`])[-–]\2/,
   /:\s*(["'`])[-–]\1(?=\s*[)}\];,]|\s*$)/,
   /\?\s*(["'`])[-–]\1\s*:(?!\s*["'`]{2})/,
+  /(\breturn|=>)\s*(["'`])[-–]\2/,
 ];
 const oldPaymentTypeWord = /Zahlungsart/;
 
+const punctuationRules: [string, RegExp][] = [
+  ["“...” instead of “…”", threeDots],
+  ["“z.B.” instead of “z. B.”", abbreviation],
+  ...emptyMarkers.map((marker): [string, RegExp] => ["empty value is not “—”", marker]),
+];
+
 function rules(path: string): [string, RegExp][] {
   const found: [string, RegExp][] = [["transliterated spelling", transliterated], ["payment type is „Zahlungstyp“", oldPaymentTypeWord]];
-  if (!reservedForPunctuation.some((file) => path.endsWith(file))) {
-    found.push(["“...” instead of “…”", threeDots], ["“z.B.” instead of “z. B.”", abbreviation]);
-    emptyMarkers.forEach((marker) => found.push(["empty value is not “—”", marker]));
-  }
+  if (!reservedForPunctuation.some((file) => path.endsWith(file))) found.push(...punctuationRules);
   if (!path.endsWith("/roles.ts")) found.push(["role named outside lib/roles.ts", roleWordings]);
   return found;
 }
@@ -68,15 +72,39 @@ function violations(path: string, text: string): string[] {
   return found;
 }
 
+// An exemption lasts as long as its file still holds what it is exempt for: once the file is clean, the entry
+// goes with the fix. Returns the exempt files that no longer need their entry, or no longer exist.
+function staleExemptions(files: Record<string, string>, stored: string[] = Object.keys(storedWording), reserved: string[] = reservedForPunctuation): string[] {
+  const holds = (file: string, patterns: RegExp[]): boolean => {
+    const text = Object.entries(files).find(([path]) => path.endsWith(file))?.[1];
+    return text !== undefined && withoutComments(text).split("\n").some((line) => patterns.some((pattern) => new RegExp(pattern.source, pattern.flags.replace("g", "")).test(line)));
+  };
+  return [
+    ...stored.filter((file) => !holds(file, [transliterated])).map((file) => `${file} (stored wording)`),
+    ...reserved.filter((file) => !holds(file, punctuationRules.map(([, pattern]) => pattern))).map((file) => `${file} (punctuation)`),
+  ];
+}
+
 describe("visible German copy", () => {
   it("is written with umlauts and ß, one ellipsis, z. B., one empty marker, one role name and one payment type word", () => {
     const found = Object.entries(sources).flatMap(([path, text]) => violations(path, text));
     expect(found).toEqual([]);
   });
 
-  it("exempts only the files it names", () => {
-    for (const file of Object.keys(storedWording)) expect(Object.keys(sources).some((path) => path.endsWith(file))).toBe(true);
-    for (const file of reservedForPunctuation) expect(Object.keys(sources).some((path) => path.endsWith(file))).toBe(true);
+  it("exempts only files that still hold what they are exempt for", () => {
+    expect(staleExemptions(sources)).toEqual([]);
+  });
+
+  it("names an exempt file that is clean or gone", () => {
+    const stored = ["/Stored.tsx"];
+    const reserved = ["/Dirty.tsx", "/Clean.tsx", "/Gone.tsx"];
+    const files = {
+      "../pages/Stored.tsx": "const note = text.replace(/Zufuehrungen/g, 'Zuführungen');",
+      "../pages/Dirty.tsx": '// Lade...\nreturn "-";',
+      "../pages/Clean.tsx": "<p>Lade…</p>",
+    };
+    expect(staleExemptions(files, stored, reserved)).toEqual(["/Clean.tsx (punctuation)", "/Gone.tsx (punctuation)"]);
+    expect(staleExemptions({ ...files, "../pages/Stored.tsx": "<p>Zuführungen</p>" }, stored, [])).toEqual(["/Stored.tsx (stored wording)"]);
   });
 
   it.each([
@@ -89,6 +117,9 @@ describe("visible German copy", () => {
     ["an en dash as the empty value", '<td>{user.display_name || "–"}</td>', "empty value is not “—”"],
     ["a hyphen as a ternary branch", '{date ? formatDate(date) : "-"}', "empty value is not “—”"],
     ["a hyphen before the other branch", '{item.year === null ? "-" : item.year}', "empty value is not “—”"],
+    ["a returned hyphen", '    if (!person) return "-";', "empty value is not “—”"],
+    ["a returned en dash", "  return '–';", "empty value is not “—”"],
+    ["an arrow function that is a hyphen", "const label = () => '-';", "empty value is not “—”"],
     ["the old name of the payment type", '<label>Zahlungsart</label>', "payment type is „Zahlungstyp“"],
     ["a role named by hand", '<span>Sachbearbeiter</span>', "role named outside lib/roles.ts"],
   ])("fails for %s", (_name, line, rule) => {

@@ -140,7 +140,7 @@ async function selectLabel(scope, label, optionLabel) {
   assert.equal(mietOptions.length, 1, 'Known MIET option must have one live human label');
   assert.ok(mietOptions[0].label.trim());
   await selectLabel(page, 'Verwaltungsart *', mietOptions[0].label);
-  await field(page, 'Strasse').fill('Synthetischer Sammellaufweg 27');
+  await field(page, 'Straße').fill('Synthetischer Sammellaufweg 27');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -158,7 +158,7 @@ async function selectLabel(scope, label, optionLabel) {
     await button(page, '+ Neue Einheit').click();
     const name = `${prefix} Wohnung ${area}`;
     await field(page, 'Nummer *').fill(name);
-    await field(page, 'Flaeche (m2)').fill(String(area));
+    await field(page, 'Fläche (m²)').fill(String(area));
     const { json: unit } = await observe('POST', '/api/units', () => button(page, 'Speichern').click(), 201);
     assert.equal(unit.property_id, property.id);
     await page.getByRole('link', { name, exact: true }).click();

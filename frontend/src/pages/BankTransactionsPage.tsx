@@ -31,7 +31,7 @@ function money(amount: string): string {
 }
 
 function date(value: string | null): string {
-  if (!value) return "–";
+  if (!value) return "—";
   return formatDate(value);
 }
 
