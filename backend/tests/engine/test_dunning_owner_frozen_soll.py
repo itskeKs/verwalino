@@ -1,7 +1,7 @@
 """An owner draft keeps its Soll and has its paid amounts read again when it is issued (#1065).
 
-An owner draft stores no period, plan or levy ids that could derive its Soll once more (a draft without an
-Abrechnungskreis stores none), so the Soll of every item stays the one the draft froze (`frozen_soll_charges`) and
+An owner draft stores no plan or levy ids that could derive its Soll once more (a draft in an Abrechnungskreis
+keeps them in its scope context, one without keeps only its period), so the Soll of every item stays the one the draft froze (`frozen_soll_charges`) and
 only the paid amount is read again; the Soll of a special levy is read from the owner's live allocations instead,
 because one month holds several levies and the money of that month goes to the levy due first. The open principal
 of every frozen item is then compared with `open_principal_by_item` of the account as it is. Expected values are

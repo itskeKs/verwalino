@@ -45,7 +45,7 @@ from app.engine.mietkonto import (
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.audit_event import AuditEvent
 from app.models.bank_account import BankAccount
-from app.models.dunning_notice import LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
+from app.models.dunning_notice import LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
 from app.models.dunning_scope_context import DunningScopeContext
 from app.repositories.audit_repo import AuditRepository
 from app.core.rbac import ScopeCapability
@@ -337,6 +337,9 @@ class DunningService:
 
         items = dunning.items_snapshot()
         items[0][PROPERTY_SOURCE_KEY] = str(property_id)
+        if sphere is None:
+            # A draft in an accounting scope keeps its period in the scope context (`attach`); this one has none.
+            items[0][PERIOD_SOURCE_KEY] = {"start": period_start.isoformat(), "end": period_end.isoformat()}
         notice = DunningNotice(
             organization_id=self._org_id,
             owner_profile_id=owner_profile_id,
@@ -584,12 +587,13 @@ class DunningService:
         (`frozen_soll_charges`) and the Soll of a special levy read from the owner's live allocations: the owner's
         booked payments of the notice's property (the one its first item stores, or the accounting scope's), kept for
         the period, with a Storno or a reversed booking counting nothing and a refund counting negative. A scoped draft
-        reads the period of its scope context and only the payments of that scope, an unscoped one stores no period and
-        reads the complete calendar years of its items. A refusal of the read is told by its structure, never by its
-        sentence, as for a tenant draft: a code that names unclassified inputs is passed on as it is; any other refusal
-        of an unscoped draft cannot be undone by an assignment, the draft is made anew; any other refusal of a scoped one
-        leaves the paid amounts unknown until what it forbids is done. A draft that names no property and has no scope
-        cannot say whose payments to read: it is made anew.
+        reads the period of its scope context and only the payments of that scope, an unscoped one the period it stored
+        (`_unscoped_period`), both through `_scope_payments_to_period`, the selection the draft was made with. A refusal
+        of the read is told by its structure, never by its sentence, as for a tenant draft: a code that names
+        unclassified inputs is passed on as it is; any other refusal of an unscoped draft cannot be undone by an
+        assignment, the draft is made anew; any other refusal of a scoped one leaves the paid amounts unknown until what
+        it forbids is done. A draft that names no property and has no scope cannot say whose payments to read: it is made
+        anew.
         """
         owner_id = notice.owner_profile_id
         linked = notice.included_items[0].get(PROPERTY_SOURCE_KEY)
@@ -599,8 +603,7 @@ class DunningService:
         if scope_context is not None:
             start, end, scope_id = scope_context.period_start, scope_context.period_end, scope_context.scope_id
         else:
-            years = [item.period_year or (item.due_date.year if item.due_date else notice.issue_date.year) for item in items]
-            start, end, scope_id = date(min(years), 1, 1), date(max(years), 12, 31), None
+            (start, end), scope_id = self._unscoped_period(notice, items), None
         try:
             sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).select_report_scope(
                 scope_id, scope_type="WEG", period_start=start, period_end=end, owner_id=owner_id)
@@ -622,6 +625,24 @@ class DunningService:
         statement = account_statement(
             charges, [to_payment_input(p) for p in self._scope_payments_to_period(payments, start, end)])
         return open_principal_by_item(statement.open_items)
+
+    def _unscoped_period(self, notice: DunningNotice, items: list[OverdueItem]) -> tuple[date, date]:
+        """The period an owner draft without an accounting scope was made for: the one it stored (#1065).
+
+        The draft read the owner's payments through `_scope_payments_to_period` with that period, so the issue reads them
+        through the same function with the same dates. A draft made before the period was stored has none: its items with
+        a year are read over the complete calendar years of those items (a payment with a year is kept by its year alone,
+        and a year outside them reaches none of the items), but an item without a year says nothing about the value dates
+        of the payments the draft read, so such a draft cannot be read again and is made anew, like any draft whose read is
+        refused for good.
+        """
+        stored = notice.included_items[0].get(PERIOD_SOURCE_KEY)
+        if stored:
+            return date.fromisoformat(stored["start"]), date.fromisoformat(stored["end"])
+        if not all(item.period_year for item in items):
+            raise self._unscoped_draft_unreadable()
+        years = [item.period_year for item in items]
+        return date(min(years), 1, 1), date(max(years), 12, 31)
 
     @staticmethod
     def _payments_unknown() -> HTTPException:

@@ -1,9 +1,11 @@
 """The paid amounts of an owner draft are read again when its notice is issued (#1065).
 
 A draft demands what the owner still owed when it was made. Issuing it reads the owner's account of the notice's
-property again: the Soll of every item stays the one the draft froze (an owner draft stores no period, plan or levy
-ids that could derive it once more, a draft in an accounting scope stores them), only the paid amount is read from the
-ledger as it is, and the Soll of a special levy comes from the owner's live allocations. The open principal
+property again, through the selection of payments the draft was made with and with the period it was made for (a draft
+in an accounting scope stores its period in the scope context, one without stores it beside its property in its first
+item): the Soll of every item stays the one the draft froze (an owner draft stores no plan or levy ids that could derive
+it once more), only the paid amount is read from the ledger as it is, and the Soll of a special levy comes from the
+owner's live allocations. The open principal
 (`open_principal`, the rule the draft was made with) of every item is compared with the one the account holds now, and
 any difference refuses the issue with 409 `dunning_principal_changed` and a German sentence that names the item, the
 amount demanded and the amount open now (owner decisions of 2026-12-01, option B, and 2026-12-03 on #973). The draft
@@ -16,6 +18,7 @@ no surplus is set off between months on an owner's account. The tenant drafts of
 """
 import uuid
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from fastapi import HTTPException
@@ -23,8 +26,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.rbac import ScopeCapability
+from app.models.dunning_notice import DunningNotice
 from app.repositories.payment_repo import PaymentRepository
+from app.services import dunning_service
 from app.services.authorization_service import AuthorizationService
+from app.services.dunning_pdf import build_dunning_html
 from tests.conftest import MIGRATOR_URL
 from tests.test_dunning_level_across_scopes import PREPARE_AND_ISSUE, give, issue
 from tests.test_dunning_principal_recheck import (
@@ -112,10 +118,11 @@ async def add_owner_payments(ids, *rows):
                 params = {**ids, 'payment': row['id'], 'bank_id': ids['bank' if row['scope'] == 'scope' else 'second_bank'],
                           'sphere': ids[row['scope']], 'amount': row['amount'], 'direction': row['direction'],
                           'type': row['type'], 'month': row['month'], 'holder': ids[row['owner']],
-                          'reverses': row.get('reverses'), 'value_date': date(2025, 2, 10)}
+                          'reverses': row.get('reverses'), 'value_date': row.get('value_date', date(2025, 2, 10)),
+                          'year': row.get('year', 2025)}
                 await connection.execute(text("""INSERT INTO payment(id,organization_id,property_id,bank_account_id,amount,direction,value_date,payment_type,
                     owner_profile_id,period_year,period_month,status,reverses_id)
-                  VALUES (:payment,:org,:property,:bank_id,:amount,:direction,:value_date,:type,:holder,2025,:month,'booked',:reverses)"""), params)
+                  VALUES (:payment,:org,:property,:bank_id,:amount,:direction,:value_date,:type,:holder,:year,:month,'booked',:reverses)"""), params)
                 await connection.execute(text("""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,payment_id,payment_bank_account_id,origin,reason,reviewed_by)
                   VALUES (:org,:property,:sphere,:payment,:bank_id,'REVIEWED','Owner payment fixture',:actor)"""), params)
             for row in rows:
@@ -224,6 +231,23 @@ async def test_a_payment_of_the_sibling_scope_or_of_another_owner_changes_neithe
         await book(ids, [pay('100.00', into='second_scope'), pay('100.00', owner='other_owner')], {})
         assert (await prepare(api, ids))['principal_amount'] == draft['principal_amount'] == '200.00'
         assert (await issue(api, draft))['principal_amount'] == '200.00'
+
+
+async def test_a_scoped_draft_with_refunds_without_a_year_is_issued_as_drafted_when_nothing_moved(owner_scopes, monkeypatch):
+    """A draft in a scope reads the period it stored: the refunds without a year (50.00 on 10.03.2025, inside February to
+    March, and 30.00 on 10.06.2025, outside) were read the same way when it was made. 100.00 + 100.00 + 50.00 = 250.00."""
+    real = dunning_service.find_overdue_items
+    monkeypatch.setattr(dunning_service, 'find_overdue_items',
+                        lambda items, reference, **kw: real(items, reference, **{**kw, 'current_year': 2026}))
+    ids = owner_scopes
+    unyeared = {'year': None, 'month': None, 'direction': 'OUT'}
+    await book(ids, [{**pay('50.00', label=None), **unyeared, 'value_date': date(2025, 3, 10)},
+                     {**pay('30.00', label=None), **unyeared, 'value_date': date(2025, 6, 10)}], {})
+    async with client(ids) as api:
+        draft = await prepare(api, ids)
+        assert draft['principal_amount'] == '250.00'
+        issued = await issue(api, draft)
+        assert (issued['principal_amount'], issued['included_items']) == ('250.00', draft['included_items'])
 
 
 async def test_a_refused_issue_freezes_nothing_and_a_draft_that_nothing_moved_is_frozen_with_its_own_figures(owner_scopes):
@@ -544,3 +568,132 @@ async def test_an_unscoped_owner_draft_that_names_no_property_cannot_say_whose_p
         await mutate(text("UPDATE dunning_notice SET included_items = jsonb_set(included_items,'{0}',(included_items->0) - '_dunning_property_id') WHERE id=:id"),
                      {'id': uuid.UUID(draft['id'])})
         assert await refused(api, draft, SCOPE_REQUIRED) == UNSCOPED_DRAFT_UNREADABLE
+
+
+# --- an owner without an accounting scope: payments without a year (#1065, review round 1) -----------------------------
+#
+# A payment may carry no year (`PaymentCreate` allows it). The draft reads such a payment only when its value date lies
+# in the draft's own period, and the unscoped payments of one type and month (a refund without a year is the item
+# "Hausgeldvorschuss" with no month) fall into one position. The Soll of such an item does not exist: it is made by its
+# payments alone. Issuing the draft reads the account through the same selection with the period the draft was made for.
+
+@pytest.fixture
+def made_in_2026(monkeypatch):
+    """The year of today, as the overdue check is given it: an item without a year is due on 1 January of that year."""
+    real = dunning_service.find_overdue_items
+    monkeypatch.setattr(dunning_service, 'find_overdue_items',
+                        lambda items, reference, **kw: real(items, reference, **{**kw, 'current_year': 2026}))
+
+
+def owner_payment(w, direction, amount, value_date, *, year, month):
+    """A booked payment on the Hausgeld of the seller on the account of the property, with or without a year."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute("""INSERT INTO payment(id,organization_id,bank_account_id,property_id,direction,amount,value_date,
+            payment_type,owner_profile_id,period_year,period_month,status,booked_at,booked_by)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,'HAUSGELD_VORSCHUSS',%s,%s,%s,'booked',now(),%s)""",
+                    (str(uuid.uuid4()), str(w['org_a_id']), w['account'], w['property'], direction, amount, value_date,
+                     w['seller'], year, month, str(w['user_a_admin_id'])))
+
+
+def refund_without_a_year(w, amount, value_date):
+    owner_payment(w, 'OUT', amount, value_date, year=None, month=None)
+
+
+async def test_a_draft_with_refunds_without_a_year_is_issued_as_drafted_when_nothing_moved(unscoped, made_in_2026):
+    """The Hausgeld of March 2026 is 4800.00 / 12 = 400.00. Two refunds without a year were booked before the draft,
+    50.00 with the value date 10.03.2026 and 30.00 with 10.06.2026. The draft for March reads the refunds whose value date
+    lies in March: 400.00 + 50.00 = 450.00 (the 30.00 of June is no part of it). Nothing moved since, so the issue reads
+    the same account again and issues 450.00 (the read over the year, 50.00 + 30.00 = 80.00, was the defect)."""
+    w = unscoped
+    refund_without_a_year(w, '50.00', '2026-03-10')
+    refund_without_a_year(w, '30.00', '2026-06-10')
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        assert draft['principal_amount'] == '450.00'
+        assert sorted((row['period_year'], row['open_amount']) for row in draft['included_items']) == [(0, '50.00'), (2026, '400.00')]
+        issued = await issue(api, draft)
+        assert (issued['principal_amount'], issued['included_items']) == ('450.00', draft['included_items'])
+
+
+async def test_a_draft_for_a_past_year_with_a_refund_without_a_year_is_issued_as_drafted_when_nothing_moved(unscoped, made_in_2026):
+    """A refund of 50.00 without a year, value date 10.11.2025. The draft for 01.10. to 31.12.2025 made in 2026 (as of
+    20.01.2026) demands the 50.00 as the refund's item, which is due on 1 January of the year it is made in. Nothing moved
+    since: the refund still lies in the period, so the draft is issued with 50.00."""
+    w = unscoped
+    refund_without_a_year(w, '50.00', '2025-11-10')
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w, economic_plan_id=None, period_start='2025-10-01', period_end='2025-12-31',
+                                     reference_date='2026-01-20')
+        assert (draft['principal_amount'], draft['included_items'][0]['due_date']) == ('50.00', '2026-01-01')
+        assert (await issue(api, draft))['principal_amount'] == '50.00'
+
+
+# What is booked after a draft of March 2026 that holds the Hausgeld of March (400.00) and a refund without a year of
+# 50.00 (value date 10.03.2026), and what the draft's own selection makes of it, by hand:
+#   a payment of March with a value date in April: read by its year (2026 is the draft's year) however late it was paid,
+#     so March owes 400.00 - 100.00 = 300.00;
+#   a refund without a year with a value date inside the period: read, the refunds are 50.00 + 30.00 = 80.00;
+#   a refund without a year with a value date after the period: not read, the draft's refunds stay 50.00;
+#   a payment of March of the year before (value date inside the period): another year, not read.
+AFTER_THE_DRAFT = [
+    pytest.param(('IN', '100.00', '2026-04-15', 2026, 3), (f'{HAUSGELD} 03/2026', '400,00', '300,00'), id='march-paid-in-april'),
+    pytest.param(('OUT', '30.00', '2026-03-25', None, None), (HAUSGELD, '50,00', '80,00'), id='refund-inside-the-period'),
+    pytest.param(('OUT', '30.00', '2026-06-10', None, None), None, id='refund-after-the-period'),
+    pytest.param(('IN', '100.00', '2026-03-10', 2025, 3), None, id='march-of-the-year-before'),
+]
+
+
+@pytest.mark.parametrize('booked,refusal', AFTER_THE_DRAFT)
+async def test_a_payment_after_the_draft_counts_only_where_the_selection_of_the_draft_would_have_read_it(
+        unscoped, made_in_2026, booked, refusal):
+    w = unscoped
+    refund_without_a_year(w, '50.00', '2026-03-10')
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        assert draft['principal_amount'] == '450.00'
+        direction, amount, value_date, year, month = booked
+        owner_payment(w, direction, amount, value_date, year=year, month=month)
+        if refusal is not None:
+            assert await refused(api, draft, MOVED) == moved_sentence(*refusal)
+            return
+        assert (await issue(api, draft))['principal_amount'] == '450.00'
+
+
+async def test_the_period_of_an_owner_draft_without_a_scope_is_kept_beside_its_property_and_shown_nowhere(unscoped):
+    """The period is internal: stored in the first item with the property, never in the API, the frozen items an issued
+    notice shows, or the notice's letter."""
+    w = unscoped
+    async with ownership_client(w) as api:
+        draft = await unscoped_draft(api, w)
+        stored = await _count(w, "SELECT included_items->0->'_dunning_period' FROM dunning_notice WHERE id=:id", {'id': uuid.UUID(draft['id'])})
+        assert stored == {'start': '2026-03-01', 'end': '2026-03-31'}
+        issued = await issue(api, draft)
+        stored_items = await _count(w, 'SELECT included_items FROM dunning_notice WHERE id=:id', {'id': uuid.UUID(draft['id'])})
+        for shown in (draft['included_items'], issued['included_items'], (await api.get(f"/api/dunning/{draft['id']}")).json()['included_items']):
+            assert not any(key.startswith('_dunning') for row in shown for key in row), shown
+        letter = build_dunning_html(DunningNotice(
+            level=1, issue_date=date(2026, 3, 20), due_date=date(2026, 4, 3), principal_amount=Decimal('400.00'),
+            fee_amount=Decimal('0.00'), total_amount=Decimal('400.00'), interest_amount=Decimal('0.00'),
+            included_items=stored_items, status='issued'))
+        assert '_dunning' not in letter and '2026-03-31' not in letter
+
+
+async def test_a_draft_made_before_the_period_was_kept_reads_its_items_by_their_years_and_refuses_one_without_a_year(unscoped, made_in_2026):
+    """A draft made before the period was stored (no key in its first item): its items with a year are read by those years
+    as before, and an item without a year cannot say which payments the draft read, so that draft is made anew."""
+    w = unscoped
+    async with ownership_client(w) as api:
+        march_only = await unscoped_draft(api, w)
+        refund_without_a_year(w, '50.00', '2026-03-10')
+        with_a_refund = await unscoped_draft(api, w)
+        assert (march_only['principal_amount'], with_a_refund['principal_amount']) == ('400.00', '450.00')
+        for draft in (with_a_refund, march_only):
+            await mutate(text("UPDATE dunning_notice SET included_items = jsonb_set(included_items,'{0}',(included_items->0) - '_dunning_period') WHERE id=:id"),
+                         {'id': uuid.UUID(draft['id'])})
+        assert await refused(api, with_a_refund, SCOPE_REQUIRED) == UNSCOPED_DRAFT_UNREADABLE
+        # No item without a year: read over the year of March as before, so a payment still counts and nothing else does.
+        owner_payment(w, 'IN', '100.00', '2026-03-10', year=2026, month=3)
+        assert await refused(api, march_only, MOVED) == moved_sentence(f'{HAUSGELD} 03/2026', '400,00', '300,00')

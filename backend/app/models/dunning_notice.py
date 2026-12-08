@@ -37,6 +37,11 @@ LEASE_SOURCE_KEY = "_dunning_lease_id"
 # Internal snapshot metadata of an owner notice: the property (WEG) its items belong to. The next
 # notice of the owner counts earlier demands only within the same property.
 PROPERTY_SOURCE_KEY = "_dunning_property_id"
+# Internal snapshot metadata of an owner notice made without an accounting scope (#1065): the period it was made for,
+# {"start": ISO date, "end": ISO date}. Issuing the draft reads the owner's payments again through the selection of the
+# draft, which keeps a payment without a year only by its value date in that period, so the period is what the draft has
+# to tell. A notice in an accounting scope keeps its period in its scope context.
+PERIOD_SOURCE_KEY = "_dunning_period"
 
 
 class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):

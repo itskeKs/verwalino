@@ -1,9 +1,11 @@
 """Bind features/dunning_owner_principal_recheck.feature: the paid amounts of an owner draft are read again when it is issued (#1065)."""
+from datetime import date
 from pathlib import Path
 
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from app.services import dunning_service
 from tests.bdd.steps.browser_setup import bank_account, create
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create as create_as_actor
@@ -21,6 +23,17 @@ def euros(amount):
     """1234.5 as the German sentences write it: 1.234,50 (the amounts of these scenarios have two decimals)."""
     whole, cents = amount.split(".")
     return f"{int(whole):,}".replace(",", ".") + "," + cents
+
+
+@given(parsers.parse("today is {day:d} March 2026"))
+def today_is(monkeypatch, day):
+    # A booking without a year is due on 1 January of the year the draft is made in: the scenario needs that year to be 2026.
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return date(2026, 3, day)
+
+    monkeypatch.setattr(dunning_service, "date", Today)
 
 
 @given("Anna owns a unit in Gartenstraße 5 with a Hausgeld of 400 euros a month and no accounting scope")
@@ -92,6 +105,19 @@ def book(world, amount, payment_type, value_date, month):
     assert world.act("POST", f"/api/payments/{payment['id']}/book").status_code == 200, world.describe_response()
 
 
+MONTHS = {"March": 3, "June": 6}
+
+
+@given(parsers.parse("Anna was refunded {amount:d} euros of the Hausgeld without a period on {day:d} {month} 2026"))
+def refunded_without_a_period(world, amount, day, month):
+    case = world.data["case"]
+    payment = create(world, "/api/payments", {
+        "bank_account_id": case["account"], "direction": "OUT", "amount": f"{amount}.00",
+        "value_date": f"2026-{MONTHS[month]:02d}-{day:02d}", "payment_type": "HAUSGELD_VORSCHUSS",
+        "owner_profile_id": case["owner"]})
+    assert world.act("POST", f"/api/payments/{payment['id']}/book").status_code == 200, world.describe_response()
+
+
 @when(parsers.parse("Anna pays {amount:d} euros of the Hausgeld of March 2026 on {day:d} March 2026"))
 def pays_hausgeld(world, amount, day):
     book(world, f"{amount}.00", "HAUSGELD_VORSCHUSS", f"2026-03-{day:02d}", 3)
@@ -143,6 +169,7 @@ def prepare_again_in_june(world, day):
     world.data["draft"] = make_draft(world, 6, day).json()
 
 
+@then(parsers.parse("the draft demands {amount} euros"))
 @then(parsers.parse("the new draft demands {amount} euros"))
 def new_draft_demands(world, amount):
     assert world.data["draft"]["principal_amount"] == amount, world.data["draft"]

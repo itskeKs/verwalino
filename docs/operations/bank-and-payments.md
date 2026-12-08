@@ -383,8 +383,8 @@ notice is frozen):
 
 3. The open principal of an owner draft, with or without an accounting scope (#1065). The owner's account of the
    notice's property is read again and the same `open_principal` is compared with the one the draft demanded, item by
-   item. The Soll of an item stays the one the draft froze: an owner draft stores no period or plan (a draft in an
-   accounting scope stores them, but its Hausgeld has its own check, 409 `dunning_hausgeld_moved`), so only what was
+   item. The Soll of an item stays the one the draft froze: an owner draft stores no plan (a draft in an
+   accounting scope stores it, but its Hausgeld has its own check, 409 `dunning_hausgeld_moved`), so only what was
    paid is read again, from the owner's booked payments of that property (a Storno or a reversed booking counts
    nothing, a refund counts negative, and a payment of another owner, another property, another month, another type or,
    in an accounting scope, of a sibling scope's account is no payment of the item). The Soll of a special levy is the
@@ -397,11 +397,21 @@ notice is frozen):
    says „0,00 € offen“, an overpaid one names the negative amount („-50,00 €“). The draft stays a draft; the new draft
    demands what is open, and when nothing is overdue any more, there is none (422). A draft that nothing moved, a payment
    booked and reversed before the issue, and a payment that is not part of the account of the item leave the draft as
-   it was. A draft without an accounting scope is read over the complete calendar years of its items; its Soll is
-   frozen, so it needs no hint to choose whole months. The same codes as for a tenant draft tell what cannot be read
-   (`dunning_item_missing` for a refund whose booking was reversed, `dunning_scope_required` for an unscoped draft whose
-   read is refused or that names no property, `dunning_payments_unknown` and the two unclassified-input codes for a
-   scoped draft), with „Eigentümerkonto“ in place of „Mietkonto“. The guards of an owner draft's special levies
+   it was. The payments are read through the selection the draft was made with and for the period it was made for: a
+   payment with a year counts by that year, one without a year only when its value date lies in the period, so a
+   refund booked after the draft whose value date lies outside the period (and which has no year) changes nothing,
+   and one inside it does. A draft in an accounting scope reads the period of its scope context; a draft without
+   one stores its period beside its property in its first frozen item (the internal key `_dunning_period`, read by this
+   check alone and shown neither by the API nor in the notice's letter; the organization export carries it with the
+   rest of the frozen items, like the property) and reads that period. Its Soll is frozen, so it needs no hint to choose
+   whole months. A draft made before the period was stored has none: its items with a year are read over the
+   complete calendar years of those items, and one with an item without a year cannot say which payments it read and
+   is refused with `dunning_scope_required`: its sentence says that the draft was made without an Abrechnungskreis, that
+   its payments cannot be read safely and that the draft is to be deleted and the notice made anew. The same codes as
+   for a tenant draft tell what cannot be read (`dunning_item_missing` for a refund whose booking was reversed,
+   `dunning_scope_required` for an unscoped draft whose read is refused or that names no property,
+   `dunning_payments_unknown` and the two unclassified-input codes for a scoped draft), with „Eigentümerkonto“ in place
+   of „Mietkonto“. The guards of an owner draft's special levies
    (`dunning_levy_moved`) and Hausgeld months (`dunning_hausgeld_moved`) come first, and fees and interest are not read
    again.
 
