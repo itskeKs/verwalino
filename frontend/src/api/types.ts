@@ -1650,6 +1650,8 @@ export interface ReserveLedger {
   contribution_headroom?: { unit_id: string; unit_number: string; remaining: string }[];
   unlinked_payment_ids?: string[];
   opening_balance: string;
+  /** The part of `opening_balance` that comes from corrections of earlier statements (engine m4.19.0 on). */
+  opening_corrections?: string;
   contributions_total: string;
   withdrawals_total: string;
   overrides_total: string;
@@ -1661,7 +1663,9 @@ export interface ReserveLedger {
   booking_basis: string;
   entries: { kind: string; component?: ReserveComponent; date: string; amount: string; reason?: string;
     payment_note?: string | null; cost_document_number?: string | null; register_sequence_number?: number | null; owner_name?: string | null;
-    id?: string; reverses_entry_id?: string; current_amount?: string; can_take_back?: boolean; payment_id?: string; cost_entry_id?: string; register_entry_id?: string; unit_id?: string; unit_number?: string; owner_profile_id?: string }[];
+    id?: string; reverses_entry_id?: string; current_amount?: string; can_take_back?: boolean; payment_id?: string; cost_entry_id?: string; register_entry_id?: string; unit_id?: string; unit_number?: string; owner_profile_id?: string;
+    /** Rows of the payment record (engine m4.19.0 on); `correction` is SPLIT_RESERVE, PINNED, COUNTER or KEPT. */
+    correction?: string; movement_id?: string; row_period_end?: string }[];
 }
 
 

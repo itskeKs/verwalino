@@ -2767,6 +2767,53 @@ finalized the same page shows the corrected closing balance.
 | --- | --- | --- |
 | Vermögensbericht 2025 after „Finalisieren“ while the Jahresabrechnung 2025 has a correction draft (before: finalized with the old reserve) | [before](docs/assets/design/finalize-period-correction-draft/report-refused-before-1280.png) · [after](docs/assets/design/finalize-period-correction-draft/report-refused-after-1280.png) | [before](docs/assets/design/finalize-period-correction-draft/report-refused-before-360.png) · [after](docs/assets/design/finalize-period-correction-draft/report-refused-after-360.png) |
 
+### WEG annual statement: the reserve ledger from the payment record (#1120)
+
+From engine `m4.19.0` the Rücklagenbuch of a statement is computed from its payment record, so a Storno or a late booking is
+booked once where the record puts it and no longer moves money between closed years. `ReserveLedgerPanel` (the card of a
+Jahresabrechnung and of a Vermögensbericht) shows three more kinds of row and one more line, with no new component, column,
+colour or token:
+
+- A row with `correction` `PINNED`, `COUNTER` or `KEPT` shows its `reason` as its label in the cell „Art / Beleg“, in place of
+  „Nachträgliche Buchungen zum abgeschlossenen Jahr · Gebuchte Zuführung“, and does not repeat it below; the owner name stays
+  below as for every row. The pinned row is what comes back into the reserve (or leaves it) for an entry pinned to a payment,
+  dated the last day of the period: „Rücklagenanteil zurückgenommen (Zahlung vom TT.MM.JJJJ)“, the date being the value date of
+  the payment that was reversed. The counter-entry of an older late booking: „Gegenbuchung der nachträglichen Rücklagenbuchung der
+  Abrechnung {Zeitraum}“, with `{Zeitraum}` as „01.01.2025 bis 31.12.2025“. The row of an older late booking that a correction
+  keeps: „Rücklagenanteil bereits im Hausgeld-Soll enthalten“. Every other row, the split row of the record among them, keeps its
+  kind label and shows its reason below as before.
+- The line „Anpassung aus Korrekturen früherer Abrechnungen“ stands in the summary list directly after „Anfangsbestand“ with the
+  amount of `opening_corrections`, the part of the opening that comes from corrections of earlier statements made after the year
+  before was finalized. „Anfangsbestand“ already contains it: the line says how much of it. It is not shown when the amount is
+  0,00 € or absent (a statement of an earlier engine, a ledger without such a correction).
+- The page of the statement says in its source note under the balance block what the paid Hausgeld counts. A statement of engine
+  `m4.19.0` or later reads „Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten Hausgeldzahlungen dieses
+  Eigentümers und Objekts mit Wertstellung im Abrechnungszeitraum, einschließlich Erstattungen. Eine Zahlung, die erst nach dem
+  Abschluss ihres Jahres gebucht wurde, zählt einmal in der ersten noch nicht finalisierten Abrechnung; der Storno einer bereits
+  abgerechneten Zahlung zählt in der Abrechnung des Jahres, in dem er gebucht wurde.“; the sentences about the payment of the
+  year before (`payment_transition`), „Offene oder ungebuchte Zahlungen zählen nicht.“ and the owner change follow unchanged.
+  An older statement keeps its sentence („… gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen …“).
+
+At 360 px the card fits without sideways scrolling and the long reasons wrap in their cell. The captures use synthetic data on the
+test database (one owner holds the whole WEG, Hausgeld-Soll 12.000,00 € a year, no reserve part in the plan). First check, the
+Jahresabrechnung 2026: in 2025 the owner paid 11.000,00 € Hausgeld and a Rücklagenanteil of 1.000,00 € (2025 finalized, closing
+0,00 €); the Rücklagenanteil is reversed on 10.02.2026 and 12.000,00 € Hausgeld are paid in 2026. Before, the +1.000,00 €
+stood in the closed year (a row dated 31.12.2025 under the label of a late booking with the reason below it); after, the ledger
+lists the Storno with -1.000,00 € and, dated 31.12.2026, the row „Rücklagenanteil zurückgenommen (Zahlung vom 20.11.2025)“ with
++1.000,00 €, and closes at 0,00 € as before. Second check, the Jahresabrechnung 2027: 2025 and
+2026 finalized (closing 0,00 € each), then the Wirtschaftsplan 2025 corrected to a Soll of 11.500,00 € and the corrected statement
+finalized (paid 11.500,00 €, closing 500,00 €); before, 2027 opens and closes at 0,00 € and the difference is nowhere named; after, it opens at
+500,00 € with the line „Anpassung aus Korrekturen früherer Abrechnungen“ of 500,00 € and closes at 500,00 €, while 2026 keeps its
+closing of 0,00 €. The counter-entry and the kept row need statements finalized by older program versions and are covered by the
+guard rows of `backend/tests/test_weg_record_rows.py`, not by a capture.
+
+| Screen (synthetic records on the test database) | 1280 px | 360 px |
+| --- | --- | --- |
+| Jahresabrechnung 2026, Rücklagenbuch after a Rücklagenanteil reversed after its year | [before](docs/assets/design/weg-reserve-ledger-record/before-2026-ledger-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2026-ledger-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2026-ledger-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2026-ledger-360.png) |
+| Jahresabrechnung 2026, „Hausgeld-Abgleich“ with the source note of the paid Hausgeld | [before](docs/assets/design/weg-reserve-ledger-record/before-2026-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2026-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2026-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2026-paid-360.png) |
+| Jahresabrechnung 2027, Rücklagenbuch after a correction of 2025 made after 2026 was finalized | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-360.png) |
+| Jahresabrechnung 2027, „Hausgeld-Abgleich“ with the same source note | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of
