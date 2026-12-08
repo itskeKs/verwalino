@@ -187,14 +187,13 @@ def hausgeld_offer(world):
     assert answer.status_code == 200, world.describe_response()
 
 
-@then('the booking offer holds the seller for January to July and the buyer for August to December at 400 euros each')
+@then('the booking offers the unit once a month with 400 euros, owed by the seller from January to July and by the buyer '
+      'from August to December')
 def offer_follows_the_due_dates(world):
     data = world.data['hausgeld']
-    offered = {}
-    for row in world.response.json():
-        offered.setdefault(row['owner_profile_id'], []).append((row['period_month'], row['amount']))
-    assert offered == {data['owner']['id']: [(month, '400.00') for month in range(1, 8)],
-                       data['buyer']['id']: [(month, '400.00') for month in range(8, 13)]}
+    offered = [(row['unit_id'], row['period_month'], row['amount'], row['debtor_ids']) for row in world.response.json()]
+    assert offered == [(data['unit']['id'], month, '400.00', [data['owner']['id'] if month <= 7 else data['buyer']['id']])
+                       for month in range(1, 13)]
 
 
 @when("the manager reads the unit's ledger from 1 July 2026 to 30 September 2026")

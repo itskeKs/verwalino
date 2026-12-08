@@ -41,7 +41,7 @@ Feature: Monthly Hausgeld follows the resolved calendar day
     When the manager creates an owner notice for the buyer as of 2027-01-15
     Then the notice lists August to December and demands 2000 euros
     When the manager reads the Hausgeld booking offer of the plan
-    Then the booking offer holds the seller for January to July and the buyer for August to December at 400 euros each
+    Then the booking offers the unit once a month with 400 euros, owed by the seller from January to July and by the buyer from August to December
 
   Scenario Outline: The unit ledger distinguishes future Hausgeld from overdue debt
     Given a finalized plan with monthly Hausgeld of 600 euros and due day <day>

@@ -24,12 +24,17 @@ JAN_TO_APR = ['83.34'] * 4
 MAY_TO_DEC = ['83.33'] * 8
 
 
-async def book_months(api, plan, bank, *, owners=None, months=None):
-    """Book the offered months through „Hausgeld buchen“, with the plan's amounts and due dates."""
+async def book_months(api, plan, bank, *, owners=None, months=None, amount=None):
+    """Book the offered months through „Hausgeld buchen“, with the plan's due dates and, without `amount`, its amounts.
+
+    Each offered month of a unit is paid by its debtor `owners` names (any debtor without `owners`); a month none of them
+    owes is left out. The rows are the ones requested: their `owner_profile_id` is the payer."""
     offer = (await api.get(f'/api/economic-plans/{plan}/hausgeld-booking')).json()
-    rows = [{key: row[key] for key in ('owner_profile_id', 'period_year', 'period_month', 'amount', 'value_date')}
-            for row in offer if not row['booked'] and (owners is None or row['owner_profile_id'] in owners)
-            and (months is None or row['period_month'] in months)]
+    rows = [{'unit_id': row['unit_id'], 'owner_profile_id': payer, 'period_year': row['period_year'],
+             'period_month': row['period_month'], 'amount': amount or row['amount'], 'value_date': row['value_date']}
+            for row in offer if not row['booked'] and (months is None or row['period_month'] in months)
+            for payer in [next((owner for owner in row['debtor_ids'] if owners is None or owner in owners), None)]
+            if payer is not None]
     response = await api.post(f'/api/economic-plans/{plan}/hausgeld-booking', json={'bank_account_id': bank, 'rows': rows})
     assert response.status_code == 201, response.text
     return rows
@@ -132,10 +137,16 @@ async def test_co_owners_each_carry_their_own_yearly_reserve_into_the_reserve(cl
     # Anna and Carla own the unit 50 : 50: Hausgeld 6.000,00 € and reserve 500,00 € a year each, 500,00 € a month each, of
     # which 500 / 12 = 41,666... €: 41,67 € for January to August and 41,66 € for September to December, 500,00 € in the year.
     # The ratio of the whole year would give 41,67 € twelve times, 500,04 € for each and 1.000,08 € for the unit.
+    # The booking offers the unit once a month, 1.000,00 €, and the full amount comes from one co-owner (#1126): here each of
+    # them pays his half, Anna 500,00 € of every month first, which leaves 500,00 € of every month open for Carla.
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data, amount='11000.00', reserve='1000.00', co_owner=True)
-    offered = await book_months(api, w['plan'], w['bank'])
-    assert [row['amount'] for row in offered] == ['500.00'] * 24
+    offer = (await api.get(f"/api/economic-plans/{w['plan']}/hausgeld-booking")).json()
+    assert [(row['unit_id'], row['amount']) for row in offer] == [(w['unit'], '1000.00')] * 12
+    first = await book_months(api, w['plan'], w['bank'], owners={w['anna']}, amount='500.00')
+    second = await book_months(api, w['plan'], w['bank'], owners={w['carla']})
+    assert [row['amount'] for row in first + second] == ['500.00'] * 24
+    assert [row['owner_profile_id'] for row in first + second] == [w['anna']] * 12 + [w['carla']] * 12
     ledger = await reserve_ledger(api, w, w['plan'])
     for owner in (w['anna'], w['carla']):
         assert [amount for _, amount in shares(ledger, owner)] == ['41.67'] * 8 + ['41.66'] * 4

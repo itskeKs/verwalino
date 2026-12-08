@@ -378,7 +378,7 @@ export function EconomicPlanDetailPage() {
         </div>
       )}
 
-      {isFinalized && !plan.superseded_by_id && canWrite && <HausgeldBooking plan={plan} ownerLabel={ownerName} />}
+      {isFinalized && !plan.superseded_by_id && canWrite && <HausgeldBooking plan={plan} ownerLabel={ownerName} unitLabel={unitLabel} />}
 
       {!needsRecompute && ownerLines.length > 0 && (
         <div className="card" style={{ marginBottom: "1rem" }}>
