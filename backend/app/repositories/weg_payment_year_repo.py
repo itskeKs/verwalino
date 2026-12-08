@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -41,11 +42,13 @@ def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
 
 def _entries(rows) -> tuple[RecordEntry, ...]:
     """The entries of a frozen `payment_record` (#1062): ids and amounts are strings; a record of m4.18.0 that froze no `out`
-    (#1119) has None, which the placement reads by the split rule where the ledger of its statement agrees."""
+    (#1119) has None, which the placement reads by the split rule where the ledger of its statement agrees; a take-back of m4.19.0
+    may name the statements that credited it (`credited_by`, #1121)."""
     return tuple(RecordEntry(
         uuid.UUID(row["owner_profile_id"]), uuid.UUID(row["movement_id"]) if row["movement_id"] else None, row["type"],
         row["role"], Decimal(row["cash"]), Decimal(row["paid"]), Decimal(row["levy"]),
-        Decimal(row["out"]) if row.get("out") is not None else None) for row in rows or [])
+        Decimal(row["out"]) if row.get("out") is not None else None,
+        tuple(uuid.UUID(statement) for statement in row.get("credited_by") or ())) for row in rows or [])
 
 
 # The rows of a frozen reserve ledger that the parts of a record read (#1119): the planned contribution, the cash rows of the
@@ -205,6 +208,25 @@ class WegPaymentYearRepository:
         except RecordRefusal as refusal:
             draft = await ReserveLedgerRepository(self._session, self._org_id).correction_draft_id(refusal.statement.id)
             raise HTTPException(422, refusal_detail(refusal, draft, refused_type)) from None
+
+    async def takeback_facts(
+        self, stornos: Iterable[uuid.UUID], runs: Iterable[uuid.UUID],
+    ) -> tuple[dict[str, tuple[date, datetime]], dict[str, tuple[date, date]]]:
+        """What the lines of the credits a Storno took back read besides the frozen record (#1121): per Storno the value date of the
+        payment it reverses and its own booking time, per finalized statement its period, both by id as text. A row that the
+        session cannot read is missing; nothing here is derived."""
+        storno_ids, run_ids = list(stornos), list(runs)
+        reversed_payments = {} if not storno_ids else {str(row.id): (row.value_date, row.booked_at) for row in (await self._session.execute(text(
+            "SELECT q.id, p.value_date, q.booked_at FROM payment q "
+            "JOIN payment p ON p.organization_id=q.organization_id AND p.id=q.reverses_id "
+            "WHERE q.organization_id=:org AND q.id = ANY(CAST(:ids AS uuid[]))"),
+            {"org": self._org_id, "ids": storno_ids})).all()}
+        periods = {} if not run_ids else {str(row.id): (row.period_start, row.period_end) for row in (await self._session.execute(text(
+            "SELECT r.id, r.period_start, r.period_end FROM settlement_run r "
+            "WHERE r.organization_id=:org AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' "
+            "AND r.id = ANY(CAST(:ids AS uuid[]))"),
+            {"org": self._org_id, "ids": run_ids})).all()}
+        return reversed_payments, periods
 
     async def statements(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, mandate_id: uuid.UUID | None,

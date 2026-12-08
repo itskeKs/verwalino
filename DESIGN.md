@@ -2874,6 +2874,33 @@ guard rows of `backend/tests/test_weg_record_rows.py`, not by a capture.
 | Jahresabrechnung 2027, „Hausgeld-Abgleich“ with the same source note | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-360.png) |
 | Vermögensbericht 2027 without Jahresabrechnung, „Vermögensaufstellung“ after the same correction of 2025 | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-360.png) |
 
+### WEG annual statement: the credits a Storno took back (#1121)
+
+From engine `m4.19.0` the statement of the year in which a Storno was booked says which credit it took back and which statement
+had credited it. The owner's „Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and before the special levy
+note, one paragraph and one list of the existing paragraph and list styles: „Zurückgenommene Gutschriften: Eine Zahlung, die eine
+abgeschlossene Abrechnung gutgeschrieben hat und die danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno
+gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.“ and per credit taken back one line:
+„Hausgeld, Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026,
+zurückgenommen 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the payment
+that was reversed; the periods are those of the statements that credited it (one: „in der Abrechnung A“, several:
+„in den Abrechnungen A und B“ or „A, B und C“, in period order, and no clause where none can be read); „storniert am“ is the
+Berlin day of the Storno; the amount is what the Storno took back (what the credited year took of a Rücklagenanteil, the levy of a
+Sonderumlage), always shown without a minus sign. The figures of the balance block are the ones the existing rows show: the take-back
+is part of „Hausgeld gezahlt“ (or „Sonderumlage gezahlt“). The paragraph and the list are shown only for an owner who has a
+take-back that names the statement that credited it, so a statement finalized by an earlier engine looks as it did. The PDF carries
+the same paragraph and list in the same place, with the amount as „600,00 EUR“. No new component, row or colour: the lines wrap
+inside the section and need no horizontal scrolling at 360 px. The captures use synthetic data on the test database: Anna Berg with a
+Hausgeld-Soll of 7.200,00 € in both years, twelve payments of 600,00 € for the last year (finalized), 1.200,00 € received at the
+start of this year and the December payment returned by a Storno of this year. Before: „Hausgeld gezahlt“ 600,00 € and no paragraph
+(the credit of 7.200,00 € of the last year stays, and nothing says which payment was taken back); after: 600,00 €, the paragraph and
+the line of the December payment.
+
+| WEG: the statement names the credit a Storno took back | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
+| After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of
