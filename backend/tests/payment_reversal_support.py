@@ -6,7 +6,7 @@ import pytest
 
 @pytest.fixture
 def payment_clock(monkeypatch):
-    """Return a setter for the instant PaymentService reads as "now" (UTC, ISO text)."""
+    """Return a setter for the instant PaymentService reads as "now" (ISO text: UTC, or with an offset such as +01:00)."""
     from app.services import payment_service
 
     now = {"at": real_datetime.now(timezone.utc)}
@@ -19,7 +19,8 @@ def payment_clock(monkeypatch):
     monkeypatch.setattr(payment_service, "datetime", Clock)
 
     def set_clock(iso: str) -> None:
-        now["at"] = real_datetime.fromisoformat(iso).replace(tzinfo=timezone.utc)
+        moment = real_datetime.fromisoformat(iso)
+        now["at"] = moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
     return set_clock
 

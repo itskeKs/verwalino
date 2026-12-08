@@ -23,10 +23,11 @@ the pure engine (which only knows retention dates).
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
 
+from app.engine.booking_day import booking_date
 from app.engine.dsgvo import (
     RetentionBinding,
     decide_deletion,
@@ -47,7 +48,7 @@ class DsgvoService:
     async def status(self, person_id: uuid.UUID) -> dict:
         """Read-only preview: current DSGVO state + what an erasure would do."""
         person = await self._require_person(person_id)
-        ref = date.today()
+        ref = booking_date(datetime.now(timezone.utc))
         has_active = await self._has_active_relationship(person_id, ref)
         bindings = await self._gather_bindings(person_id)
         decision = decide_deletion(bindings, ref)
@@ -63,7 +64,7 @@ class DsgvoService:
         from sqlalchemy import text
         person = await self._require_person(person_id)
         bindings = await self._gather_bindings(person_id)
-        decision = decide_deletion(bindings, date.today())
+        decision = decide_deletion(bindings, booking_date(datetime.now(timezone.utc)))
         outcome = await self._session.scalar(text('SELECT apply_person_privacy(:org,:person,:command)'),
             {'org': self._org_id, 'person': person_id, 'command': command})
         errors = {

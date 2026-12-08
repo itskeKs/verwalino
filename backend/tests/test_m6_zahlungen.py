@@ -2185,8 +2185,16 @@ class TestPaymentAPI:
         [
             pytest.param("2026-05-01", "2026-11-08T09:00:00", "2034-12-31", "2034-12-31", id="same-year"),
             pytest.param("2028-02-01", "2026-11-08T09:00:00", "2036-12-31", "2036-12-31", id="future-value-date"),
-            pytest.param("2016-03-15", "2026-12-31T23:59:59", "2024-12-31", "2034-12-31", id="last-second-of-year"),
-            pytest.param("2016-03-15", "2027-01-01T00:00:00", "2024-12-31", "2035-12-31", id="first-second-of-next-year"),
+            # The booking year is the year of the booking day in Europe/Berlin (#749): +01:00 is German winter time, so
+            # 2027-01-01 00:30+01:00 is 2026-12-31 23:30 UTC and already counts in 2027.
+            pytest.param("2016-03-15", "2026-12-31T23:59:59+01:00", "2024-12-31", "2034-12-31", id="last-second-of-year-berlin"),
+            pytest.param("2016-03-15", "2026-12-31T23:30:00+01:00", "2024-12-31", "2034-12-31", id="half-past-eleven-on-new-years-eve-berlin"),
+            pytest.param("2016-03-15", "2027-01-01T00:00:00+01:00", "2024-12-31", "2035-12-31", id="first-second-of-next-year-berlin"),
+            pytest.param("2016-03-15", "2027-01-01T00:30:00+01:00", "2024-12-31", "2035-12-31", id="half-past-midnight-on-new-year-berlin"),
+            pytest.param("2016-03-15", "2026-12-31T23:30:00", "2024-12-31", "2035-12-31", id="half-past-eleven-utc-is-half-past-midnight-berlin"),
+            pytest.param("2016-03-15", "2026-12-31T23:59:59", "2024-12-31", "2035-12-31", id="last-second-of-year-utc"),
+            pytest.param("2016-03-15", "2026-12-31T22:59:59", "2024-12-31", "2034-12-31", id="last-second-of-year-in-berlin-as-utc"),
+            pytest.param("2016-03-15", "2027-01-01T00:00:00", "2024-12-31", "2035-12-31", id="first-second-of-next-year-utc"),
             pytest.param("2026-12-31", "2027-01-01T00:00:00", "2034-12-31", "2035-12-31", id="value-date-in-the-year-before"),
         ],
     )

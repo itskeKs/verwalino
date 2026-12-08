@@ -13,7 +13,7 @@ import re
 import sys
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formatdate
 from uuid import UUID
@@ -22,6 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.core.config import settings
+from app.engine.booking_day import booking_date
 from app.mail import render_mail
 from app.mail.contexts import OperatorNotice
 from app.services import mail_service
@@ -49,7 +50,7 @@ def validate(notice_id: str, subprocessor: str, effective_date: date) -> None:
         raise RuntimeError("Notice id must be 4-64 lowercase letters, digits and dashes")
     if not subprocessor or len(subprocessor) > 200:
         raise RuntimeError("Sub-processor name is required (at most 200 characters)")
-    if effective_date < date.today() + timedelta(days=NOTICE_ADVANCE_DAYS):
+    if effective_date < booking_date(datetime.now(timezone.utc)) + timedelta(days=NOTICE_ADVANCE_DAYS):
         raise RuntimeError(f"Effective date must be at least {NOTICE_ADVANCE_DAYS} days after sending")
 
 
@@ -84,7 +85,7 @@ def notice_mail(*, subprocessor: str, effective_date: date, objection_deadline: 
 async def run(*, notice_id: str, subprocessor: str, effective_date: date,
               dry_run: bool = False, organization_ids=None) -> NoticeResult:
     validate(notice_id, subprocessor, effective_date)
-    objection_deadline = date.today() + timedelta(days=OBJECTION_DAYS)
+    objection_deadline = booking_date(datetime.now(timezone.utc)) + timedelta(days=OBJECTION_DAYS)
     engine = create_async_engine(settings.database_url_migrator)
     result = NoticeResult(notice_id=notice_id, dry_run=dry_run)
     try:
