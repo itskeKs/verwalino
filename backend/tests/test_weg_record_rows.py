@@ -25,10 +25,11 @@ D = __import__("decimal").Decimal
 CASES = [row for row in ROWS if row.c]
 OLDER = Path(__file__).with_name("weg_older")
 # The rows the application can run through its API: one owner (a second one needs a sale of the unit, which these rows do not
-# make) who holds the unit, and a plan that is not corrected afterwards; a statement of an older engine is loaded from the
+# make) who holds the unit, no withdrawal (it needs a Kostenbeleg and a Beschluss; `test_reserve_ledger.py` books them), and a
+# plan that is not corrected afterwards; a statement of an older engine is loaded from the
 # fixture that the code that froze it generated (`tests/weg_older`).
 API_ROWS = [row for row in CASES if not any(
-    event[0] == "pay" and (event[6].get("owner") == "b") for event in row.events)
+    event[0] == "pay" and (event[6].get("owner") == "b" or event[2] == "W") for event in row.events)
     and not row.soll_cor and not row.former and (not row.older or (OLDER / f"{row.id}.json").exists())]
 
 
@@ -137,6 +138,50 @@ def check(world, shows) -> None:
             # a record that `main` froze (m4.18.0) holds no `out`
             got = (str(e.paid), str(e.levy), str(e.out) if e.out is not None else expected[2])
             assert expected == got, (show.year, show.idx, name, "paid, levy, out")
+        if show.ledger is not None or show.opening is not None or show.closing is not None or show.corrections is not None:
+            rows, opening, closing, corrections = ledger_in_memory(world, show)
+            assert rows is not None or show.ledger is None, (show.year, show.idx, "an older ledger has no rows of the new engine")
+            check_ledger(show, rows or [], {str(k): v for k, v in world.names().items()}, owner, opening, closing, corrections)
+
+
+def ledger_tags(rows, names, owner) -> dict:
+    """The rows of a reserve ledger of the new engine as the table writes them (`Show.ledger`): the owner's rows and the
+    withdrawals, by tag, each with its effect on the reserve; rows of 0,00 and the planned rows left out."""
+    # the structured markers of the rows, written out (the table names them, the code under test does not decide them)
+    SPLIT_RESERVE, PINNED, COUNTER, KEPT = "SPLIT_RESERVE", "PINNED", "COUNTER", "KEPT"
+    found: dict = {}
+    for row in rows:
+        if row["kind"] in ("PLANNED", "OVERRIDE") or row.get("owner_profile_id") not in (None, str(owner)):
+            continue
+        amount = D(row["amount"]) * (-1 if row["kind"] == "WITHDRAWAL" else 1)
+        if row.get("payment_id"):
+            tag = ("unassigned:" if row["kind"] == "UNASSIGNED" else "") + names.get(row["payment_id"], row["payment_id"])
+        else:
+            prefix = {SPLIT_RESERVE: "split", PINNED: "pinned:", COUNTER: "counter:", KEPT: "kept:"}.get(row.get("correction"), "other:")
+            tag = prefix + (names.get(row["movement_id"], row["movement_id"]) if row.get("movement_id") else "")
+        found[tag] = found.get(tag, D("0.00")) + amount
+    return {tag: str(amount) for tag, amount in found.items() if amount}
+
+
+def check_ledger(show, rows, names, owner, opening, closing, corrections) -> None:
+    where = f"{show.year}{show.idx or ''}"
+    if show.ledger is not None:
+        assert ledger_tags(rows, names, owner) == show.ledger, (where, "ledger")
+    for name, got, want in (("opening", opening, show.opening), ("closing", closing, show.closing),
+                            ("opening_corrections", corrections, show.corrections)):
+        if want is not None:
+            assert str(got) == want, (where, name, str(got))
+
+
+def ledger_in_memory(world, show):
+    """(rows, opening, closing, opening_corrections) of the reserve ledger of what the show names; rows None for an older ledger."""
+    if show.live:
+        ledger, rows, corrections = world.compute_ledger(show.year)
+        return rows, ledger.opening, ledger.closing, corrections
+    members = world.chains[show.year]
+    statement = (members[show.idx] if show.idx is not None else world.standing(show.year)).statement
+    return (world.ledger_rows.get(statement.id), statement.ledger.opening, statement.ledger.closing,
+            world.corrections.get(statement.id))
 
 
 def parts_of(show, name, kind, cash):
@@ -159,7 +204,7 @@ def test_the_guard_row_on_the_in_memory_property(row):
         from app.engine.payment_placement import RecordRefusal
 
         with pytest.raises(RecordRefusal) as refusal:
-            world.compute(year)
+            world.compute_ledger(year)
         assert (refusal.value.code, refusal.value.statement.period_start.year) == (code, named)
         assert not reason or refusal.value.reason == reason[0], (refusal.value.reason, reason)
         for event in stages[number]:
@@ -208,8 +253,8 @@ async def _plan(api, w, year, amount, reserve="0.00"):
 
 def load_older(run, fixture, anna, payments):
     """Write what an older engine froze into the statement finalized now, as older data holds it: its version, its figures, the
-    record only where that engine froze one, the key of the transition (the immutability trigger of ADR 0003 is off for the
-    write, as for any frozen run)."""
+    record only where that engine froze one, the reserve ledger that its own tree booked (rows and balances), the key of the
+    transition (the immutability trigger of ADR 0003 is off for the write, as for any frozen run)."""
     paid, levy = fixture["payload"]["paid"]["o"], fixture["payload"].get("levy_paid", {}).get("o")
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute("ALTER TABLE settlement_run DISABLE TRIGGER USER")
@@ -222,16 +267,16 @@ def load_older(run, fixture, anna, payments):
             inputs["payment_record"] = [
                 {"owner_profile_id": anna, "movement_id": payments[e["payment"]] if e["payment"] else None, "type": e["type"],
                  "role": e["role"], "cash": e["cash"], "paid": e["paid"], "levy": e["levy"]} for e in fixture["payload"]["record"]]
-        if "ledger" in fixture["payload"]:     # the rows the ledger of that engine booked (v0.4.0: no split correction, #1119)
+        if "ledger" in fixture["payload"]:     # what the ledger of that engine booked, its rows and its balances (#1119, #1120)
             rows = [{**{k: v for k, v in e.items() if k not in ("owner", "owner_profile_id", "payment", "bank_account_id")},
                      **({"payment_id": payments[e["payment"]]} if e.get("payment") else {}),
                      **({"owner_profile_id": anna} if e.get("owner") else {})}
                     for e in fixture["payload"]["ledger"]]
-            ledger = payload["reserve_ledger"]
-            contributions = sum((D(e["amount"]) for e in rows if e["kind"] == "CONTRIBUTION"), D("0.00"))
-            ledger["entries"] = rows
-            ledger["contributions_total"] = str(contributions)
-            ledger["closing_balance"] = str(D(ledger["opening_balance"]) + contributions)
+            balances = fixture["payload"]["ledger_balances"]
+            payload["reserve_ledger"].update(
+                entries=rows, opening_balance=balances["opening"], closing_balance=balances["closing"],
+                contributions_total=balances["contributions_total"], withdrawals_total=balances["withdrawals_total"],
+                late_cash_total=balances["late_cash_total"])
         inputs.pop("payment_transition", None)
         inputs.pop("levy_paid", None)
         for row in inputs["paid_advances"]:
@@ -365,6 +410,7 @@ class Property:
                    if e["movement_id"] in self.names and e["owner_profile_id"] == anna}
         paid = next((row["paid_total"] for row in inputs["paid_advances"] if row["owner_profile_id"] == anna), "0.00")
         levy = next((row["paid_total"] for row in inputs.get("levy_paid", []) if row["owner_profile_id"] == anna), "0.00")
+        self.shown_run = run
         return entries, paid, levy
 
 
@@ -381,9 +427,12 @@ async def test_the_guard_rows_through_the_api(client_a_admin, seed_data, clock, 
     for number, (year, code, named, *reason) in enumerate(row.refuses):   # a statement that cannot be built on an older one refuses, naming it
         run = await house.draft(year)
         response = await api.post(f"/api/weg-settlements/{run}/compute", json={"paid_advances": []})
+        if response.status_code == 422 and response.json()["detail"].get("code") == "financial_inputs_incomplete":
+            # the record computes and asks for the coverage first; its reserve ledger refuses (R2, R3 of #1120)
+            response = await api.get(f"/api/weg-settlements/{run}/reserve-ledger")
         assert response.status_code == 422, response.text
         detail = response.json()["detail"]
-        assert (detail["code"], detail["previous_period_start"]) == (code, f"{named}-01-01")
+        assert (detail["code"], detail.get("previous_period_start")) == (code, f"{named}-01-01"), detail
         if reason:
             from app.engine.payment_refusals import REASONS
 
@@ -440,6 +489,10 @@ async def check_show(house, show):
     for name, e in entries.items():
         expected = parts_of(show, name, e["type"], e["cash"])
         assert expected == (e["paid"], e["levy"], e.get("out", expected[2])), (show.year, show.idx, name, "paid, levy, out")
+    if show.ledger is not None or show.opening is not None or show.closing is not None or show.corrections is not None:
+        ledger = _payload(house.shown_run)[0]["reserve_ledger"]      # what the statement froze, or the draft computed (#1120)
+        check_ledger(show, ledger["entries"], house.names, house.w["anna"], ledger["opening_balance"], ledger["closing_balance"],
+                     ledger.get("opening_corrections", "0.00"))
 
 
 @pytest.mark.asyncio

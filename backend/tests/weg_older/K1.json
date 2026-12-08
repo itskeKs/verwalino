@@ -17,6 +17,13 @@
      "payment": "sh"
     }
    ],
+   "ledger_balances": {
+    "closing": "400.00",
+    "contributions_total": "400.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
    "paid": {
     "b": "0.00",
     "o": "0.00"
@@ -41,6 +48,25 @@
   "generated_by": "c9400a36",
   "index": 0,
   "payload": {
+   "ledger": [
+    {
+     "amount": "-400.00",
+     "component": "CONTRIBUTION",
+     "correction": "SPLIT_RESERVE",
+     "date": "2026-12-31",
+     "kind": "LATE_CASH",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "reason": "R\u00fccklagenanteil in der Abrechnung dem Eigent\u00fcmer ohne Einheit gutgeschrieben"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "0.00",
+    "contributions_total": "0.00",
+    "late_cash_total": "-400.00",
+    "opening": "400.00",
+    "withdrawals_total": "0.00"
+   },
    "paid": {
     "b": "0.00",
     "o": "400.00"

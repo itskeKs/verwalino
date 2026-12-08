@@ -80,12 +80,6 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             EconomicPlan.period_start == run.period_start, EconomicPlan.period_end == run.period_end)
             .order_by(EconomicPlan.id))).all())
 
-    async def cash_plan(self, run, when):
-        return await self._session.scalar(select(EconomicPlan).where(
-            EconomicPlan.organization_id == self._org_id,
-            EconomicPlan.id == func.reserve_cash_plan(self._org_id, run.property_id,
-                run.period_start, run.period_end, run.economic_plan_id, when)))
-
     async def payment_plans(self, payment):
         return list((await self._session.scalars(select(EconomicPlan).where(
             EconomicPlan.organization_id == self._org_id, EconomicPlan.property_id == payment.property_id,
@@ -126,28 +120,58 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
             result.setdefault(payment, set()).add(str(unit))
         return result
 
-    async def finalized(self, run):
-        """The standing statements of the property up to the run's period end, each with its accounting scope (#1067).
+    async def finalized(self, run, guard_end=None):
+        """The standing statements of the property, each with its accounting scope (#1067), any period: the ledger of the
+        record reads what the later ones list too (#1120).
 
         A statement stands while its correction is a draft (`weg_statement_chain.standing`), and of two chains of one
-        period in one scope only the one finalized first counts (`weg_statement_chain.counting`).
+        period in one scope only the one finalized first counts (`weg_statement_chain.counting`). The actor must be able to
+        read the history up to `guard_end` (default: the run's period end); the caller keeps what belongs to its reserve.
         """
         # Prior-year scopes need their own live read grant, independently of the
         # selected computation scope. The narrow DB helper fails on hidden history.
         previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
         await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
         await self._session.execute(text('SELECT reserve_history_access(:org,:property,:end)'),
-            {'org': self._org_id, 'property': run.property_id, 'end': run.period_end})
+            {'org': self._org_id, 'property': run.property_id, 'end': guard_end or run.period_end})
         rows = list((await self._session.execute(select(SettlementRun, AccountingScope)
             .outerjoin(AccountingScopeBinding, (AccountingScopeBinding.organization_id == SettlementRun.organization_id)
                        & (AccountingScopeBinding.settlement_run_id == SettlementRun.id))
             .outerjoin(AccountingScope, (AccountingScope.organization_id == SettlementRun.organization_id)
                        & (AccountingScope.id == AccountingScopeBinding.scope_id)).where(
             SettlementRun.organization_id == self._org_id, SettlementRun.property_id == run.property_id,
-            standing(), counting(), SettlementRun.period_end <= run.period_end)
+            standing(), counting())
             .order_by(SettlementRun.period_end.desc(), SettlementRun.run_type.desc(), SettlementRun.id))).all())
         await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
         return rows
+
+    async def chain_members(self, run_ids):
+        """The finalized members of the chain of each run, oldest first: {run id: [(finalized_at, created_at, closing balance,
+        the run)]} (#1120: the root a late withdrawal is measured against, the member that stood when a later year was
+        finalized). A run's predecessor is the run whose `superseded_by_id` names it."""
+        ids = list(run_ids)
+        if not ids:
+            return {}
+        previous = await self._session.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
+        await self._session.execute(text("SELECT set_config('app.current_scope_id','',true)"))
+        try:
+            found = (await self._session.execute(text(
+                "WITH RECURSIVE chain(head, id) AS ("
+                "  SELECT r.id, r.id FROM settlement_run r WHERE r.organization_id=:org AND r.id = ANY(:ids)"
+                "  UNION SELECT c.head, p.id FROM chain c JOIN settlement_run p"
+                "    ON p.organization_id=:org AND p.superseded_by_id=c.id) "
+                "SELECT c.head, r.id FROM chain c JOIN settlement_run r ON r.organization_id=:org AND r.id=c.id "
+                "WHERE r.status='finalized'"), {'org': self._org_id, 'ids': ids})).all()
+            runs = {run.id: run for run in (await self._session.scalars(select(SettlementRun).where(
+                SettlementRun.organization_id == self._org_id, SettlementRun.id.in_({row.id for row in found})))).all()}
+        finally:
+            await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
+        members = {}
+        for head, member in found:
+            run = runs.get(member)
+            if run is not None:
+                members.setdefault(head, []).append(run)
+        return {head: sorted(chain, key=lambda r: (r.finalized_at, str(r.id))) for head, chain in members.items()}
 
     async def correction_draft_id(self, statement_id):
         """The correction draft of the standing statement `statement_id`, None where it has none (`weg_statement_chain`, #1117).
@@ -259,22 +283,58 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         numbers = {c['unit_id']: c['unit_number'] for c in cells}
         return [{**row, 'unit_number': numbers[row['unit_id']]} for row in rows]
 
-    async def hausgeld_share(self, amount, units, plan, payment=None):
-        """The reserve part of a Hausgeld payment: its amount times the units' reserve over their Hausgeld, rounded once.
+    async def hausgeld_share(self, amount, units, plan):
+        """The reserve part of an amount of Hausgeld of `units` by the ratio of the whole year of `plan`: the amount times the units'
+        reserve over their Hausgeld, rounded once (None where the units have no Hausgeld in the plan)."""
+        planned, owners = await self.plan_cells(plan), plan.snapshot_payload['result']['owners']
+        return await self._session.scalar(text('SELECT reserve_hausgeld_share(:amount,:units,CAST(:planned AS jsonb),CAST(:owners AS jsonb))'),
+            {'amount': amount, 'units': list(units), 'planned': json.dumps(planned), 'owners': json.dumps(owners)})
 
-        A payment that is exactly an instalment of the plan carries the plan's reserve instalment of the month it pays
-        (#1156), so that twelve instalments carry the yearly reserve to the cent; every other amount, and a call without
-        the payment, the ratio of the whole year.
+    async def hausgeld_shares(self, plan, items):
+        """The reserve part of each Hausgeld payment of one plan, `items` being (payment, signed amount, units): {payment id: share}.
+
+        A payment that is exactly an instalment of the plan carries the plan's reserve instalment of the month it pays (#1156), so
+        that twelve instalments carry the yearly reserve to the cent; every other amount the ratio of the whole year
+        (`hausgeld_share`). The plan's cells are read once and the ratios are evaluated by the same SQL function in one statement,
+        so the cost is the plan's, not the payments' (a Rücklagenbuch of 15 years reads thousands of payments, #1120).
         """
         planned, owners = await self.plan_cells(plan), plan.snapshot_payload['result']['owners']
-        if payment is not None:
+        shares, ratio = {}, []
+        for payment, amount, units in items:
             exact = hausgeld_instalment_reserve(
                 amount, str(payment.owner_profile_id), set(units), planned, owners, plan.period_start, plan.period_end,
                 *hausgeld_paid_month(payment.period_year, payment.period_month, payment.value_date))
-            if exact is not None:
-                return exact
-        return await self._session.scalar(text('SELECT reserve_hausgeld_share(:amount,:units,CAST(:planned AS jsonb),CAST(:owners AS jsonb))'),
-            {'amount': amount, 'units': list(units), 'planned': json.dumps(planned), 'owners': json.dumps(owners)})
+            if exact is None:
+                ratio.append({'key': str(payment.id), 'amount': str(amount), 'units': sorted(units)})
+            else:
+                shares[payment.id] = exact
+        if ratio:
+            rows = await self._session.execute(text(
+                'SELECT x.key, reserve_hausgeld_share(x.amount, ARRAY(SELECT jsonb_array_elements_text(x.units)),'
+                ' CAST(:planned AS jsonb), CAST(:owners AS jsonb))'
+                ' FROM jsonb_to_recordset(CAST(:items AS jsonb)) AS x(key text, amount numeric, units jsonb)'),
+                {'items': json.dumps(ratio), 'planned': json.dumps(planned), 'owners': json.dumps(owners)})
+            by_key = {str(payment.id): payment.id for payment, _, _ in items}
+            shares.update({by_key[key]: share for key, share in rows})
+        return shares
+
+    async def cash_plans_on(self, run, days):
+        """The plan `reserve_cash_plan` picks for each date of `days` for the draft `run`: {date: plan, None where there is none}.
+
+        The SQL function `reserve_cash_plan` (the one the database guards use) is asked for all dates in one statement and the
+        plans are read by id in a second, so the cost is one pair, not one per payment.
+        """
+        if not days:
+            return {}
+        rows = (await self._session.execute(text(
+            'SELECT t.d, reserve_cash_plan(:org,:property,:starts,:ends,CAST(:selected AS uuid),t.d)'
+            ' FROM unnest(CAST(:days AS date[])) AS t(d)'),
+            {'org': self._org_id, 'property': run.property_id, 'starts': run.period_start, 'ends': run.period_end,
+             'selected': run.economic_plan_id, 'days': sorted(days)})).all()
+        ids = {plan_id for _, plan_id in rows if plan_id}
+        plans = {plan.id: plan for plan in (await self._session.scalars(select(EconomicPlan).where(
+            EconomicPlan.organization_id == self._org_id, EconomicPlan.id.in_(ids)))).all()} if ids else {}
+        return {day: plans.get(plan_id) for day, plan_id in rows}
 
     async def unit(self, run, unit_id):
         return await self._session.scalar(select(Unit).where(Unit.organization_id == self._org_id,

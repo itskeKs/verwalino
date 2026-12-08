@@ -397,7 +397,8 @@ def value_date_browser(browser_world, weg_balance):
                 row = region.locator('dl > div').filter(has=b.page.get_by_text(label, exact=True))
                 await expect(row).to_have_text(re.compile(rf'^{re.escape(label)}\s*{re.escape(value)}\s*€\s*$'))
                 assert await row.evaluate('(el) => el.scrollWidth <= el.clientWidth')
-            await expect(region).to_contain_text('nach Wertstellung')
+            # the source note of a statement of m4.19.0 (#1120): payments with their value date in the period count
+            await expect(region).to_contain_text('mit Wertstellung im Abrechnungszeitraum')
             await expect(region).not_to_contain_text('Periodenzuordnung')
             assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     b.run(check())

@@ -1,0 +1,164 @@
+[
+ {
+  "correction_draft_before": "2026-02-01",
+  "engine_version": "m4.17.0",
+  "finalized_at": "2026-01-20T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 0,
+  "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-06-01",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "hg"
+    },
+    {
+     "amount": "1000.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-11-20",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "sh"
+    },
+    {
+     "amount": "-1000.00",
+     "correction": "SPLIT_RESERVE",
+     "date": "2025-12-31",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "reason": "R\u00fccklagenanteil bereits im Hausgeld-Soll enthalten"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "0.00",
+    "contributions_total": "0.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "Q3a",
+  "superseded_by_id": null,
+  "year": 2025
+ },
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.17.0",
+  "finalized_at": "2026-12-20T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 0,
+  "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-03-01",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "hg26"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "0.00",
+    "contributions_total": "0.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2026-01-01",
+   "2026-12-31"
+  ],
+  "row": "Q3a",
+  "superseded_by_id": null,
+  "year": 2026
+ },
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.17.0",
+  "finalized_at": "2027-01-05T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 1,
+  "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-06-01",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "hg"
+    },
+    {
+     "amount": "1000.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-11-20",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "sh"
+    },
+    {
+     "amount": "-500.00",
+     "correction": "SPLIT_RESERVE",
+     "date": "2025-12-31",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "reason": "R\u00fccklagenanteil bereits im Hausgeld-Soll enthalten"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "500.00",
+    "contributions_total": "500.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
+   "paid": {
+    "b": "0.00",
+    "o": "11500.00"
+   },
+   "plan_soll": {
+    "b": "11500.00",
+    "o": "11500.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "Q3a",
+  "superseded_by_id": null,
+  "year": 2025
+ }
+]

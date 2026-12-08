@@ -413,3 +413,48 @@ it('labels the counter-entry of each component and marks the taken-back original
   expect(screen.getAllByText('Zurückgenommen')).toHaveLength(2);
   expect(screen.queryByRole('button', { name: /Korrektur (zurücknehmen|ändern)/ })).not.toBeInTheDocument();
 });
+
+it.each([['500.00', true], ['0.00', false], [undefined, false]])(
+  'names the part of the opening that comes from corrections of earlier statements right after the opening: %s', async (opening_corrections, shown) => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, opening_balance: '500.00', closing_balance: '1500.00',
+      ...(opening_corrections ? { opening_corrections } : {}) })));
+    render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="finalized" onChanged={() => {}} />);
+    await screen.findByText('Anfangsbestand');
+    const line = screen.queryByText('Anpassung aus Korrekturen früherer Abrechnungen');
+    if (!shown) { expect(line).not.toBeInTheDocument(); return; }
+    const labels = [...document.querySelectorAll('dl dt')].map(term => term.textContent);
+    expect(labels.indexOf('Anpassung aus Korrekturen früherer Abrechnungen')).toBe(labels.indexOf('Anfangsbestand') + 1);
+    expect(line!.nextElementSibling).toHaveTextContent('500,00 €');
+  });
+
+it('labels a pinned, a counter and a kept row with their reason and says the reason once', async () => {
+  const late = { kind: 'LATE_CASH', component: 'CONTRIBUTION', owner_name: 'Änne Groß' };
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { ...late, correction: 'PINNED', movement_id: 'storno-1', date: '2026-12-31', amount: '1000.00',
+      reason: 'Rücklagenanteil zurückgenommen (Zahlung vom 20.11.2025)' },
+    { ...late, correction: 'COUNTER', movement_id: 'late-1', date: '2026-12-31', amount: '600.00', row_period_end: '2025-12-31',
+      reason: 'Gegenbuchung der nachträglichen Rücklagenbuchung der Abrechnung 01.01.2025 bis 31.12.2025' },
+    { ...late, correction: 'KEPT', movement_id: 'late-2', date: '2026-12-31', amount: '-300.00',
+      reason: 'Rücklagenanteil bereits im Hausgeld-Soll enthalten' },
+    { ...late, correction: 'SPLIT_RESERVE', date: '2026-12-31', amount: '-100.00',
+      reason: 'Rücklagenanteil bereits im Hausgeld-Soll enthalten' },
+  ] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="finalized" onChanged={() => {}} />);
+  const rows = (await screen.findAllByRole('row')).slice(1);
+  expect(rows).toHaveLength(4);
+  const cell = (row: HTMLElement) => row.querySelectorAll('td')[1];
+  const generic = 'Nachträgliche Buchungen zum abgeschlossenen Jahr · Gebuchte Zuführung';
+  for (const [row, reason, amount] of [
+    [rows[0], 'Rücklagenanteil zurückgenommen (Zahlung vom 20.11.2025)', '1.000,00 €'],
+    [rows[1], 'Gegenbuchung der nachträglichen Rücklagenbuchung der Abrechnung 01.01.2025 bis 31.12.2025', '600,00 €'],
+    [rows[2], 'Rücklagenanteil bereits im Hausgeld-Soll enthalten', '-300,00 €'],
+  ] as const) {
+    expect(cell(row).textContent!.startsWith(reason)).toBe(true);
+    expect(cell(row).textContent!.split(reason)).toHaveLength(2);
+    expect(cell(row)).not.toHaveTextContent(generic);
+    expect(cell(row)).toHaveTextContent('Eigentümer: Änne Groß');
+    expect(row.querySelectorAll('td')[2]).toHaveTextContent(amount);
+  }
+  expect(cell(rows[3])).toHaveTextContent(generic);
+  expect(cell(rows[3]).textContent!.split('Rücklagenanteil bereits im Hausgeld-Soll enthalten')).toHaveLength(2);
+});

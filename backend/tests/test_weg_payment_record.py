@@ -64,7 +64,7 @@ async def test_a_finalized_payload_holds_the_record_and_its_sums_are_the_frozen_
     await _finalize_statement(api, run)
 
     inputs, sha, engine = _frozen(run)
-    assert engine == 'm4.18.0'
+    assert engine == 'm4.19.0'
     # By hand: Hausgeld 11.500 received; the duplicate and its Storno net to nothing; of the reserve shares (600 and 400)
     # only the 500 the Hausgeld left unpaid of the Soll 12.000 count, the earlier share takes them; the levy 800.
     assert _summary(inputs) == [

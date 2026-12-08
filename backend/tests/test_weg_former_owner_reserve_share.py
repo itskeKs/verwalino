@@ -16,9 +16,9 @@ money credited to the payers and the money the reserve keeps add up to the bank 
 """
 from __future__ import annotations
 
-import asyncio
 import random
 import uuid
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -28,12 +28,15 @@ import pytest
 from sqlalchemy import text
 
 from app.engine.payment_record import build_payment_record
+from app.engine.reserve_ledger import Booked, record_ledger, reserve_totals
+from app.repositories.weg_payment_year_repo import PreviousStatement, ledger_facts, reserve_cash_of
+from app.services.payment_service import dated_plan_soll
 from tests.test_m4_weg import (
     HV, RN, SYNC_URL, _book_payment, _compute_statement, _derived, _draft_run, _figures, _finalize_statement,
     _has_no_cost_share, _next_statement_run, _owner_payment, _roster, _sell_unit, _single_unit_weg,
 )
 from tests.test_weg_payment_transition import (
-    AFTER, BEFORE, OWNER, Y, _finalized_2025, _frozen, _frozen_paid, _received, _row, _rows, _service, _storno,
+    AFTER, BEFORE, FINALIZED, OWNER, Y, _finalized_2025, _frozen, _frozen_paid, _received, _row, _rows, _storno,
     freeze_as_assigned_month_engine, has_payments_to_settle,
 )
 
@@ -65,10 +68,11 @@ def _credit(rows, *, reserve_in_full, plan_soll=None, previous=None, period=YEAR
                                 unit_owners={OWNER: not reserve_in_full}).paid(OWNER)
 
 
-def _ledger_credit(rows, *, previous=None, period=YEAR_2026):
-    """What the reserve ledger takes out of the reserve for the payer (`derive_reserve_credited_in_full`)."""
-    credited, _ = asyncio.run(_service(rows).derive_reserve_credited_in_full(OWNER, *period, property_id=uuid.uuid4(), previous=previous))
-    return credited
+def _taken_out(ledger, owner=OWNER):
+    """What the reserve ledger takes out of the reserve for the owner's credits: minus his split rows and the rows of the entries
+    that take a credit back (`correction` `SPLIT_RESERVE` and `PINNED`); the cash, counter and kept rows are not part of it."""
+    return -sum((Decimal(row['amount']) for row in ledger['entries'] if row.get('owner_profile_id') == str(owner)
+                 and row.get('correction') in ('SPLIT_RESERVE', 'PINNED')), Decimal('0.00'))
 
 
 # (payments, what the payer without a unit is credited, what a payer with a unit but without a Soll is credited): by hand.
@@ -177,76 +181,79 @@ def test_the_transition_of_a_year_counted_by_the_assigned_month_leaves_a_payer_w
     previous = _frozen(frozen_paid, plan_soll='6000.00')
     assert _credit(rows, reserve_in_full=True, previous=previous) - _credit(rows, reserve_in_full=False, previous=previous) \
         == Decimal(expected)
-    # The reserve ledger takes out of the reserve what the statement credits of the reserve shares, whatever the transition
-    # left out: one computation, so the two cannot drift.
-    assert _ledger_credit(rows, previous=previous) == Decimal(expected)
+    # What the reserve ledger takes out of the reserve for it is the ledger's own claim (`test_the_reserve_ledger_after_a_year_
+    # counted_by_the_assigned_month_corrects_what_the_statement_credits`), which reads the same record.
 
 
 @pytest.mark.no_db
 @pytest.mark.parametrize('case', list(CASES))
 def test_the_ledger_takes_out_of_the_reserve_what_the_statement_credits_of_the_reserve_shares(case):
-    payments, _, _ = CASES[case]
+    # What the statement credits a payer without a unit beyond what a payer with a unit and no Soll is credited is the reserve
+    # shares, by hand in the table; the ledger of the same record takes exactly that out of the reserve, by its split row.
+    payments, credited, hausgeld_only = CASES[case]
     rows = _book(payments)
-    assert _credit(rows, reserve_in_full=True) - _credit(rows, reserve_in_full=False) == _ledger_credit(rows)
+    ledger, record = _ledger_of(rows, held=SELLER)
+    assert record.paid(OWNER) == Decimal(credited)
+    assert _taken_out(ledger) == Decimal(credited) - Decimal(hausgeld_only)
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # The reserve ledger of the period, without a database: the payment and its correction
 # ---------------------------------------------------------------------------------------------------------------
-async def _ledger_of(monkeypatch, payments, *, held, previous=None, soll=None, statement_rows=None, year=None, engine=None):
-    """`ReserveLedgerService.read` of a draft statement 2026 for Anna and Bernd, whose owners and payments are given.
+def _ledger_of(rows, *, held, previous=None, soll=None, year=None):
+    """The reserve ledger of a draft statement 2026 for Anna and Bernd and the payment record it was computed from, as
+    `ReserveLedgerService.read_with_record` computes them (#1120), over the two pure functions it calls: `build_payment_record`
+    and `record_ledger`.
 
-    `payments` are the ledger's booked payments, as the repository returns them (the period's own, and with `year` those of
-    the finalized year before), `held` is what the ownership history says (owner id -> holds a unit in the period; an owner
-    missing from it never owned one), `soll` the dated Soll of the plan (Bernd owes 12.000,00 by default), `statement_rows`
-    the payments of the owner as the statement reads them. `year` is the finalized year 2025 the ledger opens from: its
-    frozen ledger (`entries`, `closing`) and the Soll 2025 froze for Anna (`soll`). `engine` is the engine of that year as the
-    statement reads it from the repository, which the statement's own decision then reads (`previous` stands in for it).
+    `rows` are the booked owner payments of the property with their Stornos, as the repository returns them; `held` is what the
+    ownership history says (owner id -> holds a unit in the period; an owner missing from it never owned one) and `soll` the dated
+    Soll of the plan (Bernd owes 12.000,00 by default). `year` is the standing statement 2025 the ledger opens from, as an older
+    engine froze it: the ledger it booked (`entries`, `closing`) beside `previous`, the statement as the repository reads it
+    (what it froze of the payments); the ledger of the record then lists what that ledger listed once. Without `year` no
+    statement stands before 2026.
     """
-    from unittest.mock import AsyncMock
-
-    from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
-    from app.repositories.payment_repo import PaymentRepository
-    from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
-    from app.services.payment_service import PaymentService
-    from app.services.reserve_ledger_service import ReserveLedgerService
-
-    anna, bernd, unit = OWNER, uuid.UUID(int=8), uuid.UUID(int=100)
-    plan = SimpleNamespace(id='plan', reserve_contribution_total=Decimal('0'), snapshot_sha256='plan-hash')
-    run = SimpleNamespace(id='run', status='draft', run_type='WEG_JAHRESABRECHNUNG', property_id=uuid.UUID(int=5),
-                          period_start=YEAR_2026[0], period_end=YEAR_2026[1], economic_plan_id=None, management_mandate_id=None)
+    bernd, unit = uuid.UUID(int=8), uuid.UUID(int=100)
     shares = {(unit, bernd): (Decimal('12000.00'), Decimal('12000.00'))} if soll is None else soll
-    for payment in payments:
-        payment.bank_account_id, payment.created_at = 'bank', None
-    history, cash_plans = [], []
+    statements, others = [], []
     if year is not None:
-        frozen = {'closing_balance': year['closing'], 'entries': year['entries'], 'economic_plan_id': 'plan-2025'}
-        history = [(SimpleNamespace(id='y', status='finalized', run_type='WEG_JAHRESABRECHNUNG',
-            period_start=Y.period_start, period_end=Y.period_end,
-            finalized_at=Y.finalized_at, management_mandate_id=None, snapshot_payload={'reserve_ledger': frozen,
-                'inputs': {'plan_advances': [{'owner_profile_id': str(anna), 'plan_advance_total': year['soll']}]}}), None)]
-        cash_plans = [SimpleNamespace(id='plan-2025')]
-    service = ReserveLedgerService(None, 'org', 'actor')
-    service.repo = SimpleNamespace(finalized=AsyncMock(return_value=history), current_scope=AsyncMock(return_value=None),
-        plans=AsyncMock(return_value=[plan]), plan_rows=AsyncMock(return_value=[]), entries=AsyncMock(return_value=[]),
-        payments=AsyncMock(return_value=payments), owner_units=AsyncMock(return_value={}), cash_plan=AsyncMock(return_value=plan),
-        cash_plans=AsyncMock(return_value=cash_plans))
-
-    async def list_for_owner(self, owner, *, property_id=None):
-        return statement_rows if statement_rows is not None else payments
-    monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', AsyncMock(return_value=shares))
-    if engine is None:
-        monkeypatch.setattr(PaymentService, 'previous_assigned_month_statement', AsyncMock(return_value=previous))
-    else:
-        monkeypatch.setattr(WegPaymentYearRepository, 'previous_statement', AsyncMock(
-            return_value=PreviousStatement(Y.period_start, Y.period_end, Y.finalized_at, engine)))
-    monkeypatch.setattr(PaymentRepository, 'list_for_owner', list_for_owner)
-    monkeypatch.setattr(CoverageDeclarationRepository, 'unit_owners', AsyncMock(return_value={str(k): v for k, v in held.items()}))
-    return await service.read(run)
+        frozen = ledger_facts(year['entries'], Y.period_start, Y.period_end, opening=Decimal('0.00'),
+                              closing=Decimal(year['closing']))
+        previous = replace(previous, id=uuid.uuid4(), ledger=frozen)
+        statements = [previous]
+        others = [Booked(statement=previous, ledger=frozen, placed=False, finalized_at=previous.finalized_at,
+                         root_finalized_at=previous.finalized_at,
+                         members=((previous.finalized_at, previous.finalized_at, frozen.closing),))]
+    # No planned reserve: the reserve share of a Hausgeld payment is 0,00, whatever a finalized ledger lists of it comes first.
+    cash = reserve_cash_of(rows, statements, {row.id: Decimal('0.00') for row in rows if row.payment_type == HV})
+    record = build_payment_record(
+        rows, *YEAR_2026, statements=statements, previous=previous if previous is not None and previous.by_assigned_month else None,
+        plan_soll=dated_plan_soll(shares), unit_owners=held, lam={m: amount for m, amount in cash.items() if amount is not None},
+        planned={})
+    booked, opening, opening_corrections = record_ledger(
+        start=YEAR_2026[0], end=YEAR_2026[1], entries=record.entries, pinned=record.pinned, in_full=record.in_full,
+        counters=record.counters, kept=record.kept, holders=record.holders, lam=cash, movements=rows, others=others, members=[],
+        counted=record.counted)
+    contributions, withdrawals, late_cash = (Decimal('0.00'),) * 3
+    for row in booked:
+        amount = Decimal(row['amount'])
+        if row['kind'] == 'WITHDRAWAL':
+            withdrawals += amount
+        elif row['kind'] == 'LATE_CASH':
+            late_cash += amount
+        elif row['kind'] != 'UNASSIGNED':
+            contributions += amount
+    return {**reserve_totals(opening, contributions, withdrawals, Decimal('0.00'), late_cash),
+            'opening_corrections': format(opening_corrections, '.2f'), 'entries': booked}, record
 
 
 def _corrections(ledger):
     return [(row['amount'], row['owner_profile_id'], row['reason']) for row in ledger['entries'] if row.get('correction')]
+
+
+def _of_owner(ledger, owner=OWNER):
+    """The rows of the owner as (kind, amount, what it is): a payment's cash row says 'payment', every other row its reason."""
+    return sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
+                  for row in ledger['entries'] if row.get('owner_profile_id') == str(owner))
 
 
 SELLER = {OWNER: False, uuid.UUID(int=8): True}   # Anna sold, Bernd holds the unit
@@ -254,7 +261,6 @@ FORMER_OWNER_REASON = 'Rücklagenanteil in der Abrechnung dem Eigentümer ohne E
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('payments,correction,held', [
     # Bank 1.000,00 on 10.01.2026: the statement credits Anna 1.000,00, the reserve contribution of the payment is taken out.
     ([('1000.00', RN, 'IN', '2026-01-10')], '-1000.00', SELLER),
@@ -263,10 +269,10 @@ FORMER_OWNER_REASON = 'Rücklagenanteil in der Abrechnung dem Eigentümer ohne E
     # A refund alone is a credit taken back of -300,00: the ledger gives back what the refund took out of the reserve.
     ([('300.00', RN, 'OUT', '2026-02-20')], '300.00', SELLER),
 ], ids=['one-payment', 'refund-of-part', 'refund-alone'])
-async def test_the_reserve_ledger_shows_the_payment_of_a_payer_without_a_unit_and_its_correction_netting_to_zero(
-        monkeypatch, payments, correction, held):
+def test_the_reserve_ledger_shows_the_payment_of_a_payer_without_a_unit_and_its_correction_netting_to_zero(
+        payments, correction, held):
     rows = [_row(RN, amount, value_date, (2025, 6), direction=direction) for amount, _, direction, value_date in payments]
-    ledger = await _ledger_of(monkeypatch, rows, held=held)
+    ledger, _ = _ledger_of(rows, held=held)
     assert _corrections(ledger) == [(correction, str(OWNER), FORMER_OWNER_REASON)]
     kept = sum((Decimal(row['amount']) for row in ledger['entries'] if row['kind'] == 'CONTRIBUTION'), Decimal('0.00'))
     # The payment and its correction net to 0,00: the reserve grows by none of the money the statement credits.
@@ -275,41 +281,51 @@ async def test_the_reserve_ledger_shows_the_payment_of_a_payer_without_a_unit_an
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('held,contributions,why', [
     ({OWNER: True, uuid.UUID(int=8): True}, '1000.00', 'holds the unit without a dated Soll: the cap holds, no credit, no correction'),
     ({uuid.UUID(int=8): True}, '1000.00', 'never owned a unit: listed with the notice, credited nothing, no correction'),
 ])
-async def test_the_reserve_ledger_corrects_nothing_for_a_payer_the_statement_does_not_credit_in_full(
-        monkeypatch, held, contributions, why):
-    ledger = await _ledger_of(monkeypatch, [_row(RN, '1000.00', '2026-01-10', (2025, 6))], held=held)
+def test_the_reserve_ledger_corrects_nothing_for_a_payer_the_statement_does_not_credit_in_full(held, contributions, why):
+    ledger, record = _ledger_of([_row(RN, '1000.00', '2026-01-10', (2025, 6))], held=held)
+    assert record.paid(OWNER) == Decimal('0.00')
     assert _corrections(ledger) == [], why
     assert (ledger['contributions_total'], ledger['closing_balance']) == (contributions, contributions)
 
 
+# The ledger 2025 as an engine that booked by value date froze it, for the payments of the table that the finalization saw
+# (value date 2025, booked before it): the Hausgeld as a row of 0,00 (no planned reserve), a reserve share as its signed amount.
+def _frozen_ledger_rows(rows):
+    return [{'kind': 'CONTRIBUTION', 'date': row.value_date.isoformat(),
+             'amount': format((row.amount if row.direction == 'IN' else -row.amount) if row.payment_type == RN else 0, '.2f'),
+             'payment_id': str(row.id), 'owner_profile_id': str(OWNER)}
+            for row in rows if row.value_date.year == 2025 and row.booked_at == BEFORE]
+
+
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(TRANSITIONS))
-async def test_the_reserve_ledger_after_a_year_counted_by_the_assigned_month_corrects_what_the_statement_credits(monkeypatch, case):
-    # 2026 credits Anna what the transition leaves of her reserve share, and the reserve keeps the rest, once.
+def test_the_reserve_ledger_after_a_year_counted_by_the_assigned_month_corrects_what_the_statement_credits(case):
+    # 2026 credits Anna what the transition leaves of her reserve share, and the reserve keeps the rest, once. By hand: the
+    # ledger 2025 (value-date window) lists nothing of a share valued 2026, so the 1.000,00 enter the reserve of 2026 as cash
+    # and leave it by the split row of what 2026 credits (0,00 / 1.000,00 / 0,00 in the table's order), so the reserve of 2026
+    # keeps 1.000,00 / nothing / 1.000,00.
     payments, frozen_paid, credited = TRANSITIONS[case]
     rows = _rows(payments)
-    reserve = [row for row in rows if row.payment_type == RN]
-    ledger = await _ledger_of(monkeypatch, reserve, held=SELLER, previous=_frozen(frozen_paid, plan_soll='6000.00'),
-                              statement_rows=rows)
+    previous = _frozen(frozen_paid, plan_soll='6000.00')
+    ledger, record = _ledger_of(rows, held=SELLER, previous=previous,
+                                year={'closing': '0.00', 'entries': _frozen_ledger_rows(rows)})
+    assert record.paid(OWNER) == Decimal(credited)
     assert [amount for amount, _, _ in _corrections(ledger)] == ([f'-{credited}'] if Decimal(credited) else [])
     assert ledger['contributions_total'] == format(Decimal('1000.00') - Decimal(credited), '.2f')
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
-async def test_a_payer_with_a_dated_soll_keeps_the_split_payer_correction_of_the_cover(monkeypatch):
+def test_a_payer_with_a_dated_soll_keeps_the_split_payer_correction_of_the_cover():
     # Bernd owes 12.000,00 and paid 1.000,00 of reserve share: the cover credits it against his unpaid Soll (by hand
     # 1.000,00), the ledger corrects the covered 1.000,00 (no planned reserve to keep), with the reason of the cover.
     bernd = uuid.UUID(int=8)
     row = _row(RN, '1000.00', '2026-03-05', (2026, 3))
     row.owner_profile_id = bernd
-    ledger = await _ledger_of(monkeypatch, [row], held={OWNER: False, bernd: True})
+    ledger, _ = _ledger_of([row], held={OWNER: False, bernd: True})
     assert _corrections(ledger) == [('-1000.00', str(bernd), 'Rücklagenanteil bereits im Hausgeld-Soll enthalten')]
     assert ledger['contributions_total'] == '0.00'
 
@@ -330,16 +346,25 @@ AFTER_THE_FINALIZATION = {
     # the frozen ledger of 2025 keeps it and the ledger of 2026 takes it out: 6.000,00 + 1.000,00 + 0,00 = 7.000,00.
     'received-in-december-for-january': ('6000.00', ('2025-12-20', (2026, 1), False), '1000.00',
                                          [('LATE_CASH', '-1000.00', FORMER_OWNER_REASON)], '1000.00'),
-    # Soll 6.000,00 paid only by 4.000,00 of Hausgeld: the late 1.000,00 covers the unpaid Soll, so the ledger took it out
-    # already (the cover of a finalized year, as before this rule) and does not take it out a second time:
-    # 4.000,00 + 1.000,00 + 0,00 = 5.000,00.
+    # Soll 6.000,00 paid only by 4.000,00 of Hausgeld, 1.000,00 received 20.11.2025 and booked after Y: Y never saw it, 2026
+    # credits it in full (1.000,00, Anna holds no unit and has no Soll in 2026, so the cap of the cover of 2025 does not
+    # apply) and the ledger takes it out as it takes out any credit of a payer without a unit, and its row says so: 4.000,00 +
+    # 1.000,00 + 0,00 = 5.000,00.
     'booked-after-the-finalization-soll-unpaid': ('4000.00', ('2025-11-20', (2025, 11), True), '1000.00',
-                                                  [('LATE_CASH', '1000.00', 'payment'), ('LATE_CASH', '-1000.00', COVER_REASON)], '0.00'),
+                                                  [('LATE_CASH', '1000.00', 'payment'),
+                                                   ('LATE_CASH', '-1000.00', FORMER_OWNER_REASON)], '0.00'),
     # Soll 6.000,00 paid by 4.000,00 of Hausgeld, 1.000,00 received 20.12.2025 for January 2026 and booked before Y: the
-    # frozen ledger of 2025 covered the unpaid Soll with it (it saw the cash by value date, 1.000,00 out), 2026 credits it
-    # (1.000,00): the reserve keeps nothing of it, once: 4.000,00 + 1.000,00 + 0,00 = 5.000,00.
-    'received-in-december-for-january-soll-unpaid': ('4000.00', ('2025-12-20', (2026, 1), False), '1000.00', [], '0.00'),
+    # frozen ledger of 2025 covered the unpaid Soll with it (it saw the cash by value date, 1.000,00 out) although Y, counting by
+    # the assigned month, did not credit it; 2026 carries it and credits it (1.000,00). What Y's split took out for a share it
+    # does not hold is no figure of the split rule over what Y holds (none of it): 2026 cannot tell whether the share left the
+    # reserve already and refuses (R1, parts), naming 2025 (#1120; ADR 0018, readability). Its way out, in the database case
+    # below: 2025 corrected by the new engine lists the share and takes nothing out for it (it does not hold it), and 2026 takes
+    # it out once: 4.000,00 + 1.000,00 + 0,00 = 5.000,00.
+    'received-in-december-for-january-soll-unpaid': ('4000.00', ('2025-12-20', (2026, 1), False), '1000.00',
+                                                     [('LATE_CASH', '-1000.00', FORMER_OWNER_REASON)], '1000.00'),
 }
+# The cases whose 2026 refuses until 2025 is corrected (R1, parts): the split of Y took out a share Y does not hold.
+REFUSED_UNTIL_2025_IS_CORRECTED = {'received-in-december-for-january-soll-unpaid'}
 
 
 def _after_the_finalization(case):
@@ -361,21 +386,23 @@ def _after_the_finalization(case):
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(AFTER_THE_FINALIZATION))
-async def test_the_reserve_ledger_takes_out_of_the_reserve_what_2026_credits_of_a_share_the_finalized_year_did_not_count(
-        monkeypatch, case):
+def test_the_reserve_ledger_takes_out_of_the_reserve_what_2026_credits_of_a_share_the_finalized_year_did_not_count(case):
     paid, _, credited, expected, opening = AFTER_THE_FINALIZATION[case]
     payments, year, _, bank = _after_the_finalization(case)
     previous = _frozen(paid, plan_soll='6000.00')
+    if case in REFUSED_UNTIL_2025_IS_CORRECTED:
+        from app.engine.payment_placement import PARTS, R1, RecordRefusal
+
+        with pytest.raises(RecordRefusal) as refused:
+            _ledger_of(payments, held=SELLER, previous=previous, year=year)
+        assert (refused.value.code, refused.value.reason, refused.value.statement.period_start.year) == (R1, PARTS, 2025)
+        return
     # The statement 2026 credits what the bank received and Y did not count: worked out by hand in the table, and read from
-    # the arithmetic of the statement, so the ledger below is held to the same figure.
-    assert (await _service(payments).derive_reserve_credited_in_full(
-        OWNER, *YEAR_2026, property_id=uuid.uuid4(), previous=previous))[0] == Decimal(credited)
-    ledger = await _ledger_of(monkeypatch, payments, held=SELLER, previous=previous, statement_rows=payments, year=year)
-    rows = [(row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment') for row in ledger['entries']
-            if row.get('owner_profile_id') == str(OWNER)]
-    assert sorted(rows) == sorted(expected)
+    # the payment record the ledger below is computed from, so the ledger is held to the same figure.
+    ledger, record = _ledger_of(payments, held=SELLER, previous=previous, year=year)
+    assert record.paid(OWNER) == Decimal(credited)
+    assert _of_owner(ledger) == sorted(expected)
     assert ledger['opening_balance'] == opening
     # The statement of 2026 shows no reserve contribution of Anna (no line, no notice): her contribution rows net to 0,00.
     assert ledger['contributions_total'] == '0.00'
@@ -386,35 +413,32 @@ async def test_the_reserve_ledger_takes_out_of_the_reserve_what_2026_credits_of_
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
-async def test_the_shares_of_the_period_and_the_caught_up_ones_are_each_taken_out_by_their_own_row(monkeypatch):
+def test_the_shares_of_the_period_and_the_caught_up_ones_are_each_taken_out_by_their_own_row():
     # Soll 6.000,00 paid by Hausgeld; 1.000,00 of reserve share received 20.11.2025 and booked after Y (caught up), and
     # 500,00 received 01.03.2026. By hand: 2026 credits 1.500,00; the 500,00 of the period leave by a contribution row, the
     # 1.000,00 of the finalized year by a late-cash row, so the contribution rows of Anna net to 0,00 (no line on her
     # statement), the reserve keeps nothing: 6.000,00 + 1.500,00 + 0,00 = the 7.500,00 of the bank.
     payments, year, _, _ = _after_the_finalization('booked-after-the-finalization')
     payments.append(_row(RN, '500.00', '2026-03-01', (2026, 3)))
-    previous = _frozen('6000.00', plan_soll='6000.00')
-    ledger = await _ledger_of(monkeypatch, payments, held=SELLER, previous=previous, statement_rows=payments, year=year)
-    rows = sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
-                  for row in ledger['entries'] if row.get('owner_profile_id') == str(OWNER))
-    assert rows == sorted([('CONTRIBUTION', '500.00', 'payment'), ('CONTRIBUTION', '-500.00', FORMER_OWNER_REASON),
-                           ('LATE_CASH', '1000.00', 'payment'), ('LATE_CASH', '-1000.00', FORMER_OWNER_REASON)])
+    ledger, _ = _ledger_of(payments, held=SELLER, previous=_frozen('6000.00', plan_soll='6000.00'), year=year)
+    assert _of_owner(ledger) == sorted([('CONTRIBUTION', '500.00', 'payment'), ('CONTRIBUTION', '-500.00', FORMER_OWNER_REASON),
+                                        ('LATE_CASH', '1000.00', 'payment'), ('LATE_CASH', '-1000.00', FORMER_OWNER_REASON)])
     assert (ledger['contributions_total'], ledger['late_cash_total'], ledger['closing_balance']) == ('0.00', '0.00', '0.00')
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('engine', ['m4.3.0', 'm4.0.0'])
-async def test_the_reserve_ledger_skips_the_correction_where_the_statement_cannot_compute_the_credit(monkeypatch, engine):
-    # A year finalized by an engine before m4.4.0 gives no figure of what it credited, so the statement refuses
-    # (`weg_previous_year_payments_unknown`) and there is no credit to take out of the reserve. The ledger shows what it
-    # showed before the rule: the payment of Anna, 1.000,00 in the reserve, no correction, no refusal.
+def test_a_year_whose_paid_figure_was_typed_in_does_not_stop_the_ledger_of_the_next_year(engine):
+    # A year finalized by an engine before m4.4.0 typed its paid figure in: nothing of it can be read, and a statement reads
+    # nothing of it for a payment that no month of that year names. Anna's 1.000,00 of 10.01.2026 are in no way touched by it:
+    # the statement 2026 credits her the 1.000,00 (no unit, no Soll) and the ledger takes them out, as it does after any other
+    # year. By hand: bank 1.000,00 = credited 1.000,00 + reserve 0,00. The record is built, nothing is refused.
     payments = [_row(RN, '1000.00', '2026-01-10', (2026, 1))]
-    ledger = await _ledger_of(monkeypatch, payments, held=SELLER, engine=engine)
-    assert _corrections(ledger) == []
-    assert [(row['kind'], row['amount']) for row in ledger['entries']] == [('CONTRIBUTION', '1000.00')]
-    assert (ledger['contributions_total'], ledger['closing_balance']) == ('1000.00', '1000.00')
+    ledger, record = _ledger_of(payments, held=SELLER, previous=PreviousStatement(Y.period_start, Y.period_end, FINALIZED, engine),
+                                year={'closing': '0.00', 'entries': []})
+    assert record.paid(OWNER) == Decimal('1000.00')
+    assert _of_owner(ledger) == sorted([('CONTRIBUTION', '1000.00', 'payment'), ('CONTRIBUTION', '-1000.00', FORMER_OWNER_REASON)])
+    assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == ('0.00', '0.00', '0.00')
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -591,7 +615,7 @@ async def test_the_finalized_statement_of_the_seller_has_her_credit_no_contribut
     api = client_a_admin
     w, anna, bernd, payment, run_2025, run_2026 = await _issue_example(api, seed_data)
     finalized = await _finalize_statement(api, run_2026)
-    assert finalized['engine_version'] == 'm4.18.0'
+    assert finalized['engine_version'] == 'm4.19.0'
     owners = {row['owner_profile_id']: row for row in finalized['owner_results']}
     assert _figures(owners, anna) == ('0.00', '1000.00', '-1000.00') and _figures(owners, bernd) == ('12000.00', '3000.00', '9000.00')
     # The reserve development shows no contribution of 2026, she has no line „Zuführung Erhaltungsrücklage (Ihr Anteil)“, and
@@ -894,7 +918,8 @@ async def test_the_ledger_of_the_year_after_takes_out_a_share_of_the_seller_that
     # she paid of Hausgeld, the one reserve share of 1.000,00 and when it was received and booked, what 2026 credits her and
     # what the ledger of 2026 shows of her. The credits of both statements and what the reserve keeps of the money add up to
     # the bank's net, once: 6.000,00 + 1.000,00 + 0,00 = 7.000,00 (4.000,00 + 1.000,00 + 0,00 = 5.000,00 where Hausgeld
-    # left 2.000,00 of the Soll unpaid, which the reserve share covers in the ledger of 2025 or of 2026 as before this rule).
+    # left 2.000,00 of the Soll unpaid, which the cover of the reserve share fills in the ledger of 2025 where it was booked in
+    # time).
     api = client_a_admin
     paid, (value_date, assigned, late), credited, expected, opening = AFTER_THE_FINALIZATION[case]
     w = await _single_unit_weg(api, seed_data)
@@ -903,6 +928,19 @@ async def test_the_ledger_of_the_year_after_takes_out_a_share_of_the_seller_that
     payments = [(paid, HV, 'IN', '2025-06-05', (2025, 6), False), ('1000.00', RN, 'IN', value_date, assigned, late)]
     run_2025 = await _finalized_2025(api, w, payments, paid)
     run_2026 = await _next_statement_run(api, w)
+    if case in REFUSED_UNTIL_2025_IS_CORRECTED:
+        refused = await api.post(f'/api/weg-settlements/{run_2026}/compute', json={'paid_advances': []})
+        assert refused.status_code == 422, refused.text
+        detail = refused.json()['detail']
+        assert (detail['code'], detail['previous_period_start']) == ('weg_older_statement_correction_required', '2025-01-01')
+        assert 'ihre Rücklagenbuchungen eine Zahlung anders aufteilen als ihre Zahlungsübersicht' in detail['message']
+        # the way out: 2025 corrected by the new engine, which lists the share without taking it out (it does not hold it)
+        correction = await api.post(f'/api/settlements/{run_2025}/correction')
+        assert correction.status_code == 201, correction.text
+        corrected = await _finalize_statement(api, correction.json()['id'])
+        assert _frozen_paid(corrected, anna) == Decimal(paid)
+        assert (await _ledger(api, corrected['id']))['closing_balance'] == '1000.00'
+        run_2025 = corrected['id']
     assert await _derived(api, run_2026) == {anna: credited, bernd: '0.00'}
     statement = await _compute_statement(api, run_2026)
     assert _figures(statement, anna) == ('0.00', credited, f'-{credited}')
@@ -929,27 +967,29 @@ async def test_the_ledger_of_the_year_after_takes_out_a_share_of_the_seller_that
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('version', ['m4.3.0', None])
-async def test_the_ledger_answers_as_before_where_the_statement_of_the_next_year_cannot_name_what_the_old_year_credited(
+async def test_a_year_whose_paid_figure_was_typed_in_leaves_the_ledger_of_the_next_year_readable_and_writable(
         client_a_admin, seed_data, version):
-    # 2025 was finalized by an engine before m4.4.0 (or without a version): the ledger, which never needed its credit,
-    # shows the reserve share of Anna of 1.000,00 in the reserve as it did before the rule: 200, one contribution row, no
-    # correction; the ledger writes read it first. The statement of 2026 reads nothing of 2025 for a share that no month of
-    # 2025 names (#1118: unknown is refused only where an amount is read), so it calculates.
+    # 2025 was finalized by an engine before m4.4.0 (or without a version): it typed its paid figure in, which nothing can read.
+    # The statement of 2026 reads nothing of 2025 for a share that no month of 2025 names (#1118: unknown is refused only where
+    # an amount is read), so it calculates, and so does the ledger from its record (#1120). By hand: Anna holds no unit and has
+    # no Soll in 2026, so the 1.000,00 she paid on 10.01.2026 are credited to her in full and leave the reserve by her split
+    # row: bank 1.000,00 = credited 1.000,00 + reserve 0,00. The ledger writes read it first.
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
-    await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
+    anna = w['anna']
+    bernd = await _sell_unit(api, w['unit'], '2025-06-30', '2025-07-01')
     await _finalized_2025(api, w, [], '0.00', version=version)
-    payment = await _owner_payment(api, w, w['anna'], '1000.00', RN, '2026-01-10', assigned=(2026, 1))
+    payment = await _owner_payment(api, w, anna, '1000.00', RN, '2026-01-10', assigned=(2026, 1))
     run_2026 = await _next_statement_run(api, w)
-    assert (await api.post(f'/api/weg-settlements/{run_2026}/paid-advances-derived')).status_code == 200
+    assert await _derived(api, run_2026) == {anna: '1000.00', bernd: '0.00'}
     ledger = await _ledger(api, run_2026)
-    assert _cash_rows(ledger, payment) == [('CONTRIBUTION', '1000.00', w['anna'])]
-    assert _correction_rows(ledger) == []
-    assert (ledger['contributions_total'], ledger['closing_balance']) == ('1000.00', '1000.00')
+    assert _cash_rows(ledger, payment) == [('CONTRIBUTION', '1000.00', anna)]
+    assert _correction_rows(ledger) == [('-1000.00', anna, FORMER_OWNER_REASON)]
+    assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == ('0.00', '0.00', '0.00')
     report = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     assert report.status_code == 201, report.text
-    assert (await _ledger(api, report.json()['id']))['closing_balance'] == '1000.00'
+    assert (await _ledger(api, report.json()['id']))['closing_balance'] == '0.00'
     # A write reads the ledger first: it gets past the read and meets its own refusal (an opening balance is imported in the
     # first reserve year only), not the refusal of the year before.
     opening = await api.post(f'/api/weg-settlements/{run_2026}/reserve-ledger/overrides', json={
@@ -1020,9 +1060,12 @@ async def test_who_holds_a_unit_is_decided_per_accounting_scope_of_one_weg(clien
 # The bank's net is what she paid of Hausgeld. 2025 credited her the Hausgeld and what its cover took of the share (`covered_
 # reserve`: the share up to the Soll left unpaid, the rest of it stays in the frozen ledger of 2025); 2026 takes back from her
 # exactly that cover part and no more, and the reserve of 2026 loses the share once: through the Storno, plus what the cover of
-# 2025 had taken out of it already, which the ledger gives back (the late-cash row of the recomputed cover). The statements
+# 2025 had taken out of it already, which the ledger gives back (the row of the pinned entry). The statements
 # and the reserve then add up to the bank's net, once. A case is (Hausgeld paid, what 2025 credited, what 2026 credits, her rows
-# in the ledger of 2026 (kind, amount, what it is), the opening balance of 2026), by hand.
+# in the ledger of 2026 (kind, amount, what it is), the opening balance of 2026), by hand. The ledger of 2026 books the Storno
+# of the share as late cash (what the ledger of 2025 listed of it, taken out again) and, where 2025 credited part of the share
+# by its cover, one row of its own that gives back what that cover took out of the reserve (a pinned entry).
+TAKEN_BACK_REASON = 'Rücklagenanteil zurückgenommen (Zahlung vom 10.06.2025)'
 REVERSED_AFTER_THE_FINALIZATION = {
     # Soll 6.000,00 paid in full by Hausgeld: the cover of 2025 took nothing of the share (2025: 6.000,00), the frozen ledger
     # keeps its 1.000,00. 2026 takes back 0,00 (not the 1.000,00 of the share), the Storno takes the 1.000,00 out of the
@@ -1030,14 +1073,14 @@ REVERSED_AFTER_THE_FINALIZATION = {
     'share-above-the-cover': ('6000.00', '6000.00', '0.00', [('LATE_CASH', '-1000.00', 'payment')], '1000.00'),
     # Soll 6.000,00 paid by 5.000,00 of Hausgeld: the cover took the whole share (2025: 5.000,00 + 1.000,00), and the
     # ledger of 2025 kept 0,00 of it. 2026 takes back the 1.000,00; its ledger nets to 0,00 through the Storno (-1.000,00) and
-    # the recomputed cover (+1.000,00) and gets no further row: 6.000,00 - 1.000,00 + 0,00 = the 5.000,00 of the bank.
+    # what the cover took out of the reserve, given back (+1.000,00): 6.000,00 - 1.000,00 + 0,00 = the 5.000,00 of the bank.
     'share-covered-in-full': ('5000.00', '6000.00', '-1000.00',
-                              [('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '1000.00', COVER_REASON)], '0.00'),
+                              [('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '1000.00', TAKEN_BACK_REASON)], '0.00'),
     # Soll 6.000,00 paid by 5.400,00 of Hausgeld: the cover took 600,00 of the share (2025: 5.400,00 + 600,00), the ledger of
     # 2025 kept the other 400,00. 2026 takes back the 600,00 the cover credited; its ledger opens with 400,00 and nets to 0,00
-    # through the Storno (-1.000,00) and the recomputed cover (+600,00): 6.000,00 - 600,00 + 0,00 = the 5.400,00 of the bank.
+    # through the Storno (-1.000,00) and the cover's 600,00 given back: 6.000,00 - 600,00 + 0,00 = the 5.400,00 of the bank.
     'share-covered-in-part': ('5400.00', '6000.00', '-600.00',
-                              [('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '600.00', COVER_REASON)], '400.00'),
+                              [('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '600.00', TAKEN_BACK_REASON)], '400.00'),
 }
 
 
@@ -1053,16 +1096,13 @@ def _reversed_share(case):
 def test_the_statement_takes_back_of_a_reversed_reserve_share_what_the_finalized_year_credited_of_it(case):
     rows, previous, credited_2026, bank = _reversed_share(case)
     assert _credit(rows, reserve_in_full=True, previous=previous) == credited_2026
-    # The ledger takes out of the reserve what the statement credits of the shares: one computation.
-    assert _ledger_credit(rows, previous=previous) == credited_2026
     # Both statements together are the bank's net, the share being reversed.
     assert previous.paid[OWNER] + credited_2026 == bank == _received(rows, date(2025, 1, 1), date(2026, 12, 31))
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(REVERSED_AFTER_THE_FINALIZATION))
-async def test_the_reserve_ledger_adds_no_row_for_what_the_statement_takes_back_of_a_reversed_share(monkeypatch, case):
+def test_the_reserve_ledger_adds_no_row_for_what_the_statement_takes_back_of_a_reversed_share(case):
     paid, credited_2025, credited_2026, expected, opening = REVERSED_AFTER_THE_FINALIZATION[case]
     rows, previous, _, bank = _reversed_share(case)
     hausgeld, share, storno = rows
@@ -1073,11 +1113,12 @@ async def test_the_reserve_ledger_adds_no_row_for_what_the_statement_takes_back_
         entries.append({'kind': 'CONTRIBUTION', 'date': '2025-12-31', 'amount': format(-covered, '.2f'), 'owner_profile_id': str(OWNER),
                         'reason': COVER_REASON, 'correction': 'SPLIT_RESERVE'})
     year = {'closing': opening, 'entries': entries, 'soll': '6000.00'}
-    ledger = await _ledger_of(monkeypatch, rows, held=SELLER, previous=previous, statement_rows=rows, year=year)
-    assert sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
-                  for row in ledger['entries'] if row.get('owner_profile_id') == str(OWNER)) == sorted(expected)
+    ledger, record = _ledger_of(rows, held=SELLER, previous=previous, year=year)
+    assert record.paid(OWNER) == Decimal(credited_2026)
+    assert _of_owner(ledger) == sorted(expected)
     # Nothing is added to the reserve: it opens with what 2025 kept of the share and closes at 0,00, once.
     assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == (opening, '0.00', '0.00')
+    assert Decimal(credited_2025) + Decimal(credited_2026) + Decimal(ledger['closing_balance']) == bank
 
 
 @pytest.mark.asyncio
@@ -1187,10 +1228,6 @@ def _share_and_refund_of_2025(hausgeld, credit_2026, closing):
             'after': [('reverse', 2)], 'credit_2025': hausgeld, 'credit_2026': credit_2026, 'closing': closing}
 
 
-# The cases whose record is read by the parts of #1119 and whose ledger still is the old one (#1120 makes it read the record): the
-# refund reversed after the finalization of a year whose Soll the share now covers.
-RECORD_AHEAD_OF_THE_LEDGER = {'refund-of-2025-reversed-after-the-finalization-soll-unpaid'}
-
 WALK = {
     **_matrix(),
     # Round 2 (a): Soll paid by Hausgeld, 1.000,00 of reserve share received 20.11.2025 and booked after the finalization,
@@ -1204,8 +1241,6 @@ WALK = {
     'share-of-december-for-january': {
         'before': [('6000.00', HV, 'IN', '2025-06-05', (2025, 6)), ('1000.00', RN, 'IN', '2025-12-20', (2026, 1))],
         'after': [], 'credit_2025': '6000.00', 'credit_2026': '1000.00', 'closing': '0.00'},
-    # (The ledger of the old engine still re-covers the share of the second case by its late split row, which the record no longer
-    # credits: the reserve ledger reads the record from part E on, #1120, until then it is the one number that differs.)
     # The refund of 2025 reversed after the finalization returns money 2025 never credited. Soll paid: the share is above the
     # cap, 2026 credits 0,00 and the reserve keeps the 1.000,00: 6.000,00 + 0,00 + 1.000,00 = 7.000,00. Soll left unpaid by
     # 1.000,00: the take-back of the refund takes the parts the year froze of the pair (the refund covered nothing, so paid 0,00
@@ -1252,8 +1287,8 @@ def _walk_rows(walk):
     return rows
 
 
-async def _credit_of(rows, previous):
-    """What the statement 2026 credits her (Hausgeld and reserve shares), as `_credit` does, inside a running loop."""
+def _credit_of(rows, previous):
+    """What the statement 2026 credits her (Hausgeld and reserve shares), as `_credit` does."""
     return _credit(rows, reserve_in_full=True, previous=previous)
 
 
@@ -1274,20 +1309,17 @@ def _frozen_year_2025(walk, rows):
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('case', [name for name, walk in WALK.items() if 'reserve' not in walk])
-async def test_the_statement_the_roster_and_the_ledger_read_the_same_credit_of_a_former_owners_reserve_shares(monkeypatch, case):
+def test_the_statement_the_roster_and_the_ledger_read_the_same_credit_of_a_former_owners_reserve_shares(case):
     walk = WALK[case]
     rows = _walk_rows(walk)
     previous = _frozen(walk['credit_2025'], plan_soll='6000.00', rows=rows)
-    credit = await _credit_of(rows, previous)
+    credit = _credit_of(rows, previous)
     assert credit == Decimal(walk['credit_2026'])
     # The roster names her whenever the statement credits her something (the arguments are the ones the repository derives).
     assert has_payments_to_settle(rows, *YEAR_2026, previous, in_full=True) or not credit
-    if case in RECORD_AHEAD_OF_THE_LEDGER:
-        return
-    ledger = await _ledger_of(monkeypatch, rows, held=SELLER, previous=previous, statement_rows=rows,
-                              year=_frozen_year_2025(walk, rows))
+    ledger, record = _ledger_of(rows, held=SELLER, previous=previous, year=_frozen_year_2025(walk, rows))
+    assert record.paid(OWNER) == credit
     assert (ledger['contributions_total'], ledger['closing_balance']) == ('0.00', walk['closing'])
     assert Decimal(walk['credit_2025']) + credit + Decimal(ledger['closing_balance']) == _bank(walk)
 
@@ -1322,8 +1354,6 @@ async def test_every_euro_a_former_owner_paid_is_credited_or_kept_by_the_reserve
     assert credit_2026 == Decimal(walk['credit_2026'])
     assert anna in statement or not credit_2026, 'a payer the statement credits is on its roster'
     assert Decimal((await _derived(api, run_2026)).get(anna, '0.00')) == credit_2026
-    if case in RECORD_AHEAD_OF_THE_LEDGER:
-        return
     ledger = await _ledger(api, run_2026)
     # The reserve of her money: nothing of what she is credited stays in it. The credits and the reserve are what the bank
     # received, but for the reserve share of the Hausgeld that a planned reserve adds to both.
@@ -1371,18 +1401,19 @@ NEW_CASH_AFTER_A_TAKE_BACK = {
 
 
 @pytest.mark.no_db
-@pytest.mark.asyncio
 @pytest.mark.parametrize('case', list(NEW_CASH_AFTER_A_TAKE_BACK))
-async def test_the_own_cash_of_a_former_owner_leaves_the_reserve_whatever_a_take_back_nets_against_it(monkeypatch, case):
+def test_the_own_cash_of_a_former_owner_leaves_the_reserve_whatever_a_take_back_nets_against_it(case):
     amount, credit = NEW_CASH_AFTER_A_TAKE_BACK[case]
     walk = {'before': [('5000.00', HV, 'IN', '2025-06-05', (2025, 6)), SHARE_OF_2025],
             'after': [('reverse', 1), ('book', amount, RN, 'IN', '2026-01-15', (2026, 1), False)], 'credit_2025': '6000.00'}
     rows = _walk_rows(walk)
     previous = _frozen('6000.00', plan_soll='6000.00', rows=rows)
-    assert await _credit_of(rows, previous) == Decimal(credit)
-    ledger = await _ledger_of(monkeypatch, rows, held=SELLER, previous=previous, statement_rows=rows, year=_frozen_year_2025(walk, rows))
-    assert sorted((row['kind'], row['amount'], row['reason'] if row.get('correction') else 'payment')
-                  for row in ledger['entries'] if row.get('owner_profile_id') == str(OWNER)) == sorted([
+    assert _credit_of(rows, previous) == Decimal(credit)
+    ledger, record = _ledger_of(rows, held=SELLER, previous=previous, year=_frozen_year_2025(walk, rows))
+    assert record.paid(OWNER) == Decimal(credit)
+    # Her new cash and the credit it carries leave the reserve by her split row; the Storno of the old share takes its cash out
+    # and gives back what the cover of 2025 took out of it: the reserve of 2026 closes at 0,00 as it opened.
+    assert _of_owner(ledger) == sorted([
         ('CONTRIBUTION', amount, 'payment'), ('CONTRIBUTION', f'-{amount}', FORMER_OWNER_REASON),
-        ('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '1000.00', COVER_REASON)])
+        ('LATE_CASH', '-1000.00', 'payment'), ('LATE_CASH', '1000.00', TAKEN_BACK_REASON)])
     assert (ledger['opening_balance'], ledger['contributions_total'], ledger['closing_balance']) == ('0.00', '0.00', '0.00')

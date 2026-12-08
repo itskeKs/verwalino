@@ -6,6 +6,114 @@
   "generated_by": "c9400a36",
   "index": 0,
   "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-01-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-1"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-02-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-2"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-03-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-3"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-04-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-4"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-05-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-5"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-06-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-6"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-07-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-7"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-08-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-8"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-09-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-9"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-10-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-10"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-11-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-11"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "0.00",
+    "contributions_total": "0.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
    "paid": {
     "b": "0.00",
     "o": "6600.00"
@@ -30,6 +138,133 @@
   "generated_by": "c9400a36",
   "index": 0,
   "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "component": "CONTRIBUTION",
+     "date": "2025-12-10",
+     "kind": "LATE_CASH",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "p"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-01-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-1"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-02-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-2"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-03-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-3"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-04-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-4"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-05-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-5"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-06-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-6"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-07-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-7"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-08-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-8"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-09-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-9"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-10-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-10"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-11-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-11"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-12-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "26-12"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "0.00",
+    "contributions_total": "0.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
    "paid": {
     "b": "0.00",
     "o": "7200.00"
@@ -54,6 +289,123 @@
   "generated_by": "c9400a36",
   "index": 1,
   "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-01-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-1"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-02-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-2"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-03-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-3"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-04-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-4"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-05-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-5"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-06-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-6"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-07-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-7"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-08-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-8"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-09-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-9"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-10-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-10"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-11-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "25-11"
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-12-10",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "p"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "0.00",
+    "contributions_total": "0.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
    "paid": {
     "b": "0.00",
     "o": "7200.00"

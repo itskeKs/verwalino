@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from app.engine.reserve_ledger import opening_note
 from app.engine.rounding import round_money as _money
 from app.engine.types import (
     AssetReportLine,
@@ -59,7 +60,8 @@ def build_vermoegensbericht(inp: VermoegensberichtInput) -> AssetReportResult:
             amount=opening,
             sort_order=sort_order,
             is_manual=False,
-            note="Anfangsbestand laut Rücklagenbuch",
+            # The same note as the statement's: it names an adjustment from corrections of earlier statements (#1120).
+            note=opening_note(Decimal((inp.reserve_ledger or {}).get('opening_corrections') or '0.00')),
         )
     )
     sort_order += 1
