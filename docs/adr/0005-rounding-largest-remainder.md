@@ -165,3 +165,31 @@ of `6000/13000`, twelve payments of 433.33 € produce 2,400.00 € of rounded r
 components, versus 2,399.98 € when their exact components are summed and rounded
 once. One hundred payments of 0.01 € produce 0.00 €, versus 0.46 € when summed
 before rounding. These differences are retained, not silently redistributed.
+
+## Amendment — 2026-12-07: a payment of one instalment carries the plan's reserve instalment (#1156)
+
+The exception above keeps its mechanics: one commercial rounding per movement, no fraction carried from
+one receipt to the next, a reversal that cancels its original exactly, and no use of `distribute_amount` across
+receipts. It had one consequence that a plan paid in full could not accept: twelve payments of the twelve
+Hausgeld instalments of 1,000.00 euros, of a plan with a reserve of 1,000.00 euros, rounded each month's
+`1,000.00 × 1,000.00 / 12,000.00 = 83.3333…` alone to 83.33 euros and put 999.96 euros into the reserve, 0.04 euros
+less than the plan's Soll of its owner.
+
+The plan has already cut its yearly reserve into instalments with `distribute_amount`, the cents of the remainder to the
+first months: 83.34 euros for January to April and 83.33 euros for May to December, per owner and unit cell. A payment
+that is exactly the Hausgeld instalment of the month it pays therefore carries exactly that month's reserve instalment,
+no further rounding: the payer's own plan lines of the units owned on its value date decide (co-owners pay their own
+shares), or else all plan lines of those units (a buyer pays the instalment of the unit). The month is the one the
+payment names, else the month of its value date. The twelve instalments carry the yearly reserve to the cent, per owner;
+a Storno or a refund of exactly an instalment carries its reserve instalment with the opposite sign, so a reversal still
+cancels its original exactly.
+
+Every other payment, a part of an instalment, several, a lump sum, a refund of another amount, and a payment of a month that is
+no instalment of the plan (before it, after its last one), keeps the ratio of the whole year of the amendment of 2026-10-31,
+rounded once, with its retained rounding difference; the figures of that amendment describe it. A month-by-month ratio for
+every amount was rejected: the instalments' cents are not exactly proportional, so it would have put 0.08 euros too much into
+the reserve for a lump sum of the whole year.
+
+Nothing booked is rewritten. The share of a payment is derived when the ledger of a draft is read; a finalized statement
+keeps the ledger frozen with it, and so does the closing balance that the next period opened with.
+

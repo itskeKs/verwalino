@@ -40,6 +40,7 @@ from app.engine.types import OwnerPeriodInput
 from app.engine.payment_transition import (
     HAUSGELD, RESERVE, net_received_in_period as transition_net_received, own_cash_credited,
 )
+from app.engine.reserve_ledger import hausgeld_paid_month
 from app.engine.rounding import distribute_amount
 from app.engine.mietkonto import (
     AdvanceFilter,
@@ -126,6 +127,32 @@ def validate_payment_counterparty(
 
 def payment_unit_error(code: str, message: str) -> HTTPException:
     return HTTPException(422, {"code": code, "message": message})
+
+
+class PaymentUnitRefusal(NamedTuple):
+    code: str
+    message: str
+
+
+def payment_unit_refusal(
+    *, payment_type: str, owner_profile_id: uuid.UUID | str | None, payment_property_id: uuid.UUID | str | None,
+    unit_property_id: uuid.UUID | str | None, payer_held: bool,
+) -> PaymentUnitRefusal | None:
+    """The one rule for the unit an owner payment names (#1124, #1154); None when the unit fits the payment.
+
+    The callers read the facts, this decides: `PaymentService.require_payment_unit` from the database when a payment is
+    created, edited, assigned from a bank line and booked, the organization import from the archived rows before it
+    inserts any. The payment must be an owner's (`OWNER_TYPES`, or a `NACHZAHLUNG` that has an owner), the unit must belong
+    to the payment's property, and the payer must hold or have held it at any time (`payer_held`: an uncorrected ownership
+    row), so no date decides. The first failing check answers, in that order.
+    """
+    if owner_profile_id is None or not (payment_type in OWNER_TYPES or payment_type == "NACHZAHLUNG"):
+        return PaymentUnitRefusal("payment_unit_not_allowed", "Für diesen Zahlungstyp kann keine Einheit angegeben werden.")
+    if unit_property_id != payment_property_id:
+        return PaymentUnitRefusal("payment_unit_wrong_property", "Die Einheit gehört nicht zum Objekt dieser Zahlung.")
+    if not payer_held:
+        return PaymentUnitRefusal("payment_unit_not_owned", "Der Zahler war nie Eigentümer dieser Einheit.")
+    return None
 
 
 RETENTION_YEARS = 8
@@ -253,22 +280,21 @@ class PaymentService:
     ) -> None:
         """Refuse the unit an owner payment names (#1124) before anything is written; no unit is always accepted.
 
-        The one place for creating, editing and assigning a payment from a bank line. A unit of another organization
-        looks like one that does not exist (404). Otherwise the payment must be an owner's (`OWNER_TYPES`, or a
-        `NACHZAHLUNG` that has an owner), the unit must belong to the payment's property, and the payer must hold or have
-        held it at any time (an uncorrected ownership row), so a seller may pay old arrears after the sale.
+        The one place for creating, editing, assigning a payment from a bank line and booking a draft (#1154). A unit of
+        another organization looks like one that does not exist (404); the rest is `payment_unit_refusal`.
         """
         if unit_id is None:
             return
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
         if unit is None:
             raise HTTPException(404, "Unit not found")
-        if owner_profile_id is None or not (payment_type in OWNER_TYPES or payment_type == "NACHZAHLUNG"):
-            raise payment_unit_error("payment_unit_not_allowed", "Für diesen Zahlungstyp kann keine Einheit angegeben werden.")
-        if unit.property_id != property_id:
-            raise payment_unit_error("payment_unit_wrong_property", "Die Einheit gehört nicht zum Objekt dieser Zahlung.")
-        if not await OwnershipHistoryRepository(self._session, self._org_id).ever_held(owner_profile_id, unit.id):
-            raise payment_unit_error("payment_unit_not_owned", "Der Zahler war nie Eigentümer dieser Einheit.")
+        refusal = payment_unit_refusal(
+            payment_type=payment_type, owner_profile_id=owner_profile_id, payment_property_id=property_id,
+            unit_property_id=unit.property_id,
+            payer_held=owner_profile_id is not None and await OwnershipHistoryRepository(
+                self._session, self._org_id).ever_held(owner_profile_id, unit.id))
+        if refusal is not None:
+            raise payment_unit_error(*refusal)
 
     async def _require_deposit_sources(self, payment: Payment) -> None:
         """A deposit must be attributable to its visible contract, tenant and account."""
@@ -575,6 +601,17 @@ class PaymentService:
                 status_code=409,
                 detail=f"Cannot book from status '{payment.status}'",
             )
+
+        if payment.unit_id is not None:
+            # The draft may have been stored around the rule of create and update (#1154); the booked row is frozen.
+            try:
+                await self.require_payment_unit(payment_type=payment.payment_type, owner_profile_id=payment.owner_profile_id,
+                                                property_id=payment.property_id, unit_id=payment.unit_id)
+            except HTTPException:
+                # A scoped booking would check confirm access before the unit; keep that precedence.
+                await FinancialScopeService(self._session, self._org_id, self._user_id).enter(
+                    payment, capability=ScopeCapability.CONFIRM)
+                raise
 
         assigned_modes = None
         if (payment.payment_type in {"NK_VORAUSZAHLUNG", "HK_VORAUSZAHLUNG"}
@@ -975,10 +1012,7 @@ class PaymentService:
                     marked = months.draft
                 else:
                     continue
-                if p.period_year is not None and p.period_month is not None:
-                    marked.add((owner_profile_id, p.period_year, p.period_month))
-                else:
-                    marked.add((owner_profile_id, p.value_date.year, p.value_date.month))
+                marked.add((owner_profile_id, *hausgeld_paid_month(p.period_year, p.period_month, p.value_date)))
         return months
 
     async def account_statement_for_owner(

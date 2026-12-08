@@ -17,6 +17,11 @@ Feature: Payment unit
     When the manager books a Hausgeld payment of 40 euros from Bernd Brandt for unit 1
     Then the payment is refused because Bernd Brandt never owned that unit and nothing is booked
 
+  Scenario: A draft whose payer never owned its unit is not booked
+    Given a draft Hausgeld payment of 40 euros from Bernd Brandt for unit 1 that was stored without the check
+    When the manager books the draft
+    Then the draft is refused because Bernd Brandt never owned that unit and it stays a draft
+
   Scenario: A payment without a unit keeps its meaning
     When the manager books a Hausgeld payment of 40 euros from Bernd Brandt without a unit
     Then the booked payment names no unit

@@ -18,7 +18,7 @@ from app.models.person import Person
 from app.repositories.base import TenantRepository
 from app.repositories.cost_entry_repo import CostEntryRepository
 from app.repositories.weg_statement_chain import correction_draft_sql, counting, standing
-from app.engine.reserve_ledger import monthly_reserve_entries
+from app.engine.reserve_ledger import hausgeld_instalment_reserve, hausgeld_paid_month, monthly_reserve_entries
 
 
 class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
@@ -259,10 +259,22 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         numbers = {c['unit_id']: c['unit_number'] for c in cells}
         return [{**row, 'unit_number': numbers[row['unit_id']]} for row in rows]
 
-    async def hausgeld_share(self, amount, units, plan):
+    async def hausgeld_share(self, amount, units, plan, payment=None):
+        """The reserve part of a Hausgeld payment: its amount times the units' reserve over their Hausgeld, rounded once.
+
+        A payment that is exactly an instalment of the plan carries the plan's reserve instalment of the month it pays
+        (#1156), so that twelve instalments carry the yearly reserve to the cent; every other amount, and a call without
+        the payment, the ratio of the whole year.
+        """
+        planned, owners = await self.plan_cells(plan), plan.snapshot_payload['result']['owners']
+        if payment is not None:
+            exact = hausgeld_instalment_reserve(
+                amount, str(payment.owner_profile_id), set(units), planned, owners, plan.period_start, plan.period_end,
+                *hausgeld_paid_month(payment.period_year, payment.period_month, payment.value_date))
+            if exact is not None:
+                return exact
         return await self._session.scalar(text('SELECT reserve_hausgeld_share(:amount,:units,CAST(:planned AS jsonb),CAST(:owners AS jsonb))'),
-            {'amount': amount, 'units': list(units), 'planned': json.dumps(await self.plan_cells(plan)),
-             'owners': json.dumps(plan.snapshot_payload['result']['owners'])})
+            {'amount': amount, 'units': list(units), 'planned': json.dumps(planned), 'owners': json.dumps(owners)})
 
     async def unit(self, run, unit_id):
         return await self._session.scalar(select(Unit).where(Unit.organization_id == self._org_id,

@@ -4,7 +4,10 @@ from decimal import Decimal as D
 
 import pytest
 
-from app.engine.reserve_ledger import money, reserve_totals, planned_reserve_entries
+from app.engine.rounding import distribute_amount
+from app.engine.reserve_ledger import (
+    hausgeld_instalment_reserve, hausgeld_paid_month, money, planned_reserve_entries, reserve_totals,
+)
 
 pytestmark = pytest.mark.no_db
 
@@ -117,3 +120,120 @@ def test_asset_report_selects_late_cash_and_adjustments_by_structured_type():
     assert '999,00 EUR' in html and '-99,00 EUR' in html and '26.900,00 EUR' in html
     closing = next(line for line in result.lines if line.line_type == 'RESERVE_CLOSING')
     assert 'Korrekturen' in closing.note and 'Nachträgliche Buchungen' in closing.note
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A Hausgeld payment of exactly one instalment carries the plan's reserve instalment of its month (#1156)
+# ---------------------------------------------------------------------------------------------------------------
+YEAR = (date(2025, 1, 1), date(2025, 12, 31))
+
+
+def lines(*rows):
+    """Plan cells as the reserve ledger reads them: (unit, owner, reserve, annual Hausgeld)."""
+    return ([{"unit_id": u, "owner_profile_id": o, "amount": reserve} for u, o, reserve, _ in rows],
+            [{"unit_id": u, "owner_profile_id": o, "annual_advance": hausgeld} for u, o, _, hausgeld in rows])
+
+
+def instalment(cash, payer, units, cells, month):
+    """The reserve instalment of `cash` paid for `month` of the plan year 2025."""
+    return hausgeld_instalment_reserve(D(cash), payer, set(units), *cells, *YEAR, 2025, month)
+
+
+def test_the_twelve_instalments_of_a_year_carry_the_yearly_reserve_cut_by_hand_in_the_order_of_the_plan():
+    # 1000.00 / 12 = 83.3333...: twelve whole cents of 83.33 are 999.96, the 0.04 left are four cents, one for each of the
+    # first four instalments (ties go to the earlier month, as in the plan's own instalments).
+    cells = lines(("u1", "o1", "1000.00", "12000.00"))
+    shares = [instalment("1000.00", "o1", ["u1"], cells, month) for month in range(1, 13)]
+    assert shares == [D("83.34")] * 4 + [D("83.33")] * 8
+    assert sum(shares) == D("1000.00")
+
+
+def test_a_refund_of_exactly_an_instalment_takes_back_exactly_its_reserve_instalment():
+    cells = lines(("u1", "o1", "1000.00", "12000.00"))
+    assert instalment("-1000.00", "o1", ["u1"], cells, 1) == D("-83.34")
+    assert instalment("-1000.00", "o1", ["u1"], cells, 5) == D("-83.33")
+
+
+@pytest.mark.parametrize("cash", ["500.00", "1000.01", "999.99", "2000.00", "12000.00", "-500.00"])
+def test_any_other_amount_than_the_instalment_keeps_the_ratio_of_the_whole_year(cash):
+    assert instalment(cash, "o1", ["u1"], lines(("u1", "o1", "1000.00", "12000.00")), 1) is None
+
+
+@pytest.mark.parametrize("year,month", [(2024, 12), (2026, 1)])
+def test_a_month_that_is_no_instalment_of_the_plan_keeps_the_ratio_of_the_whole_year(year, month):
+    cells = lines(("u1", "o1", "1000.00", "12000.00"))
+    assert hausgeld_instalment_reserve(D("1000.00"), "o1", {"u1"}, *cells, *YEAR, year, month) is None
+
+
+def test_a_plan_of_three_months_has_one_instalment_per_month_and_no_other_month():
+    # Advance 3,100.00 = 1,033.34 + 1,033.33 + 1,033.33, reserve 100.00 = 33.34 + 33.33 + 33.33.
+    cells = lines(("u1", "o1", "100.00", "3100.00"))
+    period = (date(2025, 7, 1), date(2025, 9, 30))
+    assert [hausgeld_instalment_reserve(D(cash), "o1", {"u1"}, *cells, *period, 2025, month)
+            for cash, month in (("1033.34", 7), ("1033.33", 8), ("1033.33", 9))] == [D("33.34"), D("33.33"), D("33.33")]
+    assert hausgeld_instalment_reserve(D("1033.33"), "o1", {"u1"}, *cells, *period, 2025, 7) is None  # July's is 1,033.34
+    for year, month in ((2025, 6), (2025, 10)):
+        assert hausgeld_instalment_reserve(D("1033.34"), "o1", {"u1"}, *cells, *period, year, month) is None
+
+
+def test_a_mid_month_year_has_twelve_instalments_and_the_thirteenth_month_has_none():
+    cells = lines(("u1", "o1", "1000.00", "12000.00"))
+    period = (date(2025, 3, 15), date(2026, 3, 14))
+    assert hausgeld_instalment_reserve(D("1000.00"), "o1", {"u1"}, *cells, *period, 2025, 3) == D("83.34")
+    assert hausgeld_instalment_reserve(D("1000.00"), "o1", {"u1"}, *cells, *period, 2026, 2) == D("83.33")
+    assert hausgeld_instalment_reserve(D("1000.00"), "o1", {"u1"}, *cells, *period, 2026, 3) is None
+
+
+def test_co_owners_carry_their_own_reserve_instalments_and_a_payer_without_a_line_the_units():
+    # Unit u1 of A and B, 50 each: Hausgeld 6,000.00 and reserve 500.00 a year each, so 500.00 a month for each, of which
+    # 41.67 in January to August and 41.66 in September to December (500.00 / 12 = 41.6666...: eight cents left).
+    cells = lines(("u1", "A", "500.00", "6000.00"), ("u1", "B", "500.00", "6000.00"))
+    own = [instalment("500.00", "A", ["u1"], cells, month) for month in range(1, 13)]
+    assert own == [D("41.67")] * 8 + [D("41.66")] * 4 and sum(own) == D("500.00")
+    # One co-owner paying the whole unit's 1,000.00, or a buyer who owns no line of the plan, carries both cells.
+    assert instalment("1000.00", "A", ["u1"], cells, 1) == D("83.34")
+    assert instalment("1000.00", "buyer", ["u1"], cells, 12) == D("83.32")
+    assert instalment("500.00", "buyer", ["u1"], cells, 1) is None
+
+
+def test_a_payer_of_two_units_pays_both_instalments_and_other_units_do_not_count():
+    # Unit u1 (600): Hausgeld 7,200.00, reserve 600.00; u2 (400): Hausgeld 4,800.00, reserve 400.00; u3 of someone else.
+    cells = lines(("u1", "o1", "600.00", "7200.00"), ("u2", "o1", "400.00", "4800.00"), ("u3", "o2", "999.00", "9999.00"))
+    assert instalment("1000.00", "o1", ["u1", "u2"], cells, 1) == D("50.00") + D("33.34")
+    assert instalment("600.00", "o1", ["u1"], cells, 1) == D("50.00")
+    assert instalment("1000.00", "o1", ["u3"], cells, 1) is None  # the instalment of u3 is 833.25, not 1,000.00
+
+
+def test_a_plan_without_reserve_has_a_zero_instalment_and_a_payer_of_no_plan_unit_has_none():
+    # Zero is a known amount, not an unknown one: the payment is assigned and carries 0.00.
+    assert instalment("1000.00", "o1", ["u1"], lines(("u1", "o1", "0.00", "12000.00")), 3) == D("0.00")
+    assert hausgeld_instalment_reserve(D("1000.00"), "o1", {"u1"}, [], lines(("u1", "o1", "0.00", "12000.00"))[1], *YEAR, 2025, 3) == D("0.00")
+    assert instalment("1000.00", "o1", ["u9"], lines(("u1", "o1", "1000.00", "12000.00")), 3) is None
+
+
+@pytest.mark.parametrize("reserve,hausgeld,start,end", [
+    ("1000.00", "12000.00", date(2025, 1, 1), date(2025, 12, 31)),
+    ("1000.03", "9999.99", date(2025, 1, 1), date(2025, 12, 31)),
+    ("0.07", "12.00", date(2025, 1, 1), date(2025, 12, 31)),
+    ("100.00", "3100.00", date(2025, 7, 1), date(2025, 9, 30)),
+    ("2399.99", "7777.77", date(2025, 3, 15), date(2026, 3, 14)),
+], ids=["twelve-months", "odd-cents", "less-than-a-cent-a-month", "three-months", "mid-month-year"])
+def test_paying_every_instalment_carries_the_whole_reserve_to_the_cent(reserve, hausgeld, start, end):
+    cells = lines(("u1", "o1", reserve, hausgeld))
+    count = min((end.year - start.year) * 12 + end.month - start.month + 1, 12)
+    instalments = distribute_amount(D(hausgeld), [D(1)] * count)  # what the plan charges each month
+    shares = [hausgeld_instalment_reserve(cash, "o1", {"u1"}, *cells, start, end,
+              start.year + (start.month - 1 + k) // 12, (start.month - 1 + k) % 12 + 1) for k, cash in enumerate(instalments)]
+    assert None not in shares
+    assert sum(shares) == D(reserve)
+
+
+@pytest.mark.parametrize("named,value_date,expected", [
+    ((2025, 3), date(2025, 6, 2), (2025, 3)),
+    ((None, None), date(2025, 6, 2), (2025, 6)),
+    ((2025, None), date(2025, 6, 2), (2025, 6)),
+    ((None, 3), date(2025, 6, 2), (2025, 6)),
+    ((2024, 12), date(2025, 1, 10), (2024, 12)),
+])
+def test_a_hausgeld_payment_pays_the_month_it_names_else_the_month_of_its_value_date(named, value_date, expected):
+    assert hausgeld_paid_month(*named, value_date) == expected

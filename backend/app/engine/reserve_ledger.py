@@ -53,6 +53,52 @@ def planned_reserve_per_unit(rows: list[dict]) -> dict[str, Decimal]:
     return totals
 
 
+def hausgeld_paid_month(period_year: int | None, period_month: int | None, value_date: date) -> tuple[int, int]:
+    """The (year, month) a Hausgeld payment pays: the month it names, else the month of its value date.
+
+    One rule for the months the Hausgeld booking marks as booked and for the instalment whose reserve part a payment
+    carries into the reserve (#1156).
+    """
+    if period_year is not None and period_month is not None:
+        return period_year, period_month
+    return value_date.year, value_date.month
+
+
+def hausgeld_instalment_reserve(cash: Decimal, payer: str, units: set[str], planned: list[dict], owners: list[dict],
+                                period_start: date, period_end: date, year: int, month: int) -> Decimal | None:
+    """The reserve part of a Hausgeld payment that is exactly one instalment of the plan: the plan's own reserve instalment (#1156).
+
+    A payment of the instalment of one month pays the instalment of the plan, and the plan has already cut its yearly
+    reserve into instalments with `distribute_amount` (ADR-0005; the cents of the remainder go to the first months:
+    1,000.00 euros are 83.34 euros for January to April and 83.33 euros for May to December). The signed `cash` of
+    `year`/`month` that equals the Hausgeld instalment of the payer's own plan lines in `units`, or else of all plan
+    lines of `units` (a buyer pays the instalment of the unit, co-owners their own), carries the reserve instalment of
+    the same cells; so the twelve instalments of a year carry exactly the yearly reserve to the cent, per owner. `planned`
+    are the annual reserve cells of the plan (`amount`), `owners` its annual Hausgeld lines (`annual_advance`), both of
+    `unit_id` and `owner_profile_id`. Index 0 of the instalments is the plan's first calendar month.
+
+    None for any other amount (a part of an instalment, several, a refund of another amount) and for a month that is no
+    instalment of the plan (before it, after its last one, the thirteenth a mid-month year touches): those keep the
+    ratio of the whole year, rounded once (ADR-0005 amendment of 2026-10-31).
+    """
+    count = plan_instalment_count(period_start, period_end)
+    index = (year - period_start.year) * 12 + month - period_start.month
+    if not 0 <= index < count:
+        return None
+    ones = [Decimal(1)] * count
+
+    def instalment(cells: list[dict], key: str, mine: bool) -> Decimal:
+        return sum((distribute_amount(Decimal(cell[key]), ones)[index] for cell in cells
+                    if cell['unit_id'] in units and (not mine or cell['owner_profile_id'] == payer)), Decimal('0.00'))
+
+    for mine in (True, False):
+        hausgeld = instalment(owners, 'annual_advance', mine)
+        if hausgeld > 0 and abs(cash) == hausgeld:
+            reserve = instalment(planned, 'amount', mine)
+            return -reserve if cash < 0 else reserve
+    return None
+
+
 def money(value: Decimal) -> Decimal:
     if not value.is_finite():
         raise ValueError('Reserve amounts must be finite')
