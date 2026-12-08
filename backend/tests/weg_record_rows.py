@@ -16,8 +16,12 @@ A row is `Row(id, title, events, shows, ...)`. Events replay in the order of the
 the draft as a calculation computes it now. `lands` maps a payment name to (role, cash) of its entry, `absent` names no entry,
 `paid` and `levy` are the Hausgeld and levy paid of the owner. `parts` maps a payment name to the (`paid`, `levy`, `out`) of its
 entry (#1119): the entries of Hausgeld and levy that are not named have the parts of their cash (a Hausgeld entry `paid = cash`,
-a Sonderzahlung `levy = cash`, no `out`), a reserve share must be named. The reserve ledger and the closings belong to the issue
-that builds them (`later`, kept here as the table gives them, asserted by #1120); a row with `c=False` has no column of #1118.
+a Sonderzahlung `levy = cash`, no `out`), a reserve share must be named. `ledger` (#1120) maps each row of the reserve ledger of
+a statement of the new engine that concerns the owner, or a withdrawal, to its effect on the reserve: a payment's name for its cash
+row, `split` for the owner's split row, `pinned:<name>` for what leaves the reserve for a pinned entry, `counter:<name>` for a
+counter-entry of an older late split row of the unit of that payment and `kept:<name>` for such a row a correction keeps; rows of
+0,00 are left out, and every other row of the owner fails the check. `opening`, `closing` and `corrections`
+(`opening_corrections`) are its balances. `later` keeps the text of the table; a row with `c=False` has no column of #1118.
 """
 from __future__ import annotations
 
@@ -39,6 +43,10 @@ class Show:
     paid: str | None = None         # None = not asserted
     levy: str | None = None
     parts: dict = field(default_factory=dict)    # name -> (paid, levy, out); see the module text
+    ledger: dict | None = None      # the rows of its reserve ledger (#1120); see the module text; None = not asserted
+    opening: str | None = None      # its opening balance, closing balance and `opening_corrections` (#1120)
+    closing: str | None = None
+    corrections: str | None = None
 
 
 @dataclass(frozen=True)
@@ -305,9 +313,11 @@ add("15c", "a Sonderumlage payment booked after a year with levy block was final
 add("16", "a reserve share credited by 2025 and reversed in 2026 is taken back in 2026",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-03-20")),
-    (Show(2025, lands={"sh": ("received", "1000.00")}, paid="12000.00", parts={"sh": ("1000.00", Z, "1000.00")}),
+    (Show(2025, lands={"sh": ("received", "1000.00")}, paid="12000.00", parts={"sh": ("1000.00", Z, "1000.00")},
+          ledger={"sh": "1000.00", "split": "-1000.00"}, opening=Z, closing=Z),
      Show(2026, lands={"q": ("taken_back", "-1000.00"), "hg26": ("received", "12000.00")}, paid="11000.00",
-          parts={"q": ("-1000.00", Z, "-1000.00")})),
+          parts={"q": ("-1000.00", Z, "-1000.00")}, ledger={"q": "-1000.00", "pinned:q": "1000.00"}, opening=Z, closing=Z,
+          corrections=Z)),
     later="paid 12.000 / 11.000; ledger 2025 +1.000, split -1.000; 2026 -1.000, pinned +1.000; Σ 23.000", **_SOLL12)
 
 add("17", "another property or another scope with its own account is never read", (), (), c=False,
@@ -365,21 +375,25 @@ add("25", "row 23 with a share: the Storno of the share is taken back in 2027",
     (pay("p", R, 1000, "2025-12-10"), pay("hg", H, 11000, "2025-06-01"), fin(2025, "2026-01-20"),
      pay("hg26", H, 12000, "2026-02-01"), fin(2026, "2026-12-15"), storno("p", "2026-12-20T10:00"),
      cor(2025, "2026-12-21"), fin(2025, "2026-12-22")),
-    (Show(2025, idx=1, lands={"p": ("received", "1000.00")}, paid="12000.00", parts={"p": ("1000.00", Z, "1000.00")}),
-     Show(2027, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="-1000.00", parts={"q": ("-1000.00", Z, "-1000.00")})),
+    (Show(2025, idx=1, lands={"p": ("received", "1000.00")}, paid="12000.00", parts={"p": ("1000.00", Z, "1000.00")},
+          ledger={"p": "1000.00", "split": "-1000.00"}, closing=Z),
+     Show(2027, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="-1000.00", parts={"q": ("-1000.00", Z, "-1000.00")},
+          ledger={"q": "-1000.00", "pinned:q": "1000.00"}, opening=Z, closing=Z)),
     later="paid 12.000 / 12.000; q taken_back paid -1.000; reserve 0; Σ 35.000", **_SOLL12)
 
 add("26", "row 20 with a share: a Storno at 23:30 UTC on 31.12.2025 is taken back in 2026",
     (pay("p", R, 1000, "2024-12-10"), pay("hg", H, 11000, "2024-06-01"), fin(2024, "2025-01-20"),
      pay("hg25", H, 11000, "2025-06-01"), storno("p", "2025-12-31T23:30"), fin(2025, "2026-01-10")),
     (Show(2025, absent=("q",), paid="11000.00"),
-     Show(2026, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="-1000.00", parts={"q": ("-1000.00", Z, "-1000.00")})),
+     Show(2026, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="-1000.00", parts={"q": ("-1000.00", Z, "-1000.00")},
+          ledger={"q": "-1000.00", "pinned:q": "1000.00"}, closing=Z)),
     later="paid 12.000 / 12.000; q taken_back paid -1.000", **_SOLL12)
 
 add("27", "row 5 with a share: the Storno booked after the finalization in the same year is taken back in 2026",
     (pay("p", R, 1000, "2025-12-05"), pay("hg", H, 11000, "2025-06-01"), fin(2025, "2025-12-20"),
      storno("p", "2025-12-28T10:00"), pay("hg26", H, 12000, "2026-02-01"), fin(2026, "2026-02-20")),
-    (Show(2026, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")}),),
+    (Show(2026, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")},
+          ledger={"q": "-1000.00", "pinned:q": "1000.00"}, closing=Z),),
     later="paid 12.000 / 11.000; 2026 reserve 0; Σ 23.000", **_SOLL12)
 
 add("28", "a share reversed after the year: the whole cash of the share is taken back",
@@ -387,14 +401,18 @@ add("28", "a share reversed after the year: the whole cash of the share is taken
      fin(2025, "2026-01-20"), storno("s1", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"),
      fin(2026, "2026-03-20")),
     (Show(2025, lands={"s1": ("received", "600.00"), "s2": ("received", "400.00")}, paid="12000.00",
-          parts={"s1": ("500.00", Z, "500.00"), "s2": (Z, Z, Z)}),
-     Show(2026, lands={"q": ("taken_back", "-600.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")})),
+          parts={"s1": ("500.00", Z, "500.00"), "s2": (Z, Z, Z)},
+          ledger={"s1": "600.00", "s2": "400.00", "split": "-500.00"}, closing="500.00"),
+     Show(2026, lands={"q": ("taken_back", "-600.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")},
+          ledger={"q": "-600.00", "pinned:q": "500.00"}, closing="400.00")),
     later="2026 taken_back cash -600, paid and out -500; ledger 2026 -600, pinned +500; reserve 400; Σ 23.900", **_SOLL12)
 
 add("29", "#917: the share of a payer credited in full is taken back in the year of the Storno",
     (pay("sh", R, 400, "2026-01-15"), fin(2026, "2026-12-20"), storno("sh", "2027-02-10T13:00")),
-    (Show(2026, lands={"sh": ("received", "400.00")}, paid="400.00", parts={"sh": ("400.00", Z, "400.00")}),
-     Show(2027, live=True, lands={"q": ("taken_back", "-400.00")}, paid="-400.00", parts={"q": ("-400.00", Z, "-400.00")})),
+    (Show(2026, lands={"sh": ("received", "400.00")}, paid="400.00", parts={"sh": ("400.00", Z, "400.00")},
+          ledger={"sh": "400.00", "split": "-400.00"}, closing=Z),
+     Show(2027, live=True, lands={"q": ("taken_back", "-400.00")}, paid="-400.00", parts={"q": ("-400.00", Z, "-400.00")},
+          ledger={"q": "-400.00", "pinned:q": "400.00"}, closing=Z)),
     later="ledger 2026 +400, split -400; 2027 -400, pinned +400; Σ 0",
     **_SOLL12)
 
@@ -402,37 +420,66 @@ add("30", "a late share is carried by 2026 with its whole cash; the correction o
     (pay("hg", H, 11000, "2025-06-01"), fin(2025, "2026-01-20"), pay("sh", R, 1000, "2025-11-20", "2026-03-01"),
      pay("hg26", H, 12000, "2026-03-05"), cor(2025, "2026-03-10"), fin(2025, "2026-03-11")),
     (Show(2025, idx=1, absent=("sh",), paid="11000.00"),
-     Show(2026, live=True, lands={"sh": ("carried", "1000.00")}, paid="12000.00", parts={"sh": (Z, Z, Z)})),
+     Show(2026, live=True, lands={"sh": ("carried", "1000.00")}, paid="12000.00", parts={"sh": (Z, Z, Z)},
+          ledger={"sh": "1000.00"}, closing="1000.00")),
     later="2026 carried, cover 0; paid 11.000 / 12.000; ledger 2026 +1.000; reserve 1.000", **_SOLL12)
 
 add("31", "the Soll of 2025 corrected from 12.000 to 11.500 changes parts and closings, not the placement",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20"),
      pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-03-20"), cor(2025, "2026-04-01"), fin(2025, "2026-04-02")),
     (Show(2025, idx=0, paid="12000.00", parts={"sh": ("1000.00", Z, "1000.00")}),
-     Show(2025, idx=1, lands={"sh": ("received", "1000.00")}, paid="11500.00", parts={"sh": ("500.00", Z, "500.00")}),
-     Show(2026, paid="12000.00")),
+     Show(2025, idx=1, lands={"sh": ("received", "1000.00")}, paid="11500.00", parts={"sh": ("500.00", Z, "500.00")},
+          ledger={"sh": "1000.00", "split": "-500.00"}, opening=Z, closing="500.00"),
+     Show(2026, paid="12000.00", closing=Z),
+     Show(2027, live=True, ledger={}, opening="500.00", closing="500.00", corrections="500.00")),
     later="2025' paid 11.500, split -500, closes 500; 2027 opens 500 (`opening_corrections` 500)", soll_cor=11500, **_SOLL12)
 
 add("32", "plan reserve part 1/10: the share is taken back at its cash",
     (pay("hg", H, 10800, "2025-06-01"), pay("sh", R, 1200, "2025-11-20"), fin(2025, "2026-01-20"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 10800, "2026-03-01"), pay("sh26", R, 1200, "2026-03-02"),
      fin(2026, "2026-03-20")),
-    (Show(2025, paid="12000.00", parts={"sh": ("1200.00", Z, "1080.00")}),
+    (Show(2025, paid="12000.00", parts={"sh": ("1200.00", Z, "1080.00")},
+          ledger={"hg": "1080.00", "sh": "1200.00", "split": "-1080.00"}, closing="1200.00"),
      Show(2026, lands={"q": ("taken_back", "-1200.00")}, paid="10800.00",
-          parts={"q": ("-1200.00", Z, "-1080.00"), "sh26": ("1200.00", Z, "1080.00")})),
+          parts={"q": ("-1200.00", Z, "-1080.00"), "sh26": ("1200.00", Z, "1080.00")},
+          ledger={"q": "-1200.00", "pinned:q": "1080.00", "hg26": "1080.00", "sh26": "1200.00", "split": "-1080.00"},
+          closing="2280.00")),
     later="2026 taken_back paid -1.200, out -1.080; reserve 2.280; Σ paid 22.800 = bank", plan=(1, 10), **_SOLL12)
 
 add("33", "two owners: the late share of Bernd is carried by 2026",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20"),
      pay("bs", R, 400, "2025-11-25", "2026-02-01", owner="b"), storno("sh", "2026-02-10T13:00"),
      pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-03-20")),
-    (Show(2026, owner="b", lands={"bs": ("carried", "400.00")}, paid="400.00", parts={"bs": ("400.00", Z, "400.00")}),
-     Show(2026, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")})),
+    (Show(2026, owner="b", lands={"bs": ("carried", "400.00")}, paid="400.00", parts={"bs": ("400.00", Z, "400.00")},
+          ledger={"bs": "400.00", "split": "-400.00"}),
+     Show(2026, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")},
+          ledger={"q": "-1000.00", "pinned:q": "1000.00"}, closing=Z)),
     later="Bernd 11.600 / 11.400; ledger 2026 +400, split -400", **_SOLL12)
 
-add("42", "CE-W: a withdrawal booked late is listed by the reserve ledger, not placed in the record", (), (), c=False,
-    later="2025' closes 1.000; 2026 1.700; 2027 opens 1.700")
-add("44", "a withdrawal Storno across a correction", (), (), c=False, later="2026' 0; Anna ledger +60, 2027 -60")
+W = "W"
+add("42", "CE-W: a withdrawal booked late is listed by the reserve ledger, not placed in the record",
+    (pay("hg", H, 12000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20"),
+     pay("w", W, 300, "2025-12-15", "2026-02-10"), pay("hg26", H, 12000, "2026-03-01"), pay("sh26", R, 1000, "2026-03-02"),
+     fin(2026, "2026-12-20"), cor(2025, "2027-01-05"), fin(2025, "2027-01-06")),
+    (Show(2025, idx=0, parts={"sh": (Z, Z, Z)}, ledger={"sh": "1000.00"}, closing="1000.00"),
+     Show(2026, parts={"sh26": (Z, Z, Z)}, ledger={"w": "-300.00", "sh26": "1000.00"}, opening="1000.00", closing="1700.00"),
+     Show(2025, idx=1, parts={"sh": (Z, Z, Z)}, ledger={"sh": "1000.00"}, closing="1000.00"),
+     Show(2027, live=True, ledger={}, opening="1700.00", closing="1700.00", corrections=Z)),
+    later="2025' closes 1.000; 2026 1.700; 2027 opens 1.700", **_SOLL12)
+add("44", "a withdrawal Storno across a correction: the corrected year lists the withdrawal and its Storno, a later year neither",
+    (pay("w", W, 300, "2026-05-01"), fin(2026, "2026-12-20"), storno("w", "2027-01-10T10:00", as_name="w'"),
+     cor(2026, "2027-01-15"), fin(2026, "2027-01-16")),
+    (Show(2026, idx=0, ledger={"w": "-300.00"}, closing="-300.00"),
+     Show(2026, idx=1, ledger={"w": "-300.00", "w'": "300.00"}, closing=Z),
+     Show(2027, live=True, ledger={}, opening=Z, closing=Z, corrections=Z)),
+    later="2026' 0")
+add("44b", "a withdrawal Storno listed late by 2027 before 2026 is corrected: the correction lists the withdrawal only",
+    (pay("w", W, 300, "2026-05-01"), fin(2026, "2026-12-20"), storno("w", "2027-01-10T10:00", as_name="w'"),
+     fin(2027, "2027-12-20"), cor(2026, "2028-01-05"), fin(2026, "2028-01-06")),
+    (Show(2027, ledger={"w'": "300.00"}, opening="-300.00", closing=Z),
+     Show(2026, idx=1, ledger={"w": "-300.00"}, closing="-300.00"),
+     Show(2028, live=True, ledger={}, opening=Z, closing=Z, corrections=Z)),
+    later="2026' -300; 2027 +300 (listed late); 2028 opens 0")
 add("45", "#917 seller with an assignment of 60", (), (), c=False, later="no `UNASSIGNED` refusal")
 
 # ----------------------------------------------------------------------------------------------- the rows of `main`
@@ -441,20 +488,22 @@ add("L01", "L01: a share credited by 2025 (AM), reversed in 2026 (A transition):
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"),
      pay("hg27", H, 12000, "2027-03-01")),
     (Show(2027, live=True, lands={"hg27": ("received", "12000.00"), "q": ("taken_back", "0.00")}, paid="11000.00",
-          parts={"q": ("-1000.00", Z, Z)}),),
+          parts={"q": ("-1000.00", Z, Z)}, ledger={}, closing=Z),),
     older=True, later="2027 taken_back cash 0, paid -1.000, out 0; paid 12.000 / 12.000 / 11.000; reserve 0; Σ 35.000", **_SOLL12)
 
 add("L02", "L02: the transition year corrected by the new engine takes the Storno back itself",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.10.0"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"),
      cor(2026, "2026-12-21"), fin(2026, "2026-12-22")),
-    (Show(2026, idx=1, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")}),),
+    (Show(2026, idx=1, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")},
+          ledger={"q": "-1000.00", "pinned:q": "1000.00"}, closing=Z),),
     older=True, later="2026' 11.000 (ledger -1.000, pinned +1.000); 2027 12.000", **_SOLL12)
 
 add("L03", "L03: row 16 with 2025 by `main`",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-03-20")),
-    (Show(2026, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")}),),
+    (Show(2026, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00", parts={"q": ("-1000.00", Z, "-1000.00")},
+          ledger={"q": "-1000.00", "pinned:q": "1000.00"}, closing=Z),),
     older=True, later="2026 taken_back, out back from 2025's own split; as row 16", **_SOLL12)
 
 add("L05", "L05: #1002 user check after a 2025 by `main`: the late payment is carried by 2026",
@@ -463,30 +512,40 @@ add("L05", "L05: #1002 user check after a 2025 by `main`: the late payment is ca
     (Show(2025, paid="6600.00"), Show(2026, live=True, lands={"nov": ("carried", "600.00")}, paid="1800.00")),
     older=True, later="2025 6.600; 2026 1.800")
 
-add("L06", "L06: a Hausgeld Storno `main` re-covered in 2026 (late row): 2027 takes it back",
-    (*year_of(2025, dec="p"), fin(2025, "2026-01-20", "m4.17.0"), storno("p", "2026-02-10T13:00"), *year_of(2026),
-     fin(2026, "2026-12-20", "m4.17.0"), *year_of(2027)),
-    (Show(2027, live=True, lands={"q": TAKEN}, paid="6600.00"),),
+add("L06", "L06: a Hausgeld Storno `main` re-covered in 2026 (late row): 2027 takes it back and counters the row",
+    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), pay("p", H, 600, "2025-12-10"),
+     fin(2025, "2026-01-20", "m4.17.0"), storno("p", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"),
+     fin(2026, "2026-12-20", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2025, paid="12000.00", closing="600.00"), Show(2026, paid="12000.00", closing=Z),
+     Show(2027, live=True, lands={"q": TAKEN, "hg27": ("received", "12000.00")}, paid="11400.00",
+          ledger={"counter:p": "600.00"}, opening=Z, closing="600.00")),
     older=True, later="2027 taken_back -600, counter-entry +600; 2025 12.000 (closes 600); 2026 12.000 (0); 2027 11.400 (600); Σ 36.000",
     soll=12000)
 
-add("L07", "L07: a late Hausgeld payment `main` re-covered in 2026: 2027 carries it",
-    (*year_of(2025), fin(2025, "2026-01-20", "m4.17.0"), pay("late", H, 600, "2025-12-15", "2026-02-10"), *year_of(2026),
-     fin(2026, "2026-12-20", "m4.17.0"), *year_of(2027)),
-    (Show(2027, live=True, lands={"late": ("carried", "600.00")}, paid="7800.00"),),
+add("L07", "L07: a late Hausgeld payment `main` re-covered in 2026: 2027 carries it and counters the row",
+    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
+     pay("late", H, 600, "2025-12-15", "2026-02-10"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"),
+     pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2025, paid="12000.00", closing=Z), Show(2026, paid="12000.00", closing="600.00"),
+     Show(2027, live=True, lands={"late": ("carried", "600.00"), "hg27": ("received", "12000.00")}, paid="12600.00",
+          ledger={"counter:late": "-600.00"}, opening="600.00", closing=Z)),
     older=True, later="2027 carried, counter-entry -600; 2026 12.000 (600); 2027 12.600 (0); Σ 36.600", soll=12000)
 
-add("L08", "L08: a late share `main` listed in 2026: 2027 carries it",
-    (pay("hg", H, 12000, "2025-06-01"), fin(2025, "2026-01-20", "m4.17.0"), pay("sh", R, 1000, "2025-11-20", "2026-02-10"),
+add("L08", "L08: a late share `main` listed in 2026 and re-covered 2025 with: 2027 carries it and counters the row",
+    (pay("hg", H, 11000, "2025-06-01"), fin(2025, "2026-01-20", "m4.17.0"), pay("sh", R, 1000, "2025-11-20", "2026-02-10"),
      pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01")),
-    (Show(2027, live=True, lands={"sh": ("carried", "1000.00")}, paid="12000.00", parts={"sh": (Z, Z, Z)}),),
+    (Show(2025, paid="11000.00", closing=Z), Show(2026, paid="12000.00", closing=Z),
+     Show(2027, live=True, lands={"sh": ("carried", "1000.00")}, paid="12000.00", parts={"sh": (Z, Z, Z)},
+          ledger={"counter:sh": "1000.00"}, opening=Z, closing="1000.00")),
     older=True, later="2027 carried at cover 0, counter-entry +1.000; 2027 12.000, closes 1.000; Σ 36.000", soll=12000)
 
 add("C2", "C2: a share credited by 2025, reversed in 2026, not taken back by `main`: 2027 takes it back",
     (pay("hg", H, 11500, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"),
      pay("hg27", H, 12000, "2027-03-01")),
-    (Show(2027, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")}),),
+    (Show(2025, paid="12000.00", closing="500.00"), Show(2026, paid="12000.00", closing=Z),
+     Show(2027, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")},
+          ledger={"pinned:q": "500.00", "counter:sh": "-500.00"}, opening=Z, closing=Z),),
     older=True, later="2027 taken_back paid -500, pinned +500, counter-entry -500; 2026' keeps +500; 2027 11.500", soll=12000)
 
 add("C2c", "C2 and the corrections of 2026 and 2027: the take-back keeps its parts in every member of its chain",
@@ -494,16 +553,24 @@ add("C2c", "C2 and the corrections of 2026 and 2027: the take-back keeps its par
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"),
      pay("hg27", H, 12000, "2027-03-01"), fin(2027, "2027-12-20"), cor(2026, "2028-01-10"), fin(2026, "2028-01-11"),
      cor(2027, "2028-01-12"), fin(2027, "2028-01-13")),
-    (Show(2027, idx=0, lands={"q": ("taken_back", "-1000.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")}),
-     Show(2027, idx=1, lands={"q": ("taken_back", "-1000.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")}),
-     Show(2026, idx=1, absent=("sh", "q"), paid="12000.00")),
+    (Show(2027, idx=0, lands={"q": ("taken_back", "-1000.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")},
+          ledger={"pinned:q": "500.00", "counter:sh": "-500.00"}, closing=Z),
+     Show(2027, idx=1, lands={"q": ("taken_back", "-1000.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")},
+          ledger={"pinned:q": "500.00", "counter:sh": "-500.00"}, opening=Z, closing=Z, corrections=Z),
+     Show(2026, idx=1, absent=("sh", "q"), paid="12000.00", ledger={"q": "-1000.00", "kept:sh": "500.00"}, opening="500.00",
+          closing=Z)),
     older=True, later="2027 and 2027' taken_back paid -500, out -500; 2026' 12.000, unchanged by both corrections", soll=12000)
 
-add("C2'", "C2': two late payments behind one late row: 2027 carries both",
-    (*year_of(2025), fin(2025, "2026-01-20", "m4.17.0"), pay("l1", H, 600, "2025-12-15", "2026-02-10"),
-     pay("l2", H, 300, "2025-12-16", "2026-02-11"), *year_of(2026), fin(2026, "2026-12-20", "m4.17.0"), *year_of(2027)),
-    (Show(2027, live=True, lands={"l1": ("carried", "600.00"), "l2": ("carried", "300.00")}, paid="8100.00"),),
-    older=True, later="R1 names 2026 -> 2026' drops the row; 2027 12.900; reserve 0", soll=12000)
+add("C2'", "C2': two late payments behind one late row of `main`: 2027 refuses until 2026 is corrected, then carries both",
+    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
+     pay("l1", H, 600, "2025-12-15", "2026-02-10"), pay("l2", H, 300, "2025-12-16", "2026-02-11"),
+     pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2026, idx=0, paid="12000.00", closing="900.00"),), older=True, refuses=((2027, R1_CODE, 2026, "row"),),
+    way_out=(cor(2026, "2027-03-10"), fin(2026, "2027-03-11")),
+    shows_after=(Show(2026, idx=1, absent=("l1", "l2"), paid="12000.00", ledger={}, opening=Z, closing=Z),
+                 Show(2027, live=True, lands={"l1": ("carried", "600.00"), "l2": ("carried", "300.00")}, paid="12900.00",
+                      ledger={}, opening=Z, closing=Z)),
+    later="R1 names 2026 -> 2026' drops the row; 2027 12.900; reserve 0", soll=12000)
 
 add("C3", "C3: the correction of 2025 by `main` counts a late payment that the chain of 2027 relied on",
     (*year_of(2025, months=range(1, 12)), fin(2025, "2026-01-20", "m4.17.0"), pay("p", H, 600, "2025-12-10", "2026-02-01"),
@@ -516,16 +583,36 @@ add("C3", "C3: the correction of 2025 by `main` counts a late payment that the c
     older=True, new_engine=True,
     later="p stays with 2025'' (relied by the 2027 chain); 2025'' 7.200; 2027' 6.600; 2028 7.200")
 
-add("L09", "L09: `main` lists a withdrawal again", (), (), c=False, later="R3 names 2026 -> 2026' opens 700; 2025' 700; 2026' 1.700; 2027 1.700")
-add("L10", "L10: row 31 by `main`", (), (), c=False, later="R3 names 2026 -> 2026' opens 500; 2025' 11.500 (500); 2026' 500; 2027 500")
+add("L09", "L09: the correction of 2025 by `main` lists again a withdrawal 2026 listed late: R3 names 2026, whose correction opens "
+           "at the corrected closing and lists nothing again",
+    (pay("hg", H, 12000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
+     pay("w", "W", 300, "2025-12-15", "2026-02-10"), pay("hg26", H, 12000, "2026-03-01"), pay("sh26", R, 1000, "2026-03-02"),
+     fin(2026, "2026-12-20", "m4.17.0"), cor(2025, "2027-01-05"), fin(2025, "2027-01-06", "m4.17.0"),
+     pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2025, idx=0, closing="1000.00"), Show(2025, idx=1, closing="700.00"), Show(2026, idx=0, opening="1000.00", closing="1700.00")),
+    older=True, refuses=((2027, R1_CODE, 2026, "opening"),), way_out=(cor(2026, "2027-03-10"), fin(2026, "2027-03-11")),
+    shows_after=(Show(2026, idx=1, parts={"sh26": (Z, Z, Z)}, ledger={"sh26": "1000.00"}, opening="700.00", closing="1700.00",
+                      corrections=Z),
+                 Show(2027, live=True, ledger={}, opening="1700.00", closing="1700.00", corrections=Z)),
+    later="R3 names 2026 -> 2026' opens 700; 2025' 700; 2026' 1.700; 2027 1.700", **_SOLL12)
+add("L10", "L10: row 31 by `main`: R3 names 2026, whose correction opens at the corrected closing",
+    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
+     pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-03-20", "m4.17.0"), cor(2025, "2026-04-01"),
+     fin(2025, "2026-04-02", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2025, idx=1, paid="11500.00", closing="500.00"), Show(2026, idx=0, opening=Z, closing=Z)),
+    older=True, refuses=((2027, R1_CODE, 2026, "opening"),), way_out=(cor(2026, "2027-03-10"), fin(2026, "2027-03-11")),
+    shows_after=(Show(2026, idx=1, paid="12000.00", ledger={}, opening="500.00", closing="500.00", corrections=Z),
+                 Show(2027, live=True, paid="12000.00", ledger={}, opening="500.00", closing="500.00", corrections=Z)),
+    later="R3 names 2026 -> 2026' opens 500; 2025' 11.500 (500); 2026' 500; 2027 500", soll_cor=11500, **_SOLL12)
 add("L11", "L11: v0.4.0 froze the cover of a share without its out: the take-back of the share refuses, the corrected year books the out",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.4.0"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01")),
     (), older=True, refuses=((2026, R1_CODE, 2025, "parts"),),
     way_out=(cor(2025, "2026-03-10"), fin(2025, "2026-03-11")),
-    shows_after=(Show(2025, idx=1, lands={"sh": ("received", "1000.00")}, paid="12000.00", parts={"sh": ("1000.00", Z, "1000.00")}),
+    shows_after=(Show(2025, idx=1, lands={"sh": ("received", "1000.00")}, paid="12000.00", parts={"sh": ("1000.00", Z, "1000.00")},
+                      ledger={"sh": "1000.00", "split": "-1000.00"}, closing=Z),
                  Show(2026, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="11000.00",
-                      parts={"q": ("-1000.00", Z, "-1000.00")})),
+                      parts={"q": ("-1000.00", Z, "-1000.00")}, ledger={"q": "-1000.00", "pinned:q": "1000.00"}, closing=Z)),
     later="R1 names 2025 -> 2025' books out 1.000; 2025' 12.000 (0); 2026 11.000, ledger -1.000, pinned +1.000", **_SOLL12)
 
 add("L11'", "L11': the same where the year of v0.4.0 has no share left to read: a Hausgeld Storno is taken back with no refusal",
@@ -549,9 +636,12 @@ add("L15", "L15: cents: a share of 1.200,00 reversed in 2026 is taken back with 
     (pay("hg", H, "10800.01", "2025-06-01"), pay("sh", R, 1200, "2025-11-20"), fin(2025, "2026-01-20"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, "10800.01", "2026-03-01"), pay("sh26", R, 1200, "2026-03-02"),
      fin(2026, "2026-03-20")),
-    (Show(2025, paid="12000.00", parts={"sh": ("1199.99", Z, "1098.79")}),
+    (Show(2025, paid="12000.00", parts={"sh": ("1199.99", Z, "1098.79")},
+          ledger={"hg": "910.85", "sh": "1200.00", "split": "-1098.79"}, closing="1012.06"),
      Show(2026, lands={"q": ("taken_back", "-1200.00")}, paid="10800.02",
-          parts={"q": ("-1199.99", Z, "-1098.79"), "sh26": ("1200.00", Z, "1098.80")})),
+          parts={"q": ("-1199.99", Z, "-1098.79"), "sh26": ("1200.00", Z, "1098.80")},
+          ledger={"q": "-1200.00", "pinned:q": "1098.79", "hg26": "910.85", "sh26": "1200.00", "split": "-1098.80"},
+          closing="1922.90")),
     later="2026 taken_back paid -1.199,99, out -1.098,79 (the table: -1.098,78 for an exact plan part 7/83: the plan holds the cents "
           "1.012,05, so the reserve part of 10.800,01 is 10.800,01 x 1.012,05 / 12.000 = 910,85 and not 910,84); 2025 paid 12.000,00; "
           "2026 paid 10.800,02", plan=(7, 83), **_SOLL12)
@@ -560,7 +650,7 @@ add("L16", "L16: a pair of shares reversed inside 2025 nets in 2025",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), storno("sh", "2025-11-25T10:00"),
      fin(2025, "2026-01-20")),
     (Show(2025, lands={"sh": ("netted", "1000.00"), "q": ("netted", "-1000.00")}, paid="11000.00",
-          parts={"sh": (Z, Z, Z), "q": (Z, Z, Z)}),),
+          parts={"sh": (Z, Z, Z), "q": (Z, Z, Z)}, ledger={"sh": "1000.00", "q": "-1000.00"}, closing=Z),),
     later="2025 11.000, ledger +1.000, -1.000", **_SOLL12)
 
 # ------------------------------------------------------------------------------------------ the figure typed in (P)
@@ -658,7 +748,7 @@ add("D2", "D2: a typed-in year credits p, the year after it takes q back and car
     way_out=(cor(2025, "2027-03-10"), fin(2025, "2027-03-11"), ("then",), cor(2026, "2027-03-12"), fin(2026, "2027-03-13")),
     shows_after=(Show(2025, idx=1, lands={"p": ("kept", "600.00")}, paid="12000.00"),
                  Show(2026, idx=1, lands={"q": TAKEN, "l": ("carried", "1000.00")}, paid="12000.00",
-                      parts={"l": ("600.00", Z, "600.00")}),
+                      parts={"l": ("600.00", Z, "600.00")}, ledger={"l": "1000.00", "split": "-600.00"}, closing="400.00"),
                  Show(2027, live=True, lands={"hg27": ("received", "12000.00")}, paid="12000.00")),
     later="2027: R6 names 2025 -> R4 names 2026; 2025' 12.000; 2026' 12.000, split -600, closes 400; 2027 12.000", **_SOLL12)
 
@@ -701,12 +791,34 @@ add("Q3m", "Q3m (F2): after PR #1068 a year of `main` finalized on the standing 
      cor(2025, "2026-01-25"), storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"),
      fin(2026, "2026-03-20", "m4.18.0@9bc98cd3"), fin(2025, "2026-04-01", "m4.18.0@9bc98cd3"),
      pay("hg27", H, 12000, "2027-03-01")),
-    (Show(2025, idx=1, lands={"sh": ("netted", "1000.00"), "q": ("netted", "-1000.00")}, parts={"sh": (Z, Z, Z), "q": (Z, Z, Z)}),
-     Show(2026, absent=("q",)), Show(2027, live=True, absent=("q",), lands={"hg27": ("received", "12000.00")})),
+    (Show(2025, idx=1, lands={"sh": ("netted", "1000.00"), "q": ("netted", "-1000.00")}, parts={"sh": (Z, Z, Z), "q": (Z, Z, Z)},
+          closing=Z),
+     Show(2026, idx=0, absent=("q",), closing=Z)),
+    refuses=((2027, R1_CODE, 2025, "listed"),), way_out=(cor(2025, "2027-03-10"), fin(2025, "2027-03-11")),
+    shows_after=(Show(2025, idx=2, lands={"sh": ("received", "1000.00")}, absent=("q",), paid="12000.00",
+                      parts={"sh": ("1000.00", Z, "1000.00")}, ledger={"sh": "1000.00", "split": "-1000.00"}, opening=Z, closing=Z),
+                 Show(2027, live=True, lands={"q": ("taken_back", "-1000.00"), "hg27": ("received", "12000.00")}, paid="11000.00",
+                      parts={"q": ("-1000.00", Z, "-1000.00")}, ledger={"pinned:q": "1000.00", "counter:sh": "-1000.00"},
+                      opening=Z, closing=Z, corrections=Z)),
     older=True, later="R2 names 2025 (q listed twice) -> 2025'' counts p (12.000, out 1.000) -> 2027 taken_back paid -1.000, "
                       "pinned +1.000, counter-entry -1.000; 2025'' 12.000; 2026 12.000; 2027 11.000; Σ 35.000; reserve 0", **_SOLL12)
-add("Q3a", "Q3a: decision 2026-12-03 on existing data", (), (), c=False, older=True, later="no refusal; 2027 `opening_corrections` +500")
-add("Q3b", "Q3b: the correction created after 2026 was finalized", (), (), c=False, older=True, later="R3 names 2026 -> 2026' opens 500")
+add("Q3a", "Q3a: decision 2026-12-03 on existing data: 2026 of `main` opened at the root that stood while its correction was a "
+           "draft; 2027 opens with the difference and refuses nothing",
+    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
+     cor(2025, "2026-02-01"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"),
+     fin(2025, "2027-01-05", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2025, idx=1, paid="11500.00", closing="500.00"), Show(2026, paid="12000.00", opening=Z, closing=Z),
+     Show(2027, live=True, paid="12000.00", ledger={}, opening="500.00", closing="500.00", corrections="500.00")),
+    older=True, later="no refusal; 2027 `opening_corrections` +500", soll_cor=11500, **_SOLL12)
+add("Q3b", "Q3b: as Q3a, but the correction of 2025 was created after 2026 was finalized: R3 names 2026",
+    (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),
+     pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"), cor(2025, "2027-01-04"),
+     fin(2025, "2027-01-05", "m4.17.0"), pay("hg27", H, 12000, "2027-03-01")),
+    (Show(2025, idx=1, paid="11500.00", closing="500.00"),), older=True, refuses=((2027, R1_CODE, 2026, "opening"),),
+    way_out=(cor(2026, "2027-03-10"), fin(2026, "2027-03-11")),
+    shows_after=(Show(2026, idx=1, paid="12000.00", ledger={}, opening="500.00", closing="500.00"),
+                 Show(2027, live=True, paid="12000.00", ledger={}, opening="500.00", closing="500.00", corrections=Z)),
+    later="R3 names 2026 -> 2026' opens 500", soll_cor=11500, **_SOLL12)
 add("Q3n", "Q3n: finalizing 2026 is refused while the correction draft of 2025 stands (merged, #1117)", (), (), c=False,
     later="(a) 2025' finalized, then 2026; (b) the draft deleted, then 2026")
 add("K1", "K1: #917 catch-up row: a payer credited in full whose share the year before did not credit; 2026 is readable through its "
@@ -714,5 +826,6 @@ add("K1", "K1: #917 catch-up row: a payer credited in full whose share the year 
     (pay("sh", R, 400, "2025-12-15", assigned=(2026, 1)), fin(2025, "2026-01-20", "m4.4.0"),
      fin(2026, "2026-12-20", "m4.17.0"), storno("sh", "2027-02-10T13:00")),
     (Show(2026, paid="400.00"),
-     Show(2027, live=True, lands={"q": ("taken_back", "-400.00")}, paid="-400.00", parts={"q": ("-400.00", Z, "-400.00")})),
+     Show(2027, live=True, lands={"q": ("taken_back", "-400.00")}, paid="-400.00", parts={"q": ("-400.00", Z, "-400.00")},
+          ledger={"q": "-400.00", "pinned:q": "400.00"}, closing=Z)),
     older=True, former=("o",), later="2027 taken_back -400; Anna paid 2026 400, 2027 -400; ledger 2027 Storno -400, pinned +400; Σ 0 = bank")

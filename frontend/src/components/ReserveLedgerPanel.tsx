@@ -11,6 +11,8 @@ const labels: Record<string, string> = { PLANNED: 'Geplant (Soll)', CONTRIBUTION
   OVERRIDE: 'Begründete Korrektur', OPENING: 'Anfangsbestand', ADJUSTMENT: 'Sonstige Korrektur', FUNDING: 'Finanzierte Entnahme verknüpfen',
   LATE_CASH: 'Nachträgliche Buchungen zum abgeschlossenen Jahr', UNASSIGNED: 'Ohne Planbezug' };
 const componentLabels: Record<string, string> = { ...labels, CONTRIBUTION: 'Zuführungskorrektur', PAYMENT_ASSIGNMENT: 'Gebuchte Zuführung', WITHDRAWAL: 'Entnahmekorrektur', OPENING: 'Korrektur Anfangsbestand' };
+// Rows of the payment record that carry their own sentence as the label (a pinned entry, a counter-entry, a kept late row).
+const recordRowCorrections = new Set(['PINNED', 'COUNTER', 'KEPT']);
 const reversalLabels: Record<string, string> = { WITHDRAWAL: 'Rücknahme einer Entnahmekorrektur', ADJUSTMENT: 'Rücknahme einer sonstigen Korrektur' };
 const normalizeAmount = (raw: string) => (/^-?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(raw.trim()) ? raw.trim().replaceAll('.', '') : raw.trim()).replace(',', '.');
 const validAmount = (amount: string) => /^-?\d+(\.\d{1,2})?$/.test(amount);
@@ -150,7 +152,9 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       {ledger.entries.some(entry => entry.kind === 'UNASSIGNED') && <p role="alert">Zahlungen ohne Planbezug sind noch nicht der Rücklage zugeordnet. Bitte ergänzen Sie einen finalisierten Wirtschaftsplan oder erfassen Sie eine begründete Zuordnung vor der Berechnung.</p>}
       {!!ledger.unlinked_payment_ids?.some(id => !ledger.entries.some(entry => entry.payment_id === id && entry.kind === 'UNASSIGNED')) && <p role="alert">Für Rücklagenentnahmen fehlen Kostenbeleg und Beschluss. Bitte verknüpfen Sie diese vor der Berechnung.</p>}
       <dl className="form-grid">
-        {([['Anfangsbestand', ledger.opening_balance], ['Geplante Zuführung (Soll)', ledger.planned_contributions_total],
+        {([['Anfangsbestand', ledger.opening_balance],
+          ...(ledger.opening_corrections && ledger.opening_corrections !== '0.00' ? [['Anpassung aus Korrekturen früherer Abrechnungen', ledger.opening_corrections]] : []),
+          ['Geplante Zuführung (Soll)', ledger.planned_contributions_total],
           ['Tatsächliche Zuführung (Ist)', ledger.contributions_total], ['Entnahmen', ledger.withdrawals_total],
           ['Sonstige Korrekturen', ledger.overrides_total],
           ...(ledger.late_cash_total && ledger.late_cash_total !== '0.00' ? [[labels.LATE_CASH, ledger.late_cash_total]] : []),
@@ -159,13 +163,15 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
       </dl>
       <div>
         <table className="data-table reserve-ledger-table"><thead><tr><th>Datum</th><th>Art / Beleg</th><th>Betrag</th></tr></thead>
-          <tbody>{ledger.entries.map((entry, index) => <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
+          <tbody>{ledger.entries.map((entry, index) => {
+            const recordRow = !!entry.reason && recordRowCorrections.has(entry.correction ?? '');
+            return <tr key={`${entry.id ?? entry.kind}-${entry.date}-${index}`}>
             <td style={{ whiteSpace: 'nowrap' }}>{formatDate(entry.date)}</td>
-            <td style={{ overflowWrap: 'anywhere' }}>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}
+            <td style={{ overflowWrap: 'anywhere' }}>{recordRow ? entry.reason : <>{labels[entry.kind] ?? entry.kind}{entry.component && ` · ${(entry.kind === 'OVERRIDE' ? componentLabels : labels)[entry.component] ?? entry.component}`}</>}
               {entry.reverses_entry_id && <div>{(entry.component && reversalLabels[entry.component]) || (cents(entry.amount) > 0n ? 'Wiederherstellung einer Zuführungskorrektur' : 'Verringerung einer Zuführungskorrektur')}</div>}
               {entry.id && takenBack.has(entry.id) && <div>Zurückgenommen</div>}
               {entry.current_amount !== undefined && <div>Verbleibende Korrektur: {formatMoney(centsFromDecimal(entry.current_amount))}</div>}
-              {entry.reason && <div style={{ overflowWrap: 'anywhere' }}>{entry.reason}</div>}
+              {entry.reason && !recordRow && <div style={{ overflowWrap: 'anywhere' }}>{entry.reason}</div>}
               {entry.owner_name && <div>Eigentümer: {entry.owner_name}</div>}
               {entry.payment_id && <div><a className="link" href={`/zahlungen/${entry.payment_id}`}>Zahlung: {entry.payment_note || `${formatDate(entry.date)} · ${formatMoney(centsFromDecimal(entry.amount))}`}</a></div>}
               {entry.unit_id && <div>Einheit: {entry.unit_number ?? 'Nicht verfügbar'}</div>}
@@ -179,7 +185,7 @@ export function ReserveLedgerPanel({ runId, propertyId, status, onChanged, onOpe
                 }}>Korrektur zurücknehmen</button>)}
               {entry.register_entry_id && <div><a className="link" href={`/beschluss-sammlung?property_id=${propertyId}#beschluss-${entry.register_entry_id}`}>Beschluss{entry.register_sequence_number ? ` Nr. ${entry.register_sequence_number}` : ' öffnen'}</a></div>}
             </td><td style={{ whiteSpace: 'nowrap', fontFamily: 'var(--mono)' }}>{formatMoney(centsFromDecimal(entry.amount))}</td>
-          </tr>)}</tbody></table>
+          </tr>; })}</tbody></table>
       </div>
       {ledger.entries.length === 0 && <p>Keine Einzelbewegungen in diesem Rücklagenstand.</p>}
       <button className="btn" disabled={disabled || locked} aria-describedby={locked ? lockReasonId : undefined} onClick={() => {

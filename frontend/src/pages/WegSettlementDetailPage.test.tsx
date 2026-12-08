@@ -212,6 +212,21 @@ it.each([
   expect(section.textContent?.includes('Periodenzuordnung')).toBe(hausgeld.includes('Periodenzuordnung'));
 });
 
+it.each([
+  ['m4.18.0', 'gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum (nach Wertstellung, einschließlich Erstattungen). Offene oder ungebuchte Zahlungen zählen nicht.', 'Eine Zahlung, die erst nach dem Abschluss ihres Jahres gebucht wurde'],
+  ['m4.19.0', 'gezahlt aus gebuchten Hausgeldzahlungen dieses Eigentümers und Objekts mit Wertstellung im Abrechnungszeitraum, einschließlich Erstattungen. '
+    + 'Eine Zahlung, die erst nach dem Abschluss ihres Jahres gebucht wurde, zählt einmal in der ersten noch nicht finalisierten Abrechnung; '
+    + 'der Storno einer bereits abgerechneten Zahlung zählt in der Abrechnung des Jahres, in dem er gebucht wurde. Offene oder ungebuchte Zahlungen zählen nicht.', 'nicht stornierten Hausgeldzahlungen'],
+])('says what the paid Hausgeld counts in a statement of engine %s', async (engine_version, sentence, absent) => {
+  install([{ ...draft(), status: 'finalized' as const, engine_version, lines: [frozenLine('seller', seller, '7200.00')],
+    owner_results: [{ owner_profile_id: seller, owner_cost_total: '7200.00', plan_soll: '4200.00', paid: '4200.00',
+      abrechnungsspitze: '0.00', account_balance: '0.00', payment_amount: '0.00', ownership_periods: [] }] }]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section).toHaveTextContent('Quelle: Soll aus dem verknüpften Wirtschaftsplan; ' + sentence + ' Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.');
+  expect(section.textContent).not.toContain(absent);
+});
+
 it.each([[{ previous_period_start: '2025-01-01', previous_period_end: '2025-12-31' }, true], [undefined, false]])(
   'names the year before in one sentence only when the statement froze that it counted by the assigned month: %j (#907)',
   async (payment_transition, shown) => {

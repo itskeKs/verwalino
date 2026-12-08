@@ -110,7 +110,9 @@ ordinary links and remaining coverage, including links classified on one side on
 and retained cancelled drafts. Readable exports record explicit reviewed successor
 links; reviewed-document archives still require private provenance to import.
 During organization erasure, the matched bank evidence inherits its cost's
-retention deadline; an unmatched line gains no retention from this feature.
+retention deadline and keeps counterparty name, IBAN and purpose until it
+([retained bank lines](organization-export.md#retained-imported-bank-dependencies));
+an unmatched line gains no retention from this feature.
 
 `GET /api/bank-accounts/{id}/transactions` returns the list with optional
 `status`, `offset`, `limit` (default 50, maximum 100), and `next_offset`.

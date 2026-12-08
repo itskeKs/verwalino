@@ -19,13 +19,14 @@ Feature: Organization deletion
     And the operator executes deletion after seven days
     Then the original remains unchanged and the former owner cannot sign in
 
-  Scenario: Imported rent vouchers retain anonymous bank dependencies after erasure
+  Scenario: Imported rent vouchers keep the text of their bank lines until the retention end
     Given a separate organization has rental records and an original for export
     And its administrator imports and books a synthetic rent payment
     When its administrator requests the retention preview
     And the administrator confirms the exact organization name
     And the operator executes deletion after seven days
-    Then the imported voucher and own account are unchanged and its bank line is anonymized
+    Then the imported voucher and own account are unchanged and its bank line keeps counterparty, IBAN and purpose
+    And the bank line without a voucher is gone
     And the original remains unchanged and the former owner cannot sign in
 
   @browser

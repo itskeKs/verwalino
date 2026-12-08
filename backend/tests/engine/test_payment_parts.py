@@ -196,7 +196,7 @@ def test_a_late_split_row_of_exactly_one_unit_is_not_read_by_a_pin_unless_its_st
     # 2026 holds none of the unit (its engine counts q in 2025, the share's year): the row is not anchored and not read (the
     # reserve ledger of the next part books its counter-entry), so the unit holds what 2025 holds: paid 1.000, out 1.000
     assert reader.unit_parts(OWNER, unit, [y25, y26]) == (D("1000.00"), Z, D("1000.00"))
-    assert reader.late_attribution(y26) == [(OWNER, frozenset({q.id}), D("-1000.00"))]
+    assert [row[:3] for row in reader.late_attribution(y26)] == [(OWNER, frozenset({q.id}), D("-1000.00"))]
 
 
 def test_an_anchored_late_row_is_part_of_the_out_of_its_unit_and_the_take_back_in_2027_has_out_zero():

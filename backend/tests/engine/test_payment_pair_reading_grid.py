@@ -116,7 +116,10 @@ def world(case: Case, world_class=World) -> World:
     w = world_class(**kwargs)
     if case.extra == "chain":
         w.book("hg24", "H", case.h24, "2024-06-01", "2024-06-01")
-        w.book("p0", "R", 600, "2024-11-10", "2024-11-10")
+        if case.z == "assigned":            # one year earlier (#1120): v0.5.0 credits a share valued 2025 by its assigned month
+            w.book("p0", "R", 600, "2025-01-05", "2025-01-05", assigned=(2024, 12))
+        else:
+            w.book("p0", "R", 600, "2024-11-10", "2024-11-10")
         _finalize_older(w, 2024, "2025-01-20", case.z)
         w.storno("p0", "2025-02-10T13:00", as_name="q0")
     w.book("hg", "H", case.ha, "2025-06-01", "2025-06-01")
@@ -322,13 +325,9 @@ def outcomes(case: Case, *, invariants: bool = True, world_class=World) -> tuple
                 if got.get(key, D("0.00")) != value:
                     problems.append(f"after {done}: {key[0]} {key[1]} paid {got.get(key)}, by hand {value}")
             for year in (*case.years, 2027):
-                if year == 2025 and case.a == "assigned" and case.engine == "m4.18.0":
-                    # Not a reading of the parts: before m4.19.0 no chain is sticky, and once 2026's transition year is
-                    # corrected nothing relies on v0.5.0's assigned-month credit any more, so a further correction moves `sh`
-                    # out of 2025 (C's placement; `main` drops it from 2025 alike). Where 2026 was corrected before, its
-                    # take-back stands, so the owner is short by `sh` until 2026 is corrected again; `main` is not short
-                    # there. Recorded for #1120, whose m4.19.0 keeps the share: this check runs there and is green.
-                    continue
+                # A further correction of every year, for both engines (#1120): a credit of an older year that another chain
+                # relied on stays, also once that chain's transition year is corrected by a record that took the Storno back
+                # against it (`Placement.relied`); before #1120 the further correction of 2025 dropped `sh` (2025 assigned).
                 again = copy.deepcopy(w)
                 refusal = apply(again, f"c{year}", len(done), case.engine)
                 if refusal is not None:
@@ -371,8 +370,10 @@ SIDE = [replace(Case(a, b, ha, 0, hb, b26, False, engine), extra=extra)
         for engine in ("m4.18.0", "m4.19.0")]
 CHAIN = [Case(a, b, ha, 0, hb, b26, plan, engine, extra="chain", z=z, h24=h24)
          for z, a, b, h24, ha, (hb, b26), plan, engine in itertools.product(
-             ("v0.4.0", "readable"), ("v0.5.1", "main"), ("v0.5.1", "this"), (11400, 11800), (11000, 11600),
-             ((10000, 400), (12000, 0)), (False, True), ("m4.18.0", "m4.19.0"))]
+             ("v0.4.0", "readable", "assigned"), ("v0.5.1", "main"), ("v0.5.1", "this"), (11400, 11800), (11000, 11600),
+             ((10000, 400), (12000, 0)), (False, True), ("m4.18.0", "m4.19.0"))
+         # one year earlier (#1120, line `1161-m418-interim-one-year-earlier`): 2024 by its assigned month, 2025 by v0.5.1
+         if z != "assigned" or a == "v0.5.1"]
 CASES = CORE + SIDE + CHAIN
 
 

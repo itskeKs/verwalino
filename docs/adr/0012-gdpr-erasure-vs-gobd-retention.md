@@ -99,6 +99,19 @@ defines the narrow guard/privilege exception. No general free-text erasure or ne
 contact ACL policy is introduced; amounts, references and frozen content/digests
 remain unchanged, including any original frozen reason.
 
+**Owner decision, 2026-11-08 (#419, implemented by #1056):** the text of a bank
+statement line that retained evidence needs inside its retention period, meaning
+counterparty name, counterparty IBAN and purpose, is not overwritten by
+organization erasure. It stays readable but locked until the retention end, like a
+person bound by a booking (§1, §3): only the operator reaches it and the
+retained-record hash covers it. An erasure run on a day after the line's latest
+retention end replaces the three fields by `Gelöscht`; a line that no retained
+record needs is deleted. Nothing overwrites a kept line after its end by itself
+(§5). The reserve `reason` rewrite of 0161 stays as decided for #256 and the audit
+payload rewrite is unchanged. The [operator rules](../operations/organization-export.md#retained-imported-bank-dependencies)
+carry the detail. [ADR-0003](0003-gobd-immutability-mechanism.md) never made an
+amendment for bank text and needs none.
+
 Both reserve correction dialogs advise “Bitte keine personenbezogenen Daten
 eintragen.” below “Begründung *”. This entry guidance complements the narrowly
 bounded erasure above; it does not change eligibility, retained evidence or the

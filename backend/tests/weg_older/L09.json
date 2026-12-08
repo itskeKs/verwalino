@@ -1,0 +1,174 @@
+[
+ {
+  "correction_draft_before": "2027-01-05",
+  "engine_version": "m4.17.0",
+  "finalized_at": "2026-01-20T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 0,
+  "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-06-01",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "hg"
+    },
+    {
+     "amount": "1000.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-11-20",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "sh"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "1000.00",
+    "contributions_total": "1000.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "L09",
+  "superseded_by_id": null,
+  "year": 2025
+ },
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.17.0",
+  "finalized_at": "2026-12-20T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 0,
+  "payload": {
+   "ledger": [
+    {
+     "amount": "-300.00",
+     "component": "WITHDRAWAL",
+     "cost_entry_id": null,
+     "date": "2025-12-15",
+     "kind": "LATE_CASH",
+     "payment": "w",
+     "reason": "Kostenbeleg und Beschluss noch nicht verkn\u00fcpft",
+     "register_entry_id": null
+    },
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-03-01",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "hg26"
+    },
+    {
+     "amount": "1000.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2026-03-02",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "sh26"
+    }
+   ],
+   "ledger_balances": {
+    "closing": "1700.00",
+    "contributions_total": "1000.00",
+    "late_cash_total": "-300.00",
+    "opening": "1000.00",
+    "withdrawals_total": "0.00"
+   },
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2026-01-01",
+   "2026-12-31"
+  ],
+  "row": "L09",
+  "superseded_by_id": null,
+  "year": 2026
+ },
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.17.0",
+  "finalized_at": "2027-01-06T12:00:00+00:00",
+  "generated_by": "c9400a36",
+  "index": 1,
+  "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-06-01",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "hg"
+    },
+    {
+     "amount": "1000.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-11-20",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "sh"
+    },
+    {
+     "amount": "300.00",
+     "cost_entry_id": null,
+     "date": "2025-12-15",
+     "kind": "WITHDRAWAL",
+     "payment": "w",
+     "reason": "Kostenbeleg und Beschluss noch nicht verkn\u00fcpft",
+     "register_entry_id": null
+    }
+   ],
+   "ledger_balances": {
+    "closing": "700.00",
+    "contributions_total": "1000.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "300.00"
+   },
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "L09",
+  "superseded_by_id": null,
+  "year": 2025
+ }
+]
