@@ -123,13 +123,31 @@ it("shows the sentence of a draft that is refused because its level moved, not t
   }
 });
 
-// Every refusal the issue of a tenant draft can answer since #973, with the sentence the API sends (#973): the page
-// shows that sentence, not the generic one about the notice's status, and the draft stays usable.
+// Every refusal the issue of a tenant draft can answer since #973 and of an owner draft since #1065, with the sentence
+// the API sends: the page shows that sentence, not the generic one about the notice's status, and the draft stays usable.
 it.each([
   [
     "dunning_principal_changed",
     "Die Mahnung stimmt nicht mit dem Mietkonto überein: " +
       "Sie fordert für Kaltmiete 01/2026 700,00 €, im Mietkonto sind dafür 400,00 € offen. " +
+      "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
+  ],
+  [
+    "dunning_principal_changed",
+    "Die Mahnung stimmt nicht mit dem Eigentümerkonto überein: " +
+      "Sie fordert für Hausgeldvorschuss 03/2026 400,00 €, im Eigentümerkonto sind dafür 300,00 € offen. " +
+      "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
+  ],
+  [
+    "dunning_principal_changed",
+    "Die Mahnung stimmt nicht mit dem Eigentümerkonto überein: " +
+      "Sie fordert für Sonderzahlung 06/2026 (fällig am 05.06.2026) 3.000,00 €, im Eigentümerkonto sind dafür 0,00 € offen. " +
+      "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
+  ],
+  [
+    "dunning_item_missing",
+    "Die Mahnung stimmt nicht mit dem Eigentümerkonto überein: " +
+      "Sie fordert für Ruecklagenanteil 04/2025 50,00 €, dafür gibt es im Eigentümerkonto keine eindeutige Position. " +
       "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.",
   ],
   [

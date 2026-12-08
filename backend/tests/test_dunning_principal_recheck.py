@@ -10,7 +10,7 @@ for a new draft under a code of its own; where an assignment would do, the read'
 sentence says that the open assignments have to be done first (owner decision of 2026-12-03). Unknown is neither zero nor
 unchanged. Fees and interest are not looked at again.
 
-Tenant drafts only; an owner draft keeps issuing as it did (#1065).
+Tenant drafts only; the owner drafts of the same rule are `test_dunning_owner_principal_recheck.py` (#1065).
 """
 import uuid
 from datetime import date
@@ -23,18 +23,16 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.rbac import ScopeCapability
 from app.repositories.payment_repo import SCOPE_REQUIRED_MESSAGE
 from app.services.authorization_service import AuthorizationService
-from app.services.dunning_service import DunningService
 from app.services.financial_scope_service import ScopeRequired
 from app.services.payment_service import PaymentService
 from tests.conftest import MIGRATOR_URL
 from tests.test_dunning_level_across_scopes import issue, prepare, two_scopes as two_scopes
 from tests.test_financial_scope_boundary import scope_seed as scope_seed, worker_tenant as worker_tenant
 from tests.test_m7_dunning import (
-    JANUARY, _escalation_account, _escalation_lease, _grant_levy_actor, _issue_notice, _pay_rent, _tenant_notice,
+    JANUARY, _escalation_account, _escalation_lease, _issue_notice, _pay_rent, _tenant_notice,
 )
 from tests.test_rent_changes import api_client, rent_db as rent_db, rent_world as rent_world
 from tests.test_scoped_account_statements import add_payments, client, mutate
-from tests.test_special_levy import client as levy_client, create, levy_db as levy_db, levy_fixture as levy_fixture
 
 pytestmark = pytest.mark.asyncio
 
@@ -541,7 +539,7 @@ async def test_whatever_refusal_the_ledger_gives_a_scoped_draft_is_told_by_its_s
         await untouched(api, draft)
 
 
-# --- organization isolation and owner drafts -----------------------------------------------------------------------
+# --- organization isolation ----------------------------------------------------------------------------------------
 
 async def test_a_foreign_organizations_notice_is_not_found_when_it_is_issued(rent_world):
     w = rent_world
@@ -551,23 +549,3 @@ async def test_a_foreign_organizations_notice_is_not_found_when_it_is_issued(ren
         response = await foreign.post(f"/api/dunning/{draft['id']}/issue")
         assert response.status_code == 404, response.text
         assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
-
-
-async def test_an_owner_draft_does_not_run_the_check_of_the_tenant_draft(levy_db, levy_fixture, monkeypatch):
-    """Owner drafts issue as before (#1065 reads the same rule for them); this one must not be asked."""
-    ids = levy_fixture
-    await _grant_levy_actor(levy_db, ids)
-
-    async def not_for_an_owner(*args, **kwargs):
-        raise AssertionError('The paid amounts of an owner draft are not re-read yet')
-
-    async with levy_client(ids, 'actor') as api:
-        await create(api, ids, due_date='2026-06-15')
-        response = await api.post('/api/dunning/owner', json={
-            'owner_profile_id': str(ids['owners'][0]), 'period_start': '2026-06-01', 'period_end': '2026-06-30',
-            'reference_date': '2026-06-16', 'accounting_scope_id': str(ids['scope'])})
-        assert response.status_code == 201, response.text
-        monkeypatch.setattr(DunningService, '_require_principal_unchanged', not_for_an_owner, raising=False)
-        monkeypatch.setattr(PaymentService, 'account_statement_for_lease', not_for_an_owner)
-        issued = await api.post(f"/api/dunning/{response.json()['id']}/issue")
-        assert issued.status_code == 200, issued.text

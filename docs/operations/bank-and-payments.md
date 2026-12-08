@@ -332,7 +332,8 @@ table ends.
 
 A draft is the notice the manager saw, so issuing checks it against what happened since and refuses a draft that
 no longer holds. The draft stays a draft and nothing is recomputed: an issued notice keeps the level, fee and amounts
-it was issued with, and a draft that nothing moved is issued exactly as it was drafted. Two checks, in this order:
+it was issued with, and a draft that nothing moved is issued exactly as it was drafted. Checks, in this order (all before the
+notice is frozen):
 
 1. The level. Issuing counts again how often its items were demanded and refuses a draft whose level moved
    meanwhile: 409 `dunning_level_changed` with a German sentence that names both levels and asks to delete the draft
@@ -370,6 +371,30 @@ it was issued with, and a draft that nothing moved is issued exactly as it was d
    | `SCOPE_ACCOUNT_UNCLASSIFIED`, `SCOPE_INPUTS_UNCLASSIFIED` | a scoped draft while an input of the property has no accounting scope | to assign what is named: the account and „Bankkonten“, or „Berechtigungen“ → „Bestand prüfen“; after that the same draft is issued or refused for its amounts |
    | `dunning_payments_unknown` | any other refusal of the read of a scoped draft (an issuer without the read right) | for the open assignments first („Berechtigungen“ → „Bestand prüfen“) |
 
+3. The open principal of an owner draft, with or without an accounting scope (#1065). The owner's account of the
+   notice's property is read again and the same `open_principal` is compared with the one the draft demanded, item by
+   item. The Soll of an item stays the one the draft froze: an owner draft stores no period or plan (a draft in an
+   accounting scope stores them, but its Hausgeld has its own check, 409 `dunning_hausgeld_moved`), so only what was
+   paid is read again, from the owner's booked payments of that property (a Storno or a reversed booking counts
+   nothing, a refund counts negative, and a payment of another owner, another property, another month, another type or,
+   in an accounting scope, of a sibling scope's account is no payment of the item). The Soll of a special levy is the
+   exception: it is read from the owner's live allocations, so that a month with several levies still gives what was
+   paid to the levy due first, as the notice was made. Any difference, in either direction (a payment, a part payment,
+   an overpayment, a refund or a Storno after the draft), refuses the issue with 409 `dunning_principal_changed` and a
+   sentence that names the item, the amount demanded and the amount open in the account („Die Mahnung stimmt nicht mit
+   dem Eigentümerkonto überein: Sie fordert für Hausgeldvorschuss 03/2026 400,00 €, im Eigentümerkonto sind dafür
+   300,00 € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“); a draft whose item was paid in full
+   says „0,00 € offen“, an overpaid one names the negative amount („-50,00 €“). The draft stays a draft; the new draft
+   demands what is open, and when nothing is overdue any more, there is none (422). A draft that nothing moved, a payment
+   booked and reversed before the issue, and a payment that is not part of the account of the item leave the draft as
+   it was. A draft without an accounting scope is read over the complete calendar years of its items; its Soll is
+   frozen, so it needs no hint to choose whole months. The same codes as for a tenant draft tell what cannot be read
+   (`dunning_item_missing` for a refund whose booking was reversed, `dunning_scope_required` for an unscoped draft whose
+   read is refused or that names no property, `dunning_payments_unknown` and the two unclassified-input codes for a
+   scoped draft), with „Eigentümerkonto“ in place of „Mietkonto“. The guards of an owner draft's special levies
+   (`dunning_levy_moved`) and Hausgeld months (`dunning_hausgeld_moved`) come first, and fees and interest are not read
+   again.
+
 The count is the one that made the level (see the [feature status](../feature-status.md)): the issued notices of the
 same lease in every accounting scope for a tenant notice, of the same owner and property for an owner notice. Two
 drafts made for the same items are both level 1; once the first is issued, the second would be level 2 and is
@@ -377,8 +402,8 @@ refused, and the draft made again carries level 2 with its fee. A notice issued 
 or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The count does
 not depend on whether the property's inputs are classified: a draft that exists is refused for a moved level also
 while a bank account has no accounting scope. (The paid amounts of a tenant draft cannot be read then, so such a draft
-is refused with the sentence that names the account until it is assigned.) The amounts of an owner draft are not read
-again at issue (#1065); an owner draft of an accounting scope is also checked for its special levies
+is refused with the sentence that names the account until it is assigned; the paid amounts of an owner draft cannot be
+read then either, #1065.) An owner draft of an accounting scope is also checked for its special levies
 (409 `dunning_levy_moved`) and its Hausgeld months (409 `dunning_hausgeld_moved`).
 
 ## Dunning run with selected drafts
