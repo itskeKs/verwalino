@@ -240,15 +240,19 @@ def test_a_month_cut_by_the_year_end_leaves_one_rounding_entry_per_owner_and_typ
 def test_a_payer_credited_in_full_takes_back_what_the_cover_of_the_finalized_year_took_of_a_reversed_share():
     # Y froze Hausgeld 5.500 and a Soll of 6.000 for her: of a share of 1.000 its cover credited 500. Reversed after the
     # finalization, 500 is taken back, not 1.000 (the marginal cover), and she is credited in full with her sign.
+    from app.engine.payment_placement import Ledger
+
     previous = PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0',
-                                 paid={OWNER: D('6000.00')}, plan_soll={OWNER: D('6000.00')})
+                                 paid={OWNER: D('6000.00')}, plan_soll={OWNER: D('6000.00')},
+                                 ledger=Ledger(split={OWNER: D('500.00')}))      # its ledger booked the 500,00 that left the reserve
     hausgeld = _row(HV, '5500.00', '2025-06-01', (2025, 6))
     share = _row(RN, '1000.00', '2025-11-20', (2025, 11))
     rows = [hausgeld, share, _storno(share, booked_at=AFTER)]
     record = _record(rows, previous=previous, unit_owners=NO_UNIT)
     # Y held the whole share of 1.000 as cash and the Storno takes all of it back (#1118); what comes off the paid figure of
-    # the payer is what Y credited of it.
-    assert [(e.role, e.type, str(e.cash), str(e.paid)) for e in record.entries] == [(TAKEN_BACK, RN, '-1000.00', '-500.00')]
+    # the payer is what Y credited of it, and what left the reserve for it (#1119, the parts of Y read as its ledger booked them).
+    assert [(e.role, e.type, str(e.cash), str(e.paid), str(e.out)) for e in record.entries] == [
+        (TAKEN_BACK, RN, '-1000.00', '-500.00', '-500.00')]
     assert record.paid(OWNER) == D('-500.00')
     assert unreproduced_fields(OWNER, rows, previous) == []
 
@@ -307,7 +311,7 @@ def test_the_record_is_the_same_whatever_the_order_of_the_rows_and_serializes_to
     first, second = _record(rows, previous=Y, plan_soll=SOLL), _record(shuffled, previous=Y, plan_soll=SOLL)
     assert first.payload() == second.payload() and first.entries
     for entry in first.payload():
-        assert set(entry) == {'owner_profile_id', 'movement_id', 'type', 'role', 'cash', 'paid', 'levy'}
+        assert set(entry) == {'owner_profile_id', 'movement_id', 'type', 'role', 'cash', 'paid', 'levy', 'out'}
         assert all(isinstance(v, str) or v is None for v in entry.values())
         assert entry['cash'] == format(D(entry['cash']), '.2f')
 
@@ -327,13 +331,23 @@ def _today(rows, previous, period, plan_soll, in_full):
 
 
 def _frozen_by_the_rule(year, rows):
-    """The year before as an assigned-month engine froze it over these payments: the figures its own rule gives."""
+    """The year before as an assigned-month engine froze it over these payments: the figures its own rule gives.
+
+    Its ledger booked the split that the split rule gives over what it holds (the one a reader needs to read its parts, #1119:
+    what these tests look at are the paid figures, the readability of an assigned-month year is the guard rows' business)."""
+    from dataclasses import replace
+
+    from app.engine.payment_placement import Ledger, Placement
     from app.engine.payment_transition import credited_before
 
     hausgeld, reserve = credited_before(rows, HV, year), credited_before(rows, RN, year)
-    return PreviousStatement(year.period_start, year.period_end, FINALIZED, 'm4.11.0',
-                             paid={OWNER: hausgeld + covered_reserve(hausgeld, reserve, D('6000.00'))},
-                             plan_soll={OWNER: D('6000.00')}, levy_paid={OWNER: credited_before(rows, LEVY, year)})
+    statement = PreviousStatement(year.period_start, year.period_end, FINALIZED, 'm4.11.0',
+                                  paid={OWNER: hausgeld + covered_reserve(hausgeld, reserve, D('6000.00'))},
+                                  plan_soll={OWNER: D('6000.00')}, levy_paid={OWNER: credited_before(rows, LEVY, year)})
+    reader = Placement(rows, [statement], (year.period_start, year.period_end), None, reproduce=reproduce_record,
+                       unreproduced=unreproduced_fields)
+    rule = reader._split_rule(statement, OWNER, [(*item, None) for item in reader._derived(statement)])
+    return replace(statement, ledger=Ledger(split={OWNER: sum(rule[1].values(), D('0.00'))}))
 
 
 def _roster_today(rows, previous, period, in_full):

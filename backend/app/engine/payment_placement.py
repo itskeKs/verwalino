@@ -18,6 +18,18 @@ Amounts of older statements are read only for a movement they count by facts and
 reproduced: m4.18.0 and later by their stored record, m4.4.0 to m4.17.x by the rule of their engine as `reproduce_record`
 (the transition arithmetic of `payment_transition`) gives it, a statement before m4.4.0 by the assigned month where that
 gives the typed-in figure. A movement a statement does not count is held at 0, never unknown.
+
+- *Parts* (#1119): what a statement holds of a movement besides its cash, `paid`, `levy` and `out` (what leaves the reserve
+  for a reserve share). An m4.19.0 record freezes them per entry; an older statement is read (`Placement.held_parts`) only
+  for the owners whose split it booked (`Ledger.split`, its own period) equals what the split rule gives over its holdings and
+  who hold no take-back of a share beside another share there (*readable*); an older take-back is read only beside an older
+  credit, never as the figure of a credit of this engine (the parts of a pair are those of its credit). Its late split rows
+  (`Ledger.late`) belong to the unit (a movement, or a payment with its Storno) whose movements its ledger listed late in the
+  period they correct. The parts of the other statements of the reserve that a
+  statement reads of a unit are its *pin* (`Placement.pin`): where an older one cannot be read, a correction of an older
+  chain counts its half by its own rule (*deferred*) and, while anything is deferred, every statement but a correction of a
+  year an older engine finalized refuses, naming the first by period of the older statements a deferred part cannot be read
+  of (R4); anything else refuses naming the older year (R1).
 """
 
 from __future__ import annotations
@@ -28,12 +40,15 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from fractions import Fraction
 from types import SimpleNamespace
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from app.engine.payment_transition import (
-    LEVY, _reaches_past, assigned_to_period, credited_by_assigned_month,
+    HAUSGELD, LEVY, RESERVE, _reaches_past, assigned_to_period, credited_by_assigned_month,
 )
+from app.engine.reserve_ledger import covered_reserve, reserve_contribution_correction, reserve_credited_in_full
 
 BERLIN = ZoneInfo("Europe/Berlin")
 ZERO = Decimal("0.00")
@@ -52,6 +67,11 @@ PLACED_FROM = (4, 19, 0)
 R1, R6, R7 = "weg_older_statement_correction_required", "weg_previous_year_payments_mismatch", "weg_previous_year_payments_unknown"
 LEVY_WITHOUT_BLOCK = "levy"
 REMAINDER = "remainder"
+# Why an older statement cannot be built on for the parts (R1, #1119): its reserve bookings split a payment otherwise than
+# its payment overview, or one late booking holds several payments in one amount; and R4, a pair that a correction of an
+# older chain holds by its own rule while an older statement's part of it cannot be read.
+PARTS, ROW, PENDING = "parts", "row", "pending"
+NETTED, KEPT, TAKEN_BACK = "netted", "kept", "taken_back"
 
 Period = tuple[date, "date | None"]    # (start, end); the end is None for a period that no statement names
 
@@ -69,14 +89,34 @@ class RecordRefusal(Exception):
     """A statement cannot be placed on top of an older one; `statement` is the one to correct first.
 
     `code` is R6 (an amount of an m4.4.0 to m4.17.x statement that its engine's rule does not reproduce, or a remainder
-    outside `[0, s]`, `reason` REMAINDER), R7 (the same before m4.4.0) or R1 (a late Sonderzahlung of a year without levy
-    block, `reason`). `field` (`paid_advances` or `levy_paid`) and `owner_id` say which frozen figure R6 and R7 found
+    outside `[0, s]`, `reason` REMAINDER), R7 (the same before m4.4.0) or R1 (`reason`: a late Sonderzahlung of a year without
+    levy block, parts that cannot be read, a late booking of several payments in one amount, or R4, a pair whose part of an
+    older statement is still open). `field` (`paid_advances` or `levy_paid`) and `owner_id` say which frozen figure R6 and R7 found
     unreproduced.
     """
 
     def __init__(self, code: str, statement: "Statement", *, field: str | None = None, owner_id=None, reason: str | None = None):
         super().__init__(code)
         self.code, self.statement, self.field, self.owner_id, self.reason = code, statement, field, owner_id, reason
+
+
+@dataclass(frozen=True, eq=False)
+class Ledger:
+    """What the reserve ledger of a finalized statement booked, as far as the parts of a record are concerned (#1119).
+
+    `lam` is the reserve cash of each payment its ledger lists (`CONTRIBUTION` rows and the late `CONTRIBUTION` rows with a
+    `payment_id`, signed), `planned` the planned reserve contribution per owner (its `PLANNED` rows), `split` what the split
+    correction rows of its own period took out of the reserve per owner (positive; the #917 catch-up row included), `late` the
+    split rows dated the end of an earlier period, (owner, that day, what the row took out of the reserve: negative for a row that
+    puts something back) and `late_listed` the payments it listed as late cash (`LATE_CASH` rows of a Hausgeld payment or a
+    share).
+    """
+
+    lam: Mapping[uuid.UUID, Decimal] = field(default_factory=dict)
+    planned: Mapping[uuid.UUID, Decimal] = field(default_factory=dict)
+    split: Mapping[uuid.UUID, Decimal] = field(default_factory=dict)
+    late: tuple[tuple[uuid.UUID, date, Decimal], ...] = ()
+    late_listed: frozenset[uuid.UUID] = frozenset()
 
 
 @dataclass(frozen=True, eq=False)
@@ -88,8 +128,9 @@ class Statement:
     missing from `plan_soll` or `levy_paid` had none; `paid` is None when the payload froze none (nothing to compare).
     `entries` is its frozen payment record (m4.18.0 and later), `transition` the period of the year before that counted by
     the assigned month when its payload holds `inputs.payment_transition` (#907), `chain` the id of the root of its chain
-    (a statement and its corrections) and `unit_owners` what `CoverageDeclarationRepository.unit_owners` says of its period
-    (read only for an engine that counted by value date before m4.18.0). Compared by identity.
+    (a statement and its corrections), `unit_owners` what `CoverageDeclarationRepository.unit_owners` says of its period
+    (read for an engine that counted by value date before m4.19.0) and `ledger` what its reserve ledger booked (`Ledger`).
+    Compared by identity.
     """
 
     period_start: date
@@ -104,6 +145,7 @@ class Statement:
     entries: tuple | None = None
     transition: tuple[date, date] | None = None
     unit_owners: Mapping[uuid.UUID, bool] | None = None
+    ledger: Ledger | None = None
     cash_of: dict[uuid.UUID, Decimal] = field(init=False, repr=False, default_factory=dict)
 
     def __post_init__(self):
@@ -165,6 +207,74 @@ def signed(payment) -> Decimal:
     return payment.amount if payment.direction == "IN" else -payment.amount
 
 
+def order_key(payment) -> tuple:
+    """The order of movements: value date, booking time (unknown first), id. A Storno follows its payment."""
+    booked = payment.booked_at
+    return payment.value_date, booked is not None, booked.timestamp() if booked is not None else 0.0, str(payment.id)
+
+
+def cents(value: Fraction) -> Decimal:
+    """An exact amount rounded once to the cent, half away from zero."""
+    scaled = value * 100
+    quotient = (abs(scaled.numerator) * 2 + scaled.denominator) // (2 * scaled.denominator)
+    return Decimal(quotient if value >= 0 else -quotient).scaleb(-2)
+
+
+class Part(NamedTuple):
+    """What a statement holds of one movement: its role and cash, and the parts `paid`, `levy` and `out` (None where the
+    parts of a reserve share cannot be read, #1119)."""
+
+    role: str
+    cash: Decimal
+    paid: Decimal | None
+    levy: Decimal
+    out: Decimal | None
+
+
+class Unknown(Exception):
+    """A pin needs parts or amounts of an older statement that cannot be read; `refusal` is what it becomes without a deferral."""
+
+    def __init__(self, refusal: "RecordRefusal"):
+        super().__init__(refusal.code)
+        self.refusal = refusal
+
+
+def allocate_split(
+    shares: Sequence[tuple], hausgeld: Decimal, soll: Decimal | None, in_full: bool, hausgeld_share: Decimal, planned: Decimal,
+) -> tuple[dict, dict] | None:
+    """What the reserve shares of one owner cover and what leaves the reserve for them (#1119, ADR 0018).
+
+    `shares` are (key, cash) in the order value date, booking time, id, netted pairs and pinned entries left out; `hausgeld`
+    the paid Hausgeld of the owner, the pinned entries included, `hausgeld_share` the reserve part of his Hausgeld rounded
+    once to the cent and `planned` the planned reserve contribution. The positive shares share `covered_reserve`, each at
+    most its cash; their `out` is `reserve_contribution_correction`, each at most its `paid` and any excess on the last. A
+    payer credited in full (#917) has `paid = out = cash` with the sign of each share, and no Soll, no cover. Returns
+    (paid by key, out by key), or None where the correction has no positive share to sit on.
+    """
+    if in_full:
+        return {key: cash for key, cash in shares}, {key: cash for key, cash in shares if cash}
+    paid: dict = {}
+    out: dict = {}
+    if soll is None:
+        return {key: Decimal("0.00") for key, _ in shares}, out
+    reserve = sum((cash for _, cash in shares), Decimal("0.00"))
+    cover = covered_reserve(hausgeld, reserve, soll)
+    for key, cash in shares:
+        paid[key] = min(cash, cover) if cash > 0 else Decimal("0.00")
+        cover -= paid[key]
+    left, last = reserve_contribution_correction(hausgeld, reserve, soll, hausgeld_share, planned), None
+    for key, cash in shares:
+        if cash > 0:
+            out[key] = min(paid[key], left)
+            left -= out[key]
+            last = key
+    if left:
+        if last is None:
+            return None
+        out[last] += left
+    return paid, {key: value for key, value in out.items() if value}
+
+
 def berlin_day(moment: datetime) -> date:
     """The calendar day of a booking in Europe/Berlin (a naive time is UTC)."""
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).astimezone(BERLIN).date()
@@ -196,12 +306,14 @@ class Placement:
     member of a chain. `reproduce(rows, start, end, previous=, plan_soll=, unit_owners=)` returns the legacy record of a
     statement (entries with `movement_id` and `cash`, `paid_by_owner()`, `levy_by_owner()`) and
     `unreproduced(owner, rows, statement)` the frozen fields of an assigned-month statement that its payments do not make;
-    both come from `payment_record` (which imports this module).
+    both come from `payment_record` (which imports this module). `lam` is the reserve cash of each Hausgeld payment and
+    Storno (the rows of the ledgers, the earliest finalized one first): the reserve part of the Hausgeld that the split rule
+    of a statement reads (`hs`, #1119); a movement it does not name has none.
     """
 
     def __init__(
         self, rows: Sequence, statements: Iterable[Statement], period: Period, chain: uuid.UUID | None, *,
-        reproduce: Callable, unreproduced: Callable,
+        reproduce: Callable, unreproduced: Callable, lam: Mapping[uuid.UUID, Decimal] | None = None,
     ):
         self.rows = {row.id: row for row in rows}
         self.period = period
@@ -217,6 +329,11 @@ class Placement:
         self._holdings_cache: dict[int, tuple[dict[uuid.UUID, Decimal], set[tuple[uuid.UUID, str]]]] = {}
         self._target_cache: dict[tuple, Period] = {}
         self._reads: dict[int, Statement | None] = {}
+        self._lam = lam or {}
+        self._records: dict[int, tuple] = {}
+        self._parts_cache: dict[int, dict[uuid.UUID, Part]] = {}
+        self._late_cache: dict[int, list] = {}
+        self._counted_ids: set[uuid.UUID] = set()
 
     # ------------------------------------------------------------------ periods and statements
     def period_of(self, day: date) -> Period:
@@ -244,9 +361,10 @@ class Placement:
     def all_statements(self) -> list[Statement]:
         return [s for members in self.members.values() for s in members]
 
-    def others(self) -> list[Statement]:
-        """The standing statements of the other chains of the reserve: one per period but this statement's own."""
-        return [s for period in sorted(self.members) if period != self.period
+    def others(self, period: Period | None = None) -> list[Statement]:
+        """The standing statements of the other chains of the reserve: one per period but this statement's own (or `period`)."""
+        own = self.period if period is None else period
+        return [s for period in sorted(self.members) if period != own
                 for s in [self.standing(period)] if s is not None]
 
     def read(self, statement: Statement) -> Statement | None:
@@ -417,6 +535,7 @@ class Placement:
                 seen, statement.period_start, statement.period_end, previous=self.read(statement),
                 plan_soll=statement.plan_soll or {}, unit_owners=statement.unit_owners or {})
             cash = {e.movement_id: e.cash for e in record.entries if e.movement_id is not None}
+            self._records[id(statement)] = record.entries
             bad: set[tuple[uuid.UUID, str]] = set()
             for figures, frozen, name in ((record.paid_by_owner(), statement.paid, "paid_advances"),
                                           (record.levy_by_owner(), statement.levy_paid or {}, "levy_paid")):
@@ -477,13 +596,16 @@ class Placement:
         payment (UUIDs do not order them).
         """
         self._late_levy()
+        self.pending()
         others = self.others()
         held: dict[uuid.UUID, Decimal] = {}
         cash: dict[uuid.UUID, Decimal] = {}
         ordered = sorted(self.rows.values(), key=lambda m: (m.reverses_id is not None, m.value_date, str(m.id)))
+        self._counted_ids = set()
         for movement in ordered:
             if not self.counted(movement):
                 continue
+            self._counted_ids.add(movement.id)
             mine = signed(movement)
             held[movement.id] = self.held_by_others(movement, others)
             if movement.reverses_id is None:
@@ -525,3 +647,351 @@ class Placement:
                 later = self.next_period(later)
             if later == self.period:
                 raise RecordRefusal(R1, standing, reason=LEVY_WITHOUT_BLOCK)
+
+    # ------------------------------------------------------------------ parts (#1119)
+    def lam_of(self, movement_id: uuid.UUID) -> Decimal:
+        return self._lam.get(movement_id, ZERO)
+
+    def unit_of(self, movement) -> frozenset[uuid.UUID]:
+        """The unit of a movement: a payment with its Storno, or the movement alone."""
+        payment = movement if movement.reverses_id is None else self.rows.get(movement.reverses_id, movement)
+        storno = payment.reversed_by_id
+        return frozenset({payment.id} | ({storno} if storno in self.rows else set()))
+
+    def correction_of_older_chain(self, statement: Statement | None) -> bool:
+        """The statement is a correction (not a root) of a chain whose root an older engine froze. For the draft of this
+        placement, pass None: its chain is `chain`."""
+        chain, own = (self.chain, None) if statement is None else (statement.chain, statement.id)
+        if chain is None or chain == own:
+            return False
+        root = next((m for m in self.members.get(self.period if statement is None else statement.period, []) if m.id == chain), None)
+        return root is not None and not root.placed
+
+    def _in_full(self, statement: Statement, owner: uuid.UUID) -> bool:
+        owners = statement.unit_owners
+        if owners is None:
+            return False
+        soll = statement.soll_of(owner)
+        return reserve_credited_in_full(
+            holds_unit=owners.get(owner, False), ever_owned=owner in owners, plan_soll=soll if soll is not None else ZERO)
+
+    def _derived(self, statement: Statement) -> list[tuple]:
+        """The entries of a statement that froze none, from what its engine's rule holds: (owner, movement, type, role, cash,
+        paid, levy). An engine that counted by value date gives its own record (`reproduce_record`); the assigned-month engines
+        hold a cash per movement, and a pair that both halves of which they hold nets (`netted`)."""
+        cash, _ = self.holdings(statement)
+        if id(statement) in self._records:
+            return [(e.owner_profile_id, e.movement_id, e.type, e.role, e.cash, e.paid, e.levy)
+                    for e in self._records[id(statement)]]
+        found = []
+        for movement_id, amount in cash.items():
+            movement = self.rows.get(movement_id)
+            if movement is None or amount == 0:
+                continue
+            other = movement.reversed_by_id if movement.reverses_id is None else movement.reverses_id
+            netted = cash.get(other, ZERO) != 0 and cash.get(other, ZERO) + amount == 0
+            role = NETTED if netted else TAKEN_BACK if movement.reverses_id is not None else "received"
+            paid = amount if movement.payment_type == HAUSGELD else ZERO
+            levy = amount if movement.payment_type == LEVY else ZERO
+            found.append((movement.owner_profile_id, movement_id, movement.payment_type, role, amount, paid, levy))
+        return found
+
+    def _cover_key(self, item: tuple) -> tuple:
+        """The order of the shares of an owner (value date, booking time, id; a Storno after its payment; a rounding last)."""
+        movement = self.rows.get(item[1]) if item[1] is not None else None
+        if movement is None:
+            return (1,)
+        original = movement if movement.reverses_id is None else self.rows.get(movement.reverses_id, movement)
+        return (0, *order_key(original), 0 if movement.reverses_id is None else 1)
+
+    def _split_rule(self, statement: Statement, owner: uuid.UUID, mine: list[tuple]):
+        """(paid, out) per share of one owner over what the statement holds, by the split rule of an m4.19.0 record (rule 1):
+        the key of a share is its movement, a rounding entry its place. None where the correction has no share to sit on."""
+        hausgeld = sum((i[4] for i in mine if i[2] == HAUSGELD), ZERO)
+        exact = Fraction(0)
+        for i in mine:
+            movement = self.rows.get(i[1]) if i[1] is not None and i[2] == HAUSGELD else None
+            if movement is not None and signed(movement) != 0:
+                exact += Fraction(self.lam_of(i[1])) * Fraction(i[4]) / Fraction(signed(movement))
+        shares = sorted((i for i in mine if i[2] == RESERVE and i[3] != NETTED), key=self._cover_key)
+        keyed = [((i[1] if i[1] is not None else ("rounding", n)), i[4]) for n, i in enumerate(shares)]
+        planned = ZERO if statement.ledger is None else statement.ledger.planned.get(owner, ZERO)
+        return allocate_split(keyed, hausgeld, statement.soll_of(owner), self._in_full(statement, owner), cents(exact), planned)
+
+    def held_parts(self, statement: Statement) -> dict[uuid.UUID, Part]:
+        """What the statement holds of each movement with its parts. A frozen record of m4.19.0 gives them as frozen. An older
+        statement is *readable* for an owner when the split its ledger booked for its own period is what the split rule gives
+        over its holdings; then a share's `paid` is its stored `paid` (m4.18.0) or the cover in cover order and its `out` the
+        rule's allocation, else the parts of his shares are unknown (None)."""
+        key = id(statement)
+        if key not in self._parts_cache:
+            self._parts_cache[key] = self._read_parts(statement)
+        return self._parts_cache[key]
+
+    def _read_parts(self, statement: Statement) -> dict[uuid.UUID, Part]:
+        if statement.entries is not None:
+            items = [(e.owner_profile_id, e.movement_id, e.type, e.role, e.cash, e.paid, e.levy, e.out) for e in statement.entries]
+            stored_paid = True
+        else:
+            items = [(*item, None) for item in self._derived(statement)]
+            stored_paid = id(statement) in self._records
+        by_owner: dict[uuid.UUID, list[tuple]] = defaultdict(list)
+        for item in items:
+            by_owner[item[0]].append(item)
+        parts: dict[uuid.UUID, Part] = {}
+        for owner, mine in by_owner.items():
+            rule, readable = None, False
+            if any(i[7] is None for i in mine):
+                rule = self._split_rule(statement, owner, mine)
+                booked = ZERO if statement.ledger is None else statement.ledger.split.get(owner, ZERO)
+                readable = rule is not None and sum(rule[1].values(), ZERO) == booked and not self._take_back_beside(mine)
+            shares = sorted((i for i in mine if i[2] == RESERVE and i[3] != NETTED), key=self._cover_key)
+            keys = {id(i): (i[1] if i[1] is not None else ("rounding", n)) for n, i in enumerate(shares)}
+            for i in mine:
+                owner_id, movement_id, kind, role, cash, paid, levy, out = i
+                if movement_id is None:
+                    continue
+                if out is not None:
+                    parts[movement_id] = Part(role, cash, paid, levy, out)
+                elif kind == RESERVE and role != NETTED and cash != 0:
+                    if readable:
+                        share_paid = paid if stored_paid else rule[0].get(keys[id(i)], ZERO)
+                        parts[movement_id] = Part(role, cash, share_paid, levy, rule[1].get(keys[id(i)], ZERO))
+                    else:
+                        parts[movement_id] = Part(role, cash, None, levy, None)
+                else:
+                    parts[movement_id] = Part(role, cash, paid, levy, ZERO)
+        return parts
+
+    def _take_back(self, movement_id, role: str, cash: Decimal) -> bool:
+        """An entry takes back a reserve share: the Storno of a share held in cash and not netted with its payment there."""
+        movement = self.rows.get(movement_id) if movement_id is not None else None
+        return (movement is not None and movement.reverses_id is not None and movement.payment_type == RESERVE
+                and role != NETTED and cash != 0)
+
+    def _take_back_beside(self, mine: list[tuple]) -> bool:
+        """An older statement holds a take-back of a reserve share beside another share of the owner (design of #916, §3.3: "a
+        #907 take-back beside another share" is not readable): its own rule put the take-back's negative cash among the shares,
+        so what their pooled cover gives each of them is no figure of the credit, whatever split its ledger booked."""
+        shares = [i for i in mine if i[2] == RESERVE and i[3] != NETTED and i[4] != 0]
+        return len(shares) > 1 and any(self._take_back(i[1], i[3], i[4]) for i in shares)
+
+    def late_attribution(self, statement: Statement) -> list[tuple[uuid.UUID, frozenset, Decimal]]:
+        """The late split rows of an older ledger, each attributed to the late bookings of that owner dated in the period it
+        corrects that the same ledger listed: (owner, the payments it listed, what the rows took out of the reserve, summed)."""
+        key = id(statement)
+        if key not in self._late_cache:
+            found: dict[tuple, Decimal] = {}
+            if statement.ledger is not None:
+                for owner, day, amount in statement.ledger.late:
+                    period = next((p for p in self.periods if p[1] == day), (date.min, day))
+                    found[(owner, period)] = found.get((owner, period), ZERO) + amount
+            listed = statement.ledger.late_listed if statement.ledger is not None else frozenset()
+            self._late_cache[key] = [
+                (owner, frozenset(m.id for m in self.rows.values()
+                                  if m.owner_profile_id == owner and m.payment_type in (HAUSGELD, RESERVE) and m.id in listed
+                                  and period[0] <= m.value_date <= period[1]), amount)
+                for (owner, period), amount in found.items()]
+        return self._late_cache[key]
+
+    @staticmethod
+    def froze_parts(statement: Statement) -> bool:
+        """The statement froze the parts of every entry (`out`): what its ledger booked as late split rows is then no part of
+        what it holds, which is in its record (a record of m4.18.0 by an older engine froze none and is read through them)."""
+        return statement.entries is not None and all(entry.out is not None for entry in statement.entries)
+
+    def anchored(self, statement: Statement, unit: frozenset[uuid.UUID]) -> bool:
+        """A late row of an older ledger is part of the unit's `out` where its statement's record holds a half of the unit
+        whose target is its own period (a #907 transition year counted the unit itself)."""
+        cash, _ = self.holdings(statement)
+        return any(cash.get(m, ZERO) != 0 and m in self.rows and self.target(self.rows[m]) == statement.period for m in unit)
+
+    def unit_parts(
+        self, owner: uuid.UUID, unit: frozenset[uuid.UUID], others: Sequence[Statement], *, rows: bool = True,
+        credit: bool = False,
+    ) -> tuple[Decimal, Decimal, Decimal]:
+        """(paid, levy, out) that the statements `others` hold of a unit; an older statement is read as `held_parts` says, its
+        amounts only where they are reproduced, its late split rows (`rows`; they decide `out` only) where they belong to exactly
+        this unit and it counted the unit itself (anchored). Raises `Unknown` where an older statement's part cannot be read.
+
+        The parts of a pair are those of its credit (row 16): an older statement's take-back of a share is what its own rule took
+        back, which mirrors no credit of this engine. It is read only beside an older credit (both halves older: what decided
+        repair (a) takes back); where the credit is this engine's (`credit`: the reader holds it, or a statement of `others`
+        that froze its parts does), the take-back is unknown."""
+        payment = next((m for m in unit if m in self.rows and self.rows[m].reverses_id is None), None)
+        credit = credit or (payment is not None and any(
+            self.froze_parts(y) and y.cash_of.get(payment, ZERO) != 0 for y in others))
+        paid = levy = out = ZERO
+        for x in others:
+            if not x.placed:
+                for m in unit:
+                    movement = self.rows.get(m)
+                    if movement is not None and self.counts(x, movement):
+                        try:
+                            self.amount(x, movement)
+                        except RecordRefusal as refusal:
+                            raise Unknown(refusal) from None
+                for late_owner, listed, amount in (self.late_attribution(x) if rows and not self.froze_parts(x) else ()):
+                    if late_owner == owner and listed & unit:
+                        if not listed <= unit:
+                            raise Unknown(RecordRefusal(R1, x, owner_id=owner, reason=ROW))
+                        if self.anchored(x, unit):
+                            out += amount
+            held = self.held_parts(x)
+            for m in unit:
+                part = held.get(m)
+                if part is None:
+                    continue
+                if part.paid is None or (credit and not self.froze_parts(x) and self._take_back(m, part.role, part.cash)):
+                    raise Unknown(RecordRefusal(R1, x, owner_id=owner, reason=PARTS))
+                paid += part.paid
+                levy += part.levy
+                out += part.out
+        return paid, levy, out
+
+    def pin(
+        self, owner: uuid.UUID, unit: frozenset[uuid.UUID], *, storno=None, take_back: bool = False,
+    ) -> tuple[Decimal, Decimal, Decimal] | None | bool:
+        """What the other standing statements hold of a unit (negate it for the entry that takes it back): None where an
+        older statement cannot be read and this statement corrects an older chain and holds the credit of the unit (a `kept`
+        payment, or a `netted` pair as one), which it counts by its own rule (*deferred*): that is what the year of the Storno
+        credited it with, which that year's correction then pins against. A take-back (`take_back`: a `taken_back` Storno,
+        also one held with a part of its payment) never defers: its parts are the mirror of the credit, which its own rule does
+        not give (its negative cash would sit among the shares and take their cover, review round 3 of PR #1161); it refuses
+        like any other statement, naming the older statement it cannot read, whose correction comes first. With a `storno`
+        (the pin of a `kept` payment): False where the other statements hold no cash of it, which leaves nothing to pin."""
+        try:
+            if storno is not None and not self._held_by_others(storno):
+                return False
+            return self.unit_parts(owner, unit, self.others(), credit=not take_back)
+        except Unknown as unknown:
+            if not take_back and self.correction_of_older_chain(None):
+                return None
+            raise unknown.refusal from None
+
+    def _held_by_others(self, movement) -> bool:
+        return self._held_by_others_of(self.others(), movement)
+
+    def _held_by_others_of(self, others: Sequence[Statement], movement) -> bool:
+        """One of the statements holds a cash of the movement; an older statement's amount that is not reproduced is unknown."""
+        for x in others:
+            if self.counts(x, movement):
+                try:
+                    if self.amount(x, movement) != 0:
+                        return True
+                except RecordRefusal as refusal:
+                    raise Unknown(refusal) from None
+        return False
+
+    def pins_of(self, statement: Statement) -> tuple[set[uuid.UUID], dict[uuid.UUID, Statement]]:
+        """(the movements an m4.19.0 statement holds as pinned, those it holds by its own rule because an older statement's part
+        of their unit cannot be read, each with the first older statement that part cannot be read of): facts of its record and the
+        older statements, recomputed and never frozen. A `kept` payment is pinned only where another statement holds cash of its
+        Storno; the halves of a `netted` pair, and of a payment held in part whose Storno takes all of it back, are pinned (or
+        deferred) as a pair. What `pin` lets a statement freeze deferred is a credit; a take-back found here is a statement
+        finalized against that rule (the invariant names it)."""
+        pinned: set[uuid.UUID] = set()
+        deferred: dict[uuid.UUID, Statement] = {}
+        if not statement.placed:
+            return pinned, deferred
+        older_chain = self.correction_of_older_chain(statement)
+        others = self.others(statement.period)
+        here = {e.movement_id for e in statement.entries or ()}
+        for entry in statement.entries or ():
+            movement = self.rows.get(entry.movement_id) if entry.movement_id is not None else None
+            if movement is None or entry.role not in (KEPT, TAKEN_BACK, NETTED):
+                continue
+            if entry.role == NETTED:
+                if movement.reverses_id is None:        # a pair this statement holds both halves of is pinned (or deferred) as one
+                    unit = self.unit_of(movement)
+                    try:
+                        self.unit_parts(movement.owner_profile_id, unit, others, credit=True)
+                        pinned |= unit
+                    except Unknown as unknown:
+                        deferred.update(dict.fromkeys(unit, unknown.refusal.statement))
+                continue
+            if movement.reverses_id is None and movement.reversed_by_id in here:
+                continue                    # a payment whose Storno is here is pinned with it
+            unit = self.unit_of(movement)
+            mixed = entry.role == TAKEN_BACK and movement.reverses_id in here
+            storno = self.rows.get(movement.reversed_by_id) if entry.role == KEPT else None
+            try:
+                if storno is not None and not self._held_by_others_of(others, storno):
+                    continue
+                self.unit_parts(movement.owner_profile_id, unit, others, credit=entry.role != TAKEN_BACK)
+            except Unknown as unknown:
+                deferred[movement.id] = unknown.refusal.statement
+                continue
+            pinned |= unit & here if mixed else {movement.id}
+        return pinned, deferred
+
+    def deferred_of(self, statement: Statement) -> set[uuid.UUID]:
+        """The movements that an m4.19.0 correction of an older chain holds by its own rule (`pins_of`)."""
+        return set(self.pins_of(statement)[1])
+
+    def pending(self) -> None:
+        """R4, one rule over every deferred unit of every standing statement: while an m4.19.0 correction of an older chain holds
+        the credit of a unit by its own rule (deferred, `pin`, `pins_of`) because an older standing statement's part of it cannot
+        be read (the other half, a split its ledger booked otherwise, a late row of several units, an amount not reproduced; both
+        halves may be its own, a `netted` pair), every statement refuses except one that replaces a standing statement of an
+        older engine: a correction of such a year is a step on the way out (it pins what it can read, defers a credit it cannot
+        pin, and refuses a take-back it cannot pin, naming an older statement of an earlier period) and is never refused here. The refusal names, of all the older statements a deferred part cannot be read of, the first by period (one
+        statement stands per period, so the order is total; its owner is the first by id among the owners of the units deferred for
+        it). That statement is of an older engine, so its correction is one of those let through; once it stands, the deferrals are
+        recomputed."""
+        own = self.standing(self.period)
+        if own is not None and not own.placed:
+            return
+        found = []
+        for period in sorted(self.members):
+            y = self.standing(period)
+            if y is None or not y.placed or not self.correction_of_older_chain(y):
+                continue
+            for movement_id, unread in self.pins_of(y)[1].items():
+                owner = self.rows[movement_id].owner_profile_id
+                found.append((unread.period, str(owner), owner, unread))
+        if found:
+            _, _, owner, unread = min(found, key=lambda item: item[:2])
+            raise RecordRefusal(R1, unread, owner_id=owner, reason=PENDING)
+
+    def _t2(self, storno) -> Period:
+        """The first period from the Storno's booking day on whose root is not of an older engine: none yet, or one that froze
+        its parts (so a further correction of the root that took a pair back by decided repair (a) takes it back again)."""
+        home = self.period_of(berlin_day(storno.booked_at))
+        while True:
+            root = self.root(home)
+            if root is None or root.placed or self.froze_parts(root):
+                return home
+            home = self.next_period(home)
+
+    def paid_only_take_backs(self, cash: Mapping[uuid.UUID, Decimal]) -> dict[uuid.UUID, tuple[Decimal, Decimal, Decimal]]:
+        """A Storno this statement holds no cash of that it takes back all the same (decided repair (a)): an older statement took
+        it back in cash only, floored by its cover, and the paid and levy of the pair over the other statements are not nothing.
+        Returns, per such Storno, the parts the others hold of its unit (the entry takes them negated).
+
+        All of these hold: another standing statement counts the payment or its Storno; their cash of the pair nets to nothing and
+        they do not both sit in one statement (a pair netted inside one statement credited nothing); the paid or levy of the pair
+        over them is not nothing; and either this chain counts the Storno or this period is the first from its booking day whose
+        root is not older while every statement holding the pair is older. Parts that cannot be read refuse (no deferral)."""
+        others = self.others()
+        found: dict[uuid.UUID, tuple[Decimal, Decimal, Decimal]] = {}
+        for storno in sorted(self.rows.values(), key=lambda m: str(m.id)):
+            payment = self.rows.get(storno.reverses_id) if storno.reverses_id is not None else None
+            if payment is None or storno.id in cash or storno.booked_at is None:
+                continue
+            holders = [x for x in others if self.counts(x, payment) or self.counts(x, storno)]
+            if not holders:
+                continue
+            if not (storno.id in self._counted_ids or (self._t2(storno) == self.period and all(not x.placed for x in holders))):
+                continue
+            held = [(self.amount(x, payment) if self.counts(x, payment) else ZERO,
+                     self.amount(x, storno) if self.counts(x, storno) else ZERO) for x in holders]
+            if sum((a + b for a, b in held), ZERO) != 0 or (len(held) == 1 and held[0][0] != 0 and held[0][1] != 0):
+                continue
+            try:
+                parts = self.unit_parts(storno.owner_profile_id, self.unit_of(storno), others)
+            except Unknown as unknown:
+                raise unknown.refusal from None
+            if parts[0] or parts[1]:
+                found[storno.id] = parts
+        return found

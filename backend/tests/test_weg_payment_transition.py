@@ -507,11 +507,26 @@ def _service(rows):
     return service
 
 
-def _frozen(paid, *, levy=None, plan_soll='12000.00', listed=True):
-    """The finalized year of the fixtures with the figures its payload froze for the owner."""
-    return PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0',
+def _frozen(paid, *, levy=None, plan_soll='12000.00', listed=True, rows=None):
+    """The finalized year of the fixtures with the figures its payload froze for the owner.
+
+    With the `rows` its payments are over, its ledger booked the split that the split rule gives over what the year holds (the
+    one a later statement needs to read the parts of its reserve shares, #1119): what these tests look at is the credit, the
+    readability of an assigned-month year is the business of the guard rows."""
+    statement = PreviousStatement(Y.period_start, Y.period_end, FINALIZED, 'm4.11.0',
         paid={OWNER: Decimal(paid)} if listed else {}, plan_soll={OWNER: Decimal(plan_soll)},
         levy_paid={OWNER: Decimal(levy)} if levy else {})
+    if rows is None:
+        return statement
+    from dataclasses import replace
+
+    from app.engine.payment_placement import Ledger, Placement
+    from app.engine.payment_record import reproduce_record, unreproduced_fields
+
+    reader = Placement(rows, [statement], (Y.period_start, Y.period_end), None, reproduce=reproduce_record,
+                       unreproduced=unreproduced_fields)
+    rule = reader._split_rule(statement, OWNER, [(*item, None) for item in reader._derived(statement)])
+    return replace(statement, ledger=Ledger(split={OWNER: sum(rule[1].values(), Decimal('0.00'))}))
 
 
 def _record(rows, previous, *, plan_soll=None, in_full=False):
