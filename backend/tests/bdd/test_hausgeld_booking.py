@@ -176,6 +176,40 @@ def march_is_refused_without_a_promise(world, hausgeld):
     assert booked_of_anna(world, hausgeld) == []
 
 
+@given('a draft Hausgeld payment of 400 euros from Karl Weiß for unit 2 for September 2026 dated 5 September exists',
+       target_fixture='karls_draft')
+def karls_september_draft(world, hausgeld):
+    answer = world.act('POST', '/api/payments', json={
+        'bank_account_id': hausgeld['bank'], 'direction': 'IN', 'amount': '400.00', 'value_date': '2026-09-05',
+        'payment_type': 'HAUSGELD_VORSCHUSS', 'owner_profile_id': hausgeld['owners'][1], 'unit_id': hausgeld['units'][1],
+        'period_year': 2026, 'period_month': 9})
+    assert answer.status_code == 201, world.describe_response()
+    return answer.json()
+
+
+@then('no month of unit 2 is shown as a draft')
+def no_draft_for_unit_two(offered, hausgeld):
+    assert not any(row['draft'] for row in offered)
+
+
+@then("Lena Roth books September 2026 of unit 2 at 400 euros and when Karl Weiß's draft is booked September stays paid once")
+def september_is_paid_once(world, hausgeld, karls_draft):
+    unit_two, lena = hausgeld['units'][1], hausgeld['buyer']
+    answer = post_booking(world, hausgeld, [requested(unit_two, lena, 9, '400.00')])
+    assert answer.status_code == 201, world.describe_response()
+    booked = world.act('POST', f"/api/payments/{karls_draft['id']}/book")
+    assert booked.status_code == 200, world.describe_response()
+    account = world.act('GET', f'/api/payments/mietkonto/unit/{unit_two}', params={
+        'period_start': '2026-09-01', 'period_end': '2026-09-30', 'economic_plan_id': hausgeld['plan'],
+        'accounting_scope_id': hausgeld['scope'], 'as_of': '2026-12-31'})
+    assert account.status_code == 200, world.describe_response()
+    claim = [item for item in account.json()['open_items'] if item['soll'] != '0.00']
+    assert [(item['soll'], item['ist'], item['open_amount']) for item in claim] == [('400.00', '400.00', '0.00')]
+    assert of_unit(offer(world, hausgeld['plan']), unit_two)[9]['booked'] is True
+    again = post_booking(world, hausgeld, [requested(unit_two, lena, 9, '400.00')])
+    assert again.status_code == 409 and again.json()['detail']['code'] == 'HAUSGELD_MONTH_BOOKED', world.describe_response()
+
+
 @given('Gartenstraße 5 has a finalized plan for 2026 with a yearly Hausgeld of 12000 euros, 1000 euros of it for the reserve',
        target_fixture='hausgeld')
 def plan_with_reserve(world, seed_data):

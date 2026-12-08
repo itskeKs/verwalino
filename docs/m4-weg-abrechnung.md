@@ -807,14 +807,28 @@ the payer as `owner_profile_id`), all or none.
   with 422 `hausgeld_ownership_invalid` only where `credit_to_units` must weigh a payment that names no unit by a history
   the frozen lines cannot follow (§2.4b), as the account does.
 - **Months with a draft.** A month is shown with `draft: true` (a booked month can carry both flags) when a Hausgeld
-  payment received (IN) that is still a draft and was not discarded (`cancelled_at` empty) names the unit, or names no unit
-  and its payer is one of the month's debtors; it is assigned to a month by `hausgeld_paid_month` (the month it names, else
-  the month of its value date) within the plan period. A draft of a payer without a unit marks every unit that payer owes
-  in that month (Bernd, who owns units 2 and 3, marks both), and it marks the month for every payer that is chosen: Bernd's
-  draft without a unit also blocks unit 2's month when Carla is the payer. `POST` refuses such a month with 409
+  payment received (IN) that is still a draft and was not discarded (`cancelled_at` empty) holds it. **One rule:** a draft
+  holds a unit's month only where booking it would count for that month in the unit's account (§2.4b), that is, where its
+  payer owes that month for that unit (is one of the month's debtors; `owes_claim` in `engine/unit_account.py`, the one test
+  that the account files a credit in the claim's group by, that the request check below refuses a payer by, and that the draft
+  hold reads), for a draft that names the unit and for one that names none alike. The month a draft stands for is
+  `hausgeld_paid_month`: the month it names when year and month are both filled, else the month of its value date, within
+  the plan period. A draft that names a unit holds that unit's month only; a draft that names none holds every unit its payer
+  owes in that month (Bernd, who owns units 2 and 3, holds both), and a held month is held for every payer that is chosen:
+  Bernd's draft also holds unit 2's month when Carla is the payer (co-owners are one party with one claim). **A draft whose
+  payer does not owe the month holds nothing.** Karl owns unit 2 until 30.06.2026, Lena from 01.07.2026: Karl's standing
+  order runs on and his 400,00 € of 05.09.2026 are entered under „Zahlungen“ naming unit 2 (the form there preselects the
+  only unit a payer ever held). Booked, they are Karl's own position in the account, as §2.4b files them, and settle no month
+  of Lena's; so September of unit 2 stays offered to Lena, and booking Karl's draft afterwards leaves September's Ist at
+  400,00 € (it shows under Karl as 0,00 € Soll, 400,00 € Ist). The mirror holds the same way: Lena's advance for May, Karl's
+  month, holds nothing and Karl's May stays bookable. `POST` refuses a month that a draft holds with 409
   `HAUSGELD_MONTH_DRAFT` until the draft is booked or discarded: the month would otherwise be booked twice once the draft is
-  booked. A booked month is refused first (`HAUSGELD_MONTH_BOOKED`).
-  **A draft without a month** (no period year and month, or only one of them) holds the month of its value date, but booked
+  booked. A booked month is refused first (`HAUSGELD_MONTH_BOOKED`). The class guard `tests/test_hausgeld_draft_hold.py`
+  walks the draft states (payer: owner of the month, former owner, future owner, co-owner with a share, owner of another
+  unit only, owner of two units; the draft names the unit or none; period month and year, none, year only or month only,
+  and a period month other than the value-date month), follows every way out the refusal names and asserts that the month
+  is paid exactly once, and that a month a draft does not hold is bookable and is not changed by booking that draft.
+  **A draft without a month** (no period year and month, or only one of them) holds the month of its value date where its payer owes that month, but booked
   as it is it settles no month: a booked payment without a period year and month is a position of its own in the unit's
   account (§2.4b), so the month would be offered again at its full amount and booking it here would record the receipt
   twice (a draft of 600,00 € dated 02.03.2026 without a month, booked under „Zahlungen“, leaves March open with 600,00 € next
@@ -825,8 +839,8 @@ the payer as `owner_profile_id`), all or none.
   for both; the API carries no flag for a missing month, only this refusal tells them apart. The row on the page therefore says one
   sentence that is true for both and does not promise that booking alone settles the month: „Entwurf unter „Zahlungen“ mit Monat
   buchen oder verwerfen“ (`HausgeldBooking.tsx`). What counts as booked is not
-  changed by this: a booked payment without a month stays a position of its own, as in §2.4b. A draft naming another unit, another month or another property, a refund
-  (OUT), another payment type and a discarded draft mark nothing; a month without any payment has `draft: false`, not an
+  changed by this: a booked payment without a month stays a position of its own, as in §2.4b. A draft naming another unit, another month or another property, a draft of a payer who does not owe the month, a refund
+  (OUT), another payment type and a discarded draft hold nothing; a month without any payment has `draft: false`, not an
   unknown state (#566, part B). `POST` takes the organization-wide financial input lock before it reads that state, so
   two identical requests at the same moment book once (the second answers 409 `HAUSGELD_MONTH_BOOKED`).
 - **Request:** one bank account of the plan's property (else 422) and at most 144 rows, each one an offered row of a unit

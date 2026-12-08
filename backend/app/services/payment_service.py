@@ -258,16 +258,18 @@ def planned_soll_per_unit(
     return {unit: amount for unit, amount in per_unit.items() if amount != Decimal('0.00')}
 
 
-class HausgeldDrafts(NamedTuple):
-    """The Hausgeld drafts that hold a month of a plan period (#566, #1126): `named` are the (unit, year, month) of the drafts
-    that name a unit, `unnamed` the (payer, year, month) of those that name none. The `*_without_month` sets hold the keys
-    of those among them that name no month (they hold the month of their value date): booked as they are, they settle no
-    month, so the refusal for such a month cannot send the user to book the draft."""
+class HausgeldDraft(NamedTuple):
+    """A Hausgeld draft that stands for a month of a plan period (#566, #1126): `unit_id` is the unit it names (None: it names
+    none), `payer` its owner, `year` and `month` the month it stands for (the month it names, else the month of its value
+    date), `without_month` that it names no month: booked as it is, such a draft settles no month, so the refusal for a month
+    it holds cannot send the user to book it. Whether it holds a month is the booking's decision: only where its payer owes
+    that month for that unit (`HausgeldBookingService.offer`)."""
 
-    named: set[tuple[uuid.UUID, int, int]]
-    unnamed: set[tuple[uuid.UUID, int, int]]
-    named_without_month: set[tuple[uuid.UUID, int, int]]
-    unnamed_without_month: set[tuple[uuid.UUID, int, int]]
+    unit_id: uuid.UUID | None
+    payer: uuid.UUID
+    year: int
+    month: int
+    without_month: bool
 
 
 class PropertyCredits(NamedTuple):
@@ -977,33 +979,24 @@ class PaymentService:
                     sum((c.amount for c in charges), Decimal('0.00')))
         return totals
 
-    async def hausgeld_drafts(self, plan: EconomicPlan) -> HausgeldDrafts:
-        """The months of the plan period that a Hausgeld draft holds, by the unit it names or else by its payer.
+    async def hausgeld_drafts(self, plan: EconomicPlan) -> list[HausgeldDraft]:
+        """The Hausgeld drafts that stand for a month of the plan period, with the unit they name and their payer.
 
         A Hausgeld payment received (IN) that is still a draft and was not discarded (`cancelled_at` empty) counts for no
         Ist, but booking its month a second time would book it twice once the draft is booked. The payments are those of
         the plan's property, kept by `_scope_payments_to_period` over the plan period. A refund (OUT), another payment type,
-        a booked or reversed payment and a discarded draft hold nothing. The month assignment is this action's own rule: a
-        payment covers the month it names; one without year and month, or without one of them, covers the month of its value
-        date (`hausgeld_paid_month`, issue #566). A booked payment is no draft: what it covers is what the unit's account
-        shows (`unit_account`).
+        a booked or reversed payment and a discarded draft hold nothing. The month a draft stands for is this action's own
+        rule: the month it names; one without year and month, or without one of them, stands for the month of its value
+        date (`hausgeld_paid_month`, issue #566). Which of the months a draft holds is not decided here but where the debtors
+        of a month are known: only a month its payer owes is held (`HausgeldBookingService.offer`), because only then
+        booking the draft counts for that month in the unit's account (`unit_account`).
         """
-        drafts = HausgeldDrafts(named=set(), unnamed=set(), named_without_month=set(), unnamed_without_month=set())
         rows = [p for p in await self._repo.list_owner_payments_for_property(plan.property_id)
                 if p.payment_type == "HAUSGELD_VORSCHUSS" and p.direction == "IN" and p.status == "draft"
                 and p.cancelled_at is None]
-        for p in self._scope_payments_to_period(rows, plan.period_start, plan.period_end):
-            month = hausgeld_paid_month(p.period_year, p.period_month, p.value_date)
-            dated = p.period_year is not None and p.period_month is not None
-            if p.unit_id is not None:
-                drafts.named.add((p.unit_id, *month))
-                if not dated:
-                    drafts.named_without_month.add((p.unit_id, *month))
-            else:
-                drafts.unnamed.add((p.owner_profile_id, *month))
-                if not dated:
-                    drafts.unnamed_without_month.add((p.owner_profile_id, *month))
-        return drafts
+        return [HausgeldDraft(p.unit_id, p.owner_profile_id, *hausgeld_paid_month(p.period_year, p.period_month, p.value_date),
+                              p.period_year is None or p.period_month is None)
+                for p in self._scope_payments_to_period(rows, plan.period_start, plan.period_end)]
 
     async def plan_unit_ids(self, plan: EconomicPlan) -> list[uuid.UUID]:
         """The units that carry a Hausgeld Soll in the plan: the units of its frozen OWNER_ADVANCE lines, by id."""

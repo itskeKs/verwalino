@@ -3084,6 +3084,16 @@ def _drafts(offer, world, owner="anna"):
     return {row["period_month"]: row["draft"] for row in offer if row["unit_id"] == unit}
 
 
+async def _month_items(client, world, unit, month):
+    """The items of the unit's account in one month as (Soll, Ist, open), sorted: the claim and every position of money
+    that is filed under that month without a claim (a payer who does not owe it)."""
+    response = await client.get(f"/api/payments/mietkonto/unit/{world['units'][unit]['id']}", params={
+        "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})
+    assert response.status_code == 200, response.text
+    return sorted((item["soll"], item["ist"], item["open_amount"]) for item in response.json()["open_items"]
+                  if item["period_month"] == month)
+
+
 class TestHausgeldBookingDraft:
     @pytest.mark.asyncio
     async def test_a_month_with_a_draft_is_shown_as_a_draft_and_not_as_booked(self, client_a_admin):
@@ -3296,6 +3306,49 @@ class TestHausgeldBookingDraft:
         own = [item for item in statement["open_items"] if item["period_month"] is None]
         assert [(item["soll"], item["ist"], item["open_amount"]) for item in own] == [("0.00", "600.00", "-600.00")]
         assert statement["ist_total"] == "600.00"
+
+    @pytest.mark.asyncio
+    async def test_a_draft_of_a_former_owner_naming_the_unit_does_not_hold_the_month_of_the_new_owner(self, client_a_admin):
+        # Review round 2 of #1175. Karl owns unit 2 until 30.06.2026, Lena from 01.07.2026, 400,00 EUR a month. Karl's standing
+        # order runs on: his 400,00 EUR of 05.09.2026 are entered under „Zahlungen“ naming unit 2 (the form preselects the only
+        # unit he ever held). Booked, they count in the account for no month of Lena's: they are Karl's own position.
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        unit_two = world["units"]["2"]["id"]
+        karl = await _draft_hausgeld(client_a_admin, world, owner="karl", amount="400.00", value_date="2026-09-05",
+                                     period_year=2026, period_month=9, unit_id=unit_two)
+        offer = (await client_a_admin.get(base)).json()
+        assert not any(row["draft"] for row in offer)  # Karl does not owe September: his draft holds no month
+        # Lena's September is bookable, and her booking is September's one payment.
+        lena = await client_a_admin.post(base, json=_booking(world, "lena", [9], amount="400.00"))
+        assert lena.status_code == 201, lena.text
+        assert (await client_a_admin.post(f"/api/payments/{karl['id']}/book")).status_code == 200
+        # Karl's booked 400,00 EUR change nothing of September's claim: Soll 400,00, Ist 400,00 (Lena's). They stand under Karl.
+        assert await _month_items(client_a_admin, world, "2", 9) == [
+            ("0.00", "400.00", "-400.00"), ("400.00", "400.00", "0.00")]
+        september = next(row for row in (await client_a_admin.get(base)).json()
+                         if row["unit_id"] == unit_two and row["period_month"] == 9)
+        assert (september["booked"], september["draft"]) == (True, False)
+        again = await client_a_admin.post(base, json=_booking(world, "lena", [9], amount="400.00"))
+        assert again.status_code == 409 and again.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED", again.text
+
+    @pytest.mark.asyncio
+    async def test_a_draft_of_a_future_owner_naming_the_unit_does_not_hold_the_month_of_the_old_owner(self, client_a_admin):
+        # The mirror: Lena, who buys unit 2 on 01.07.2026, pays May (Karl's month) in advance: 400,00 EUR dated 05.05.2026 for
+        # 05/2026, naming unit 2. Booked, they are Lena's own position and leave Karl's May open.
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        unit_two = world["units"]["2"]["id"]
+        lena = await _draft_hausgeld(client_a_admin, world, owner="lena", amount="400.00", value_date="2026-05-05",
+                                     period_year=2026, period_month=5, unit_id=unit_two)
+        assert not any(row["draft"] for row in (await client_a_admin.get(base)).json())
+        karl = await client_a_admin.post(base, json=_booking(world, "karl", [5], amount="400.00"))
+        assert karl.status_code == 201, karl.text
+        assert (await client_a_admin.post(f"/api/payments/{lena['id']}/book")).status_code == 200
+        assert await _month_items(client_a_admin, world, "2", 5) == [
+            ("0.00", "400.00", "-400.00"), ("400.00", "400.00", "0.00")]
+        again = await client_a_admin.post(base, json=_booking(world, "karl", [5], amount="400.00"))
+        assert again.status_code == 409 and again.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED", again.text
 
 
 # ---------------------------------------------------------------------------

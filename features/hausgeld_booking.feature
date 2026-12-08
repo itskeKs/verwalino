@@ -31,6 +31,13 @@ Feature: Booking the monthly Hausgeld of a finalized plan in one step per unit
     Then March 2026 of unit 1 is shown as a draft and no other month is
     And booking March 2026 of unit 1 paid by Anna Berg is refused with the sentence for a draft without a month and nothing is booked
 
+  Scenario: A draft of a former owner that names the unit does not hold the month of the new owner
+    Given the second flat of Gartenstraße 5 belongs to Karl Weiß until 30 June 2026 and to Lena Roth from 1 July 2026
+    And a draft Hausgeld payment of 400 euros from Karl Weiß for unit 2 for September 2026 dated 5 September exists
+    When the manager opens the Hausgeld booking of the plan
+    Then no month of unit 2 is shown as a draft
+    And Lena Roth books September 2026 of unit 2 at 400 euros and when Karl Weiß's draft is booked September stays paid once
+
   Scenario: Twelve monthly bookings carry the whole yearly reserve into the Rücklagenbuch
     Given Gartenstraße 5 has a finalized plan for 2026 with a yearly Hausgeld of 12000 euros, 1000 euros of it for the reserve
     When the manager books all twelve months of both units from the bank account, each paid by its owner

@@ -8,9 +8,13 @@ the owners of the unit on its due date. A month counts as booked when its open a
 `book`, the payment naming the unit), in one transaction: one refused row books nothing. Each row names the unit, the month
 and the payer, who must be one of the debtors of that month's claim.
 
-A month that has a Hausgeld draft naming the unit, or a draft of one of its debtors that names no unit, is offered as a
-draft and refused until that draft is booked or discarded, so booking the draft later cannot book the month twice
-(`PaymentService.hausgeld_drafts`; a draft without a month counts by its value date). The refusal of a month held by a
+A month that a Hausgeld draft holds is offered as a draft and refused until that draft is booked or discarded, so booking
+the draft later cannot book the month twice (`PaymentService.hausgeld_drafts`). A draft holds a unit's month only where
+booking it would count for that month in the unit's account, that is where its payer owes that month for that unit
+(`owes_claim`, the one test the account files a credit by and `book` checks the payer by), whether it names the unit or
+none; the month it stands for is the month it names, else the month of its value date. A draft of a payer who does not owe
+the month (a former owner whose standing order runs on, a future owner paying ahead) holds nothing: booked, it stands under
+its payer as a position of its own and settles no month, so the month stays bookable. The refusal of a month held by a
 draft without a month says so and does not send the user to book it: booked as it is, that payment is a position of its own
 in the unit's account and settles no month (§2.4b), so the month would be offered again. `book` takes the organization-wide
 financial input lock before it reads that state, so two identical requests at the same moment book once and the second
@@ -30,6 +34,7 @@ from fastapi import HTTPException
 
 from app.core.rbac import ScopeCapability
 from app.engine.mietkonto import PT_HAUSGELD_VORSCHUSS
+from app.engine.unit_account import owes_claim
 from app.models.economic_plan import EconomicPlan
 from app.models.payment import Payment
 from app.repositories.bank_account_repo import BankAccountRepository
@@ -38,7 +43,7 @@ from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.person_repo import PersonRepository
 from app.repositories.unit_repo import UnitRepository
 from app.services.financial_scope_service import FinancialScopeService
-from app.services.payment_service import PaymentService
+from app.services.payment_service import HausgeldDraft, PaymentService
 
 # One request books at most twelve units for a whole year; the request holds the organization-wide
 # financial input lock while it runs. The page books one unit (twelve rows) at a time.
@@ -141,7 +146,7 @@ class HausgeldBookingService:
                              "Für diese Einheit und diesen Monat enthält der Wirtschaftsplan kein Hausgeld.")
         for row in requested:
             key = (row.unit_id, row.period_year, row.period_month)
-            if row.owner_profile_id not in (offer[key].debtor_ids or ()):
+            if not owes_claim(offer[key].debtor_ids, row.owner_profile_id):
                 raise _error(422, "hausgeld_payer_not_debtor",
                              f"{names[row.owner_profile_id]} schuldet das Hausgeld der Einheit {numbers[row.unit_id]} für "
                              f"{_MONTHS[row.period_month - 1]} {row.period_year} nicht.")
@@ -193,7 +198,9 @@ class HausgeldBookingService:
     async def _rows(self, plan: EconomicPlan) -> list[HausgeldRow]:
         """One row per unit and month of the plan: the claims of the unit's account (`PaymentService.unit_account`)."""
         payments = PaymentService(self._session, self._org_id, self._user_id)
-        drafts = await payments.hausgeld_drafts(plan)
+        drafts: dict[tuple[int, int], list[HausgeldDraft]] = {}
+        for draft in await payments.hausgeld_drafts(plan):
+            drafts.setdefault((draft.year, draft.month), []).append(draft)
         due_day = plan.monthly_due_day or 1
         rows = []
         for unit_id in await payments.plan_unit_ids(plan):
@@ -206,15 +213,17 @@ class HausgeldBookingService:
                 year, month = item.period_year, item.period_month
                 debtors = None if entry.debtors is None else tuple(sorted(entry.debtors, key=str))
                 booked = item.open_amount <= 0
+                # A draft holds the month only where its payer owes it for this unit (the one test of the account), and it
+                # holds this unit's month only if it names this unit or none.
+                held = [d for d in drafts.get((year, month), ())
+                        if d.unit_id in (None, unit_id) and owes_claim(debtors, d.payer)]
                 rows.append(HausgeldRow(
                     unit_id=unit_id, period_year=year, period_month=month,
                     amount=item.soll if booked else item.open_amount,
                     # The plan's due day of the month, clamped to its last day; the user may change it per row.
                     value_date=date(year, month, min(due_day, monthrange(year, month)[1])),
                     booked=booked,
-                    draft=(unit_id, year, month) in drafts.named
-                          or any((owner, year, month) in drafts.unnamed for owner in debtors or ()),
-                    draft_without_month=(unit_id, year, month) in drafts.named_without_month
-                          or any((owner, year, month) in drafts.unnamed_without_month for owner in debtors or ()),
+                    draft=bool(held),
+                    draft_without_month=any(d.without_month for d in held),
                     debtor_ids=debtors))
         return sorted(rows, key=lambda row: (row.period_year, row.period_month, str(row.unit_id)))

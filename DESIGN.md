@@ -3671,15 +3671,17 @@ accepted, the request carries `40.00`) and a date input prefilled with the plan'
 unit's account still has open for the month: the unit's whole monthly amount (`40,00` for a co-owned unit, not half of it for
 each owner), or the rest where payments already credited part of it (`20,00`). A booked
 month shows the badge “gebucht” below its name, a disabled checkbox and no inputs (the plan's values
-are not the booked ones) and is never sent. A month that has a Hausgeld payment that is still a draft and names
-the unit, or names no unit and belongs to any owner of the unit in that month (whoever is chosen as the payer: Bernd's draft
-without a unit also holds the month of unit 2 when Carla is the payer), shows the badge “Entwurf” (`badge--draft`; with
+are not the booked ones) and is never sent. A month that is held by a Hausgeld payment that is still a draft (a draft holds a
+unit's month only where its payer owes that month for that unit, whether it names the unit or none: booked, it then counts for
+that month in the unit's account; whoever is chosen as the payer, Bernd's draft without a unit also holds the month of unit 2
+when Carla is the payer; a draft of a payer who does not owe the month, such as a former owner's standing order that names the
+unit, holds nothing and the month stays bookable) shows the badge “Entwurf” (`badge--draft`; with
 “gebucht” side by side when both are true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ mit Monat buchen oder
 verwerfen” (one sentence, the same whether or not the draft names a month: a draft without a month booked as it is settles
 no month, and the row carries no flag that tells the two apart, so the text says “mit Monat” and does not promise that booking
 alone settles the month; at 360 px it wraps inside its cell); “Alle offenen Monate auswählen” skips it, and the server
 refuses it (409, `HAUSGELD_MONTH_DRAFT`) if it is sent anyway, shown as the alert of the form: “Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.”
-A draft that names no month (“Periode Jahr” and “Periode Monat” not both filled in) holds the month of its value date, but
+A draft that names no month (“Periode Jahr” and “Periode Monat” not both filled in) holds the month of its value date where its payer owes it, but
 booked as it is it settles no month: it is a position of its own in the unit's account and the month would be offered again at
 its full amount. The row of the month says “mit Monat” for that reason, and the refusal for such a draft does not send the user to book it; it says so and names what the
 page of the payment offers (“Bearbeiten” with “Monat” and “Jahr”, then “Buchen”; or discarding the draft): “Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.”
