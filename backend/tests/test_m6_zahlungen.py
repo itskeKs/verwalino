@@ -2593,6 +2593,10 @@ async def test_correct_draft_month_before_booking(client_a_clerk, m6_seed):
 # Expected values come from the domain: "Gartenstraße 5", plan 2026 of 12.000,00 EUR over
 # MEA 600 / 400 gives Anna Berg 7.200,00 EUR (600,00 a month) and unit 2 4.800,00 EUR
 # (400,00 a month). Karl Weiß owns unit 2 until 30.06., Lena Roth from 01.07.
+#
+# Since #1126 the offer is one row per unit and month with the open amount of the unit's account (owner decision of
+# 2026-12-01 on #1051: one claim per unit, the full amount comes from one of its owners); a request names the unit, the
+# month and the payer, and the payer must be one of the month's debtors.
 # ===========================================================================
 PLAN_PATH = "/api/economic-plans/{plan}/hausgeld-booking"
 ALL_MONTHS = range(1, 13)
@@ -2632,9 +2636,14 @@ async def _hausgeld_world(client, *, karl_until="2026-06-30", lena_from="2026-07
     return world
 
 
-def _booking(world, owner, months=ALL_MONTHS, amount="600.00", **overrides):
+UNIT_OF = {"anna": "1", "karl": "2", "lena": "2"}  # the unit each owner of `_hausgeld_world` pays for
+
+
+def _booking(world, owner, months=ALL_MONTHS, amount="600.00", unit=None, **overrides):
+    """A request: `owner` pays the given months of his unit (or of `unit`), each row at `amount`, on the 1st."""
+    unit_id = world["units"][unit or UNIT_OF[owner]]["id"]
     return {"bank_account_id": world["account"], "rows": [
-        {"owner_profile_id": world["owners"][owner], "period_year": 2026, "period_month": month,
+        {"unit_id": unit_id, "owner_profile_id": world["owners"][owner], "period_year": 2026, "period_month": month,
          "amount": amount, "value_date": f"2026-{month:02d}-01"} for month in months], **overrides}
 
 
@@ -2644,11 +2653,11 @@ async def _booked(client, world, **filters):
     return response.json()
 
 
-def _by_owner(rows, world):
-    names = {owner_id: key for key, owner_id in world["owners"].items()}
+def _by_unit(rows, world):
+    numbers = {unit["id"]: number for number, unit in world["units"].items()}
     grouped: dict[str, dict[int, str]] = {}
     for row in rows:
-        grouped.setdefault(names[row["owner_profile_id"]], {})[row["period_month"]] = row["amount"]
+        grouped.setdefault(numbers[row["unit_id"]], {})[row["period_month"]] = row["amount"]
     return grouped
 
 
@@ -2664,26 +2673,31 @@ async def _single_hausgeld(client, world, *, value_date, amount="600.00", owner=
 
 
 def _anna_booked(offer, world):
-    return {row["period_month"]: row["booked"] for row in offer if row["owner_profile_id"] == world["owners"]["anna"]}
+    return {row["period_month"]: row["booked"] for row in offer if row["unit_id"] == world["units"]["1"]["id"]}
 
 
 class TestHausgeldBooking:
     @pytest.mark.asyncio
-    async def test_offer_follows_the_ownership_periods_of_the_plan(self, client_a_admin):
+    async def test_offer_is_one_row_per_unit_and_month_and_names_the_debtors_of_each_claim(self, client_a_admin):
         world = await _hausgeld_world(client_a_admin)
         response = await client_a_admin.get(PLAN_PATH.format(plan=world["plan"]))
         assert response.status_code == 200, response.text
         rows = response.json()
         assert len(rows) == 24
-        assert not any(row["booked"] for row in rows)
+        assert not any(row["booked"] or row["draft"] for row in rows)
         assert {row["period_year"] for row in rows} == {2026}
-        assert _by_owner(rows, world) == {
-            "anna": {month: "600.00" for month in ALL_MONTHS},
-            "karl": {month: "400.00" for month in range(1, 7)},
-            "lena": {month: "400.00" for month in range(7, 13)},
+        # The unit owes 400,00 EUR in every month whoever owns it: one row each, never two rows of half the amount.
+        assert _by_unit(rows, world) == {
+            "1": {month: "600.00" for month in ALL_MONTHS},
+            "2": {month: "400.00" for month in ALL_MONTHS},
         }
+        owners = world["owners"]
+        debtors = {(row["unit_id"], row["period_month"]): row["debtor_ids"] for row in rows}
+        unit_one, unit_two = world["units"]["1"]["id"], world["units"]["2"]["id"]
+        assert [debtors[unit_one, month] for month in ALL_MONTHS] == [[owners["anna"]]] * 12
+        assert [debtors[unit_two, month] for month in ALL_MONTHS] == [[owners["karl"]]] * 6 + [[owners["lena"]]] * 6
         # The plan's due day of the month, not a shifted bank day (1 January and 1 February are no bank days).
-        assert {row["value_date"] for row in rows if row["owner_profile_id"] == world["owners"]["anna"]} == {
+        assert {row["value_date"] for row in rows if row["unit_id"] == unit_one} == {
             f"2026-{month:02d}-01" for month in ALL_MONTHS}
 
     @pytest.mark.asyncio
@@ -2699,6 +2713,7 @@ class TestHausgeldBooking:
         assert {(row["payment_type"], row["direction"], row["period_year"], row["bank_account_id"], row["property_id"])
                 for row in created} == {("HAUSGELD_VORSCHUSS", "IN", 2026, world["account"], world["property"])}
         assert {row["owner_profile_id"] for row in created} == {world["owners"]["anna"]}
+        assert {row["unit_id"] for row in created} == {world["units"]["1"]["id"]}  # every row names its unit
         assert created[0]["value_date"] == "2026-01-05" and created[1]["value_date"] == "2026-02-01"
         assert sum(Decimal(row["amount"]) for row in created) == Decimal("7200.00")
         listed = await _booked(client_a_admin, world, payment_type="HAUSGELD_VORSCHUSS", status="booked")
@@ -2709,8 +2724,8 @@ class TestHausgeldBooking:
         assert (statement.json()["soll_total"], statement.json()["ist_total"], statement.json()["balance"]) == (
             "7200.00", "7200.00", "0.00")
         again = (await client_a_admin.get(PLAN_PATH.format(plan=world["plan"]))).json()
-        assert {row["booked"] for row in again if row["owner_profile_id"] == world["owners"]["anna"]} == {True}
-        assert {row["booked"] for row in again if row["owner_profile_id"] != world["owners"]["anna"]} == {False}
+        assert {row["booked"] for row in again if row["unit_id"] == world["units"]["1"]["id"]} == {True}
+        assert {row["booked"] for row in again if row["unit_id"] != world["units"]["1"]["id"]} == {False}
 
     @pytest.mark.asyncio
     async def test_rows_are_ordinary_booked_payments_like_single_ones(self, client_a_admin, migrator_session):
@@ -2718,7 +2733,7 @@ class TestHausgeldBooking:
         single = (await client_a_admin.post("/api/payments", json={
             "bank_account_id": world["account"], "direction": "IN", "amount": "600.00", "value_date": "2026-01-05",
             "payment_type": "HAUSGELD_VORSCHUSS", "owner_profile_id": world["owners"]["anna"],
-            "period_year": 2026, "period_month": 1})).json()
+            "unit_id": world["units"]["1"]["id"], "period_year": 2026, "period_month": 1})).json()
         assert (await client_a_admin.post(f"/api/payments/{single['id']}/book")).status_code == 200
         bulk = (await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "anna", [2]))).json()[0]
         single = (await client_a_admin.get(f"/api/payments/{single['id']}")).json()
@@ -2747,9 +2762,10 @@ class TestHausgeldBooking:
     async def test_one_invalid_row_books_nothing(self, client_a_admin):
         world = await _hausgeld_world(client_a_admin)
         body = _booking(world, "anna", range(1, 5))
-        body["rows"][3]["owner_profile_id"] = world["owners"]["lena"]  # Lena owns unit 2 only from July: April is not hers
+        body["rows"][3]["owner_profile_id"] = world["owners"]["lena"]  # Lena owes nothing of unit 1
         response = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=body)
         assert response.status_code == 422, response.text
+        assert response.json()["detail"]["code"] == "hausgeld_payer_not_debtor"
         assert await _booked(client_a_admin, world) == []
 
     @pytest.mark.asyncio
@@ -2780,14 +2796,13 @@ class TestHausgeldBooking:
         first = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "anna", range(1, 4)))
         assert first.status_code == 201, first.text
         offer = (await client_a_admin.get(PLAN_PATH.format(plan=world["plan"]))).json()
-        anna = {row["period_month"]: row["booked"] for row in offer if row["owner_profile_id"] == world["owners"]["anna"]}
-        assert anna == {month: month <= 3 for month in ALL_MONTHS}
+        assert _anna_booked(offer, world) == {month: month <= 3 for month in ALL_MONTHS}
         # March again together with the still open April: refused as a whole.
         second = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "anna", [3, 4]))
         assert second.status_code == 409, second.text
         assert second.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED"
         assert sorted(row["period_month"] for row in await _booked(client_a_admin, world)) == [1, 2, 3]
-        # The same month for another owner is unaffected: nothing else is booked there.
+        # The same month of another unit is unaffected: nothing else is booked there.
         other = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "karl", [3], amount="400.00"))
         assert other.status_code == 201, other.text
 
@@ -2816,50 +2831,23 @@ class TestHausgeldBooking:
         assert again.status_code == 201, again.text
 
     @pytest.mark.asyncio
-    async def test_a_payment_without_a_month_marks_the_month_of_its_value_date_as_booked(self, client_a_admin):
-        # The owner statement assigns a Hausgeld payment without a period to the month of its value date.
+    @pytest.mark.parametrize("named", [{"value_date": "2026-01-05"}, {"value_date": "2026-01-05", "period_year": 2026}])
+    async def test_a_payment_that_names_no_month_credits_no_month_so_every_month_stays_offered(self, client_a_admin, named):
+        # The unit account files a booked payment without a month as a position of its own (the statement never files it
+        # under a month), and a month is booked only when its open amount in that account is 0,00 or less (#1126; before,
+        # the booking read such a payment as paying the month of its value date, #566).
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
-        single = await _single_hausgeld(client_a_admin, world, value_date="2026-01-05")
+        await _single_hausgeld(client_a_admin, world, **named)
         offer = (await client_a_admin.get(base)).json()
-        assert _anna_booked(offer, world) == {month: month == 1 for month in ALL_MONTHS}
-        refused = await client_a_admin.post(base, json=_booking(world, "anna", [1, 2]))
-        assert refused.status_code == 409, refused.text
-        assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED"
-        assert [row["id"] for row in await _booked(client_a_admin, world)] == [single["id"]]
-        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['1']['id']}", params={
-            "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})
-        assert statement.json()["ist_total"] == "600.00"  # the statement counts the same payment
-        february = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
-        assert february.status_code == 201, february.text
-
-    @pytest.mark.asyncio
-    async def test_a_payment_without_a_month_assigned_by_a_year_marks_the_month_of_its_value_date(self, client_a_admin):
-        world = await _hausgeld_world(client_a_admin)
-        await _single_hausgeld(client_a_admin, world, value_date="2026-03-02", period_year=2026)
-        offer = (await client_a_admin.get(PLAN_PATH.format(plan=world["plan"]))).json()
-        assert _anna_booked(offer, world) == {month: month == 3 for month in ALL_MONTHS}
-
-    @pytest.mark.asyncio
-    async def test_a_payment_without_a_month_dated_in_another_year_does_not_block_the_month(self, client_a_admin):
-        world = await _hausgeld_world(client_a_admin)
-        base = PLAN_PATH.format(plan=world["plan"])
-        await _single_hausgeld(client_a_admin, world, value_date="2027-01-05")
-        await _single_hausgeld(client_a_admin, world, value_date="2025-12-31")
-        assert not any(row["booked"] for row in (await client_a_admin.get(base)).json())
-        january = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
-        assert january.status_code == 201, january.text
-
-    @pytest.mark.asyncio
-    async def test_a_reversed_payment_without_a_month_frees_its_month_again(self, client_a_admin):
-        world = await _hausgeld_world(client_a_admin)
-        base = PLAN_PATH.format(plan=world["plan"])
-        single = await _single_hausgeld(client_a_admin, world, value_date="2026-01-05")
-        assert _anna_booked((await client_a_admin.get(base)).json(), world)[1] is True
-        assert (await client_a_admin.post(f"/api/payments/{single['id']}/reverse")).status_code == 201
-        assert not any(row["booked"] for row in (await client_a_admin.get(base)).json())
-        january = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
-        assert january.status_code == 201, january.text
+        assert _anna_booked(offer, world) == {month: False for month in ALL_MONTHS}
+        statement = (await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['1']['id']}", params={
+            "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})).json()
+        january = next(item for item in statement["open_items"] if item["period_month"] == 1)
+        assert (january["soll"], january["ist"], january["open_amount"]) == ("600.00", "0.00", "600.00")
+        assert statement["ist_total"] == "600.00"  # the payment is in the account, as a position of its own
+        again = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
+        assert again.status_code == 201, again.text
 
     @pytest.mark.asyncio
     async def test_the_buyer_of_a_unit_gets_the_months_from_the_transfer_on_the_first(self, client_a_admin):
@@ -2867,8 +2855,11 @@ class TestHausgeldBooking:
         base = PLAN_PATH.format(plan=world["plan"])
         karl_july = await client_a_admin.post(base, json=_booking(world, "karl", [7], amount="400.00"))
         assert karl_july.status_code == 422, karl_july.text
+        assert karl_july.json()["detail"] == {"code": "hausgeld_payer_not_debtor",
+            "message": "Karl Weiß schuldet das Hausgeld der Einheit 2 für Juli 2026 nicht."}
         lena_june = await client_a_admin.post(base, json=_booking(world, "lena", [6], amount="400.00"))
         assert lena_june.status_code == 422, lena_june.text
+        assert lena_june.json()["detail"]["code"] == "hausgeld_payer_not_debtor"
         assert await _booked(client_a_admin, world) == []
         karl = await client_a_admin.post(base, json=_booking(world, "karl", range(1, 7), amount="400.00"))
         lena = await client_a_admin.post(base, json=_booking(world, "lena", range(7, 13), amount="400.00"))
@@ -2884,13 +2875,13 @@ class TestHausgeldBooking:
         # first month offered to Lena is August (due on Monday 03.08.), not 206,45 EUR of July (#898).
         world = await _hausgeld_world(client_a_admin, karl_until="2026-07-15", lena_from="2026-07-16")
         rows = (await client_a_admin.get(PLAN_PATH.format(plan=world["plan"]))).json()
-        grouped = _by_owner(rows, world)
-        assert grouped["karl"] == {month: "400.00" for month in range(1, 8)}
-        assert grouped["lena"] == {month: "400.00" for month in range(8, 13)}
+        unit_two = [row for row in rows if row["unit_id"] == world["units"]["2"]["id"]]
+        assert [(row["period_month"], row["amount"]) for row in unit_two] == [(month, "400.00") for month in ALL_MONTHS]
+        assert [row["debtor_ids"] for row in unit_two] == [[world["owners"]["karl"]]] * 7 + [[world["owners"]["lena"]]] * 5
         base = PLAN_PATH.format(plan=world["plan"])
         lena_july = await client_a_admin.post(base, json=_booking(world, "lena", [7], amount="400.00"))
         assert lena_july.status_code == 422, lena_july.text
-        assert lena_july.json()["detail"]["code"] == "HAUSGELD_ROW_NOT_OFFERED"
+        assert lena_july.json()["detail"]["code"] == "hausgeld_payer_not_debtor"
         karl_july = await client_a_admin.post(base, json=_booking(world, "karl", [7], amount="400.00"))
         assert karl_july.status_code == 201, karl_july.text
 
@@ -2911,16 +2902,26 @@ class TestHausgeldBooking:
             ("0.00", "400.00", "-400.00", None), ("400.00", "0.00", "400.00", "2026-07-01")]
 
     @pytest.mark.asyncio
-    async def test_a_unit_without_an_owner_in_a_plan_month_offers_and_books_nothing(self, client_a_admin):
-        # Karl until 31.03., Lena from 01.05.: nobody owns unit 2 in April.
+    async def test_a_month_in_a_gap_of_the_ownership_history_has_no_payer_and_is_not_offered_as_zero(self, client_a_admin):
+        # Karl until 31.03., Lena from 01.05.: nobody owns unit 2 on April's due date, 01.04. The claim of April is
+        # still 400,00 EUR, its debtors are unknown (null, not an empty owner list and not 0,00), and nobody can pay it.
         world = await _hausgeld_world(client_a_admin, karl_until="2026-03-31", lena_from="2026-05-01")
-        for response in (
-            await client_a_admin.get(PLAN_PATH.format(plan=world["plan"])),
-            await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "anna", [1])),
-        ):
-            assert response.status_code == 422, response.text
-            assert response.json()["detail"]["code"] == "hausgeld_ownership_invalid"
+        base = PLAN_PATH.format(plan=world["plan"])
+        response = await client_a_admin.get(base)
+        assert response.status_code == 200, response.text
+        unit_two = {row["period_month"]: row for row in response.json() if row["unit_id"] == world["units"]["2"]["id"]}
+        assert unit_two[4]["debtor_ids"] is None
+        assert (unit_two[4]["amount"], unit_two[4]["booked"], unit_two[4]["draft"]) == ("400.00", False, False)
+        assert unit_two[3]["debtor_ids"] == [world["owners"]["karl"]] and unit_two[5]["debtor_ids"] == [world["owners"]["lena"]]
+        for payer in ("karl", "lena"):
+            refused = await client_a_admin.post(base, json=_booking(world, payer, [4], amount="400.00"))
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["detail"]["code"] == "hausgeld_payer_not_debtor"
         assert await _booked(client_a_admin, world) == []
+        # The months around the gap and the other unit are not affected.
+        karl = await client_a_admin.post(base, json=_booking(world, "karl", [3], amount="400.00"))
+        anna = await client_a_admin.post(base, json=_booking(world, "anna", [4]))
+        assert (karl.status_code, anna.status_code) == (201, 201), (karl.text, anna.text)
 
     @pytest.mark.asyncio
     async def test_a_plan_that_is_not_finalized_offers_and_books_nothing(self, client_a_admin):
@@ -2953,10 +2954,11 @@ class TestHausgeldBooking:
         assert response.json() == []
         refused = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "anna", [1], amount="1.00"))
         assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "HAUSGELD_ROW_NOT_OFFERED"
         assert await _booked(client_a_admin, world) == []
 
     @pytest.mark.asyncio
-    async def test_a_zero_line_of_one_owner_leaves_the_other_owners_rows(self, client_a_admin, seed_data):
+    async def test_a_zero_line_of_one_unit_leaves_the_other_units_rows(self, client_a_admin, seed_data):
         import psycopg2
 
         world = await _hausgeld_world(client_a_admin, plan=None)
@@ -2972,9 +2974,10 @@ class TestHausgeldBooking:
             cursor.execute("UPDATE economic_plan SET status='finalized',finalized_at=now(),finalized_by=%s,snapshot_payload='{}',"
                            "snapshot_sha256=%s WHERE id=%s", (actor, "d" * 64, str(plan)))
         rows = (await client_a_admin.get(PLAN_PATH.format(plan=plan))).json()
-        assert _by_owner(rows, world) == {"anna": {month: "600.00" for month in ALL_MONTHS}}
+        assert _by_unit(rows, world) == {"1": {month: "600.00" for month in ALL_MONTHS}}
         refused = await client_a_admin.post(PLAN_PATH.format(plan=plan), json=_booking(world, "karl", [1], amount="400.00"))
         assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "HAUSGELD_ROW_NOT_OFFERED"  # unit 2 is in the plan's property, but not planned
         assert await _booked(client_a_admin, world) == []
 
     @pytest.mark.asyncio
@@ -2987,20 +2990,30 @@ class TestHausgeldBooking:
             "property_id": foreign_property["id"], "account_type": "LAUFEND", "iban": "DE89370400440532013000", "label": "Beta"})).json()
         foreign_person = (await client_b_admin.post("/api/persons", json={"last_name": "Beta"})).json()
         foreign_owner = (await client_b_admin.post("/api/owner-profiles", json={"person_id": foreign_person["id"]})).json()
+        foreign_unit = (await client_b_admin.post("/api/units", json={
+            "property_id": foreign_property["id"], "number": "1", "usage_type": "WOHNUNG", "area": "70"})).json()
+        elsewhere = await _hausgeld_world(client_a_admin, plan=None)  # another WEG of the same organization
         # Another organization's plan, as a known id or an unknown one, looks the same.
         missing = [(await client_b_admin.get(base)), (await client_b_admin.post(base, json=_booking(world, "anna", [1]))),
                    (await client_b_admin.get(PLAN_PATH.format(plan=uuid.uuid4())))]
         assert {response.status_code for response in missing} == {404}
         assert missing[0].json() == missing[2].json()
-        # Own plan with another organization's bank account or owner.
+        # Own plan with another organization's bank account, payer or unit, or a unit of another WEG of its own.
         account = _booking(world, "anna", [1], bank_account_id=foreign_account["id"])
         owner = _booking(world, "anna", [1])
         owner["rows"][0]["owner_profile_id"] = foreign_owner["id"]
         unknown_owner = _booking(world, "anna", [1])
         unknown_owner["rows"][0]["owner_profile_id"] = str(uuid.uuid4())
-        responses = [await client_a_admin.post(base, json=body) for body in (account, owner, unknown_owner)]
-        assert [response.status_code for response in responses] == [404, 404, 404], [r.text for r in responses]
-        assert responses[1].json() == responses[2].json()
+        unit = _booking(world, "anna", [1])
+        unit["rows"][0]["unit_id"] = foreign_unit["id"]
+        unknown_unit = _booking(world, "anna", [1])
+        unknown_unit["rows"][0]["unit_id"] = str(uuid.uuid4())
+        other_weg = _booking(world, "anna", [1])
+        other_weg["rows"][0]["unit_id"] = elsewhere["units"]["1"]["id"]
+        bodies = (account, owner, unknown_owner, unit, unknown_unit, other_weg)
+        responses = [await client_a_admin.post(base, json=body) for body in bodies]
+        assert [response.status_code for response in responses] == [404] * 6, [r.text for r in responses]
+        assert responses[1].json() == responses[2].json() and responses[3].json() == responses[4].json() == responses[5].json()
         assert await _booked(client_a_admin, world) == []
         assert await _booked(client_b_admin, world) == []
 
@@ -3021,6 +3034,7 @@ class TestHausgeldBooking:
     @pytest.mark.parametrize("change", [
         {"amount": "0.00"}, {"amount": "-5.00"}, {"amount": "600.001"}, {"amount": "abc"}, {"amount": "NaN"},
         {"amount": "1000000000000.00"}, {"amount": 600.0}, {"period_month": 13}, {"value_date": "not a date"},
+        {"unit_id": "not a uuid"}, {"unit_id": None},
     ])
     async def test_invalid_row_values_are_refused_and_book_nothing(self, client_a_admin, change):
         world = await _hausgeld_world(client_a_admin)
@@ -3039,6 +3053,7 @@ class TestHausgeldBooking:
         too_many = _booking(world, "anna", [1] * 145)
         responses = [await client_a_admin.post(base, json=body) for body in (duplicate, empty, too_many)]
         assert [response.status_code for response in responses] == [422, 422, 422], [r.text for r in responses]
+        assert responses[0].json()["detail"]["code"] == "HAUSGELD_ROW_DUPLICATE"
         assert await _booked(client_a_admin, world) == []
 
     @pytest.mark.asyncio
@@ -3065,7 +3080,18 @@ async def _draft_hausgeld(client, world, *, value_date, amount="600.00", owner="
 
 
 def _drafts(offer, world, owner="anna"):
-    return {row["period_month"]: row["draft"] for row in offer if row["owner_profile_id"] == world["owners"][owner]}
+    unit = world["units"][UNIT_OF[owner]]["id"]
+    return {row["period_month"]: row["draft"] for row in offer if row["unit_id"] == unit}
+
+
+async def _month_items(client, world, unit, month):
+    """The items of the unit's account in one month as (Soll, Ist, open), sorted: the claim and every position of money
+    that is filed under that month without a claim (a payer who does not owe it)."""
+    response = await client.get(f"/api/payments/mietkonto/unit/{world['units'][unit]['id']}", params={
+        "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})
+    assert response.status_code == 200, response.text
+    return sorted((item["soll"], item["ist"], item["open_amount"]) for item in response.json()["open_items"]
+                  if item["period_month"] == month)
 
 
 class TestHausgeldBookingDraft:
@@ -3081,7 +3107,7 @@ class TestHausgeldBookingDraft:
         assert len(offer) == 24
         assert _drafts(offer, world) == {month: month == 2 for month in ALL_MONTHS}
         assert not any(row["booked"] for row in offer)
-        assert not any(row["draft"] for row in offer if row["owner_profile_id"] != world["owners"]["anna"])
+        assert not any(row["draft"] for row in offer if row["unit_id"] != world["units"]["1"]["id"])
 
     @pytest.mark.asyncio
     async def test_booking_a_month_with_a_draft_is_refused_with_a_structured_message_and_books_nothing(self, client_a_admin):
@@ -3188,7 +3214,7 @@ class TestHausgeldBookingDraft:
         assert february.status_code == 201, february.text
 
     @pytest.mark.asyncio
-    async def test_a_draft_without_a_month_marks_the_month_of_its_value_date_like_a_booked_payment(self, client_a_admin):
+    async def test_a_draft_without_a_month_marks_the_month_of_its_value_date(self, client_a_admin):
         world = await _hausgeld_world(client_a_admin)
         base = PLAN_PATH.format(plan=world["plan"])
         # Outside the plan year the payment names no month of the plan: nothing is blocked.
@@ -3203,6 +3229,430 @@ class TestHausgeldBookingDraft:
         assert refused.status_code == 409 and refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT", refused.text
         january = await client_a_admin.post(base, json=_booking(world, "anna", [1]))
         assert january.status_code == 201, january.text
+
+    @pytest.mark.asyncio
+    async def test_a_draft_that_names_its_month_keeps_the_sentence_that_sends_the_user_to_book_it(self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-02-05", period_year=2026, period_month=2)
+        refused = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "anna", [2]))
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == {"code": "HAUSGELD_MONTH_DRAFT", "message":
+            "Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn "
+            "unter „Zahlungen“, bevor Sie den Monat hier buchen."}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("named", [{}, {"period_year": 2026}, {"period_month": 3}],
+                             ids=["no period", "year only", "month only"])
+    async def test_a_draft_without_a_month_is_refused_with_a_sentence_that_does_not_promise_the_month(
+            self, client_a_admin, named):
+        # Booked as it is, such a payment is a position of its own in the unit account and leaves its month open (part B),
+        # so the refusal must not send the user to book it and then book the month here (one receipt twice, review of #1175).
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        draft = await _draft_hausgeld(client_a_admin, world, value_date="2026-03-02", **named)
+        assert (draft["period_year"] is None or draft["period_month"] is None)
+        assert _drafts((await client_a_admin.get(base)).json(), world) == {month: month == 3 for month in ALL_MONTHS}
+        refused = await client_a_admin.post(base, json=_booking(world, "anna", [1, 3]))
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert detail["code"] == "HAUSGELD_MONTH_DRAFT"
+        assert detail["message"] == (
+            "Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner "
+            "Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt "
+            "der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat "
+            "und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.")
+        assert "buchen oder verwerfen Sie ihn" not in detail["message"]
+        assert await _booked(client_a_admin, world, status="booked") == []  # January was not booked either
+        assert [row["id"] for row in await _booked(client_a_admin, world)] == [draft["id"]]
+
+    @pytest.mark.asyncio
+    async def test_a_draft_without_a_month_of_a_payer_without_a_unit_blocks_the_unit_with_the_same_sentence(self, client_a_admin):
+        # Karl owns unit 2 until 30.06.2026; his draft names no unit and no month, dated in March.
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-03-02", amount="400.00", owner="karl")
+        refused = await client_a_admin.post(base, json=_booking(world, "karl", [3], amount="400.00"))
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT"
+        message = refused.json()["detail"]["message"]
+        assert message.startswith("Für Einheit 2 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat:")
+        assert "gilt der Monat hier nicht als bezahlt" in message
+
+    @pytest.mark.asyncio
+    async def test_a_month_held_by_a_draft_with_and_one_without_a_month_gets_the_sentence_for_the_one_without(
+            self, client_a_admin):
+        world = await _hausgeld_world(client_a_admin)
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-03-02", period_year=2026, period_month=3)
+        await _draft_hausgeld(client_a_admin, world, value_date="2026-03-03")
+        refused = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, "anna", [3]))
+        assert refused.status_code == 409, refused.text
+        assert "Zahlungsentwurf ohne Monat" in refused.json()["detail"]["message"]
+
+    @pytest.mark.asyncio
+    async def test_booking_a_draft_without_a_month_as_it_is_leaves_its_month_offered_at_the_full_amount(self, client_a_admin):
+        # The documented consequence behind the refusal sentence, pinned so that nobody changes it unnoticed: a booked
+        # payment without a month is a position of its own (issue #1126, part B), not a payment of the month it is dated in.
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        draft = await _draft_hausgeld(client_a_admin, world, value_date="2026-03-02")
+        assert (await client_a_admin.post(f"/api/payments/{draft['id']}/book")).status_code == 200
+        march = next(row for row in (await client_a_admin.get(base)).json()
+                     if row["unit_id"] == world["units"]["1"]["id"] and row["period_month"] == 3)
+        assert (march["draft"], march["booked"], march["amount"]) == (False, False, "600.00")
+        statement = (await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['1']['id']}", params={
+            "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})).json()
+        in_march = next(item for item in statement["open_items"] if item["period_month"] == 3)
+        assert (in_march["soll"], in_march["ist"], in_march["open_amount"]) == ("600.00", "0.00", "600.00")
+        own = [item for item in statement["open_items"] if item["period_month"] is None]
+        assert [(item["soll"], item["ist"], item["open_amount"]) for item in own] == [("0.00", "600.00", "-600.00")]
+        assert statement["ist_total"] == "600.00"
+
+    @pytest.mark.asyncio
+    async def test_a_draft_of_a_former_owner_naming_the_unit_does_not_hold_the_month_of_the_new_owner(self, client_a_admin):
+        # Review round 2 of #1175. Karl owns unit 2 until 30.06.2026, Lena from 01.07.2026, 400,00 EUR a month. Karl's standing
+        # order runs on: his 400,00 EUR of 05.09.2026 are entered under „Zahlungen“ naming unit 2 (the form preselects the only
+        # unit he ever held). Booked, they count in the account for no month of Lena's: they are Karl's own position.
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        unit_two = world["units"]["2"]["id"]
+        karl = await _draft_hausgeld(client_a_admin, world, owner="karl", amount="400.00", value_date="2026-09-05",
+                                     period_year=2026, period_month=9, unit_id=unit_two)
+        offer = (await client_a_admin.get(base)).json()
+        assert not any(row["draft"] for row in offer)  # Karl does not owe September: his draft holds no month
+        # Lena's September is bookable, and her booking is September's one payment.
+        lena = await client_a_admin.post(base, json=_booking(world, "lena", [9], amount="400.00"))
+        assert lena.status_code == 201, lena.text
+        assert (await client_a_admin.post(f"/api/payments/{karl['id']}/book")).status_code == 200
+        # Karl's booked 400,00 EUR change nothing of September's claim: Soll 400,00, Ist 400,00 (Lena's). They stand under Karl.
+        assert await _month_items(client_a_admin, world, "2", 9) == [
+            ("0.00", "400.00", "-400.00"), ("400.00", "400.00", "0.00")]
+        september = next(row for row in (await client_a_admin.get(base)).json()
+                         if row["unit_id"] == unit_two and row["period_month"] == 9)
+        assert (september["booked"], september["draft"]) == (True, False)
+        again = await client_a_admin.post(base, json=_booking(world, "lena", [9], amount="400.00"))
+        assert again.status_code == 409 and again.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED", again.text
+
+    @pytest.mark.asyncio
+    async def test_a_draft_of_a_future_owner_naming_the_unit_does_not_hold_the_month_of_the_old_owner(self, client_a_admin):
+        # The mirror: Lena, who buys unit 2 on 01.07.2026, pays May (Karl's month) in advance: 400,00 EUR dated 05.05.2026 for
+        # 05/2026, naming unit 2. Booked, they are Lena's own position and leave Karl's May open.
+        world = await _hausgeld_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        unit_two = world["units"]["2"]["id"]
+        lena = await _draft_hausgeld(client_a_admin, world, owner="lena", amount="400.00", value_date="2026-05-05",
+                                     period_year=2026, period_month=5, unit_id=unit_two)
+        assert not any(row["draft"] for row in (await client_a_admin.get(base)).json())
+        karl = await client_a_admin.post(base, json=_booking(world, "karl", [5], amount="400.00"))
+        assert karl.status_code == 201, karl.text
+        assert (await client_a_admin.post(f"/api/payments/{lena['id']}/book")).status_code == 200
+        assert await _month_items(client_a_admin, world, "2", 5) == [
+            ("0.00", "400.00", "-400.00"), ("400.00", "400.00", "0.00")]
+        again = await client_a_admin.post(base, json=_booking(world, "karl", [5], amount="400.00"))
+        assert again.status_code == 409 and again.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED", again.text
+
+
+# ---------------------------------------------------------------------------
+# One row per unit and month: co-owners, one owner of two units, the payer, legacy payments (#1126).
+#
+# The WEG of #1051, plan 2026 of 1.200,00 EUR by MEA, Hausgeld due on the 1st: Anna Albers alone in unit 1 (400 MEA,
+# 40,00 EUR a month), Bernd and Carla Brandt 50 : 50 in unit 2 (400 MEA, 40,00 EUR a month, 20,00 EUR each) and Bernd
+# alone in the Stellplatz unit 3 (200 MEA, 20,00 EUR a month).
+# ---------------------------------------------------------------------------
+async def _brandt_world(client):
+    async def create(path, body):
+        response = await client.post(path, json=body)
+        assert response.status_code == 201, f"{path}: {response.text}"
+        return response.json()
+
+    prop = await create("/api/properties", {"name": "Gartenstraße 5", "management_type": "WEG", "mea_denominator": 1000})
+    units = {number: await create("/api/units", {"property_id": prop["id"], "number": number, "usage_type": usage,
+        "mea": mea, "area": "70"}) for number, usage, mea in (("1", "WOHNUNG", "400"), ("2", "WOHNUNG", "400"), ("3", "STELLPLATZ", "200"))}
+    owners = {}
+    for key, first, last in (("anna", "Anna", "Albers"), ("bernd", "Bernd", "Brandt"), ("carla", "Carla", "Brandt")):
+        person = await create("/api/persons", {"first_name": first, "last_name": last})
+        owners[key] = (await create("/api/owner-profiles", {"person_id": person["id"]}))["id"]
+    for unit, owner, share in (("1", "anna", None), ("2", "bernd", "50"), ("2", "carla", "50"), ("3", "bernd", None)):
+        await create("/api/ownership", {"unit_id": units[unit]["id"], "owner_profile_id": owners[owner],
+            "valid_from": "2020-01-01", **({"mea_share": share} if share else {})})
+    account = await create("/api/bank-accounts", {"property_id": prop["id"], "account_type": "LAUFEND",
+        "iban": "DE89370400440532013000", "label": "Hausgeldkonto"})
+    plan = await create("/api/economic-plans", {"property_id": prop["id"], "plan_year": 2026,
+        "period_start": "2026-01-01", "period_end": "2026-12-31", "monthly_due_day": 1})
+    inputs = {"planned_costs": [{"category_code": "GARTENPFLEGE", "label": "Garten", "planned_amount": "1200.00"}],
+              "reserve_contribution_total": "0.00"}
+    await attest_fixture(client, "economic_plan", plan["id"], inputs)
+    answer = await client.post(f"/api/economic-plans/{plan['id']}/finalize", json=inputs)
+    assert answer.status_code == 200, answer.text
+    return {"property": prop["id"], "units": units, "owners": owners, "account": account["id"], "plan": plan["id"]}
+
+
+def _brandt_rows(offer, world, unit):
+    return {row["period_month"]: row for row in offer if row["unit_id"] == world["units"][unit]["id"]}
+
+
+async def _brandt_offer(client, world):
+    response = await client.get(PLAN_PATH.format(plan=world["plan"]))
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _brandt_book(client, world, payer, unit, months, amount):
+    return await client.post(PLAN_PATH.format(plan=world["plan"]), json=_booking(world, payer, months, amount, unit=unit))
+
+
+class TestHausgeldBookingPerUnit:
+    @pytest.mark.asyncio
+    async def test_a_co_owner_pays_the_full_hausgeld_of_the_unit_and_the_months_are_not_offered_again(self, client_a_admin):
+        """Unit 2 owes 40,00 EUR a month (20,00 EUR each of Bernd and Carla): one row of 40,00 EUR, never two of 20,00.
+
+        Carla pays January to March, 3 x 40,00 = 120,00 EUR: three payments, not six, each naming unit 2."""
+        world = await _brandt_world(client_a_admin)
+        offer = await _brandt_offer(client_a_admin, world)
+        assert len(offer) == 36
+        assert {unit: {row["amount"] for row in _brandt_rows(offer, world, unit).values()} for unit in "123"} == {
+            "1": {"40.00"}, "2": {"40.00"}, "3": {"20.00"}}
+        two = world["units"]["2"]["id"]
+        assert {frozenset(row["debtor_ids"]) for row in _brandt_rows(offer, world, "2").values()} == {
+            frozenset({world["owners"]["bernd"], world["owners"]["carla"]})}
+        assert not any(row["booked"] or row["draft"] for row in offer)
+
+        response = await _brandt_book(client_a_admin, world, "carla", "2", [1, 2, 3], "40.00")
+        assert response.status_code == 201, response.text
+        created = response.json()
+        assert [(p["owner_profile_id"], p["unit_id"], p["amount"], p["period_month"], p["status"]) for p in created] == [
+            (world["owners"]["carla"], two, "40.00", month, "booked") for month in (1, 2, 3)]
+        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{two}", params={
+            "period_start": "2026-01-01", "period_end": "2026-03-31", "economic_plan_id": world["plan"]})
+        assert [(i["period_month"], i["soll"], i["ist"], i["open_amount"]) for i in statement.json()["open_items"]] == [
+            (month, "40.00", "40.00", "0.00") for month in (1, 2, 3)]
+
+        offer = await _brandt_offer(client_a_admin, world)
+        assert {month: row["booked"] for month, row in _brandt_rows(offer, world, "2").items()} == {
+            month: month <= 3 for month in ALL_MONTHS}
+        assert {row["amount"] for month, row in _brandt_rows(offer, world, "2").items() if month > 3} == {"40.00"}
+        assert not any(row["booked"] for unit in "13" for row in _brandt_rows(offer, world, unit).values())
+        # Bernd cannot pay January again: the unit's claim is paid, whoever paid it.
+        again = await _brandt_book(client_a_admin, world, "bernd", "2", [1], "40.00")
+        assert again.status_code == 409 and again.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED", again.text
+
+    @pytest.mark.asyncio
+    async def test_one_owner_of_two_units_books_each_unit_on_its_own(self, client_a_admin):
+        """Bernd pays the twelve months of unit 3 (12 x 20,00 = 240,00 EUR) and April of unit 2 (40,00 EUR) in one request.
+
+        Each row is one payment of the amount entered naming its unit: 13 payments, 280,00 EUR together."""
+        world = await _brandt_world(client_a_admin)
+        body = _booking(world, "bernd", ALL_MONTHS, "20.00", unit="3")
+        body["rows"] += _booking(world, "bernd", [4], "40.00", unit="2")["rows"]
+        response = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=body)
+        assert response.status_code == 201, response.text
+        created = response.json()
+        assert len(created) == 13 and sum(Decimal(p["amount"]) for p in created) == Decimal("280.00")
+        assert {(p["unit_id"], p["amount"]) for p in created if p["unit_id"] == world["units"]["3"]["id"]} == {
+            (world["units"]["3"]["id"], "20.00")}
+        offer = await _brandt_offer(client_a_admin, world)
+        assert all(row["booked"] for row in _brandt_rows(offer, world, "3").values())
+        assert {month: row["booked"] for month, row in _brandt_rows(offer, world, "2").items()} == {
+            month: month == 4 for month in ALL_MONTHS}
+        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['3']['id']}", params={
+            "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})
+        assert (statement.json()["soll_total"], statement.json()["ist_total"], statement.json()["balance"]) == (
+            "240.00", "240.00", "0.00")
+
+    @pytest.mark.asyncio
+    async def test_a_payer_who_does_not_owe_the_unit_is_refused_with_the_code_and_the_sentence(self, client_a_admin):
+        world = await _brandt_world(client_a_admin)
+        for payer, unit, months, sentence in (
+            ("anna", "2", [3], "Anna Albers schuldet das Hausgeld der Einheit 2 für März 2026 nicht."),
+            ("bernd", "1", [1, 12], "Bernd Brandt schuldet das Hausgeld der Einheit 1 für Januar 2026 nicht."),
+        ):
+            response = await _brandt_book(client_a_admin, world, payer, unit, months, "40.00")
+            assert response.status_code == 422, response.text
+            assert response.json()["detail"] == {"code": "hausgeld_payer_not_debtor", "message": sentence}
+        # One refused row books nothing of the others.
+        body = _booking(world, "carla", [1], "40.00", unit="2")
+        body["rows"] += _booking(world, "anna", [2], "40.00", unit="2")["rows"]
+        refused = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=body)
+        assert refused.status_code == 422, refused.text
+        assert await _booked(client_a_admin, world) == []
+
+    @pytest.mark.asyncio
+    async def test_payments_per_owner_without_a_unit_make_the_month_booked_for_both_units(self, client_a_admin):
+        """Bernd paid 40,00 EUR and Carla 20,00 EUR for March, naming no unit (part B credits them by the payer's own Soll).
+
+        Bernd's own Soll of March is 20,00 EUR on unit 2 (half of 40,00) and 20,00 EUR on unit 3: his 40,00 EUR give 20,00 and
+        20,00 EUR; Carla's own Soll is 20,00 EUR on unit 2. Unit 2: 40,00 - 20,00 - 20,00 = 0,00; unit 3: 20,00 - 20,00 = 0,00."""
+        world = await _brandt_world(client_a_admin)
+        await _single_hausgeld(client_a_admin, world, value_date="2026-03-02", amount="40.00", owner="bernd",
+                               period_year=2026, period_month=3)
+        await _single_hausgeld(client_a_admin, world, value_date="2026-03-02", amount="20.00", owner="carla",
+                               period_year=2026, period_month=3)
+        offer = await _brandt_offer(client_a_admin, world)
+        for unit in "23":
+            assert {month for month, row in _brandt_rows(offer, world, unit).items() if row["booked"]} == {3}, unit
+        assert not any(row["booked"] for row in _brandt_rows(offer, world, "1").values())
+        refused = await _brandt_book(client_a_admin, world, "carla", "2", [3], "40.00")
+        assert refused.status_code == 409 and refused.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED", refused.text
+
+    @pytest.mark.asyncio
+    async def test_with_the_payment_of_one_owner_alone_the_month_is_offered_with_what_is_open(self, client_a_admin):
+        """Bernd alone paid 40,00 EUR for March without a unit: 20,00 EUR to unit 2 and 20,00 EUR to unit 3.
+
+        Unit 3's March is paid; unit 2's March is offered with the open 40,00 - 20,00 = 20,00 EUR, and Carla books exactly it."""
+        world = await _brandt_world(client_a_admin)
+        await _single_hausgeld(client_a_admin, world, value_date="2026-03-02", amount="40.00", owner="bernd",
+                               period_year=2026, period_month=3)
+        offer = await _brandt_offer(client_a_admin, world)
+        march = _brandt_rows(offer, world, "2")[3]
+        assert (march["booked"], march["amount"]) == (False, "20.00")
+        assert _brandt_rows(offer, world, "3")[3]["booked"] is True
+        response = await _brandt_book(client_a_admin, world, "carla", "2", [3], march["amount"])
+        assert response.status_code == 201, response.text
+        assert _brandt_rows(await _brandt_offer(client_a_admin, world), world, "2")[3]["booked"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_part_payment_leaves_the_rest_open_to_the_cent_and_an_overpayment_books_the_month(self, client_a_admin):
+        """Carla pays 13,37 EUR of unit 2's March (40,00): 40,00 - 13,37 = 26,63 EUR stay open and are offered. Bernd pays
+        those 26,63 EUR: paid. An entered amount is never split, rounded or topped up: every payment has the amount typed."""
+        world = await _brandt_world(client_a_admin)
+        first = await _brandt_book(client_a_admin, world, "carla", "2", [3], "13.37")
+        assert first.status_code == 201 and [p["amount"] for p in first.json()] == ["13.37"], first.text
+        march = _brandt_rows(await _brandt_offer(client_a_admin, world), world, "2")[3]
+        assert (march["booked"], march["amount"]) == (False, "26.63")
+        second = await _brandt_book(client_a_admin, world, "bernd", "2", [3], "26.63")
+        assert second.status_code == 201 and [p["amount"] for p in second.json()] == ["26.63"], second.text
+        assert _brandt_rows(await _brandt_offer(client_a_admin, world), world, "2")[3]["booked"] is True
+        # 50,00 EUR for unit 3's April (20,00): 30,00 EUR over, the month counts as paid.
+        over = await _brandt_book(client_a_admin, world, "bernd", "3", [4], "50.00")
+        assert over.status_code == 201 and [p["amount"] for p in over.json()] == ["50.00"], over.text
+        assert _brandt_rows(await _brandt_offer(client_a_admin, world), world, "3")[4]["booked"] is True
+
+    @pytest.mark.asyncio
+    async def test_a_storno_credits_the_same_unit_back_and_the_new_booking_counts_for_the_month(self, client_a_admin):
+        world = await _brandt_world(client_a_admin)
+        created = (await _brandt_book(client_a_admin, world, "carla", "2", [3], "40.00")).json()
+        assert (await client_a_admin.post(f"/api/payments/{created[0]['id']}/reverse")).status_code == 201
+        march = _brandt_rows(await _brandt_offer(client_a_admin, world), world, "2")[3]
+        assert (march["booked"], march["amount"]) == (False, "40.00")  # offered again with its open amount
+        again = await _brandt_book(client_a_admin, world, "bernd", "2", [3], "40.00")
+        assert again.status_code == 201, again.text
+        march = _brandt_rows(await _brandt_offer(client_a_admin, world), world, "2")[3]
+        assert march["booked"] is True  # booked by the new booking, the Storno and its original count for nothing
+        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['2']['id']}", params={
+            "period_start": "2026-03-01", "period_end": "2026-03-31", "economic_plan_id": world["plan"]})
+        assert [(i["soll"], i["ist"], i["open_amount"]) for i in statement.json()["open_items"]] == [("40.00", "40.00", "0.00")]
+
+    @pytest.mark.asyncio
+    async def test_a_draft_without_a_unit_marks_every_unit_its_payer_owes_and_one_naming_a_unit_marks_only_that_unit(
+        self, client_a_admin,
+    ):
+        world = await _brandt_world(client_a_admin)
+        base = PLAN_PATH.format(plan=world["plan"])
+        # Bernd's draft for March names no unit: he is a debtor of unit 2 and of unit 3, not of unit 1.
+        await _draft_hausgeld(client_a_admin, world, owner="bernd", amount="40.00", value_date="2026-03-02",
+                              period_year=2026, period_month=3)
+        # Carla's draft for April names unit 2.
+        await _draft_hausgeld(client_a_admin, world, owner="carla", amount="40.00", value_date="2026-04-02",
+                              period_year=2026, period_month=4, unit_id=world["units"]["2"]["id"])
+        offer = (await client_a_admin.get(base)).json()
+        drafts = {unit: {month for month, row in _brandt_rows(offer, world, unit).items() if row["draft"]} for unit in "123"}
+        assert drafts == {"1": set(), "2": {3, 4}, "3": {3}}
+        for payer, unit, month in (("carla", "2", 3), ("bernd", "3", 3), ("bernd", "2", 4)):
+            refused = await _brandt_book(client_a_admin, world, payer, unit, [month], "20.00")
+            assert refused.status_code == 409 and refused.json()["detail"]["code"] == "HAUSGELD_MONTH_DRAFT", refused.text
+        free = await _brandt_book(client_a_admin, world, "bernd", "3", [4], "20.00")
+        assert free.status_code == 201, free.text  # the draft of unit 2's April does not hold unit 3's April
+
+    @pytest.mark.asyncio
+    async def test_a_month_of_a_unit_is_named_once_even_for_two_payers(self, client_a_admin):
+        world = await _brandt_world(client_a_admin)
+        body = _booking(world, "bernd", [3], "20.00", unit="2")
+        body["rows"] += _booking(world, "carla", [3], "20.00", unit="2")["rows"]
+        response = await client_a_admin.post(PLAN_PATH.format(plan=world["plan"]), json=body)
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["code"] == "HAUSGELD_ROW_DUPLICATE"
+        assert await _booked(client_a_admin, world) == []
+
+    @pytest.mark.asyncio
+    async def test_a_unit_of_a_sibling_accounting_scope_is_not_offered_and_answers_404(self, client_a_admin, seed_data):
+        """Two Abrechnungskreise of one WEG: the first holds the units 1 and 2, the second the Stellplatz unit 3.
+
+        The plan of the first offers its two units, 2 x 12 = 24 rows, and a request that names unit 3 answers 404 like a
+        unit that does not exist; nothing is booked."""
+        user = str(seed_data["user_a_admin_id"])
+
+        async def create(path, body, *, keyed=False):
+            response = await client_a_admin.post(path, json=body, headers={"Idempotency-Key": str(uuid.uuid4())} if keyed else {})
+            assert response.status_code == 201, f"{path}: {response.text}"
+            return response.json()
+
+        grant = {"user_id": user, "capabilities": ["read", "prepare", "approve", "confirm", "export"], "reason": "Synthetic scopes"}
+        prop = await create("/api/properties", {"name": "Gartenstraße 5", "management_type": "WEG", "mea_denominator": 1000,
+            "data_audience": {"label": "Gartenstraße", "reason": "Synthetic scopes", "grants": [
+                {**grant, "capabilities": ["read", "prepare", "approve", "export"]}]}}, keyed=True)
+        units = {number: (await create("/api/units", {"property_id": prop["id"], "number": number, "usage_type": usage,
+            "mea": mea, "area": "70"}))["id"] for number, usage, mea in (("1", "WOHNUNG", "400"), ("2", "WOHNUNG", "400"), ("3", "STELLPLATZ", "200"))}
+        owners = {}
+        for number, name in (("1", "Anna"), ("2", "Bernd"), ("3", "Carla")):
+            person = await create("/api/persons", {"first_name": name, "last_name": "Albers"})
+            owners[number] = (await create("/api/owner-profiles", {"person_id": person["id"]}))["id"]
+            await create("/api/ownership", {"unit_id": units[number], "owner_profile_id": owners[number], "valid_from": "2020-01-01"})
+        scopes = {}
+        for key, numbers in (("first", ("1", "2")), ("second", ("3",))):
+            scopes[key] = await create("/api/accounting-scopes", {"property_id": prop["id"], "scope_type": "WEG",
+                "label": f"Kreis {key}", "valid_from": "2026-01-01", "whole_property": False,
+                "units": [{"unit_id": units[number]} for number in numbers]}, keyed=True)
+            await create(f"/api/accounting-scopes/{scopes[key]['id']}/grants", grant, keyed=True)
+        basis = {"property_id": prop["id"], "accounting_scope_id": scopes["first"]["id"]}
+        account = await create("/api/bank-accounts", {**basis, "account_type": "LAUFEND", "iban": "DE89370400440532013000",
+                                                      "label": "Giro erster Kreis"})
+        plan = await create("/api/economic-plans", {**basis, "plan_year": 2026, "period_start": "2026-01-01",
+                                                    "period_end": "2026-12-31", "monthly_due_day": 1})
+        inputs = {"planned_costs": [{"category_code": "GARTENPFLEGE", "label": "Garten", "planned_amount": "960.00"}],
+                  "reserve_contribution_total": "0.00"}
+        await attest_fixture(client_a_admin, "economic_plan", plan["id"], inputs)
+        assert (await client_a_admin.post(f"/api/economic-plans/{plan['id']}/finalize", json=inputs)).status_code == 200
+
+        rows = (await client_a_admin.get(PLAN_PATH.format(plan=plan["id"]))).json()
+        # Units 1 and 2 have the same MEA, so they owe the same amount in every month.
+        assert {row["unit_id"] for row in rows} == {units["1"], units["2"]} and len(rows) == 24
+        assert len({row["amount"] for row in rows}) == 1
+        body = {"bank_account_id": account["id"], "rows": [{"unit_id": units["3"], "owner_profile_id": owners["3"],
+            "period_year": 2026, "period_month": 1, "amount": "20.00", "value_date": "2026-01-01"}]}
+        outside = await client_a_admin.post(PLAN_PATH.format(plan=plan["id"]), json=body)
+        body["rows"][0]["unit_id"] = str(uuid.uuid4())
+        unknown = await client_a_admin.post(PLAN_PATH.format(plan=plan["id"]), json=body)
+        assert (outside.status_code, unknown.status_code) == (404, 404), (outside.text, unknown.text)
+        assert outside.json() == unknown.json()
+        payments = await client_a_admin.get("/api/payments", params={"bank_account_id": account["id"]})
+        assert payments.status_code == 200 and payments.json() == [], payments.text
+
+    @pytest.mark.asyncio
+    async def test_many_units_are_offered_in_one_read(self, client_a_admin):
+        """Twenty units of one WEG, each with an owner: 240 rows, one per unit and month, in one request."""
+        async def create(path, body):
+            response = await client_a_admin.post(path, json=body)
+            assert response.status_code == 201, f"{path}: {response.text}"
+            return response.json()
+
+        prop = await create("/api/properties", {"name": "Große Anlage", "management_type": "WEG", "mea_denominator": 1000})
+        units = []
+        for number in range(1, 21):
+            unit = await create("/api/units", {"property_id": prop["id"], "number": str(number), "usage_type": "WOHNUNG",
+                                               "mea": "50", "area": "70"})
+            person = await create("/api/persons", {"first_name": "Eigentümer", "last_name": f"Nummer {number}"})
+            owner = await create("/api/owner-profiles", {"person_id": person["id"]})
+            await create("/api/ownership", {"unit_id": unit["id"], "owner_profile_id": owner["id"], "valid_from": "2020-01-01"})
+            units.append(unit["id"])
+        plan = await create("/api/economic-plans", {"property_id": prop["id"], "plan_year": 2026,
+            "period_start": "2026-01-01", "period_end": "2026-12-31", "monthly_due_day": 1})
+        inputs = {"planned_costs": [{"category_code": "GARTENPFLEGE", "label": "Garten", "planned_amount": "12000.00"}],
+                  "reserve_contribution_total": "0.00"}
+        await attest_fixture(client_a_admin, "economic_plan", plan["id"], inputs)
+        assert (await client_a_admin.post(f"/api/economic-plans/{plan['id']}/finalize", json=inputs)).status_code == 200
+        rows = (await client_a_admin.get(PLAN_PATH.format(plan=plan["id"]))).json()
+        # 12.000,00 EUR by 20 equal MEA: 600,00 EUR a year and 50,00 EUR a month for each unit.
+        assert len(rows) == 240 and {row["amount"] for row in rows} == {"50.00"}
+        assert {row["unit_id"] for row in rows} == set(units) and all(len(row["debtor_ids"]) == 1 for row in rows)
 
 
 # ===========================================================================

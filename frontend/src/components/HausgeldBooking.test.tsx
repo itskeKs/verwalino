@@ -6,17 +6,25 @@ import type { EconomicPlan, HausgeldBookingRow } from "../api/types";
 import { HausgeldBooking } from "./HausgeldBooking";
 
 const plan = { id: "plan-1", property_id: "prop-1", plan_year: 2026, status: "finalized", superseded_by_id: null } as EconomicPlan;
-const NAMES: Record<string, string> = { anna: "Anna Berg", karl: "Karl Weiß", lena: "Lena Roth" };
+const NAMES: Record<string, string> = {
+  anna: "Anna Berg", karl: "Karl Weiß", lena: "Lena Roth", bernd: "Bernd Brandt", carla: "Carla Brandt",
+};
+const UNITS: Record<string, string> = { u1: "Einheit 1", u2: "Einheit 2", u3: "Einheit 3" };
 const ownerLabel = (id: string) => NAMES[id] ?? id;
+const unitLabel = (id: string) => UNITS[id] ?? id;
 
-function months(owner: string, from: number, to: number, amount: string, booked = false, draft = false): HausgeldBookingRow[] {
+// The months `from` to `to` of one unit, owed by `debtors` (null: unknown), one row per unit and month.
+function months(unit: string, debtors: string[] | null, from: number, to: number, amount: string, booked = false, draft = false): HausgeldBookingRow[] {
   return Array.from({ length: to - from + 1 }, (_, index) => ({
-    owner_profile_id: owner, period_year: 2026, period_month: from + index, amount,
+    unit_id: unit, debtor_ids: debtors, period_year: 2026, period_month: from + index, amount,
     value_date: `2026-${String(from + index).padStart(2, "0")}-01`, booked, draft,
   }));
 }
 
-const offered = [...months("anna", 1, 12, "600.00"), ...months("karl", 1, 6, "400.00"), ...months("lena", 7, 12, "400.00")];
+// Unit 1 of Anna Berg all year; unit 2 of Karl Weiß until June and of Lena Roth from July, 400,00 € a month.
+const offered = [...months("u1", ["anna"], 1, 12, "600.00"), ...months("u2", ["karl"], 1, 6, "400.00"), ...months("u2", ["lena"], 7, 12, "400.00")];
+// The WEG of #1051: unit 2 of Bernd and Carla Brandt together (40,00 € a month), unit 3 of Bernd alone (20,00 € a month).
+const brandt = [...months("u2", ["bernd", "carla"], 1, 12, "40.00"), ...months("u3", ["bernd"], 1, 12, "20.00")];
 const accounts = [
   { id: "bank-1", property_id: "prop-1", account_type: "LAUFEND", label: "Hausgeldkonto", iban: "DE02120300000000202051", is_active: true },
   { id: "bank-old", property_id: "prop-1", account_type: "LAUFEND", label: "Altes Konto", iban: null, is_active: false },
@@ -31,17 +39,20 @@ function mocks(rows: HausgeldBookingRow[] = offered) {
 }
 
 function show() {
-  return render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} /></MemoryRouter>);
+  return render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={unitLabel} /></MemoryRouter>);
 }
 
-async function openFor(owner: string) {
+// Opens the form and chooses the unit and, where given, the payer.
+async function openFor(unit: string, payer?: string) {
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
-  const select = await screen.findByLabelText("Eigentümer");
-  fireEvent.change(select, { target: { value: owner } });
+  const select = await screen.findByLabelText("Einheit");
+  fireEvent.change(select, { target: { value: unit } });
+  if (payer) fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: payer } });
 }
 
 const SELECT_ALL = "Alle offenen Monate auswählen";
 function selectAll() { fireEvent.click(screen.getByRole("button", { name: SELECT_ALL })); }
+const dataRows = () => screen.getAllByRole("row").slice(1);
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -51,19 +62,28 @@ it("stays closed and loads nothing until the action is opened", () => {
   expect(get).not.toHaveBeenCalled();
 });
 
-it("offers the active accounts of the plan's property and the owners with their open months", async () => {
+it("offers the active accounts of the plan's property and the units with their open months", async () => {
   mocks(); show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
   const account = await screen.findByLabelText("Bankkonto");
   expect(within(account).getAllByRole("option").map(o => o.textContent)).toEqual([
     "-- Bankkonto wählen --", "Hausgeldkonto (DE02 1203 0000 0000 2020 51)"]);
-  const owners = within(screen.getByLabelText("Eigentümer")).getAllByRole("option").map(o => o.textContent);
-  expect(owners).toEqual(["-- Eigentümer wählen --", "Anna Berg – 12 offen", "Karl Weiß – 6 offen", "Lena Roth – 6 offen"]);
+  const units = within(screen.getByLabelText("Einheit")).getAllByRole("option").map(o => o.textContent);
+  expect(units).toEqual(["-- Einheit wählen --", "Einheit 1 – 12 offen", "Einheit 2 – 12 offen"]);
+  expect(screen.queryByLabelText("Eigentümer")).not.toBeInTheDocument();
 });
 
-it("shows twelve months with the plan amount and the due day as value date, none ticked", async () => {
-  mocks(); show(); await openFor("anna");
-  const rows = screen.getAllByRole("row").slice(1);
+it("preselects the only unit and the only owner of a unit", async () => {
+  mocks(months("u1", ["anna"], 1, 12, "600.00")); show();
+  fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
+  await waitFor(() => expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 12 offen"));
+  await waitFor(() => expect(screen.getByLabelText("Zahler")).toHaveDisplayValue("Anna Berg"));
+  await waitFor(() => expect(dataRows()).toHaveLength(12));
+});
+
+it("shows twelve months of a unit with its open amount and the due day as value date, none ticked", async () => {
+  mocks(); show(); await openFor("u1");
+  const rows = dataRows();
   expect(rows).toHaveLength(12);
   expect(within(rows[0]).getByText("Januar 2026")).toBeVisible();
   expect(within(rows[11]).getByText("Dezember 2026")).toBeVisible();
@@ -76,115 +96,186 @@ it("shows twelve months with the plan amount and the due day as value date, none
   expect(screen.getByRole("button", { name: "Ausgewählte Monate buchen" })).toBeDisabled();
 });
 
-it("posts nothing as long as no month is ticked, even after choosing the account", async () => {
-  mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-  show(); await openFor("anna");
-  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
-  const book = screen.getByRole("button", { name: "Ausgewählte Monate buchen" });
-  expect(book).toBeDisabled();
-  fireEvent.click(book);
-  expect(confirm).not.toHaveBeenCalled();
-  expect(post).not.toHaveBeenCalled();
-  expect(screen.queryByText(/Zahlungen? · /)).not.toBeInTheDocument();
+it("lists the owners of a unit as payer and offers only the months the chosen payer owes", async () => {
+  mocks(); show(); await openFor("u2");
+  expect(within(screen.getByLabelText("Zahler")).getAllByRole("option").map(o => o.textContent)).toEqual([
+    "-- Zahler wählen --", "Karl Weiß", "Lena Roth"]);
+  // Until a payer is chosen no month is shown and the page says why.
+  expect(dataRows).toThrow();
+  expect(screen.getByText("Wählen Sie den Zahler, um die Monate zu sehen, die er schuldet.")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "lena" } });
+  expect(dataRows().map(row => within(row).getByText(/ 2026$/).textContent)).toEqual([
+    "Juli 2026", "August 2026", "September 2026", "Oktober 2026", "November 2026", "Dezember 2026"]);
+  for (const row of dataRows()) expect(within(row).getByLabelText(/Betrag/)).toHaveValue("400,00");
+  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "karl" } });
+  expect(dataRows()).toHaveLength(6);
+  expect(within(dataRows()[0]).getByText("Januar 2026")).toBeVisible();
 });
 
-it("ticks only the open months of the chosen owner with one explicit control and clears them again", async () => {
-  mocks([...months("anna", 1, 2, "600.00", true), ...months("anna", 3, 12, "600.00")]); show(); await openFor("anna");
-  const rows = () => screen.getAllByRole("row").slice(1);
-  expect(rows().filter(row => (within(row).getByRole("checkbox") as HTMLInputElement).checked)).toHaveLength(0);
+it("offers a co-owned unit once a month with the full amount, paid by either co-owner", async () => {
+  mocks(brandt); show(); await openFor("u2");
+  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 2 – 12 offen");
+  expect(within(screen.getByLabelText("Zahler")).getAllByRole("option").map(o => o.textContent)).toEqual([
+    "-- Zahler wählen --", "Bernd Brandt", "Carla Brandt"]);
+  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "carla" } });
+  expect(dataRows()).toHaveLength(12);
+  for (const row of dataRows()) expect(within(row).getByLabelText(/Betrag/)).toHaveValue("40,00");
+  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "bernd" } });
+  expect(dataRows()).toHaveLength(12);
+  // The Stellplatz of Bernd alone has its own rows of 20,00 € and Bernd preselected.
+  fireEvent.change(screen.getByLabelText("Einheit"), { target: { value: "u3" } });
+  expect(screen.getByLabelText("Zahler")).toHaveDisplayValue("Bernd Brandt");
+  expect(within(dataRows()[0]).getByLabelText(/Betrag/)).toHaveValue("20,00");
+});
+
+it("ticks only the open months of the chosen payer with one explicit control and clears them again", async () => {
+  mocks([...months("u1", ["anna"], 1, 2, "600.00", true), ...months("u1", ["anna"], 3, 12, "600.00")]); show(); await openFor("u1");
+  const ticked = () => dataRows().filter(row => (within(row).getByRole("checkbox") as HTMLInputElement).checked);
+  expect(ticked()).toHaveLength(0);
   selectAll();
-  expect(rows().filter(row => (within(row).getByRole("checkbox") as HTMLInputElement).checked)).toHaveLength(10);
-  expect(within(rows()[0]).getByRole("checkbox")).not.toBeChecked();
+  expect(ticked()).toHaveLength(10);
+  expect(within(dataRows()[0]).getByRole("checkbox")).not.toBeChecked();
   expect(screen.getByText("10 Zahlungen · 6.000,00 €")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Auswahl aufheben" }));
-  expect(rows().filter(row => (within(row).getByRole("checkbox") as HTMLInputElement).checked)).toHaveLength(0);
-  fireEvent.click(within(rows()[4]).getByRole("checkbox"));
+  expect(ticked()).toHaveLength(0);
+  fireEvent.click(within(dataRows()[4]).getByRole("checkbox"));
   expect(screen.getByText("1 Zahlung · 600,00 €")).toBeVisible();
 });
 
-it("starts unticked again after another owner is chosen", async () => {
-  mocks(); show(); await openFor("karl"); selectAll();
-  fireEvent.change(screen.getByLabelText("Eigentümer"), { target: { value: "lena" } });
-  for (const row of screen.getAllByRole("row").slice(1)) expect(within(row).getByRole("checkbox")).not.toBeChecked();
+it("starts unticked again after another payer or another unit is chosen", async () => {
+  mocks(brandt); show(); await openFor("u2", "bernd"); selectAll();
+  expect(screen.getByText("12 Zahlungen · 480,00 €")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "carla" } });
+  for (const row of dataRows()) expect(within(row).getByRole("checkbox")).not.toBeChecked();
+  selectAll();
+  fireEvent.change(screen.getByLabelText("Einheit"), { target: { value: "u3" } });
+  for (const row of dataRows()) expect(within(row).getByRole("checkbox")).not.toBeChecked();
 });
 
 it("shows a booked month as booked and never submits it", async () => {
-  mocks([...months("anna", 1, 2, "600.00", true), ...months("anna", 3, 12, "600.00")]);
-  const post = vi.spyOn(api, "post").mockResolvedValue([]); show(); await openFor("anna");
-  const rows = screen.getAllByRole("row").slice(1);
+  mocks([...months("u1", ["anna"], 1, 2, "600.00", true), ...months("u1", ["anna"], 3, 12, "600.00")]);
+  const post = vi.spyOn(api, "post").mockResolvedValue([]); show(); await openFor("u1");
+  const rows = dataRows();
   expect(within(rows[0]).getByText("gebucht")).toBeVisible();
   expect(within(rows[0]).getByRole("checkbox")).toBeDisabled();
   expect(within(rows[0]).getByRole("checkbox")).not.toBeChecked();
   expect(within(rows[0]).queryByLabelText(/Betrag/)).not.toBeInTheDocument(); // the plan's values are not the booked ones
   expect(within(rows[2]).getByLabelText(/Betrag/)).toBeVisible();
-  expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue("Anna Berg – 10 offen");
+  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 10 offen");
   expect(post).not.toHaveBeenCalled();
 });
 
+it("offers a month with a smaller credit with its open amount", async () => {
+  // Unit 2 of the Brandts owes 40,00 € for March, 20,00 € of it were paid by payments booked per owner before.
+  mocks([...months("u2", ["bernd", "carla"], 1, 2, "40.00"), ...months("u2", ["bernd", "carla"], 3, 3, "20.00"), ...months("u2", ["bernd", "carla"], 4, 12, "40.00")]);
+  show(); await openFor("u2", "carla");
+  expect(within(dataRows()[2]).getByText("März 2026")).toBeVisible();
+  expect(within(dataRows()[2]).getByLabelText(/Betrag/)).toHaveValue("20,00");
+});
+
 it("shows a month with a draft as a draft, offers no inputs for it and never submits it", async () => {
-  mocks([...months("anna", 1, 1, "600.00"), ...months("anna", 2, 2, "600.00", false, true), ...months("anna", 3, 12, "600.00")]);
-  const post = vi.spyOn(api, "post").mockResolvedValue([]); show(); await openFor("anna");
-  const rows = () => screen.getAllByRole("row").slice(1);
-  expect(within(rows()[1]).getByText("Entwurf")).toBeVisible();
-  expect(within(rows()[1]).queryByText("gebucht")).not.toBeInTheDocument();
-  expect(within(rows()[1]).getByRole("checkbox")).toBeDisabled();
-  expect(within(rows()[1]).queryByLabelText(/Betrag/)).not.toBeInTheDocument();
-  expect(within(rows()[1]).getByText(/Entwurf unter „Zahlungen“ buchen oder verwerfen/)).toBeVisible();
-  expect(within(rows()[0]).queryByText("Entwurf")).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue("Anna Berg – 11 offen, 1 Entwurf");
+  mocks([...months("u1", ["anna"], 1, 1, "600.00"), ...months("u1", ["anna"], 2, 2, "600.00", false, true), ...months("u1", ["anna"], 3, 12, "600.00")]);
+  const post = vi.spyOn(api, "post").mockResolvedValue([]); show(); await openFor("u1");
+  expect(within(dataRows()[1]).getByText("Entwurf")).toBeVisible();
+  expect(within(dataRows()[1]).queryByText("gebucht")).not.toBeInTheDocument();
+  expect(within(dataRows()[1]).getByRole("checkbox")).toBeDisabled();
+  expect(within(dataRows()[1]).queryByLabelText(/Betrag/)).not.toBeInTheDocument();
+  // One sentence for a draft with and without a month: booking a draft without a month settles no month.
+  expect(within(dataRows()[1]).getByText("Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen")).toBeVisible();
+  expect(within(dataRows()[0]).queryByText("Entwurf")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 11 offen, 1 Entwurf");
   selectAll();
-  expect(within(rows()[1]).getByRole("checkbox")).not.toBeChecked();
+  expect(within(dataRows()[1]).getByRole("checkbox")).not.toBeChecked();
   expect(screen.getByText("11 Zahlungen · 6.600,00 €")).toBeVisible();
   expect(post).not.toHaveBeenCalled();
 });
 
 it("names a month that is both booked and a draft as booked and as a draft", async () => {
-  mocks([...months("anna", 1, 1, "600.00", true, true), ...months("anna", 2, 12, "600.00")]); show(); await openFor("anna");
+  mocks([...months("u1", ["anna"], 1, 1, "600.00", true, true), ...months("u1", ["anna"], 2, 12, "600.00")]); show(); await openFor("u1");
   const row = screen.getAllByRole("row")[1];
   expect(within(row).getByText("gebucht")).toBeVisible();
   expect(within(row).getByText("Entwurf")).toBeVisible();
-  expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue("Anna Berg – 11 offen, 1 Entwurf");
+  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 11 offen, 1 Entwurf");
 });
 
-it("counts drafts in the owner list and keeps the booked-only wording for an owner without any", async () => {
-  mocks([...months("anna", 1, 12, "600.00", true), ...months("karl", 1, 4, "400.00", true), ...months("karl", 5, 6, "400.00", false, true),
-    ...months("lena", 7, 7, "400.00", false, true), ...months("lena", 8, 12, "400.00")]);
+it("counts drafts in the unit list and keeps the booked-only wording for a unit without any", async () => {
+  mocks([...months("u1", ["anna"], 1, 12, "600.00", true), ...months("u2", ["karl"], 1, 4, "400.00", true), ...months("u2", ["karl"], 5, 6, "400.00", false, true),
+    ...months("u3", ["lena"], 7, 7, "400.00", false, true), ...months("u3", ["lena"], 8, 12, "400.00")]);
   show();
   fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
-  const owners = within(await screen.findByLabelText("Eigentümer")).getAllByRole("option").map(o => o.textContent);
-  expect(owners).toEqual(["-- Eigentümer wählen --", "Anna Berg – alle gebucht", "Karl Weiß – 2 Entwürfe", "Lena Roth – 5 offen, 1 Entwurf"]);
+  const units = within(await screen.findByLabelText("Einheit")).getAllByRole("option").map(o => o.textContent);
+  expect(units).toEqual(["-- Einheit wählen --", "Einheit 1 – alle gebucht", "Einheit 2 – 2 Entwürfe", "Einheit 3 – 5 offen, 1 Entwurf"]);
 });
 
-it("books the ticked months in one confirmed request with the edited amount and value date", async () => {
+it("shows a month whose owner is unknown as such, cannot be ticked and is never submitted", async () => {
+  // The ownership history has a gap on April's due date: the claim is 400,00 € and nobody can pay it.
+  mocks([...months("u2", ["karl"], 1, 3, "400.00"), ...months("u2", null, 4, 4, "400.00"), ...months("u2", ["lena"], 5, 12, "400.00")]);
+  const post = vi.spyOn(api, "post").mockResolvedValue([]); show();
+  fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
+  expect(await screen.findByLabelText("Einheit")).toHaveDisplayValue("Einheit 2 – 11 offen, 1 Eigentümer unbekannt");
+  await waitFor(() => expect(screen.getByLabelText("Einheit")).toHaveValue("u2"));
+  // Before a payer is chosen only the month nobody owes shows; it is no month of any payer.
+  await waitFor(() => expect(dataRows()).toHaveLength(1));
+  expect(within(dataRows()[0]).getByText("April 2026")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "karl" } });
+  const rows = dataRows();
+  expect(rows).toHaveLength(4);
+  const april = rows[3];
+  expect(within(april).getByText("April 2026")).toBeVisible();
+  expect(within(april).getByText("Eigentümer unbekannt")).toBeVisible();
+  expect(within(april).getByRole("checkbox")).toBeDisabled();
+  expect(within(april).queryByLabelText(/Betrag/)).not.toBeInTheDocument();
+  expect(within(april).queryByText(/0,00/)).not.toBeInTheDocument(); // not offered as 0,00
+  selectAll();
+  expect(screen.getByText("3 Zahlungen · 1.200,00 €")).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("books the ticked months in one confirmed request naming the unit and the payer", async () => {
   mocks();
-  const created = months("anna", 1, 12, "600.00").map((row, index) => ({ ...row, id: `p${index}`, status: "booked" }));
+  const created = months("u1", ["anna"], 1, 12, "600.00").map((row, index) => ({ ...row, id: `p${index}`, status: "booked" }));
   const post = vi.spyOn(api, "post").mockResolvedValue(created as never);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-  show(); await openFor("anna");
+  show(); await openFor("u1");
   fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
   selectAll();
-  fireEvent.change(within(screen.getAllByRole("row")[1]).getByLabelText(/Wertstellung/), { target: { value: "2026-01-05" } });
+  fireEvent.change(within(dataRows()[0]).getByLabelText(/Wertstellung/), { target: { value: "2026-01-05" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
   expect(await screen.findByRole("status")).toHaveTextContent("12 Zahlungen über 7.200,00 € gebucht.");
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("12 Zahlungen über zusammen 7.200,00 € für Anna Berg buchen?"));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("12 Zahlungen über zusammen 7.200,00 € für Einheit 1, gezahlt von Anna Berg, buchen?"));
   expect(post).toHaveBeenCalledTimes(1);
   const [path, body] = post.mock.calls[0] as [string, { bank_account_id: string; rows: Record<string, unknown>[] }];
   expect(path).toBe("/api/economic-plans/plan-1/hausgeld-booking");
   expect(body.bank_account_id).toBe("bank-1");
   expect(body.rows).toHaveLength(12);
-  expect(body.rows[0]).toEqual({ owner_profile_id: "anna", period_year: 2026, period_month: 1, amount: "600.00", value_date: "2026-01-05" });
-  expect(body.rows[11]).toEqual({ owner_profile_id: "anna", period_year: 2026, period_month: 12, amount: "600.00", value_date: "2026-12-01" });
+  expect(body.rows[0]).toEqual({ unit_id: "u1", owner_profile_id: "anna", period_year: 2026, period_month: 1, amount: "600.00", value_date: "2026-01-05" });
+  expect(body.rows[11]).toEqual({ unit_id: "u1", owner_profile_id: "anna", period_year: 2026, period_month: 12, amount: "600.00", value_date: "2026-12-01" });
   expect(screen.getByRole("link", { name: "Zahlungen ansehen" })).toHaveAttribute("href", "/zahlungen?bank_account_id=bank-1&payment_type=HAUSGELD_VORSCHUSS");
+});
+
+it("books January to March of a co-owned unit paid by one co-owner", async () => {
+  mocks(brandt);
+  const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  show(); await openFor("u2", "carla");
+  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  for (const index of [0, 1, 2]) fireEvent.click(within(dataRows()[index]).getByRole("checkbox"));
+  expect(screen.getByText("3 Zahlungen · 120,00 €")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("3 Zahlungen über zusammen 120,00 € für Einheit 2, gezahlt von Carla Brandt, buchen?"));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  const body = post.mock.calls[0][1] as { rows: Record<string, unknown>[] };
+  expect(body.rows.map(r => [r.unit_id, r.owner_profile_id, r.period_month, r.amount])).toEqual([
+    ["u2", "carla", 1, "40.00"], ["u2", "carla", 2, "40.00"], ["u2", "carla", 3, "40.00"]]);
 });
 
 it("sends only the ticked months and accepts a decimal comma amount", async () => {
   mocks();
   const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
-  show(); await openFor("karl");
+  show(); await openFor("u2", "karl");
   fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
-  const rows = screen.getAllByRole("row").slice(1);
+  const rows = dataRows();
   fireEvent.click(within(rows[0]).getByRole("checkbox"));
   fireEvent.click(within(rows[1]).getByRole("checkbox"));
   fireEvent.change(within(rows[1]).getByLabelText(/Betrag/), { target: { value: "390,5" } });
@@ -197,27 +288,44 @@ it("sends only the ticked months and accepts a decimal comma amount", async () =
 it("does not book when the confirmation is declined", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(false);
-  show(); await openFor("anna"); selectAll();
+  show(); await openFor("u1"); selectAll();
   fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
   expect(post).not.toHaveBeenCalled();
 });
 
-it("blocks booking without an account, without a ticked month and with an invalid amount", async () => {
+it("posts nothing as long as no month is ticked, even after choosing the account", async () => {
   mocks(); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
-  show(); await openFor("anna"); selectAll();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  show(); await openFor("u1");
+  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  const book = screen.getByRole("button", { name: "Ausgewählte Monate buchen" });
+  expect(book).toBeDisabled();
+  fireEvent.click(book);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Zahlungen? · /)).not.toBeInTheDocument();
+});
+
+it("blocks booking without an account, without a payer, without a ticked month and with an invalid amount", async () => {
+  mocks(brandt); const post = vi.spyOn(api, "post").mockResolvedValue([] as never);
+  show(); await openFor("u2");
+  // Two co-owners and none chosen: no month is shown, so none can be ticked.
+  expect(screen.queryByRole("button", { name: SELECT_ALL })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Zahler"), { target: { value: "bernd" } });
+  selectAll();
   const book = screen.getByRole("button", { name: "Ausgewählte Monate buchen" });
   expect(book).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
   expect(book).toBeEnabled();
-  const first = within(screen.getAllByRole("row")[1]).getByLabelText(/Betrag/);
+  const first = within(dataRows()[0]).getByLabelText(/Betrag/);
   for (const bad of ["0,00", "abc", "", "12,345"]) {
     fireEvent.change(first, { target: { value: bad } });
     expect(book).toBeDisabled();
     expect(first).toHaveAttribute("aria-invalid", "true");
   }
   expect(screen.getByText("Bitte geben Sie für jeden ausgewählten Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.")).toBeVisible();
-  fireEvent.change(first, { target: { value: "600" } });
+  fireEvent.change(first, { target: { value: "40" } });
   expect(book).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Auswahl aufheben" }));
   expect(book).toBeDisabled();
@@ -230,7 +338,7 @@ it("reports a refusal other than a conflict and keeps the entries so the booking
     .mockRejectedValueOnce(new ApiError(422, "Das Bankkonto gehört nicht zum Objekt des Wirtschaftsplans."))
     .mockResolvedValueOnce([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
-  show(); await openFor("anna"); selectAll();
+  show(); await openFor("u1"); selectAll();
   fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
   fireEvent.change(within(screen.getAllByRole("row")[2]).getByLabelText(/Betrag/), { target: { value: "590,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
@@ -242,28 +350,41 @@ it("reports a refusal other than a conflict and keeps the entries so the booking
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
 });
 
+it("shows the sentence of a payer who does not owe the month and keeps the entries", async () => {
+  mocks(brandt);
+  vi.spyOn(api, "post").mockRejectedValueOnce(new ApiError(422, "Carla Brandt schuldet das Hausgeld der Einheit 2 für März 2026 nicht."));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  show(); await openFor("u2", "carla"); selectAll();
+  fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Carla Brandt schuldet das Hausgeld der Einheit 2 für März 2026 nicht.");
+  expect(within(dataRows()[2]).getByRole("checkbox")).toBeChecked();
+});
+
 it("reloads the offer after a conflict and shows the real state instead of the stale one", async () => {
   const get = mocks();
   const post = vi.spyOn(api, "post")
-    .mockRejectedValueOnce(new ApiError(409, "Für diesen Eigentümer ist der Monat 03/2026 bereits gebucht."))
+    .mockRejectedValueOnce(new ApiError(409, "Für Einheit 1 ist der Monat 03/2026 bereits gebucht."))
     .mockResolvedValueOnce([] as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
-  show(); await openFor("anna"); selectAll();
+  show(); await openFor("u1"); selectAll();
   fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
   const offerCalls = () => get.mock.calls.filter(([path]) => path === "/api/economic-plans/plan-1/hausgeld-booking").length;
   expect(offerCalls()).toBe(1);
   // Meanwhile March was booked elsewhere.
   get.mockImplementation(async path => {
-    if (path === "/api/economic-plans/plan-1/hausgeld-booking") return [...months("anna", 1, 2, "600.00"), ...months("anna", 3, 3, "600.00", true), ...months("anna", 4, 12, "600.00")] as never;
+    if (path === "/api/economic-plans/plan-1/hausgeld-booking") {
+      return [...months("u1", ["anna"], 1, 2, "600.00"), ...months("u1", ["anna"], 3, 3, "600.00", true), ...months("u1", ["anna"], 4, 12, "600.00")] as never;
+    }
     return accounts as never;
   });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Für diesen Eigentümer ist der Monat 03/2026 bereits gebucht.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Für Einheit 1 ist der Monat 03/2026 bereits gebucht.");
   await waitFor(() => expect(offerCalls()).toBe(2));
-  const rows = screen.getAllByRole("row").slice(1);
+  const rows = dataRows();
   expect(within(rows[2]).getByText("gebucht")).toBeVisible();
   expect(within(rows[2]).getByRole("checkbox")).toBeDisabled();
-  expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue("Anna Berg – 11 offen");
+  expect(screen.getByLabelText("Einheit")).toHaveDisplayValue("Einheit 1 – 11 offen");
   // The reloaded state starts unticked; the user ticks again and the retry no longer names March.
   expect(screen.getByRole("button", { name: "Ausgewählte Monate buchen" })).toBeDisabled();
   selectAll();
@@ -275,12 +396,12 @@ it("reloads the offer after a conflict and shows the real state instead of the s
 
 it("reloads the offer after booking so the months show as booked", async () => {
   const get = mocks();
-  const post = vi.spyOn(api, "post").mockResolvedValue(months("anna", 1, 12, "600.00") as never);
+  const post = vi.spyOn(api, "post").mockResolvedValue(months("u1", ["anna"], 1, 12, "600.00") as never);
   vi.spyOn(window, "confirm").mockReturnValue(true);
-  show(); await openFor("anna"); selectAll();
+  show(); await openFor("u1"); selectAll();
   fireEvent.change(screen.getByLabelText("Bankkonto"), { target: { value: "bank-1" } });
   get.mockImplementation(async path => {
-    if (path === "/api/economic-plans/plan-1/hausgeld-booking") return months("anna", 1, 12, "600.00", true) as never;
+    if (path === "/api/economic-plans/plan-1/hausgeld-booking") return months("u1", ["anna"], 1, 12, "600.00", true) as never;
     return accounts as never;
   });
   fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Monate buchen" }));
@@ -301,11 +422,26 @@ it("says so when the plan has nothing to book and when loading fails", async () 
   expect(await screen.findByRole("alert")).toHaveTextContent("Die Eigentumszeiträume oder Miteigentumsanteile für das Hausgeld sind unvollständig.");
 });
 
-it("keeps twelve rows with long owner names usable", async () => {
+it("keeps twelve rows with long owner and unit names usable", async () => {
   const long = "Anna-Katharina Freifrau von Hohenzollern-Sigmaringen";
-  vi.spyOn(api, "get").mockImplementation(async path => (path.startsWith("/api/bank-accounts") ? accounts : months("anna", 1, 12, "1234.56")) as never);
-  render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={() => long} /></MemoryRouter>);
-  await openFor("anna");
-  expect(screen.getByLabelText("Eigentümer")).toHaveDisplayValue(`${long} – 12 offen`);
-  expect(within(screen.getAllByRole("row")[1]).getByLabelText(/Betrag/)).toHaveValue("1234,56");
+  const longUnit = "Einheit 12 – Dachgeschoss rechts mit Galerie und Dachterrasse";
+  vi.spyOn(api, "get").mockImplementation(async path => (path.startsWith("/api/bank-accounts") ? accounts : months("u1", ["anna"], 1, 12, "1234.56")) as never);
+  render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={() => long} unitLabel={() => longUnit} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
+  await waitFor(() => expect(screen.getByLabelText("Einheit")).toHaveDisplayValue(`${longUnit} – 12 offen`));
+  await waitFor(() => expect(screen.getByLabelText("Zahler")).toHaveDisplayValue(long));
+  await waitFor(() => expect(within(dataRows()[0]).getByLabelText(/Betrag/)).toHaveValue("1234,56"));
+});
+
+it("handles many units: twenty units of twelve months are listed once each", async () => {
+  const rows = Array.from({ length: 20 }, (_, index) => months(`unit-${index + 1}`, ["anna"], 1, 12, "50.00")).flat();
+  mocks(rows);
+  vi.spyOn(api, "post").mockResolvedValue([] as never);
+  render(<MemoryRouter><HausgeldBooking plan={plan} ownerLabel={ownerLabel} unitLabel={id => `Einheit ${id.replace("unit-", "")}`} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole("button", { name: "Hausgeld buchen" }));
+  const units = within(await screen.findByLabelText("Einheit")).getAllByRole("option").map(o => o.textContent);
+  expect(units).toHaveLength(21);
+  expect(units.slice(1, 4)).toEqual(["Einheit 1 – 12 offen", "Einheit 2 – 12 offen", "Einheit 3 – 12 offen"]); // natural order, not 1, 10, 11
+  fireEvent.change(screen.getByLabelText("Einheit"), { target: { value: "unit-20" } });
+  expect(dataRows()).toHaveLength(12);
 });

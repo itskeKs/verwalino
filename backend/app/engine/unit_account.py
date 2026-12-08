@@ -17,7 +17,7 @@ No database, no clock, no float: explicit inputs and outputs, `Decimal` money, l
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -312,6 +312,14 @@ def _holders(holdings: Sequence[OwnerPeriodInput], day: date) -> frozenset[uuid.
                      if h.valid_from <= day and (h.valid_to is None or day <= h.valid_to))
 
 
+def owes_claim(debtors: Collection[uuid.UUID] | None, payer: uuid.UUID) -> bool:
+    """Whether `payer` owes a claim whose debtors are `debtors` (`UnitItem.debtors`); None, the owners being unknown, names
+    nobody. The one answer to "does a payment of this payer count for that claim": the account files a credit in the claim's
+    group only for a debtor (`unit_account`), the Hausgeld booking refuses a payer who is none (`HausgeldBookingService.book`)
+    and a Hausgeld draft holds a month in the booking form only for a payer who owes it (`HausgeldBookingService.offer`)."""
+    return debtors is not None and payer in debtors
+
+
 def _group_of_payer(holdings: Sequence[OwnerPeriodInput], payer: uuid.UUID, day: date) -> frozenset[uuid.UUID]:
     """The group the payer belonged to on `day`, else on the last day he held the unit before it, else on the first day he
     holds it after it; a payer who never held it is a group of his own."""
@@ -356,7 +364,7 @@ def unit_account(
         key = (credit.period_year, credit.period_month, credit.payment_type)
         owed = sorted(((_due(charge), debtors) for charge, debtors in claims
                        if (charge.period_year, charge.period_month, charge.payment_type) == key
-                       and debtors is not None and credit.owner_profile_id in debtors),
+                       and owes_claim(debtors, credit.owner_profile_id)),
                       key=lambda claim: (claim[0], sorted(map(str, claim[1]))))
         group = owed[0][1] if owed else _group_of_payer(holdings, credit.owner_profile_id, credit.value_date)
         groups.setdefault(group, ([], []))[1].append(credit)

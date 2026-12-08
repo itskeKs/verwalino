@@ -3661,34 +3661,53 @@ processed on the test database (before = the same data with no source for batche
 | Row of a batch that is extracted („Läuft“, „Stufe: Auswertung“) | none | [view](docs/assets/design/meldungen/batches-row-extraction-after-1280.png) | none | [view](docs/assets/design/meldungen/batches-row-extraction-after-360.png) |
 | Row of a batch with a failed file („Verarbeitung fehlgeschlagen“, „Stufe: Dateiprüfung“) | none | [view](docs/assets/design/meldungen/batches-row-failed-after-1280.png) | none | [view](docs/assets/design/meldungen/batches-row-failed-after-360.png) |
 
-### Hausgeld booking on the economic plan (#186)
+### Hausgeld booking on the economic plan (#186, #1126)
 
 A finalized plan that no correction has replaced shows a card with the button “Hausgeld buchen”
 to writers only (read-only sessions, drafts and replaced plans do not see it). The button opens the
-form below it and then reads “Hausgeld-Buchung schließen” (`aria-expanded`). “Bankkonto” lists the
-active accounts of the plan's property; “Eigentümer” lists the owners of the plan as “Name – n offen”
-or “Name – alle gebucht”; months that wait on a draft are counted apart (“Name – 10 offen, 1 Entwurf”, “Name – 2 Entwürfe”;
-a single owner is preselected, long names wrap in the select).
-For the chosen owner the table lists one row per month of the plan period: a checkbox (every month
-starts unticked, the user ticks what was paid; one explicit button above the table, “Alle offenen
-Monate auswählen” and then “Auswahl aufheben”, ticks or clears all open months of that owner), the month (“Januar 2026”) and, in one cell that wraps at 360 px, “Betrag (EUR) und
-Wertstellung” as an editable amount input in the money-input format (`600,00`; comma and dot are
-accepted, the request carries `600.00`) and a date input prefilled with the plan's due day. A booked
+form below it and then reads “Hausgeld-Buchung schließen” (`aria-expanded`). The form books per unit
+(owner decision of 2026-12-01 on #1051: one claim per unit and month, the full amount comes from one of its owners).
+“Bankkonto” lists the active accounts of the plan's property; “Einheit” lists the units of the plan as
+“<Einheit> – n offen” or “<Einheit> – alle gebucht”; months that wait on a draft are counted apart (“Einheit 2 – 10 offen, 1 Entwurf”,
+“Einheit 2 – 2 Entwürfe”), months whose owner is unknown too (“Einheit 2 – 11 offen, 1 Eigentümer unbekannt”); a single unit is
+preselected and the units come in natural order of their names. “Zahler” appears once a unit is chosen and lists the owners
+of the unit in the plan period, in the order of their months; with one owner he is preselected, with several the page says
+“Wählen Sie den Zahler, um die Monate zu sehen, die er schuldet.” (muted) and shows no month before one is chosen.
+For the chosen unit and payer the table lists one row per month of the plan period that the payer owes (months owed by
+nobody known are listed for every payer): a checkbox (every month
+starts unticked, the user ticks what was paid; one explicit button above the table, “Alle offenen Monate auswählen” and then “Auswahl aufheben”, ticks or clears all open months of that payer), the month (“Januar 2026”) and, in one cell that wraps at 360 px, “Betrag (EUR) und
+Wertstellung” as an editable amount input in the money-input format (`40,00`; comma and dot are
+accepted, the request carries `40.00`) and a date input prefilled with the plan's due day. The amount is what the
+unit's account still has open for the month: the unit's whole monthly amount (`40,00` for a co-owned unit, not half of it for
+each owner), or the rest where payments already credited part of it (`20,00`). A booked
 month shows the badge “gebucht” below its name, a disabled checkbox and no inputs (the plan's values
-are not the booked ones) and is never sent. A month that has a Hausgeld payment of the owner that is
-still a draft shows the badge “Entwurf” (`badge--draft`; with “gebucht” side by side when both are
-true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ buchen oder
-verwerfen”; “Alle offenen Monate auswählen” skips it, and the server refuses it (409,
-`HAUSGELD_MONTH_DRAFT`) if it is sent anyway. An amount of zero or less, more than two decimals or a
+are not the booked ones) and is never sent. A month that is held by a Hausgeld payment that is still a draft (a draft holds a
+unit's month only where its payer owes that month for that unit, whether it names the unit or none: booked, it then counts for
+that month in the unit's account; whoever is chosen as the payer, Bernd's draft without a unit also holds the month of unit 2
+when Carla is the payer; a draft of a payer who does not owe the month, such as a former owner's standing order that names the
+unit, holds nothing and the month stays bookable) shows the badge “Entwurf” (`badge--draft`; with
+“gebucht” side by side when both are true), a disabled checkbox and, instead of the inputs, “Entwurf unter „Zahlungen“ mit Monat buchen oder
+verwerfen” (one sentence, the same whether or not the draft names a month: a draft without a month booked as it is settles
+no month, and the row carries no flag that tells the two apart, so the text says “mit Monat” and does not promise that booking
+alone settles the month; at 360 px it wraps inside its cell); “Alle offenen Monate auswählen” skips it, and the server
+refuses it (409, `HAUSGELD_MONTH_DRAFT`) if it is sent anyway, shown as the alert of the form: “Für Einheit 1 gibt es zum Monat 02/2026 bereits einen Zahlungsentwurf. Bitte buchen oder verwerfen Sie ihn unter „Zahlungen“, bevor Sie den Monat hier buchen.”
+A draft that names no month (“Periode Jahr” and “Periode Monat” not both filled in) holds the month of its value date where its payer owes it, but
+booked as it is it settles no month: it is a position of its own in the unit's account and the month would be offered again at
+its full amount. The row of the month says “mit Monat” for that reason, and the refusal for such a draft does not send the user to book it; it says so and names what the
+page of the payment offers (“Bearbeiten” with “Monat” and “Jahr”, then “Buchen”; or discarding the draft): “Für Einheit 1 gibt es zum Monat 03/2026 einen Zahlungsentwurf ohne Monat: Er wurde diesem Monat nur nach seiner Wertstellung zugeordnet, weil „Periode Jahr“ und „Periode Monat“ nicht beide ausgefüllt sind. So gebucht, gilt der Monat hier nicht als bezahlt. Öffnen Sie den Entwurf unter „Zahlungen“, tragen Sie über „Bearbeiten“ Monat und Jahr ein und buchen Sie ihn dort, oder verwerfen Sie ihn und buchen Sie den Monat hier.”
+A month whose due date falls in a gap of the ownership history
+shows the muted text “Eigentümer unbekannt” in place of the inputs, a disabled checkbox and no amount (it is
+not offered as 0,00); nobody can pay it, and “Alle offenen Monate auswählen” skips it. An amount of zero or less, more than two decimals or a
 missing date marks the input `aria-invalid` and shows “Bitte geben Sie für jeden ausgewählten
 Monat einen Betrag über 0,00 € und ein Wertstellungsdatum an.”; “Ausgewählte Monate buchen” stays
-disabled until an account and at least one valid month are chosen and shows the count and the
-total next to it. The native confirmation names count, total and owner (“12 Zahlungen über
-zusammen 7.200,00 € für Anna Berg buchen? Nach der Buchung sind die Zahlungen unveränderbar
+disabled until an account, a payer and at least one valid month are chosen and shows the count and the
+total next to it. The native confirmation names count, total, unit and payer (“12 Zahlungen über
+zusammen 480,00 € für Einheit 2, gezahlt von Carla Brandt, buchen? Nach der Buchung sind die Zahlungen unveränderbar
 (GoBD). Korrekturen sind nur als Stornobuchung möglich.”). Success shows the status line
-“12 Zahlungen über 7.200,00 € gebucht.” with the link “Zahlungen ansehen” (payment list filtered by
+“12 Zahlungen über 480,00 € gebucht.” with the link “Zahlungen ansehen” (payment list filtered by
 account and type) and reloads the offer, so the months read “gebucht”. A refusal of the server shows
-its German message as an alert; after a conflict (409, for example a month booked meanwhile) the offer
+its German message as an alert (a payer who does not owe the month: “Anna Albers schuldet das Hausgeld der Einheit 2 für März 2026
+nicht.”); after a conflict (409, for example a month booked meanwhile) the offer
 is reloaded and the form starts unticked again with the real state, after any other refusal every
 entry is kept for a retry. At 360 px the amount and the date
 wrap inside their cell; the table container keeps `overflow-x-auto` as a fallback and the plan's own
@@ -3707,6 +3726,26 @@ sharing unit 2 around a transfer on 1 July), 1280 and 360 px:
 | After: buyer's open months from the transfer (Lena Roth, July to December, all ticked) | [view](docs/assets/design/hausgeld-booking/transfer-1280.png) | [view](docs/assets/design/hausgeld-booking/transfer-360.png) |
 | Before (#566): January booked and a draft for February, the draft month is offered like an open one (Anna-Katharina Freifrau von Hohenzollern-Sigmaringen) | [view](docs/assets/design/hausgeld-booking/draft-before-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-before-360.png) |
 | After (#566): the same records, February shown as “Entwurf” without inputs and not tickable | [view](docs/assets/design/hausgeld-booking/draft-after-1280.png) | [view](docs/assets/design/hausgeld-booking/draft-after-360.png) |
+
+Per unit (#1126), synthetic WEG „Wohnanlage Brandt“ (unit 2 of Bernd Brandt and Carla Brandt, 50 : 50, 40,00 EUR a month; unit 3 of
+Bernd Brandt alone, 20,00 EUR a month; plan 2026, due day 1) on the shared test database, 1280 and 360 px. The states before are the
+table above (one owner chosen, one row per owner and month):
+
+| State | Desktop | 360 px |
+| --- | --- | --- |
+| After: form as loaded for the three units, no unit chosen | [view](docs/assets/design/hausgeld-booking/unit-brandt-start-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-brandt-start-360.png) |
+| After: unit 2 chosen, two owners, no payer yet: the page asks for the Zahler and shows no month | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-choose-payer-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-choose-payer-360.png) |
+| After: Zahler Carla Brandt, twelve rows of 40,00 EUR, nothing ticked | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-carla-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-carla-360.png) |
+| After: January to March ticked, 3 Zahlungen · 120,00 € | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-ticked-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-ticked-360.png) |
+| After: booked, January to March “gebucht”, “Einheit 2 – … – 9 offen” | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-booked-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit2-booked-360.png) |
+| After: unit 3, Bernd Brandt preselected, rows of 20,00 EUR | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit3-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-brandt-unit3-360.png) |
+| After: form as loaded for the data of the table above (Karl Weiß until 30 June and Lena Roth from 1 July in unit 2), no unit chosen | [view](docs/assets/design/hausgeld-booking/unit-transfer-start-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-transfer-start-360.png) |
+| After: Lena Roth, July to December, all ticked | [view](docs/assets/design/hausgeld-booking/unit-transfer-lena-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-transfer-lena-360.png) |
+| After: long owner name, unit 1 of Anna-Katharina Freifrau von Hohenzollern-Sigmaringen, all ticked | [view](docs/assets/design/hausgeld-booking/unit-transfer-long-name-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-transfer-long-name-360.png) |
+| After: Karl Weiß, February a draft (its row reads “Entwurf unter „Zahlungen“ mit Monat buchen oder verwerfen”, wrapped at 360 px), April “Eigentümer unbekannt” (Karl until 31 March, Lena from 1 May) | [view](docs/assets/design/hausgeld-booking/unit-unknown-and-draft-1280.png) | [view](docs/assets/design/hausgeld-booking/unit-unknown-and-draft-360.png) |
+
+„Mietkonto“, “Einheit (Hausgeld)”, unit 2 of „Wohnanlage Brandt“, 01.01.–31.03.2026 after the booking: Soll gesamt 120,00 €, Ist gesamt
+120,00 €, Saldo 0,00 €, each month “ausgeglichen” ([view](docs/assets/design/hausgeld-booking/unit-mietkonto-unit2-1280.png)).
 
 ### Personal-design save error placement (#375)
 
