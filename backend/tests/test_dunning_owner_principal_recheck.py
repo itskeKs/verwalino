@@ -335,7 +335,7 @@ async def test_a_refund_without_a_claim_whose_booking_was_reversed_has_no_positi
             (2, 'HAUSGELD_VORSCHUSS', '100.00', '100.00'), (3, 'HAUSGELD_VORSCHUSS', '100.00', '100.00'),
             (4, 'HAUSGELD_VORSCHUSS', '100.00', '100.00'), (4, 'RUECKLAGENANTEIL', '0.00', '50.00')]
         await book(ids, [reverse('refund')], booked)
-        assert await refused(api, draft, MISSING) == missing_sentence('Ruecklagenanteil 04/2025', '50,00')
+        assert await refused(api, draft, MISSING) == missing_sentence('Rücklagenanteil 04/2025', '50,00')
 
 
 async def test_a_foreign_organizations_owner_draft_is_not_found_when_it_is_issued(owner_scopes, client_b_admin):

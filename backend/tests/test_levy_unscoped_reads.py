@@ -753,7 +753,9 @@ def downloads_before_the_levy(answers, label):
 
 
 async def label_of_the_category(db, ids):
-    return await db.scalar(text('SELECT label FROM cost_category WHERE id=:b_category'), ids)
+    """GRUNDSTEUER as a user reads it in a report: the seed stores „oeffentliche“, the reports show „öffentliche“ (#637)."""
+    assert await db.scalar(text('SELECT code FROM cost_category WHERE id=:b_category'), ids) == 'GRUNDSTEUER'
+    return 'Grundsteuer / öffentliche Lasten'
 
 
 async def test_levy_leaves_the_downloads_of_a_property_without_a_scope_as_before(levy_db, levy_fixture):

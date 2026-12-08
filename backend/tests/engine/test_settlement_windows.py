@@ -517,7 +517,11 @@ def test_half_year_consumption_invoices_keep_their_own_cost_periods():
 
 
 def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
-    """Guard new computations, with split keys added to the f3869e1 fixture set."""
+    """Guard new computations, with split keys added to the f3869e1 fixture set.
+
+    Since #637 the note of a credit balance reads „Guthaben (Mieter erhält zurück)“: 7 of the 963 records differ from
+    f3869e1 by that spelling and by nothing else (the old engine reproduces the former digest).
+    """
     import hashlib
     import json
     from tests.engine.settlement_scenarios import in_period_fingerprints
@@ -526,7 +530,7 @@ def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
     assert len(records) == 963
     assert (
         hashlib.sha256(json.dumps(records).encode()).hexdigest()
-        == "bdad47674051958a43649c26d5c940f8164c7e7a14cd384e90798087198b2f73"
+        == "cd5e399ff80869d9b04d527eaa253f51e3a7192833bdce7cec1893fb78aeb7df"
     )
 
 

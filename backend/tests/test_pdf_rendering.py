@@ -304,7 +304,7 @@ def _advance_cells(annual, start, end):
     line = EconomicPlanLine(line_type="OWNER_ADVANCE", owner_profile_id=UUID(int=1), sort_order=0,
                             planned_amount=Decimal(annual), monthly_amount=first)
     html = build_wirtschaftsplan_html(plan, [line], WirtschaftsplanDisplayNames())
-    row = re.search(r"<tr><td>Eigentuemer</td><td class='num'>(.*?)</td><td class='num'>(.*?)</td></tr>", html)
+    row = re.search(r"<tr><td>Eigentümer</td><td class='num'>(.*?)</td><td class='num'>(.*?)</td></tr>", html)
     assert row, html
     return row.groups()
 

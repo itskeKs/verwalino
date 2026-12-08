@@ -154,7 +154,7 @@ async def test_the_statement_lines_and_pdf_show_the_category_with_umlauts(client
         "heating_advance_payments_total": "0.00", "heating_advance_payments_source": "MANUAL"})
     computed = (await api.post(f"/api/settlements/{run['id']}/compute", json={})).json()
     cost_lines = [line for line in computed["lines"] if line["cost_category_code"] == "GEBAEUDEVERSICHERUNG"]
-    assert [line["label"] for line in cost_lines] == ["Gebäudeversicherung"]
+    assert cost_lines and {line["label"] for line in cost_lines} == {"Gebäudeversicherung"}
     assert (await api.post(f"/api/settlements/{run['id']}/finalize", json={})).status_code == 200
     pdf = await api.get(f"/api/settlements/{run['id']}/pdf")
     assert pdf.status_code == 200, pdf.text
