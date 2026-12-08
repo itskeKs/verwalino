@@ -224,8 +224,8 @@ and book them: the payments name the unit, so the account of the unit shows the 
 again. A co-owner who is not a debtor of the month is refused („<Name> schuldet das Hausgeld der Einheit <Nummer> für <Monat>
 nicht.“), and a month whose due date falls in a gap of the ownership history is marked „Eigentümer unbekannt“ and cannot be
 booked until the ownership is corrected. Payments booked per owner before are credited by their own Soll and make a month booked
-for the units they paid, so nothing has to be entered again. Dunning and the annual settlement still work per owner (parts D and
-E of #1051).
+for the units they paid, so nothing has to be entered again. Dunning works per unit since #1127; the annual settlement still works per
+owner (part E of #1051).
 
 ## Taking back a correction of a draft in the reserve ledger (#1143)
 
@@ -267,9 +267,12 @@ due day of its last month has that installment due on its last day (due day 25, 
 the seller nothing.
 
 A payment stays with the owner who paid: Lena paying 400,00 € for July is a credit on her account, Karl's July
-stays open, and nothing moves between them. A draft owner dunning notice of an accounting scope (its economic plan is
-recorded with it) written before a sale or an ownership correction is refused at issue (409 `dunning_hausgeld_moved`) when the Soll of one of its Hausgeld months
-differs from what the owner is now charged for that month; delete the draft and create the notice again. Issued
+stays open, and nothing moves between them. A draft owner dunning notice for a unit (#1127) written before a sale or an ownership correction is refused at issue
+(409 `dunning_unit_owners_changed`) when its months are now owed by more than one group of owners (a draft names the owners
+of the unit on the due days as they are recorded now, so a correction that moves all its months to other owners re-addresses it
+and changes no amount), and a draft of an
+accounting scope (its economic plan is recorded with it) is refused (409 `dunning_hausgeld_moved`) when the Soll of one of
+its Hausgeld months differs from what the unit is now charged for that month; delete the draft and create the notice again. Issued
 notices stay as they are. The Wirtschaftsplan PDF prints no due dates and does not change; statements finalized
 under engine `m4.12.0` or earlier keep their figures, digest and PDF
 ([M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
@@ -502,8 +505,8 @@ seller before this rule is not rewritten by the upgrade; the annual settlement r
 (`weg_levy_owner_mismatch`). Every write to the unit's ownership history runs the move, also a `PATCH`
 with an unchanged end date, and moves such a levy when the owners or shares of its due date differ.
 A draft owner dunning notice written before a move is refused at issue (409 `dunning_levy_moved`) when
-the Soll of one of its levy items differs from what the owner now holds of the levies due that day
-(another owner, or another share); levies the notice does not contain are not looked at. Delete the
+the Soll of one of its levy items differs from what the unit now holds of the levies due that day;
+levies the notice does not contain are not looked at. Delete the
 draft and create the notice again.
 Special levies become overdue only after their actual due date (plus grace period);
 payments of the same month are applied once to the oldest due date.

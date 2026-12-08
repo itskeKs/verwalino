@@ -27,3 +27,33 @@ Feature: One owner notice per unit for all its owners
   Scenario: The units of one owner are dunned separately
     When the manager creates a notice for unit 3 from 1 January to 28 February 2026 as of 15 April 2026
     Then the notice is a level 1 reminder with 0.00 fee and 40.00 total
+
+  @browser
+  Scenario Outline: The manager makes the notice of unit 2 in the form and reads it as a draft and as a letter
+    # The user check of #1127 at both widths. VERWALINO_CAPTURE_DESIGN=1 writes the pictures of DESIGN.md.
+    When the manager fills in the form of a notice for unit 2 from 1 January to 31 March 2026 as of 15 April 2026 at <width> px
+    Then the form offers the units of the WEG and no single owner
+    When the manager creates the notice in the form
+    Then the draft is addressed to "Bernd Brandt und Carla Brandt" and demands 80,00 € for January and February only
+    When the manager confirms "Mahnung ausgeben"
+    Then the list shows the notice under "Bernd Brandt und Carla Brandt" as issued at level 1
+    And the letter of the issued notice names "Bernd Brandt und Carla Brandt" and demands 80,00 €
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
+  @browser
+  Scenario Outline: A notice that names one owner, made before the unit decision, is still read under its owner
+    # Before the decision a notice was made per owner: Carla Brandt alone was asked for her former share of 20.00 euros
+    # a month of unit 2 for January and February. Such a notice stays as it was made; no form makes one any more.
+    Given a draft and an issued notice that name Carla Brandt alone and demand 20.00 euros each for January and February 2026 of unit 2
+    When the manager opens the draft that names Carla Brandt alone at <width> px
+    Then the draft is read under "Carla Brandt" and demands 40,00 € for January and February only
+    And the letter of the issued notice that names Carla Brandt alone names no other owner and demands 40,00 €
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |

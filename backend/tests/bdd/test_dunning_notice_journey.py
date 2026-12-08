@@ -320,8 +320,8 @@ async def zero_fee_owner(browser_world, july_plan, fee, width, tmp_path):
     b, w = browser_world, july_plan
     await open_fee_form(b, width)
     await field(b.page, "Empfängertyp *").select_option("owner")
-    await b.select("Eigentümer *", w["owners"][0])
     await b.select("WEG-Objekt *", w["property"])
+    await b.select("Einheit *", w["units"][0])
     await b.select("Wirtschaftsplan", w["plan"])
     for label, value in [("Zeitraum von *", "2026-07-01"), ("Zeitraum bis *", "2026-07-31"), ("Stichtag", "2026-07-04")]:
         await field(b.page, label).fill(value)
