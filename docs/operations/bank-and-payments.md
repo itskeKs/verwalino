@@ -342,7 +342,8 @@ table ends.
 
 A draft is the notice the manager saw, so issuing checks it against what happened since and refuses a draft that
 no longer holds. The draft stays a draft and nothing is recomputed: an issued notice keeps the level, fee and amounts
-it was issued with, and a draft that nothing moved is issued exactly as it was drafted. Two checks, in this order:
+it was issued with, and a draft that nothing moved is issued exactly as it was drafted. Checks, in this order (all before the
+notice is frozen):
 
 1. The level. Issuing counts again how often its items were demanded and refuses a draft whose level moved
    meanwhile: 409 `dunning_level_changed` with a German sentence that names both levels and asks to delete the draft
@@ -362,23 +363,67 @@ it was issued with, and a draft that nothing moved is issued exactly as it was d
    does a payment of another lease, another month or another item. A payment of the same lease counts whichever
    accounting scope's account received it (#803). An item whose due date moved without its open amount changing
    does not refuse the issue, and fees and interest are not read again. A draft made for part of a month
-   keeps that part month's Soll as long as it is read the way it was made: a draft in an accounting scope stores its
-   period and is read over it. **A draft without an accounting scope stores no period** and is read over the
-   complete calendar years of its items, where a month is whole; if its period cut a month (it started or ended
-   inside one) cannot be issued although nothing moved: the refusal names the part it demanded and the whole month the
-   account holds, asks to delete the draft and ends with „Wählen Sie dabei als Zeitraum ganze Monate.“ A draft over
-   whole months, which is what the page offers by default (the whole calendar year), issues; so does a draft in an
-   accounting scope, which stores its period and is read over it, and which does not get that last sentence.
+   keeps that part month's Soll because it is read the way it was made (#1070): a draft in an accounting scope stores its
+   period in its scope context, a draft without one stores it in `dunning_notice.period_start` and `period_end`
+   (both or neither, start not after end, frozen with the notice when it is issued), and the issue reads the lease's
+   account over that period, the same call with the same period, scope and date as the draft was made with. The
+   statement lists the Soll of a month the period cut day by day (largest remainder, ADR-0005) and holds the Ist of
+   the whole month, so the open amount of that item is the day-accurate Soll less what was paid: with a Kaltmiete of
+   700,00 € from 01.01.2026, a draft from 15.01. to 28.02.2026 demands 383,87 € (17 of 31 days) for January and
+   700,00 € for February; 200,00 € paid on January after the draft leave 183,87 € open, and the issue is refused with
+   that figure. The period is read by this check and by nothing else: the API does not show it and no letter prints it.
+   **Only a draft made before the period was stored** (both columns null; nothing is backfilled, because the
+   period cannot be derived from the stored rows) is read over the complete calendar years of its items, where a
+   month is whole; if its period cut a month it cannot be issued although nothing moved: the refusal names the part it
+   demanded and the whole month the account holds, asks to delete the draft and ends with „Wählen Sie dabei als
+   Zeitraum ganze Monate.“ That is the one sentence the hint is left for: a draft that stores its period, or has a scope
+   context, never gets it, and a new draft over the same cut period issues.
 
    Where the read cannot be made, the notice is not issued either, and the refusal says what to do (unknown is
    never zero and never unchanged), told by the structure of the refusal, never by its sentence:
 
    | Code | When | The sentence asks |
    |---|---|---|
-   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month) | for a new draft, over whole months when the draft has no accounting scope |
+   | `dunning_item_missing` | the account holds no single position for an item (a joint payment of operating and heating advance that merged the heating position, a lease that ends before the item's month) | for a new draft, over whole months only when the draft was made before its period was stored |
    | `dunning_scope_required` | an unscoped draft whose read is refused: no assignment gives it a scope | for a new draft |
    | `SCOPE_ACCOUNT_UNCLASSIFIED`, `SCOPE_INPUTS_UNCLASSIFIED` | a scoped draft while an input of the property has no accounting scope | to assign what is named: the account and „Bankkonten“, or „Berechtigungen“ → „Bestand prüfen“; after that the same draft is issued or refused for its amounts |
    | `dunning_payments_unknown` | any other refusal of the read of a scoped draft (an issuer without the read right) | for the open assignments first („Berechtigungen“ → „Bestand prüfen“) |
+
+3. The open principal of an owner draft, with or without an accounting scope (#1065). The owner's account of the
+   notice's property is read again and the same `open_principal` is compared with the one the draft demanded, item by
+   item. The Soll of an item stays the one the draft froze: an owner draft stores no plan (a draft in an
+   accounting scope stores it, but its Hausgeld has its own check, 409 `dunning_hausgeld_moved`), so only what was
+   paid is read again, from the owner's booked payments of that property (a Storno or a reversed booking counts
+   nothing, a refund counts negative, and a payment of another owner, another property, another month, another type or,
+   in an accounting scope, of a sibling scope's account is no payment of the item). The Soll of a special levy is the
+   exception: it is read from the owner's live allocations, so that a month with several levies still gives what was
+   paid to the levy due first, as the notice was made. Any difference, in either direction (a payment, a part payment,
+   an overpayment, a refund or a Storno after the draft), refuses the issue with 409 `dunning_principal_changed` and a
+   sentence that names the item, the amount demanded and the amount open in the account („Die Mahnung stimmt nicht mit
+   dem Eigentümerkonto überein: Sie fordert für Hausgeldvorschuss 03/2026 400,00 €, im Eigentümerkonto sind dafür
+   300,00 € offen. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“); a draft whose item was paid in full
+   says „0,00 € offen“, an overpaid one names the negative amount („-50,00 €“). The draft stays a draft; the new draft
+   demands what is open, and when nothing is overdue any more, there is none (422). A draft that nothing moved, a payment
+   booked and reversed before the issue, and a payment that is not part of the account of the item leave the draft as
+   it was. The payments are read through the selection the draft was made with and for the period it was made for: a
+   payment with a year counts by that year, one without a year only when its value date lies in the period, so a
+   refund booked after the draft whose value date lies outside the period (and which has no year) changes nothing,
+   and one inside it does; the period is inclusive of both days. A draft in an accounting scope reads the period of its
+   scope context; a draft without one stores its period in `period_start` and `period_end` of the notice, the columns of
+   a tenant draft without a scope (read by this check alone, shown neither by the API nor in the notice's letter; the
+   organization export carries them with the rest of the row) and reads that period. Revision 0228 moved the internal
+   key `_dunning_period` that the first version of this check kept in the first frozen item into these columns for every
+   open draft; the frozen items of a notice that was issued before it still hold the key, and nothing reads it. Its
+   Soll is frozen, so it needs no hint to choose whole months. A draft made before the period was stored has none:
+   its items with a year are read over the complete calendar years of those items, and one with an item without a year cannot say which payments it read and
+   is refused with `dunning_scope_required`: its sentence says that the draft was made without an Abrechnungskreis, that
+   its payments cannot be read safely and that the draft is to be deleted and the notice made anew. The same codes as
+   for a tenant draft tell what cannot be read (`dunning_item_missing` for a refund whose booking was reversed,
+   `dunning_scope_required` for an unscoped draft whose read is refused or that names no property,
+   `dunning_payments_unknown` and the two unclassified-input codes for a scoped draft), with „Eigentümerkonto“ in place
+   of „Mietkonto“. The guards of an owner draft's special levies
+   (`dunning_levy_moved`) and Hausgeld months (`dunning_hausgeld_moved`) come first, and fees and interest are not read
+   again.
 
 The count is the one that made the level (see the [feature status](../feature-status.md)): the issued notices of the
 same lease in every accounting scope for a tenant notice, of the same owner and property for an owner notice. Two
@@ -387,8 +432,8 @@ refused, and the draft made again carries level 2 with its fee. A notice issued 
 or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The count does
 not depend on whether the property's inputs are classified: a draft that exists is refused for a moved level also
 while a bank account has no accounting scope. (The paid amounts of a tenant draft cannot be read then, so such a draft
-is refused with the sentence that names the account until it is assigned.) The amounts of an owner draft are not read
-again at issue (#1065); an owner draft of an accounting scope is also checked for its special levies
+is refused with the sentence that names the account until it is assigned; the paid amounts of an owner draft cannot be
+read then either, #1065.) An owner draft of an accounting scope is also checked for its special levies
 (409 `dunning_levy_moved`) and its Hausgeld months (409 `dunning_hausgeld_moved`).
 
 ## Dunning run with selected drafts

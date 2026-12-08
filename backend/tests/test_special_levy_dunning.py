@@ -143,9 +143,16 @@ async def test_levy_without_plan_real_dunning_payment_issue_pdf(levy_db, levy_fi
         reduced = await api.post('/api/dunning/owner', json=dunning_body(ids))
         assert reduced.status_code == 201, reduced.text
         assert reduced.json()['principal_amount'] == '2000.00'
+        # The payment came after the draft: it still demands 3000.00 although 2000.00 are open, so it is refused (#1065) and
+        # stays a draft; the draft made after the payment is the one that is issued.
+        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert refused.status_code == 409, refused.text
+        assert refused.json()['detail']['code'] == 'dunning_principal_changed'
+        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
+        draft = reduced.json()
         issued = await api.post(f"/api/dunning/{draft['id']}/issue")
         assert issued.status_code == 200, issued.text
-        assert issued.json()['principal_amount'] == '3000.00'
+        assert issued.json()['principal_amount'] == '2000.00'
         pdf = await api.get(f"/api/dunning/{draft['id']}/pdf")
         assert pdf.status_code == 200, pdf.text
         assert pdf.content.startswith(b'%PDF-')

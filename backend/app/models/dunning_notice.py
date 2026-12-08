@@ -37,6 +37,12 @@ LEASE_SOURCE_KEY = "_dunning_lease_id"
 # Internal snapshot metadata of an owner notice: the property (WEG) its items belong to. The next
 # notice of the owner counts earlier demands only within the same property.
 PROPERTY_SOURCE_KEY = "_dunning_property_id"
+# Internal snapshot metadata that 0227's code wrote into the first item of an owner draft made without an accounting scope
+# (#1065), {"start": ISO date, "end": ISO date}. Since revision 0228 (#1070) the period of every draft without an
+# accounting scope, tenant and owner, is the columns `period_start` and `period_end`, and the revision moved the key of
+# the drafts into them. The frozen items of a notice issued before it still hold the key; nothing reads it, and the API
+# leaves it out of what it shows like the other internal keys.
+PERIOD_SOURCE_KEY = "_dunning_period"
 
 
 class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -115,7 +121,14 @@ class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     note: Mapped[str | None] = mapped_column(String(1000), nullable=True)
 
-    # CHECK constraints + trigger live in migration 0019.
+    # The period a draft without an accounting scope was made for (#1070), both set or both null, start <= end (CHECK).
+    # Issuing the draft reads the account again over this period, so a month it cut is the day-accurate Soll the draft
+    # froze. A notice in an accounting scope keeps its period in its scope context and leaves these null, like a draft made
+    # before they existed. Frozen with the notice by the immutability trigger; read by the recheck and by nothing else.
+    period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    # CHECK constraints + trigger live in migrations 0019 and 0228.
 
 
 # Read-only canonical scope; never a mutable attribute of the frozen letter.

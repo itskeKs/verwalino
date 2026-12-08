@@ -1,4 +1,5 @@
 """Bind features/dunning_principal_recheck.feature: the paid amounts of a draft are read again when it is issued (#973)."""
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,6 @@ pytestmark = pytest.mark.usefixtures("period_data_cleanup")
 scenarios(str(Path(__file__).resolve().parents[3] / "features" / "dunning_principal_recheck.feature"))
 
 ASK_FOR_A_NEW_DRAFT = "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."
-WHOLE_MONTHS = "Wählen Sie dabei als Zeitraum ganze Monate."
 
 
 @given("Sonnenweg 5 has a current account")
@@ -33,10 +33,10 @@ def scoped_rental(world, seed_data):
                           "scope": world.data["scope"]["id"], "account": account["id"]}
 
 
-def make_draft(world, day):
+def make_draft(world, day, period=("2026-01-01", "2026-01-31")):
     case = world.data["case"]
     body = {"tenant_profile_id": case["tenant"], "lease_agreement_id": case["lease"],
-            "period_start": "2026-01-01", "period_end": "2026-01-31", "reference_date": f"2026-03-{day:02d}"}
+            "period_start": period[0], "period_end": period[1], "reference_date": f"2026-03-{day:02d}"}
     if case["scope"]:
         body["accounting_scope_id"] = case["scope"]
     return world.act("POST", "/api/dunning/tenant", json=body)
@@ -48,6 +48,22 @@ def prepared_reminder(world, day):
     assert answer.status_code == 201, world.describe_response()
     assert answer.json()["principal_amount"] == "700.00", world.describe_response()
     world.data["draft"] = answer.json()
+
+
+def _day(text):
+    return datetime.strptime(text, "%d %B %Y").date().isoformat()
+
+
+@given(parsers.parse("the manager prepared a reminder from {start} to {end} as of {day:d} March 2026 and did not issue it"))
+def prepared_part_month_reminder(world, start, end, day):
+    answer = make_draft(world, day, (_day(start), _day(end)))
+    assert answer.status_code == 201, world.describe_response()
+    world.data["draft"] = answer.json()
+
+
+@then(parsers.parse("the draft demands {amount} euros"))
+def draft_demands(world, amount):
+    assert world.data["draft"]["principal_amount"] == amount, world.data["draft"]
 
 
 @when(parsers.parse("the tenant pays {paid:d} euros of the January rent on {day:d} March 2026"))
@@ -75,11 +91,10 @@ def refused_for_the_paid_amount(world, was, now):
     assert world.response.status_code == 409, world.describe_response()
     detail = world.response.json()["detail"]
     assert detail["code"] == "dunning_principal_changed", detail
-    # A draft without an accounting scope is also told to make the new draft over whole months.
-    way_out = ASK_FOR_A_NEW_DRAFT if world.data["case"]["scope"] else f"{ASK_FOR_A_NEW_DRAFT} {WHOLE_MONTHS}"
+    # A draft that stored its period, in a scope or without one, is told nothing about whole months.
     assert detail["message"] == (
         "Die Mahnung stimmt nicht mit dem Mietkonto überein: "
-        f"Sie fordert für Kaltmiete 01/2026 {was}, im Mietkonto sind dafür {now} offen. {way_out}"), detail
+        f"Sie fordert für Kaltmiete 01/2026 {was}, im Mietkonto sind dafür {now} offen. {ASK_FOR_A_NEW_DRAFT}"), detail
 
 
 @then("the draft is still a draft")
