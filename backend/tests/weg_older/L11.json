@@ -1,0 +1,46 @@
+[
+ {
+  "correction_draft_before": null,
+  "engine_version": "m4.4.0",
+  "finalized_at": "2026-01-20T12:00:00+00:00",
+  "generated_by": "9f55d872",
+  "index": 0,
+  "payload": {
+   "ledger": [
+    {
+     "amount": "0.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-06-01",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "hg"
+    },
+    {
+     "amount": "1000.00",
+     "bank_account_id": "6417bd0a-3015-52fe-8d17-07624f651d54",
+     "date": "2025-11-20",
+     "kind": "CONTRIBUTION",
+     "owner": "o",
+     "owner_profile_id": "00000000-0000-0000-0000-00000000abc0",
+     "payment": "sh"
+    }
+   ],
+   "paid": {
+    "b": "0.00",
+    "o": "12000.00"
+   },
+   "plan_soll": {
+    "b": "12000.00",
+    "o": "12000.00"
+   }
+  },
+  "period": [
+   "2025-01-01",
+   "2025-12-31"
+  ],
+  "row": "L11",
+  "superseded_by_id": null,
+  "year": 2025
+ }
+]

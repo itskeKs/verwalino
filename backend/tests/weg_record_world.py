@@ -5,6 +5,12 @@ reads them (`app.engine.payment_placement.Statement`): the guard rows of `weg_re
 the property test (`test_weg_record_property.py`) drives it with random events. Time is a clock the events advance; a year
 is a calendar year. Nothing here knows an expected figure: it only finalizes statements the way the engines did.
 
+The reserve ledger of an older engine is modelled as `main` books it (`older_ledger`): the cash row of every payment of its window,
+the split correction of its own period and, for a period before it whose payments it lists late, a late split row; what the parts
+of a record read of it (`app.engine.payment_placement.Ledger`) is frozen with each statement. A year has a plan reserve part
+(`plan`, a fraction of the Hausgeld): the reserve cash of a Hausgeld payment (`lam`) is that part of it, and the planned
+reserve contribution of an owner that part of his Soll.
+
 The engine of a finalization is a label. `m4.19.0` and `m4.18.0` place by `build_payment_record` (the record is frozen with
 the statement); an older engine freezes only figures, computed by the arithmetic of its own rule as `reproduce_record` gives
 it (a value-date engine from m4.12.0 with the transition after a year counted by the assigned month, #907; an assigned-month
@@ -14,14 +20,17 @@ unreproducible). The statements of real older code come from `tests/weg_older` a
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from types import SimpleNamespace
 
 
-from app.engine.payment_placement import RecordRefusal, Statement, engine_version
+from app.engine.payment_placement import Ledger, RecordRefusal, Statement, cents, engine_version
 from app.engine.payment_record import build_payment_record, covered_reserve, reproduce_record
+from app.engine.reserve_ledger import reserve_contribution_correction
 from app.engine.payment_transition import credited_before
 from tests.weg_record_clock import at
 
@@ -53,7 +62,7 @@ class Member:
 class World:
     OWNERS = ("o", "b")
 
-    def __init__(self, *, soll=None, pr1: bool = True, owns_from=None):
+    def __init__(self, *, soll=None, pr1: bool = True, owns_from=None, plan=None, former=(), soll_cor=None):
         self.rows: dict[str, SimpleNamespace] = {}
         self.chains: dict[int, list[Member]] = {}
         self.soll = soll or {}           # year -> {owner: Soll} (default 12.000, or the `soll` of the world)
@@ -66,6 +75,10 @@ class World:
         self.typed_next = False          # the next older finalization freezes a figure its rule does not give
         self.refusals: list[tuple[int, RecordRefusal]] = []
         self.typed_ids: set = set()      # the older statements whose frozen figure is typed in (their rule does not give it)
+        self.plan = plan or {}           # year -> the plan reserve part of the Hausgeld (a Fraction; default none)
+        self.former = set(former)        # owners that hold no unit and have no Soll, whose shares are credited in full (#917)
+        self.soll_cor = soll_cor or {}   # year -> the Soll that a correction of it has (the plan was corrected after the statement)
+        self.ledgers: dict = {}          # statement id -> the rows its older ledger booked
 
     # ------------------------------------------------------------------ bookings
     def _id(self, tag: str) -> uuid.UUID:
@@ -120,6 +133,161 @@ class World:
         """The roster of an assigned-month statement of `year` names the owner (a value-date engine names every payer)."""
         return self.owns_from.get(name, 0) <= year
 
+    # ------------------------------------------------------------------ reserve cash and the ledger of an older engine
+    def f(self, year: int) -> Fraction:
+        return Fraction(self.plan.get(year, 0))
+
+    def lam(self, row) -> Decimal:
+        """The reserve cash of a Hausgeld payment or Storno (the negated share of its payment): the payment times the planned reserve
+        contribution of its owner over his Soll, rounded to the cent (`reserve_hausgeld_share`); the planned reserve contribution
+        is itself a cent amount (the plan part of the Soll rounded)."""
+        if row.payment_type != HAUSGELD:
+            return ZERO
+        original = row if row.reverses_id is None else next(r for r in self.rows.values() if r.id == row.reverses_id)
+        name = next(n for n, i in self.owner_ids.items() if i == original.owner_profile_id)
+        year = original.value_date.year
+        soll = self.soll_of(name, year)
+        if soll == 0:
+            return ZERO
+        planned = cents(Fraction(soll) * self.f(year))
+        share = cents(Fraction(original.amount) * Fraction(planned) / Fraction(soll))
+        return share if row.reverses_id is None else -share
+
+    def lam_map(self) -> dict:
+        return {r.id: self.lam(r) for r in self.rows.values() if r.payment_type == HAUSGELD}
+
+    def soll_of(self, name: str, year: int, index: int = 0) -> Decimal:
+        if name in self.former:
+            return ZERO
+        return D(str(self.soll_cor[year] if index and year in self.soll_cor else self.soll.get(year, {}).get(name, 12000)))
+
+    def unit_owners(self) -> dict:
+        return {self.owner_ids[n]: n not in self.former for n in self.OWNERS}
+
+    def planned(self, year: int, owners) -> dict:
+        """The planned reserve contribution per owner of a year: the plan reserve part of his Soll."""
+        return {o: cents(Fraction(plan) * self.f(year)) for o, plan in owners.items()}
+
+    def _history(self, year: int, member) -> list:
+        """The statements the ledger of `year` reads as its history, newest period first: the standing member of each earlier
+        year since PR #1068, before it the newest member of a chain that no correction was created for."""
+        found = []
+        for y in sorted(self.chains, reverse=True):
+            if y >= year:
+                continue
+            members = self.chains[y]
+            if self.pr1:
+                x = self.standing(y)
+            else:
+                x = members[-1] if members and members[-1].final else None
+            if x is not None and x is not member:
+                found.append(x)
+        return found
+
+    def older_ledger(self, year: int, version: tuple, plan: dict, member, credited=None) -> tuple[Ledger, list]:
+        """What the reserve ledger of `year` books as `main` does (m4.10.0 and later with the split correction; v0.4.0 and before
+        none): a cash row per payment of its window, the split correction of its own period, a late split row for each earlier
+        period whose payments it lists late. `credited` is what a statement of m4.17.0 credits in full of the reserve shares of a payer
+        without a unit (#917, per owner): what it credits beyond the shares of its own period it caught up from an earlier year, and
+        the ledger takes it out of the reserve by one more row of the split (as far as the reserve still holds the payer's shares).
+        Returns the facts a reader needs (`Ledger`) and the rows (for the ledgers after it)."""
+        split_on = version >= (4, 10, 0)
+        rows_all = list(self.rows.values())
+        hist = self._history(year, member)
+        frozen = {mid: (owner, amount) for x in hist for (mid, owner, amount, kind) in self.ledgers.get(x.statement.id, ())
+                  if mid is not None}
+        years = {x.year for x in hist}
+        start = min(years, default=year)
+        selected = [m for m in rows_all if m.payment_type in (HAUSGELD, RESERVE) and start <= m.value_date.year <= year
+                    and (m.value_date.year == year or (m.id not in frozen and m.value_date.year in years))]
+        rows, listed = [], set()
+        hausgeld_cash, reserve_cash, contribution = defaultdict(lambda: ZERO), {}, defaultdict(lambda: ZERO)
+        late_shares = {}
+        for m in selected:
+            actual = self.lam(m) if m.payment_type == HAUSGELD else (m.amount if m.direction == "IN" else -m.amount)
+            amount = m.amount if m.direction == "IN" else -m.amount
+            late = m.value_date.year < year
+            if not late:
+                if m.payment_type == RESERVE:
+                    reserve_cash[m.owner_profile_id] = reserve_cash.get(m.owner_profile_id, ZERO) + amount
+                else:
+                    hausgeld_cash[m.owner_profile_id] += amount
+                    contribution[m.owner_profile_id] += actual
+            rows.append((m.id, m.owner_profile_id, actual, "LATE_CASH" if late else "CONTRIBUTION"))
+            if late:
+                late_shares[m.id] = actual
+                listed.add(m.id)
+        planned = self.planned(year, plan)
+        if split_on:
+            corrections = {}
+            for owner, reserve in reserve_cash.items():
+                if owner in self.former_ids() and version >= (4, 17, 0):
+                    corrections[owner] = reserve       # a payer credited in full (#917): what he paid in the period leaves the reserve
+                elif owner in plan:
+                    corrections[owner] = reserve_contribution_correction(
+                        hausgeld_cash[owner], reserve, plan[owner], contribution[owner], planned[owner])
+            for owner in sorted(corrections, key=str):
+                if corrections[owner]:
+                    rows.append((None, owner, -corrections[owner], "CONTRIBUTION"))
+            stored_rows = [(owner, amount, tag if isinstance(tag, int) else x.year) for x in hist
+                           for (mid, owner, amount, tag) in self.ledgers.get(x.statement.id, ()) if mid is None]
+            for x in hist:
+                late_payments = [m for m in selected if m.value_date.year == x.year]
+                if not late_payments:
+                    continue
+                soll = {o: v for o, v in (x.statement.plan_soll or {}).items() if o not in self.former_ids()}
+                states = {m.owner_profile_id: [ZERO, ZERO, ZERO] for m in late_payments if m.owner_profile_id in soll}
+                for mid, (owner, amount) in frozen.items():
+                    m = next((r for r in rows_all if r.id == mid), None)
+                    if m is None or owner not in states or m.value_date.year != x.year:
+                        continue
+                    state = states[owner]
+                    signed = m.amount if m.direction == "IN" else -m.amount
+                    if m.payment_type == HAUSGELD:
+                        state[0] += signed
+                        state[2] += amount
+                    else:
+                        state[1] += signed
+                new = {o: list(v) for o, v in states.items()}
+                for m in late_payments:
+                    if m.owner_profile_id in new:
+                        state = new[m.owner_profile_id]
+                        signed = m.amount if m.direction == "IN" else -m.amount
+                        if m.payment_type == HAUSGELD:
+                            state[0] += signed
+                            state[2] += late_shares.get(m.id, ZERO)
+                        else:
+                            state[1] += signed
+                for owner in sorted(states, key=str):
+                    stored = -sum((a for (o, a, y) in stored_rows if o == owner and y == x.year), ZERO)
+                    h, r, hs = new[owner]
+                    wanted = reserve_contribution_correction(h, r, soll[owner], hs, self.planned(x.year, soll)[owner])
+                    if stored - wanted:
+                        rows.append((None, owner, stored - wanted, x.year))
+            for owner, amount in sorted((credited or {}).items(), key=lambda item: str(item[0])):
+                own = reserve_cash.get(owner, ZERO)
+                caught_up = amount - own
+                if caught_up > 0:
+                    held = sum((m.amount if m.direction == "IN" else -m.amount for m in rows_all
+                                if m.payment_type == RESERVE and m.owner_profile_id == owner and m.value_date.year < year), ZERO)
+                    held += sum((a for x in hist for (mid, o, a, tag) in self.ledgers.get(x.statement.id, ())
+                                 if mid is None and o == owner), ZERO)
+                    deltas = sum((a for (mid, o, a, tag) in rows if mid is None and o == owner and isinstance(tag, int)), ZERO)
+                    caught_up = min(caught_up, max(held + deltas, ZERO))
+                    if caught_up:
+                        rows.append((None, owner, -caught_up, "CATCH_UP"))
+        facts = Ledger(
+            planned=planned,
+            split={o: -sum((a for (mid, owner, a, kind) in rows if mid is None and owner == o and kind in ("CONTRIBUTION", "CATCH_UP")),
+                           ZERO)
+                   for o in {owner for (mid, owner, _, kind) in rows if mid is None and kind in ("CONTRIBUTION", "CATCH_UP")}},
+            late=tuple((owner, date(kind, 12, 31), -a) for (mid, owner, a, kind) in rows if mid is None and isinstance(kind, int)),
+            late_listed=frozenset(listed))
+        return facts, rows
+
+    def former_ids(self) -> set:
+        return {self.owner_ids[n] for n in self.former}
+
     def standing(self, year: int) -> Member | None:
         finals = [m for m in self.chains.get(year, []) if m.final]
         return finals[-1] if finals else None
@@ -161,11 +329,11 @@ class World:
         chain = members[0].statement.chain if members and members[0].final else None
         previous = self._previous(year)
         start, end = self.period(year)
-        plan = {self.owner_ids[o]: D(str(self.soll.get(year, {}).get(o, 12000))) for o in self.OWNERS}
+        plan = {self.owner_ids[o]: self.soll_of(o, year, len(members) if draft is None else draft.index) for o in self.OWNERS}
         return build_payment_record(
             list(self.rows.values()), start, end, statements=self.statements(exclude=draft), chain=chain,
             previous=previous if engine not in ("m4.19.0", "m4.18.0") or previous is not None else None, plan_soll=plan,
-            unit_owners={self.owner_ids[o]: True for o in self.OWNERS})
+            unit_owners=self.unit_owners(), lam=self.lam_map(), planned=self.planned(year, plan))
 
     def finalize(self, year: int, when=None, *, engine: str = "m4.19.0") -> Member | None:
         """Finalize the draft statement of `year` (made now if there is none) with an engine; None where it refuses."""
@@ -180,8 +348,8 @@ class World:
             member = Member(year, 0, None)
         start, end = self.period(year)
         previous = self._previous(year)
-        plan = {self.owner_ids[o]: D(str(self.soll.get(year, {}).get(o, 12000))) for o in self.OWNERS}
-        owners = {self.owner_ids[o]: True for o in self.OWNERS}
+        plan = {self.owner_ids[o]: self.soll_of(o, year, member.index) for o in self.OWNERS}
+        owners = self.unit_owners()
         version = engine_version(engine)
         chain = members[0].statement.chain if members and members[0].final else None
         rows = list(self.rows.values())
@@ -193,7 +361,7 @@ class World:
             elif version >= (4, 18, 0):
                 record = build_payment_record(
                     rows, start, end, statements=self.statements(exclude=member), chain=chain, previous=previous,
-                    plan_soll=plan, unit_owners=owners)
+                    plan_soll=plan, unit_owners=owners, lam=self.lam_map(), planned=self.planned(year, plan))
                 entries = record.entries
                 paid, levy = record.paid_by_owner(), record.levy_by_owner()
                 transition = (previous.period_start, previous.period_end) if previous is not None else None
@@ -223,12 +391,26 @@ class World:
             paid[first] = paid.get(first, ZERO) + D("1.00")
             self.typed_next = False
         roster = {o: paid.get(o, ZERO) for n, o in self.owner_ids.items() if version >= (4, 12, 0) or self.listed(n, year)}
+        in_roster = {o: v for o, v in plan.items() if o in roster}
+        member_id = uuid.uuid5(uuid.NAMESPACE_URL, f"run/{year}/{member.index}")
+        if engine == "m4.19.0":
+            ledger, ledger_rows = Ledger(planned=self.planned(year, in_roster)), []
+        else:
+            credited = None
+            if version >= (4, 17, 0) and entries is not None:
+                credited = {o: sum((e.paid for e in entries if e.owner_profile_id == o and e.type == RESERVE), ZERO)
+                            for o in self.former_ids()}
+            elif version >= (4, 17, 0) and record is not None:
+                credited = {o: sum((e.paid for e in record.entries if e.owner_profile_id == o and e.type == RESERVE), ZERO)
+                            for o in self.former_ids()}
+            ledger, ledger_rows = self.older_ledger(year, version, in_roster, member, credited)
+        self.ledgers[member_id] = ledger_rows
         statement = Statement(
             start, end, moment, engine, paid=roster, plan_soll={o: v for o, v in plan.items() if o in roster},
-            levy_paid={o: v for o, v in levy.items() if v}, id=uuid.uuid5(uuid.NAMESPACE_URL, f"run/{year}/{member.index}"),
+            levy_paid={o: v for o, v in levy.items() if v}, id=member_id,
             chain=(members[0].statement.chain if members and members[0].final
                    else uuid.uuid5(uuid.NAMESPACE_URL, f"run/{year}/0")),
-            entries=entries, transition=transition, unit_owners=owners if (4, 12, 0) <= version < (4, 18, 0) else None)
+            entries=entries, transition=transition, unit_owners=owners, ledger=ledger)
         if typed:
             self.typed_ids.add(statement.id)
         member.statement = statement
