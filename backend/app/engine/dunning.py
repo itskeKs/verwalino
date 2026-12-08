@@ -16,7 +16,7 @@ Responsibilities:
      principal, fee, total, and the included items snapshot.
   5. The open principal of an item (`open_principal`), read when a draft is made and
      again, from the ledger as it is then, when it is issued, so that a draft whose item
-     owes another amount by now can be told (#973).
+     owes another amount by now can be told (#973; an owner draft keeps its frozen Soll, #1065).
 
 Money is ALWAYS Decimal, never float.
 
@@ -29,6 +29,7 @@ Money is ALWAYS Decimal, never float.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -36,7 +37,7 @@ from decimal import Decimal, localcontext
 
 from app.engine.rounding import round_money
 
-from app.engine.mietkonto import PT_SONDERZAHLUNG, OpenItem
+from app.engine.mietkonto import PT_SONDERZAHLUNG, ExpectedCharge, OpenItem
 
 # ---------------------------------------------------------------------------
 # [section 18/fachlich] Provisional defaults -- must be validated by legal.
@@ -205,6 +206,23 @@ def open_principal_by_item(open_items: Iterable[OpenItem]) -> dict[tuple, Decima
             due_date=item.due_date))
         owed[key] = None if key in owed else open_principal(item.soll, item.ist)
     return owed
+
+
+def frozen_soll_charges(items: Iterable[OverdueItem], owner_profile_id: uuid.UUID) -> list[ExpectedCharge]:
+    """The Soll an owner draft keeps when its account is read again at issue: what the draft froze (#1065).
+
+    An owner draft stores no plan or levy ids that could derive the Soll once more (a draft in an accounting scope
+    stores them in its scope context, one without stores only its period), so the Soll of every item stays the one the
+    draft froze and only what was paid is read again. One charge per item, with the due date the draft froze. An item that has no Soll is no
+    charge (a refund without a claim is made by its payment alone), and neither is an item that its due date tells apart
+    (`item_key`: a special levy): its Soll is read from the owner's live allocations, so that a month with several levies
+    still splits what was paid oldest due first, and a levy that moved shows as the difference it is.
+    """
+    return [
+        ExpectedCharge(period_year=item.period_year, period_month=item.period_month, payment_type=item.payment_type,
+                       amount=item.soll, owner_profile_id=owner_profile_id, due_date=item.due_date)
+        for item in items if item.soll and "due_date" not in item_key(item)
+    ]
 
 
 # ---------------------------------------------------------------------------

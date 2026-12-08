@@ -1116,6 +1116,14 @@ geben Sie die Mahnung danach erneut aus.“ (`dunning_payments_unknown`). The pa
 shows the API's sentence; the sentences wrap within the page width at 360 px, and before the page listed them it showed
 the generic sentence about the notice's status instead.
 
+An owner draft is refused at issue by the same rule and with the same codes (#1065): the page shows the same banner with
+the sentence of the API, which says „Eigentümerkonto“ in place of „Mietkonto“ and names the Hausgeldvorschuss or the
+Sonderzahlung (with its due date) the draft demands: „Die Mahnung stimmt nicht mit dem Eigentümerkonto überein: Sie fordert
+für Hausgeldvorschuss 03/2026 400,00 €, im Eigentümerkonto sind dafür 300,00 € offen. Löschen Sie diesen Entwurf und
+erstellen Sie die Mahnung neu.“ The Soll of an owner draft is frozen, so its sentence never carries the whole-months
+sentence. No screen changes for it: the banner, its position above the buttons and its wrapping at 360 px are the ones
+above.
+
 Synthetic January rent of 700,00 EUR with a draft made without an Abrechnungskreis and 300,00 EUR paid after it, and a
 second lease whose February draft (also without an Abrechnungskreis) was made before the lease ended, from the shared
 test database; both banners end with the sentence about whole months:
