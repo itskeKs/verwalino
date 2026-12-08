@@ -63,7 +63,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 it.each(['Korrektur erfassen', 'Korrektur ändern / löschen'])('warns against personal data below the reason in %s', async action => {
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
     { id: 'correction-1', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31',
-      amount: '300.00', current_amount: '300.00', unit_id: 'unit-3', unit_number: 'Einheit 3', reason: 'Hausgeld abgeglichen' },
+      amount: '300.00', can_take_back: true, current_amount: '300.00', unit_id: 'unit-3', unit_number: 'Einheit 3', reason: 'Hausgeld abgeglichen' },
   ] })));
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: action }));
@@ -272,7 +272,7 @@ it.each(['reduce', 'delete'])('audits a draft contribution %s with a mandatory r
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
     ? json({ id: 'reversal-1' }, 201) : json({ ...ledger, entries: [
       { id: 'correction-1', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31',
-        amount: '800.00', current_amount: '500.00', unit_id: 'unit-1', unit_number: 'Änne Groß mit langem Namen', reason: 'Hausgeld geprüft' },
+        amount: '800.00', can_take_back: true, current_amount: '500.00', unit_id: 'unit-1', unit_number: 'Änne Groß mit langem Namen', reason: 'Hausgeld geprüft' },
     ] }));
   vi.stubGlobal('fetch', fetchMock);
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={changed} />);
@@ -303,7 +303,7 @@ it.each(['100.00', '0.00'])('restores a correction from %s with a reason and a n
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
     ? json({ id: 'restoration' }, 201) : json({ ...ledger, entries: [
       { id: 'original', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31',
-        amount: '300.00', current_amount: current, unit_id: 'unit-1', unit_number: '1' },
+        amount: '300.00', can_take_back: true, current_amount: current, unit_id: 'unit-1', unit_number: '1' },
       { id: 'earlier', kind: 'OVERRIDE', component: 'CONTRIBUTION', date: '2025-12-31',
         amount: '-200.00', reverses_entry_id: 'original', unit_id: 'unit-1' },
     ] }));
@@ -324,7 +324,7 @@ it('retains the reduced amount and reason after a booked-headroom refusal', asyn
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
     ? json({ detail: { code: 'RESERVE_CONTRIBUTION_EXCEEDS_BOOKED', message } }, 422)
     : json({ ...ledger, entries: [{ id: 'correction-1', kind: 'OVERRIDE', component: 'CONTRIBUTION',
-      date: '2025-12-31', amount: '500.00', current_amount: '500.00', unit_id: 'unit-1', unit_number: '1' }] })));
+      date: '2025-12-31', amount: '500.00', can_take_back: true, current_amount: '500.00', unit_id: 'unit-1', unit_number: '1' }] })));
   render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Korrektur ändern / löschen' }));
   fireEvent.change(screen.getByLabelText('Verbleibender Korrekturbetrag *'), { target: { value: '300,00' } });
@@ -333,4 +333,83 @@ it('retains the reduced amount and reason after a booked-headroom refusal', asyn
   expect(await screen.findByRole('alert')).toHaveTextContent(message);
   expect(screen.getByLabelText('Verbleibender Korrekturbetrag *')).toHaveValue('300,00');
   expect(screen.getByLabelText('Begründung *')).toHaveValue('Hausgeld abgeglichen');
+});
+
+const correction = { kind: 'OVERRIDE', date: '2025-12-31', cost_entry_id: 'cost-1', cost_document_number: 'Dachrinne', register_entry_id: 'register-1' };
+
+it('offers a take-back only on the corrections the draft can take back', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { ...correction, id: 'own-withdrawal', component: 'WITHDRAWAL', amount: '100.00', can_take_back: true, reason: 'Entnahme' },
+    { ...correction, id: 'own-adjustment', component: 'ADJUSTMENT', amount: '-50.00', can_take_back: true, reason: 'Versehentlich' },
+    { ...correction, id: 'inherited-withdrawal', component: 'WITHDRAWAL', amount: '10.00', can_take_back: false, reason: 'Aus der Abrechnung' },
+    { kind: 'OVERRIDE', id: 'inherited-contribution', component: 'CONTRIBUTION', date: '2025-12-31', amount: '500.00', current_amount: '500.00',
+      unit_id: 'unit-1', unit_number: '1', can_take_back: false },
+    { kind: 'OVERRIDE', id: 'own-contribution', component: 'CONTRIBUTION', date: '2025-12-31', amount: '300.00', current_amount: '300.00',
+      unit_id: 'unit-2', unit_number: '2', can_take_back: true },
+    { kind: 'OVERRIDE', id: 'opening', component: 'OPENING', date: '2025-01-01', amount: '5.00', can_take_back: false },
+  ] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  await screen.findByText('Versehentlich');
+  expect(screen.getAllByRole('button', { name: 'Korrektur zurücknehmen' })).toHaveLength(2);
+  expect(screen.getAllByRole('button', { name: 'Korrektur ändern / löschen' })).toHaveLength(1);
+  const row = (text: string) => screen.getByText(text).closest('tr') as HTMLElement;
+  expect(within(row('Entnahme')).getByRole('button', { name: 'Korrektur zurücknehmen' })).toBeInTheDocument();
+  expect(within(row('Versehentlich')).getByRole('button', { name: 'Korrektur zurücknehmen' })).toBeInTheDocument();
+  expect(within(row('Aus der Abrechnung')).queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('takes a correction back with a mandatory reason, one counter-entry and the texts of the issue', async () => {
+  const changed = vi.fn();
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
+    ? json({ id: 'counter-1' }, 201) : json({ ...ledger, entries: [
+      { ...correction, id: 'adjustment-1', component: 'ADJUSTMENT', amount: '-50.00', can_take_back: true, reason: 'Fehlerhaft erfasst' }] }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={changed} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur zurücknehmen' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Korrektur zurücknehmen' }));
+  expect(dialog.getByText('Die Korrektur bleibt im Rücklagenbuch sichtbar. Eine Gegenbuchung in gleicher Höhe mit Ihrer Begründung hebt sie auf.')).toBeInTheDocument();
+  expect(dialog.getByText(/Sonstige Korrektur · -50,00/)).toHaveTextContent('Kostenbeleg: Dachrinne');
+  const reason = dialog.getByLabelText('Begründung *', { exact: true });
+  const hint = dialog.getByText('Bitte keine personenbezogenen Daten eintragen.');
+  expect(reason).toHaveAccessibleDescription(hint.textContent!);
+  fireEvent.click(dialog.getByRole('button', { name: 'Zurücknehmen' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Bitte begründen Sie die Rücklagenkorrektur.');
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  fireEvent.change(reason, { target: { value: 'Versehentlich erfasst' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Zurücknehmen' }));
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(fetchMock).toHaveBeenCalledWith('/api/weg-settlements/run-1/reserve-ledger/overrides/adjustment-1/delete',
+    expect.objectContaining({ method: 'POST', body: JSON.stringify({ reason: 'Versehentlich erfasst' }) }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+it('shows the sentence of a refused take-back in the dialog and keeps the reason', async () => {
+  const message = 'Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die verbleibenden Entnahmen. Bitte nehmen Sie zuerst diese Korrekturen zurück.';
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
+    ? json({ detail: { code: 'RESERVE_ADJUSTMENT_EXCEEDS_WITHDRAWALS', message } }, 422)
+    : json({ ...ledger, entries: [{ ...correction, id: 'withdrawal-1', component: 'WITHDRAWAL', amount: '100.00', can_take_back: true }] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Korrektur zurücknehmen' }));
+  fireEvent.change(screen.getByLabelText('Begründung *'), { target: { value: 'Versehentlich erfasst' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Zurücknehmen' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  expect(screen.getByLabelText('Begründung *')).toHaveValue('Versehentlich erfasst');
+  expect(screen.getByRole('dialog', { name: 'Korrektur zurücknehmen' })).toBeInTheDocument();
+});
+
+it('labels the counter-entry of each component and marks the taken-back original', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...ledger, entries: [
+    { ...correction, id: 'withdrawal', component: 'WITHDRAWAL', amount: '100.00', can_take_back: false },
+    { ...correction, id: 'withdrawal-back', component: 'WITHDRAWAL', amount: '-100.00', reverses_entry_id: 'withdrawal', can_take_back: false },
+    { ...correction, id: 'adjustment', component: 'ADJUSTMENT', amount: '-50.00', can_take_back: false },
+    { ...correction, id: 'adjustment-back', component: 'ADJUSTMENT', amount: '50.00', reverses_entry_id: 'adjustment', can_take_back: false },
+    { kind: 'OVERRIDE', id: 'contribution', component: 'CONTRIBUTION', date: '2025-12-31', amount: '300.00', current_amount: '100.00', unit_id: 'unit-1', unit_number: '1', can_take_back: false },
+    { kind: 'OVERRIDE', id: 'contribution-back', component: 'CONTRIBUTION', date: '2025-12-31', amount: '-200.00', reverses_entry_id: 'contribution', unit_id: 'unit-1', can_take_back: false },
+  ] })));
+  render(<ReserveLedgerPanel runId="run-1" propertyId="property-1" status="draft" onChanged={() => {}} />);
+  expect(await screen.findByText('Rücknahme einer Entnahmekorrektur')).toBeInTheDocument();
+  expect(screen.getByText('Rücknahme einer sonstigen Korrektur')).toBeInTheDocument();
+  expect(screen.getByText('Verringerung einer Zuführungskorrektur')).toBeInTheDocument();
+  expect(screen.getAllByText('Zurückgenommen')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: /Korrektur (zurücknehmen|ändern)/ })).not.toBeInTheDocument();
 });

@@ -91,6 +91,14 @@ Feature: Maintenance reserve ledger
     When I correct the unit contribution by 300 euros
     Then I can restore an accidental reduction and see when nothing remains to delete on both reserve pages
 
+  Scenario: The correction draft of a finalized year takes back its own corrections with counter-entries
+    Given a WEG with a finalized reserve plan and a booked reserve contribution
+    When I finalize the annual statement and begin a correction of it
+    And I record a withdrawal correction of 100 euros and an adjustment of minus 50 euros against a confirmed receipt with an accepted resolution
+    Then the correction draft closes 150 euros below the finalized statement
+    When I take back the adjustment and then the withdrawal correction with a reason
+    Then each is reversed by one counter-entry and the correction draft closes like the finalized statement
+
   Scenario: A positive adjustment only reduces existing receipt withdrawals
     Given a WEG with a finalized reserve plan and a booked reserve contribution
     When I correct a receipt without withdrawals by plus one euro

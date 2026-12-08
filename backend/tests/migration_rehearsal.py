@@ -49,6 +49,37 @@ def project_payment_units(connection):
         END $$"""))
 
 
+def project_reserve_take_backs(connection):
+    """Drop the reserve ledger counter-entries that the guard before 0227 refuses, for a rollback-only historical projection (#1143).
+
+    Schemas before 0227 accept a counter-entry only for a unit contribution that was written before a finalized statement of
+    its period, and the 0227 downgrade refuses to discard what its guard accepts and the older one does not. Earlier scenarios
+    of a session commit such take-backs (Entnahme- and Sonstige Korrekturen of a correction draft); the caller rolls the
+    deletion back. The rows are those the downgrade counts, nothing else.
+    """
+    connection.execute(text("""
+        DO $$ DECLARE previous text := current_setting('row_security'); BEGIN
+          PERFORM set_config('row_security', 'off', true);
+          SET CONSTRAINTS ALL IMMEDIATE;
+          ALTER TABLE public.reserve_ledger_entry DISABLE TRIGGER guard_reserve_ledger;
+          DELETE FROM public.reserve_ledger_entry e WHERE e.reverses_entry_id IS NOT NULL AND (
+            EXISTS(SELECT 1 FROM public.reserve_ledger_entry o WHERE o.organization_id=e.organization_id
+              AND o.id=e.reverses_entry_id AND o.component IN ('WITHDRAWAL','ADJUSTMENT'))
+            OR EXISTS(SELECT 1 FROM public.settlement_run p JOIN public.settlement_run r
+              ON r.organization_id=p.organization_id AND r.property_id=p.property_id AND r.status='finalized'
+                AND r.period_start=p.period_start AND r.period_end=p.period_end
+                AND r.run_type IN ('WEG_JAHRESABRECHNUNG','VERMOEGENSBERICHT') AND r.finalized_at<=e.created_at
+              WHERE p.organization_id=e.organization_id AND p.id=e.settlement_run_id
+                AND public.reserve_ledger_scope_matches(e.organization_id,
+                  public.financial_scope_id(r.organization_id,'settlement_run',r.id),
+                  public.financial_scope_id(e.organization_id,'settlement_run',p.id),
+                  r.management_mandate_id,p.management_mandate_id)));
+          SET CONSTRAINTS ALL IMMEDIATE;
+          ALTER TABLE public.reserve_ledger_entry ENABLE ALWAYS TRIGGER guard_reserve_ledger;
+          PERFORM set_config('row_security', previous, true);
+        END $$"""))
+
+
 def project_superseded_levy_allocations(connection):
     """Drop the superseded special levy allocations and their markers for a rollback-only historical projection.
 
