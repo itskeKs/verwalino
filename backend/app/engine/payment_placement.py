@@ -826,8 +826,10 @@ class Placement:
     @staticmethod
     def froze_parts(statement: Statement) -> bool:
         """The statement froze the parts of every entry (`out`): what its ledger booked as late split rows is then no part of
-        what it holds, which is in its record (a record of m4.18.0 by an older engine froze none and is read through them)."""
-        return statement.entries is not None and all(entry.out is not None for entry in statement.entries)
+        what it holds, which is in its record (a record of m4.18.0 by an older engine froze none and is read through them).
+        A record without entries froze nothing (`all` over no entry is true, which is no freezing): it is read like an older
+        statement, through its ledger."""
+        return bool(statement.entries) and all(entry.out is not None for entry in statement.entries)
 
     def anchored(self, statement: Statement, unit: frozenset[uuid.UUID]) -> bool:
         """A late row of an older ledger is part of the unit's `out` where its statement's record holds a half of the unit
