@@ -272,6 +272,11 @@ tenant and owner drafts, a blank override uses the configured fee and `0,00` exp
 sets the fee to zero. An invalid override leaves the form open for correction.
 Individual and batch drafts use the same organization policy.
 
+The setting is read when a draft is made (`DunningService.terms`): a draft made while interest was off holds none and
+keeps none when the setting is switched on later or the draft is issued; the next notice for the same arrears is made
+with interest. Only a notice with a stored calculation (`interest_snapshot`) shows a figure; one without it shows
+„nicht berechnet“ and the reason ([usage](operations/bank-and-payments.md#default-interest-on-dunning-notices-verzugszinsen)).
+
 With interest enabled, each overdue item accrues simple interest from the day after its due
 date through the notice date. The item is split at base-rate changes and on the booked value
 date of each partial payment. That date uses the reduced principal. The existing period
@@ -302,6 +307,10 @@ from 2002 through July 2026. Verify future entries against the
 and publish each new half-year through a release migration. The first half-year comes from the
 [Bundesbank's December 2001 announcement](https://www.bundesbank.de/resource/blob/680962/59e9f594e1d5c41d967c8b810a7f3d19/472B63F073F071307366337C94F8C870/2001-12-28-basiszinssatz-46382-download.pdf).
 When a required half-year is missing, the API returns 409 and the user sees which rate is missing.
+
+For 400 EUR January rent unpaid on 1 March 2026 the residential notice records 54 days at 6.27 % (the rent is due on
+the third working day, 6 January, so interest runs from 7 January): 400,00 EUR x 6.27 x 54 / 36500 = 3,71 EUR, total
+403,71 EUR; the Hausgeld of an owner is due on 2 January (§ 193 BGB, 1 January is a holiday), 58 days, 3,99 EUR.
 
 For 100 EUR due 7 April 2026, the residential notice through 31 October records 84 days
 at 6.27% (1.44 EUR) and 123 days at 6.52% (2.20 EUR), totaling 3.64 EUR in interest.

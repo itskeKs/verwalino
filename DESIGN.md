@@ -1039,6 +1039,25 @@ Synthetic commercial-unit notice (April rent 700,00 EUR, 600,00 EUR paid, second
 | Before | [View](docs/assets/design/dunning-premium-rule/before-9-points-1280.png) | [View](docs/assets/design/dunning-premium-rule/before-9-points-360.png) |
 | After | [View](docs/assets/design/dunning-premium-rule/after-9-points-1280.png) | [View](docs/assets/design/dunning-premium-rule/after-9-points-360.png) |
 
+A notice without a stored interest calculation (its draft was made while **Verzugszinsen automatisch berechnen**
+was off) shows `Verzugszinsen` as „nicht berechnet“ in the `Beträge` card, never as „0,00 €“, and the card ends with a
+muted sentence that says why: „Für diese Mahnung wurden keine Verzugszinsen berechnet. Sie werden nur berechnet, wenn
+„Verzugszinsen automatisch berechnen“ unter „Mahneinstellungen“ beim Anlegen des Entwurfs eingeschaltet ist; eine später
+eingeschaltete Einstellung ändert eine bestehende Mahnung nicht.“ A draft adds „Sollen Verzugszinsen enthalten sein,
+löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu.“, an issued notice „Eine ausgestellte Mahnung ist
+unveränderbar.“ The card `Eingefrorene Zinsberechnung` stays absent. A calculated interest that rounds to zero keeps its
+figure „0,00 €“ and its card. The sentence wraps within the page width at 360 px.
+
+Synthetic January rent of 400,00 EUR, a notice as of 1 March 2026 made with interest off, as a draft and issued, from
+the shared test database; before the change the row read „0,00 €“ and nothing said why (the issued notice differs from
+the draft only by its status and the last sentence):
+
+| Notice without interest | 1280 px | 360 px |
+|---|---|---|
+| Before, draft | [View](docs/assets/design/dunning-no-interest/before-draft-1280.png) | [View](docs/assets/design/dunning-no-interest/before-draft-360.png) |
+| After, draft | [View](docs/assets/design/dunning-no-interest/after-draft-1280.png) | [View](docs/assets/design/dunning-no-interest/after-draft-360.png) |
+| After, issued | [View](docs/assets/design/dunning-no-interest/after-issued-1280.png) | [View](docs/assets/design/dunning-no-interest/after-issued-360.png) |
+
 When a draft is issued, the API freezes the payment destination together with the
 addressee names: the single eligible active current account (LAUFEND) with IBAN
 for the notice's property and accounting scope is used automatically; with
