@@ -81,6 +81,63 @@ def test_april_rent_and_advances_share_dunning_and_default_interest_dates(operat
         ("2026-04-07", "2026-04-08")}
 
 
+# The published base rates of 2026 (migration 0174): 1.27 % from 1 January, 1.52 % from 1 July.
+RATES_2026 = ((date(2026, 1, 1), Decimal("1.27")), (date(2026, 7, 1), Decimal("1.52")))
+
+
+def _unpaid_notice(months, payments=(), reference=date(2026, 3, 1)):
+    """The first reminder for the 400.00 rent of the given 2026 months, the way the service assembles it."""
+    from app.engine.dunning import assemble_dunning, find_overdue_items
+
+    lease = LeaseChargeInput(uuid.UUID(int=1075), date(2026, 1, 1), None, Decimal("400"), Decimal("0"))
+    charges = [c for c in tenant_expected_charges(lease, date(2026, 1, 1), date(2026, 12, 31))
+               if c.period_month in months]
+    account = account_statement(charges, list(payments), as_of=reference, include_payment_dates=True)
+    overdue = find_overdue_items(account.open_items, reference, grace_days=0, current_year=2026)
+    return assemble_dunning(overdue, 0, reference, rate_periods=RATES_2026)
+
+
+def test_january_rent_of_400_unpaid_until_1_march_accrues_3_71_interest_from_the_day_after_the_third_working_day():
+    """#1075. January 2026 rent is due on the third working day: 1 January is a holiday, Saturday does not count, so
+    2, 5 and 6 January are the working days and the rent is due on 6 January (a due date of 1 January is not the rule).
+    Interest runs from 7 January through 1 March: 25 + 28 + 1 = 54 days at the 1.27 % base rate of the first half-year
+    plus 5 points = 6.27 %: 400.00 x 6.27 x 54 / 36500 = 3.7104, so 3.71. Fee of level 1 is 0.00."""
+    notice = _unpaid_notice({1})
+    assert (notice.principal_amount, notice.fee_amount, notice.interest_amount, notice.total_amount) == (
+        Decimal("400.00"), Decimal("0.00"), Decimal("3.71"), Decimal("403.71"))
+    item, = notice.interest_snapshot["items"]
+    assert (item["due_date"], item["interest_start"], item["days"]) == ("2026-01-06", "2026-01-07", 54)
+
+
+def test_a_storno_before_the_notice_leaves_the_interest_of_the_full_rent():
+    """#1075. 400.00 was booked on 5 January and reversed again: nothing was paid, the interest is the 3.71 of the full
+    rent (the reversed booking and its Storno row are not Ist)."""
+    paid = replace(_pay(1, PT_KALTMIETE, "400.00", year=2026, month=1, is_reversed=True), value_date=date(2026, 1, 5))
+    storno = replace(_pay(2, PT_KALTMIETE, "400.00", year=2026, month=1, direction="OUT", is_reversal=True),
+                     value_date=date(2026, 1, 20))
+    notice = _unpaid_notice({1}, [paid, storno])
+    assert (notice.principal_amount, notice.interest_amount) == (Decimal("400.00"), Decimal("3.71"))
+
+
+def test_a_part_payment_before_the_notice_lowers_the_interest_from_its_value_date():
+    """#1075. 100.00 value 1 February: 400.00 accrues 25 days (7 to 31 January), 300.00 the 29 days from 1 February
+    through 1 March, at 6.27 %: 400 x 6.27 x 25 / 36500 = 1.7178 and 300 x 6.27 x 29 / 36500 = 1.4945, together
+    3.2123, so 3.21 on the 300.00 that is still open."""
+    part = replace(_pay(3, PT_KALTMIETE, "100.00", year=2026, month=1), value_date=date(2026, 2, 1))
+    notice = _unpaid_notice({1}, [part])
+    assert (notice.principal_amount, notice.interest_amount, notice.total_amount) == (
+        Decimal("300.00"), Decimal("3.21"), Decimal("303.21"))
+
+
+def test_two_unpaid_months_add_up_the_interest_of_each_position_rounded_to_the_cent():
+    """#1075. February rent is due on 4 February (2, 3 and 4 February): 5 February through 1 March is 24 + 1 = 25 days,
+    400 x 6.27 x 25 / 36500 = 1.7178, so 1.72 beside the 3.71 of January: 800.00 principal, 5.43 interest."""
+    notice = _unpaid_notice({1, 2})
+    assert (notice.principal_amount, notice.interest_amount, notice.total_amount) == (
+        Decimal("800.00"), Decimal("5.43"), Decimal("805.43"))
+    assert [item["interest"] for item in notice.interest_snapshot["items"]] == ["3.71", "1.72"]
+
+
 @pytest.mark.parametrize('lease_start,expected_due', [
     (date(2026, 1, 1), date(2026, 4, 7)),
     (date(2026, 4, 11), date(2026, 4, 15)),
