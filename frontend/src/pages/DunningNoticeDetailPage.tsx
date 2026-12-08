@@ -151,18 +151,18 @@ export function DunningNoticeDetailPage() {
     const person = persons.find((p) => p.id === personId);
     if (!person) return "-";
     const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "-";
+    return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getRecipientLabel(): string {
     if (!notice) return "-";
     if (notice.tenant_profile_id) {
       const tp = tenantProfiles.find((t) => t.id === notice.tenant_profile_id);
-      return tp ? `Mieter: ${getPersonName(tp.person_id)}` : "-";
+      return tp ? `Mieter: ${getPersonName(tp.person_id)}` : "—";
     }
     if (notice.owner_profile_id) {
       const op = ownerProfiles.find((o) => o.id === notice.owner_profile_id);
-      return op ? `Eigentümer: ${getPersonName(op.person_id)}` : "-";
+      return op ? `Eigentümer: ${getPersonName(op.person_id)}` : "—";
     }
     return "-";
   }
@@ -258,7 +258,7 @@ export function DunningNoticeDetailPage() {
 
   // --- Render ---
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (error) return <p role="alert" className="error-text">{error} <button className="btn" onClick={reload}>Erneut laden</button></p>;
   if (!notice) return <p className="error-text">Mahnung nicht gefunden.</p>;
 
@@ -340,7 +340,7 @@ export function DunningNoticeDetailPage() {
             <tr>
               <td>Stufe</td>
               <td>
-                Stufe {notice.level} ({LEVEL_LABELS[notice.level] ?? "-"})
+                Stufe {notice.level} ({LEVEL_LABELS[notice.level] ?? "—"})
               </td>
             </tr>
             <tr>
@@ -446,7 +446,7 @@ export function DunningNoticeDetailPage() {
                 <div className="text-xs font-normal">Zinsbeginn:<br />{formatDate(item.interest_start)}</div>}
             </td><td className="whitespace-nowrap">{formatMoney(centsFromDecimal(item.interest))}</td>
             <td>{PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}</td>
-            <td>{item.period_year === null ? "-" : `${item.period_year}${item.period_month === null ? "" : `/${String(item.period_month).padStart(2, "0")}`}`}</td>
+            <td>{item.period_year === null ? "—" : `${item.period_year}${item.period_month === null ? "" : `/${String(item.period_month).padStart(2, "0")}`}`}</td>
             <td>{formatDate(item.due_date)}</td><td>{item.days}</td>
           </tr>)}</tbody>
         </table></div>
@@ -520,7 +520,7 @@ export function DunningNoticeDetailPage() {
                       <td>
                         {item.period_year
                           ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
-                          : "-"}
+                          : "—"}
                       </td>
                       <td>
                         {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}
@@ -572,7 +572,7 @@ export function DunningNoticeDetailPage() {
               onClick={handleIssue}
               disabled={actionLoading}
             >
-              {actionLoading ? "Ausgeben..." : "Mahnung ausgeben"}
+              {actionLoading ? "Ausgeben…" : "Mahnung ausgeben"}
             </button>
             <button
               className="btn"

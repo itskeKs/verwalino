@@ -133,9 +133,11 @@ def test_rendered_recipient_pdf_keeps_explanations_without_author_notes(document
     for marker in AUTHOR_MARKERS:
         assert marker not in text, (document, marker)
     expected = {
-        "asset_report": ("manuelle Angaben der Verwaltung", "kein automatischer Buchungssaldo", "18.000,00 EUR"),
+        "asset_report": ("Vermögensbericht (§ 28 Abs. 4 WEG)", "Stand der Erhaltungsrücklage", "manuelle Angaben der Verwaltung",
+                         "kein automatischer Buchungssaldo", "18.000,00 EUR"),
         "legacy_asset_report": ("Anfangsbestand (Verwalter-Angabe)", "Entnahmen im Zeitraum (Verwalter-Angabe)"),
-        "economic_plan": ("Vorschlag für die Beschlussfassung", "kein Beschluss", "500,00 EUR"),
+        "economic_plan": ("Vorschlag für die Beschlussfassung", "kein Beschluss", "500,00 EUR", "Hausgeldvorschüsse je Eigentümer",
+                          "Die Zuführung zur Erhaltungsrücklage ist Vermögensbildung und keine Kostenumlage"),
         "annual_settlement": ("§ 28 Abs. 2 WEG", "4.000,00 EUR"),
         "dunning": ("102,50 EUR", "Verzugszinsen sind nicht enthalten."),
         "dunning_interest": ("102,68 EUR", "Verzugszinsen werden anhand des angegebenen Basiszinssatzes ausgewiesen."),
@@ -246,8 +248,8 @@ class TestPdfRendererProtocol:
 
 
 @pytest.mark.parametrize('kind,expected', [
-    ('wirtschaftsplan', '65023c9dd39fc06f31b1663ef3c3e366e90683580129bdb568fe4a4dcc6b06b5'),
-    ('vermoegensbericht', '61b970ecfbc9dc3b7038c8063bc124393dad0709fa69fb457edf20b49748e6a4'),
+    ('wirtschaftsplan', '2dc7fc5bf9920e2efc93f4e32759911e88654b96e9f288904f0e9165beca13c5'),
+    ('vermoegensbericht', '77e4a695bca34e54e35f364c058a0133796dcba90983a2119896772eee3d5eff'),
 ])
 def test_legacy_finalized_document_html_keeps_its_original_content(kind, expected):
     from datetime import date
@@ -255,7 +257,8 @@ def test_legacy_finalized_document_html_keeps_its_original_content(kind, expecte
     from types import SimpleNamespace
     from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html, WirtschaftsplanDisplayNames
     from app.services.vermoegensbericht_pdf import build_vermoegensbericht_html, VermoegensberichtDisplayNames
-    # Digests captured from the original renderers, before dated addressees.
+    # Digests of the original renderers' output, before dated addressees; since #637 with the umlaut spellings, the
+    # only difference to the digests captured earlier (checked by applying the spelling changes to the old html).
     doc = SimpleNamespace(period_start=date(2025, 1, 1), period_end=date(2025, 12, 31), plan_year=2025,
         snapshot_payload={'display_names': {'schema_version': 1, 'values': {}}},
         snapshot_sha256='legacy-digest', engine_version='legacy')
@@ -267,11 +270,11 @@ def test_legacy_finalized_document_html_keeps_its_original_content(kind, expecte
 @pytest.mark.no_db
 @pytest.mark.parametrize('rates,start,end,hint', [
     (12, date(2025, 1, 1), date(2025, 12, 31),
-     '12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Jahresvorschuss).'),
+     '12 gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Jahresvorschuss).'),
     (12, date(2025, 7, 1), date(2025, 9, 30),
-     '12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
+     '12 gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 12\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
     (3, date(2025, 7, 1), date(2025, 9, 30),
-     '3 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 3\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
+     '3 gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 3\n    Raten ergibt exakt den Vorschuss im Zeitraum).'),
     (1, date(2025, 7, 1), date(2025, 7, 31), '1 Monatsrate umgelegt (die Rate ergibt exakt\n    den Vorschuss im Zeitraum).'),
 ])
 def test_the_plan_pdf_names_the_number_of_monthly_rates_frozen_with_the_plan(rates, start, end, hint):
@@ -350,8 +353,8 @@ def test_the_plan_pdf_names_exactly_the_amounts_the_owner_ledger_charges(annual,
 
 
 @pytest.mark.parametrize('kind,expected', [
-    ('dunning', '5bb62e2b96ff3f23f04f5e103e8c465dc50cd6a239f1d8ea7023c973e90550c4'),
-    ('dunning_interest', 'f274d3a14ba4bb516552c2fbbd171e78d970a9b802af96bb5869ceaba6beed43'),
+    ('dunning', '37731919d0fb48918b419f9b71df29510b7b02afac4da49769fba792c2b0c791'),
+    ('dunning_interest', 'f93534b1c0d9c052e20097e840cadf44d5507029f62d7b754930d81e4b7f9140'),
 ])
 def test_legacy_dunning_html_is_identical_without_a_frozen_interest_start(kind, expected):
     from hashlib import sha256
@@ -374,8 +377,8 @@ def _segmented_notice(premium, **snapshot_extra):
 
 
 @pytest.mark.parametrize('premium,interest,digest', [
-    (9, '5.91', '4c2ce402197faae5f9018744ebb2bac1fe3e99d7f226275eabcbc25b61cfe5f8'),
-    (5, '3.64', '068c7a3e8bd4f716c5978aacf544067b13aa0296f83bb27f59485534d19b1a9e'),
+    (9, '5.91', '8fab644d076a9cb56139ec03dc3dafe2d53548931efeb9b85fa07adbe06d25c6'),
+    (5, '3.64', 'e8aea7455bdb617ea94afbd8e09c5433ef4a795e48e59704fb05cc1bcdbb6af9'),
 ])
 def test_segmented_dunning_html_is_identical_without_a_stored_premium_rule(premium, interest, digest):
     """A notice issued before the premium rule was stored (and every owner notice) renders as it always did."""
@@ -437,11 +440,68 @@ def test_dunning_html_without_destination_keeps_legacy_wording():
     assert 'Objekt' not in html
 
 
-def _dunning_pdf_text(names):
+def _dunning_pdf_text(names, notice=None):
     from app.services.dunning_pdf import build_dunning_html
 
-    with pdfplumber.open(BytesIO(render_pdf(build_dunning_html(_plain_notice(), names)))) as pdf:
+    with pdfplumber.open(BytesIO(render_pdf(build_dunning_html(notice or _plain_notice(), names)))) as pdf:
         return " ".join(" ".join((page.extract_text() or "").split()) for page in pdf.pages)
+
+
+def _march_notice(payment_type="KALTMIETE"):
+    """A first notice issued on 10 April 2026 for 700,00 EUR of March 2026 rent, due 14 days later (24 April 2026)."""
+    from app.engine.dunning import OverdueItem, assemble_dunning
+    from app.models.dunning_notice import DunningNotice
+
+    item = OverdueItem(2026, 3, payment_type, Decimal("700.00"), Decimal("0.00"), Decimal("700.00"), date(2026, 3, 7))
+    result = assemble_dunning([item], 0, date(2026, 4, 10), due_days=14, override_fee=Decimal("0.00"))
+    return DunningNotice(level=result.level, issue_date=result.issue_date, due_date=result.due_date,
+        principal_amount=result.principal_amount, fee_amount=result.fee_amount, total_amount=result.total_amount,
+        interest_amount=result.interest_amount, included_items=result.items_snapshot(), interest_snapshot=None)
+
+
+TRANSLITERATED_DUNNING_WORDS = ("Faelligkeit", "fuer", "aufgefuehrten", "vollstaendigen", "ueberweisen", "Rueckstand",
+                                "Rueckstaende", "Maerz", "Mahngebuehr", "Ruecklagenanteil")
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("bank_iban,payment_sentence", [
+    (None, "auf unser Konto zu überweisen."), ("DE75512108001245126199", "auf das folgende Konto zu überweisen:")])
+def test_the_march_dunning_pdf_is_spelled_with_umlauts_and_keeps_its_amounts_and_dates(bank_iban, payment_sentence):
+    """The boilerplate of a notice reads „Fälligkeit“, „für“, „zu überweisen“, „Rückstand“, „März“ (#619)."""
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    notice = _march_notice()
+    assert (notice.issue_date, notice.due_date, notice.principal_amount) == (date(2026, 4, 10), date(2026, 4, 24), Decimal("700.00"))
+    text = _dunning_pdf_text(DunningDisplayNames(person_name="Anna Müller", bank_iban=bank_iban), notice)
+    assert ("trotz Fälligkeit konnten wir für die nachfolgend aufgeführten Positionen leider keinen vollständigen "
+            "Zahlungseingang feststellen") in text
+    assert f"bis zum 24.04.2026 {payment_sentence}" in text
+    assert "Rückstand" in text and "Hauptforderung (Summe Rückstände) 700,00 EUR" in text
+    assert "März 2026 Kaltmiete 700,00 EUR 0,00 EUR 700,00 EUR" in text
+    assert "Ausstellungsdatum: 10.04.2026" in text and "Zahlungsfrist 24.04.2026" in text
+    for word in TRANSLITERATED_DUNNING_WORDS:
+        assert word not in text, word
+
+
+@pytest.mark.no_db
+def test_a_dunning_notice_for_a_reserve_share_names_it_with_an_umlaut():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    text = _dunning_pdf_text(DunningDisplayNames(person_name="Erika Meier"), _march_notice("RUECKLAGENANTEIL"))
+    assert "März 2026 Rücklagenanteil 700,00 EUR" in text and "Ruecklagenanteil" not in text
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("document", [name for name in RECIPIENT_DOCUMENTS if name != "annual_settlement"])
+def test_the_recipient_documents_carry_no_transliterated_spelling(document):
+    """The rendered text of every recipient document; the WEG annual statement waits for the change that owns it (#637)."""
+    import json
+    import re
+
+    words = json.loads((Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "transliteratedSpellings.json").read_text(encoding="utf-8"))
+    with pdfplumber.open(BytesIO(render_pdf(recipient_documents()[document]))) as pdf:
+        text = " ".join(" ".join((page.extract_text() or "").split()) for page in pdf.pages)
+    assert re.findall("|".join(words), text) == []
 
 
 @pytest.mark.no_db

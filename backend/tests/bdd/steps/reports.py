@@ -416,7 +416,7 @@ async def journey_five_csv(browser_world):
         if column == 2:
             assert {row[4]: row[5:] for row in rows if row[2] == 'Ausgaben'} == {
                 'Allgemeinstrom / Beleuchtung': ['UMLAGEFAEHIG', '600,00'],
-                'Gebaeudeversicherung': ['UMLAGEFAEHIG', '312,00'],
+                'Gebäudeversicherung': ['UMLAGEFAEHIG', '312,00'],
             }
             assert {row[2]: row[-1] for row in rows if row[2] in ('Ausgaben gesamt', 'Saldo')} == {
                 'Ausgaben gesamt': '912,00', 'Saldo': '13748,00',

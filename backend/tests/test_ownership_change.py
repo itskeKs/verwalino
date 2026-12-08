@@ -1007,7 +1007,7 @@ def owner_advances(page):
 @pytest.mark.parametrize("action", ["compute", "finalize"])
 @pytest.mark.parametrize("change,is_refusal", [
     ({"mea_share": "30"}, lambda detail: detail["code"] == "weg_co_owner_shares_mismatch"),  # 50 + 30 is neither 1 nor 100
-    ({"mea_share": None}, lambda detail: detail.startswith("Plan-Berechnung nicht moeglich")),  # another reason
+    ({"mea_share": None}, lambda detail: detail.startswith("Plan-Berechnung nicht möglich")),  # another reason
 ], ids=["shares-do-not-add-up", "share-missing"])
 async def test_a_refused_calculation_leaves_no_result_of_the_earlier_one(
     client_a_admin, ownership_world, action, change, is_refusal,

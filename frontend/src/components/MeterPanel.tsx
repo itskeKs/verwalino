@@ -152,7 +152,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
     {!listError && meters.length > 0 && <table className="data-table" aria-label="Zählerliste">
       <thead><tr><th>Zählernummer</th><th>Typ</th><th>Standort</th><th>Aktionen</th></tr></thead>
       <tbody>{meters.map(meter => <tr key={meter.id}>
-        <td>{meter.meter_number}</td><td>{meter.meter_type}</td><td>{meter.location || "–"}</td>
+        <td>{meter.meter_number}</td><td>{meter.meter_type}</td><td>{meter.location || "—"}</td>
         <td><button type="button" className="btn" disabled={saving} onClick={() => choose(meter)}>Verlauf anzeigen</button>
           {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("edit", meter)}>Zähler bearbeiten</button>}</td>
       </tr>)}</tbody>
@@ -165,7 +165,7 @@ function MeterPanelContent({ propertyId, unitId, canWrite }: MeterPanelProps) {
       {!historyLoading && !historyError && <>
         {readings.length === 0 ? <p>Keine Ablesungen vorhanden.</p> : <table className="data-table" aria-label="Ablesungen">
           <thead><tr><th>Ablesedatum</th><th>Zählerstand</th><th>Zeitraum</th></tr></thead>
-          <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td>{row.period ?? "–"}</td></tr>)}</tbody>
+          <tbody>{readings.map(row => <tr key={row.id}><td>{formatDate(row.reading_date)}</td><td>{display(row.value)}</td><td>{row.period ?? "—"}</td></tr>)}</tbody>
         </table>}
         {difference && <p role="status" aria-label="Verbrauch">{difference}</p>}
         {canWrite && <button type="button" className="btn" disabled={saving} onClick={() => open("reading")}>Stand erfassen</button>}

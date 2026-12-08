@@ -249,7 +249,7 @@ class EconomicPlanService:
                     reserve += amount
                 else:
                     planned.append({"category_id": str(category.id), "category_code": category.code,
-                        "label": category.label, "planned_amount": self._previous_money(format(amount, ".2f")),
+                        "label": category.display_label, "planned_amount": self._previous_money(format(amount, ".2f")),
                         "distribution_key": "MEA", "cost_group": category.cost_group})
             reserve_value = self._previous_money(format(reserve, ".2f"))
         basis = {"basis": "confirmed_current_service_period_gross_inclusive_days_half_up_cents",
@@ -560,7 +560,7 @@ class EconomicPlanService:
         except WegShareSumError as exc:
             raise await self._discard_result(plan, _share_sum_refusal(exc)) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise await self._discard_result(plan, f"Plan-Berechnung nicht moeglich: {exc}") from exc
+            raise await self._discard_result(plan, f"Plan-Berechnung nicht möglich: {exc}") from exc
         return inp, result
 
     async def _discard_result(self, plan: EconomicPlan, detail: str | dict) -> PlanCalculationRefused:

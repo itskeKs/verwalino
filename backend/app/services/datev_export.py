@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from app.core.rbac import ScopeCapability
 from app.core.tenant import AuthContext
+from app.models.cost_category import category_display_label
 from app.repositories.datev_export_repo import DatevExportRepository
 from app.services.authorization_service import AuthorizationService
 from app.services.financial_scope_service import FinancialScopeService
@@ -174,7 +175,7 @@ class DatevExportService:
         prop, selected, payments, costs, banks, categories = await self.load(property_id, start, end, scope_id)
         await self.require_export(prop.id, selected)
         return dict(banks=[dict(id=str(r.id), label=r.label) for r in banks],
-            categories=[dict(id=str(r.id), code=r.code, label=r.label) for r in categories],
+            categories=[dict(id=str(r.id), code=r.code, label=category_display_label(r.label)) for r in categories],
             payment_types=sorted({p.payment_type for p in payments}), **self.totals(payments, costs))
 
     async def preview(self, config: DatevRequest):

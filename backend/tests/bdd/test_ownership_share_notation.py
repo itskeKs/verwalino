@@ -124,20 +124,20 @@ async def open_unit(b, width):
     page, state = b.page, b.world.data["share"]
     await page.set_viewport_size({"width": width, "height": 900})
     await b.visit(f"/objekte/{state['property']['id']}/einheiten/{state['unit']['id']}")
-    heading = page.get_by_role("heading", name="Eigentuemer-Historie", exact=True)
+    heading = page.get_by_role("heading", name="Eigentümer-Historie", exact=True)
     await expect(heading).to_be_visible()
     return heading
 
 
 async def owner_form(b):
     page = b.page
-    return page.locator("form").filter(has=page.get_by_role("combobox", name="Eigentuemer *", exact=True))
+    return page.locator("form").filter(has=page.get_by_role("combobox", name="Eigentümer *", exact=True))
 
 
 async def save_owner(b, typed):
     form = await owner_form(b)
-    await b.select("Eigentuemer *", b.world.data["share"]["owner"]["id"], form)
-    await form.get_by_label("Gueltig ab *", exact=True).fill("2020-01-01")
+    await b.select("Eigentümer *", b.world.data["share"]["owner"]["id"], form)
+    await form.get_by_label("Gültig ab *", exact=True).fill("2020-01-01")
     await form.get_by_label("MEA-Anteil", exact=True).fill(typed)
     await button(form, "Speichern").click()
 

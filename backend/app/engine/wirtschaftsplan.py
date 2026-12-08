@@ -193,7 +193,7 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
                 total_amount=amt,
                 distribution_base_total=weight_sum,
                 note=(
-                    "nicht umlagefaehig"
+                    "nicht umlagefähig"
                     if pc.cost_group == COST_GROUP_NICHT_UMLAGEFAEHIG
                     else ""
                 ),
@@ -206,13 +206,13 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
         planned_lines.append(
             ResultLine(
                 line_type="RESERVE_CONTRIBUTION",
-                label="Zufuehrung Erhaltungsruecklage",
+                label="Zuführung Erhaltungsrücklage",
                 amount=reserve_contribution,
                 sort_order=sort_order,
                 distribution_key="MEA",
                 total_amount=reserve_contribution,
                 distribution_base_total=weight_sum,
-                note="Vermoegensbildung (keine Kostenumlage)",
+                note="Vermögensbildung (keine Kostenumlage)",
             )
         )
 

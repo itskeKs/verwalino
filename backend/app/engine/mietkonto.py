@@ -525,7 +525,7 @@ class OpenItem:
     """The DERIVED saldo per (period, type, optional due date) -- m6 section 1.4 / 3.
 
     open = Soll - zugeordnetes Ist.
-      open > 0 -> Rueckstand (owes); open < 0 -> Guthaben; 0 -> ausgeglichen.
+      open > 0 -> Rückstand (owes); open < 0 -> Guthaben; 0 -> ausgeglichen.
     On a lease the Ist of a position includes what the surplus of another position of the same calendar year and
     payment type settled on it (`_set_off_surplus`, #806); the sum of Ist over those positions stays what was paid.
     NOT persisted (ADR-0009): purely computed and returned read-only.

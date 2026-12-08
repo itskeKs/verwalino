@@ -20,6 +20,7 @@ import { MeldungenLink } from "./meldungen/MeldungenLink";
 import { Label } from "./ui/label";
 import { changePassword } from "../api/endpoints";
 import { ApiError } from "../api/client";
+import { roleLabel } from "../lib/roles";
 
 interface Props {
   onToggleSidebar: () => void;
@@ -103,7 +104,7 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
       {session && (
         <div className="topbar-actions">
           <span className="hidden rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground sm:inline">
-            {roleLabelDe(session.role)}
+            {roleLabel(session.role)}
           </span>
           <MeldungenLink />
           <Link to="/einstellungen" className="topbar-settings" aria-label="Einstellungen"><Settings aria-hidden="true" /><span>Einstellungen</span></Link>
@@ -186,24 +187,11 @@ export function Topbar({ onToggleSidebar, navigationOpen = false, navigationButt
               Abbrechen
             </Button>
             <Button onClick={handlePasswordChange} disabled={loading}>
-              {loading ? "Speichern..." : "Passwort ändern"}
+              {loading ? "Speichern…" : "Passwort ändern"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </header>
   );
-}
-
-function roleLabelDe(role: string): string {
-  switch (role) {
-    case "OWNER_ADMIN":
-      return "Administrator";
-    case "CLERK":
-      return "Sachbearbeiter:in";
-    case "READ_ONLY":
-      return "Nur-Lesen";
-    default:
-      return role;
-  }
 }

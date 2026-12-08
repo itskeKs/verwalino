@@ -346,7 +346,7 @@ async function selectLabel(scope, label, optionLabel) {
     });
     for (const [label, value] of [
       ['Soll gesamt', `${total} EUR`], ['Ist gesamt', '0.00 EUR'],
-      ['Saldo', `${total} EUR (Rueckstand)`],
+      ['Saldo', `${total} EUR (Rückstand)`],
     ]) await exactCells(summary.getByRole('row').filter({
       has: page.getByRole('cell', { name: label, exact: true }),
     }), [label, value]);

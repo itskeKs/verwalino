@@ -100,7 +100,7 @@ export function ResolutionRegisterPage() {
 
   function getPropertyName(propertyId: string): string {
     const prop = properties.find((p) => p.id === propertyId);
-    return prop ? prop.name : "-";
+    return prop ? prop.name : "—";
   }
 
   // --- Challenge annotation inline edit ---
@@ -223,7 +223,7 @@ export function ResolutionRegisterPage() {
           anzuzeigen.
         </p>
       ) : loading ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : entries.length === 0 ? (
         <p className="empty-hint">
           Keine Einträge in der Beschluss-Sammlung für{" "}
@@ -261,7 +261,7 @@ export function ResolutionRegisterPage() {
                     </td>
                     <td>{formatDate(entry.resolution_date)}</td>
                     <td>{formatDate(entry.entry_date)}</td>
-                    <td>{entry.location || "-"}</td>
+                    <td>{entry.location || "—"}</td>
                     <td style={{ whiteSpace: "pre-wrap" }}>
                       {entry.wording}
                       {(entry.special_levies ?? []).map(levy => <p key={levy.id}><Link to={`/sonderumlagen?property_id=${encodeURIComponent(entry.property_id)}&accounting_scope_id=${encodeURIComponent(levy.accounting_scope_id)}#sonderumlage-${levy.id}`}>Sonderumlage {formatMoney(centsFromDecimal(levy.amount))}, fällig {formatDate(levy.due_date)}</Link></p>)}
@@ -296,7 +296,7 @@ export function ResolutionRegisterPage() {
                               disabled={annotationSaving}
                             >
                               {annotationSaving
-                                ? "..."
+                                ? "…"
                                 : "Speichern"}
                             </button>
                             <button

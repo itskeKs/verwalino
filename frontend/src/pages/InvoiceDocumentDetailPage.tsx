@@ -273,7 +273,7 @@ export function InvoiceDocumentDetailPage() {
     }
   }
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (error && !doc) return <p className="error-text">{error}</p>;
   if (!doc) return <p className="error-text">Beleg nicht gefunden.</p>;
 
@@ -355,7 +355,7 @@ export function InvoiceDocumentDetailPage() {
           <tbody>
             <tr>
               <td>Dateiname</td>
-              <td>{doc.original_filename ?? "-"}</td>
+              <td>{doc.original_filename ?? "—"}</td>
             </tr>
             <tr>
               <td>MIME-Typ</td>
@@ -380,7 +380,7 @@ export function InvoiceDocumentDetailPage() {
             <tr>
               <td>Ketten-Root</td>
               <td>
-                <code>{doc.chain_root_id.slice(0, 12)}...</code>
+                <code>{doc.chain_root_id.slice(0, 12)}…</code>
               </td>
             </tr>
             {doc.supersedes_id && (
@@ -601,7 +601,7 @@ export function InvoiceDocumentDetailPage() {
               onClick={() => handleVersionUpload(correctionId)}
               disabled={actionLoading}
             >
-              {actionLoading ? "Hochladen..." : "Version erstellen"}
+              {actionLoading ? "Hochladen…" : "Version erstellen"}
             </button>
           </div>
         )}
@@ -789,7 +789,7 @@ export function InvoiceDocumentDetailPage() {
                 className="btn btn--primary"
                 disabled={actionLoading}
               >
-                {actionLoading ? "Erstellen..." : "Entwurf erstellen"}
+                {actionLoading ? "Erstellen…" : "Entwurf erstellen"}
               </button>
               <button
                 type="button"

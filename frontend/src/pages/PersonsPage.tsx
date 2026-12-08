@@ -185,7 +185,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
               />
             </label>
             <label>
-              Strasse
+              Straße
               <input
                 type="text"
                 value={form.street}
@@ -239,7 +239,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
 
             <div className="form-actions">
               <button type="submit" className="btn btn--primary" disabled={saving}>
-                {saving ? "Speichern..." : "Speichern"}
+                {saving ? "Speichern…" : "Speichern"}
               </button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>
                 Abbrechen
@@ -251,7 +251,7 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
 
       {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
       {loading && persons.length === 0 ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : persons.length === 0 ? (
         !(error || page.error) && <p className="empty-hint">Keine Personen vorhanden.</p>
       ) : (
@@ -275,10 +275,10 @@ function Persons({ page }: { page: ReturnType<typeof usePagedList<Person>> }) {
                       {p.first_name} {p.last_name}
                     </Link>
                   </td>
-                  <td>{p.company_name ?? "-"}</td>
-                  <td>{p.email ?? "-"}</td>
-                  <td>{p.phone ?? "-"}</td>
-                  <td>{[p.zip_code, p.city].filter(Boolean).join(" ") || "-"}</td>
+                  <td>{p.company_name ?? "—"}</td>
+                  <td>{p.email ?? "—"}</td>
+                  <td>{p.phone ?? "—"}</td>
+                  <td>{[p.zip_code, p.city].filter(Boolean).join(" ") || "—"}</td>
                   <td>
                     {canWrite && <button className="btn btn--small" disabled={!p.can_prepare} onClick={() => openEdit(p)}>
                       Bearbeiten

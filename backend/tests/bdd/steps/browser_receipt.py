@@ -161,10 +161,10 @@ async def upload_new_version(browser_world):
 
 
 async def _linked_receipts(browser_world, cost_id: str):
-    """The rows of „Verknuepfte Belege“ on the cost item: file name, version and status of each."""
+    """The rows of „Verknüpfte Belege“ on the cost item: file name, version and status of each."""
     page = browser_world.page
     await browser_world.visit(f"/kosten/{cost_id}")
-    card = page.locator(".card").filter(has=page.get_by_role("heading", name="Verknuepfte Belege", exact=True))
+    card = page.locator(".card").filter(has=page.get_by_role("heading", name="Verknüpfte Belege", exact=True))
     rows = card.locator("tbody tr")
     await rows.first.wait_for()
     return [[(await cell.inner_text()).strip() for cell in await row.locator("td").all()][:3] for row in await rows.all()]

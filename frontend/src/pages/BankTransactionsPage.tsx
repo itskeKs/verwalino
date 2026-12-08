@@ -266,7 +266,7 @@ function AccountTransactions({ id }: { id: string }) {
           <div className="paged-table"><table className="data-table">
             <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Importstatus</th></tr></thead>
             <tbody>{preview.transactions.map((item, index) => <tr key={`${item.import_hash}:${index}`}>
-              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "–"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "–"}</td><td>{item.purpose ?? "–"}</td><td>{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
+              <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{item.is_duplicate ? "Dublette" : "Neu"}</td>
             </tr>)}</tbody>
           </table></div>
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void runImport(false)}>Übernehmen</button>
@@ -297,7 +297,7 @@ function AccountTransactions({ id }: { id: string }) {
         <table className="data-table">
           <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Status</th><th>Vorschläge / Aktionen</th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id}>
-            <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "–"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "–"}</td><td>{item.purpose ?? "–"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
+            <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "—"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "—"}</td><td>{item.purpose ?? "—"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
             <td>{(item.suggestions ?? []).map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} unitNumbers={unitNumbers} />)}
               {canWrite && item.status === "NEU" && <div className="form-actions">
                 {(item.suggestions ?? []).length > 0 && <button className="btn" disabled={mutating} onClick={() => acceptSuggestion(item)}>Vorschlag übernehmen</button>}
@@ -499,7 +499,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
         ...(item.payment_type === "RUECKLAGENENTNAHME" ? { reserve_cost_entry_id: item.reserve_cost_entry_id, reserve_register_entry_id: item.reserve_register_entry_id } : lease ? { lease_agreement_id: lease.id, tenant_profile_id: lease.tenant_profile_id } : { owner_profile_id: owner!.id, ...(unit ? { unit_id: unit } : {}) }),
         ...(item.note.trim() ? { note: item.note.trim() } : {}),
       };
-      if (!validLine(line)) { setValidation({ message: "Bitte Zahlungsart, Ziel und gültige Periode prüfen." }); return; }
+      if (!validLine(line)) { setValidation({ message: "Bitte Zahlungstyp, Ziel und gültige Periode prüfen." }); return; }
       lines.push(line);
     }
     if (!coversTransaction(lines, transaction.amount)) { setValidation({ message: "Die Summe der positiven Splitbeträge muss den Umsatz vollständig abdecken." }); return; }
@@ -551,7 +551,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
         <fieldset className="contents min-w-0" disabled={busy || !targets}>
           {rows.map((item, index) => <fieldset key={item.key} className={`card form-grid form-full-width min-w-0 ${item.payment_type === 'RUECKLAGENENTNAHME' ? 'reserve-payment-form' : ''}`}>
             <legend>Splitzeile {index + 1}</legend>
-            <label className="min-w-0">Zahlungsart<select aria-label="Zahlungsart" value={item.payment_type} onChange={event => {
+            <label className="min-w-0">Zahlungstyp<select aria-label="Zahlungstyp" value={item.payment_type} onChange={event => {
               const payment_type = event.target.value as BankAssignmentLine["payment_type"];
               const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : item.targetKind;
               update(item.key, { payment_type, targetKind, target: targetKind === item.targetKind ? item.target : "", unit: targetKind === item.targetKind ? item.unit : undefined });

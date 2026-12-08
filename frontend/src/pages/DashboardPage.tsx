@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { formatDate } from "../lib/format";
+import { ROLE_LABELS } from "../lib/roles";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -298,7 +299,7 @@ function DashboardContent() {
 
       {session?.role === "READ_ONLY" && (
         <p className="text-xs text-muted-foreground">
-          Hinweis: Sie sind im Nur-Lesen-Modus angemeldet.
+          Hinweis: Sie sind als „{ROLE_LABELS.READ_ONLY}“ angemeldet und können Daten nur ansehen.
         </p>
       )}
     </div>

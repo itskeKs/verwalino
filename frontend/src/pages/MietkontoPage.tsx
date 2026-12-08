@@ -112,7 +112,7 @@ export function MietkontoPage() {
     const person = persons.find((p) => p.id === personId);
     if (!person) return "-";
     const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "-";
+    return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getLeaseLabel(lease: LeaseRecord): string {
@@ -127,7 +127,7 @@ export function MietkontoPage() {
 
   function getOwnerName(ownerProfileId: string): string {
     const profile = ownerProfiles.find((op) => op.id === ownerProfileId);
-    return profile ? getPersonName(profile.person_id) : "-";
+    return profile ? getPersonName(profile.person_id) : "—";
   }
 
   // The units whose Hausgeld account exists: the units of WEG objects, listed as "<WEG-Objekt> · Einheit <Nummer>".
@@ -228,7 +228,7 @@ export function MietkontoPage() {
     </p>
   );
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
 
   return (
     <div>
@@ -355,7 +355,7 @@ export function MietkontoPage() {
               onClick={handleQuery}
               disabled={querying}
             >
-              {querying ? "Laden..." : "Abrufen"}
+              {querying ? "Laden…" : "Abrufen"}
             </button>
           </div>
         </fieldset>
@@ -447,7 +447,7 @@ export function MietkontoPage() {
                       <td>
                         <span>{item.period_year
                           ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
-                          : "-"}</span>
+                          : "—"}</span>
                         {"is_due" in item && <span className="block text-xs text-muted-foreground">
                           {Number(item.open_amount) === 0 ? "ausgeglichen" : item.is_due ? "fällig" : "noch nicht fällig"}
                         </span>}

@@ -237,17 +237,17 @@ export function PaymentsPage() {
     const person = persons.find((p) => p.id === personId);
     if (!person) return "-";
     const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "-";
+    return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getCounterpartyName(payment: Payment): string {
     if (payment.tenant_profile_id) {
       const tp = tenantProfiles.find((t) => t.id === payment.tenant_profile_id);
-      return tp ? getPersonName(tp.person_id) : "-";
+      return tp ? getPersonName(tp.person_id) : "—";
     }
     if (payment.owner_profile_id) {
       const op = ownerProfiles.find((o) => o.id === payment.owner_profile_id);
-      return op ? getPersonName(op.person_id) : "-";
+      return op ? getPersonName(op.person_id) : "—";
     }
     return "-";
   }
@@ -566,7 +566,7 @@ export function PaymentsPage() {
                     period_year: e.target.value ? parseInt(e.target.value, 10) : null,
                   })
                 }
-                placeholder="z.B. 2025"
+                placeholder="z. B. 2025"
               />
             </label>
             <label>
@@ -605,7 +605,7 @@ export function PaymentsPage() {
                 className="btn btn--primary"
                 disabled={saving}
               >
-                {saving ? "Anlegen..." : "Anlegen"}
+                {saving ? "Anlegen…" : "Anlegen"}
               </button>
               <button
                 type="button"
@@ -620,7 +620,7 @@ export function PaymentsPage() {
       )}
 
       {loading || loaded?.key !== queryKey ? (
-        <p>{error ? "Liste nicht verfügbar." : "Lade..."}</p>
+        <p>{error ? "Liste nicht verfügbar." : "Lade…"}</p>
       ) : payments.length === 0 ? (
         <p className="empty-hint">Keine Zahlungen vorhanden.</p>
       ) : (
@@ -687,7 +687,7 @@ export function PaymentsPage() {
                     <td>
                       {p.period_year
                         ? `${p.period_year}${p.period_month ? "/" + String(p.period_month).padStart(2, "0") : ""}`
-                        : "-"}
+                        : "—"}
                     </td>
                     <td>
                       <span className={`badge ${STATUS_CSS[p.status] ?? ""}`}>

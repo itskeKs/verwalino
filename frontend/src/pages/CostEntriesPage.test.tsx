@@ -22,15 +22,15 @@ import {
 describe("costVocabulary", () => {
   describe("apportionability labels", () => {
     it("has entries for full, partial, none", () => {
-      expect(APPORTIONABILITY_LABELS.full).toBe("Voll umlagefaehig");
-      expect(APPORTIONABILITY_LABELS.partial).toBe("Teilweise umlagefaehig");
-      expect(APPORTIONABILITY_LABELS.none).toBe("Nicht umlagefaehig");
+      expect(APPORTIONABILITY_LABELS.full).toBe("Voll umlagefähig");
+      expect(APPORTIONABILITY_LABELS.partial).toBe("Teilweise umlagefähig");
+      expect(APPORTIONABILITY_LABELS.none).toBe("Nicht umlagefähig");
     });
 
     it("has entries for additional DB values", () => {
-      expect(APPORTIONABILITY_LABELS.extern_pruefen).toBe("Umlagefaehig extern pruefen");
-      expect(APPORTIONABILITY_LABELS.gemischt_pruefen).toBe("Gemischt pruefen");
-      expect(APPORTIONABILITY_LABELS.manuell_pruefen).toBe("Manuell pruefen");
+      expect(APPORTIONABILITY_LABELS.extern_pruefen).toBe("Umlagefähig extern prüfen");
+      expect(APPORTIONABILITY_LABELS.gemischt_pruefen).toBe("Gemischt prüfen");
+      expect(APPORTIONABILITY_LABELS.manuell_pruefen).toBe("Manuell prüfen");
     });
   });
 
@@ -74,8 +74,8 @@ describe("costVocabulary", () => {
     it("has entries for all keys", () => {
       expect(DISTRIBUTION_KEY_LABELS[""]).toBe("(kein)");
       expect(DISTRIBUTION_KEY_LABELS.MEA).toBe("MEA");
-      expect(DISTRIBUTION_KEY_LABELS.AREA).toBe("Flaeche");
-      expect(DISTRIBUTION_KEY_LABELS.HEATED_AREA).toBe("Beheizte Flaeche");
+      expect(DISTRIBUTION_KEY_LABELS.AREA).toBe("Fläche");
+      expect(DISTRIBUTION_KEY_LABELS.HEATED_AREA).toBe("Beheizte Fläche");
       expect(DISTRIBUTION_KEY_LABELS.UNIT_COUNT).toBe("Einheiten");
       expect(DISTRIBUTION_KEY_LABELS.PERSON_COUNT).toBe("Personen");
       expect(DISTRIBUTION_KEY_LABELS.CONSUMPTION).toBe("Verbrauch");
@@ -480,14 +480,14 @@ describe("German cost money inputs", () => {
   const writes = () => fetchMock.mock.calls.filter(([, options]) => options?.method === "POST");
   it("sends canonical strings for comma and grouped cost inputs and retains optional zeros", async () => {
     await form();
-    for (const [label, value] of [["USt-Betrag", "0,00"], ["USt-Satz (%)", "19,00"], ["Umlagefaehiger Betrag (Mieter)", "2.250,00"]]) {
+    for (const [label, value] of [["USt-Betrag", "0,00"], ["USt-Satz (%)", "19,00"], ["Umlagefähiger Betrag (Mieter)", "2.250,00"]]) {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     }
     fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(JSON.parse(writes()[0][1].body)).toMatchObject({ gross_amount: "60.00", vat_amount: "0.00", vat_rate: "19.00", apportionable_tenant_amount: "2250.00" });
   });
-  it.each(["Bruttobetrag *", "USt-Betrag", "USt-Satz (%)", "Umlagefaehiger Betrag (Mieter)"])("blocks invalid %s with a German field error", async label => {
+  it.each(["Bruttobetrag *", "USt-Betrag", "USt-Satz (%)", "Umlagefähiger Betrag (Mieter)"])("blocks invalid %s with a German field error", async label => {
     await form();
     const input = screen.getByLabelText(label);
     fireEvent.change(input, { target: { value: "abc" } });

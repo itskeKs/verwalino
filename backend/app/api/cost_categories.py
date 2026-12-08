@@ -47,7 +47,7 @@ def _to_out(c: CostCategory) -> CostCategoryOut:
         id=str(c.id),
         plan_version=c.plan_version,
         code=c.code,
-        label=c.label,
+        label=c.display_label,
         cost_group=c.cost_group,
         tenant_apportionability_default=c.tenant_apportionability_default,
         owner_billing_relevant_default=c.owner_billing_relevant_default,

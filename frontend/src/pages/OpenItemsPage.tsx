@@ -89,12 +89,12 @@ export function OpenItemsPage() {
     const person = persons.find((p) => p.id === personId);
     if (!person) return "-";
     const parts = [person.first_name, person.last_name].filter(Boolean);
-    return parts.length > 0 ? parts.join(" ") : "-";
+    return parts.length > 0 ? parts.join(" ") : "—";
   }
 
   function getTenantName(tenantProfileId: string): string {
     const tp = tenantProfiles.find((t) => t.id === tenantProfileId);
-    return tp ? getPersonName(tp.person_id) : "-";
+    return tp ? getPersonName(tp.person_id) : "—";
   }
 
   function getUnitLabel(unitId: string): string {
@@ -135,7 +135,7 @@ export function OpenItemsPage() {
     }
   }
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
 
   return (
     <div>
@@ -172,7 +172,7 @@ export function OpenItemsPage() {
               onClick={handleLoadAll}
               disabled={querying}
             >
-              {querying ? "Laden..." : "Offene Posten laden"}
+              {querying ? "Laden…" : "Offene Posten laden"}
             </button>
           </div>
         </fieldset>
@@ -248,7 +248,7 @@ export function OpenItemsPage() {
                       <td>
                         {item.period_year
                           ? `${item.period_year}${item.period_month ? "/" + String(item.period_month).padStart(2, "0") : ""}`
-                          : "-"}
+                          : "—"}
                       </td>
                       <td>
                         {PAYMENT_TYPE_LABELS[item.payment_type] ?? item.payment_type}

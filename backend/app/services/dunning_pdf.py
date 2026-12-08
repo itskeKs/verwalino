@@ -77,14 +77,14 @@ _TYPE_LABELS = {
     "NK_VORAUSZAHLUNG": "Betriebskosten-Vorauszahlung",
     "HK_VORAUSZAHLUNG": "Heizkosten-Vorauszahlung",
     "HAUSGELD_VORSCHUSS": "Hausgeldvorschuss",
-    "RUECKLAGENANTEIL": "Ruecklagenanteil",
+    "RUECKLAGENANTEIL": "Rücklagenanteil",
     "SONDERZAHLUNG": "Sonderzahlung",
     "NACHZAHLUNG": "Nachzahlung",
     "KAUTION": "Kaution",
 }
 
 _MONTH_NAMES = {
-    1: "Januar", 2: "Februar", 3: "Maerz", 4: "April",
+    1: "Januar", 2: "Februar", 3: "März", 4: "April",
     5: "Mai", 6: "Juni", 7: "Juli", 8: "August",
     9: "September", 10: "Oktober", 11: "November", 12: "Dezember",
 }
@@ -160,7 +160,7 @@ def build_dunning_html(
     # Summary rows
     summary_rows = [
         f"<tr class='summary'>"
-        f"<td colspan='4'>Hauptforderung (Summe Rueckstaende)</td>"
+        f"<td colspan='4'>Hauptforderung (Summe Rückstände)</td>"
         f"<td class='num'>{_eur(notice.principal_amount)}</td>"
         f"</tr>"
     ]
@@ -170,7 +170,7 @@ def build_dunning_html(
         notice.included_items and notice.included_items[0].get(NOTICE_FORMAT_KEY) == SEGMENTED_NOTICE_FORMAT
     )
     if new_format or (notice.fee_amount and notice.fee_amount > 0):
-        fee_label = "Mahngebühr" if new_format else "Mahngebuehr"
+        fee_label = "Mahngebühr"
         resolved = fee_resolved_on(notice)
         fee_title = (f"{fee_label} (Beschluss vom {resolved.strftime('%d.%m.%Y')})" if resolved is not None
                      else f"{fee_label} (Stufe {notice.level})")
@@ -253,13 +253,13 @@ def build_dunning_html(
     # established generic wording stays (previously issued notices).
     if dn.bank_iban and dn.bank_iban.strip():
         payment_sentence = """auf das folgende Konto
-    zu ueberweisen:"""
+    zu überweisen:"""
         destination_block = f"""<table class="meta">
     <tr><td class="label">IBAN</td><td><strong>{_esc(dn.bank_iban)}</strong></td></tr>{f"<tr><td class='label'>BIC</td><td>{_esc(dn.bank_bic)}</td></tr>" if dn.bank_bic else ""}{f"<tr><td class='label'>Bank</td><td>{_esc(dn.bank_name)}</td></tr>" if dn.bank_name else ""}
   </table>"""
     else:
         payment_sentence = """auf unser Konto
-    zu ueberweisen."""
+    zu überweisen."""
         destination_block = ""
     # After the body text: nothing for legacy notices (byte-identical
     # rendering), the destination table for new ones.
@@ -296,8 +296,8 @@ def build_dunning_html(
 
   <div class="body-text">
     Sehr geehrte/r {_esc(dn.person_name)},<br/><br/>
-    trotz Faelligkeit konnten wir fuer die nachfolgend aufgefuehrten
-    Positionen leider keinen vollstaendigen Zahlungseingang feststellen.
+    trotz Fälligkeit konnten wir für die nachfolgend aufgeführten
+    Positionen leider keinen vollständigen Zahlungseingang feststellen.
     Wir bitten Sie, den ausstehenden Betrag bis zum
     <strong>{notice.due_date.strftime('%d.%m.%Y')}</strong> {payment_sentence}
   </div>
@@ -309,7 +309,7 @@ def build_dunning_html(
         <th>Art</th>
         <th class="num">Soll</th>
         <th class="num">Gezahlt</th>
-        <th class="num">Rueckstand</th>
+        <th class="num">Rückstand</th>
       </tr>
     </thead>
     <tbody>

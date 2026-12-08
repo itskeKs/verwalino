@@ -53,6 +53,12 @@ it("loads nothing while closed, requires explicit input and creates only the sel
   });
   expect(screen.getByText(/nicht ausgestellt/)).toBeInTheDocument();
 });
+it.each([[1, "1 geeigneter Rückstand oberhalb des Mindestbetrags."], [4, "4 geeignete Rückstände oberhalb des Mindestbetrags."]])(
+  "counts %i suitable arrears in the right number", async (count, line) => {
+    vi.spyOn(api, "post").mockImplementation(async url => url.endsWith("preview") ? { candidates: candidates.slice(0, count), source_digest: "digest" } : []);
+    show(); await prepare();
+    expect(screen.getByText(line)).toBeInTheDocument();
+  });
 it("invalidates the entire preview on edits, scope and inherited period changes", async () => {
   const view = show(); await prepare(); selectThree();
   fireEvent.change(screen.getByLabelText("Karenztage"), { target: { value: "2" } });
