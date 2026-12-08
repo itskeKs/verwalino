@@ -363,6 +363,17 @@ and before the payment (the composite key of the payment, so the unit must belon
 and a Storno must name the unit of the payment it reverses: an archived pair whose units differ is refused
 with `IMPORT_PAYMENT_REVERSAL_CHAIN` and nothing is written.
 
+The unit must also fit the payment, by the rule that creating, editing and booking a payment apply (#1154), read from the
+archive before any row is inserted: the payment is an owner's (`HAUSGELD_VORSCHUSS`, `RUECKLAGENANTEIL`, `SONDERZAHLUNG` or a
+`NACHZAHLUNG` that has an owner), the unit belongs to the payment's property, and the payer holds or held the unit at any time
+(an archived ownership row of that owner and unit that is not corrected; no date decides, so a seller's ended row counts). A
+payment of any status that names a unit, a Storno included, is checked; a payment that names none never is. An archive with a
+payment that fails is refused with **422**, code `IMPORT_PAYMENT_UNIT_REFUSED`, entity `payment`, the source IDs of the
+payments that share the first reason (the alphabetically first code of `payment_unit_not_allowed`,
+`payment_unit_not_owned`, `payment_unit_wrong_property`) and the German sentence of that reason; nothing is written, also
+not the payments that are sound. A unit that is not in the archive, or that belongs to another property than the payment, is
+still reported first as a missing dependency (the composite key).
+
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
 administrator's act, and the archived actor stays the actor. The restored domain

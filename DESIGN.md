@@ -662,7 +662,7 @@ counterparty when the payment names a unit, a Storno included; a payment that na
 server appears verbatim in the error line the form and the dialog already have, and the inputs stay: „Der Zahler war nie Eigentümer
 dieser Einheit.“ (a unit the payer never held), „Die Einheit gehört nicht zum Objekt dieser Zahlung.“ (a unit of another property) and
 „Für diesen Zahlungstyp kann keine Einheit angegeben werden.“ (a type without an owner claim); the select itself does not offer such a
-unit, so the refusals answer a request that bypasses the page.
+unit, so the refusals answer a request that bypasses the page. The same sentences answer „Buchen“ on the page of a draft whose stored unit its payer never held (#1154), in the action error line that page already has; nothing is booked.
 
 | The unit of an owner payment | 1280 px | 360 px |
 |---|---|---|
