@@ -12,6 +12,7 @@ import { ApiError } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { AttachmentsPanel } from "../components/AttachmentsPanel";
 import { MeterPanel } from "../components/MeterPanel";
+import { WegDunningFees } from "../components/WegDunningFees";
 import { assignsOwners, ownershipEntryPath } from "../lib/ownershipEntry";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
@@ -262,6 +263,10 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
           </tbody>
         </table>
       </div>
+
+      {(property.management_type === "WEG" || property.management_type === "MISCH") && (
+        <WegDunningFees propertyId={property.id} canEdit={session?.role === "OWNER_ADMIN"} />
+      )}
 
       {isWrite && showMea && property.mea_scale_status === "LEGACY_UNCONFIRMED" && (
         <div className="card" style={{ marginBottom: "1.5rem" }}>

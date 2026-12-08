@@ -631,6 +631,7 @@ former-owner access path; only the operator can retrieve them during retention.
 | Saved originals (including attachments/issued letters), registry entries | Retain unchanged with original bytes; existing immutable-original guards stay in place |
 | Audit, immutable source/security/allocation/computation evidence, resolution register | Retain unchanged; no privilege or trigger bypass for erasure |
 | Required parent/profile/lease/ownership/property/bank dependencies | Preserve structural rows/FKs through the latest dependent deadline; only voucher ancestry binds a person's readable fields |
+| Imported bank lines that a retained record needs | Keep counterparty name, IBAN and purpose unchanged, readable for the operator only, through the line's retention end; a line whose retention end lies before the day of the run is scrubbed to `Gelöscht` ([details](#retained-imported-bank-dependencies)) |
 | Persons without a binding or with every known binding expired | Preserve IDs/structural references; neutralize all ADR-0012 contact/address/bank fields and mark anonymized |
 | Users and organization label | Preserve account IDs for audit references; neutralize contacts/credentials, deactivate everyone and neutralize the organization label |
 | Mutable retained configuration text | Replace with `Gelöscht` or empty JSON; keep IDs/FKs, and replace assignment stable keys with `Gelöscht <row UUID>` to preserve uniqueness |
@@ -699,11 +700,13 @@ The following mutable retained fields are scrubbed. Hash verification excludes
 these intended changes and their derived search vectors; other retained content
 still has to match its pre-erasure hash, except for the personal event/receipt
 payload changes described below, which are checked against the expected scrubbed
-row instead.
+row instead. The one exception to the scrub is a bank line that a retained record
+still needs on the day of the run: its three columns stay unchanged and its hash
+covers them ([details](#retained-imported-bank-dependencies)).
 
 | Table | Scrubbed columns |
 | --- | --- |
-| `bank_transaction` | `counterparty_name`, `counterparty_iban`, `purpose` |
+| `bank_transaction` | `counterparty_name`, `counterparty_iban`, `purpose` (not for a line whose retention end is on or after the day of the run) |
 | `tenant_profile`, `lease_agreement`, `owner_profile` | `notes` |
 | `vendor` | `notes`, `tax_id`, `vat_id` |
 | `owners_meeting` | `protocol_text`, `invitation_text` |
@@ -757,12 +760,28 @@ rows. Its account remains a required parent. Unreferenced lines are erased.
 The existing composite `ON DELETE RESTRICT` FK keeps organization, account and
 line coherent. Erasure neither clears a payment's bank reference nor rewrites a
 payment or scope binding. Their bytes and hashes stay unchanged; bank IDs,
-dates, amounts, status and `import_hash` also stay unchanged. Bank free-text
-fields in the scrub table above become `Gelöscht`, even for counterparties absent
-from person master data or still bound to an unexpired voucher. This uses the
-existing mutable-field and entity-payload
-scrubber; these fields are not frozen voucher content. The refusal “Imported
-payment draft follows retained bank movement” remains accurate.
+dates, amounts, status and `import_hash` also stay unchanged. The refusal
+“Imported payment draft follows retained bank movement” remains accurate.
+
+**Counterparty name, IBAN and purpose** follow the owner decision of 2026-11-08
+on #419 (implemented by #1056, no migration), the same treatment as a person bound
+by a booking ([ADR-0012](../adr/0012-gdpr-erasure-vs-gobd-retention.md)). The
+retention plan names for every retained line the latest retention end of the
+records that need it (a booking, a draft bound by an immutable scope binding, a
+confirmed cost, the Storno that requires a reversed original). A line whose end is
+**on or after the day of the run** keeps the three columns unchanged: no byte of the
+row is written, a `NULL` stays `NULL`, and the retained-record hash of the line
+covers the three columns, so a rewrite during the run refuses it with “Retained
+record changed during erasure” and rolls everything back. The retained line is as
+unreachable as every retained row: the former owner has no session, and only the
+operator reads it through the migrator connection, by the keys recorded in
+`organization_deletion.retention`. A line whose end lies **before the day of the
+run** is still returned by the plan, because the expired voucher that needs it
+still exists, and has its three columns replaced by `Gelöscht`, also where a value
+was `NULL`; its hash leaves them out. Unreferenced lines are deleted. Nothing
+overwrites a kept line after its end: expiry does not purge (ADR-0012 §5, trigger
+open). The text copies in audit payloads are scrubbed as before (out of scope of
+#1056).
 
 The property's own bank account is an existing structural dependency and stays
 byte-for-byte unchanged, including IBAN/BIC, label and bank name. Its existing
@@ -803,17 +822,28 @@ No payment or scope-binding guard changes.
    ahead instead of waiting; do not alter the stored deadline or database clock.
 5. Inspect only the recorded UUIDs as the operator: the booked payment and its
    hash are identical; its bank line exists in the same organization/account,
-   with unchanged amount/dates/status/import hash. All three counterparty/purpose
-   fields are `Gelöscht`; the own-account row is unchanged. The unassigned
+   byte for byte as before: `Unregistered Payer`, `DE89370400440532013000` and
+   `Private rent reference` are still readable (a booking of 2026 is retained to
+   2034-12-31); the own-account row is unchanged. The unassigned
    15.00 line is absent. The second organization's bank/account rows, including
    its unassigned line, are byte-for-byte unchanged. The former first owner
-   receives 401 from `/api/auth/session`.
+   receives 401 from `/api/auth/session` and from `GET /api/bank-transactions`.
 6. For the draft variant, use a reviewed WEG account scope, import an outgoing
    1200.00 line and assign `RUECKLAGENENTNAHME` without payout evidence. The
    scope-bound draft and its immutable binding survive unchanged; its bank
-   line undergoes the same scrubbing and its own-account row remains unchanged.
+   line keeps its text too (retained to the binding's end) and its own-account
+   row remains unchanged.
    An unscoped unsupported payout draft and its otherwise unneeded bank line are
    erased instead.
+7. For the end of the retention, import a line with value date 2016 and assign it
+   to a lease valid since 2016: its booking was retained to 2024-12-31, so after
+   the run its three fields read `Gelöscht` while amount, dates, status and import
+   hash are unchanged. Reverse such a booking in 2026 first: the Storno runs to
+   2034-12-31 and requires its original, so the line keeps its text. An
+   acceptance instance runs the operator step with
+   `scripts/acceptance-env.sh erase-organization <name>`, which executes the run
+   eight days ahead; the retained text is then read by the operator in the test
+   database, never through the product.
 
 The deterministic executable counterpart creates these isolated organizations,
 imports/assigns through HTTP and executes the real erasure with that later test
@@ -821,7 +851,7 @@ time. It also checks the FK refusal, draft refusal text, full voucher hashes,
 foreign unlinked rows and the existing scope-bound/cancelled-draft behavior:
 
 ```sh
-make test-backend PYTEST_ARGS="-q tests/test_organization_deletion.py tests/bdd/test_organization_deletion.py -k 'erasure_scrubs_imported_bank_dependencies or erasure_keeps_payment_retention_conditional or imported_rent_vouchers'"
+make test-backend PYTEST_ARGS="-q tests/test_organization_deletion.py tests/bdd/test_organization_deletion.py -k 'keeps_the_text_of_imported_bank_lines or keeps_bank_text_to_the_latest or refuses_when_a_kept_bank_line or erasure_keeps_payment_retention_conditional or imported_rent_vouchers'"
 ```
 
 This Make target owns the shared test-DB lock itself; stop a manual stack and
@@ -872,7 +902,7 @@ not an immutable field; a separate minimization policy remains an owner decision
 | `attachment` | `archive_reason`, `content_sha256`, `mime_type`, `original_filename`, `storage_backend`, `storage_uri`, `title` | Retained original content, metadata and storage identity. |
 | `audit_event` | `action`, `entity_type`, `prev_event_hash` | Technical operation/status/error codes, keys and digests; personal event payloads are scrubbed separately. |
 | `bank_account` | `account_type`, `bank_name`, `bic`, `iban`, `label` | Required own-account identity of retained financial records; unchanged by bank-line erasure. |
-| `bank_transaction` | `import_hash`, `status` | Technical import digest and reconciliation status; counterparty and purpose fields are scrubbed. |
+| `bank_transaction` | `import_hash`, `status` | Technical import digest and reconciliation status; counterparty and purpose fields stay unchanged while the line's retention runs and are scrubbed from a run after its end. |
 | `context_decision` | `comparison_note`, `method`, `quotation`, `request_digest`, `snapshot`, `snapshot_digest`, `xml_path` | Retained source, scope or review evidence and its technical provenance. |
 | `cost_entry` | `document_number`, `owner_distribution_key`, `source`, `status`, `tenant_apportionable`, `tenant_distribution_key` | Frozen voucher content, accounting classifications and computation provenance. |
 | `commercial_preallocation` | `commercial_reason` | Shared position-allocation evidence. The existing guard-based catalog retains the protected rule; normal organization erasure preserves it and the statement's frozen copy under the existing retention decision. |

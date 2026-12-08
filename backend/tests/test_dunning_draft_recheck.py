@@ -215,5 +215,5 @@ async def test_a_second_owner_draft_for_the_same_levy_is_refused_once_the_first_
         assert (await api.post(f"/api/dunning/{first['id']}/issue")).status_code == 200
         assert 'Mahnstufe 2' in await refusal(api, second)
         again = await draft('2026-06-17')
-        assert (again['level'], again['fee_amount'], again['total_amount']) == (2, '2.50', '3002.50')
+        assert (again['level'], again['fee_amount'], again['total_amount']) == (2, '0.00', '3000.00')
         assert (await api.post(f"/api/dunning/{again['id']}/issue")).status_code == 200

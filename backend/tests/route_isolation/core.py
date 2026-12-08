@@ -328,6 +328,8 @@ PROBES: dict[str, Probe] = {
     "GET /api/properties/import/template.csv": Probe(),
     "GET /api/properties/page": Probe(),
     "GET /api/properties/{property_id}": Probe(row("property", property_id="id")),
+    "GET /api/properties/{property_id}/dunning-fees": Probe(row("property", property_id="id")),
+    "PUT /api/properties/{property_id}/dunning-fees": Probe(row("property", property_id="id")),
     "POST /api/properties": Probe(),
     "POST /api/properties/import/apply": Probe(UNIT_WITH_PROPERTY, body=apply_foreign_unit_import),
     "POST /api/properties/import/preview": Probe(UNIT_WITH_PROPERTY, body=import_foreign_unit),

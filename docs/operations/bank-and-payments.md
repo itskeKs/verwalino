@@ -110,7 +110,9 @@ ordinary links and remaining coverage, including links classified on one side on
 and retained cancelled drafts. Readable exports record explicit reviewed successor
 links; reviewed-document archives still require private provenance to import.
 During organization erasure, the matched bank evidence inherits its cost's
-retention deadline; an unmatched line gains no retention from this feature.
+retention deadline and keeps counterparty name, IBAN and purpose until it
+([retained bank lines](organization-export.md#retained-imported-bank-dependencies));
+an unmatched line gains no retention from this feature.
 
 `GET /api/bank-accounts/{id}/transactions` returns the list with optional
 `status`, `offset`, `limit` (default 50, maximum 100), and `next_offset`.
@@ -315,7 +317,16 @@ on a rental or single-owner (SEV) property show no such line. See the
 Under **Mahnungen → Mahneinstellungen**, an administrator can set the fees for all three
 levels and switch on **Verzugszinsen automatisch berechnen**. Other members see the same
 settings read-only. The starting values are 0.00 / 2.50 / 2.50 EUR with interest off.
-A notice's fee override still applies when provided.
+The fees apply to **tenant** notices only. A notice's fee override still applies when provided.
+
+The fee of an **owner** notice is the one that the owners of its WEG resolved for its level, with the
+date of the resolution (#1054). An administrator enters it on the property page of a WEG or mixed
+(MISCH) property under **Mahngebühren für Eigentümer**: one amount and one date for each of the three
+levels. Where nothing is held for the property and the level, the notice carries no fee (0,00 EUR), and
+where a fee is held its fee line reads „Mahngebühr (Beschluss vom 12.03.2026)“, also for a held fee of
+0,00 EUR. The fee of another property or level never applies. A later change of a held fee changes no
+draft and no issued notice; they keep the amounts they were made with. See
+[reminder fees of owner notices](../m6-zahlungen-mietkonto.md#reminder-fees-of-owner-notices-held-per-weg-property-with-the-resolution-date-1054).
 
 New individual drafts and batch previews read the organization policy. When interest is enabled,
 the detail and issued PDF show the saved calculation split at published rate changes and

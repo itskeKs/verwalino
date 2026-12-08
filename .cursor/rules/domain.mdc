@@ -24,6 +24,8 @@ not re-open the question.
 - Dunning: fees configurable per organization, defaults 0 / 2.50 / 2.50 € per level. Default
   interest (§ 288 BGB) is optional and computed automatically when enabled: 5 percentage points
   above the base rate for residential tenants, 9 for commercial tenants who are not consumers (#30).
+  The organization's fees apply to tenants only; an owner notice carries the fee that the owners of its
+  WEG property resolved for its level, with the resolution date, and none where nothing is held (#1054).
 - Deposits: up to three instalments (§ 551 Abs. 2 BGB) shown as open items in the tenant ledger.
   Interest from the deposit account is recorded as a booking and included in the refund; the app
   does not calculate it (#31).

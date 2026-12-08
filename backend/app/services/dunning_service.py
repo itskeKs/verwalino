@@ -45,7 +45,7 @@ from app.engine.mietkonto import (
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.audit_event import AuditEvent
 from app.models.bank_account import BankAccount
-from app.models.dunning_notice import LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
+from app.models.dunning_notice import FEE_RESOLUTION_KEY, LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
 from app.models.dunning_scope_context import DunningScopeContext
 from app.repositories.audit_repo import AuditRepository
 from app.core.rbac import ScopeCapability
@@ -66,6 +66,7 @@ from app.repositories.tenant_profile_repo import TenantProfileRepository
 from app.repositories.organization_repo import OrganizationRepository
 from app.repositories.owner_profile_repo import OwnerProfileRepository
 from app.repositories.property_repo import PropertyRepository
+from app.repositories.weg_dunning_fee_repo import WegDunningFeeRepository
 from app.services.render_names import freeze_block, read_frozen_values
 
 # The way out of a draft that no longer holds (its levies or its level moved): the user makes the notice again.
@@ -305,7 +306,8 @@ class DunningService:
         read_property = PaymentService.owner_payments_property(sphere, plan)
         payments = await self._payments.list_for_owner(owner_profile_id, property_id=read_property)
         scoped = self._scope_payments_to_period(payments, period_start, period_end)
-        fees, rates = await self.terms()
+        # The organization's fees are the tenants'; an owner owes the fee that the owners of the WEG resolved (#1054).
+        _, rates = await self.terms()
         result = account_statement(charges, [to_payment_input(p) for p in scoped],
                                    include_payment_dates=rates is not None)
 
@@ -322,6 +324,8 @@ class DunningService:
             )
 
         property_id = self._owner_notice_property(read_property, overdue, scoped)
+        # The fee of this property and of the level the notice gets; a level without a row holds none and is charged 0,00 EUR.
+        held = {row.level: row for row in await WegDunningFeeRepository(self._session, self._org_id).list_for_property(property_id)}
         await context.history(owner_id=owner_profile_id)
         demanded = await self._repo.highest_item_demand_count(
             item_keys=[item_key(item) for item in overdue], owner_profile_id=owner_profile_id,
@@ -332,13 +336,17 @@ class DunningService:
             existing_notice_count=demanded,
             issue_date=ref_date,
             override_fee=override_fee,
-            custom_fees=fees, rate_periods=rates, premium=STANDARD_PREMIUM,
+            custom_fees={level: row.amount for level, row in held.items()}, rate_periods=rates, premium=STANDARD_PREMIUM,
         )
         if dunning is None:
             raise HTTPException(status_code=422, detail="Could not assemble dunning notice")
 
         items = dunning.items_snapshot()
         items[0][PROPERTY_SOURCE_KEY] = str(property_id)
+        resolution = held.get(dunning.level)
+        if resolution is not None and override_fee is None:
+            # Only the resolved fee names its resolution: a free override fee is not it.
+            items[0][FEE_RESOLUTION_KEY] = resolution.resolved_on.isoformat()
         notice = DunningNotice(
             organization_id=self._org_id,
             owner_profile_id=owner_profile_id,

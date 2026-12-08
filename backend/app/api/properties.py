@@ -12,13 +12,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi.responses import Response
 from app.services.master_delete_service import MasterDeleteService, master_delete_writer_db
-from app.core.live_principal import get_live_member_db, get_live_writer_db, get_live_publication_db
+from app.core.live_principal import get_live_admin_db, get_live_member_db, get_live_writer_db, get_live_publication_db
 from app.services.property_master_service import require_property_master
+from app.services.weg_dunning_fee_service import WegDunningFeeService
 
 from app.core.tenant import (
     AuthContext,
     get_current_user,
     get_db,
+    require_admin_dep,
     require_write_dep,
 )
 from app.repositories.property_repo import PropertyRepository
@@ -277,6 +279,51 @@ async def confirm_mea_scale(
         )
     )
     return _to_out(prop)
+
+
+class WegDunningFeeIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    level: int
+    amount: str
+    resolved_on: date
+
+
+class WegDunningFeesBody(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    fees: list[WegDunningFeeIn]
+
+
+class WegDunningFeeOut(BaseModel):
+    level: int
+    amount: str
+    resolved_on: date
+
+
+def _fees_out(rows) -> list[WegDunningFeeOut]:
+    return [WegDunningFeeOut(level=row.level, amount=str(row.amount), resolved_on=row.resolved_on) for row in rows]
+
+
+@router.get("/{property_id}/dunning-fees", response_model=list[WegDunningFeeOut])
+async def get_dunning_fees(
+    property_id: uuid.UUID,
+    auth: AuthContext = Depends(get_current_user),
+    db: AsyncSession = Depends(get_live_member_db),
+):
+    """The reminder fees that the owners of this property resolved, by level (#1054); a level without a row holds none."""
+    return _fees_out(await WegDunningFeeService(db, auth).held(property_id))
+
+
+@router.put("/{property_id}/dunning-fees", response_model=list[WegDunningFeeOut])
+async def save_dunning_fees(
+    property_id: uuid.UUID,
+    body: WegDunningFeesBody,
+    auth: AuthContext = Depends(require_admin_dep),
+    db: AsyncSession = Depends(get_live_admin_db),
+):
+    """Hold the given levels with the date of the resolution; the levels not named stay as they are."""
+    return _fees_out(await WegDunningFeeService(db, auth).save(property_id, body.fees))
 
 
 def _to_out(p: Property) -> PropertyOut:

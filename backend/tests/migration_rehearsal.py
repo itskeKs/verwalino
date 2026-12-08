@@ -100,6 +100,22 @@ def project_dunning_periods(connection):
         END $$"""))
 
 
+def project_weg_dunning_fees(connection):
+    """Clear the reminder fees of WEG properties that the 0229 downgrade refuses to discard (#1054), for a rollback-only projection.
+
+    Schemas before 0229 have no table for them, and the downgrade refuses while any fee is held. Earlier scenarios of a
+    session commit such rows (the tests of owner notices hold fees through the API); the caller rolls the change back.
+    """
+    connection.execute(text("""
+        DO $$ DECLARE previous text := current_setting('row_security'); BEGIN
+          PERFORM set_config('row_security', 'off', true);
+          ALTER TABLE public.weg_dunning_fee DISABLE TRIGGER USER;
+          DELETE FROM public.weg_dunning_fee;
+          ALTER TABLE public.weg_dunning_fee ENABLE TRIGGER USER;
+          PERFORM set_config('row_security', previous, true);
+        END $$"""))
+
+
 def project_superseded_levy_allocations(connection):
     """Drop the superseded special levy allocations and their markers for a rollback-only historical projection.
 

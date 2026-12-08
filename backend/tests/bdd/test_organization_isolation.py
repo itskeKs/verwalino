@@ -212,6 +212,39 @@ def alpha_settings_retained(world):
     assert {key: value for key, value in retained.items() if key != "base_rate_covered_until"} == world.data["alpha_dunning_settings"]
 
 
+@given("Verwaltung Alpha holds a reminder fee for its WEG property", target_fixture="alpha_weg_fee")
+def alpha_weg_fee(world):
+    prop = world.act("POST", "/api/properties", json={"name": "Alpha WEG der Gebühren", "management_type": "WEG"})
+    assert prop.status_code == 201, world.describe_response()
+    path = f"/api/properties/{prop.json()['id']}/dunning-fees"
+    held = {"level": 2, "amount": "5.00", "resolved_on": "2026-03-12"}
+    answer = world.act("PUT", path, json={"fees": [held]})
+    assert answer.status_code == 200, world.describe_response()
+    return path, held
+
+
+@when("Verwaltung Beta tries to read and change the reminder fees of that property", target_fixture="beta_fee_answers")
+def beta_fee_answers(world, alpha_weg_fee):
+    from uuid import uuid4
+
+    path, _ = alpha_weg_fee
+    beta = world.administrator_of("Verwaltung Beta")
+    change = {"fees": [{"level": 2, "amount": "9.00", "resolved_on": "2026-04-01"}]}
+    foreign = (world.send(beta, "GET", path), world.send(beta, "PUT", path, json=change))
+    unknown_path = f"/api/properties/{uuid4()}/dunning-fees"
+    unknown = (world.send(beta, "GET", unknown_path), world.send(beta, "PUT", unknown_path, json=change))
+    return foreign, unknown
+
+
+@then("the property is reported as missing like an unknown property and Alpha keeps its fee")
+def beta_fee_refused(world, alpha_weg_fee, beta_fee_answers):
+    path, held = alpha_weg_fee
+    foreign, unknown = beta_fee_answers
+    assert [answer.status_code for answer in foreign] == [404, 404]
+    assert [answer.json() for answer in foreign] == [answer.json() for answer in unknown]
+    assert world.act("GET", path).json() == [held]
+
+
 @given("an owner of a unit and a pending Hausgeld bank line belong to Verwaltung Alpha", target_fixture="unit_payment_records")
 def alpha_unit_payment_records(world):
     from tests.bdd.steps.records import create_unit
