@@ -19,7 +19,7 @@ def two_wegs(world, period_data_cleanup, first, second):
     world.actor = world.administrator_of("Verwaltung Alpha")
     person = world.run(create(world.actor, "/api/persons", {"first_name": "Anna", "last_name": "Hausgeld"}))
     owner = world.run(create(world.actor, "/api/owner-profiles", {"person_id": person["id"]}))
-    plans, properties = {}, {}
+    plans, properties, units = {}, {}, {}
     for name, monthly in (("Gartenstraße 5", first), ("Lindenweg 2", second)):
         prop = world.run(create(world.actor, "/api/properties", {
             "name": name, "management_type": "MISCH", "fiscal_year_start_month": 1, "mea_denominator": 1000}))
@@ -35,7 +35,8 @@ def two_wegs(world, period_data_cleanup, first, second):
         assert answer.status_code == 200, world.describe_response()
         plans[name] = plan["id"]
         properties[name] = prop["id"]
-    world.data["hausgeld_wegs"] = {"owner": owner, "plans": plans, "properties": properties}
+        units[name] = unit["id"]
+    world.data["hausgeld_wegs"] = {"owner": owner, "plans": plans, "properties": properties, "units": units}
 
 
 def create_notice(world, name, day):
@@ -78,10 +79,10 @@ def notice_level_fee_total(world, level, kind, fee, total):
     assert (notice["level"], notice["fee_amount"], notice["total_amount"]) == (level, fee, total), notice
 
 
-@then(parsers.parse("the owner statement of {name} for March 2026 shows {amount} open"))
+@then(parsers.parse("the unit account of {name} for March 2026 shows {amount} open"))
 def statement_open(world, name, amount):
     data = world.data["hausgeld_wegs"]
-    response = world.act("GET", f"/api/payments/mietkonto/owner/{data['owner']['id']}", params={
+    response = world.act("GET", f"/api/payments/mietkonto/unit/{data['units'][name]}", params={
         "period_start": "2026-03-01", "period_end": "2026-03-31", "economic_plan_id": data["plans"][name]})
     assert response.status_code == 200, world.describe_response()
     assert response.json()["balance"] == amount, response.json()

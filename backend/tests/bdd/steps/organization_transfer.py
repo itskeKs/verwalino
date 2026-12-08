@@ -221,9 +221,10 @@ def export_organization_with_levy_notices(world, rent_world, export_client):
         "label": "WEG Gartenstraße 5", "valid_from": "2026-01-01", "whole_property": True}, keyed=True)
     create(world, f"/api/accounting-scopes/{scope['id']}/grants", {"user_id": str(rent_world["admin"]),
         "capabilities": ["read", "prepare", "approve", "confirm", "export"], "reason": "Synthetic levy notices"}, keyed=True)
-    owners = []
+    owners, units = [], []
     for number, mea, first in (("1", "600", "Anna"), ("2", "400", "Berta")):
         unit = create(world, "/api/units", {"property_id": prop["id"], "number": number, "usage_type": "WOHNUNG", "mea": mea, "area": "70"})
+        units.append(unit)
         person = create(world, "/api/persons", {"first_name": first, "last_name": "Berg"})
         owner = create(world, "/api/owner-profiles", {"person_id": person["id"]})
         create(world, "/api/ownership", {"unit_id": unit["id"], "owner_profile_id": owner["id"], "valid_from": "2026-01-01"})
@@ -236,7 +237,7 @@ def export_organization_with_levy_notices(world, rent_world, export_client):
         "wording": "Dachreparatur durch Sonderumlage von 7.000,00 € finanzieren.",
         "votes_yes": 2, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
     create(world, f"/api/meetings/resolutions/{resolution['id']}/register", {})
-    world.data.update(property=prop, scope=scope, levy_owners=owners)
+    world.data.update(property=prop, scope=scope, levy_owners=owners, levy_units=units)
     # The levy form, the notice form and the issue button send no Idempotency-Key.
     for amount, due_date in (("5000.00", "2026-06-05"), ("2000.00", "2026-06-25")):
         create(world, "/api/special-levies", {"property_id": prop["id"], "accounting_scope_id": scope["id"],
@@ -253,11 +254,11 @@ def export_organization_with_levy_notices(world, rent_world, export_client):
     assert [(name, notice["status"], notice["principal_amount"]) for name, notice in notices.items()] == [
         ("Anna", "issued", "4200.00"), ("Berta", "draft", "2800.00")]
     world.data["levy_notices"] = notices
-    world.data["levy_accounts"] = {name: levy_account(world, owner["id"]) for owner, name in zip(owners, notices)}
+    world.data["levy_accounts"] = {name: levy_account(world, unit["id"]) for unit, name in zip(units, notices)}
 
 
-def levy_account(world, owner):
-    answer = world.act("GET", f"/api/payments/mietkonto/owner/{owner}", params={
+def levy_account(world, unit):
+    answer = world.act("GET", f"/api/payments/mietkonto/unit/{unit}", params={
         "accounting_scope_id": world.data["scope"]["id"], "period_start": "2026-06-01", "period_end": "2026-06-30"})
     assert answer.status_code == 200, world.describe_response()
     return {key: answer.json()[key] for key in ("soll_total", "ist_total", "balance")}
@@ -536,9 +537,9 @@ def imported_levy_notices(world):
     scope = mapping['accounting_scope'][world.data['scope']['id']]
     async def accounts():
         async with api_client(world.data['import_target']) as target:
-            return [await target.get(f"/api/payments/mietkonto/owner/{mapping['owner_profile'][owner['id']]}", params={
+            return [await target.get(f"/api/payments/mietkonto/unit/{mapping['unit'][unit['id']]}", params={
                 'accounting_scope_id': scope, 'period_start': '2026-06-01', 'period_end': '2026-06-30'})
-                for owner in world.data['levy_owners']]
+                for unit in world.data['levy_units']]
     restored = {}
     for name, answer in zip(world.data['levy_accounts'], world.run(accounts())):
         assert answer.status_code == 200, answer.text

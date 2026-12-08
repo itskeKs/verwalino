@@ -249,29 +249,30 @@ class FristenService:
             period_ends[plan.property_id] = plan.period_end
 
         # Frozen levies can exist only in a WEG scope. Evaluate all levy dates
-        # together per owner so a monthly payment is applied oldest due first.
+        # together per unit so a monthly payment is applied oldest due first.
+        # A unit is one account whoever owes it (#1125): a co-owned unit's overdue
+        # month counts once, not once per co-owner.
         current_year = date.today().year
         levy_months = {}
         if sphere is not None:
             end = min(reference_date, sphere.valid_to) if sphere.valid_to else reference_date
-            levy_starts = await self._repo.levy_owner_starts(
+            levy_starts = await self._repo.levy_unit_starts(
                 sphere.id, sphere.property_id, sphere.valid_from, end)
-            for owner, start in levy_starts.items():
-                result = await payments.account_statement_for_owner(
-                    owner, None, start, end, sphere.id, property_id=sphere.property_id, as_of=reference_date)
+            for unit, start in levy_starts.items():
+                result = await payments.unit_account(unit, None, start, end, sphere.id, as_of=reference_date)
                 items = [item for item in result.open_items
                          if item.payment_type == PT_SONDERZAHLUNG and item.due_date is not None]
-                levy_months[owner] = {(item.period_year, item.period_month) for item in items}
+                levy_months[unit] = {(item.period_year, item.period_month) for item in items}
                 total += len(find_overdue_items(items, reference_date, grace_days=0, current_year=current_year))
 
         for plan in plans:
-            for owner in await self._repo.plan_owner_ids(plan):
-                result = await payments.account_statement_for_owner(owner, plan.id,
+            for unit in await payments.plan_unit_ids(plan):
+                result = await payments.unit_account(unit, plan.id,
                     plan.period_start, min(reference_date, plan.period_end),
-                    sphere.id if sphere else None, property_id=plan.property_id, as_of=reference_date)
+                    sphere.id if sphere else None, as_of=reference_date)
                 # A plan statement can also include levies or their payments.
                 # Those buckets already use the complete levy allocation above.
-                counted_months = levy_months.get(owner, ())
+                counted_months = levy_months.get(unit, ())
                 items = [item for item in result.open_items
                          if item.payment_type != PT_SONDERZAHLUNG
                          or (item.period_year, item.period_month) not in counted_months]

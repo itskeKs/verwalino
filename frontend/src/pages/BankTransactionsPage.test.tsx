@@ -207,7 +207,7 @@ const targets: Record<string, unknown> = {
   "/api/persons": [{ id: "person", first_name: "Anna", last_name: "Muster" }],
   "/api/ownership": [{ id: "ownership", unit_id: "unit", owner_profile_id: "owner", valid_from: "2025-01-01", valid_to: null }],
 };
-function assignmentSetup(item: unknown = warm, role = "OWNER_ADMIN", mutation?: (url: string, options?: RequestInit) => Promise<Response>) {
+function assignmentSetup(item: unknown = warm, role = "OWNER_ADMIN", mutation?: (url: string, options?: RequestInit) => Promise<Response>, overrides: Record<string, unknown> = {}) {
   let processed = false;
   return setup(async (url, options) => {
     if (options?.method === "POST" && /\/(assign|ignore)$/.test(url)) {
@@ -217,7 +217,8 @@ function assignmentSetup(item: unknown = warm, role = "OWNER_ADMIN", mutation?: 
     }
     if (isTransactionList(url)) return json({ items: processed ? [] : [item], next_offset: null });
     const path = url.split("?")[0];
-    if (path in targets) return json(targets[path]);
+    const known = { ...targets, ...overrides };
+    if (path in known) return json(known[path]);
     return json({ id: "a", property_id: "property", label: "Hauskonto", iban: "DE123" });
   }, role, "/bankkonten/a/umsaetze");
 }
@@ -338,6 +339,32 @@ it("übernimmt Warmmiete über die globale Kontoliste mit exakt 700 KALT und 150
   expect(posts(fetchMock)).toHaveLength(1);
   expect(posts(fetchMock)[0][0]).toBe("/api/bank-transactions/tx/assign");
   expect(JSON.parse(posts(fetchMock)[0][1]!.body as string)).toEqual({ lines: [cold, utilities].map(({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id }) => ({ payment_type, amount, period_year, period_month, lease_agreement_id, tenant_profile_id })) });
+});
+
+// An owner's suggestion names the unit of each open item (#1125): Bernd pays 60,00 EUR for unit 2 (40,00) and the Stellplatz (20,00).
+const hausgeld = { payment_type: "HAUSGELD_VORSCHUSS", period_year: 2026, period_month: 3, lease_agreement_id: null, tenant_profile_id: null, owner_profile_id: "owner" };
+const ownerSuggestion = { target_name: "Anna Muster", confidence: "HIGH", reasons: ["IBAN stimmt überein."], requires_review: false, unallocated_amount: "0.00",
+  lines: [{ ...hausgeld, amount: "40.00", open_amount: "40.00", unit_id: "unit" }, { ...hausgeld, amount: "20.00", open_amount: "20.00", unit_id: "unit-3" }] };
+const twoUnits = { "/api/units": [{ id: "unit", property_id: "property", number: "2" }, { id: "unit-3", property_id: "property", number: "3" }],
+  "/api/ownership": [{ id: "o1", unit_id: "unit", owner_profile_id: "owner", valid_from: "2025-01-01", valid_to: null }, { id: "o2", unit_id: "unit-3", owner_profile_id: "owner", valid_from: "2025-01-01", valid_to: null }] };
+
+it("nennt die Einheit jedes vorgeschlagenen Postens und übernimmt den Vorschlag mit seinen Einheiten", async () => {
+  const fetchMock = assignmentSetup({ ...warm, amount: "60.00", suggestions: [ownerSuggestion] }, "OWNER_ADMIN", undefined, twoUnits);
+  expect(await screen.findByText(/Hausgeld-Vorschuss · 3\/2026 · Einheit 2 · 40,00 € \(offen: 40,00 €\)/)).toBeInTheDocument();
+  expect(screen.getByText(/Hausgeld-Vorschuss · 3\/2026 · Einheit 3 · 20,00 € \(offen: 20,00 €\)/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Vorschlag übernehmen" }));
+  await screen.findByText("Keine Umsätze mit Status Neu.");
+  expect(JSON.parse(posts(fetchMock)[0][1]!.body as string)).toEqual({ lines: [
+    { payment_type: "HAUSGELD_VORSCHUSS", amount: "40.00", period_year: 2026, period_month: 3, owner_profile_id: "owner", unit_id: "unit" },
+    { payment_type: "HAUSGELD_VORSCHUSS", amount: "20.00", period_year: 2026, period_month: 3, owner_profile_id: "owner", unit_id: "unit-3" }] });
+});
+
+it("füllt im Aufteilen-Dialog die Einheit jeder Zeile aus dem Vorschlag", async () => {
+  assignmentSetup({ ...warm, amount: "60.00", suggestions: [{ ...ownerSuggestion, requires_review: true }] }, "OWNER_ADMIN", undefined, twoUnits);
+  fireEvent.click(await screen.findByRole("button", { name: "Vorschlag übernehmen" }));
+  const dialog = await screen.findByRole("dialog", { name: "Umsatz aufteilen" });
+  await waitFor(() => expect(within(dialog).getAllByLabelText("Einheit")).toHaveLength(2));
+  expect(within(dialog).getAllByLabelText("Einheit").map(select => (select as HTMLSelectElement).value)).toEqual(["unit", "unit-3"]);
 });
 
 it.each([

@@ -23,4 +23,4 @@ Feature: Dunning level of an owner's Hausgeld across WEGs
     Given Anna paid 400.00 euros of Hausgeld for March 2026 in Gartenstraße 5
     When the manager creates a notice for Anna's Hausgeld of March 2026 in Lindenweg 2 as of 20 March 2026
     Then the notice is a level 1 reminder with 0.00 fee and 200.00 total
-    And the owner statement of Lindenweg 2 for March 2026 shows 200.00 open
+    And the unit account of Lindenweg 2 for March 2026 shows 200.00 open

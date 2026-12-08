@@ -18,7 +18,7 @@ vi.mock("../api/endpoints", () => ({
   listProperties: vi.fn().mockResolvedValue([]),
   listEconomicPlans: vi.fn().mockResolvedValue([]),
   leaseStatement: vi.fn(),
-  ownerStatement: vi.fn(),
+  unitStatement: vi.fn(),
 }));
 vi.mock("../components/AccountingScopeSelector", () => ({
   AccountingScopeSelector: ({ kind, capability, value, onChange }: { kind: string; capability: string; value: string | null; onChange: (value: string) => void }) => kind === "WEG"
@@ -28,22 +28,25 @@ vi.mock("../components/AccountingScopeSelector", () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
-  vi.mocked(api.ownerStatement).mockReset();
+  vi.mocked(api.unitStatement).mockReset();
 });
 
-it("classifies owner balances at the selected cutoff and displays the resolved due date", async () => {
-  vi.mocked(api.listOwnerProfiles).mockResolvedValueOnce([{ id: "owner-due", person_id: "anna", notes: "" }]);
-  vi.mocked(api.listPersons).mockResolvedValueOnce([{ id: "anna", first_name: "Anna", last_name: "Berg" }] as never);
-  vi.mocked(api.ownerStatement).mockResolvedValueOnce({
-    soll_total: "600.00", ist_total: "0.00", balance: "600.00",
+const SONNENHOF = [{ id: "prop-1", name: "Sonnenhof", management_type: "WEG" }] as never;
+const UNIT_2 = [{ id: "unit-2", property_id: "prop-1", number: "2" }] as never;
+
+it("classifies unit balances at the selected cutoff and displays the resolved due date", async () => {
+  vi.mocked(api.listUnits).mockResolvedValueOnce(UNIT_2);
+  vi.mocked(api.listProperties).mockResolvedValueOnce(SONNENHOF);
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({
+    soll_total: "600.00", ist_total: "0.00", balance: "600.00", owners: [],
     due_balance: "0.00", not_yet_due_balance: "600.00", open_items: [{
       period_year: 2026, period_month: 7, payment_type: "HAUSGELD_VORSCHUSS",
       soll: "600.00", ist: "0.00", open_amount: "600.00", due_date: "2026-07-03", is_due: false,
     }],
   });
   const user = userEvent.setup(); render(<MietkontoPage />);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "owner");
-  await user.selectOptions(screen.getByRole("combobox", { name: "Eigentümer *" }), "owner-due");
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
   fireEvent.change(screen.getByLabelText("Fällig am *"), { target: { value: "2026-07-02" } });
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const saldo = (await screen.findByText("Saldo", { exact: true })).closest("tr")!;
@@ -51,7 +54,7 @@ it("classifies owner balances at the selected cutoff and displays the resolved d
   const july = screen.getByText("2026/07").closest("tr")!;
   expect(july).toHaveTextContent("noch nicht fällig");
   expect(july).toHaveTextContent("03.07.2026");
-  expect(api.ownerStatement).toHaveBeenLastCalledWith("owner-due", expect.any(String), expect.any(String), undefined, undefined, "2026-07-02");
+  expect(api.unitStatement).toHaveBeenLastCalledWith("unit-2", expect.any(String), expect.any(String), undefined, undefined, "2026-07-02");
   fireEvent.change(screen.getByLabelText("Fällig am *"), { target: { value: "2026-07-04" } });
   expect(screen.queryByText("Saldo", { exact: true })).not.toBeInTheDocument();
 });
@@ -164,28 +167,38 @@ describe("Mietkonto saldo (Soll minus Ist)", () => {
 });
 
 
-it("gives native owner account selectors exact accessible names", async () => {
+it("gives native unit account selectors exact accessible names and lists the units of WEG objects", async () => {
+  vi.mocked(api.listUnits).mockResolvedValueOnce([
+    { id: "unit-10", property_id: "prop-1", number: "10" }, { id: "unit-2", property_id: "prop-1", number: "2" },
+    { id: "unit-rent", property_id: "prop-rent", number: "1" }] as never);
+  vi.mocked(api.listProperties).mockResolvedValueOnce([...SONNENHOF as never[], { id: "prop-rent", name: "Mietshaus", management_type: "MIET" }] as never);
   const user = userEvent.setup();
   render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
   const view = await screen.findByRole("combobox", { name: "Ansicht" });
-  await user.selectOptions(view, "owner");
-  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toBeVisible();
+  await user.selectOptions(view, "unit");
+  expect(screen.getByRole("option", { name: "Einheit (Hausgeld)" })).toBeVisible();
+  const unit = screen.getByRole("combobox", { name: "Einheit *" });
+  expect(unit).toBeVisible();
+  // The units of WEG objects only, by number in natural order: 2 before 10, never the rented house.
+  expect(within(unit).getAllByRole("option").map(option => option.textContent)).toEqual([
+    "-- Einheit wählen --", "Sonnenhof · Einheit 2", "Sonnenhof · Einheit 10"]);
   expect(screen.getByRole("option", { name: "Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)" })).toBeVisible();
   expect(screen.queryByRole("option", { name: /kein --/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Eigentümer *" })).not.toBeInTheDocument();
 });
 
 
-it("loads frozen levy dues for an owner without an economic plan using an explicit READ scope", async () => {
-  vi.mocked(api.listOwnerProfiles).mockResolvedValueOnce([{ id: "owner-levy", person_id: "person-levy", notes: "" }]);
-  vi.mocked(api.listPersons).mockResolvedValueOnce([{ id: "person-levy", first_name: "Ada", last_name: "Besitzer" }] as never);
-  vi.mocked(api.ownerStatement).mockResolvedValueOnce({ soll_total: "3000.00", ist_total: "0.00", balance: "3000.00", due_balance: "3000.00", not_yet_due_balance: "0.00", open_items: [] });
+it("loads frozen levy dues for a unit without an economic plan using an explicit READ scope", async () => {
+  vi.mocked(api.listUnits).mockResolvedValueOnce(UNIT_2);
+  vi.mocked(api.listProperties).mockResolvedValueOnce(SONNENHOF);
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({ soll_total: "3000.00", ist_total: "0.00", balance: "3000.00", due_balance: "3000.00", not_yet_due_balance: "0.00", open_items: [], owners: [] });
   const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "owner");
-  await screen.findByRole("option", { name: "Ada Besitzer" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Eigentümer *" }), "owner-levy");
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
+  await screen.findByRole("option", { name: "Sonnenhof · Einheit 2" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
   await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
-  await waitFor(() => expect(api.ownerStatement).toHaveBeenCalledWith("owner-levy", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String)));
+  await waitFor(() => expect(api.unitStatement).toHaveBeenCalledWith("unit-2", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String)));
   expect(await screen.findByText("3.000,00 € (Rückstand)")).toBeVisible();
 });
 
@@ -193,58 +206,112 @@ it("loads frozen levy dues for an owner without an economic plan using an explic
 const RULE = "Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste Werktag. "
   + "Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach dem Ende des Plans, gilt der letzte Tag des Plans.";
 const NO_SOLL = "Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“ bucht Zahlungen, nicht das Soll.";
-const ALL_PROPERTIES = `${NO_SOLL} Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis nur die seines Objekts.`;
-const ONE_PROPERTY = `${NO_SOLL} Als Ist zählen nur die Zahlungen für das Objekt des gewählten Abrechnungskreises.`;
+const PAYMENTS = `${NO_SOLL} Als Ist zählen die Zahlungen der Eigentümer des Objekts, soweit sie dieser Einheit zugerechnet werden.`;
 
-async function openOwnerView() {
-  vi.mocked(api.listOwnerProfiles).mockResolvedValueOnce([{ id: "owner-1", person_id: "anna", notes: "" }]);
-  vi.mocked(api.listPersons).mockResolvedValueOnce([{ id: "anna", first_name: "Anna", last_name: "Berg" }] as never);
-  vi.mocked(api.listProperties).mockResolvedValueOnce([{ id: "prop-1", name: "Sonnenhof" }] as never);
-  vi.mocked(api.listEconomicPlans).mockResolvedValueOnce([{
-    id: "plan-26", property_id: "prop-1", plan_year: 2026, status: "finalized", monthly_due_day: 1,
-    period_start: "2026-01-01", period_end: "2026-12-31",
-  }] as never);
+async function openUnitView() {
+  vi.mocked(api.listOwnerProfiles).mockResolvedValueOnce([
+    { id: "owner-1", person_id: "bernd", notes: "" }, { id: "owner-2", person_id: "carla", notes: "" }] as never);
+  vi.mocked(api.listPersons).mockResolvedValueOnce([
+    { id: "bernd", first_name: "Bernd", last_name: "Brandt" }, { id: "carla", first_name: "Carla", last_name: "Brandt" }] as never);
+  vi.mocked(api.listUnits).mockResolvedValueOnce(UNIT_2);
+  vi.mocked(api.listProperties).mockResolvedValueOnce(SONNENHOF);
+  vi.mocked(api.listEconomicPlans).mockResolvedValueOnce([
+    { id: "plan-26", property_id: "prop-1", plan_year: 2026, status: "finalized", monthly_due_day: 1,
+      period_start: "2026-01-01", period_end: "2026-12-31" },
+    { id: "plan-other", property_id: "prop-other", plan_year: 2026, status: "finalized", monthly_due_day: 1,
+      period_start: "2026-01-01", period_end: "2026-12-31" }] as never);
   const user = userEvent.setup(); render(<MemoryRouter><MietkontoPage /></MemoryRouter>);
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "owner");
-  await screen.findByRole("option", { name: "Anna Berg" });
-  await user.selectOptions(screen.getByRole("combobox", { name: "Eigentümer *" }), "owner-1");
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Ansicht" }), "unit");
+  await screen.findByRole("option", { name: "Sonnenhof · Einheit 2" });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Einheit *" }), "unit-2");
   return user;
 }
 
-it("says what an owner account without a plan shows and which properties' payments count", async () => {
-  const user = await openOwnerView();
-  expect(screen.getByText(ALL_PROPERTIES)).toBeVisible();
+it("says what a unit account without a plan shows and which payments count", async () => {
+  const user = await openUnitView();
+  expect(screen.getByText(PAYMENTS)).toBeVisible();
   await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
-  expect(screen.getByText(ONE_PROPERTY)).toBeVisible();
-  expect(screen.queryByText(ALL_PROPERTIES)).not.toBeInTheDocument();
+  expect(screen.getByText(PAYMENTS)).toBeVisible();
   await user.selectOptions(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
   expect(screen.queryByText(/Ohne Wirtschaftsplan wird kein Hausgeld-Soll gezeigt/)).not.toBeInTheDocument();
 });
 
+it("offers only the plans of the unit's WEG object", async () => {
+  await openUnitView();
+  const plans = screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/);
+  expect(within(plans).getAllByRole("option").map(option => (option as HTMLOptionElement).value)).toEqual(["", "plan-26"]);
+});
+
 it("repeats the note above the loaded account and keeps one copy of it", async () => {
-  vi.mocked(api.ownerStatement).mockResolvedValueOnce({
-    soll_total: "0.00", ist_total: "400.00", balance: "-400.00", due_balance: "-400.00", not_yet_due_balance: "0.00",
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({
+    soll_total: "0.00", ist_total: "400.00", balance: "-400.00", due_balance: "-400.00", not_yet_due_balance: "0.00", owners: [],
     open_items: [{ period_year: 2026, period_month: 3, payment_type: "HAUSGELD_VORSCHUSS", soll: "0.00", ist: "400.00",
       open_amount: "-400.00", due_date: null, is_due: true }],
   });
-  const user = await openOwnerView();
+  const user = await openUnitView();
   await user.selectOptions(screen.getByRole("combobox", { name: "Abrechnungskreis read" }), "weg-scope");
   await user.click(screen.getByRole("button", { name: "Abrufen" }));
   const account = (await screen.findByRole("heading", { name: "Kontoauszug" })).closest(".card") as HTMLElement;
-  expect(within(account).getByText(ONE_PROPERTY)).toBeVisible();
-  expect(screen.getAllByText(ONE_PROPERTY)).toHaveLength(1);
-  expect(api.ownerStatement).toHaveBeenLastCalledWith("owner-1", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String));
+  expect(within(account).getByText(PAYMENTS)).toBeVisible();
+  expect(screen.getAllByText(PAYMENTS)).toHaveLength(1);
+  expect(api.unitStatement).toHaveBeenLastCalledWith("unit-2", expect.any(String), expect.any(String), undefined, "weg-scope", expect.any(String));
+});
+
+const OWNERS = [
+  { owner_profile_id: "owner-1", valid_from: "2020-01-01", valid_to: null },
+  { owner_profile_id: "owner-2", valid_from: "2020-01-01", valid_to: null },
+];
+
+it("names the owners of the period in the header of the account, by start date and then by name", async () => {
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({
+    soll_total: "120.00", ist_total: "0.00", balance: "120.00", due_balance: "120.00", not_yet_due_balance: "0.00", owners: [...OWNERS].reverse(),
+    open_items: [{ period_year: 2026, period_month: 1, payment_type: "HAUSGELD_VORSCHUSS", soll: "120.00", ist: "0.00",
+      open_amount: "120.00", due_date: "2026-01-02", is_due: true }],
+  });
+  const user = await openUnitView();
+  fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-01-01" } });
+  fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-03-31" } });
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByText("Eigentümer im Zeitraum: Bernd Brandt, Carla Brandt")).toBeVisible();
+  expect(screen.queryByText("Eigentümer unbekannt")).not.toBeInTheDocument();
+});
+
+it("shows the dates of owners who change inside the period and marks a claim in a gap of the ownership history", async () => {
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({
+    soll_total: "80.00", ist_total: "0.00", balance: "80.00", due_balance: "80.00", not_yet_due_balance: "0.00",
+    owners: [{ owner_profile_id: "owner-1", valid_from: "2020-01-01", valid_to: "2026-02-28" },
+             { owner_profile_id: "owner-2", valid_from: "2026-04-01", valid_to: null }],
+    open_items: [
+      { period_year: 2026, period_month: 2, payment_type: "HAUSGELD_VORSCHUSS", soll: "40.00", ist: "0.00", open_amount: "40.00", due_date: "2026-02-02", is_due: true },
+      { period_year: 2026, period_month: 3, payment_type: "HAUSGELD_VORSCHUSS", soll: "40.00", ist: "0.00", open_amount: "40.00", due_date: "2026-03-02", is_due: true },
+    ],
+  });
+  const user = await openUnitView();
+  fireEvent.change(screen.getByLabelText("Zeitraum von *"), { target: { value: "2026-01-01" } });
+  fireEvent.change(screen.getByLabelText("Zeitraum bis *"), { target: { value: "2026-12-31" } });
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByText("Eigentümer im Zeitraum: Bernd Brandt (bis 28.02.2026), Carla Brandt (ab 01.04.2026)")).toBeVisible();
+  expect(screen.getByText("2026/03").closest("tr")).toHaveTextContent("Eigentümer unbekannt");
+  expect(screen.getByText("2026/02").closest("tr")).not.toHaveTextContent("Eigentümer unbekannt");
+});
+
+it("says so when no owner holds the unit in the period", async () => {
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({
+    soll_total: "0.00", ist_total: "0.00", balance: "0.00", due_balance: "0.00", not_yet_due_balance: "0.00", owners: [], open_items: [] });
+  const user = await openUnitView();
+  await user.click(screen.getByRole("button", { name: "Abrufen" }));
+  expect(await screen.findByText("Eigentümer im Zeitraum: keiner eingetragen")).toBeVisible();
 });
 
 it("names the plan's due day and the rule and explains each Hausgeld row whose due date moved", async () => {
   const row = (month: number, due: string, type = "HAUSGELD_VORSCHUSS") => ({
     period_year: 2026, period_month: month, payment_type: type, soll: "400.00", ist: "0.00", open_amount: "400.00", due_date: due, is_due: true,
   });
-  vi.mocked(api.ownerStatement).mockResolvedValueOnce({
-    soll_total: "1600.00", ist_total: "0.00", balance: "1600.00", due_balance: "1600.00", not_yet_due_balance: "0.00",
+  vi.mocked(api.unitStatement).mockResolvedValueOnce({
+    soll_total: "1600.00", ist_total: "0.00", balance: "1600.00", due_balance: "1600.00", not_yet_due_balance: "0.00", owners: OWNERS,
     open_items: [row(1, "2026-01-02"), row(2, "2026-02-02"), row(4, "2026-04-01"), row(5, "2026-05-15", "SONDERZAHLUNG")],
   });
-  const user = await openOwnerView();
+  const user = await openUnitView();
   await user.selectOptions(screen.getByLabelText(/Wirtschaftsplan \(für Soll\)/), "plan-26");
   expect(screen.getByText(`Fälligkeit: jeweils zum 1. des Monats. ${RULE}`)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Abrufen" }));

@@ -53,8 +53,8 @@ Screenshots show demo data.
 - **People and tenancies:** contacts, tenant and owner profiles, vendors, leases,
   tenant and owner changes, and effective-date rent history with graduated
   (Staffelmiete) and index-linked rent (Indexmiete).
-- **Tenant ledger, bank and payments:** day-accurate expected charges, tenant and
-  owner ledgers, payment booking and reversal, CSV/CAMT bank-file import with
+- **Tenant ledger, bank and payments:** day-accurate expected charges, tenant
+  ledgers and the Hausgeld account of each WEG unit, payment booking and reversal, CSV/CAMT bank-file import with
   previews, match suggestions and split booking, and SEPA monthly rent files.
 - **Vouchers and costs:** cost entry and confirmation, BetrKV categories, voucher
   upload and cost adoption, e-invoice XML extraction and model-assisted reading of scanned invoices, clarification cases,

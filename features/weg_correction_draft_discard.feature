@@ -3,7 +3,8 @@ Feature: Deleting the correction draft of a WEG statement
   A correction of a finalized annual WEG statement that was begun by mistake is deleted for good, with
   everything that hangs on it. Only an audit entry remains, the finalized statement stands as before (its
   figures, its digest and its PDF do not change) and a new correction can be begun. A correction draft that
-  has entries of its own in the reserve ledger says why it stays, and a finalized correction is never deleted.
+  has entries of its own in the reserve ledger says why it stays and how to go on (take the entries back and finalize
+  the correction), and a finalized correction is never deleted.
 
   Background:
     Given an administrator of "Verwaltung Alpha" is signed in
@@ -20,7 +21,7 @@ Feature: Deleting the correction draft of a WEG statement
     Given the manager began a correction of the annual statement and calculated it
     And the correction draft has an entry of its own in the reserve ledger
     When the manager deletes the correction draft
-    Then the manager is told that the reserve ledger entries keep the draft
+    Then the manager is told that the reserve ledger entries keep the draft and how to go on
     And the correction draft is still there
 
   Scenario: A finalized correction is not deleted

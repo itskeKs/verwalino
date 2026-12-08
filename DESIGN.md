@@ -1778,7 +1778,7 @@ views this change.
 ### Rent and owner account due-date split
 
 “Mietkonto” retains the full reporting period and adds the labelled date input
-“Fällig am *” for tenant and owner views, defaulting to the local current date. Changing
+“Fällig am *” for the tenant and the unit view, defaulting to the local current date. Changing
 it clears the previous result until “Abrufen” loads the selected cutoff.
 The legacy summary table keeps “Soll gesamt”, “Ist gesamt” and “Saldo”; a positive
 Saldo has no arrears suffix or warning colour. A tenant account whose lease was also
@@ -1792,24 +1792,39 @@ and show the backend due classification
 below the period: “fällig” or “noch nicht fällig” for nonzero signed amounts,
 “ausgeglichen” for zero. Positive open amounts remain neutral; credits
 never carry an arrears label.
-Owner rows also show “Fällig am DD.MM.YYYY” from the backend, including the
+Unit rows also show “Fällig am DD.MM.YYYY” from the backend, including the
 resolved working-day shift. The full-period balance stays visible as the cutoff changes.
 
-The owner view says which Soll it shows and why a due date moved. The plan option without
+The unit view („Einheit (Hausgeld)“, one claim and one account per unit, #1125) says which Soll it shows, who owns
+the unit and why a due date moved. The select “Einheit *” lists the units of WEG objects as
+“<WEG-Objekt> · Einheit <Nummer>” (by object name, then number in natural order) and offers the finalized plans of the
+chosen unit's object only. The card “Kontoauszug” opens with the line “Eigentümer im Zeitraum: Bernd Brandt, Carla
+Brandt”; an owner who changes inside the period carries the dates, “Bernd Brandt (bis 30.06.2026), Dora Dietz (ab
+01.07.2026)”, and a unit nobody owns in the period reads “Eigentümer im Zeitraum: keiner eingetragen”. A row whose due date falls
+in a gap of the ownership history adds the muted line “Eigentümer unbekannt” below the period; no payment settles that claim. The plan option without
 a plan reads “Ohne Wirtschaftsplan (nur Sonderumlagen und Ist)”. A muted note, under the form
 until “Abrufen” loads the account and then directly under “Kontoauszug”, says: “Ohne
 Wirtschaftsplan wird kein Hausgeld-Soll gezeigt, nur Sonderumlagen. „Hausgeld buchen“
-bucht Zahlungen, nicht das Soll.” followed by “Als Ist zählen nur die Zahlungen für das
-Objekt des gewählten Abrechnungskreises.” when an Abrechnungskreis is chosen, otherwise by
-“Als Ist zählen die Zahlungen für alle Objekte des Eigentümers; mit einem Abrechnungskreis
-nur die seines Objekts.” With a plan chosen, that note is gone and a muted note under the
+bucht Zahlungen, nicht das Soll. Als Ist zählen die Zahlungen der Eigentümer des Objekts, soweit
+sie dieser Einheit zugerechnet werden.” With a plan chosen, that note is gone and a muted note under the
 form words the plan's due day and the rule as the plan page does: “Fälligkeit: jeweils zum
 N. des Monats. Fällt der Termin auf einen Samstag, Sonntag oder Feiertag, gilt der nächste
 Werktag. Liegt er vor dem Beginn des Plans, gilt der erste Werktag des Plans; liegt er nach
 dem Ende des Plans, gilt der letzte Tag des Plans.” A Hausgeld row whose due date is not the
 plan's due day of that month adds the line “Verschoben vom DD.MM.YYYY” below “Fällig am DD.MM.YYYY”; a Sonderumlage row never does.
-Synthetic owner with a unit in two WEGs (Hausgeld 400 EUR and 200 EUR a month, due day 1,
-the March Hausgeld of both paid), no accounting scope, 2026:
+A payment that is more than a unit's claim is a credit row (green, no arrears label) that is not set off against
+another claim.
+Synthetic WEG „Gartenstraße 5“ (unit 2 of Bernd Brandt and Carla Brandt, 50 : 50, 40,00 EUR a month; unit 3 of Bernd
+Brandt, 20,00 EUR a month; plan 2026, due day 1), the Hausgeld of January paid by Bernd and Carla, 01.01.–31.03.2026; before = the account of the owner
+Bernd Brandt, after = the account of unit 2 (#1125):
+
+| Screen | Before desktop | Before 360 px | After desktop | After 360 px |
+|---|---|---|---|---|
+| Unit account with the plan | [View](docs/assets/design/mietkonto-unit/before-unit-with-plan-1280.png) | [View](docs/assets/design/mietkonto-unit/before-unit-with-plan-360.png) | [View](docs/assets/design/mietkonto-unit/after-unit-with-plan-1280.png) | [View](docs/assets/design/mietkonto-unit/after-unit-with-plan-360.png) |
+| Unit account without a plan | [View](docs/assets/design/mietkonto-unit/before-unit-without-plan-1280.png) | [View](docs/assets/design/mietkonto-unit/before-unit-without-plan-360.png) | [View](docs/assets/design/mietkonto-unit/after-unit-without-plan-1280.png) | [View](docs/assets/design/mietkonto-unit/after-unit-without-plan-360.png) |
+
+Earlier state (#753), the account of an owner, shown for the record: a synthetic owner with a unit in two WEGs (Hausgeld
+400 EUR and 200 EUR a month, due day 1, the March Hausgeld of both paid), no accounting scope, 2026:
 
 | Screen | Before desktop | Before 360 px | After desktop | After 360 px |
 |---|---|---|---|---|
@@ -2698,8 +2713,11 @@ ordinary draft stays „Diesen leeren Entwurf endgültig löschen?“. On succes
 or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturentwurf wurde gelöscht.“ between the heading and the GoBD
 notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
 list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
-keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a finalized
-statement shows neither button nor sentence. No new component, colour or token.
+keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a correction
+draft with entries of its own in the reserve ledger says how to go on („Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch
+und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“, #1137) where an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“, the
+page shows whichever sentence the server sends; a finalized statement shows neither button nor sentence. No new component, colour or token.
 
 Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
 is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app

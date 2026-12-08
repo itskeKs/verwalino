@@ -54,10 +54,14 @@ gelöscht.“ and its card offers „Korrekturentwurf anlegen“ again. Its figu
 is rewritten, and the list of statements shows the year once, finalized, without a draft. A finalized statement shows no „Entwurf
 löschen“.
 
-A correction draft stays, and says why, when it has entries of its own in the reserve ledger („Entwürfe mit Rücklagenbuch-Einträgen
-können nicht gelöscht werden.“; a reversal does not lift the refusal, because it is another entry of the same draft, and neither does „Korrektur
-zurücknehmen“ in the Rücklagenbuch: take the entries back and finalize the correction, which then shows the figures of the statement it corrects) or a payment
-names it („Entwürfe mit Buchungen können nicht gelöscht werden.“).
+A correction draft stays, and says why, when it has entries of its own in the reserve ledger or a payment names it
+(„Entwürfe mit Buchungen können nicht gelöscht werden.“). With entries of its own it says how to go on: „Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.“ The entries are
+never deleted, and taking one back („Korrektur zurücknehmen“ in the Rücklagenbuch, [#1143](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143))
+appends a counter-entry, which is one more entry of the same draft: the sentence stays and „Entwurf löschen“ stays away also when every entry
+was taken back. The way on is to take the entries back and finalize the correction, which then shows the figures of the statement it corrects
+(Hausgeld gezahlt and the reserve as the corrected statement shows them), and the year after finalizes. An entry that links a booked
+payment cannot be taken back; such a draft is finalized with it. An ordinary draft (one that corrects no statement) keeps „Entwürfe mit
+Rücklagenbuch-Einträgen können nicht gelöscht werden.“.
 A finalized correction is never deleted („Nur nicht ersetzte Entwürfe können gelöscht werden.“); of a chain of corrections only the
 newest member, a draft, goes, and the finalized correction before it stands again. In an Abrechnungskreis the member who deletes needs
 the same right that begins a correction (`approve` on the statement it corrects). The year after a statement whose correction is a
@@ -106,7 +110,7 @@ pays in the next year is credited to her and leaves the reserve whatever the tak
 Hausgeld and a new share of 400,00 € the next year credits −600,00 € and the reserve closes at 0,00 €. If the finalized
 year is of an engine before `m4.4.0`, the statement of the next year is refused until that
 year is corrected, and the Rücklagenbuch shows what it showed before. Payments stay with the owner who paid.
-The owner account (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
+The Hausgeld account of a unit (Mietkonto), owner dunning and „Hausgeld buchen“ keep the assigned month, so the account
 can show a payment for December that the statement counts in January. The page and PDF of a statement
 computed by engine `m4.12.0` or later say „nach Wertstellung“; a draft follows at its next calculation, a
 finalized statement and its PDF stay as they were.
@@ -161,9 +165,10 @@ Vermögensbericht kann erst finalisiert werden, …“, and „des Vermögensber
 shows the text with „Korrekturentwurf öffnen“, which leads to the draft. Finalize the correction, and the next year opens
 with its closing balance (a reserve that the correction changed from 0,00 € to 500,00 € opens at 500,00 €); or delete the
 draft („Entwurf löschen“, [#1116](#taking-a-correction-back-deleting-the-correction-draft-1116)), and the next year finalizes
-with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted („Entwürfe
-mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“); then only finalizing the correction lifts the refusal, also after the entries
-were taken back („Korrektur zurücknehmen“, [below](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143)). „Berechnen“
+with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted (it says „Dieser Korrekturentwurf hat eigene Einträge im
+Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“), and neither is a draft that a payment or an allocation correction names; then only finalizing the correction lifts the
+refusal, also after the entries were taken back („Korrektur zurücknehmen“, [below](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143)). „Berechnen“
 is never refused, so the figures can be looked at meanwhile. The year before is the statement whose closing balance the reserve
 starts with, in whichever Abrechnungskreis of the whole property it lies; a Teil-Abrechnungskreis with its own reserve
 waits only for a draft of its own reserve. A year that was finalized before the refusal existed, while the correction of the
@@ -186,6 +191,33 @@ the year before (the sentence of [#1117](#a-year-is-finalized-after-the-correcti
 Abrechnungskreis, of another period or of another property refuses nothing. A Vermögensbericht that was finalized before the
 correction draft existed is neither refused nor changed.
 
+## The Hausgeld account of a unit: one claim, one account (#1125)
+
+Under the owner decision of 2026-12-01 the co-owners of a unit are one party: the unit owes its Hausgeld once, and
+nobody pays a share. „Mietkonto“ → „Einheit (Hausgeld)“ shows that account for one unit: choose „Einheit *“
+(„<WEG-Objekt> · Einheit <Nummer>“), the Wirtschaftsplan of its WEG-Objekt (for the Soll) and the period, then „Abrufen“.
+The line „Eigentümer im Zeitraum“ names the owners, with dates where they change, and a claim whose due date falls in a gap
+of the ownership history is marked „Eigentümer unbekannt“ (fix the history under „Eigentum“; no payment settles such a claim).
+
+Every booked owner payment is credited to units by one rule, so book it as it was paid:
+
+- A payment that names its unit („Einheit“ on the payment or on the split line, which „Vorschlag übernehmen“ fills for a
+  suggestion that names its unit) is credited in full to that unit.
+- A payment without a unit is credited to the units its payer owes in the month of the payment, in proportion to what he owes
+  on each: Bernd owes 20,00 € on unit 2 and 20,00 € on unit 3, so his 40,00 € for March give 20,00 € each, and 60,00 € give
+  30,00 € each (the weight is what he owes, not what he paid). A Sonderzahlung without a period that is paid after the levy's
+  due month is credited by the levy the payer still has open and settles that levy: Bernd's 400,00 € on 15.07.2026 give
+  200,00 € to each unit, and with Carla's 200,00 € both levies show as paid; two levies paid late one after the other (15.07. and 15.10.) are
+  settled one after the other, the second payment settling the levy that is still open. Where levies of two different months are open at
+  once, such a payment settles neither and stays a credit until the owner decides which it settles. Where nothing is owed or no plan covers the month, the units he
+  owns are credited in proportion to their MEA. Name the unit when a transfer meant a different split.
+- A payment that is more than a unit owes is a credit („Guthaben“) of the owners who paid it; it is not set off against the
+  later claims of another owner of the unit (after a sale, the buyer starts with his own claims).
+- The Storno of a payment takes back exactly what the payment was credited to each unit.
+
+The deadline monitor counts an overdue month of a unit once, however many co-owners it has. Dunning, „Hausgeld buchen“ and the
+annual settlement still work per owner.
+
 ## Taking back a correction of a draft in the reserve ledger (#1143)
 
 In the Rücklagenbuch of a draft („Korrektur erfassen“), also of the correction draft of a finalized statement, a correction of
@@ -202,15 +234,16 @@ Rücklagenbuch of a correction draft that closes at 0,00 €: Endbestand −120,
 is refused („Die Rücknahme ist nicht möglich: Die positiven Korrekturen des Belegs (30,00 €) übersteigen die verbleibenden Entnahmen.
 Bitte nehmen Sie zuerst diese Korrekturen zurück.“), because it would leave the receipt with negative withdrawals; take back the 30,00 € (−100,00 €)
 and then the Entnahmekorrektur: 0,00 €, Entnahmen 0,00 €, Sonstige Korrekturen 0,00 €, all six rows listed. A correction draft that has
-entries of its own, also taken back, is not deleted („Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“): „Berechnen“,
-„Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
+entries of its own, also taken back, is not deleted (its page keeps the sentence „Dieser Korrekturentwurf hat eigene Einträge im
+Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
+Korrekturentwurf.“ and offers no „Entwurf löschen“): „Berechnen“, „Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 
 ## Hausgeld after a sale: the owner on the due date owes the installment
 
 An installment of the monthly Hausgeld is owed in full by whoever owns the unit on its due date; nothing is
-split by days (#898, owner decisions on #788). The owner account, owner dunning, the Fristen monitor, „Hausgeld
+split by days (#898, owner decisions on #788). The Hausgeld account of a unit, owner dunning, the Fristen monitor, „Hausgeld
 buchen“ and the annual settlement's Hausgeld-Soll read the same dated charges, so they agree. With Hausgeld of
 400,00 € due on the 1st, Karl owner until 15.07.2026 and Lena from 16.07.2026, Karl owes January to July (July is
 due on 01.07.2026) and Lena August to December (August is due on Monday 03.08.2026, the 1st is a Saturday): Karl's
@@ -424,8 +457,8 @@ through its scope, with export access to it and to its sources, so a caller with
 no levy data: without the export right on the scope the answer is 404 „Accounting scope not
 accessible“, and with it but without access to the scope's sources 404 „Complete report sources not
 exportable“ for the CSV exports and „Complete financial export sources not accessible“ for DATEV.
-Reads with the levy's scope are unchanged. The existing
-owner account counts the share once as `SONDERZAHLUNG` in the
+Reads with the levy's scope are unchanged. The Hausgeld account of the
+unit counts the levy once as `SONDERZAHLUNG` in the
 due month, even without an economic plan; regularly booked special payments
 reduce the open amount. Under `/sonderumlagen`, property and read scope are
 selected; write roles explicitly select the creation scope as well as amount
@@ -448,7 +481,7 @@ start or end across the due date or correcting a co-owner's share moves the unit
 levy to the owners of the due date, co-owners by their shares, to the cent, in the same transaction
 and with the audit entry `special_levy.allocation_moved`. Allocation rows stay immutable: the old rows
 get a marker (who and when, table `special_levy_allocation_supersession`) and stop counting, the levy
-list, the owner account, dunning, the Fristen monitor and the annual settlement read the counting rows
+list, the unit account, dunning, the Fristen monitor and the annual settlement read the counting rows
 only. A levy due before the change stays with the seller; payments already booked stay with the owner
 who paid; an issued dunning notice of the seller is not rewritten, and the buyer's first notice for the
 levy is level 1. When the sale is recorded in two steps nothing moves until the buyer is added (the

@@ -27,13 +27,24 @@ class BankMatchingError(ValueError):
 
 
 @dataclass(frozen=True)
+class UnitOpenItem:
+    """An open item of the Hausgeld account of one unit (#1125)."""
+
+    unit_id: uuid.UUID
+    item: OpenItem
+
+
+@dataclass(frozen=True)
 class MatchTarget:
+    """A lease (`open_items`) or an owner (`unit_items`: the open items of the units whose debtor the owner is)."""
+
     name: str
     iban: str | None
-    open_items: tuple[OpenItem, ...]
+    open_items: tuple[OpenItem, ...] = ()
     lease_agreement_id: uuid.UUID | None = None
     tenant_profile_id: uuid.UUID | None = None
     owner_profile_id: uuid.UUID | None = None
+    unit_items: tuple[UnitOpenItem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -46,6 +57,7 @@ class MatchLine:
     lease_agreement_id: uuid.UUID | None = None
     tenant_profile_id: uuid.UUID | None = None
     owner_profile_id: uuid.UUID | None = None
+    unit_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -138,17 +150,22 @@ def _component_hint(purpose: str | None) -> set[str] | None:
     return result or None
 
 
+def _positions(target: MatchTarget) -> list[tuple[uuid.UUID | None, OpenItem]]:
+    """The open items of a target with the unit each belongs to (a lease's belong to none)."""
+    return [(None, item) for item in target.open_items] + [(entry.unit_id, entry.item) for entry in target.unit_items]
+
+
 def _validate_target(target: MatchTarget) -> None:
     if bool(target.lease_agreement_id) == bool(target.owner_profile_id):
         raise BankMatchingError("Ein Ziel muss genau einen Mietvertrag oder Eigentümer haben.")
     if target.owner_profile_id and target.tenant_profile_id:
         raise BankMatchingError("Eigentümerziel darf kein Mieterprofil enthalten.")
     seen = set()
-    for item in target.open_items:
+    for unit_id, item in _positions(target):
         _money(item.open_amount)
-        key = (item.period_year, item.period_month, item.payment_type)
+        key = (unit_id, item.period_year, item.period_month, item.payment_type)
         if key in seen:
-            raise BankMatchingError("Offene Posten müssen je Periode und Typ bereits aggregiert sein.")
+            raise BankMatchingError("Offene Posten müssen je Periode, Typ und Einheit bereits aggregiert sein.")
         seen.add(key)
 
 
@@ -169,9 +186,10 @@ def _suggestion(
     hint = _component_hint(transaction.purpose)
     if hint is not None:
         allowed &= hint
-    items = sorted((item for item in target.open_items
-                    if item.open_amount > 0 and (item.period_year, item.period_month) == (year, month)
-                    and item.payment_type in allowed), key=lambda item: item.payment_type)
+    positions = sorted(((unit_id, item) for unit_id, item in _positions(target)
+                        if item.open_amount > 0 and (item.period_year, item.period_month) == (year, month)
+                        and item.payment_type in allowed), key=lambda position: (position[1].payment_type, str(position[0] or "")))
+    items = [item for _, item in positions]
     if any(item.reconciled_advance for item in items):
         # The net debt is known, but a new payment still needs its component
         # assignment under the separate rate. Leave that choice to the manager.
@@ -187,7 +205,8 @@ def _suggestion(
         amount=(item.open_amount if full else transaction.amount) if resolved else None,
         lease_agreement_id=target.lease_agreement_id,
         tenant_profile_id=target.tenant_profile_id, owner_profile_id=target.owner_profile_id,
-    ) for item in items)
+        unit_id=unit_id,
+    ) for unit_id, item in positions)
     requires_review = not full or not explicit or name_conflict
     confidence: Confidence = "HIGH" if iban_match and not requires_review else "MEDIUM"
     reasons = ["IBAN stimmt überein." if iban_match else "Name stimmt überein; IBAN nicht beidseitig bekannt.",

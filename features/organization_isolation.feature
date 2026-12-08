@@ -38,10 +38,10 @@ Feature: Organization isolation
     When Verwaltung Beta tries to read and book the monthly Hausgeld of Alpha's plan
     Then the plan looks missing for both requests and Alpha has no booked Hausgeld month
 
-  Scenario: Another organization cannot read an owner's due-date schedule
+  Scenario: Another organization cannot read a unit's due-date schedule
     Given a payment, economic plan and annual WEG settlement belong to Verwaltung Alpha
-    When Verwaltung Beta requests Alpha's owner ledger at a selected due-date cutoff
-    Then the foreign owner schedule looks missing and exposes no financial amounts
+    When Verwaltung Beta requests Alpha's unit ledger at a selected due-date cutoff
+    Then the foreign unit schedule looks missing and exposes no financial amounts
 
   Scenario: Another organization's empty annual drafts cannot be deleted
     Given an empty asset report belongs to Verwaltung Alpha

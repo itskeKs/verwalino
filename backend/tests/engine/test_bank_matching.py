@@ -205,3 +205,53 @@ def test_a_month_that_a_surplus_settled_in_part_is_proposed_only_for_what_is_lef
     plain = replace(tenant(), open_items=account_statement(charges, payments).open_items)
     match, = suggest_matches(row('850.00', february), [plain])
     assert [line.amount for line in match.lines] == [Decimal('700.00'), Decimal('150.00')]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# An owner target holds the open items of the units whose debtor the owner is, each with its unit (#1125).
+# ---------------------------------------------------------------------------------------------------------------------
+from app.engine.bank_matching import UnitOpenItem  # noqa: E402
+from app.engine.mietkonto import ExpectedCharge  # noqa: E402
+
+UNIT_2, UNIT_3 = uuid.UUID(int=22), uuid.UUID(int=33)
+
+
+def hausgeld_item(amount, paid="0.00"):
+    charge = ExpectedCharge(2026, 3, "HAUSGELD_VORSCHUSS", Decimal(amount), due_date=date(2026, 3, 2))
+    payments = [PaymentInput(None, "HAUSGELD_VORSCHUSS", "IN", Decimal(paid), 2026, 3)] if Decimal(paid) else []
+    return account_statement([charge], payments).open_items[0]
+
+
+def owner_of_two_units(unit_2="40.00", unit_3="20.00", paid_2="0.00"):
+    return MatchTarget("Bernd Brandt", IBAN, owner_profile_id=OWNER, unit_items=(
+        UnitOpenItem(UNIT_2, hausgeld_item(unit_2, paid_2)), UnitOpenItem(UNIT_3, hausgeld_item(unit_3))))
+
+
+def test_a_transfer_over_two_units_of_one_owner_is_suggested_per_unit():
+    # Bernd's 60,00 EUR for March: unit 2 owes 40,00 EUR (the whole unit, Carla's half too), unit 3 owes 20,00 EUR.
+    match, = suggest_matches(row("60.00", "Hausgeld März 2026 Whg 2 und Stellplatz", counterparty_name="Bernd Brandt", counterparty_iban=IBAN),
+                             [owner_of_two_units()])
+    assert [(line.unit_id, line.amount, line.open_amount) for line in match.lines] == [
+        (UNIT_2, Decimal("40.00"), Decimal("40.00")), (UNIT_3, Decimal("20.00"), Decimal("20.00"))]
+    assert match.unallocated_amount == Decimal("0.00") and all(line.owner_profile_id == OWNER for line in match.lines)
+
+
+def test_a_part_payment_over_several_units_is_left_to_the_manager():
+    match, = suggest_matches(row("40.00", "Hausgeld März 2026", counterparty_name="Bernd Brandt", counterparty_iban=IBAN),
+                             [owner_of_two_units()])
+    assert [(line.unit_id, line.amount) for line in match.lines] == [(UNIT_2, None), (UNIT_3, None)]
+    assert match.unallocated_amount == Decimal("40.00") and match.requires_review
+
+
+def test_a_unit_that_is_settled_is_not_suggested_and_one_open_unit_is_resolved():
+    match, = suggest_matches(row("20.00", "Hausgeld März 2026", counterparty_name="Bernd Brandt", counterparty_iban=IBAN),
+                             [owner_of_two_units(paid_2="40.00")])
+    assert [(line.unit_id, line.amount) for line in match.lines] == [(UNIT_3, Decimal("20.00"))]
+
+
+def test_the_same_period_and_type_of_two_units_is_no_duplicate_but_one_unit_twice_is():
+    suggest_matches(row("60.00", "Hausgeld März 2026", counterparty_name="Bernd Brandt", counterparty_iban=IBAN), [owner_of_two_units()])
+    twice = MatchTarget("Bernd Brandt", IBAN, owner_profile_id=OWNER, unit_items=(
+        UnitOpenItem(UNIT_2, hausgeld_item("40.00")), UnitOpenItem(UNIT_2, hausgeld_item("40.00"))))
+    with pytest.raises(BankMatchingError):
+        suggest_matches(row("40.00", "Hausgeld März 2026", counterparty_name="Bernd Brandt", counterparty_iban=IBAN), [twice])

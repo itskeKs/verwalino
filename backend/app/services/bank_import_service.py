@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from decimal import Decimal
 from datetime import date
 from calendar import monthrange
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.engine.bank_import import BankImportError, BankImportRow, parse_camt053, parse_csv
-from app.engine.bank_matching import MatchTarget, matching_period, suggest_matches
+from app.engine.bank_matching import MatchTarget, UnitOpenItem, matching_period, suggest_matches
 from app.core.rbac import ScopeCapability
 from app.core.tenant import AuthContext
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
@@ -174,13 +174,28 @@ class BankImportService:
                             raise HTTPException(409, "Economic plan differs from bank account scope")
                     owners = await OwnerProfileRepository(self._session, self._org_id).matching_targets(
                         account.property_id, month_start, month_end)
+                    # The account of a unit is one claim whoever pays (#1125): an owner's target holds the open items of the
+                    # units whose debtor he is, each with its unit.
+                    accounts = {unit_id: await payments.unit_account(
+                        unit_id, plan.id, max(start, plan.period_start), min(end, plan.period_end), scope_id)
+                        for unit_id in await payments.plan_unit_ids(plan)}
                     for owner, person in owners:
-                        statement = await payments.account_statement_for_owner(
-                            owner.id, plan.id, max(start, plan.period_start), min(end, plan.period_end),
-                            scope_id, property_id=account.property_id)
+                        merged: dict[tuple, UnitOpenItem] = {}
+                        for unit_id, account_of_unit in accounts.items():
+                            for entry in account_of_unit.items:
+                                if entry.debtors is None or owner.id not in entry.debtors:
+                                    continue
+                                item = entry.item
+                                item_key = (unit_id, item.period_year, item.period_month, item.payment_type)
+                                if item_key in merged:
+                                    # Claims of one month that fall in two groups: the target needs one item per key.
+                                    first = merged[item_key].item
+                                    item = replace(first, soll=first.soll + item.soll, ist=first.ist + item.ist,
+                                                   open_amount=first.open_amount + item.open_amount)
+                                merged[item_key] = UnitOpenItem(unit_id, item)
                         targets.append(MatchTarget(
                             name=f"{person.first_name} {person.last_name}".strip(), iban=person.iban,
-                            open_items=statement.open_items, owner_profile_id=owner.id))
+                            unit_items=tuple(merged.values()), owner_profile_id=owner.id))
         # This request holds the source locks while it uses these targets.
         # Match each receipt separately, including its amount and purpose.
         targets_by_period[key] = targets
