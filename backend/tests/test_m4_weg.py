@@ -1513,7 +1513,7 @@ async def test_a_correction_of_an_older_statement_computes_per_unit_and_leaves_t
     computed = await api.post(f'/api/weg-settlements/{run}/compute', json=values)
     assert computed.status_code == 200, computed.text
     new = computed.json()
-    assert new['engine_version'] == 'm4.18.0'
+    assert new['engine_version'] == 'm4.19.0'
     owners = {o['owner_profile_id']: o for o in new['owner_results']}
     assert (owners[w['anna']]['abrechnungsspitze'], owners[w['anna']]['units']) == ('0.00', [])
     assert [(u['unit_number'], u['abrechnungsspitze'], u['amount']) for u in owners[bernd]['units']] == [('1', '1500.00', '1500.00')]
@@ -1786,7 +1786,7 @@ async def test_short_plan_charges_a_whole_instalment_to_the_owner_on_its_due_dat
     # co-owner shares as ratios within their unit, #404; special levies as owner Soll, #405; the planned
     # reserve input frozen beside plan_advances, #449; paid amounts by value date, #904; the owner on
     # the due date owes the whole installment, #898; the Spitze per unit, #899).
-    assert result['engine_version'] == 'm4.18.0'
+    assert result['engine_version'] == 'm4.19.0'
 
 
 @pytest.mark.asyncio
@@ -1814,7 +1814,7 @@ async def test_a_later_sale_after_finalization_leaves_payload_digest_and_pdf_unc
     reloaded = (await api.get(f'/api/weg-settlements/{run}')).json()
     assert reloaded['owner_results'] == result['owner_results']
     assert reloaded['snapshot_sha256'] == result['snapshot_sha256']
-    assert reloaded['engine_version'] == 'm4.18.0'
+    assert reloaded['engine_version'] == 'm4.19.0'
     assert (await api.get(f'/api/weg-settlements/{run}/pdf')).content == frozen_pdf
     params = {'period_start': '2025-07-01', 'period_end': '2025-09-30', 'economic_plan_id': w['plan']}
     # The unit account follows at once: the unit still owes its three installments of 1,000.00, and its owners are now
@@ -1880,7 +1880,7 @@ async def test_the_owner_on_each_due_date_of_a_mid_month_plan_owes_the_whole_ins
             assert notice.status_code == 422, notice.text
         assert soll.get(owner, Decimal('0.00')) == expected[owner]
     assert sum(soll.values()) == Decimal('3000.00')
-    assert result['engine_version'] == 'm4.18.0'
+    assert result['engine_version'] == 'm4.19.0'
 
 
 @pytest.mark.asyncio
@@ -2021,8 +2021,13 @@ async def test_late_cash_of_a_finalized_year_survives_a_later_history_edit(clien
     await attest_fixture(api, 'settlement', run, values)
     response = await api.post(f'/api/weg-settlements/{run}/finalize', json=values)
     assert response.status_code == 200, response.text
-    # 2025 froze with the dated Soll and a -500.00 correction for Bernd (contributions 0.00).
-    await _book_payment(api, w, bernd, '100.00', 'HAUSGELD_VORSCHUSS', '2025-12-15')
+    # By hand: Bernd's Soll is 6.000,00 (six installments of 1.000,00), his Hausgeld 5.500,00 leaves 500,00 of it unpaid, which his
+    # share of 500,00 covers; the plan has no reserve, so 500 + 0 - 0 = 500,00 leave the reserve and 2025 froze contributions 0,00.
+    frozen = (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json()
+    assert (frozen['contributions_total'], frozen['closing_balance']) == ('0.00', '0.00')
+    # A late share of 100,00 dated 15.12.2025 is carried by 2026, which has no Soll to cover it with: it books 100,00 and recovers
+    # nothing of 2025.
+    await _book_payment(api, w, bernd, '100.00', 'RUECKLAGENANTEIL', '2025-12-15')
     response = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     assert response.status_code == 201, response.text
@@ -2037,6 +2042,7 @@ async def test_late_cash_of_a_finalized_year_survives_a_later_history_edit(clien
             ('2025-06-01', w['unit'], bernd))
     edited = (await api.get(f'/api/weg-settlements/{report}/reserve-ledger')).json()
     assert (edited['late_cash_total'], edited['closing_balance']) == ('100.00', '100.00')
+    assert (await api.get(f'/api/weg-settlements/{run}/reserve-ledger')).json() == frozen
 
 
 @pytest.mark.asyncio
@@ -2078,22 +2084,26 @@ async def _finalize_asset_report(api, w, year):
 
 
 @pytest.mark.asyncio
-async def test_late_cash_uses_the_soll_frozen_by_an_asset_report(client_a_admin, seed_data):
+async def test_a_late_hausgeld_payment_after_an_asset_report_without_a_statement_recovers_nothing_of_its_year(client_a_admin, seed_data):
     api = client_a_admin
     w = await _single_unit_weg(api, seed_data)
     await _book_payment(api, w, w['anna'], '11500.00', 'HAUSGELD_VORSCHUSS', '2025-06-01')
     await _book_payment(api, w, w['anna'], '500.00', 'RUECKLAGENANTEIL', '2025-06-01')
-    # Only the 2025 asset report is finalized; it freezes the -500.00 correction.
+    # Only the 2025 asset report is finalized; it computes its reserve from the record of its period. By hand: Soll 12.000,00, Hausgeld
+    # 11.500,00, so the share of 500,00 is covered by min(500, 12.000 - 11.500) = 500 and, the plan having no reserve, 500 + 0 - 0 =
+    # 500,00 leave the reserve: contributions 500 - 500 = 0,00.
     report = await _finalize_asset_report(api, w, 2025)
     frozen = (await api.get(f'/api/weg-settlements/{report}/reserve-ledger')).json()
     assert frozen['contributions_total'] == '0.00'
-    # A late 100.00 Hausgeld from Anna dated 15.12.2025 returns 100.00 to the reserve.
+    # A late 100,00 Hausgeld from Anna dated 15.12.2025 brings no reserve (the plan has none) and the closed year is not covered
+    # again: nothing returns to the reserve, 0,00.
     await _book_payment(api, w, w['anna'], '100.00', 'HAUSGELD_VORSCHUSS', '2025-12-15')
     response = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     assert response.status_code == 201, response.text
     ledger = (await api.get(f"/api/weg-settlements/{response.json()['id']}/reserve-ledger")).json()
-    assert (ledger['late_cash_total'], ledger['closing_balance']) == ('100.00', '100.00')
+    assert (ledger['late_cash_total'], ledger['closing_balance']) == ('0.00', '0.00')
+    assert (await api.get(f'/api/weg-settlements/{report}/reserve-ledger')).json() == frozen
 
 
 @pytest.mark.asyncio

@@ -237,3 +237,110 @@ def test_paying_every_instalment_carries_the_whole_reserve_to_the_cent(reserve, 
 ])
 def test_a_hausgeld_payment_pays_the_month_it_names_else_the_month_of_its_value_date(named, value_date, expected):
     assert hausgeld_paid_month(*named, value_date) == expected
+
+
+# ------------------------------------------------------------------------------------- the ledger of the record (#1120, R2)
+# One owner, the statement of 2027 (`record_ledger` over its record) and the standing ledgers of 2025 and 2026 written out by hand:
+# a share `p` of 1.000,00 dated 20.11.2025 and its Storno `q`. Each refusal names the older statement to correct first; the way out
+# of each is a guard row (Q3m, L09: `tests/weg_record_rows.py`).
+import uuid as _uuid
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from app.engine.payment_placement import LISTED, OPENING, R1, Ledger, RecordRefusal
+from app.engine.payment_record import RecordEntry
+from app.engine.reserve_ledger import Booked, record_ledger
+
+_OWNER = _uuid.UUID(int=0xABC0)
+_START, _END = date(2027, 1, 1), date(2027, 12, 31)
+
+
+def _at(day: str) -> datetime:
+    return datetime.fromisoformat(day + "T12:00").replace(tzinfo=timezone.utc)
+
+
+def _share(name: str, amount: str, value_date: str, booked: str, *, reverses=None, owner=_OWNER, kind="RUECKLAGENANTEIL"):
+    return SimpleNamespace(id=_uuid.uuid5(_uuid.NAMESPACE_URL, name), owner_profile_id=owner, payment_type=kind,
+                           direction="OUT" if amount.startswith("-") else "IN", amount=D(amount.lstrip("-")),
+                           value_date=date.fromisoformat(value_date), booked_at=_at(booked), status="booked",
+                           reverses_id=reverses.id if reverses is not None else None, reversed_by_id=None)
+
+
+def _booked(year: int, finalized: str, version: str, cash: dict, *, opening="0.00", closing="0.00", members=None) -> Booked:
+    statement = SimpleNamespace(id=_uuid.uuid5(_uuid.NAMESPACE_URL, f"{year}/{finalized}"), period_start=date(year, 1, 1),
+                                period_end=date(year, 12, 31), finalized_at=_at(finalized), engine_version=version,
+                                run_type="WEG_JAHRESABRECHNUNG")
+    ledger = Ledger(cash={m: D(a) for m, a in cash.items()}, opening=D(opening), closing=D(closing))
+    return Booked(statement, ledger, version >= "m4.19.0", _at(finalized), _at(finalized),
+                  members or ((_at(finalized), _at(finalized), D(closing)),))
+
+
+def _ledger(movements, others, *, entries=(), counted=(), holders=None, members=()):
+    return record_ledger(start=_START, end=_END, entries=entries, pinned=set(), in_full=set(), counters=(), kept=(),
+                         holders=holders or {}, lam={}, movements=movements, others=others, members=members, counted=counted)
+
+
+def _taken_back(q):
+    return (RecordEntry(_OWNER, q.id, "RUECKLAGENANTEIL", "taken_back", D("0.00")),)
+
+
+def test_r2_refuses_a_movement_the_other_ledgers_list_twice_and_names_the_older_one_that_lists_it_last():
+    # clause 1: `p` is carried by 2027, but 2025' (an older correction) and 2026 both list it: 2.000,00 against its 1.000,00
+    p = _share("p", "1000.00", "2025-11-20", "2026-02-01")
+    y25, y26 = _booked(2025, "2026-04-01", "m4.17.0", {p.id: "1000.00"}), _booked(2026, "2026-03-20", "m4.17.0", {p.id: "1000.00"})
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([p], [y25, y26], counted={p.id})
+    assert (refused.value.code, refused.value.reason, refused.value.statement.period_start.year) == (R1, LISTED, 2025)
+    # listed once, or not at all: no refusal, and the row is what the others leave of its reserve cash
+    assert _ledger([p], [y25], counted={p.id})[0] == []
+    rows, _, _ = _ledger([p], [], counted={p.id})
+    assert [(row["kind"], row["amount"]) for row in rows] == [("LATE_CASH", "1000.00")]
+
+
+def test_r2_refuses_a_storno_whose_payment_is_listed_twice_or_whose_storno_is_listed_without_its_payment():
+    p = _share("p", "1000.00", "2025-11-20", "2025-11-20")
+    q = _share("q", "-1000.00", "2025-11-20", "2026-02-10", reverses=p)
+    # clause 2, first half: the payment listed twice by the other ledgers (and once more it would be by this one)
+    twice = [_booked(2025, "2026-01-20", "m4.17.0", {p.id: "1000.00"}), _booked(2026, "2026-12-20", "m4.17.0", {p.id: "1000.00"})]
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([p, q], twice, entries=_taken_back(q), counted={q.id})
+    assert (refused.value.reason, refused.value.statement.period_start.year) == (LISTED, 2026)
+    # clause 2, second half: the Storno listed by another ledger while no ledger lists its payment
+    alone = [_booked(2026, "2026-12-20", "m4.17.0", {q.id: "-1000.00"})]
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([p, q], alone, entries=_taken_back(q), counted={q.id})
+    assert (refused.value.reason, refused.value.statement.period_start.year) == (LISTED, 2026)
+    # the payment listed once: the Storno takes it out once
+    rows, _, _ = _ledger([p, q], twice[:1], entries=_taken_back(q), counted={q.id})
+    assert [(row["payment_id"], row["amount"]) for row in rows] == [(str(q.id), "-1000.00")]
+
+
+def test_r2_refuses_a_movement_an_older_record_holds_and_no_ledger_lists_unless_the_own_chain_listed_it():
+    # clause 3: 2025 by an older engine holds `p` (its record counts it) but no standing ledger lists it (the gap of a
+    # superseded root): listing it here would repair older data
+    p = _share("p", "1000.00", "2025-11-20", "2025-11-20")
+    y25 = _booked(2025, "2026-01-20", "m4.17.0", {})
+    holders = {p.id: (y25.statement,)}
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([p], [y25], counted={p.id}, holders=holders)
+    assert (refused.value.reason, refused.value.statement.period_start.year) == (LISTED, 2025)
+    # continuity: a member of the own chain listed it, so this correction lists it again; no refusal
+    rows, _, _ = _ledger([p], [y25], counted={p.id}, holders=holders, members=(Ledger(cash={p.id: D("1000.00")}),))
+    assert [row["amount"] for row in rows] == ["1000.00"]
+
+
+def test_r3_refuses_only_where_an_older_correction_replaced_the_year_the_later_one_opened_at():
+    # 2025 closed at 0,00 and 2026 opened there; 2025' (an older correction created after 2026 was finalized) closes at 500,00
+    y25 = _booked(2025, "2026-04-02", "m4.17.0", {}, closing="500.00",
+                  members=((_at("2026-01-20"), _at("2026-01-20"), D("0.00")), (_at("2026-04-02"), _at("2026-04-01"), D("500.00"))))
+    y26 = _booked(2026, "2026-03-20", "m4.17.0", {}, opening="0.00", closing="0.00")
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([], [y25, y26])
+    assert (refused.value.reason, refused.value.statement.period_start.year) == (OPENING, 2026)
+    # Q3a: the correction was created before 2026 was finalized, and 2026 opened at the closing of the member that stood
+    early = _booked(2025, "2026-04-02", "m4.17.0", {}, closing="500.00",
+                    members=((_at("2026-01-20"), _at("2026-01-20"), D("0.00")), (_at("2026-04-02"), _at("2026-02-01"), D("500.00"))))
+    assert _ledger([], [early, y26])[1:] == (D("500.00"), D("500.00"))
+    # nothing replaced 2025: the standing sum carries the difference, no refusal
+    alone = _booked(2025, "2026-01-20", "m4.17.0", {}, closing="500.00")
+    assert _ledger([], [alone, y26])[1:] == (D("500.00"), D("500.00"))

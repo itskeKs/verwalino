@@ -218,9 +218,18 @@ async def test_the_ledger_opens_with_the_standing_member_of_a_chain_of_correctio
     w = await reserve_world(api, seed_data)
     await payment(api, w, '1000.00', when='2025-02-01')
     root = await finalize(api, w)
-    # Booked after the finalization: the 2025 of the root does not hold it, a correction of 2025 does.
+    # Booked after the finalization: the root of 2025 does not hold it and no correction of 2025 takes it over (a late payment is
+    # carried by the first later period without a statement, #1002), so the report of 2026 lists it whichever member stands.
     await payment(api, w, '200.00', when='2025-03-01')
+    # The correction books its own figures with the plan corrected to costs of 19.000,00 € and no reserve (#1067): Soll of the owner 60 %
+    # of it, 11.400,00 €, and no planned reserve. By hand: the share of 1.000,00 is covered by min(1.000, 11.400 - 0) = 1.000 and
+    # 1.000 + 0 - 0 = 1.000,00 leave the reserve, so 2025 closes at 1.000 - 1.000 = 0,00 where the root closed at 1.000,00 (its Soll
+    # 7.800,00 and planned reserve 3.600,00 leave nothing: 1.000 + 0 - 3.600 < 0).
+    corrected = await plan_without_reserve(api, w, '15000.00', correction_of=w['plan'])
     first = await correction(api, w['run'])
+    selected = await api.patch(f'/api/weg-settlements/{first}/economic-plan', json={
+        'expected_plan_id': w['plan'], 'successor_id': corrected, 'confirmed': True, 'reason': 'Reviewed corrected plan'})
+    assert selected.status_code == 200, selected.text
     asset_report = await report(api, w, 2026)
 
     async def opening():
@@ -230,13 +239,13 @@ async def test_the_ledger_opens_with_the_standing_member_of_a_chain_of_correctio
     assert await opening() == ('1000.00', '200.00')
     assert (await previous_statement(app_rw_session, w, date(2026, 1, 1))).finalized_at == datetime.fromisoformat(root['finalized_at'])
     first_final = await finalize(api, {**w, 'run': first})
-    assert await opening() == ('1200.00', '0.00')
+    assert await opening() == ('0.00', '200.00')
     second = await correction(api, first)
-    assert await opening() == ('1200.00', '0.00')
+    assert await opening() == ('0.00', '200.00')
     assert (await previous_statement(app_rw_session, w, date(2026, 1, 1))).finalized_at == datetime.fromisoformat(first_final['finalized_at'])
     # A correction of a correction passes the period check of its own chain and becomes the standing member when finalized.
     second_final = await finalize(api, {**w, 'run': second})
-    assert await opening() == ('1200.00', '0.00')
+    assert await opening() == ('0.00', '200.00')
     assert (await previous_statement(app_rw_session, w, date(2026, 1, 1))).finalized_at == datetime.fromisoformat(second_final['finalized_at'])
 
 
@@ -602,7 +611,10 @@ async def test_a_period_of_two_scopes_that_are_two_periods_is_no_conflict(migrat
     try:
         loaded = await SettlementRunRepository(session, ids['org']).get_by_id(later)
         current = await ReserveLedgerService(session, ids['org'], ids['actor']).read(loaded)
-        assert (current['opening_balance'], current['frozen']) == ('70.00', False)
+        # The rows hold no opening (0,00): from m4.19.0 the reserve opens at the opening of the first standing statement plus what
+        # each added (#1120): 0,00 + 40,00 (2024 of the second circle) + 70,00 (2025) = 110,00, of it 40,00 more than 2025 closed
+        # with; nothing replaced the 2024 that stood when 2025 was finalized, so nothing is refused (R3 asks for a replacement).
+        assert (current['opening_balance'], current['opening_corrections'], current['frozen']) == ('110.00', '40.00', False)
     finally:
         await session.execute(text('RESET ROLE'))
 

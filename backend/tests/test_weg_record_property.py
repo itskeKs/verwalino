@@ -21,22 +21,20 @@ from __future__ import annotations
 
 import os
 import random
-import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
-from types import SimpleNamespace
 
 import pytest
 
 from dataclasses import replace
 
-from app.engine import payment_record
+from app.engine import payment_record, reserve_ledger
 from app.engine.payment_placement import (
     BY_VALUE_DATE_FROM, PENDING, R1, R6, R7, RECORD_FROM, Placement, RecordRefusal, Statement, engine_version, signed,
 )
 from app.engine.payment_record import exactly_once, reproduce_record, unreproduced_fields
-from tests.weg_record_world import World
+from tests.weg_record_world import WITHDRAWAL, World
 
 pytestmark = pytest.mark.no_db
 
@@ -72,7 +70,9 @@ class Sim:
         self.snapshots: dict[int, tuple] = {}       # statement id -> what it froze
         self.failures: list[str] = []
         self.refused_older = False
-        self.doubled: set = set()                   # the payments that two older standing statements held at once, ever
+        # Withdrawals of the reserve (#1120) come from a stream of their own, so every other draw stays as it was: with some
+        # bookings a withdrawal of the same month, with some Stornos the Storno of a withdrawal.
+        self.wd = random.Random(seed * 86028121 + 13)
 
     # -------------------------------------------------------------------------------------------------- events
     def now(self) -> datetime:
@@ -92,12 +92,20 @@ class Sim:
             name = f"m{len(w.rows)}"
             w.book(name, payment_type, abs(amount), f"{year}-{month:02d}-10", self.now(), owner=owner, direction=direction,
                    assigned=assigned)
+            if self.wd.random() < 0.15:
+                w.book(f"w{len(w.rows)}", "W", self.wd.choice((100, 300)), f"{year}-{month:02d}-12", self.now())
         elif kind == "storno":
-            payments = [n for n, r in w.rows.items() if r.reverses_id is None and r.reversed_by_id is None]
+            payments = [n for n, r in w.rows.items() if r.reverses_id is None and r.reversed_by_id is None
+                        and r.payment_type != WITHDRAWAL]
             if payments:
                 w.storno(payments[event[1] % len(payments)], self.now(), as_name=f"s{len(w.rows)}")
+            withdrawals = [n for n, r in w.rows.items() if r.reverses_id is None and r.reversed_by_id is None
+                           and r.payment_type == WITHDRAWAL]
+            if withdrawals and self.wd.random() < 0.3:
+                w.storno(withdrawals[self.wd.randrange(len(withdrawals))], self.now(), as_name=f"s{len(w.rows)}")
         elif kind == "rebook":
-            reversed_ = [r for r in w.rows.values() if r.reverses_id is None and r.reversed_by_id is not None]
+            reversed_ = [r for r in w.rows.values() if r.reverses_id is None and r.reversed_by_id is not None
+                         and r.payment_type != WITHDRAWAL]
             if reversed_:
                 r = reversed_[event[1] % len(reversed_)]
                 kinds = {"HAUSGELD_VORSCHUSS": "H", "RUECKLAGENANTEIL": "R", "SONDERZAHLUNG": "S"}
@@ -322,57 +330,20 @@ def checked(world: World, standing, holdings) -> set:
     return ok
 
 
-def double_held(rows, standing, holdings) -> set:
-    """The payments that two older standing statements hold at once: an older double listing (a correction of an assigned-month
-    year by m4.17.0 lists by value date what the transition year after it carried)."""
-    older = [x for x in standing if not x.has_record]
-    return {r.id for r in rows if sum(1 for x in older if holdings(x).get(r.id, D("0")) != 0) >= 2}
-
-
-def relisted_pairs(rows, standing, holdings, settled, doubled) -> tuple[set, list[str]]:
-    """The pairs that an older statement lists netted although two older statements held the payment, and the check that stays.
-
-    A correction of an assigned-month year by m4.17.0 (`main`) lists by value date a payment and its Storno that the transition
-    year after that year (also m4.17.0, finalized before the Storno) carried: the older double listing, which R2 of part E
-    refuses when that year is read. The new engine takes the Storno back in a later year, as the sum needs at that moment
-    (without it the owner is credited a payment he got back), so each half is held twice by the standing statements. Later
-    the carrying year may be corrected by the new engine, which no longer holds the payment (the older correction does), and
-    the take-back stays frozen: the pair then holds that take-back more than the bank kept, the one surplus of the older
-    double listing (the correction of the carrying year is built on it, which R2 refuses as well). For these two halves the per-movement check of `exactly_once` does not
-    apply; the one on the bank does: the standing statements hold the pair at nothing, or at nothing but that take-back.
-    A pair is looked at only when its payment was `doubled` at some moment (two older statements held it), its Storno is
-    `settled` (the statement it lands in stands), an older value-date statement lists both halves in full and a statement of
-    the new engine holds the Storno; every other movement is checked per movement as before.
-    """
-    by_id = {r.id: r for r in rows}
-    older = [x for x in standing if not x.has_record]
-    placed = [x for x in standing if x.placed]
-    skipped, found = set(), []
-    for storno in rows:
-        payment = by_id.get(storno.reverses_id)
-        if payment is None or storno.id not in settled or payment.id not in doubled:
-            continue
-        listers = [x for x in older if BY_VALUE_DATE_FROM <= x.version < RECORD_FROM
-                   and holdings(x).get(payment.id) == signed(payment) and holdings(x).get(storno.id) == signed(storno)]
-        taken_back = sum((holdings(x).get(storno.id, D("0")) for x in placed), D("0"))
-        if not listers or taken_back == 0:
-            continue
-        skipped |= {payment.id, storno.id}
-        total = sum((holdings(x).get(payment.id, D("0")) + holdings(x).get(storno.id, D("0")) for x in standing), D("0"))
-        if total not in (D("0"), taken_back):
-            found.append(f"pair {payment.id} / {storno.id} is listed twice by older statements and does not net to nothing: {total}")
-    return skipped, found
-
-
 def late_out(w: World, standing, holdings, owner, unit):
-    """What the anchored late split rows of the older ledgers add to the `out` of a unit, written out again from the rows the
-    world's older ledgers booked (never `Placement.late_attribution`): a late split row (dated the end of an earlier year) is
-    attributed to the late payments of that owner and year its ledger listed; it is part of the unit's `out` where those are
-    movements of this unit and the statement holds one of them in the year the owner decisions put it in (anchored); a row that
-    names several units gives None."""
+    """What the late split rows of the ledgers add to the `out` of a unit, written out again from the rows the world's ledgers
+    booked (never `Placement.late_attribution`): a late split row of an older ledger (dated the end of an earlier year) is
+    attributed to the late payments of that owner and year its ledger listed, and is part of the unit's `out` where those are
+    movements of this unit, anchored or not; the counter-entries and the kept rows of the new engine's ledgers (#1120) that name
+    the unit count with what they take out of the reserve (a counter-entry gives back what the row took). A row that names
+    several units gives None."""
     total = D("0.00")
     for x in standing:
         if x.placed:
+            for row in w.ledger_rows.get(x.id, ()):
+                if row.get("correction") in ("COUNTER", "KEPT") and row["owner_profile_id"] == str(owner) \
+                        and row["movement_id"] in {str(m) for m in unit}:
+                    total -= D(row["amount"])
             continue
         rows = w.ledgers.get(x.id, ())
         for year in sorted({tag for (mid, o, a, tag) in rows if mid is None and isinstance(tag, int) and o == owner}):
@@ -382,8 +353,7 @@ def late_out(w: World, standing, holdings, owner, unit):
             if listed & unit:
                 if not listed <= unit:
                     return None
-                if any(holdings(x).get(m, D("0")) != 0 and home(w, w.by_id[m]) == x.period_start.year for m in unit):
-                    total += taken
+                total += taken
     return total
 
 
@@ -400,10 +370,17 @@ def violations(sim: Sim) -> list[str]:
         return statement.cash_of if statement.has_record else reader.holdings(statement)[0]
 
     settled = checked(w, standing, holdings)
-    sim.doubled |= double_held(rows, standing, holdings)
-    skipped, pair_found = relisted_pairs(rows, standing, holdings, settled, sim.doubled)
-    found = list(exactly_once(rows, standing, settled=settled - skipped, holdings=holdings, reader=reader,
-                              late_out=lambda owner, unit: late_out(w, standing, holdings, owner, unit))) + pair_found
+    found = list(exactly_once(rows, standing, settled=settled, holdings=holdings, reader=reader,
+                              late_out=lambda owner, unit: late_out(w, standing, holdings, owner, unit)))
+    if standing:
+        # the balance (#1120): the newest statement of the new engine, finalized after every other standing one, closes at the
+        # opening of the first standing statement plus what each standing statement added (`opening_corrections` included)
+        newest = max(standing, key=lambda x: x.period_start)
+        if newest.placed and all(x.finalized_at <= newest.finalized_at for x in standing):
+            total = standing[0].ledger.opening + sum((x.ledger.closing - x.ledger.opening for x in standing), D("0.00"))
+            if newest.ledger.closing != total:
+                found.append(f"the newest statement {newest.period_start.year} closes at {newest.ledger.closing}, the standing "
+                             f"statements add up to {total}")
     for x in members:
         # what the rule of an older engine holds of the payments must give the figure that engine froze, unless it was typed in
         if not x.has_record and x.id not in w.typed_ids and reader.holdings(x)[1]:
@@ -584,21 +561,25 @@ def test_the_placement_holds_the_cash_invariant_over_random_event_orders(path):
 
 
 # ------------------------------------------------------------------------------------------- the older double listing
-@pytest.mark.parametrize("seed", [8041515, 8130590, 8134522, 9637661])
-def test_an_older_double_listing_of_a_pair_is_no_violation_while_the_bank_amount_holds(seed):
-    """Review round 2 of #1145: three sequences on `AN` (fresh seeds of the review's 200.000 sweep from 8000001) in which one history ends
-    with a Storno held twice by the standing statements. By hand (seed 8134522, Anna's Sonderzahlung `m1` of 500 and its Storno
+@pytest.mark.parametrize("seed, refused, named", [(8041515, 2024, 2022), (8130590, 2023, 2021), (8134522, 2024, 2021),
+                                                  (9637661, 2023, 2021)])
+def test_an_older_double_listing_of_a_pair_is_refused_and_corrected_first(seed, refused, named):
+    """Review round 2 of #1145 and the lines of PR #1145 on #1120: four sequences on `AN` in which an older correction counts a
+    payment again that a later older year had carried. By hand (seed 8134522, Anna's Sonderzahlung `m1` of 500 and its Storno
     `s3`): the root 2021 (m4.10.0) was finalized before `m1` was booked, the transition year 2022 (m4.17.0) carried `m1` (+500,
-    levy), `s3` was booked after it, a correction 2021' by m4.17.0 then listed the pair by value date (`m1` +500, `s3` -500), and
-    2024 by the new engine takes `s3` back (-500): the levy of the owner over the standing statements is 0 (2021') + 500 (2022)
-    - 500 (2024) = 0, what the bank kept (500 in, 500 out). `m1` is held 1.000 and `s3` -1.000, each twice, by the older double
-    listing that R2 of part E refuses (an older Rücklagenanteil of the same history is listed twice too, which the new engine
-    neither reads nor changes); the amounts of the pair are right. The other two seeds are the same history (a Rücklagenanteil
-    1.000 / Hausgeld 200 of Bernd). Seed 9637661 (found by the fresh sweep of review round 2, from 9500001, after the first
-    push) is the same history one step on: the carrying year 2022 was corrected by the new engine (2022'), which no longer
-    holds `m3` (the older correction 2021' holds it by value date), while 2023 had taken `s5` back (-1000) over the double
-    listing: the pair now holds 1.000 - 2.000 = -1.000 against the bank's 0, and the one surplus is that frozen take-back."""
-    assert run(seed, "AN")[1] == []
+    levy), `s3` was booked after it, a correction 2021' by m4.17.0 then counted the pair by value date (`m1` +500, `s3` -500): the
+    older statements hold `m1` twice. The new engine's year that takes `s3` back would net the double listing (holding `s3` twice
+    as well) instead of taking back what was credited once; it is refused with R2 („eine Zahlung dort doppelt oder gar nicht in
+    der Rücklage steht“), naming the older year that holds the payment last, and its way out (that year corrected by the new
+    engine, which counts the payment where it belongs) lets it compute; every checkpoint holds every movement once, with no
+    exemption (the exemption of #1145 is gone). The other seeds are the same history (a Rücklagenanteil or a Hausgeld payment of
+    Anna or Bernd); seed 9637661 is the same one step on (the carrying year 2022 corrected by the new engine first), which R2
+    refuses for 2023 likewise."""
+    from app.engine.payment_placement import LISTED
+
+    sim, found = run(seed, "AN")
+    assert found == []
+    assert (R1, LISTED, named, refused) in {(r.code, r.reason, r.statement.period_start.year, year) for year, r in sim.world.refusals}
 
 
 @pytest.mark.parametrize("seed", [14930908])
@@ -650,47 +631,9 @@ def test_a_new_year_waits_for_the_year_whose_late_row_leaves_a_netted_pair_defer
     assert w.standing(2023).statement.placed and sim.failures == [] and violations(sim) == []
 
 
-def _pair():
-    payment = SimpleNamespace(id=uuid.UUID(int=10), amount=D("500.00"), direction="IN", reverses_id=None)
-    storno = SimpleNamespace(id=uuid.UUID(int=11), amount=D("500.00"), direction="OUT", reverses_id=payment.id)
-    year = lambda y, version, at: Statement(date(y, 1, 1), date(y, 12, 31), datetime(at, 6, 1, tzinfo=timezone.utc), version)
-    return payment, storno, year(2021, "m4.17.0", 2024), year(2022, "m4.17.0", 2023), year(2024, "m4.19.0", 2025)
-
-
-def test_the_exemption_of_the_double_listing_still_checks_the_pair_on_the_bank():
-    payment, storno, lister, carrier, taker = _pair()
-    held = {id(lister): {payment.id: D("500.00"), storno.id: D("-500.00")}, id(carrier): {payment.id: D("500.00")},
-            id(taker): {storno.id: D("-500.00")}}
-    rows, doubled, settled = [payment, storno], {payment.id}, {storno.id}
-    check = lambda standing: relisted_pairs(rows, standing, lambda x: held[id(x)], settled, doubled)
-    assert double_held(rows, [lister, carrier, taker], lambda x: held[id(x)]) == {payment.id}
-    assert check([lister, carrier, taker]) == ({payment.id, storno.id}, [])            # the pair nets
-    # the carrying year was corrected away: the take-back, frozen, is the one surplus (500 listed, 500 returned, 500 taken back)
-    assert check([lister, taker]) == ({payment.id, storno.id}, [])
-    # the take-back is held too much, or the take-back is missing: the sum is neither nothing nor the take-back
-    held[id(taker)] = {storno.id: D("-1000.00")}
-    assert len(check([lister, carrier, taker])[1]) == 1
-    held[id(taker)] = {}
-    assert check([lister, carrier, taker]) == (set(), [])                                 # no take-back: checked per movement
-
-
-def test_a_pair_that_no_older_statement_lists_twice_is_checked_per_movement():
-    payment, storno, lister, carrier, taker = _pair()
-    held = {id(lister): {payment.id: D("500.00"), storno.id: D("-500.00")}, id(carrier): {payment.id: D("500.00")},
-            id(taker): {storno.id: D("-500.00")}}
-    rows, standing = [payment, storno], [lister, carrier, taker]
-    check = lambda settled, doubled: relisted_pairs(rows, standing, lambda x: held[id(x)], settled, doubled)
-    assert check({storno.id}, set()) == (set(), [])                                      # no older double listing ever
-    assert check(set(), {payment.id}) == (set(), [])                                     # the Storno does not stand yet
-    held[id(lister)] = {payment.id: D("500.00")}                                         # no statement lists both halves
-    assert check({storno.id}, {payment.id}) == (set(), [])
-    assert double_held(rows, standing, lambda x: held[id(x)]) == {payment.id}
-
-
 # ------------------------------------------------------------------------------------------------------------ mutants
 def _closes_by_holdings(self, statement, movement):
     """The late step read from what the root holds instead of from the facts (the error the rule exists to prevent)."""
-    from app.engine.payment_placement import signed
 
     return abs(self.holdings(statement)[0].get(movement.id, D("0.00"))) >= abs(signed(movement))
 
@@ -704,7 +647,6 @@ def _credited_without_the_standing_statement(self, payment, storno, at=None):
 
 def _read_the_standing_member(self, statement):
     """The facts of a transition year that take the newest member of the year before although its payload names none."""
-    from app.engine.payment_placement import BY_VALUE_DATE_FROM, RECORD_FROM
 
     if not (BY_VALUE_DATE_FROM <= statement.version < RECORD_FROM):
         return None
@@ -769,6 +711,45 @@ def _take_back_defers(self, owner, unit, *, storno=None, take_back=False):
     return _PIN(self, owner, unit, storno=storno)
 
 
+# The mutants of the ledger (#1120): each changes one rule of the reserve ledger of the record.
+_RECORD_LEDGER = reserve_ledger.record_ledger
+
+
+def _without_withdrawals(others, movements, keep):
+    withdrawals = {m.id for m in movements if m.payment_type == WITHDRAWAL}
+    return [x if keep(x) else replace(x, ledger=replace(x.ledger, cash={m: a for m, a in x.ledger.cash.items() if m not in withdrawals}))
+            for x in others]
+
+
+def _withdrawal_listed_twice(**kw):
+    """A withdrawal is listed at its whole amount whatever the other ledgers list (`mut_w_twice` of the design's model)."""
+    return _RECORD_LEDGER(**{**kw, "others": _without_withdrawals(kw["others"], kw["movements"], lambda x: False)})
+
+
+def _withdrawal_remainder_removed(**kw):
+    """A withdrawal is listed unless a ledger of an earlier period lists it, as `main` did: a later year's late listing is not
+    seen (the remainder `λ - L` over every other standing ledger removed)."""
+    start = kw["start"]
+    return _RECORD_LEDGER(**{**kw, "others": _without_withdrawals(kw["others"], kw["movements"], lambda x: x.period_end < start)})
+
+
+def _own_chain_forgotten(**kw):
+    """A correction does not list again what a member of its own chain listed (continuity removed)."""
+    return _RECORD_LEDGER(**{**kw, "members": ()})
+
+
+_WORLD_RECORD_LEDGER = World.record_ledger
+
+
+def _correction_copies_its_chain(self, year, member, record, plan):
+    """A correction copies the ledger of the member of its own chain that stands (`mut_copy_own` of the design's model)."""
+    finals = [m for m in self.chains.get(year, []) if m.final and m is not member]
+    if finals and finals[-1].statement.placed:
+        last = finals[-1].statement
+        return last.ledger, list(self.ledger_rows.get(last.id, [])), self.corrections.get(last.id, D("0.00"))
+    return _WORLD_RECORD_LEDGER(self, year, member, record, plan)
+
+
 MUTANTS = {
     "the late step reads holdings instead of facts": (Placement, "closes", _closes_by_holdings),
     "the take-back test ignores the standing credit": (Placement, "credited_before", _credited_without_the_standing_statement),
@@ -787,6 +768,14 @@ MUTANTS = {
     "a correction of an older chain never defers": (Placement, "correction_of_older_chain", lambda self, statement: False),
     "R4 is removed: a deferred pair makes no other year wait": (Placement, "pending", lambda self: None),
     "a take-back defers like a credit": (Placement, "pin", _take_back_defers),
+    "the counter-entry is removed": (Placement, "counters", lambda self, entries, pinned: []),
+    "the withdrawal remainder is removed": (reserve_ledger, "record_ledger", _withdrawal_remainder_removed),
+    "opening_corrections is removed: the opening is the closing of the year before": (
+        reserve_ledger, "standing_opening", lambda earlier: (earlier[-1].ledger.closing, D("0.00")) if earlier else (D("0.00"), D("0.00"))),
+    "the own-chain rule is removed: a correction does not list what its chain listed": (
+        reserve_ledger, "record_ledger", _own_chain_forgotten),
+    "a withdrawal is listed twice": (reserve_ledger, "record_ledger", _withdrawal_listed_twice),
+    "a correction copies its own chain's ledger": (World, "record_ledger", _correction_copies_its_chain),
 }
 
 

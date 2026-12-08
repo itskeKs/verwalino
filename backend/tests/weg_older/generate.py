@@ -15,20 +15,33 @@ its engine froze a figure:
 - `efa14c70` (m4.18.0 before PR #1068, the same selection) and `9bc98cd3` (m4.18.0 after it, the standing member):
   `app.engine.payment_record.build_payment_record` of that tree, whose record the statement froze.
 
-The rows named in `LEDGER_ROWS` also capture what the reserve ledger of that tree books (`payload.ledger`): the tree's own
-`ReserveLedgerService.read` runs over a fake repository that serves the row's payments and plan, so that the rows of the ledger
-(v0.4.0 books no split correction, which decides whether the parts of its shares can be read, #1119) are what that code wrote and not
-what the head's ledger would write. Only a statement without an earlier one in its row is captured (there is no history to serve).
+Every older statement also captures what the reserve ledger of its own tree books (`payload.ledger` and `payload.ledger_balances`):
+the tree's own `ReserveLedgerService.read` runs over a fake repository that serves the row's payments and plan and the history that
+tree would read, so that the rows of the ledger (v0.4.0 books no split correction; v0.5.0 on book it and the late rows of an earlier
+period, v0.5.1 the rows of #917) are what that code wrote and not what the head's ledger would write (#1119, #1120):
+
+- the history is the earlier statements of the row as finalized runs (period, `finalized_at`, the frozen `reserve_ledger` with its
+  rows and balances, `inputs.plan_advances`), one per period and none in a sphere, newest period first. The member of a period that
+  `finalized` serves is the one that tree selected: before PR #1068 (`9f55d872`, `f5bfba6d`, `c9400a36`, `efa14c70`) the newest
+  member whose correction draft had not been created yet at the moment of the read (`superseded_by_id IS NULL`; a member whose draft
+  exists is left out, which is what the JSON keeps as `correction_draft_before`), from PR #1068 (`9bc98cd3`) the standing one, the
+  newest finalized member;
+- what that tree's `read` calls and the application serves from the database is faked: the repository (`FakeLedgerRepo`: payments
+  by value-date window, plans, no entries of the user, no reserve part in the plan, so a Hausgeld payment has a reserve share of
+  0,00), `_dated_plan_soll` (the Soll of the row, that of its correction where the row corrects the plan; none for an owner without a
+  unit), and for a payer without a unit (#917, from `c9400a36`) the ownership read and the `PaymentService` that `read` constructs
+  (the tree's own `derive_reserve_credited_in_full` over the payments of the row, with the previous statement as `derive` hands it);
+- a statement of an engine before m4.4.0 (`m4.3.0`, typed in) has the ledger of v0.4.0, the oldest tree there is.
+
+`payload.ledger_balances` holds the opening, closing, contributions, withdrawals and late-cash totals of the same `read` result.
 
 A figure before m4.4.0 is typed in by hand: it is data, not code, and the row says so (`typed()`): the figure of v0.4.0's rule
 plus 1,00 €. The reviewer re-runs the script for the same commits and diffs the JSON it writes to `tests/weg_older/<row>.json`
 (statements keyed by year and member; `payload` holds what the engine froze; owners are `o` and `b`). A statement of another
-engine of the same row is read from that file as the predecessor of the next, so a row is generated engine by engine, oldest
-first. The placement of #1118 reads no ledger; the parts of #1119 read what the ledger of an older statement booked: where a
-fixture holds no `ledger`, the database case keeps the ledger that the application's own code booked for the statement it loads
-the fixture into, which is the ledger of `main`: the same code as that of v0.5.0 to m4.18.0 for the split correction and the late
-rows (v0.5.1 adds the rows of #917 for a payer without a unit, whom no fixture row loads), so only a statement of v0.4.0, which books
-no split correction, needs its own (`LEDGER_ROWS`).
+engine of the same row is read from that file as the predecessor of the next and as history of its ledger, so a row is generated
+engine by engine, oldest first. A withdrawal (`W`) is booked as the application books one: no owner, direction OUT, no cost entry
+(the ledger row says "Kostenbeleg und Beschluss noch nicht verknüpft"). A row whose plan was corrected (`soll_cor`) gives its
+corrections (the chain index above 0) the corrected Soll.
 """
 from __future__ import annotations
 
@@ -39,19 +52,21 @@ import os
 import subprocess
 import sys
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 ENGINES = {"9f55d872": "m4.4.0", "f5bfba6d": "m4.10.0", "c9400a36": "m4.17.0", "efa14c70": "m4.18.0", "9bc98cd3": "m4.18.0"}
 STANDING = {"9bc98cd3"}                      # PR #1068 on: the previous statement is the standing member
 OWNERS = {"o": uuid.UUID(int=0xABC0), "b": uuid.UUID(int=0xABC1)}
-HAUSGELD, RESERVE, LEVY = "HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"
-KINDS = {"H": HAUSGELD, "R": RESERVE, "S": LEVY}
-LEDGER_ROWS = {"L11", "K1"}
+HAUSGELD, RESERVE, LEVY, WITHDRAWAL = "HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG", "RUECKLAGENENTNAHME"
+KINDS = {"H": HAUSGELD, "R": RESERVE, "S": LEVY, "W": WITHDRAWAL}
+LEDGER_TYPES = (HAUSGELD, RESERVE, WITHDRAWAL)     # what `ReserveLedgerRepository.payments` selects
 
 
 def load_rows():
@@ -95,17 +110,34 @@ def rows_as_of(rows, at):
     return copies
 
 
-def previous_for(statements, year, at, standing: bool, tree):
-    """The statement of the year before that this tree's `previous_statement` hands to the figures (an assigned-month year)."""
+def superseded(member, at) -> bool:
+    """A member whose correction draft exists at `at`: `superseded_by_id` names the draft, so a tree before PR #1068 leaves it out."""
+    return member["correction_draft_before"] is not None and moment(member["correction_draft_before"]) < at
+
+
+def version_of(member) -> tuple:
+    return tuple(int(x) for x in member["engine_version"].removeprefix("m").split("."))
+
+
+def previous_member(statements, year, at, standing: bool):
+    """The statement of the year before that this tree's `previous_statement` selects: the member no correction pointer names
+    (before PR #1068), the standing one (after it)."""
     members = [s for s in statements if s["year"] == year - 1 and moment(s["finalized_at"]) < at]
     if not members:
         return None
     last = max(members, key=lambda s: s["index"])
-    if not standing and last["correction_draft_before"] is not None and moment(last["correction_draft_before"]) < at:
+    return None if not standing and superseded(last, at) else last
+
+
+def previous_for(statements, year, at, standing: bool, tree):
+    """The statement of the year before that this tree's `previous_statement` hands to the figures (an assigned-month year)."""
+    last = previous_member(statements, year, at, standing)
+    if last is None or not (4, 4, 0) <= version_of(last) < (4, 12, 0):
         return None
-    version = tuple(int(x) for x in last["engine_version"].removeprefix("m").split("."))
-    if not (4, 4, 0) <= version < (4, 12, 0):
-        return None
+    return previous_statement(last, tree)
+
+
+def previous_statement(last, tree):
     owners = {OWNERS[o]: Decimal(v) for o, v in last["payload"]["paid"].items()}
     plan = {OWNERS[o]: Decimal(v) for o, v in last["payload"]["plan_soll"].items()}
     levy = {OWNERS[o]: Decimal(v) for o, v in last["payload"].get("levy_paid", {}).items()}
@@ -118,11 +150,16 @@ def date_of(text):
     return datetime.fromisoformat(text).date()
 
 
-async def derive(tree, rows, at, year, row, previous, commit, names):
+def soll_of(row, index) -> int:
+    """The Soll a statement of chain member `index` froze: a correction of a row whose plan was corrected afterwards has the new one."""
+    return row.soll_cor if index and row.soll_cor else row.soll
+
+
+async def derive(tree, rows, at, year, row, previous, commit, names, index):
     """What this tree's engine froze for the owners of the row at `at`: paid, levy, the record (m4.18.0)."""
     start, end = date_of(f"{year}-01-01"), date_of(f"{year}-12-31")
-    seen = rows_as_of(rows, at)
-    plan = {OWNERS[o]: Decimal(row.soll) for o in OWNERS}
+    seen = [r for r in rows_as_of(rows, at) if r.owner_profile_id is not None]      # a withdrawal names no owner
+    plan = {OWNERS[o]: Decimal(soll_of(row, index)) for o in OWNERS}
     paid, levy, record = {}, {}, None
     if ENGINES[commit] == "m4.18.0":
         from app.engine.payment_record import build_payment_record
@@ -148,21 +185,31 @@ async def derive(tree, rows, at, year, row, previous, commit, names):
     return paid, levy, record
 
 
-class FakeLedgerRepo:
-    """The repository of the reserve ledger as that tree's `read` calls it, over the payments and the plan of a row: no history, no
-    scope, no reserve part in the plan (a Hausgeld payment has a reserve share of 0,00), no entries of the user."""
+BANK = uuid.uuid5(uuid.NAMESPACE_URL, "bank")
+PROPERTY = uuid.uuid5(uuid.NAMESPACE_URL, "property")
 
-    def __init__(self, rows, plan):
-        self.rows, self.plan = rows, plan
+
+def plan_of(year):
+    """The finalized plan of a year as `read` sees it: no reserve part, so a Hausgeld payment has a reserve share of 0,00."""
+    return SimpleNamespace(id=uuid.uuid5(uuid.NAMESPACE_URL, f"plan/{year}"), reserve_contribution_total=Decimal("0.00"),
+                           snapshot_sha256="0" * 64, period_start=date_of(f"{year}-01-01"), period_end=date_of(f"{year}-12-31"))
+
+
+class FakeLedgerRepo:
+    """The repository of the reserve ledger as that tree's `read` calls it, over the payments and the plans of a row and the history that
+    tree reads: no scope, no reserve part in the plan (a Hausgeld payment has a reserve share of 0,00), no entries of the user."""
+
+    def __init__(self, rows, plans, history):
+        self.rows, self.every_plan, self.history = rows, plans, history
 
     async def finalized(self, run):
-        return []
+        return [(statement, None) for statement in self.history]
 
     async def current_scope(self, run):
         return None
 
     async def plans(self, run):
-        return [self.plan]
+        return [plan for plan in self.every_plan if plan.id == run.economic_plan_id]
 
     async def plan_rows(self, plan):
         return []
@@ -171,40 +218,129 @@ class FakeLedgerRepo:
         return []
 
     async def payments(self, run, start):
-        return [p for p in self.rows if p.value_date >= start and p.value_date <= run.period_end]
+        return [p for p in self.rows if p.payment_type in LEDGER_TYPES and start <= p.value_date <= run.period_end]
 
     async def owner_units(self, payments):
         return {}
 
     async def cash_plans(self, run, start):
-        return [self.plan]
+        return [plan for plan in self.every_plan if plan.period_start <= run.period_end and plan.period_end >= start]
 
     async def cash_plan(self, run, value_date):
-        return self.plan
+        return next(plan for plan in self.every_plan if plan.period_start <= value_date <= plan.period_end)
 
     async def hausgeld_share(self, amount, units, plan):
         return Decimal("0.00")
 
 
-async def captured_ledger(tree, rows, year, names):
-    """The `entries` of the ledger that the tree's own `ReserveLedgerService.read` books for the draft of `year` over `rows`."""
+def history_of(statements, year, at, standing: bool, row, names):
+    """The finalized statements that this tree's `finalized` serves to the read of `year` at `at`, newest period first: of each period
+    the member it selects (`superseded` members are left out before PR #1068; the standing one is the newest member), as runs."""
+    chosen = []
+    for period in sorted({s["year"] for s in statements if s["year"] <= year}, reverse=True):
+        members = sorted((s for s in statements if s["year"] == period and moment(s["finalized_at"]) < at), key=lambda s: -s["index"])
+        member = next((m for m in members if standing or not superseded(m, at)), None)
+        if member is not None:
+            chosen.append(member)
+    return [frozen_run(member, row, names) for member in chosen]
+
+
+def frozen_run(member, row, names):
+    """A statement of the row as `read` finds it in the database: the ledger it froze, with the real payment ids, and its Soll."""
+    payload, year = member["payload"], member["year"]
+    if "ledger" not in payload:
+        raise SystemExit(f"{row.id}: the statement {year}/{member['index']} of {member['generated_by']} holds no ledger; "
+                         "generate the row engine by engine, oldest first (regenerate.sh)")
+    entries = []
+    for entry in payload["ledger"]:
+        kept = {k: v for k, v in entry.items() if k not in ("payment", "owner")}
+        if entry.get("payment"):
+            kept["payment_id"] = str(names[entry["payment"]])
+        entries.append(kept)
+    balances = payload["ledger_balances"]
+    ledger = {"opening_balance": balances["opening"], "contributions_total": balances["contributions_total"],
+              "withdrawals_total": balances["withdrawals_total"], "overrides_total": "0.00", "late_cash_total": balances["late_cash_total"],
+              "closing_balance": balances["closing"], "economic_plan_id": str(plan_of(year).id), "entries": entries}
+    advances = [{"owner_profile_id": str(OWNERS[o]), "plan_advance_total": soll} for o, soll in payload["plan_soll"].items()
+                if o not in row.former]
+    return SimpleNamespace(
+        id=uuid.uuid5(uuid.NAMESPACE_URL, f"{row.id}/statement/{year}/{member['index']}"), status="finalized", run_type="WEG_JAHRESABRECHNUNG",
+        period_start=date_of(member["period"][0]), period_end=date_of(member["period"][1]), finalized_at=moment(member["finalized_at"]),
+        property_id=PROPERTY, management_mandate_id=None, economic_plan_id=plan_of(year).id,
+        snapshot_payload={"reserve_ledger": ledger, "inputs": {"plan_advances": advances}})
+
+
+async def captured_ledger(tree, rows, year, names, row, index, statements, at, standing):
+    """(entries, balances) of the ledger that the tree's own `ReserveLedgerService.read` books for the draft of `year` over `rows`, with
+    the history that tree reads. What `read` asks the database for beyond the repository is faked here: the dated Soll of the plan and,
+    for a payer without a unit (#917), the unit ownership and the `PaymentService` of the previous statement (`derive`'s)."""
     from app.services.reserve_ledger_service import ReserveLedgerService
 
-    plan = SimpleNamespace(id=uuid.uuid5(uuid.NAMESPACE_URL, f"plan/{year}"), reserve_contribution_total=Decimal("0.00"),
-                           snapshot_sha256="0" * 64, period_start=date_of(f"{year}-01-01"), period_end=date_of(f"{year}-12-31"))
-    run = SimpleNamespace(id=uuid.uuid5(uuid.NAMESPACE_URL, f"run/{year}"), status="draft", period_start=plan.period_start,
-                          period_end=plan.period_end, economic_plan_id=plan.id, run_type="WEG_JAHRESABRECHNUNG",
-                          property_id=uuid.uuid5(uuid.NAMESPACE_URL, "property"), management_mandate_id=None, snapshot_payload=None)
-    payments = [SimpleNamespace(**{**vars(r), "bank_account_id": uuid.uuid5(uuid.NAMESPACE_URL, "bank"), "created_at": r.booked_at,
+    history = history_of(statements, year, at, standing, row, names)
+    plans = [plan_of(y) for y in range(min([s.period_start.year for s in history], default=year), year + 1)]
+    plan = plan_of(year)
+    run = SimpleNamespace(id=uuid.uuid5(uuid.NAMESPACE_URL, f"{row.id}/run/{year}/{index}"), status="draft", period_start=plan.period_start,
+                          period_end=plan.period_end, economic_plan_id=plan.id, run_type="WEG_JAHRESABRECHNUNG", property_id=PROPERTY,
+                          management_mandate_id=None, snapshot_payload=None)
+    payments = [SimpleNamespace(**{**vars(r), "bank_account_id": BANK, "created_at": r.booked_at,
                                    "reserve_cost_entry_id": None, "reserve_register_entry_id": None, "note": None}) for r in rows]
     service = ReserveLedgerService.__new__(ReserveLedgerService)
-    service.repo = FakeLedgerRepo(payments, plan)
-    ledger = await service.read(run)
+    service.repo = FakeLedgerRepo(payments, plans, history)
+    service.session, service.org_id, service.user_id = None, uuid.uuid5(uuid.NAMESPACE_URL, "org"), uuid.uuid5(uuid.NAMESPACE_URL, "user")
+    soll = {str(OWNERS[o]): Decimal(soll_of(row, index)) for o in OWNERS if o not in row.former}
+
+    async def dated_plan_soll(plan, period_start, period_end):
+        return dict(soll)
+
+    service._dated_plan_soll = dated_plan_soll
+    with ExitStack() as patches:
+        if hasattr(ReserveLedgerService, "_reserve_credited_in_full"):       # from c9400a36 (#917)
+            patches.enter_context(mock.patch.multiple("app.repositories.coverage_declaration_repo",
+                                                      CoverageDeclarationRepository=fake_coverage(row)))
+            patches.enter_context(mock.patch.multiple("app.services.payment_service",
+                                                      PaymentService=fake_payment_service(tree, rows, statements, at, standing)))
+        ledger = await service.read(run)
     by_id = {pid: name for name, pid in names.items()}
-    return [{**{k: v for k, v in entry.items() if k != "payment_id"},
-             **({"payment": by_id[uuid.UUID(entry["payment_id"])]} if entry.get("payment_id") else {}),
-             **({"owner": next(o for o in OWNERS if str(OWNERS[o]) == entry["owner_profile_id"])} if entry.get("owner_profile_id") else {})}
-            for entry in ledger["entries"] if entry["kind"] != "PLANNED"]
+    entries = [{**{k: v for k, v in entry.items() if k != "payment_id"},
+                **({"payment": by_id[uuid.UUID(entry["payment_id"])]} if entry.get("payment_id") else {}),
+                **({"owner": next(o for o in OWNERS if str(OWNERS[o]) == entry["owner_profile_id"])} if entry.get("owner_profile_id") else {})}
+               for entry in ledger["entries"] if entry["kind"] != "PLANNED"]
+    balances = {"opening": ledger["opening_balance"], "closing": ledger["closing_balance"], "contributions_total": ledger["contributions_total"],
+                "withdrawals_total": ledger["withdrawals_total"], "late_cash_total": ledger["late_cash_total"]}
+    return entries, balances
+
+
+def fake_coverage(row):
+    """`CoverageDeclarationRepository.unit_owners`: every owner of the property by whether he holds a unit in the period."""
+    class Coverage:
+        def __init__(self, session, org_id):
+            pass
+
+        async def unit_owners(self, subject):
+            return {str(OWNERS[o]): o not in row.former for o in OWNERS}
+
+    return Coverage
+
+
+def fake_payment_service(tree, rows, statements, at, standing):
+    """The `PaymentService` that `_reserve_credited_in_full` constructs: the tree's own, over the payments of the row, whose previous
+    assigned-month statement is the one `derive` reads (an engine before m4.4.0 gives no figure and refuses, as the real one does)."""
+    from fastapi import HTTPException
+    from app.services.payment_service import PaymentService
+
+    class Payments(PaymentService):
+        def __init__(self, session, org_id, user_id):
+            self._repo = Fake(rows, None)
+
+        async def previous_assigned_month_statement(self, property_id, scope_id, start):
+            last = previous_member(statements, start.year, at, standing)
+            if last is None or version_of(last) >= (4, 12, 0):
+                return None
+            if version_of(last) < (4, 4, 0):
+                raise HTTPException(422, {"code": "weg_previous_year_payments_unknown"})
+            return previous_statement(last, tree)
+
+    return Payments
 
 
 async def run(commit, row_id, tree):
@@ -229,11 +365,13 @@ async def run(commit, row_id, tree):
             vd = date_of(value_date)
             year, month = (vd.year, vd.month) if assigned is ... else assigned
             pid = uuid.uuid5(uuid.NAMESPACE_URL, f"{row_id}/{name}")
+            withdrawal = payment_type == "W"      # paid out of the reserve: no owner, always out
             all_rows.append(SimpleNamespace(
-                id=pid, payment_type=KINDS[payment_type], direction=extra.get("direction", "IN"), amount=Decimal(str(amount)).quantize(Decimal('0.01')),
+                id=pid, payment_type=KINDS[payment_type], direction="OUT" if withdrawal else extra.get("direction", "IN"),
+                amount=Decimal(str(amount)).quantize(Decimal('0.01')),
                 period_year=year, period_month=month, lease_agreement_id=None, tenant_profile_id=None,
-                owner_profile_id=OWNERS[extra.get("owner", "o")], status="booked", reversed_by_id=None, reverses_id=None,
-                value_date=vd, booked_at=moment(booked)))
+                owner_profile_id=None if withdrawal else OWNERS[extra.get("owner", "o")], status="booked", reversed_by_id=None,
+                reverses_id=None, value_date=vd, booked_at=moment(booked)))
             names[name] = pid
         elif kind == "storno":
             original = next(r for r in all_rows if r.id == names[event[1]])
@@ -252,24 +390,22 @@ async def run(commit, row_id, tree):
             at = moment(when)
             standing = commit in STANDING
             previous = previous_for(statements, year, at, standing, tree) if ENGINES[commit] in ("m4.17.0", "m4.18.0") else None
-            paid, levy, record = await derive(tree, all_rows, at, year, row, previous, commit, names)
+            paid, levy, record = await derive(tree, all_rows, at, year, row, previous, commit, names, index)
             if engine == "m4.3.0":
                 levy = {}
             if typed:
                 paid["o"] = paid["o"] + Decimal("1.00")
                 typed = False
-            ledger = None
-            if row_id in LEDGER_ROWS and not any(s["year"] <= year for s in statements):
-                ledger = await captured_ledger(tree, rows_as_of(all_rows, at), year, names)
+            ledger, balances = await captured_ledger(tree, rows_as_of(all_rows, at), year, names, row, index, statements, at, standing)
             statements.append({
                 "row": row_id, "year": year, "index": index, "engine_version": engine.split("@")[0], "generated_by": commit,
                 "period": [f"{year}-01-01", f"{year}-12-31"], "finalized_at": at.isoformat(), "superseded_by_id": None,
                 "correction_draft_before": next((c for c in corrections.get(year, []) if moment(c) > at), None),
-                "payload": {"paid": {o: str(v) for o, v in paid.items()}, "plan_soll": {o: str(row.soll) + ".00" for o in OWNERS},
+                "payload": {"paid": {o: str(v) for o, v in paid.items()}, "plan_soll": {o: str(soll_of(row, index)) + ".00" for o in OWNERS},
                             **({"levy_paid": {o: str(v) for o, v in levy.items()}} if levy else {}),
                             **({"transition": [str(previous.period_start), str(previous.period_end)]} if previous is not None else {}),
                             **({"record": record} if record is not None else {}),
-                            **({"ledger": ledger} if ledger is not None else {})}})
+                            "ledger": ledger, "ledger_balances": balances}})
     statements.sort(key=lambda s: (s["finalized_at"], s["year"], s["index"]))
     path.write_text(json.dumps(statements, indent=1, sort_keys=True) + "\n")
     return len(statements)

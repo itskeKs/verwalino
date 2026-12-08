@@ -30,13 +30,15 @@ from types import SimpleNamespace
 
 from app.engine.payment_placement import Ledger, RecordRefusal, Statement, cents, engine_version
 from app.engine.payment_record import build_payment_record, covered_reserve, reproduce_record
-from app.engine.reserve_ledger import reserve_contribution_correction
+from app.engine import reserve_ledger
+from app.engine.reserve_ledger import Booked, reserve_contribution_correction
+from app.repositories.weg_payment_year_repo import ledger_facts
 from app.engine.payment_transition import credited_before
 from tests.weg_record_clock import at
 
 D = Decimal
-HAUSGELD, RESERVE, LEVY = "HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG"
-KIND = {"H": HAUSGELD, "R": RESERVE, "S": LEVY}
+HAUSGELD, RESERVE, LEVY, WITHDRAWAL = "HAUSGELD_VORSCHUSS", "RUECKLAGENANTEIL", "SONDERZAHLUNG", "RUECKLAGENENTNAHME"
+KIND = {"H": HAUSGELD, "R": RESERVE, "S": LEVY, "W": WITHDRAWAL}
 # The engine labels: m4.19.0 (placement, never drops a credit), m4.18.0 (placement, a record), m4.17.0 (value date, a
 # transition after an assigned-month year, no record), m4.10.0 (assigned month with levy block), m4.4.0 (assigned month, no
 # levy block), m4.3.0 (figure typed in).
@@ -79,6 +81,8 @@ class World:
         self.former = set(former)        # owners that hold no unit and have no Soll, whose shares are credited in full (#917)
         self.soll_cor = soll_cor or {}   # year -> the Soll that a correction of it has (the plan was corrected after the statement)
         self.ledgers: dict = {}          # statement id -> the rows its older ledger booked
+        self.ledger_rows: dict = {}      # statement id -> the rows its m4.19.0 ledger booked (`record_ledger`)
+        self.corrections: dict = {}      # statement id -> the `opening_corrections` of its m4.19.0 ledger
 
     # ------------------------------------------------------------------ bookings
     def _id(self, tag: str) -> uuid.UUID:
@@ -93,14 +97,18 @@ class World:
 
     def book(self, name: str, kind: str, amount, value_date: str, when: str | datetime | None = None, *,
              owner: str = "o", direction: str = "IN", assigned: tuple | None = ...):
-        """Book a payment; `assigned` is (year, month) (month may be None); by default the month of the value date."""
+        """Book a payment; `assigned` is (year, month) (month may be None); by default the month of the value date. A withdrawal
+        (`W`) is paid out of the reserve and names no owner."""
         moment = self.tick(when)
         day = date.fromisoformat(value_date)
         if assigned is ...:
             assigned = (day.year, day.month)
         year, month = assigned if assigned else (None, None)
+        if kind == "W":
+            direction = "OUT"
         row = SimpleNamespace(
-            id=self._id(name), owner_profile_id=self.owner_ids[owner], payment_type=KIND[kind], direction=direction,
+            id=self._id(name), owner_profile_id=None if kind == "W" else self.owner_ids[owner], payment_type=KIND[kind],
+            direction=direction,
             amount=D(str(amount)).quantize(D('0.01')), period_year=year, period_month=month, value_date=day, status="booked", booked_at=moment,
             reversed_by_id=None, reverses_id=None)
         assert name not in self.rows, name
@@ -198,7 +206,7 @@ class World:
                   if mid is not None}
         years = {x.year for x in hist}
         start = min(years, default=year)
-        selected = [m for m in rows_all if m.payment_type in (HAUSGELD, RESERVE) and start <= m.value_date.year <= year
+        selected = [m for m in rows_all if m.payment_type in (HAUSGELD, RESERVE, WITHDRAWAL) and start <= m.value_date.year <= year
                     and (m.value_date.year == year or (m.id not in frozen and m.value_date.year in years))]
         rows, listed = [], set()
         hausgeld_cash, reserve_cash, contribution = defaultdict(lambda: ZERO), {}, defaultdict(lambda: ZERO)
@@ -207,6 +215,9 @@ class World:
             actual = self.lam(m) if m.payment_type == HAUSGELD else (m.amount if m.direction == "IN" else -m.amount)
             amount = m.amount if m.direction == "IN" else -m.amount
             late = m.value_date.year < year
+            if m.payment_type == WITHDRAWAL:
+                rows.append((m.id, None, actual, "LATE_CASH" if late else "WITHDRAWAL"))
+                continue
             if not late:
                 if m.payment_type == RESERVE:
                     reserve_cash[m.owner_profile_id] = reserve_cash.get(m.owner_profile_id, ZERO) + amount
@@ -232,7 +243,7 @@ class World:
             stored_rows = [(owner, amount, tag if isinstance(tag, int) else x.year) for x in hist
                            for (mid, owner, amount, tag) in self.ledgers.get(x.statement.id, ()) if mid is None]
             for x in hist:
-                late_payments = [m for m in selected if m.value_date.year == x.year]
+                late_payments = [m for m in selected if m.value_date.year == x.year and m.payment_type != WITHDRAWAL]
                 if not late_payments:
                     continue
                 soll = {o: v for o, v in (x.statement.plan_soll or {}).items() if o not in self.former_ids()}
@@ -276,7 +287,9 @@ class World:
                     caught_up = min(caught_up, max(held + deltas, ZERO))
                     if caught_up:
                         rows.append((None, owner, -caught_up, "CATCH_UP"))
+        opening = hist[0].statement.ledger.closing if hist else ZERO
         facts = Ledger(
+            cash=self._cash_of(rows), opening=opening, closing=opening + sum((r[2] for r in rows), ZERO),
             planned=planned,
             split={o: -sum((a for (mid, owner, a, kind) in rows if mid is None and owner == o and kind in ("CONTRIBUTION", "CATCH_UP")),
                            ZERO)
@@ -284,6 +297,55 @@ class World:
             late=tuple((owner, date(kind, 12, 31), -a) for (mid, owner, a, kind) in rows if mid is None and isinstance(kind, int)),
             late_listed=frozenset(listed))
         return facts, rows
+
+    @staticmethod
+    def _cash_of(rows) -> dict:
+        """The reserve effect of the rows of an older ledger that name a movement, per movement."""
+        cash: dict = {}
+        for (mid, _, amount, _) in rows:
+            if mid is not None:
+                cash[mid] = cash.get(mid, ZERO) + amount
+        return cash
+
+    def booked(self, year: int, *, exclude=None) -> list:
+        """The standing statements of the other years as the ledger of the record reads them (`Booked`)."""
+        found = []
+        for y in sorted(self.chains):
+            if y == year:
+                continue
+            finals = [m for m in self.chains[y] if m.final and m is not exclude]
+            if not finals:
+                continue
+            x = finals[-1].statement
+            found.append(Booked(
+                statement=x, ledger=x.ledger, placed=x.placed, finalized_at=x.finalized_at,
+                root_finalized_at=finals[0].statement.finalized_at,
+                members=tuple((m.statement.finalized_at, m.created_at or m.statement.finalized_at, m.statement.ledger.closing)
+                              for m in finals)))
+        return found
+
+    def record_ledger(self, year: int, member, record, plan: dict) -> tuple[Ledger, list, Decimal]:
+        """The reserve ledger of an m4.19.0 statement of `year` from its record (`record_ledger`): its facts, its rows and its
+        `opening_corrections`."""
+        start, end = self.period(year)
+        own = [m.statement.ledger for m in self.chains.get(year, []) if m.final and m is not member]
+        rows, opening, corrections = reserve_ledger.record_ledger(
+            start=start, end=end, entries=record.entries, pinned=record.pinned, in_full=record.in_full,
+            counters=record.counters, kept=record.kept, holders=record.holders, lam=self.lam_map(),
+            movements=list(self.rows.values()), others=self.booked(year, exclude=member), members=own, counted=record.counted)
+        planned = self.planned(year, plan)
+        planned_rows = [{"kind": "PLANNED", "date": str(end), "amount": str(amount), "owner_profile_id": str(owner)}
+                        for owner, amount in planned.items()]
+        closing = opening + sum((D(r["amount"]) * (-1 if r["kind"] == "WITHDRAWAL" else 1) for r in rows
+                                 if r["kind"] in ("CONTRIBUTION", "WITHDRAWAL", "LATE_CASH")), ZERO)
+        return ledger_facts(planned_rows + rows, start, end, opening=opening, closing=closing), rows, corrections
+
+    def compute_ledger(self, year: int) -> tuple[Ledger, list, Decimal]:
+        """The reserve ledger of the statement of `year` as its draft would show it now (`compute`)."""
+        members = self.members(year)
+        draft = members[-1] if members and not members[-1].final else Member(year, len(members), None)
+        plan = {self.owner_ids[o]: self.soll_of(o, year, draft.index) for o in self.OWNERS}
+        return self.record_ledger(year, draft, self.compute(year), plan)
 
     def former_ids(self) -> set:
         return {self.owner_ids[n] for n in self.former}
@@ -394,7 +456,14 @@ class World:
         in_roster = {o: v for o, v in plan.items() if o in roster}
         member_id = uuid.uuid5(uuid.NAMESPACE_URL, f"run/{year}/{member.index}")
         if engine == "m4.19.0":
-            ledger, ledger_rows = Ledger(planned=self.planned(year, in_roster)), []
+            try:
+                ledger, rows_of_record, corrections = self.record_ledger(year, member, record, in_roster)
+            except RecordRefusal as refusal:
+                self.refusals.append((year, refusal))
+                return None
+            self.ledger_rows[member_id] = rows_of_record
+            self.corrections[member_id] = corrections
+            ledger_rows = []
         else:
             credited = None
             if version >= (4, 17, 0) and entries is not None:

@@ -26,6 +26,13 @@
      "payment": "sh"
     }
    ],
+   "ledger_balances": {
+    "closing": "1000.00",
+    "contributions_total": "1000.00",
+    "late_cash_total": "0.00",
+    "opening": "0.00",
+    "withdrawals_total": "0.00"
+   },
    "paid": {
     "b": "0.00",
     "o": "12000.00"

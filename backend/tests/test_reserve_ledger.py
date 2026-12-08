@@ -1,6 +1,9 @@
 """Reserve API and frozen annual statements, on synthetic WEG records."""
 import pytest
-from datetime import date
+import uuid
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
 from sqlalchemy import text
@@ -595,62 +598,97 @@ async def test_reserve_history_helper_refuses_missing_properties(client_a_admin,
     assert hidden.value.orig.sqlstate == '42501'
 
 
+def owner_payment(identifier, kind, amount, *, owner, value_date, direction='IN', reverses_id=None, reversed_by_id=None):
+    """A booked owner payment as the repository returns it to the reserve ledger (no database)."""
+    return SimpleNamespace(id=identifier, payment_type=kind, amount=Decimal(amount), direction=direction, value_date=value_date,
+        period_year=value_date.year, period_month=value_date.month, owner_profile_id=owner, bank_account_id='bank',
+        status='booked', booked_at=datetime.combine(value_date, datetime.min.time(), timezone.utc), created_at=None,
+        reverses_id=reverses_id, reversed_by_id=reversed_by_id)
+
+
+def reads_without_database(monkeypatch, payments):
+    """The database boundary of `ReserveLedgerService.read` of a draft, faked: the payment record of the run is built over
+    `payments` by the engine's own function, as the repository does, with no finalized statement of the reserve and no owner
+    that ever held a unit; the engine functions it calls (`build_payment_record`, `record_ledger`) run for real."""
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+    from app.engine.payment_record import build_payment_record
+    from app.repositories.coverage_declaration_repo import CoverageDeclarationRepository
+    from app.repositories.weg_payment_year_repo import WegPaymentYearRepository, reserve_cash_of
+
+    async def payment_record(self, property_id, start, end, *, previous, unit_owners, plan_soll, scope_id, mandate_id, run_id,
+                             lam=None, planned=None, refused_type=None):
+        reserve_cash = reserve_cash_of(payments, [], lam or {})
+        record = build_payment_record(payments, start, end, previous=previous, plan_soll=plan_soll, planned=planned or {},
+            unit_owners={uuid.UUID(owner): holds for owner, holds in unit_owners.items()},
+            lam={movement: amount for movement, amount in reserve_cash.items() if amount is not None})
+        return replace(record, lam=reserve_cash)
+    monkeypatch.setattr(WegPaymentYearRepository, 'previous_statement', AsyncMock(return_value=None))
+    monkeypatch.setattr(WegPaymentYearRepository, 'payment_record', payment_record)
+    monkeypatch.setattr(CoverageDeclarationRepository, 'unit_owners', AsyncMock(return_value={}))
+
+
+@pytest.mark.no_db
 @pytest.mark.asyncio
 @pytest.mark.parametrize('storno', [False, True])
-async def test_late_hausgeld_uses_frozen_plan_and_storno_amount_after_source_changes(monkeypatch, storno):
-    from types import SimpleNamespace as S
+async def test_late_hausgeld_uses_frozen_plan_and_storno_amount_after_source_changes(storno):
+    """The reserve cash of a Hausgeld payment booked after its year was finalized is its share of the plan that year froze, not of
+    the plan that replaced it since (`ReserveLedgerService._draft_lam`), and the Storno of a payment gives back what the
+    earliest ledger row of the payment listed (`reserve_cash_of`); the ledger then lists both once (#1120)."""
     from unittest.mock import AsyncMock
-    from datetime import date
+    from app.engine.payment_placement import Statement
+    from app.repositories.weg_payment_year_repo import ledger_facts, reserve_cash_of
     from app.services.reserve_ledger_service import ReserveLedgerService
     start, end = date(2025, 1, 1), date(2025, 12, 31)
-    payload = {'inputs': {'units': [{'id': 'a', 'number': '1', 'mea': '2'}, {'id': 'b', 'number': '2', 'mea': '1'}],
-        'owner_periods': [{'unit_id': unit, 'owner_profile_id': owner, 'from': '2020-01-01', 'to': None, 'mea_share': None}
-                         for unit, owner in [('a', 'payer'), ('b', 'other')]]},
-        'result': {'owners': [{'unit_id': unit, 'owner_profile_id': owner, 'annual_advance': '100.00'}
-                             for unit, owner in [('a', 'payer'), ('b', 'other')]]}}
-    original = S(id='original-plan', snapshot_payload=payload, reserve_contribution_total=Decimal('75'), period_start=start, period_end=end)
-    replacement = S(id='replacement-plan', snapshot_payload=payload, reserve_contribution_total=Decimal('150'), period_start=start, period_end=end)
-    frozen = S(id='closed', status='finalized', run_type='WEG_JAHRESABRECHNUNG', period_start=start, period_end=end, management_mandate_id=None,
-        snapshot_payload={'reserve_ledger': {'closing_balance': '50.00', 'economic_plan_id': original.id,
-            'entries': [{'kind': 'CONTRIBUTION', 'payment_id': 'original-cash', 'amount': '50.00',
-                         'owner_profile_id': 'payer', 'date': '2025-05-05'}]},
-            'inputs': {'plan_advances': [{'owner_profile_id': 'payer', 'plan_advance_total': '100.00'}]}})
-    run = S(id='next', status='draft', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
-        management_mandate_id=None, economic_plan_id=None)
-    cash = S(id='late-cash', payment_type='HAUSGELD_VORSCHUSS', amount=Decimal('100'), direction='OUT' if storno else 'IN',
-        value_date=date(2025, 8, 5), owner_profile_id='payer', bank_account_id='bank',
-        reverses_id='original-cash' if storno else None, reversed_by_id=None)
-    original_cash = S(id='original-cash', payment_type='HAUSGELD_VORSCHUSS', amount=Decimal('100'), direction='IN',
-        value_date=date(2025, 5, 5), owner_profile_id='payer', bank_account_id='bank',
-        reverses_id=None, reversed_by_id=cash.id if storno else None)
+    payer = uuid.UUID(int=1)
+    original = SimpleNamespace(id='original-plan', period_start=start, period_end=end)
+    replacement = SimpleNamespace(id='replacement-plan', period_start=start, period_end=end)
+    frozen = SimpleNamespace(id='closed', status='finalized', run_type='WEG_JAHRESABRECHNUNG', period_start=start, period_end=end,
+        snapshot_payload={'reserve_ledger': {'closing_balance': '50.00', 'economic_plan_id': original.id, 'entries': []}})
+    run = SimpleNamespace(id='next', status='draft', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2026, 1, 1),
+                          period_end=date(2026, 12, 31), economic_plan_id=None)
+    units = {'a', 'b'} if storno else {'a'}
+    original_cash = owner_payment(uuid.UUID(int=10), 'HAUSGELD_VORSCHUSS', '100', owner=payer, value_date=date(2025, 5, 5),
+                           reversed_by_id=uuid.UUID(int=11) if storno else None)
+    late = owner_payment(uuid.UUID(int=11), 'HAUSGELD_VORSCHUSS', '100', owner=payer, value_date=date(2025, 8, 5),
+                  direction='OUT' if storno else 'IN', reverses_id=original_cash.id if storno else None)
+    payments = [original_cash, late] if storno else [late]
+
+    async def share(signed, found, plan, payment):
+        assert plan is original and found == units       # the plan the year froze, never the replacement
+        return Decimal('0.5') * signed                   # the plan's reserve part of the Hausgeld is a half
     service = ReserveLedgerService(None, 'org', 'actor')
-    service.repo = S(finalized=AsyncMock(return_value=[(frozen, None)]), current_scope=AsyncMock(return_value=None),
-        plans=AsyncMock(return_value=[]), entries=AsyncMock(return_value=[]), payments=AsyncMock(return_value=[original_cash, cash]),
-        owner_units=AsyncMock(return_value={cash.id: {'a', 'b'} if storno else {'a'}}),
-        cash_plans=AsyncMock(return_value=[replacement, original]), hausgeld_share=AsyncMock(return_value=Decimal('50')),
-        plan_rows=AsyncMock(return_value=[{'kind': 'PLANNED', 'date': '2025-01-01',
-            'owner_profile_id': 'payer', 'amount': '50.00'}]))
-    ledger = await service.read(run)
-    assert ledger['late_cash_total'] == ('-50.00' if storno else '50.00')
-    assert ledger['closing_balance'] == ('0.00' if storno else '100.00')
-    service.repo.plan_rows.assert_awaited_once_with(original)
+    service.repo = SimpleNamespace(owner_units=AsyncMock(return_value={p.id: units for p in payments}),
+        cash_plans=AsyncMock(return_value=[replacement, original]), hausgeld_share=AsyncMock(side_effect=share))
+    lam = await service._draft_lam(run, None, payments, {}, [frozen])
+    # By hand: the frozen plan puts a half of a Hausgeld payment into the reserve, so a late payment of 100,00 € carries 50,00 € and the
+    # Storno of 100,00 € of a payment of 100,00 € carries -50,00 €.
+    assert lam == ({original_cash.id: Decimal('50'), late.id: Decimal('-50')} if storno else {late.id: Decimal('50')})
+    assert all(call.args[2] is original for call in service.repo.hausgeld_share.await_args_list)
+    if storno:
+        # What the year listed of the payment decides, whatever a plan would give now: the earliest finalized row wins.
+        listed = Statement(start, end, datetime(2026, 1, 20, tzinfo=timezone.utc), 'm4.19.0', ledger=ledger_facts([
+            {'kind': 'CONTRIBUTION', 'date': '2025-05-05', 'amount': '50.00', 'payment_id': str(original_cash.id),
+             'owner_profile_id': str(payer)}], start, end))
+        assert reserve_cash_of(payments, [listed], {late.id: Decimal('-75')}) == {original_cash.id: Decimal('50.00'),
+                                                                                      late.id: Decimal('-50.00')}
 
 
+@pytest.mark.no_db
 @pytest.mark.asyncio
-async def test_same_period_frozen_ledger_cannot_replace_another_accessible_scope():
-    from types import SimpleNamespace
+async def test_same_period_frozen_ledger_cannot_replace_another_accessible_scope(monkeypatch):
     from unittest.mock import AsyncMock
-    from datetime import date
     from app.services.reserve_ledger_service import ReserveLedgerService
+    reads_without_database(monkeypatch, [])
     scope_a, scope_b = SimpleNamespace(id='a', whole_property=False), SimpleNamespace(id='b', whole_property=False)
     frozen = SimpleNamespace(status='finalized', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2025, 1, 1), period_end=date(2025, 12, 31),
         snapshot_payload={'reserve_ledger': {'closing_balance': '9999.00'}}, management_mandate_id=None)
     run = SimpleNamespace(id='draft-b', status='draft', run_type='VERMOEGENSBERICHT', period_start=frozen.period_start, period_end=frozen.period_end,
-        economic_plan_id=None, management_mandate_id=None)
+        economic_plan_id=None, management_mandate_id=None, property_id=uuid.UUID(int=5))
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = SimpleNamespace(finalized=AsyncMock(return_value=[(frozen, scope_a)]),
         current_scope=AsyncMock(return_value=scope_b), plans=AsyncMock(return_value=[]),
-        owner_units=AsyncMock(return_value={}),
+        owner_units=AsyncMock(return_value={}), chain_members=AsyncMock(return_value={}),
         entries=AsyncMock(return_value=[]), payments=AsyncMock(return_value=[]))
     ledger = await service.read(run)
     assert ledger['closing_balance'] == '0.00' and not ledger['frozen']
@@ -756,11 +794,17 @@ async def test_split_reserve_uses_the_owners_plan_totals_across_units_and_coowne
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('hausgeld,reserve,expected,late,closing', [
-    ('4200.00', '3600.00', '3600.00', '2300.00', '5900.00'),
+    ('4200.00', '3600.00', '3600.00', '1600.00', '5200.00'),
     ('7800.00', '1000.00', '4600.00', '1600.00', '6200.00'),
 ], ids=['split-payer', 'excess'])
 async def test_split_reserve_frozen_entries_hash_and_pdf_ignore_late_cash(
         client_a_admin, seed_data, migrator_session, hausgeld, reserve, expected, late, closing):
+    # By hand (Soll 7.800,00 €, planned reserve 3.600,00 €, a reserve part of the Hausgeld of 3.600 / 7.800). Split-payer: Hausgeld
+    # 4.200 carries 1.938,46 of reserve, the share 3.600 is covered by min(3.600, 7.800 - 4.200) = 3.600 and leaves 3.600 + 1.938,46 -
+    # 3.600 = 1.938,46: 1.938,46 + 3.600 - 1.938,46 = 3.600,00 in 2025. Excess: Hausgeld 7.800 carries 3.600, nothing is covered:
+    # 3.600 + 1.000 = 4.600,00. Both then book 1.000,00 of reserve and 1.300,00 of Hausgeld dated 31.12.2025 after the finalization (the
+    # Hausgeld carries 1.300 x 3.600 / 7.800 = 600,00); the report of 2026, which has no Soll to cover with, lists each once and
+    # re-covers nothing: late 1.000 + 600 = 1.600,00, closing 3.600 + 1.600 = 5.200,00 and 4.600 + 1.600 = 6.200,00.
     api = client_a_admin
     w = await reserve_world(api, seed_data)
     await payment(api, w, hausgeld, kind='HAUSGELD_VORSCHUSS')
@@ -828,36 +872,40 @@ async def test_split_reserve_uses_cash_date_ownership_and_never_invents_successo
         assert raw == {cash[0]: '1938.46', cash[1]: '1292.31'}
 
 
+@pytest.mark.no_db
 @pytest.mark.asyncio
 @pytest.mark.parametrize('selected,manual,expected', [
     (True, False, '3600.00'), (False, False, '5538.46'), (True, True, '3600.00'),
 ], ids=['run-own-plan', 'no-run-plan', 'manual-hausgeld-assignment'])
 async def test_split_reserve_correction_uses_only_run_plan_and_actual_credited_hausgeld(
         monkeypatch, selected, manual, expected):
-    from types import SimpleNamespace as S
+    """Hausgeld 4.200,00 € and a share of 3.600,00 € of the owner, whose Soll is 7.800,00 € and planned reserve 3.600,00 €. With the
+    plan of the run: the cover is min(3.600, 7.800 - 4.200) = 3.600, the reserve part of the Hausgeld 1.938,46 € (4.200 x 3.600 /
+    7.800), so 3.600 + 1.938,46 - 3.600 = 1.938,46 € leave the reserve and 1.938,46 + 3.600 - 1.938,46 = 3.600,00 € stay. Without a plan
+    of the run there is no Soll to cover: nothing leaves, 1.938,46 + 3.600 = 5.538,46 €. A manual assignment of 1.000,00 € of the
+    Hausgeld is what it credits: 3.600 + 1.000 - 3.600 = 1.000 leave, 1.000 + 3.600 - 1.000 = 3.600,00 € stay."""
     from unittest.mock import AsyncMock
-    from uuid import UUID
     from app.services.reserve_ledger_service import ReserveLedgerService
     from app.services.payment_service import PaymentService
-    owner = UUID(int=1)
-    run = S(id='run', status='draft', period_start=date(2025, 1, 1), period_end=date(2025, 12, 31),
-            economic_plan_id='plan' if selected else None, management_mandate_id=None)
-    plan = S(id='plan', reserve_contribution_total=Decimal('3600'), snapshot_sha256='plan-hash')
-    payments = [S(id=kind, payment_type=kind, amount=Decimal(amount), direction='IN',
-        value_date=date(2025, 2, 1), owner_profile_id=owner, bank_account_id='bank',
-        reverses_id=None, reversed_by_id=None) for kind, amount in [
-            ('HAUSGELD_VORSCHUSS', '4200'), ('RUECKLAGENANTEIL', '3600')]]
+    owner = uuid.UUID(int=1)
+    run = SimpleNamespace(id='run', status='draft', run_type='WEG_JAHRESABRECHNUNG', property_id=uuid.UUID(int=5),
+        period_start=date(2025, 1, 1), period_end=date(2025, 12, 31), economic_plan_id='plan' if selected else None,
+        management_mandate_id=None)
+    plan = SimpleNamespace(id='plan', reserve_contribution_total=Decimal('3600'), snapshot_sha256='plan-hash')
+    payments = [owner_payment(uuid.UUID(int=number), kind, amount, owner=owner, value_date=date(2025, 2, 1)) for number, kind, amount in [
+        (10, 'HAUSGELD_VORSCHUSS', '4200'), (11, 'RUECKLAGENANTEIL', '3600')]]
+    reads_without_database(monkeypatch, payments)
     service = ReserveLedgerService(None, 'org', 'actor')
-    assignment = S(id='assignment', payment_id=payments[0].id, component='CONTRIBUTION',
+    assignment = SimpleNamespace(id='assignment', payment_id=payments[0].id, component='CONTRIBUTION',
         amount=Decimal('1000'), reason='Reviewed assignment', reverses_entry_id=None) if manual else None
-    service.repo = S(finalized=AsyncMock(return_value=[]), current_scope=AsyncMock(return_value=None),
+    service.repo = SimpleNamespace(finalized=AsyncMock(return_value=[]), current_scope=AsyncMock(return_value=None),
         plans=AsyncMock(return_value=[plan] if selected else []),
         plan_rows=AsyncMock(return_value=[{'kind': 'PLANNED', 'owner_profile_id': str(owner),
             'amount': '3600.00', 'date': '2025-01-01'}]),
         entries=AsyncMock(return_value=[assignment] if manual else []), payments=AsyncMock(return_value=payments),
-        owner_units=AsyncMock(return_value={}), cash_plan=AsyncMock(return_value=plan),
+        owner_units=AsyncMock(return_value={}), cash_plan=AsyncMock(return_value=plan), chain_members=AsyncMock(return_value={}),
         hausgeld_share=AsyncMock(return_value=Decimal('1938.46')))
-    shares = AsyncMock(return_value={(UUID(int=2), owner): (Decimal('7800'), Decimal('7800'))})
+    shares = AsyncMock(return_value={(uuid.UUID(int=2), owner): (Decimal('7800'), Decimal('7800'))})
     monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', shares)
     ledger = await service.read(run)
     assert ledger['contributions_total'] == expected
@@ -882,14 +930,42 @@ async def test_split_reserve_already_frozen_overcount_is_returned_without_recomp
     assert run.snapshot_sha256 == 'retained-hash'
 
 
+def asset_report_values(w):
+    return {'bank_balances': [{'bank_account_id': w[key], 'label': key, 'account_type': kind, 'balance': '0.00'}
+                              for key, kind in [('bank_giro', 'LAUFEND'), ('bank_ruecklage', 'RUECKLAGE')]],
+            'receivables': [], 'payables': []}
+
+
+async def asset_report_of(api, w, year):
+    """The draft asset report of `year`, after the finalized (empty) reports of the years from 2026 to the one before, which leave no
+    gap in the reserve: a Storno counts in the year of its booking day (Europe/Berlin), which is the year the test runs in."""
+    values = asset_report_values(w)
+    for earlier in range(2026, year + 1):
+        response = await api.post('/api/weg-settlements/asset-reports', json={
+            'property_id': w['property'], 'period_start': f'{earlier}-01-01', 'period_end': f'{earlier}-12-31'})
+        assert response.status_code == 201, response.text
+        if earlier == year:
+            return response.json()['id']
+        await attest_fixture(api, 'settlement', response.json()['id'], values)
+        finalized = await api.post(f"/api/weg-settlements/asset-reports/{response.json()['id']}/finalize", json=values)
+        assert finalized.status_code == 200, finalized.text
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize('late_kind,expected,correction', [
-    ('reserve-storno', '-1661.54', '1938.46'),
-    ('hausgeld-storno', '0.00', '1938.46'),
-    ('hausgeld-receipt', '0.00', '-1938.46'),
+@pytest.mark.parametrize('late_kind,expected', [
+    ('reserve-storno', '-1661.54'),
+    ('hausgeld-storno', '-1938.46'),
+    ('hausgeld-receipt', '1938.46'),
 ])
-async def test_split_reserve_late_cash_recomputes_the_frozen_period_correction(
-        client_a_admin, seed_data, migrator_session, late_kind, expected, correction):
+async def test_a_booking_after_the_year_is_listed_once_by_the_report_that_counts_it_and_recovers_nothing_of_the_year(
+        client_a_admin, seed_data, migrator_session, late_kind, expected):
+    # By hand (Soll 7.800,00 €, planned reserve 3.600,00 €, a reserve part of the Hausgeld of 3.600 / 7.800): Hausgeld 4.200 carries
+    # 1.938,46 of reserve, the share 3.600 is covered by min(3.600, 7.800 - 4.200) = 3.600 and 3.600 + 1.938,46 - 3.600 = 1.938,46 leave
+    # it: 2025 closes at 1.938,46 + 3.600 - 1.938,46 = 3.600,00 (without the Hausgeld, the cover is 3.600 and nothing leaves: 3.600).
+    # The report of the period that counts the booking lists it once and does not recompute 2025 (the closed year keeps its cover):
+    #   share Storno:    -3.600,00, and the 1.938,46 that left for the share come back (a take-back): -1.661,54
+    #   Hausgeld Storno: -1.938,46, the reserve part the payment brought; no share is taken back with it, so 2025's cover stays
+    #   Hausgeld booked late, Berlin day 31.12.2025: +1.938,46 (4.200 x 3.600 / 7.800), it has no share to cover with in 2026.
     api = client_a_admin
     w = await reserve_world(api, seed_data)
     if late_kind != 'hausgeld-receipt':
@@ -901,6 +977,7 @@ async def test_split_reserve_late_cash_recomputes_the_frozen_period_correction(
     assert frozen['closing_balance'] == '3600.00'
     query = text('SELECT snapshot_payload FROM settlement_run WHERE id=CAST(:id AS uuid)')
     payload = await migrator_session.scalar(query, {'id': w['run']})
+    year = 2026
     if late_kind == 'hausgeld-receipt':
         late_payment = await payment(api, w, '4200.00', kind='HAUSGELD_VORSCHUSS')
     else:
@@ -908,161 +985,85 @@ async def test_split_reserve_late_cash_recomputes_the_frozen_period_correction(
         response = await api.post(f'/api/payments/{original}/reverse', json={'note': 'Late correction'})
         assert response.status_code == 201, response.text
         late_payment = response.json()['id']
-    response = await api.post('/api/weg-settlements/asset-reports', json={
-        'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
-    assert response.status_code == 201, response.text
-    ledger_response = await api.get(f"/api/weg-settlements/{response.json()['id']}/reserve-ledger")
+        year = datetime.fromisoformat(response.json()['booked_at']).astimezone(ZoneInfo('Europe/Berlin')).year
+    report = await asset_report_of(api, w, year)
+    ledger_response = await api.get(f'/api/weg-settlements/{report}/reserve-ledger')
     assert ledger_response.status_code == 200, ledger_response.text
     ledger = ledger_response.json()
     assert (await api.get(path + '/reserve-ledger')).json() == frozen
     assert (await api.get(path)).json() == statement
     assert await migrator_session.scalar(query, {'id': w['run']}) == payload
+    assert ledger['opening_balance'] == '3600.00'
     assert ledger['late_cash_total'] == expected
     assert Decimal(ledger['closing_balance']) == Decimal('3600.00') + Decimal(expected)
     assert ledger['contributions_total'] == '0.00'
-    assert any(row.get('payment_id') == late_payment for row in ledger['entries'])
-    adjustments = [row for row in ledger['entries'] if row['kind'] == 'LATE_CASH'
-                   and not row.get('payment_id')]
-    assert len(adjustments) == 1
-    assert adjustments[0] == {
-        'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': '2025-12-31',
-        'amount': correction, 'owner_profile_id': w['owner_a'],
-        'reason': 'Rücklagenanteil bereits im Hausgeld-Soll enthalten', 'correction': 'SPLIT_RESERVE',
+    assert [row['kind'] for row in ledger['entries'] if row.get('payment_id') == late_payment] == ['LATE_CASH']
+    # The only other late row is what left the reserve for the share, taken back with it; the closed year is not recovered.
+    others = [row for row in ledger['entries'] if row['kind'] == 'LATE_CASH' and not row.get('payment_id')]
+    assert others == ([{
+        'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': f'{year}-12-31', 'amount': '1938.46',
+        'owner_profile_id': w['owner_a'], 'movement_id': late_payment, 'correction': 'PINNED',
+        'reason': 'Rücklagenanteil zurückgenommen (Zahlung vom 01.02.2025)',
         'owner_name': 'Anton Eigentuemer', 'payment_note': None,
         'cost_document_number': None, 'register_sequence_number': None,
-    }
+    }] if late_kind == 'reserve-storno' else [])
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('late_kind,hausgeld,reserve,opening,expected,closing,share,correction', [
-    ('reserve-storno', '4200', '3600', '5538.46', '-3600.00', '1938.46', '-3600.00', '0.00'),
-    ('hausgeld-storno', '4200', '3600', '5538.46', '-1938.46', '3600.00', '-1938.46', '0.00'),
-    ('reserve-storno', '0', '6000', '6000.00', '-6000.00', '0.00', '-6000.00', '0.00'),
-    ('hausgeld-receipt', '4200', '3600', '5538.46', '-1838.46', '3700.00', '46.15', '-1884.61'),
-], ids=['reserve-storno', 'hausgeld-storno', 'reserve-only-storno', 'hausgeld-receipt'])
-async def test_split_reserve_late_cash_corrects_a_legacy_frozen_overcount(
-        monkeypatch, late_kind, hausgeld, reserve, opening, expected, closing, share, correction):
-    from copy import deepcopy
-    from types import SimpleNamespace as S
-    from unittest.mock import AsyncMock
-    from uuid import UUID
-    from app.services.reserve_ledger_service import ReserveLedgerService
-    owner = UUID(int=1)
-    plan = S(id='historical-plan', period_start=date(2025, 1, 1), period_end=date(2025, 12, 31))
-    payments = [S(id=identifier, payment_type=kind, amount=Decimal(amount), direction='IN',
-        value_date=date(2025, 2, 1), owner_profile_id=owner, bank_account_id='bank',
-        reverses_id=None, reversed_by_id=None) for identifier, kind, amount in [
-            ('hausgeld', 'HAUSGELD_VORSCHUSS', hausgeld), ('reserve', 'RUECKLAGENANTEIL', reserve)]
-        if Decimal(amount)]
-    reversed_id = 'reserve' if late_kind == 'reserve-storno' else 'hausgeld'
-    late = S(id='late-payment', payment_type='RUECKLAGENANTEIL' if reversed_id == 'reserve' else 'HAUSGELD_VORSCHUSS',
-        amount=Decimal('100' if late_kind == 'hausgeld-receipt' else reserve if reversed_id == 'reserve' else hausgeld),
-        direction='IN' if late_kind == 'hausgeld-receipt' else 'OUT', value_date=date(2025, 2, 1),
-        owner_profile_id=owner, bank_account_id='bank',
-        reverses_id=None if late_kind == 'hausgeld-receipt' else reversed_id, reversed_by_id=None)
-    payments.append(late)
-    frozen = {'economic_plan_id': plan.id, 'contributions_total': opening, 'closing_balance': opening,
-        'entries': [{'kind': 'CONTRIBUTION', 'date': '2025-02-01', 'payment_id': identifier,
-                     'owner_profile_id': str(owner), 'amount': amount}
-                    for identifier, amount in [('hausgeld', '1938.46'), ('reserve', format(Decimal(reserve), '.2f'))]
-                    if identifier != 'hausgeld' or Decimal(hausgeld)]}
-    basis = {'plan_advances': [{'owner_profile_id': str(owner), 'plan_advance_total': '7800.00'}]}
-    historical = S(id='history', status='finalized', run_type='WEG_JAHRESABRECHNUNG', period_start=plan.period_start,
-        period_end=plan.period_end, snapshot_payload={'reserve_ledger': deepcopy(frozen), 'inputs': basis}, snapshot_sha256='retained-hash')
-    run = S(id='current', status='draft', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
-        economic_plan_id=None, management_mandate_id=None)
-    service = ReserveLedgerService(None, 'org', 'actor')
-    service.repo = S(finalized=AsyncMock(return_value=[(historical, None)]),
-        current_scope=AsyncMock(return_value=None), plans=AsyncMock(return_value=[]),
-        entries=AsyncMock(return_value=[]), payments=AsyncMock(return_value=payments),
-        owner_units=AsyncMock(return_value={}), cash_plans=AsyncMock(return_value=[plan]),
-        hausgeld_share=AsyncMock(return_value=Decimal('46.15')),
-        plan_rows=AsyncMock(return_value=[{'kind': 'PLANNED', 'owner_profile_id': str(owner),
-            'amount': '3600.00', 'date': '2025-01-01'}]))
-    ledger = await service.read(run)
-    assert historical.snapshot_payload == {'reserve_ledger': frozen, 'inputs': basis}
-    assert historical.snapshot_sha256 == 'retained-hash'
-    assert (await service.read(historical))['closing_balance'] == opening
-    assert (ledger['late_cash_total'], ledger['closing_balance']) == (expected, closing)
-    assert ledger['opening_balance'] == opening
-    assert next(row['amount'] for row in ledger['entries'] if row.get('payment_id') == late.id) == share
-    assert [row['amount'] for row in ledger['entries'] if row['kind'] == 'LATE_CASH'
-            and not row.get('payment_id')] == ([correction] if Decimal(correction) else [])
-
-
-@pytest.mark.asyncio
-async def test_split_reserve_late_cash_counts_the_same_periods_annual_and_asset_correction_once(monkeypatch):
-    from copy import deepcopy
-    from types import SimpleNamespace as S
-    from unittest.mock import AsyncMock
-    from uuid import UUID
-    from app.services.reserve_ledger_service import ReserveLedgerService
-    owner = UUID(int=1)
-    plan = S(id='historical-plan', period_start=date(2025, 1, 1), period_end=date(2025, 12, 31))
-    payments = [S(id=identifier, payment_type=kind, amount=Decimal(amount), direction=direction,
-        value_date=date(2025, 2, 1), owner_profile_id=owner, bank_account_id='bank',
-        reverses_id='reserve' if identifier == 'storno' else None, reversed_by_id=None)
-        for identifier, kind, amount, direction in [
-            ('hausgeld', 'HAUSGELD_VORSCHUSS', '4200', 'IN'),
-            ('reserve', 'RUECKLAGENANTEIL', '3600', 'IN'),
-            ('storno', 'RUECKLAGENANTEIL', '3600', 'OUT')]]
-    frozen = {'economic_plan_id': plan.id, 'contributions_total': '3600.00', 'closing_balance': '3600.00',
-        'entries': [{'kind': 'CONTRIBUTION', 'date': '2025-02-01', 'payment_id': identifier,
-                     'owner_profile_id': str(owner), 'amount': amount}
-                    for identifier, amount in [('hausgeld', '1938.46'), ('reserve', '3600.00')]] + [
-                        {'kind': 'CONTRIBUTION', 'date': '2025-12-31', 'amount': '-1938.46',
-                         'owner_profile_id': str(owner), 'correction': 'SPLIT_RESERVE',
-                         # Recognized by the structured marker, never by its display text.
-                         'reason': 'Früherer Wortlaut der Korrektur'}]}
-    basis = {'plan_advances': [{'owner_profile_id': str(owner), 'plan_advance_total': '7800.00'}]}
-    history = [S(id=kind, status='finalized', run_type=kind,
-        period_start=plan.period_start, period_end=plan.period_end,
-        snapshot_payload={'reserve_ledger': deepcopy(frozen), 'inputs': basis}, snapshot_sha256=kind + '-hash')
-        for kind in ('WEG_JAHRESABRECHNUNG', 'VERMOEGENSBERICHT')]
-    run = S(id='current', status='draft', run_type='WEG_JAHRESABRECHNUNG', period_start=date(2026, 1, 1), period_end=date(2026, 12, 31),
-        economic_plan_id=None, management_mandate_id=None)
-    service = ReserveLedgerService(None, 'org', 'actor')
-    service.repo = S(finalized=AsyncMock(return_value=[(historical, None) for historical in history]),
-        current_scope=AsyncMock(return_value=None), plans=AsyncMock(return_value=[]),
-        entries=AsyncMock(return_value=[]), payments=AsyncMock(return_value=payments),
-        owner_units=AsyncMock(return_value={}), cash_plans=AsyncMock(return_value=[plan]),
-        plan_rows=AsyncMock(return_value=[{'kind': 'PLANNED', 'owner_profile_id': str(owner),
-            'amount': '3600.00', 'date': '2025-01-01'}]))
-    ledger = await service.read(run)
-    for historical in history:
-        assert historical.snapshot_payload == {'reserve_ledger': frozen, 'inputs': basis}
-        assert historical.snapshot_sha256 == historical.run_type + '-hash'
-        assert await service.read(historical) == {**frozen, 'frozen': True}
-    assert (ledger['late_cash_total'], ledger['closing_balance']) == ('-1661.54', '1938.46')
-    assert [row['amount'] for row in ledger['entries'] if row['kind'] == 'LATE_CASH'
-            and not row.get('payment_id')] == ['1938.46']
-
-
-@pytest.mark.asyncio
-async def test_split_reserve_late_cash_in_successive_years_includes_earlier_frozen_late_rows(
+async def test_the_annual_statement_and_the_asset_report_of_one_period_are_one_statement_of_the_history(
         client_a_admin, seed_data, migrator_session):
     api = client_a_admin
     w = await reserve_world(api, seed_data)
-    reserve = await payment(api, w, '3600.00')
-    await finalize(api, w)
-    hausgeld = await payment(api, w, '4200.00', kind='HAUSGELD_VORSCHUSS')
+    await payment(api, w, '4200.00', kind='HAUSGELD_VORSCHUSS')
+    await payment(api, w, '3600.00')
+    statement = await finalize(api, w)
+    # The report of 2025 copies the ledger of the statement and is finalized too: the history holds one of the two.
+    values = asset_report_values(w)
+    response = await api.post('/api/weg-settlements/asset-reports', json={
+        'property_id': w['property'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
+    assert response.status_code == 201, response.text
+    report = response.json()['id']
+    await attest_fixture(api, 'settlement', report, values)
+    response = await api.post(f'/api/weg-settlements/asset-reports/{report}/finalize', json=values)
+    assert response.status_code == 200, response.text
+    query = text('SELECT snapshot_payload FROM settlement_run WHERE id=CAST(:id AS uuid)')
+    payloads = [await migrator_session.scalar(query, {'id': run}) for run in (w['run'], report)]
+    late = await payment(api, w, '4200.00', kind='HAUSGELD_VORSCHUSS')
     response = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2026-01-01', 'period_end': '2026-12-31'})
     assert response.status_code == 201, response.text
-    report = response.json()['id']
-    values = {'bank_balances': [{'bank_account_id': w[key], 'label': key, 'account_type': kind, 'balance': '0.00'}
-              for key, kind in [('bank_giro', 'LAUFEND'), ('bank_ruecklage', 'RUECKLAGE')]],
-              'receivables': [], 'payables': []}
+    ledger = (await api.get(f"/api/weg-settlements/{response.json()['id']}/reserve-ledger")).json()
+    # By hand: 2025 closed at 1.938,46 (the Hausgeld's reserve part, 4.200 x 3.600 / 7.800) + 3.600 - 1.938,46 (the split) = 3.600,00.
+    # The statement and its report are one period: 2026 opens at 3.600,00 (not 7.200,00) and lists the late Hausgeld once, with its
+    # reserve part 1.938,46, in no way recovering 2025 (a second listing would show 3.876,92).
+    assert (ledger['opening_balance'], ledger['late_cash_total'], ledger['closing_balance']) == ('3600.00', '1938.46', '5538.46')
+    assert [row['amount'] for row in ledger['entries'] if row.get('payment_id') == late] == ['1938.46']
+    assert [await migrator_session.scalar(query, {'id': run}) for run in (w['run'], report)] == payloads
+    assert (await api.get(f"/api/weg-settlements/{w['run']}")).json() == statement
+
+
+@pytest.mark.asyncio
+async def test_a_late_booking_that_one_report_lists_is_in_the_opening_of_the_next_and_not_listed_again(
+        client_a_admin, seed_data, migrator_session):
+    api = client_a_admin
+    w = await reserve_world(api, seed_data)
+    await payment(api, w, '3600.00')
+    await finalize(api, w)
+    # By hand: 2025 closes at 3.600,00 (a share of 3.600 with no Hausgeld: cover 3.600, and 3.600 + 0 - 3.600 leaves nothing). The
+    # Hausgeld of 4.200,00 € dated 01.02.2025 is booked after the finalization and carries 4.200 x 3.600 / 7.800 = 1.938,46 of reserve:
+    # the report of 2026 lists it once (it has no Soll, so no cover): late 1.938,46, closing 3.600 + 1.938,46 = 5.538,46. The report of
+    # 2027 opens at that closing, lists nothing of it and closes at 5.538,46.
+    hausgeld = await payment(api, w, '4200.00', kind='HAUSGELD_VORSCHUSS')
+    report = await asset_report_of(api, w, 2026)
+    values = asset_report_values(w)
     await attest_fixture(api, 'settlement', report, values)
     response = await api.post(f'/api/weg-settlements/asset-reports/{report}/finalize', json=values)
     assert response.status_code == 200, response.text
     path = f'/api/weg-settlements/{report}/reserve-ledger'
     frozen = (await api.get(path)).json()
-    assert any(row.get('payment_id') == hausgeld for row in frozen['entries'])
+    assert [row['amount'] for row in frozen['entries'] if row.get('payment_id') == hausgeld] == ['1938.46']
     query = text('SELECT snapshot_payload FROM settlement_run WHERE id=CAST(:id AS uuid)')
     payload = await migrator_session.scalar(query, {'id': report})
-    response = await api.post(f'/api/payments/{reserve}/reverse', json={'note': 'Late reserve correction'})
-    assert response.status_code == 201, response.text
     response = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2027-01-01', 'period_end': '2027-12-31'})
     assert response.status_code == 201, response.text
@@ -1072,12 +1073,9 @@ async def test_split_reserve_late_cash_in_successive_years_includes_earlier_froz
     ledger = ledger_response.json()
     assert (await api.get(path)).json() == frozen
     assert await migrator_session.scalar(query, {'id': report}) == payload
-    assert (frozen['late_cash_total'], ledger['late_cash_total']) == ('0.00', '-1661.54')
-    assert ledger['opening_balance'] == frozen['closing_balance'] == '3600.00'
-    assert ledger['closing_balance'] == '1938.46'
+    assert (frozen['opening_balance'], frozen['late_cash_total'], frozen['closing_balance']) == ('3600.00', '1938.46', '5538.46')
+    assert (ledger['opening_balance'], ledger['late_cash_total'], ledger['closing_balance']) == ('5538.46', '0.00', '5538.46')
     assert not any(row.get('payment_id') == hausgeld for row in ledger['entries'])
-    assert next(row['amount'] for row in ledger['entries'] if row['kind'] == 'LATE_CASH'
-                and not row.get('payment_id')) == '1938.46'
     await attest_fixture(api, 'settlement', next_report, values)
     response = await api.post(f'/api/weg-settlements/asset-reports/{next_report}/finalize', json=values)
     assert response.status_code == 200, response.text
@@ -1204,8 +1202,10 @@ async def test_finalized_year_freezes_cash_and_carries_closing_into_next_period(
     # H=0, R=6000, Soll=7800, planned=3600: Rc=6000, correction=2400.
     assert frozen['closing_balance'] == '23600.00'
     assert frozen['frozen'] is True
-    # Preserve the issued opening; expose late cash separately in the next period.
-    # Late R 2000: Rc 7800 (capped at Soll), correction 4200, delta -1800, late cash 200.
+    # Preserve the issued opening; expose late cash separately in the next period. By hand: the late R 2000 dated 31.12.2025 is
+    # carried by 2026 with its whole cash and re-covers nothing of 2025: 2026 has a Soll of 720,00 (60 % of 1.200,00), a planned
+    # reserve of 720,00 and no Hausgeld, so the cover min(2.000, 720 - 0) = 720 and 720 + 0 - 720 = 0 leave the reserve: late cash
+    # 2.000,00, closing 23.600 + 2.000 = 25.600,00 (the closed year's own cover of 6.000 is not recomputed with the 2.000).
     late = await payment(api, w, '2000.00', when='2025-12-31')
     assert (await api.get(path)).json() == frozen
     assert (await api.get(f"/api/weg-settlements/{w['run']}")).json()['snapshot_sha256'] == result['snapshot_sha256']
@@ -1223,8 +1223,8 @@ async def test_finalized_year_freezes_cash_and_carries_closing_into_next_period(
     ledger = (await api.get(f'/api/weg-settlements/{next_run}/reserve-ledger')).json()
     assert ledger['opening_balance'] == '23600.00'
     assert ledger['opening_source_run_id'] == w['run']
-    assert ledger['late_cash_total'] == '200.00'
-    assert ledger['closing_balance'] == '23800.00'
+    assert ledger['late_cash_total'] == '2000.00'
+    assert ledger['closing_balance'] == '25600.00'
     assert next(row for row in ledger['entries'] if row.get('payment_id') == late) == {
         'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': '2025-12-31',
         'amount': '2000.00', 'payment_id': late, 'bank_account_id': w['bank_giro'],
@@ -1232,13 +1232,7 @@ async def test_finalized_year_freezes_cash_and_carries_closing_into_next_period(
         'owner_name': 'Anton Eigentuemer', 'payment_note': None,
         'cost_document_number': None, 'register_sequence_number': None,
     }
-    assert [row for row in ledger['entries'] if row['kind'] == 'LATE_CASH' and not row.get('payment_id')] == [{
-        'kind': 'LATE_CASH', 'component': 'CONTRIBUTION', 'date': '2025-12-31',
-        'amount': '-1800.00', 'owner_profile_id': w['owner_a'],
-        'reason': 'Rücklagenanteil bereits im Hausgeld-Soll enthalten', 'correction': 'SPLIT_RESERVE',
-        'owner_name': 'Anton Eigentuemer', 'payment_note': None,
-        'cost_document_number': None, 'register_sequence_number': None,
-    }]
+    assert [row for row in ledger['entries'] if row['kind'] == 'LATE_CASH' and not row.get('payment_id')] == []
     next_world = {**w, 'run': next_run}
     next_result = await finalize(api, next_world)
     lines = next_result['lines']
@@ -1246,7 +1240,7 @@ async def test_finalized_year_freezes_cash_and_carries_closing_into_next_period(
         row['sort_order'] for row in lines if row['label'] == 'Nachträgliche Buchungen zum abgeschlossenen Jahr')
     closing_note = next(row['note'] for row in lines if row['line_type'] == 'RESERVE_CLOSING')
     assert 'nachträgliche Buchungen' in closing_note
-    assert (await api.get(f'/api/weg-settlements/{next_run}/reserve-ledger')).json()['closing_balance'] == '23800.00'
+    assert (await api.get(f'/api/weg-settlements/{next_run}/reserve-ledger')).json()['closing_balance'] == '25600.00'
     # A report for the issued year consumes the exact same frozen ledger.
     response = await api.post('/api/weg-settlements/asset-reports', json={
         'property_id': w['property'], 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
@@ -1272,11 +1266,11 @@ async def test_finalized_year_freezes_cash_and_carries_closing_into_next_period(
     assert document.status_code == 200, document.text
     content = pdf_text(document.content)
     assert 'Nachträgliche Buchungen zum abgeschlossenen Jahr' in content
-    assert '200,00 EUR' in content
-    assert '23.600,00 EUR' in content and '23.800,00 EUR' in content
+    assert '2.000,00 EUR' in content
+    assert '23.600,00 EUR' in content and '25.600,00 EUR' in content
     assert 'nachträgliche Buchungen' in content
     amounts = {line['line_type']: Decimal(line['amount']) for line in response.json()['lines']}
-    assert amounts['RESERVE_OPENING'] + amounts['RESERVE_CONTRIBUTION'] - amounts['RESERVE_WITHDRAWAL'] + amounts['RESERVE_LATE_CASH'] == amounts['RESERVE_CLOSING'] == Decimal('23800.00')
+    assert amounts['RESERVE_OPENING'] + amounts['RESERVE_CONTRIBUTION'] - amounts['RESERVE_WITHDRAWAL'] + amounts['RESERVE_LATE_CASH'] == amounts['RESERVE_CLOSING'] == Decimal('25600.00')
 
 
 async def ownership_plan(api, w, year, reserve='365.00'):
