@@ -435,10 +435,10 @@ async def journey_five_expense_table(browser_world):
     insurance = table.get_by_role('row').filter(has=page.get_by_role('cell', name='GEBAEUDEVERSICHERUNG', exact=True))
     await expect(table.locator('tbody tr')).to_have_count(2)
     await expect(electricity.get_by_role('cell')).to_have_text([
-        'Allgemeinstrom / Beleuchtung', 'ALLGEMEINSTROM', 'Voll umlagefaehig', '600,00 €',
+        'Allgemeinstrom / Beleuchtung', 'ALLGEMEINSTROM', 'Voll umlagefähig', '600,00 €',
     ])
     await expect(insurance.get_by_role('cell')).to_have_text([
-        'Gebaeudeversicherung', 'GEBAEUDEVERSICHERUNG', 'Voll umlagefaehig', '312,00 €',
+        'Gebäudeversicherung', 'GEBAEUDEVERSICHERUNG', 'Voll umlagefähig', '312,00 €',
     ])
     await expect(overview.locator('dd')).to_have_text(['14.660,00 €', '912,00 €', '13.748,00 €'])
 
