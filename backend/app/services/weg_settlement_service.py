@@ -37,7 +37,7 @@ from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.canonical import canonical_json, sha256_hex
 from app.engine.rounding import DistributionError
 from app.engine.payment_record import PaymentRecord
-from app.engine.reserve_ledger import planned_reserve_per_owner, planned_reserve_per_unit
+from app.engine.reserve_ledger import opening_note, planned_reserve_per_owner, planned_reserve_per_unit
 from app.engine.snapshot import (
     build_asset_report_payload,
     build_weg_snapshot_payload,
@@ -253,11 +253,6 @@ class AssetReportInputs:
     bank_balances: list[BankBalanceEntry] | None = None
     receivables: list[AssetItemEntry] | None = None
     payables: list[AssetItemEntry] | None = None
-
-
-def _euro_text(amount: Decimal) -> str:
-    """An amount as the statement writes it: „1.234,50 €“, with its sign."""
-    return format(amount, ',.2f').translate(str.maketrans({',': '.', '.': ','})) + ' €'
 
 
 class WegSettlementService:
@@ -1139,9 +1134,7 @@ class WegSettlementService:
         corrections = Decimal((ledger or {}).get('opening_corrections') or '0.00')
         self._session.add(self._line(run, None, "RESERVE_OPENING",
                                      "Erhaltungsruecklage Anfangsbestand", dev.opening_balance, sort,
-                                     note="Anfangsbestand laut Rücklagenbuch" + (
-                                         f"; darin Anpassung aus Korrekturen früherer Abrechnungen: {_euro_text(corrections)}"
-                                         if corrections else ""))); sort += 1
+                                     note=opening_note(corrections))); sort += 1
         if dev.late_cash_total:
             self._session.add(self._line(run, None, 'RESERVE_LATE_CASH', 'Nachträgliche Buchungen zum abgeschlossenen Jahr',
                                          dev.late_cash_total, sort, note='Rücklagenbuch · ursprüngliche Wertstellung')); sort += 1

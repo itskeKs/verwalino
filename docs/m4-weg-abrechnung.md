@@ -837,7 +837,12 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   Endbestand des Vorjahres passt“) where two consecutive standing statements of older engines `a` and `b`, `b` the older, do not meet
   and the member of `a`'s chain that stood when `b` was finalized was since replaced by a correction, naming `b`; not where that correction
   was created before `b` was finalized and `b` opened at the closing of the member that stood (row Q3a, decision of 2026-12-03: left as it
-  is, `opening_corrections` carries the difference), and never for a gap an m4.19.0 correction left. R3 is checked before the cash rows. A
+  is, `opening_corrections` carries the difference), and never for a gap an m4.19.0 correction left. R3 also names `b`, whatever the
+  engines and the periods, where `b`'s opening was typed in (a statement of v0.1.x, `reserve_opening_balance`, told by a payload without
+  `reserve_ledger`; since the reserve ledger an opening is the closing of the year before and typed in the first year only,
+  `RESERVE_OPENING_IMPORT_ONLY`) and is neither `a`'s closing nor the closing of the member of `a`'s chain that stood when `b` was
+  finalized: the sum would show the typed difference as „Anpassung aus Korrekturen früherer Abrechnungen“. The first statement of a
+  reserve keeps its typed opening, and so does one that met the year before. R3 is checked before the cash rows, the earliest pair first. A
   refusal names a Vermögensbericht as such („Der Vermögensbericht 01.01.2025 bis 31.12.2025 wurde mit einer älteren Programmversion
   finalisiert.“) and calls a refused Vermögensbericht „Dieser Vermögensbericht“ (the messages for a Jahresabrechnung, R6 and R7 are
   unchanged). **Reliance.** A correction keeps an older member's credit of a movement where another chain relied on it: a standing statement of another period that
@@ -850,8 +855,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   **Removed** from the reserve ledger service: the selection by value-date window and `booked_at > finalized_at`, the consumed set, the
   Storno's read of its original's row, the late-delta loop that recomputed the split of a closed year, the #917 catch-up loop and
   `_reserve_credited_in_full`; assignments, plan share, `UNASSIGNED`, evidence links, overrides, opening imports and planned rows are
-  kept. **Asset reports** copy the standing WEG statement of their period; a Vermögensbericht of a period without one computes rules 1 to 4
-  over the record of its period. **The history:** the ledger reads the standing statements of every period of its reserve, later ones too
+  kept. The reserve cash of the Hausgeld payments is asked per plan, not per payment: the plan's cells once and the shares of all its
+  payments that are not exactly an instalment in one statement (`ReserveLedgerRepository.hausgeld_shares`), and the plans of the dates of
+  a draft without a plan of its own in one more, so one read costs the same with ten payments and with ten thousand. **Asset reports**
+  copy the standing WEG statement of their period; a Vermögensbericht of a period without one computes rules 1 to 4 over the record of
+  its period, and its line „Erhaltungsruecklage Anfangsbestand“ names an adjustment of the opening as the statement's does (§3.3). **The history:** the ledger reads the standing statements of every period of its reserve, later ones too
   (a whole-property reserve asks the history guard `reserve_history_access` up to the last period, as the record already did; a user who
   may not read one of them gets `RESERVE_NOT_FOUND`). **GoBD:** an older statement is read and never rewritten; the only repairs are the
   two the owner decided, the take-back of a Storno an older engine missed and the credit of a late booking no older statement credited,
@@ -871,7 +879,13 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   +500,00 €), and closes at 500,00 €, while 2026 still shows 0,00 €. With 2025 and 2026 finalized by v0.5.0 instead (older engines),
   the same figures hold where the correction of 2025 was created before 2026 was finalized, so that 2026 opened at the closing of the
   member that stood (row Q3a: no refusal, `opening_corrections` +500,00 €); created after 2026 was finalized (row Q3b), 2027 refuses with
-  R3 naming 2026, whose correction then opens at 500,00 €. *Counter-entries* (v0.5.0 statements): C2, a share
+  R3 naming 2026, whose correction then opens at 500,00 €. *A typed opening* (v0.1.x, review round 1 of PR #1182): 2025 Hausgeld
+  12.000,00 € and a share of 1.000,00 € (cover 0,00 €, closing 1.000,00 €), 2026 Hausgeld 12.000,00 € and a share of 500,00 €, its
+  opening typed at 5.000,00 €, closing 5.500,00 €. Behind the 4.000,00 € between 1.000,00 € and 5.000,00 € stands no booking; 2027 refuses
+  with R3 naming 2026 (the Rücklagenbuch, the calculation, the finalization and a Vermögensbericht 2027 alike) instead of opening at
+  1.500,00 € with −4.000,00 € as an adjustment. The correction of 2026 opens at 1.000,00 €, lists the share +500,00 € and closes at
+  1.500,00 €; 2027 then opens at 1.500,00 € with no adjustment, the 1.000,00 € + 500,00 € of the bank. *Counter-entries* (v0.5.0
+  statements): C2, a share
   of 1.000,00 € of 2025 (Hausgeld 11.500,00 €: cover 500,00 €, closing 500,00 €) reversed on 10.02.2026 and not taken back by v0.5.0,
   whose 2026 closes at 0,00 € with a late split row of +500,00 € dated 31.12.2025: 2027 takes the share back (`paid` and `out`
   −500,00 €, the row „Rücklagenanteil zurückgenommen“ +500,00 €) and counters the late row with −500,00 €, opens and closes at 0,00 €,
@@ -1181,7 +1195,7 @@ closing balance = opening balance + Σ contributions − Σ withdrawals
 - **Σ contributions**: sum of all `ERHALTUNGSRUECKLAGE` `cost_entry`s in the period (= Σ `RESERVE_CONTRIBUTION` across all owners).
 - **Σ withdrawals**: withdrawals from the reserve (e.g., to finance a repair). **[§18/domain F4-5]** In M4 captured **manually** (there is no booking logic yet that automatically marks a repair `cost_entry` as a reserve withdrawal). Provisional: manual withdrawal entry on the run; domain clarification of the link between withdrawal and financed measure before production.
 - **Closing balance** (`RESERVE_CLOSING`): computed; the engine **checks** the invariant and escalates on inconsistency (fail-loud, no silent netting).
-- **Since engine `m4.19.0` (#1120) the opening balance of a Jahresabrechnung is the sum of the standing statements of the reserve before it**, not the closing of the year before alone: the opening of the first standing statement plus Σ (`closing − opening`) of the standing statements before this one. `opening_corrections`, a field of the ledger (`reserve_ledger.opening_corrections`, 0,00 where nothing was corrected), is that opening minus the closing of the prior. A correction of an earlier year that is finalized after the year before changes nothing in the year before, so the next year opens with the difference: 2025 closes at 0,00 €, 2026 opens and closes at 0,00 €, the finalized correction of 2025 closes at 500,00 €, and 2027 opens at 500,00 € (`opening_corrections` +500,00 €) and shows it as the line „Anpassung aus Korrekturen früherer Abrechnungen“ in its Rücklagenbuch; 2026 keeps 0,00 €. The statement shows the sum in the line `RESERVE_OPENING` („Erhaltungsruecklage Anfangsbestand“), whose note then reads „Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“ (with the sign of the amount); a line type of its own would need a migration of the CHECK constraint of 3.2, which no change of this engine makes, and no note is added where the adjustment is 0,00 €. The closing is computed as before (`opening + contributions − withdrawals + overrides + late cash`), and a gap before the year still answers `RESERVE_PERIOD_GAP`. The rows between them are those of §2.4 („The reserve ledger from the record“): the payment rows `CONTRIBUTION` and `WITHDRAWAL` by value date, `LATE_CASH` rows (with `component`) for a movement outside the period, a late booking listed by value date, the take-back, the counter-entries and the kept rows, the split rows `correction` `SPLIT_RESERVE`, `PLANNED` rows that are no cash, `OVERRIDE` rows of the manager and `UNASSIGNED` rows that block computation.
+- **Since engine `m4.19.0` (#1120) the opening balance of a Jahresabrechnung is the sum of the standing statements of the reserve before it**, not the closing of the year before alone: the opening of the first standing statement plus Σ (`closing − opening`) of the standing statements before this one. `opening_corrections`, a field of the ledger (`reserve_ledger.opening_corrections`, 0,00 where nothing was corrected), is that opening minus the closing of the prior. A correction of an earlier year that is finalized after the year before changes nothing in the year before, so the next year opens with the difference: 2025 closes at 0,00 €, 2026 opens and closes at 0,00 €, the finalized correction of 2025 closes at 500,00 €, and 2027 opens at 500,00 € (`opening_corrections` +500,00 €) and shows it as the line „Anpassung aus Korrekturen früherer Abrechnungen“ in its Rücklagenbuch; 2026 keeps 0,00 €. The statement shows the sum in the line `RESERVE_OPENING` („Erhaltungsruecklage Anfangsbestand“), whose note then reads „Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“ (with the sign of the amount), and so does the same line of a Vermögensbericht (page and PDF) whose ledger holds the adjustment; a line type of its own would need a migration of the CHECK constraint of 3.2, which no change of this engine makes, and no note is added where the adjustment is 0,00 €. The closing is computed as before (`opening + contributions − withdrawals + overrides + late cash`), and a gap before the year still answers `RESERVE_PERIOD_GAP`. The rows between them are those of §2.4 („The reserve ledger from the record“): the payment rows `CONTRIBUTION` and `WITHDRAWAL` by value date, `LATE_CASH` rows (with `component`) for a movement outside the period, a late booking listed by value date, the take-back, the counter-entries and the kept rows, the split rows `correction` `SPLIT_RESERVE`, `PLANNED` rows that are no cash, `OVERRIDE` rows of the manager and `UNASSIGNED` rows that block computation.
 
 The reserve is **owner-only**: it appears exclusively in WEG/owner documents, never in the tenant operating cost statement.
 
@@ -2146,7 +2160,8 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   not implemented.
 - Opening comes from the immediately preceding finalized reserve snapshot (from `m4.19.0`
   the sum of the standing statements before the run, which differs from its closing by
-  `opening_corrections`, §3.3); a gap blocks automatic carry-over. Same-period report/settlement reuse requires
+  `opening_corrections`, §3.3, named in the note of the report's line „Erhaltungsruecklage
+  Anfangsbestand“ as on the statement); a gap blocks automatic carry-over. Same-period report/settlement reuse requires
   the exact accounting scope. Prior-year scopes must be readable and either the
   same scope or whole-property WEG scopes with the same mandate. First-period
   opening starts at zero; an imported balance is an explicit reasoned opening

@@ -289,8 +289,18 @@ make, and the credit of a late booking no older statement credited, each with th
   closes, and the member of `a`'s chain that stood when `b` was finalized was since replaced by a correction (an older engine's,
   as `a` is one of an older engine): not where that correction was created before `b` was finalized and `b` opened at the closing
   of the member that stood (owner decision of 2026-12-03: left as it is, row Q3a, `opening_corrections` carries the difference),
-  and never for a gap an m4.19.0 correction left; it names `b`. R3 is checked before the cash rows. The way out of both is the way of every R1: a correction of the named
-  statement, finalized, then calculating again. A refusal names a Vermögensbericht as such („Der Vermögensbericht … wurde mit
+  and never for a gap an m4.19.0 correction left; it names `b`. R3 refuses as well, whatever the engines and the periods, where `b`'s
+  opening was typed in by the manager — a statement of before the reserve ledger (v0.1.x, `reserve_opening_balance`), told by its
+  payload, which holds no `reserve_ledger`; a statement with a ledger opened at the closing of the year before and typed an opening
+  in the first year of a reserve only (`RESERVE_OPENING_IMPORT_ONLY`, since migration 0149) — and that opening is neither `a`'s
+  closing nor the closing of the member of `a`'s chain that stood when `b` was finalized (where none stood, `a`'s closing alone):
+  the standing sum cannot tell such a gap from money and would show it as „Anpassung aus Korrekturen früherer Abrechnungen“, and
+  older data is not repaired (owner decision of 2026-12-02; review round 1 of PR #1182). The first statement of a reserve keeps its
+  typed opening, and so does a typed opening that met the year before; one that met the member that stood is read like a derived
+  one (R3 above, or the sum where an m4.19.0 correction replaced that member). R3 is checked before the cash rows, the earliest pair
+  that does not meet first, so a draft that meets R3 and R2 at once names the year of R3. The way out of both is the way of every
+  R1: a correction of the named statement, finalized, then calculating again; the correction of a typed year opens at the closing
+  of the year before and books its year from the payments, so a typed difference without bookings is carried nowhere. A refusal names a Vermögensbericht as such („Der Vermögensbericht … wurde mit
   einer älteren Programmversion finalisiert“) and calls a refused Vermögensbericht „Dieser Vermögensbericht“.
 - **Asset reports and the history.** A Vermögensbericht of a period that a standing WEG statement of its scope covers copies that
   statement's ledger; otherwise it computes rules 1 to 4 over the record of its period. No payment record reads an asset report, so
@@ -338,7 +348,10 @@ it as the line „Anpassung aus Korrekturen früherer Abrechnungen“. On the st
 new value of `settlement_line.line_type` (a migration of its CHECK constraint), and the issue allows none. The line `RESERVE_OPENING`
 („Erhaltungsruecklage Anfangsbestand“) therefore keeps its amount, the opening balance of the ledger, and its note names the
 adjustment where it is not zero: „Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“
-(the amount with its sign). The payload carries `opening_corrections` in `reserve_ledger`.
+(the amount with its sign). The payload carries `opening_corrections` in `reserve_ledger`. The same note, from one function
+(`app.engine.reserve_ledger.opening_note`), stands on the line „Erhaltungsruecklage Anfangsbestand“ of a Vermögensbericht, whose
+ledger, computed for a period without Jahresabrechnung or copied from the Jahresabrechnung of its period, holds the same field:
+its page and its PDF say what its opening holds, as the statement does.
 
 ## Consequences of the amendment of 2026-12-08
 

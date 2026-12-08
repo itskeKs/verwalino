@@ -25,6 +25,20 @@ Feature: The reserve ledger of a WEG statement follows its payment record
     And the reserve of 2027 opens at 500 euros with the line "Anpassung aus Korrekturen früherer Abrechnungen" of 500 euros and closes at 500 euros
     And the Jahresabrechnung 2026 still shows a reserve closing at 0 euros
 
+  Scenario: A Vermögensbericht without Jahresabrechnung names the adjustment of its opening as the statement does
+    Given a WEG with one owner whose Wirtschaftsplan 2025 and 2026 each have a Hausgeld-Soll of 12000 euros
+    And in 2025 the owner paid 11000 euros Hausgeld and a Rücklagenanteil of 1000 euros and the Jahresabrechnung 2025 is finalized
+    And the owner pays 12000 euros Hausgeld in 2026 and the Jahresabrechnung 2026 is finalized with a reserve closing at 0 euros
+    When the Wirtschaftsplan 2025 is corrected to a Hausgeld-Soll of 11500 euros and the corrected Jahresabrechnung 2025 is finalized
+    And the owner pays 12000 euros Hausgeld in 2027 and the Vermögensbericht 2027 is calculated
+    Then the line "Erhaltungsruecklage Anfangsbestand" of the Vermögensbericht 2027 shows 500 euros with the note "Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €"
+
+  @browser
+  Scenario: The manager reads the adjustment of the opening on the page of a Vermögensbericht
+    Given the synthetic WEG of the user check "correction after the next year" with its Vermögensbericht 2027 calculated
+    When the manager opens the Vermögensbericht 2027 at 1280 and 360 pixels
+    Then its line "Anfangsbestand" shows 500,00 € with the note "Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €"
+
   @browser
   Scenario Outline: The manager reads the reserve development and the paid Hausgeld of a statement on its page
     Given the synthetic WEG of the user check "<check>" with its Jahresabrechnung <year> calculated

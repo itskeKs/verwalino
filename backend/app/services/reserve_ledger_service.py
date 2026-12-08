@@ -48,6 +48,13 @@ def frozen_ledger(statement):
                         opening=Decimal(source.get('opening_balance', '0.00')), closing=Decimal(source.get('closing_balance', '0.00')))
 
 
+def _typed_opening(statement) -> bool:
+    """Whether the manager typed in the opening of the finalized `statement`: one of before the reserve ledger (v0.1.x,
+    `reserve_opening_balance`), told by its payload (no `reserve_ledger`, as `frozen_ledger` reads it). A statement with a ledger
+    opened at the closing of the year before, or typed it in its first year only (`RESERVE_OPENING_IMPORT_ONLY`, migration 0149)."""
+    return (statement.snapshot_payload or {}).get('reserve_ledger') is None
+
+
 def _placed(statement) -> bool:
     return (engine_version(statement.engine_version or (statement.snapshot_payload or {}).get('engine_version'))
             or (0, 0, 0)) >= PLACED_FROM
@@ -321,12 +328,15 @@ class ReserveLedgerService:
     async def _draft_lam(self, run, plan, payments, assignments, history):
         """The reserve cash of each Hausgeld payment and Storno as the draft gives it: its reserve assignment (the Storno the
         negated one of its payment), else its plan share (the plan of the period that froze its value date), else None
-        (`UNASSIGNED`). What a finalized ledger listed first wins over it (`weg_payment_year_repo.reserve_cash_of`)."""
+        (`UNASSIGNED`). What a finalized ledger listed first wins over it (`weg_payment_year_repo.reserve_cash_of`).
+
+        The database is asked per plan, never per payment: the plans of the dates of a draft without a plan of its own in one
+        statement, then for each plan the cells once and the shares of all its payments in one more (`hausgeld_shares`)."""
         hausgeld = [p for p in payments if p.payment_type == 'HAUSGELD_VORSCHUSS']
         owner_units = await self.repo.owner_units(hausgeld)
         cash_plans = await self.repo.cash_plans(run, min((p.value_date for p in hausgeld), default=run.period_start)) if any(
             p.value_date < run.period_start for p in hausgeld) else []
-        lam = {}
+        lam, pending = {}, []
         for payment in hausgeld:
             signed = payment.amount if payment.direction == 'IN' else -payment.amount
             assignment = assignments.get(payment.id) or assignments.get(payment.reverses_id)
@@ -334,9 +344,7 @@ class ReserveLedgerService:
                 lam[payment.id] = assignment.amount if assignment.payment_id == payment.id else -assignment.amount
                 continue
             cash_plan = plan
-            if payment.value_date >= run.period_start and cash_plan is None:
-                cash_plan = await self.repo.cash_plan(run, payment.value_date)
-            elif payment.value_date < run.period_start:
+            if payment.value_date < run.period_start:
                 source_id = next(((r.snapshot_payload or {}).get('reserve_ledger', {}).get('economic_plan_id')
                     for r in history if r.period_start <= payment.value_date <= r.period_end
                     and (r.snapshot_payload or {}).get('reserve_ledger', {}).get('economic_plan_id')), None)
@@ -344,9 +352,21 @@ class ReserveLedgerService:
                     (p for p in cash_plans if p.period_start <= payment.value_date <= p.period_end), None)
                 if source_id and cash_plan is None:
                     raise HTTPException(404, {'code': 'RESERVE_NOT_FOUND', 'message': 'Rücklagenabrechnung nicht gefunden.'})
-            units = owner_units.get(payment.id, set())
-            lam[payment.id] = await self.repo.hausgeld_share(signed, units, cash_plan, payment) if cash_plan else None
-        return lam
+            pending.append((payment, signed, cash_plan))
+        # An in-period payment of a draft without a plan of its own pays by the plan of its value date.
+        days = {p.value_date for p, _, _ in pending if plan is None and p.value_date >= run.period_start}
+        dated = await self.repo.cash_plans_on(run, days) if days else {}
+        by_plan = {}
+        for payment, signed, cash_plan in pending:
+            if plan is None and payment.value_date >= run.period_start:
+                cash_plan = dated.get(payment.value_date)
+            if cash_plan is None:
+                lam[payment.id] = None
+            else:
+                by_plan.setdefault(cash_plan.id, (cash_plan, []))[1].append((payment, signed, owner_units.get(payment.id, set())))
+        for cash_plan, items in by_plan.values():
+            lam.update(await self.repo.hausgeld_shares(cash_plan, items))
+        return {payment.id: lam[payment.id] for payment in hausgeld}
 
     async def _record(self, run, scope_id, plan, lam, planned):
         """The payment record of the draft `run` (`WegPaymentYearRepository.payment_record`): the one the statement freezes, and
@@ -385,7 +405,8 @@ class ReserveLedgerService:
             booked.append(Booked(
                 statement=statement, ledger=frozen_ledger(statement), placed=_placed(statement),
                 finalized_at=statement.finalized_at, root_finalized_at=chain[0].finalized_at,
-                members=tuple((m.finalized_at, m.created_at, frozen_ledger(m).closing) for m in chain)))
+                members=tuple((m.finalized_at, m.created_at, frozen_ledger(m).closing) for m in chain),
+                typed=_typed_opening(statement)))
         return sorted(booked, key=lambda x: x.period_start)
 
     async def _own_members(self, run):

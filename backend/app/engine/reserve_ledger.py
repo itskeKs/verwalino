@@ -170,7 +170,9 @@ class Booked:
     `statement` is what a refusal names (`period_start`, `period_end`, `id`, `run_type`), `ledger` what its reserve ledger booked
     (`app.engine.payment_placement.Ledger`: `cash`, `countered`, `opening`, `closing`), `placed` whether an m4.19.0 engine finalized
     it, `root_finalized_at` when the first member of its chain was finalized and `members` its chain's finalized members, oldest
-    first, each (finalized_at, created_at, closing).
+    first, each (finalized_at, created_at, closing). `typed` says that its opening was typed in by the manager: a statement of
+    before the reserve ledger (v0.1.x, `reserve_opening_balance`, no `reserve_ledger` in its payload). Since the reserve ledger an
+    opening is the closing of the year before, and one typed in only in the first year of a reserve (`RESERVE_OPENING_IMPORT_ONLY`).
     """
 
     statement: Any
@@ -179,6 +181,7 @@ class Booked:
     finalized_at: datetime
     root_finalized_at: datetime
     members: tuple = ()
+    typed: bool = False
 
     @property
     def period_start(self) -> date:
@@ -187,6 +190,19 @@ class Booked:
     @property
     def period_end(self) -> date:
         return self.statement.period_end
+
+
+RESERVE_OPENING_NOTE = 'Anfangsbestand laut Rücklagenbuch'
+
+
+def opening_note(corrections: Decimal) -> str:
+    """The note of the line „Erhaltungsruecklage Anfangsbestand“ of a Jahresabrechnung and of a Vermögensbericht (#1120): where the
+    opening holds an adjustment from corrections of earlier statements (`opening_corrections`), the note names it with its sign; a
+    line of its own would need a new line type and a migration (ADR 0018, amendment of 2026-12-08, (c))."""
+    if not corrections:
+        return RESERVE_OPENING_NOTE
+    amount = format(corrections, ',.2f').translate(str.maketrans({',': '.', '.': ','})) + ' €'
+    return f'{RESERVE_OPENING_NOTE}; darin Anpassung aus Korrekturen früherer Abrechnungen: {amount}'
 
 
 def _signed(movement) -> Decimal:
@@ -240,7 +256,12 @@ def record_ledger(
     the older record holding it. With R3 where two consecutive standing statements `a`, `b` (`b` older) do not meet (`b` opened
     otherwise than `a` closes) because an older engine's correction replaced the member of `a`'s chain that stood when `b` was
     finalized, unless that correction was created before `b` was finalized and `b` opened at the closing of the member that
-    stood (left as it is, owner decision of 2026-12-03; `opening_corrections` carries the difference); named: `b`.
+    stood (left as it is, owner decision of 2026-12-03; `opening_corrections` carries the difference); named: `b`. With R3 also
+    where `b`'s opening was typed in (`Booked.typed`, v0.1.x) and is neither `a`'s closing nor the closing of the member of `a`'s
+    chain that stood when `b` was finalized (none stood: `a`'s closing alone), whatever the engines and the periods: the standing
+    sum cannot tell such a gap from money, and older data is not repaired (owner decision of 2026-12-02); named: `b`. The first
+    statement keeps its typed opening (it has no year before), and so does one that is the closing of the year before. The opening
+    refusals come before the cash rows (R2), the earliest pair first.
     """
     from app.engine.payment_placement import LISTED, OPENING, R1, RecordRefusal
 
@@ -296,12 +317,18 @@ def record_ledger(
             return False
         return movement.booked_at is not None and home.root_finalized_at < movement.booked_at
 
-    # Opening: the standing sum of the statements before this one; R3 where an older correction left two of them apart.
+    # Opening: the standing sum of the statements before this one; R3 where an older correction left two of them apart, and where
+    # a typed opening is not what the year before closed at when it was finalized (the sum would carry the typed difference as an
+    # adjustment from corrections of earlier statements, which it is not). The earliest pair that does not meet is named.
     earlier = sorted((x for x in others if x.period_end < start), key=lambda x: x.period_start)
     for a, b in zip(earlier, earlier[1:]):
-        if b.placed or a.placed or b.period_start != a.period_end + timedelta(days=1) or b.ledger.opening == a.ledger.closing:
+        if b.ledger.opening == a.ledger.closing:
             continue
         stood = [member for member in a.members if member[0] < b.finalized_at]
+        if b.typed and (not stood or b.ledger.opening != stood[-1][2]):
+            raise RecordRefusal(R1, b.statement, reason=OPENING)
+        if b.placed or a.placed or b.period_start != a.period_end + timedelta(days=1):
+            continue
         if not stood or stood[-1] is a.members[-1]:
             continue                # the member that stood when `b` was finalized stands still: nothing replaced it
         successor = a.members[a.members.index(stood[-1]) + 1]

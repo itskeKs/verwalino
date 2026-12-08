@@ -582,6 +582,37 @@ def test_an_older_double_listing_of_a_pair_is_refused_and_corrected_first(seed, 
     assert (R1, LISTED, named, refused) in {(r.code, r.reason, r.statement.period_start.year, year) for year, r in sim.world.refusals}
 
 
+def test_two_older_ledgers_holding_a_late_row_of_one_unit_for_one_period_are_each_countered_once():
+    """Review of PR #1182 on #1120: the key of a counter-entry (`Placement.counters`) ends in the period end of the statement whose
+    ledger holds the row, and only seed 5567 on `AN` guarded that (inside the 20.000 sequences of the sweep; a run of 3.000 loses it).
+    By hand (Bernd `b`, every older statement of engine A, m4.17.0): his Rücklagenanteil `m6` (200, value date 2022-12-10) is booked
+    in 2023, after 2022 was finalized, so it is a late payment of 2022; the ledger of 2023 (finalized next) holds it as a late split row
+    of -200 for 2022. Its Storno `s8` is booked in 2024, and the ledger of 2024 (finalized in 2025, after both) holds that Storno as a
+    late split row of +200 for 2022, as it does `m9` (Bernd's Rücklagenanteil of 1.000 of 2023-12-10, booked in 2024) as one of -1.000
+    for 2023. Both ledgers hold a late row of one unit (`m6`, `s8`) for one period, the same owner and payment; only the end of the
+    year that holds the row (2023-12-31, 2024-12-31) tells them apart. The new engine's statement of 2025 counters each row once, the
+    row negated: +200 (2022-12-31, row of 2023), -200 (2022-12-31, row of 2024) and +1.000 (2023-12-31, row of 2024, naming `m9`).
+    Counted once per owner, period end and payment alone, the second one is lost and the reserve is 200 off, because the two rows
+    net to nothing and a single counter does not."""
+    sim, found = run(5567, "AN")
+    assert found == []
+    w = sim.world
+    bernd, m6, m9 = w.owner_ids["b"], w.rows["m6"].id, w.rows["m9"].id
+    assert [(m.statement.engine_version, m.statement.period_end) for m in (w.chains[2023][0], w.chains[2024][0])] == [
+        ("m4.17.0", date(2023, 12, 31)), ("m4.17.0", date(2024, 12, 31))]
+    assert (None, bernd, D("-200.00"), 2022) in w.ledgers[w.chains[2023][0].statement.id]
+    assert (None, bernd, D("200.00"), 2022) in w.ledgers[w.chains[2024][0].statement.id]
+    newest = w.standing(2025).statement
+    assert newest.engine_version == NEW
+    counters = sorted((row["owner_profile_id"], row["date"], row["movement_id"], row["amount"], row["row_period_end"])
+                      for row in w.ledger_rows[newest.id] if row.get("correction") == "COUNTER")
+    assert counters == sorted([
+        (str(bernd), "2022-12-31", str(m6), "200.00", "2023-12-31"),
+        (str(bernd), "2022-12-31", str(m6), "-200.00", "2024-12-31"),
+        (str(bernd), "2023-12-31", str(m9), "1000.00", "2024-12-31"),
+    ])
+
+
 @pytest.mark.parametrize("seed", [14930908])
 def test_a_netted_pair_that_a_correction_of_an_older_chain_could_not_pin_is_a_deferred_one(seed):
     """Found by the fresh sweep of #1119 (seeds 14.900.001 to 15.100.000, path `AN`, one failing sequence in 200.000): the correction 2022' of an

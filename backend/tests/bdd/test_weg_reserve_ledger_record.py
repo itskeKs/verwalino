@@ -170,6 +170,33 @@ def closing_2026_unchanged(world, weg, closing):
     assert (ledger['frozen'], ledger['closing_balance']) == (True, f'{closing}.00')
 
 
+# -- a Vermögensbericht of 2027 without Jahresabrechnung (review round 1 of PR #1182): its ledger comes from the record and opens at
+# the same 0,00 + 500,00 (2025') + 0,00 (2026) = 500,00 €, 500,00 € more than 2026 closed with; its opening line names them.
+@when(parsers.parse('the owner pays {hausgeld:d} euros Hausgeld in 2027 and the Vermögensbericht 2027 is calculated'))
+def calculate_report_2027(world, weg, clock, hausgeld):
+    clock(at('2027-01-10'))
+    weg['plan_2027'] = finalized_plan(world, weg, 2027, costs='12000.00')
+    clock(at('2027-03-01'))
+    pay(world, weg, 'HAUSGELD_VORSCHUSS', f'{hausgeld}.00', '2027-03-01')
+    clock(at('2027-03-20'))
+    weg['report_2027'] = create(world, '/api/weg-settlements/asset-reports', {
+        **weg['basis'], 'period_start': '2027-01-01', 'period_end': '2027-12-31'})['id']
+    values = {'bank_balances': [{'bank_account_id': weg['bank'], 'label': 'WEG Giro', 'account_type': 'LAUFEND', 'balance': '0.00'}],
+              'receivables': [], 'payables': []}
+    world.run(attest_fixture(world.actor, 'settlement', weg['report_2027'], values))
+    response = world.act('POST', f"/api/weg-settlements/asset-reports/{weg['report_2027']}/compute", json=values)
+    assert response.status_code == 200, world.describe_response()
+    weg['report_statement_2027'] = response.json()
+
+
+@then(parsers.parse('the line "{label}" of the Vermögensbericht 2027 shows {amount:d} euros with the note "{note}"'))
+def report_opening_line(world, weg, label, amount, note):
+    lines = [line for line in weg['report_statement_2027']['lines'] if line['line_type'] == 'RESERVE_OPENING']
+    assert [(line['label'], line['amount'], line['note']) for line in lines] == [(label, f'{amount}.00', note)]
+    ledger = ledger_of(world, weg['report_2027'])
+    assert (ledger['opening_balance'], ledger['opening_corrections']) == (f'{amount}.00', '500.00')
+
+
 # -- on the statement page: the two user checks of the issue, read in the browser at both widths -------------------
 import os
 
@@ -236,3 +263,46 @@ async def source_note_on_page(browser_world):
     await expect(paid).to_contain_text('Eine Zahlung, die erst nach dem Abschluss ihres Jahres gebucht wurde, zählt einmal in der ersten '
                                        'noch nicht finalisierten Abrechnung; der Storno einer bereits abgerechneten Zahlung zählt in '
                                        'der Abrechnung des Jahres, in dem er gebucht wurde.')
+
+
+@given(parsers.parse('the synthetic WEG of the user check "{check}" with its Vermögensbericht {year:d} calculated'),
+       target_fixture='weg')
+def user_check_report(world, seed_data, clock, check, year):
+    assert (check, year) == ('correction after the next year', 2027), (check, year)
+    w = weg_with_plans(world, seed_data, clock, 12000)
+    year_2025(world, w, clock, 11000, 1000)
+    year_2026_finalized(world, w, clock, 12000, 0)
+    correct_2025(world, w, clock, 11500)
+    calculate_report_2027(world, w, clock, 12000)
+    return w
+
+
+def assets_card(page):
+    return page.locator('.card').filter(has=page.get_by_role('heading', name='Vermögensaufstellung', exact=True))
+
+
+@when(parsers.parse('the manager opens the Vermögensbericht {year:d} at 1280 and 360 pixels'))
+@browser_step
+async def open_report(browser_world, weg, year):
+    page = browser_world.page
+    for width in (1280, 360):
+        await page.set_viewport_size({'width': width, 'height': 1000})
+        await browser_world.visit(f"/vermoegensberichte/{weg[f'report_{year}']}")
+        card = assets_card(page)
+        await expect(card.locator('tbody > tr').filter(has_text='Endbestand')).to_be_visible()
+        assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        if os.environ.get('VERWALINO_CAPTURE_DESIGN') == '1':
+            # Before the change the opening line has the bare note: the same pictures are the "before" ones.
+            state = 'after' if await card.get_by_text('darin Anpassung', exact=False).count() else 'before'
+            directory = ROOT / 'docs/assets/design/weg-reserve-ledger-record'
+            directory.mkdir(parents=True, exist_ok=True)
+            await page.set_viewport_size({'width': width, 'height': int((await card.bounding_box())['height']) + 400})
+            await card.screenshot(path=directory / f'{state}-{year}-asset-report-{width}.png', animations='disabled')
+
+
+@then(parsers.parse('its line "{label}" shows {amount} with the note "{note}"'))
+@browser_step
+async def report_line_on_page(browser_world, label, amount, note):
+    row = assets_card(browser_world.page).locator('tbody > tr').filter(has_text=note)
+    await expect(row).to_contain_text(label)
+    await expect(row).to_contain_text(amount)

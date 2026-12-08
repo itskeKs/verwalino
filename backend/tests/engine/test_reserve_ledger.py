@@ -100,6 +100,29 @@ def test_asset_report_lists_late_cash_after_opening_balance():
     assert lines[1].label == 'Nachträgliche Buchungen zum abgeschlossenen Jahr'
 
 
+@pytest.mark.parametrize('corrections,note', [
+    ('500.00', 'Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €'),
+    ('-4000.00', 'Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: -4.000,00 €'),
+    ('0.00', 'Anfangsbestand laut Rücklagenbuch'),
+    (None, 'Anfangsbestand laut Rücklagenbuch'),
+])
+def test_the_asset_report_names_the_adjustment_of_its_opening_as_the_statement_does(corrections, note):
+    # A Vermögensbericht of a year without Jahresabrechnung computes its ledger from the record (#1120), whose opening may hold an
+    # adjustment from corrections of earlier statements (`opening_corrections`): its line „Erhaltungsruecklage Anfangsbestand“, on
+    # the page and in the PDF, names it with its sign in the words of the statement's line; a ledger without it (an older engine,
+    # or no adjustment) keeps the note it had.
+    from app.engine.vermoegensbericht import build_vermoegensbericht
+    from app.engine.types import VermoegensberichtInput, ReserveInput, PropertyInput
+    result = build_vermoegensbericht(VermoegensberichtInput(
+        period_start=date(2027, 1, 1), period_end=date(2027, 12, 31),
+        property=PropertyInput(id='synthetic', name='Synthetic WEG', management_type='WEG'),
+        reserve=ReserveInput(opening_balance=D('500'), withdrawals_total=D('0')), reserve_contributions_total=D('0'),
+        bank_balances=(), receivables=(), payables=(),
+        reserve_ledger={} if corrections is None else {'opening_corrections': corrections}))
+    opening = next(line for line in result.lines if line.line_type == 'RESERVE_OPENING')
+    assert (opening.amount, opening.note) == (D('500.00'), note)
+
+
 def test_asset_report_selects_late_cash_and_adjustments_by_structured_type():
     from dataclasses import replace
     from types import SimpleNamespace
@@ -266,13 +289,14 @@ def _share(name: str, amount: str, value_date: str, booked: str, *, reverses=Non
                            reverses_id=reverses.id if reverses is not None else None, reversed_by_id=None)
 
 
-def _booked(year: int, finalized: str, version: str, cash: dict, *, opening="0.00", closing="0.00", members=None) -> Booked:
+def _booked(year: int, finalized: str, version: str, cash: dict, *, opening="0.00", closing="0.00", members=None,
+            typed=False, run_type="WEG_JAHRESABRECHNUNG") -> Booked:
     statement = SimpleNamespace(id=_uuid.uuid5(_uuid.NAMESPACE_URL, f"{year}/{finalized}"), period_start=date(year, 1, 1),
                                 period_end=date(year, 12, 31), finalized_at=_at(finalized), engine_version=version,
-                                run_type="WEG_JAHRESABRECHNUNG")
+                                run_type=run_type)
     ledger = Ledger(cash={m: D(a) for m, a in cash.items()}, opening=D(opening), closing=D(closing))
-    return Booked(statement, ledger, version >= "m4.19.0", _at(finalized), _at(finalized),
-                  members or ((_at(finalized), _at(finalized), D(closing)),))
+    members = members or ((_at(finalized), _at(finalized), D(closing)),)
+    return Booked(statement, ledger, version >= "m4.19.0", _at(finalized), members[0][0], members, typed=typed)
 
 
 def _ledger(movements, others, *, entries=(), counted=(), holders=None, members=()):
@@ -344,3 +368,144 @@ def test_r3_refuses_only_where_an_older_correction_replaced_the_year_the_later_o
     # nothing replaced 2025: the standing sum carries the difference, no refusal
     alone = _booked(2025, "2026-01-20", "m4.17.0", {}, closing="500.00")
     assert _ledger([], [alone, y26])[1:] == (D("500.00"), D("500.00"))
+
+
+def test_r3_refuses_where_the_later_year_did_not_open_at_the_closing_that_stood_although_the_correction_was_created_before():
+    # The exemption of Q3a asks two things: the correction of 2025 was created before 2026 was finalized, and 2026 opened at the
+    # closing of the member of 2025 that stood then. Here only the first holds: 2025 closes at 1.000,00, its correction 2025' (an
+    # older engine) is created on 01.02.2026 and finalized on 02.04.2026 at 1.000,00; 2026, finalized on 20.03.2026, opened at 0,00
+    # (it found no year before: before PR #1068 a root whose correction was a draft was left out) and closes at 500,00. Whether the
+    # 0,00 lacks the 1.000,00 cannot be told, so R3 names 2026; its correction 2026' by m4.19.0 opens at 1.000,00 and closes at
+    # 1.500,00, and 2027 opens at 1.500,00, the bank's 1.000,00 + 500,00, with no adjustment.
+    y25 = _booked(2025, "2026-04-02", "m4.17.0", {}, closing="1000.00",
+                  members=((_at("2026-01-20"), _at("2026-01-20"), D("1000.00")), (_at("2026-04-02"), _at("2026-02-01"), D("1000.00"))))
+    y26 = _booked(2026, "2026-03-20", "m4.17.0", {}, opening="0.00", closing="500.00")
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([], [y25, y26])
+    assert (refused.value.reason, refused.value.statement.period_start.year) == (OPENING, 2026)
+    corrected = _booked(2026, "2026-05-04", "m4.19.0", {}, opening="1000.00", closing="1500.00")
+    assert _ledger([], [y25, corrected])[1:] == (D("1500.00"), D("0.00"))
+
+
+def test_an_owner_payment_of_a_year_only_an_asset_report_closed_booked_after_the_report_is_listed_by_the_next_ledger():
+    # 2026 has no Jahresabrechnung, only a Vermögensbericht finalized on 20.01.2027. Anna's Rücklagenanteil `r` of 600,00 dated
+    # 20.11.2026 is booked on 01.02.2027. No payment record reads an asset report, so the record of 2027 does not count `r`, and the
+    # report, finalized before, could not list it: the ledger of 2027 lists its whole reserve cash late (+600,00, dated its value
+    # date), as it lists a late withdrawal.
+    r = _share("r", "600.00", "2026-11-20", "2027-02-01")
+    report = _booked(2026, "2027-01-20", "m4.19.0", {}, run_type="VERMOEGENSBERICHT")
+    rows, _, _ = _ledger([r], [report])
+    assert [(row["kind"], row.get("component"), row["date"], row["amount"], row["payment_id"]) for row in rows] == [
+        ("LATE_CASH", "CONTRIBUTION", "2026-11-20", "600.00", str(r.id))]
+    # booked before the report was finalized: the report lists it (+600,00), nothing is left for 2027
+    early = _share("r", "600.00", "2026-11-20", "2027-01-10")
+    listed_by_report = _booked(2026, "2027-01-20", "m4.19.0", {early.id: "600.00"}, run_type="VERMOEGENSBERICHT")
+    assert _ledger([early], [listed_by_report])[0] == []
+    # a Jahresabrechnung of 2026 instead: its successor's record decides (`counted`), not this rule
+    assert _ledger([r], [_booked(2026, "2027-01-20", "m4.19.0", {})])[0] == []
+
+
+# ------------------------------------------------------------- a typed opening (v0.1.x), review round 1 of PR #1182
+# Before the reserve ledger the manager typed the opening of every statement (`reserve_opening_balance`; `Booked.typed`). The sum
+# of the standing statements cannot tell a typed opening that is not the closing of the year before from what a correction of an
+# earlier year moved, so it would show the typed difference as „Anpassung aus Korrekturen früherer Abrechnungen“. Such a statement
+# is named (the refusal of R3, „ihr Anfangsbestand nicht zum Endbestand des Vorjahres passt“); its correction by the current engine
+# opens at the closing of the year before and books its year from the payments.
+def _typed(year: int, finalized: str, opening: str, closing: str) -> Booked:
+    return _booked(year, finalized, "m4.3.0", {}, opening=opening, closing=closing, typed=True)
+
+
+def _opening(others, year=2027):
+    """(the opening, `opening_corrections`) of the statement of `year` over the standing statements `others`, with no movements."""
+    return record_ledger(start=date(year, 1, 1), end=date(year, 12, 31), entries=(), pinned=set(), in_full=set(), counters=(),
+                         kept=(), holders={}, lam={}, movements=(), others=others, members=())[1:]
+
+
+def _named(others, year=2027):
+    with pytest.raises(RecordRefusal) as refused:
+        _opening(others, year)
+    return refused.value.code, refused.value.reason, refused.value.statement.period_start.year
+
+
+def test_a_typed_opening_that_is_not_the_closing_of_the_year_before_is_refused_naming_its_year():
+    y25 = _typed(2025, "2026-01-20", "0.00", "1000.00")
+    # The shape of the review: 2025 closes at 1.000,00, 2026 typed 5.000,00 and closes at 5.500,00. `main` opened 2027 at 5.500,00,
+    # the sum at 0 + 1.000 + 500 = 1.500,00 with -4.000,00 shown as an adjustment from corrections; neither is a booked figure.
+    assert _named([y25, _typed(2026, "2027-01-20", "5000.00", "5500.00")]) == (R1, OPENING, 2026)
+    # The way out: 2026 corrected by the current engine (it no longer stands) opens at 1.000,00 and books its year (+500,00).
+    assert _opening([y25, _booked(2026, "2027-03-01", "m4.19.0", {}, opening="1000.00", closing="1500.00")]) == (
+        D("1500.00"), D("0.00"))
+    # Read as before: the first statement's typed opening, and a typed opening that is the closing of the year before.
+    assert _opening([_typed(2025, "2026-01-20", "3000.00", "3500.00")]) == (D("3500.00"), D("0.00"))
+    assert _opening([y25, _typed(2026, "2027-01-20", "1000.00", "1500.00")]) == (D("1500.00"), D("0.00"))
+    # A derived opening that is not the closing (the shape of the calculation review: 2026 by an older engine opened at 0,00 and
+    # closes at 500,00, nothing replaced 2025): the sum, 0 + 1.000 + 500 = 1.500,00, of which 1.000,00 adjustment, as before.
+    assert _opening([_booked(2025, "2026-01-20", "m4.17.0", {}, closing="1000.00"),
+                     _booked(2026, "2026-03-20", "m4.17.0", {}, opening="0.00", closing="500.00")]) == (D("1500.00"), D("1000.00"))
+    # In the middle of a longer chain: 2024 (first) closes 1.000,00, 2025 typed 1.000,00 meets it and closes 1.200,00, 2026 typed
+    # 4.000,00 does not and closes 4.300,00, 2027 by an older engine opened there and closes 4.400,00: 2028 names 2026.
+    chain = [_typed(2024, "2025-01-20", "0.00", "1000.00"), _typed(2025, "2026-01-20", "1000.00", "1200.00"),
+             _typed(2026, "2027-01-20", "4000.00", "4300.00"),
+             _booked(2027, "2028-01-20", "m4.17.0", {}, opening="4300.00", closing="4400.00")]
+    assert _named(chain, 2028) == (R1, OPENING, 2026)
+    # The year before was finalized after the typed year (no member of it stood then): its closing alone counts.
+    assert _named([_typed(2025, "2027-02-01", "0.00", "1000.00"), _typed(2026, "2027-01-20", "5000.00", "5500.00")]) == (
+        R1, OPENING, 2026)
+    # No statement for 2024: the standing statement before the typed year is its year before all the same.
+    assert _named([_typed(2023, "2024-01-20", "0.00", "1000.00"), _typed(2025, "2026-01-20", "3000.00", "3200.00")]) == (
+        R1, OPENING, 2025)
+
+
+def test_a_typed_opening_that_met_the_year_before_as_it_stood_then_reads_a_later_correction_of_that_year_as_an_adjustment():
+    # 2025 closed at 1.000,00 when 2026 was finalized, and 2026 typed exactly that; then 2025 was corrected by the current engine
+    # (closes 1.200,00: 200,00 more were booked for 2025). The 200,00 come from a correction of an earlier statement: 2027 opens at
+    # 0 + 1.200 + (1.500 - 1.000) = 1.700,00 with an adjustment of +200,00, no refusal.
+    y25 = _booked(2025, "2027-03-01", "m4.19.0", {}, closing="1200.00",
+                  members=((_at("2026-01-20"), _at("2026-01-20"), D("1000.00")), (_at("2027-03-01"), _at("2027-02-15"), D("1200.00"))))
+    assert _opening([y25, _typed(2026, "2027-01-20", "1000.00", "1500.00")]) == (D("1700.00"), D("200.00"))
+
+
+def test_two_typed_gaps_are_named_one_at_a_time_and_their_corrections_lead_out():
+    # 2024 (first) closes 1.000,00; 2025 typed 3.000,00, closes 3.500,00; 2026 typed 6.000,00, closes 6.200,00.
+    y24, y26 = _typed(2024, "2025-01-20", "0.00", "1000.00"), _typed(2026, "2027-01-20", "6000.00", "6200.00")
+    assert _named([y24, _typed(2025, "2026-01-20", "3000.00", "3500.00"), y26]) == (R1, OPENING, 2025)
+    # 2025' by the current engine opens at 1.000,00 and books +500,00: closes 1.500,00. 2026 typed 6.000,00, neither the 1.500,00
+    # of 2025' nor the 3.500,00 that 2025 closed at when 2026 was finalized: named next.
+    y25 = _booked(2025, "2027-03-01", "m4.19.0", {}, opening="1000.00", closing="1500.00",
+                  members=((_at("2026-01-20"), _at("2026-01-20"), D("3500.00")), (_at("2027-03-01"), _at("2027-02-20"), D("1500.00"))))
+    assert _named([y24, y25, y26]) == (R1, OPENING, 2026)
+    # 2026' opens at 1.500,00 and books +200,00: 2027 opens at 1.000 + 500 + 200 = 1.700,00, the bank's, with no adjustment.
+    assert _opening([y24, y25, _booked(2026, "2027-04-01", "m4.19.0", {}, opening="1500.00", closing="1700.00")]) == (
+        D("1700.00"), D("0.00"))
+
+
+def test_a_typed_gap_and_an_older_refusal_at_once_name_one_year_the_earliest_pair_first_and_r2_after_the_opening():
+    # With R3: 2024 (first) closes 1.000,00; 2025 typed 4.000,00 (a gap), closes 4.200,00; 2026 by an older engine opened at 4.200,00
+    # and closed at 4.300,00 (20.01.2027), 2027 opened there and closes 4.400,00 (20.01.2028); 2026' by an older engine, created
+    # after 2027 was finalized, closes 4.500,00 (R3 for 2027). 2028 names the earliest pair first: 2025.
+    y24 = _typed(2024, "2025-01-20", "0.00", "1000.00")
+    y26 = _booked(2026, "2028-02-10", "m4.17.0", {}, opening="4200.00", closing="4500.00",
+                  members=((_at("2027-01-20"), _at("2027-01-20"), D("4300.00")), (_at("2028-02-10"), _at("2028-02-01"), D("4500.00"))))
+    y27 = _booked(2027, "2028-01-20", "m4.17.0", {}, opening="4300.00", closing="4400.00")
+    assert _named([y24, _typed(2025, "2026-01-20", "4000.00", "4200.00"), y26, y27], 2028) == (R1, OPENING, 2025)
+    # 2025' by the current engine opens at 1.000,00 and books +200,00. 2026' opened at the old 4.200,00 (a gap that a correction by
+    # the current engine left: the sum carries it); 2027 is still apart from 2026' (R3): named next.
+    y25 = _booked(2025, "2028-03-01", "m4.19.0", {}, opening="1000.00", closing="1200.00")
+    assert _named([y24, y25, y26, y27], 2028) == (R1, OPENING, 2027)
+    # 2027' by the current engine opens at 4.500,00 and books +100,00: 2028 opens at 1.000 + 200 + 300 + 100 = 1.600,00, what the
+    # payments of the four years hold; the -3.000,00 against 2027' is the typed gap that 2025' took out, an adjustment from a correction.
+    y27c = _booked(2027, "2028-04-01", "m4.19.0", {}, opening="4500.00", closing="4600.00")
+    assert _opening([y24, y25, y26, y27c], 2028) == (D("1600.00"), D("-3000.00"))
+    # With R2: 2023 (first) closes 1.000,00, 2024 typed 3.000,00 (a gap); 2025 and 2026 by an older engine both list the share `p`
+    # that 2027 carries (R2, naming 2025). The opening is checked first: 2024; after 2024' (current engine, 1.000,00), R2: 2025.
+    p = _share("p", "1000.00", "2025-11-20", "2026-02-01")
+    listers = [_booked(2025, "2026-04-01", "m4.17.0", {p.id: "1000.00"}, opening="3000.00", closing="4000.00"),
+               _booked(2026, "2026-03-20", "m4.17.0", {p.id: "1000.00"}, opening="4000.00", closing="5000.00")]
+    y23 = _typed(2023, "2024-01-20", "0.00", "1000.00")
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([p], [y23, _typed(2024, "2025-01-20", "3000.00", "3000.00"), *listers], counted={p.id})
+    assert (refused.value.reason, refused.value.statement.period_start.year) == (OPENING, 2024)
+    with pytest.raises(RecordRefusal) as refused:
+        _ledger([p], [y23, _booked(2024, "2026-05-01", "m4.19.0", {}, opening="1000.00", closing="1000.00"), *listers],
+                counted={p.id})
+    assert (refused.value.reason, refused.value.statement.period_start.year) == (LISTED, 2025)

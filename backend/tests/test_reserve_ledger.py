@@ -654,17 +654,17 @@ async def test_late_hausgeld_uses_frozen_plan_and_storno_amount_after_source_cha
                   direction='OUT' if storno else 'IN', reverses_id=original_cash.id if storno else None)
     payments = [original_cash, late] if storno else [late]
 
-    async def share(signed, found, plan, payment):
-        assert plan is original and found == units       # the plan the year froze, never the replacement
-        return Decimal('0.5') * signed                   # the plan's reserve part of the Hausgeld is a half
+    async def shares(plan, items):
+        assert plan is original and all(found == units for _, _, found in items)    # the plan the year froze, never the replacement
+        return {payment.id: Decimal('0.5') * signed for payment, signed, _ in items}  # the plan's reserve part of the Hausgeld is a half
     service = ReserveLedgerService(None, 'org', 'actor')
     service.repo = SimpleNamespace(owner_units=AsyncMock(return_value={p.id: units for p in payments}),
-        cash_plans=AsyncMock(return_value=[replacement, original]), hausgeld_share=AsyncMock(side_effect=share))
+        cash_plans=AsyncMock(return_value=[replacement, original]), hausgeld_shares=AsyncMock(side_effect=shares))
     lam = await service._draft_lam(run, None, payments, {}, [frozen])
     # By hand: the frozen plan puts a half of a Hausgeld payment into the reserve, so a late payment of 100,00 € carries 50,00 € and the
     # Storno of 100,00 € of a payment of 100,00 € carries -50,00 €.
     assert lam == ({original_cash.id: Decimal('50'), late.id: Decimal('-50')} if storno else {late.id: Decimal('50')})
-    assert all(call.args[2] is original for call in service.repo.hausgeld_share.await_args_list)
+    assert all(call.args[0] is original for call in service.repo.hausgeld_shares.await_args_list)
     if storno:
         # What the year listed of the payment decides, whatever a plan would give now: the earliest finalized row wins.
         listed = Statement(start, end, datetime(2026, 1, 20, tzinfo=timezone.utc), 'm4.19.0', ledger=ledger_facts([
@@ -903,8 +903,9 @@ async def test_split_reserve_correction_uses_only_run_plan_and_actual_credited_h
         plan_rows=AsyncMock(return_value=[{'kind': 'PLANNED', 'owner_profile_id': str(owner),
             'amount': '3600.00', 'date': '2025-01-01'}]),
         entries=AsyncMock(return_value=[assignment] if manual else []), payments=AsyncMock(return_value=payments),
-        owner_units=AsyncMock(return_value={}), cash_plan=AsyncMock(return_value=plan), chain_members=AsyncMock(return_value={}),
-        hausgeld_share=AsyncMock(return_value=Decimal('1938.46')))
+        owner_units=AsyncMock(return_value={}), cash_plans_on=AsyncMock(side_effect=lambda run, days: {day: plan for day in days}),
+        chain_members=AsyncMock(return_value={}),
+        hausgeld_shares=AsyncMock(side_effect=lambda plan, items: {payment.id: Decimal('1938.46') for payment, _, _ in items}))
     shares = AsyncMock(return_value={(uuid.UUID(int=2), owner): (Decimal('7800'), Decimal('7800'))})
     monkeypatch.setattr(PaymentService, 'owner_plan_charge_totals', shares)
     ledger = await service.read(run)

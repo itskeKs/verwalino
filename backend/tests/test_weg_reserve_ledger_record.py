@@ -494,3 +494,129 @@ async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_an
     frozen_part, frozen_whole = await ledger_of(api, part_2026), await ledger_of(api, whole_2026)
     assert (frozen_part["frozen"], listed(frozen_part, names)) == (True, TAKE_BACK_2026)
     assert (frozen_whole["frozen"], balances(frozen_whole), names_naming(frozen_whole, sh, q)) == (True, ("0.00", "0.00"), [])
+
+
+# --------------------------------------------------------------- 7. a typed opening of v0.1.x (review round 1 of PR #1182, B1)
+R1_CODE = "weg_older_statement_correction_required"
+OPENING_2026 = ("Die Abrechnung 01.01.2026 bis 31.12.2026 wurde mit einer älteren Programmversion finalisiert. {this} lässt sich "
+                "darauf nicht sicher aufbauen, weil ihr Anfangsbestand nicht zum Endbestand des Vorjahres passt. Bitte legen Sie für "
+                "die Abrechnung 01.01.2026 bis 31.12.2026 einen Korrekturentwurf an, finalisieren Sie ihn und berechnen Sie {that} "
+                "danach erneut.")
+
+
+def refused_naming_2026(response, report=False) -> None:
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    this, that = ("Dieser Vermögensbericht", "diesen Vermögensbericht") if report else ("Diese Abrechnung", "diese Abrechnung")
+    assert detail == {"code": R1_CODE, "previous_period_start": "2026-01-01", "previous_period_end": "2026-12-31",
+                      "message": OPENING_2026.format(this=this, that=that)}
+
+
+async def test_a_typed_opening_of_v01_that_is_not_the_closing_of_the_year_before_refuses_every_reader_until_that_year_is_corrected(
+        client_a_admin, seed_data, clock):
+    """Before the reserve ledger (v0.1.x) the manager typed the opening of every statement; the sum of the standing statements cannot
+    tell such an opening from what a correction of an earlier year moved.
+
+    By hand: one unit, Soll 12.000,00 EUR a year, no reserve part in the plan. Anna pays Hausgeld 12.000,00 EUR and a
+    Rücklagenanteil `sh25` of 1.000,00 EUR in 2025, Hausgeld 12.000,00 EUR and a Rücklagenanteil `sh26` of 500,00 EUR in 2026; the
+    Hausgeld covers the Soll, so the shares cover nothing of it and stay in the reserve. Both years carry the payload of v0.1.x:
+    2025 opens at 0,00 and closes at 1.000,00, 2026 was typed to open at 5.000,00 and closes at 5.500,00. No booking stands behind
+    the 4.000,00 between them. `main` opened 2027 at 5.500,00; the sum would open it at 0 + 1.000 + 500 = 1.500,00 and call the
+    -4.000,00 an adjustment from corrections of earlier statements, which never happened. So the draft 2027 refuses, naming 2026,
+    on every reader: the Rücklagenbuch, the calculation, the finalization, and a Vermögensbericht 2027; an opening typed at the
+    attestation is refused as before (in the first year only) and books nothing.
+    The way out: the correction of 2026 by the current engine opens at the closing of 2025, 1.000,00, lists `sh26` +500,00 and
+    closes at 1.500,00 (the manager sees 1.000,00 instead of the typed 5.000,00 before finalizing it); then 2027 (Hausgeld
+    12.000,00 EUR) opens at 1.500,00 with no adjustment and closes at 1.500,00, the bank's 1.000,00 + 500,00. The 4.000,00 typed
+    into 2026 are carried nowhere.
+    """
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount="12000.00")
+    clock(at("2025-06-01"))
+    await _owner_payment(api, w, w["anna"], "12000.00", HV, "2025-06-01", assigned=(2025, 6))
+    clock(at("2025-11-20"))
+    await _owner_payment(api, w, w["anna"], "1000.00", RN, "2025-11-20", assigned=(2025, 11))
+    clock(at("2026-01-20"))
+    run_2025 = await _draft_run(api, w, w["plan"], 2025)
+    await _finalize_statement(api, run_2025)
+    clock(at("2026-03-01"))
+    await _owner_payment(api, w, w["anna"], "12000.00", HV, "2026-03-01", assigned=(2026, 3))
+    clock(at("2026-11-20"))
+    sh26 = await _owner_payment(api, w, w["anna"], "500.00", RN, "2026-11-20", assigned=(2026, 11))
+    clock(at("2027-01-20"))
+    run_2026 = await _next_statement_run(api, w, 2026)
+    await _finalize_statement(api, run_2026)
+    make_v01(run_2025, "0.00", "1000.00")
+    make_v01(run_2026, "5000.00", "5500.00")
+
+    clock(at("2027-03-01"))
+    await _owner_payment(api, w, w["anna"], "12000.00", HV, "2027-03-01", assigned=(2027, 3))
+    clock(at("2027-03-20"))
+    run_2027 = await _next_statement_run(api, w, 2027)
+    refused_naming_2026(await api.get(f"/api/weg-settlements/{run_2027}/reserve-ledger"))
+    refused_naming_2026(await compute_with_roster(api, run_2027))
+    values = {"paid_advances": [{"owner_profile_id": owner, "paid_total": "0.00"} for owner in await _roster(api, run_2027)]}
+    refused_naming_2026(await api.post(f"/api/weg-settlements/{run_2027}/finalize", json=values))
+    report = await asset_report(api, w, 2027)
+    refused_naming_2026(await api.get(f"/api/weg-settlements/{report}/reserve-ledger"), report=True)
+    report_values = {"bank_balances": [{"bank_account_id": w["bank"], "label": "Giro", "account_type": "LAUFEND", "balance": "0.00"}],
+                     "receivables": [], "payables": []}
+    await attest_fixture(api, "settlement", report, report_values)
+    refused_naming_2026(await api.post(f"/api/weg-settlements/asset-reports/{report}/compute", json=report_values), report=True)
+    # The opening typed at the attestation (what `main` showed) books nothing: an opening is typed in the first year only.
+    typed = await api.post("/api/financial-input-coverage", json={
+        "subject_kind": "settlement", "subject_id": run_2027, "confirmed_complete": True, "source_document_ids": [],
+        "reason": "Synthetic fixture: typed opening", "values": {**values, "reserve_opening_balance": "5500.00",
+                                                                 "reserve_override_reason": "Opening of the old program"}})
+    assert (typed.status_code, typed.json()["detail"]["code"]) == (422, "RESERVE_OPENING_IMPORT_ONLY"), typed.text
+
+    clock(at("2027-04-01"))
+    response = await api.post(f"/api/settlements/{run_2026}/correction")
+    assert response.status_code == 201, response.text
+    corrected = response.json()["id"]
+    draft = await ledger_of(api, corrected)
+    assert (balances(draft), draft["opening_corrections"], listed(draft, {sh26: "sh26"})) == (
+        ("1000.00", "1500.00"), "0.00", [("sh26", "CONTRIBUTION", "500.00")])
+    await _compute_statement(api, corrected)
+    clock(at("2027-04-02"))
+    await _finalize_statement(api, corrected)
+    ledger_2027 = await ledger_of(api, run_2027)
+    assert (balances(ledger_2027), ledger_2027["opening_corrections"], listed(ledger_2027, {})) == (("1500.00", "1500.00"), "0.00", [])
+    assert not [row for row in ledger_2027["entries"] if row.get("component") == "OPENING"]
+    computed = await _compute_statement(api, run_2027)
+    assert computed[w["anna"]]["paid"] == "12000.00"
+    report_ledger = await ledger_of(api, report)
+    assert (balances(report_ledger), report_ledger["opening_corrections"]) == (("1500.00", "1500.00"), "0.00")
+
+
+async def test_a_typed_opening_of_one_reserve_does_not_refuse_the_statement_of_another_reserve_of_the_property(
+        worker_tenant, clock):
+    """Two reserves of one property (row 17's world): a Teil-Abrechnungskreis with its own reserve and account, and a whole-property
+    scope with its own account. Anna pays Hausgeld 12.000,00 EUR a year into each (Soll 12.000,00 EUR each, no reserve part); 2025
+    and 2026 are finalized in both. The Teil-Abrechnungskreis's statements carry the payload of v0.1.x with a typed gap (2025 closes
+    at 1.000,00, 2026 was typed to open at 5.000,00): its 2027 refuses, naming 2026. The whole-property scope's 2027 reads its own
+    reserve only (2025 and 2026 open and close at 0,00): it opens at 0,00, with no adjustment, and refuses nothing.
+    """
+    from tests.test_reserve_ledger import teil_payment, teil_plan, teil_statement, teil_world
+
+    api, seed = worker_tenant
+    part = await teil_world(api, seed)
+    whole = await whole_property_scope(api, seed, part)
+    runs = {}
+    for year in (2025, 2026):
+        clock(at(f"{year}-06-01"))
+        await teil_payment(api, part, "12000.00", HV, f"{year}-06-01")
+        await teil_payment(api, whole, "12000.00", HV, f"{year}-06-02")
+        clock(at(f"{year + 1}-01-20"))
+        for key, scope in (("part", part), ("whole", whole)):
+            plan = await teil_plan(api, scope, year, administration="8000.00", reserve="0.00")
+            runs[(key, year)] = await teil_statement(api, scope, plan, year)
+    make_v01(runs[("part", 2025)], "0.00", "1000.00")
+    make_v01(runs[("part", 2026)], "5000.00", "5500.00")
+    clock(at("2027-03-20"))
+    for key, scope in (("part", part), ("whole", whole)):
+        plan = await teil_plan(api, scope, 2027, administration="8000.00", reserve="0.00")
+        runs[(key, 2027)] = await teil_statement(api, scope, plan, 2027, finalize=False)
+    refused_naming_2026(await api.get(f"/api/weg-settlements/{runs[('part', 2027)]}/reserve-ledger"))
+    ledger = await ledger_of(api, runs[("whole", 2027)])
+    assert (balances(ledger), ledger["opening_corrections"]) == (("0.00", "0.00"), "0.00")

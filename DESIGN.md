@@ -2796,6 +2796,16 @@ colour or token:
   amount of `opening_corrections`, the part of the opening that comes from corrections of earlier statements made after the year
   before was finalized. „Anfangsbestand“ already contains it: the line says how much of it. It is not shown when the amount is
   0,00 € or absent (a statement of an earlier engine, a ledger without such a correction).
+- The page of a Vermögensbericht („Vermögensaufstellung“) and its PDF show under „Anfangsbestand“ the note of the line
+  „Erhaltungsruecklage Anfangsbestand“ in the words of the statement (the muted italic note every line has): „Anfangsbestand laut
+  Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“, the amount with its sign; without an adjustment
+  the note stays „Anfangsbestand laut Rücklagenbuch“.
+- A statement or Vermögensbericht whose reserve would rest on an opening typed in by the first program version (v0.1.x) that is
+  not the closing of the year before shows the refusal of R3 with no new copy: „Die Abrechnung 01.01.2026 bis 31.12.2026 wurde mit
+  einer älteren Programmversion finalisiert. Diese Abrechnung lässt sich darauf nicht sicher aufbauen, weil ihr Anfangsbestand nicht
+  zum Endbestand des Vorjahres passt. Bitte legen Sie für die Abrechnung 01.01.2026 bis 31.12.2026 einen Korrekturentwurf an,
+  finalisieren Sie ihn und berechnen Sie diese Abrechnung danach erneut.“ (in the Rücklagenbuch and on „Berechnen“ and
+  „Finalisieren“, as every refusal of this code). Such data cannot be made on this version, so there is no capture of it.
 - The page of the statement says in its source note under the balance block what the paid Hausgeld counts. A statement of engine
   `m4.19.0` or later reads „Quelle: Soll aus dem verknüpften Wirtschaftsplan; gezahlt aus gebuchten Hausgeldzahlungen dieses
   Eigentümers und Objekts mit Wertstellung im Abrechnungszeitraum, einschließlich Erstattungen. Eine Zahlung, die erst nach dem
@@ -2823,6 +2833,7 @@ guard rows of `backend/tests/test_weg_record_rows.py`, not by a capture.
 | Jahresabrechnung 2026, „Hausgeld-Abgleich“ with the source note of the paid Hausgeld | [before](docs/assets/design/weg-reserve-ledger-record/before-2026-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2026-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2026-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2026-paid-360.png) |
 | Jahresabrechnung 2027, Rücklagenbuch after a correction of 2025 made after 2026 was finalized | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-360.png) |
 | Jahresabrechnung 2027, „Hausgeld-Abgleich“ with the same source note | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-360.png) |
+| Vermögensbericht 2027 without Jahresabrechnung, „Vermögensaufstellung“ after the same correction of 2025 | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-360.png) |
 
 ### WEG annual statement: special levy (#405)
 
