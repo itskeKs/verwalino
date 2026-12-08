@@ -42,6 +42,10 @@ from app.engine.payment_transition import (
 )
 from app.engine.reserve_ledger import hausgeld_paid_month
 from app.engine.rounding import distribute_amount
+from app.engine.unit_account import (
+    KIND_HAUSGELD, KIND_LEVY, OwnerPayment, OwnSoll, UnitAccount, UnitCredit, UnitCreditError, credit_key, credit_to_units,
+    unit_account as engine_unit_account, unit_expected_charges,
+)
 from app.engine.mietkonto import (
     AdvanceFilter,
     AdvanceCredit,
@@ -58,7 +62,6 @@ from app.engine.mietkonto import (
     uncredited_advance_total,
     deposit_statement,
     owner_expected_charges,
-    special_levy_expected_charges,
     tenant_expected_charges,
     tenant_refund_buckets,
 )
@@ -78,7 +81,7 @@ from app.repositories.economic_plan_repo import (
 )
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 from app.repositories.lease_rent_change_repo import LeaseRentChangeRepository
-from app.repositories.payment_repo import PaymentRepository
+from app.repositories.payment_repo import PaymentRepository, SCOPE_REQUIRED_MESSAGE
 from app.repositories.person_repo import PersonRepository
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.weg_payment_year_repo import PreviousStatement, WegPaymentYearRepository
@@ -262,6 +265,16 @@ class HausgeldMonths(NamedTuple):
     draft: set[tuple[uuid.UUID, int, int]]
 
 
+class PropertyCredits(NamedTuple):
+    """What the unit accounts of one property read: its booked owner payments with their credits (`credit_to_units`),
+    the uncorrected ownership rows of all its units and the counting levy allocations (`(allocation, due date)`)."""
+
+    payments: dict[uuid.UUID, Payment]
+    credits: dict[uuid.UUID, tuple[UnitCredit, ...]]
+    history: list[OwnerPeriodInput]
+    levies: list
+
+
 class PaymentService:
     def __init__(self, session: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID):
         self._session = session
@@ -274,6 +287,7 @@ class PaymentService:
         self._plan_lines = EconomicPlanLineRepository(session, org_id)
         self._audit = AuditRepository(session, org_id)
         self._unit_numbers: dict[uuid.UUID, str] = {}  # filled by _owner_plan_inputs, read by its refusal
+        self._credit_cache: dict[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None], PropertyCredits] = {}
 
     async def require_payment_unit(
         self, *, payment_type: str, owner_profile_id: uuid.UUID | None, property_id: uuid.UUID, unit_id: uuid.UUID | None,
@@ -1015,55 +1029,189 @@ class PaymentService:
                 marked.add((owner_profile_id, *hausgeld_paid_month(p.period_year, p.period_month, p.value_date)))
         return months
 
-    async def account_statement_for_owner(
+    async def plan_unit_ids(self, plan: EconomicPlan) -> list[uuid.UUID]:
+        """The units that carry a Hausgeld Soll in the plan: the units of its frozen OWNER_ADVANCE lines, by id."""
+        lines = await self._plan_lines.list_for_plan(plan.id)
+        return sorted({ln.unit_id for ln in lines if ln.line_type == 'OWNER_ADVANCE' and ln.owner_profile_id is not None
+                       and ln.unit_id is not None and ln.planned_amount != 0})
+
+    async def unit_account(
         self,
-        owner_profile_id: uuid.UUID,
+        unit_id: uuid.UUID,
         economic_plan_id: uuid.UUID | None,
         period_start: date,
         period_end: date,
         accounting_scope_id: uuid.UUID | None = None,
-        *, property_id: uuid.UUID | None = None, as_of: date | None = None,
-    ) -> MietkontoResult:
-        """Hausgeld Soll/Ist/Saldo of one owner over a period (§2.2/§3.1).
+        *, as_of: date | None = None,
+    ) -> UnitAccount:
+        """The Hausgeld account of one unit over a period (#1125; owner decision of 2026-12-01 on #1051).
 
-        [F6-5] Soll only from a FINALIZED plan (a draft plan is no beschlossenes
-        Soll). Frozen special levies add one-off SONDERZAHLUNG obligations in
-        their due month, independently of whether an economic plan exists.
+        One claim and one account per unit: the Soll is the installments of the frozen plan lines of the unit, summed per due
+        date, whoever owes them ([F6-5]: only from a FINALIZED plan; frozen special levies add their one-off SONDERZAHLUNG
+        claims independently of a plan). The payments are the booked owner payments of the unit's property with the credits
+        `credit_to_units` gives the unit; the claims are grouped by their debtors (`unit_account` of the engine). Nothing is
+        written. A unit of another organization, or one outside the selected accounting scope, is not found (404).
         """
+        unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
+        if unit is None:
+            raise HTTPException(404, 'Unit not found')
         context = FinancialScopeService(self._session, self._org_id, self._user_id)
         if economic_plan_id is not None and accounting_scope_id is None:
             inherited_plan = await self._plans.get_by_id(economic_plan_id)
             if inherited_plan is None:
                 raise HTTPException(404, 'Economic plan not found')
             await context.enter(inherited_plan, computation=True)
-        sphere = await context.select_report_scope(accounting_scope_id,
-            scope_type='WEG', period_start=period_start, period_end=period_end, owner_id=owner_profile_id)
-        if not await self._session.scalar(text("SELECT property_source_security_mode(:org)='PREPARATION' OR profile_source_access(:org,'owner_profile',:profile,'read')"),
-                {'org': self._org_id, 'profile': owner_profile_id}):
-            raise HTTPException(404, 'Owner profile not accessible')
-        charges = []
+        sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
         plan = None
+        charges: list[ExpectedCharge] = []
         if economic_plan_id is not None:
+            # Read after the scope is selected: a plan of another scope is hidden from it and not found.
             plan = await self._plans.get_by_id(economic_plan_id)
             if plan is None:
                 raise HTTPException(status_code=404, detail="Economic plan not found")
+            if plan.property_id != unit.property_id:
+                raise HTTPException(422, 'Property differs from economic plan')
             await context.enter(plan, computation=True)
-            sphere = await context.select_report_scope(accounting_scope_id,
-                scope_type='WEG', period_start=period_start, period_end=period_end, owner_id=owner_profile_id)
+            sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
             if sphere is not None and (period_start < plan.period_start or period_end > plan.period_end):
                 raise HTTPException(422, 'Report period is outside economic plan')
             if plan.status == "finalized":
-                charges = await self.owner_plan_charges(plan, owner_profile_id, period_start, period_end)
+                advance_lines, _history, prop = await self._owner_plan_inputs(plan)
+                charges = unit_expected_charges(
+                    advance_lines, unit.id, max(period_start, plan.period_start), min(period_end, plan.period_end),
+                    plan_start=plan.period_start, plan_end=plan.period_end, monthly_due_day=plan.monthly_due_day,
+                    federal_state=prop.federal_state)
 
-        read_property = self.owner_payments_property(sphere, plan, property_id)
-        allocations = await SpecialLevyService(self._session, self._org_id, self._user_id).owner_allocations(
-            owner_profile_id, period_start, period_end, sphere.id if sphere is not None else None, property_id)
-        charges.extend(special_levy_expected_charges(
-            [(due, allocation.amount) for allocation, due in allocations], owner_profile_id, period_start, period_end))
+        basis = await self._property_credits(unit.property_id, sphere, plan)
+        levies: dict[uuid.UUID, list] = {}
+        for allocation, due in basis.levies:
+            if allocation.unit_id == unit.id and period_start <= due <= period_end:
+                levies.setdefault(allocation.special_levy_id, [due, Decimal('0.00')])[1] += allocation.amount
+        charges += [ExpectedCharge(period_year=due.year, period_month=due.month, payment_type="SONDERZAHLUNG",
+                                   amount=amount, due_date=due) for due, amount in sorted(levies.values())]
 
-        payments = await self._repo.list_for_owner(owner_profile_id, property_id=read_property)
-        scoped = self._scope_payments_to_period(payments, period_start, period_end)
-        return account_statement(charges, [to_payment_input(p) for p in scoped], as_of=as_of or date.today())
+        credited = []
+        for payment_id, shares in basis.credits.items():
+            payment = basis.payments[payment_id]
+            mine = [share for share in shares if share.unit_id == unit.id]
+            amount = sum((share.amount for share in mine), Decimal('0.00'))
+            if amount and payment.reversed_by_id is None and payment.reverses_id is None:
+                credited.append((payment, amount, mine[0]))
+        counted = {p.id for p in self._scope_payments_to_period([p for p, _, _ in credited], period_start, period_end)}
+        credits = []
+        for p, amount, share in credited:
+            if p.id in counted:
+                # Counted under the claim `credit_to_units` weighed it by, else under its own period (`credit_key`).
+                year, month = credit_key(share, p.period_year, p.period_month)
+                credits.append(PaymentInput(
+                    payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
+                    period_year=year, period_month=month, owner_profile_id=p.owner_profile_id, value_date=p.value_date))
+        account = engine_unit_account(
+            charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of or date.today(),
+            period=(period_start, period_end))
+        await self._require_owner_profiles_readable(
+            {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
+        return account
+
+    async def _unit_report_scope(self, context, scope_id, unit, period_start: date, period_end: date):
+        """The read context of a unit account; a unit that the selected accounting scope does not hold is not found."""
+        sphere = await context.select_report_scope(scope_id, scope_type='WEG', period_start=period_start,
+            period_end=period_end, property_id=unit.property_id)
+        if sphere is not None and (sphere.property_id != unit.property_id or not await self._session.scalar(
+                text('SELECT unit_in_financial_context(:org,:unit)'), {'org': self._org_id, 'unit': unit.id})):
+            raise HTTPException(404, 'Unit not found')
+        # Without a scope only a property whose finance is not classified into scopes can be read: otherwise the payments and
+        # levies of its sibling scopes would be added up, and only an accounting scope says which are the unit's.
+        if sphere is None and await self._session.scalar(
+                text('SELECT property_has_classified_finance(:org,:property)'), {'org': self._org_id, 'property': unit.property_id}):
+            raise HTTPException(409, SCOPE_REQUIRED_MESSAGE)
+        return sphere
+
+    async def _require_owner_profiles_readable(self, owner_ids) -> None:
+        """The profiles whose payments or ownership an account shows must be readable (source access, #33)."""
+        for owner in sorted(owner_ids, key=str):
+            if not await self._session.scalar(text(
+                    "SELECT property_source_security_mode(:org)='PREPARATION' OR profile_source_access(:org,'owner_profile',:profile,'read')"),
+                    {'org': self._org_id, 'profile': owner}):
+                raise HTTPException(404, 'Owner profile not accessible')
+
+    async def _property_credits(self, property_id: uuid.UUID, sphere, plan=None) -> PropertyCredits:
+        """The credits of every booked owner payment of the property, read once per property, accounting scope and plan (#1125).
+
+        Read within one request: a second unit of the same property reuses what the first one computed. The plan is the one
+        the account is read with: where two finalized plans cover a month, the weights of that month are the plan's own.
+        """
+        key = (property_id, sphere.id if sphere is not None else None, plan.id if plan is not None else None)
+        if key in self._credit_cache:
+            return self._credit_cache[key]
+        rows = [p for p in await self._repo.list_owner_payments_for_property(property_id)
+                if p.status == 'booked' and (p.payment_type in OWNER_TYPES or p.payment_type == 'NACHZAHLUNG')]
+        runs = SettlementRunRepository(self._session, self._org_id)
+        history = [OwnerPeriodInput(o.unit_id, o.owner_profile_id, o.valid_from, db_exclusive_to_engine_inclusive(o.valid_to),
+                                    o.mea_share) for o in await runs.ownership_for_property(property_id)]
+        units = await runs.units_for_property(property_id)
+        levies = await SpecialLevyService(self._session, self._org_id, self._user_id).property_allocations(
+            property_id, date(1900, 1, 1), date(9999, 12, 31), sphere.id if sphere is not None else None)
+        own_soll = [OwnSoll(allocation.owner_profile_id, allocation.unit_id, KIND_LEVY, due.year, due.month, due, allocation.amount)
+                    for allocation, due in levies]
+        own_soll += await self._own_hausgeld_soll(property_id, rows, plan)
+        try:
+            credits = credit_to_units(
+                [OwnerPayment(
+                    payment_id=p.id, payer=p.owner_profile_id, payment_type=p.payment_type, direction=p.direction,
+                    amount=p.amount, value_date=p.value_date, booked_at=p.booked_at or p.created_at,
+                    period_year=p.period_year, period_month=p.period_month, unit_id=p.unit_id, reverses_id=p.reverses_id)
+                 for p in rows], own_soll, history, {u.id: u.mea for u in units})
+        except UnitCreditError as error:
+            raise HTTPException(422, {
+                'code': 'unit_mea_missing',
+                'message': 'Ein Eigentümer hält mehrere Einheiten, von denen eine keinen Miteigentumsanteil (MEA) hat. '
+                           'Bitte tragen Sie die MEA der Einheiten ein, damit seine Zahlungen ohne Einheit zugeordnet werden können.'}) from error
+        result = PropertyCredits({p.id: p for p in rows}, credits, history, levies)
+        self._credit_cache[key] = result
+        return result
+
+    async def _own_hausgeld_soll(self, property_id: uuid.UUID, rows, preferred=None) -> list[OwnSoll]:
+        """What each payer owes per unit in the plan that covers the month of a payment of his without a unit.
+
+        Only the walk a weight needs: a payer whose payments name their unit, or that carry no Hausgeld, costs none, and a
+        history the plan's frozen lines cannot follow refuses (`hausgeld_ownership_invalid`) only here.
+        """
+        plans = [plan for plan in await self._plans.list_by_property(property_id)
+                 if plan.status == 'finalized' and plan.superseded_by_id is None]
+        wanted: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for p in rows:
+            if p.unit_id is not None or p.reverses_id is not None or p.payment_type == 'SONDERZAHLUNG':
+                continue
+            month = ((p.period_year, p.period_month) if p.period_year is not None and p.period_month is not None
+                     else (p.value_date.year, p.value_date.month))
+            covering = [plan for plan in plans if (plan.period_start.year, plan.period_start.month) <= month
+                        <= (plan.period_end.year, plan.period_end.month)]
+            if len(covering) > 1 and preferred is not None and preferred.id in {plan.id for plan in covering}:
+                covering = [preferred]
+            if len(covering) > 1:
+                raise HTTPException(409, {'code': 'hausgeld_plan_ambiguous',
+                    'message': 'Mehrere finalisierte Wirtschaftspläne gelten im selben Abrechnungsmonat. Bitte klären Sie den gültigen Plan über eine Korrektur.'})
+            if covering:
+                wanted.setdefault(covering[0].id, set()).add(p.owner_profile_id)
+        soll: list[OwnSoll] = []
+        for plan in plans:
+            if plan.id not in wanted:
+                continue
+            advance_lines, history, prop = await self._owner_plan_inputs(plan)
+            lines_of: dict[uuid.UUID, list[OwnerAdvanceChargeInput]] = {}
+            for ln in advance_lines:
+                if ln.unit_id is not None:
+                    lines_of.setdefault(ln.unit_id, []).append(ln)
+            for payer in sorted(wanted[plan.id], key=str):
+                for unit, lines in sorted(lines_of.items(), key=lambda pair: str(pair[0])):
+                    if not any(ln.owner_profile_id == payer for ln in lines) and not any(
+                            h.unit_id == unit and h.owner_profile_id == payer and h.valid_from <= plan.period_end
+                            and (h.valid_to is None or h.valid_to >= plan.period_start) for h in history):
+                        continue
+                    soll += [OwnSoll(payer, unit, KIND_HAUSGELD, charge.period_year, charge.period_month, charge.due_date, charge.amount)
+                             for charge in self._owner_charges(plan, prop, lines, history, payer, plan.period_start, plan.period_end)]
+        return soll
 
     @staticmethod
     def owner_payments_property(sphere, plan, property_id=None):

@@ -187,8 +187,8 @@ def create_balance_world(world, seed_data, *, cost_period_end='2026-12-31', owne
             'units': units, 'plan': plan['id'], 'scope': scope['id']}
 
 
-def owner_ledger(world, w, owner):
-    response = world.look(world.actor, f'/api/payments/mietkonto/owner/{owner}?'
+def unit_ledger(world, w, unit):
+    response = world.look(world.actor, f'/api/payments/mietkonto/unit/{unit}?'
         f"period_start=2026-01-01&period_end=2026-12-31&economic_plan_id={w['plan']}&accounting_scope_id={w['scope']}")
     assert response.status_code == 200, response.text
     return response.json()
@@ -203,7 +203,7 @@ def yearless_hausgeld(world, weg_balance):
             'payment_type': 'HAUSGELD_VORSCHUSS'})
         response = world.act('POST', f"/api/payments/{payment['id']}/book")
         assert response.status_code == 200, response.text
-    w['ledger_before'] = owner_ledger(world, w, w['owners'][0])
+    w['ledger_before'] = unit_ledger(world, w, w['units'][0])
     assert {key: w['ledger_before'][key] for key in ('soll_total', 'ist_total', 'balance')} == {
         'soll_total': '7200.00', 'ist_total': '6600.00', 'balance': '600.00'}
     w['payments_before'] = world.act('GET', '/api/payments').json()
@@ -240,9 +240,11 @@ def cross_year_successor_payment(world, weg_balance):
         'payment_type': 'HAUSGELD_VORSCHUSS', 'period_year': 2026, 'period_month': 12})
     response = world.act('POST', f"/api/payments/{payment['id']}/book")
     assert response.status_code == 200, response.text
-    w['ledger_before'] = owner_ledger(world, w, w['successor'])
+    w['ledger_before'] = unit_ledger(world, w, w['units'][1])
+    # Unit 2 owes 400 a month for the twelve months, 4800 in all; the 1900 of the successor are paid for December, the
+    # claim of her own group, and exceed it: the unit's balance is 4800 - 1900.
     assert {key: w['ledger_before'][key] for key in ('soll_total', 'ist_total', 'balance')} == {
-        'soll_total': '2400.00', 'ist_total': '1900.00', 'balance': '500.00'}
+        'soll_total': '4800.00', 'ist_total': '1900.00', 'balance': '2900.00'}
     w['payments_before'] = world.act('GET', '/api/payments').json()
 
 
@@ -309,10 +311,10 @@ def unchanged_payments(world, weg_balance):
     assert world.act('GET', '/api/payments').json() == weg_balance['payments_before']
 
 
-@then("the owner's ledger is unchanged by finalization")
-def unchanged_owner_ledger(world, weg_balance):
+@then("the unit's ledger is unchanged by finalization")
+def unchanged_unit_ledger(world, weg_balance):
     w = weg_balance
-    assert owner_ledger(world, w, w.get('successor', w['owners'][0])) == w['ledger_before']
+    assert unit_ledger(world, w, w['units'][1] if 'successor' in w else w['units'][0]) == w['ledger_before']
 
 
 @then("the finalized statement and PDF show the successor's Hausgeld gezahlt as 0 euros and her Rückstand as 2400 euros "
@@ -545,14 +547,14 @@ def dated_document_recipients(world, dated_owners):
         assert ('Lena Roth' if name == 'Karl Weiß' else 'Karl Weiß') not in content
 
 
-@then('Karl and Lena each owe six monthly Hausgeld advances of 400 euros')
-def dated_owner_ledgers(world, dated_owners):
+@then('the unit owes twelve monthly Hausgeld advances of 400 euros, six while Karl owns it and six while Lena does')
+def dated_unit_ledger(world, dated_owners):
     w = dated_owners
-    for owner, months in [(w['owners'][1], list(range(1, 7))), (w['buyer'], list(range(7, 13)))]:
-        ledger = owner_ledger(world, w, owner)
-        assert ledger['soll_total'] == '2400.00'
-        assert [r['period_month'] for r in ledger['open_items']] == months
-        assert all(r['soll'] == '400.00' for r in ledger['open_items'])
+    ledger = unit_ledger(world, w, w['units'][1])
+    assert ledger['soll_total'] == '4800.00'
+    assert [r['period_month'] for r in ledger['open_items']] == list(range(1, 13))
+    assert all(r['soll'] == '400.00' for r in ledger['open_items'])
+    assert [(o['owner_profile_id'], o['valid_to']) for o in ledger['owners']] == [(w['owners'][1], '2026-06-30'), (w['buyer'], None)]
 
 
 @then('their issued dunning notices each request only their six unpaid advances')

@@ -3178,13 +3178,17 @@ async def test_demands_count_per_property_and_an_old_notice_without_one_counts_f
             item_keys=[key], owner_profile_id=uuid.UUID(w["seller"]), property_id=uuid.UUID(property_a)) == 0
 
 
-async def _march_statement(api, w, plan):
-    """The owner statement of the seller for March 2026 under a plan: its balance and the open amount of each item."""
-    response = await api.get(f"/api/payments/mietkonto/owner/{w['seller']}", params={
-        "period_start": "2026-03-01", "period_end": "2026-03-31", "economic_plan_id": plan})
-    assert response.status_code == 200, response.text
-    statement = response.json()
-    return statement["balance"], [row["open_amount"] for row in statement["open_items"]]
+async def _march_statement(api, w, plan, *units):
+    """The Hausgeld accounts of March 2026 of the seller's units under a plan: their summed balance and the open amount
+    of each item (the unit account is one claim per unit, #1125)."""
+    balance, opened = Decimal("0.00"), []
+    for unit in units:
+        response = await api.get(f"/api/payments/mietkonto/unit/{unit}", params={
+            "period_start": "2026-03-01", "period_end": "2026-03-31", "economic_plan_id": plan})
+        assert response.status_code == 200, response.text
+        balance += Decimal(response.json()["balance"])
+        opened += [row["open_amount"] for row in response.json()["open_items"]]
+    return str(balance), opened
 
 
 async def _march_notice(api, w, plan):
@@ -3207,7 +3211,7 @@ async def test_a_payment_for_one_weg_never_reduces_the_hausgeld_demanded_in_anot
         await create_owner(api, {**w, "unit": second["unit_b"]})
         plans = {"a": await _finalized_hausgeld_plan(api, w["property"], "4800.00"),
                  "b": await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")}
-        assert await _march_statement(api, w, plans["b"]) == ("200.00", ["200.00"])
+        assert await _march_statement(api, w, plans["b"], second["unit_b"]) == ("200.00", ["200.00"])
         notice = await _march_notice(api, w, plans["b"])
         assert notice.status_code == 201, notice.text
         created = notice.json()
@@ -3215,7 +3219,7 @@ async def test_a_payment_for_one_weg_never_reduces_the_hausgeld_demanded_in_anot
                 created["total_amount"]) == (1, "0.00", "200.00", "200.00"), created
         assert _stored_property(created) == second["property_b"]
         # WEG A is paid in full: nothing open in its statement, nothing to demand.
-        assert await _march_statement(api, w, plans["a"]) == ("0.00", ["0.00"])
+        assert await _march_statement(api, w, plans["a"], w["unit"]) == ("0.00", ["0.00"])
         paid = await _march_notice(api, w, plans["a"])
         assert paid.status_code == 422, paid.text
         assert paid.json()["detail"] == (
@@ -3243,7 +3247,7 @@ async def test_a_notice_counts_only_the_booked_payments_of_its_own_weg(ownership
         plan_b = await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")
         reversal = await api.post(f"/api/payments/{reversed_receipt}/reverse", json={"note": "returned debit"})
         assert reversal.status_code == 201, reversal.text
-        assert await _march_statement(api, w, plan_b) == ("50.00", ["50.00"])
+        assert await _march_statement(api, w, plan_b, second["unit_b"]) == ("50.00", ["50.00"])
         notice = await _march_notice(api, w, plan_b)
         assert notice.status_code == 201, notice.text
         created = notice.json()
@@ -3270,7 +3274,8 @@ async def test_two_units_of_the_owner_in_one_weg_are_one_demand_whatever_was_pai
         for unit in (second["unit_b"], unit_b2):
             await create_owner(api, {**w, "unit": unit})
         plan_b = await _finalized_hausgeld_plan(api, second["property_b"], "2400.00")
-        assert await _march_statement(api, w, plan_b) == ("200.00", ["200.00"])
+        # Each of the two units owes 100.00 a month; together they are the 200.00 of the one demand.
+        assert await _march_statement(api, w, plan_b, second["unit_b"], unit_b2) == ("200.00", ["100.00", "100.00"])
         notice = await _march_notice(api, w, plan_b)
         assert notice.status_code == 201, notice.text
         created = notice.json()
@@ -3313,7 +3318,7 @@ async def test_a_refund_booked_in_another_weg_is_not_part_of_a_notice_with_a_pla
 
 
 @pytest.mark.asyncio
-async def test_the_scoped_notice_and_the_owner_statement_of_a_weg_show_the_same_open_amount(levy_db, levy_fixture):
+async def test_the_scoped_notice_and_the_unit_statement_of_a_weg_show_the_same_open_amount(levy_db, levy_fixture):
     """With an Abrechnungskreis per WEG: levy 3000.00 in A paid in full, levy 7000.00 in B part-paid with 2000.00."""
     from tests.test_special_levy import client, create
     ids = levy_fixture
@@ -3326,7 +3331,8 @@ async def test_the_scoped_notice_and_the_owner_statement_of_a_weg_show_the_same_
         await _pay_levy_share(api, other, 0, "2000.00", "2026-06-29")
         balances = []
         for weg in (ids, other):
-            statement = await api.get(f"/api/payments/mietkonto/owner/{ids['owners'][0]}", params={
+            unit = ids["units"][0] if weg is ids else weg["unit"]
+            statement = await api.get(f"/api/payments/mietkonto/unit/{unit}", params={
                 "accounting_scope_id": str(weg["scope"]), "period_start": LEVY_JUNE[0], "period_end": LEVY_JUNE[1]})
             assert statement.status_code == 200, statement.text
             balances.append(statement.json()["balance"])

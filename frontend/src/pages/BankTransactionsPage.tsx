@@ -74,6 +74,18 @@ function AccountTransactions({ id }: { id: string }) {
   const mounted = useRef(false);
   const accessVersion = useRef(0);
   const showImport = canWrite && searchParams.get("import") === "1";
+  // The unit numbers of the suggestions that name a unit (#1125); nothing is fetched while no suggestion names one.
+  const [unitNumbers, setUnitNumbers] = useState<Record<string, string>>({});
+  const suggestsUnits = items.some(item => (item.suggestions ?? []).some(suggestion => suggestion.lines.some(line => line.unit_id)));
+  const accountProperty = account?.property_id;
+  useEffect(() => {
+    if (!suggestsUnits || !accountProperty) return;
+    let cancelled = false;
+    listUnits(accountProperty).then(units => {
+      if (!cancelled) setUnitNumbers(Object.fromEntries(units.map(unit => [unit.id, unit.number])));
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [suggestsUnits, accountProperty]);
 
   const loseAccess = useCallback(() => {
     accessVersion.current++;
@@ -286,7 +298,7 @@ function AccountTransactions({ id }: { id: string }) {
           <thead><tr><th>Buchung</th><th>Wertstellung</th><th>Gegenpartei</th><th>IBAN</th><th>Verwendungszweck</th><th>Betrag</th><th>Status</th><th>Vorschläge / Aktionen</th></tr></thead>
           <tbody>{items.map(item => <tr key={item.id}>
             <td>{date(item.booking_date)}</td><td>{date(item.value_date)}</td><td>{item.counterparty_name ?? "–"}</td><td>{item.counterparty_iban ? formatIban(item.counterparty_iban) : "–"}</td><td>{item.purpose ?? "–"}</td><td>{money(item.amount)}</td><td>{STATUS_LABELS[item.status]}</td>
-            <td>{(item.suggestions ?? []).map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} />)}
+            <td>{(item.suggestions ?? []).map((candidate, index) => <SuggestionDetails key={index} suggestion={candidate} unitNumbers={unitNumbers} />)}
               {canWrite && item.status === "NEU" && <div className="form-actions">
                 {(item.suggestions ?? []).length > 0 && <button className="btn" disabled={mutating} onClick={() => acceptSuggestion(item)}>Vorschlag übernehmen</button>}
                 <button className="btn" disabled={mutating} onClick={() => openSplit(item)}>Aufteilen</button>
@@ -356,14 +368,15 @@ function suggestionLines(suggestion: BankMatchSuggestion, amount: string): BankA
     ...(line.lease_agreement_id ? { lease_agreement_id: line.lease_agreement_id } : {}),
     ...(line.tenant_profile_id ? { tenant_profile_id: line.tenant_profile_id } : {}),
     ...(line.owner_profile_id ? { owner_profile_id: line.owner_profile_id } : {}),
+    ...(line.unit_id ? { unit_id: line.unit_id } : {}),
   }));
   return coversTransaction(lines, amount) ? lines : null;
 }
-function SuggestionDetails({ suggestion }: { suggestion: BankMatchSuggestion }) {
+function SuggestionDetails({ suggestion, unitNumbers }: { suggestion: BankMatchSuggestion; unitNumbers: Record<string, string> }) {
   return <div>
     <strong>{suggestion.target_name} · {suggestion.confidence}</strong>
     <ul>{suggestion.lines.map((line, index) => <li key={index}>
-      {PAYMENT_TYPES[line.payment_type] ?? line.payment_type} · {line.period_month}/{line.period_year} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
+      {PAYMENT_TYPES[line.payment_type] ?? line.payment_type} · {line.period_month}/{line.period_year}{line.unit_id && unitNumbers[line.unit_id] ? ` · Einheit ${unitNumbers[line.unit_id]}` : ""} · {line.amount === null ? "Betrag festlegen" : money(line.amount)} (offen: {money(line.open_amount)})
     </li>)}</ul>
     <ul>{suggestion.reasons.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
     {(suggestion.requires_review || suggestion.confidence === "LOW") && <p>Prüfung erforderlich – Beträge und Ziele vor dem Buchen prüfen.</p>}
@@ -426,7 +439,8 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
     const targetKind = OWNER_TYPES.has(payment_type) ? "owner" : TENANT_TYPES.has(payment_type) ? "lease" : line?.owner_profile_id ? "owner" : "lease";
     return { key, payment_type, amount: line?.amount ?? "",
       period_year: String(line?.period_year ?? year), period_month: String(line?.period_month ?? Number(month)),
-      targetKind, target: (targetKind === "owner" ? line?.owner_profile_id : line?.lease_agreement_id) ?? "", note: "" };
+      targetKind, target: (targetKind === "owner" ? line?.owner_profile_id : line?.lease_agreement_id) ?? "", note: "",
+      ...(targetKind === "owner" && line?.unit_id ? { unit: line.unit_id } : {}) };
   }
   const [rows, setRows] = useState<SplitRow[]>(() => {
     const lines = transaction.suggestions?.length === 1 ? transaction.suggestions[0].lines : [];
@@ -526,7 +540,7 @@ function SplitDialog({ transaction, account, busy, error, onClose, onSubmit }: {
         </div>
       </form> : <>
       {(transaction.suggestions ?? []).map((suggestion, index) => <div key={index}>
-        <SuggestionDetails suggestion={suggestion} />
+        <SuggestionDetails suggestion={suggestion} unitNumbers={Object.fromEntries((targets?.units ?? []).map(unit => [unit.id, unit.number]))} />
         {transaction.suggestions.length > 1 && <button type="button" className="btn" disabled={busy} onClick={() => { setRows(suggestion.lines.length ? suggestion.lines.slice(0, 100).map((line, index) => row(index, line)) : [row(0)]); setValidation(null); }}>Vorschlag {index + 1} laden: {suggestion.target_name}</button>}
       </div>)}
       {targetError && <div><p role="alert" className="error-text">{targetError}</p><button className="btn" onClick={() => setTargetRevision(value => value + 1)}>Ziele erneut laden</button></div>}

@@ -475,9 +475,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   end between a year finalized by `m4.11.0` or earlier and the first statement computed by value date after it
   follows the **transition rule** below, so that a payment around it counts once. Statements of `m4.11.0` and earlier followed the assigned
   month (annual amounts in calendar-month shares, monthly amounts prorated by days at period
-  boundaries); finalized ones keep their figures, digest and PDF. The owner account
-  (`account_statement_for_owner`), owner dunning, the Fristenmonitor and „Hausgeld buchen" keep the
-  assigned month, so the account of an owner can show a payment in December that the statement
+  boundaries); finalized ones keep their figures, digest and PDF. The Hausgeld account of a unit
+  (`PaymentService.unit_account`, §2.4b), owner dunning, the Fristenmonitor and „Hausgeld buchen" keep the
+  assigned month, so the account of a unit can show a payment in December that the statement
   counts in the following year.
   **Transition rule (#907, engine `m4.16.0`, owner decision on #907).** Let *Y* be the finalized, not superseded
   statement of the same property and accounting scope whose period ends the day before the statement *P* starts, and
@@ -865,6 +865,108 @@ chosen rows (`HAUSGELD_VORSCHUSS`, direction IN, `period_year` and `period_month
   such an owner has one different sentence. The digest of a statement without a reserve share of such a payer is built as
   before, apart from the engine version. A statement of `m4.16.0` or earlier keeps figures, digest and PDF bytes, a draft
   takes the rule at its next computation. No migration.
+
+### 2.4b The Hausgeld account of a unit (#1125)
+
+Owner decision of 2026-12-01 on #1051: the co-owners of a unit are one party with **one claim and one account per
+unit**; nobody pays a share, every payment is credited to the unit's one claim, and a credit goes back to the account
+the payment came from. „Mietkonto“ → „Einheit (Hausgeld)“ reads that account (`GET /api/payments/mietkonto/unit/{unit_id}`,
+`PaymentService.unit_account`, engine `engine/unit_account.py`); it replaced the account per owner, a co-owner
+having seen half of the unit's Soll and only his own payments. The Fristenmonitor and the payment suggestions
+on „Umsätze“ read it too. Nothing is written: the account is a read, no payment is changed, and payments booked per owner
+before are credited by the rule below with the per-owner weights they were made for. Dunning, „Hausgeld buchen“ and the
+annual settlement still read per owner (parts C, D and E of #1051).
+
+- **Soll of the unit.** The installments of the frozen `OWNER_ADVANCE` lines of the unit, summed per due date, whoever owes
+  them (`unit_expected_charges`): a line's annual amount is split into largest-remainder installments, one per month of the
+  plan (at most twelve, §5.3a), and the unit's lines are added per month. The due date is the owner Soll's (#898): a plan
+  that begins after the due day moves it to its begin. A transfer of the unit changes nobody's amount, only the debtors. Only
+  a finalized plan gives a Soll; the special levies of the accounting scope add one `SONDERZAHLUNG` claim per levy (the
+  unit's non-superseded allocation rows added up), plan or not.
+- **Debtors and groups.** A claim is owed by the owners of the unit on its due date (uncorrected ownership rows, #788); they
+  are its *group*. A claim whose due date falls in a gap of the ownership history has unknown debtors, not none: it stays
+  open, the page marks it „Eigentümer unbekannt“, no payment settles it, and it counts as overdue. The response adds
+  `owners`, the owners of the unit in the period (and of every due date it lists) with their inclusive dates, which the
+  page shows as „Eigentümer im Zeitraum: …“.
+- **Placing a credit.** The account never chooses which claim a credit settles; the credit carries it. A credit counts under the
+  key of its own period (period year, month and type), except a credit that `credit_to_units` weighed by the levy its payer still
+  had open (step 3): that one carries the levy claim it was weighed by (`UnitCredit.levy_claim`, the (year, month) of the levy's
+  due date) and counts under it (`credit_key`), so the levy shows what was paid and is settled (the owner decision of 2026-12-07:
+  both units' levies are settled). A credit counts in the group of its key's claim when the payer is one of that claim's debtors;
+  otherwise it is a credit of the group the payer belonged to on the value date, else on the last day he held the unit before it
+  (else the first day after). Inside a group the matching is the existing one (`account_statement`: the same key, the oldest due
+  first, so two levies due in one month are one claim whose older part is paid first); the unit account sets no surplus off, and
+  nothing ever crosses a group. A payment without a period year and month is no payment of a month, as in every statement: it is
+  a position of its own (a credit) of the payer's group, apart from the credit that names a levy claim. That includes a payment
+  without a period dated in the due month of a levy: it is weighed by that month's levy (M is the month of its value date) but
+  names no claim. A surplus beyond the levy stays a credit on its claim (negative open amount). A reversed payment and its Storno
+  count for nothing, so the levy is open again with exactly its old amount.
+
+**The one rule that credits a payment to units** (`credit_to_units`; a booked payment of an owner type or a `NACHZAHLUNG`
+with an owner gets credits `(unit, amount)` that add up to its signed amount to the cent, or none at all):
+
+1. *Named:* a payment that names a unit (#1124) is credited in full to it.
+2. *Storno:* a Storno takes the credits of its original, negated unit for unit and cent for cent; it is never weighed.
+3. *Derived*, for a payment without a unit. M is its period year and month, without both the month of its value date. The
+   weight of a unit is the payer's own Soll in M on it: for a `SONDERZAHLUNG` his levy due in M, for every other type his Hausgeld
+   Soll of M (the owner walk on that unit's lines alone, which includes the planned reserve). The units with a weight above 0,00
+   receive the payment, one in full, several by `distribute_amount` over the weights. A `SONDERZAHLUNG` with no levy due in M
+   (a levy paid after its due month without a period, owner decision of 2026-12-07) is weighed by the levy the payer still has
+   open per unit on the value date: his levy due on or before it minus what his earlier `SONDERZAHLUNG` payments credited the
+   unit, never below 0,00. *Earlier* is by value date, on one date by booking time, then by id: the payments are walked in that
+   order, whatever the order they were booked in, and what a payment finds open is what the payments before it left open (a
+   reversed payment and its Storno count for nothing, so a Storno takes the payment out of what later payments find). This walk
+   also says which levy claim the credit settles. A claim is a levy's due month (the key every account matches by; levies due in
+   one month are one claim); it is open on a unit when what the payer owes of it there by the value date exceeds what the account
+   counts under it, that is the credits of his earlier payments counted under its key, by their period or by the claim they were
+   weighed by. When exactly one claim is open on a unit, the credit of that unit names it, and so does the Storno's mirror.
+   When no claim is open although the unit's pool is (a refund that no claim holds reopened it), the credit names none. When
+   claims of two or more different months are open on the unit at once, the credit names none and stays a position of its own,
+   both levies staying open, whatever the amount, also when the payment covers all of them in full or equals one of them: that
+   is the owner's open question (A: the oldest open claim first, a payment that covers more than the oldest goes on to the next;
+   B: leave it as it is), decided in one function, `levy_claim_to_settle` (option A also changes how the payment is split over
+   the claims).
+   Where no unit has a weight (no finalized plan or levy covers M, which is unknown and never 0,00, or the payer owes nothing in
+   M and has no open levy), the units he holds on the value date receive it by their MEA, else those he held on the last day he
+   held any before it, else those he holds from the first day he holds any after it (a buyer paying ahead). A payer who never
+   held a unit of the property gets no credit: the payment stays on „Zahlungen“ and no unit account counts it, neither as an
+   amount nor as 0,00.
+4. *Rounding,* once: one `distribute_amount` per payment on its signed amount (largest remainder, ADR-0005), the units in the
+   order of their ids, so a tie of remainders goes to the earlier unit id; no other step rounds. A unit that would get 0,00 gets
+   no credit.
+5. *Sign:* a receipt is positive, a refund (OUT) negative, and a refund without a unit is weighed like a receipt of its key.
+6. *Refusal:* where a weight needs the owner walk on a unit whose frozen plan lines the corrected ownership history no longer
+   fits (#668), the account refuses with `hausgeld_ownership_invalid`; it never guesses a weight. Only a payment without a unit
+   of a Hausgeld type needs the walk, so a unit account without such payments reads even a history with a gap. Several units
+   with no MEA to weigh a payment by refuse with `unit_mea_missing`.
+
+Worked from the domain (the example of #1051: unit 2 belongs to Bernd and Carla, 50 : 50, MEA 400, and owes 40,00 EUR a
+month; unit 3, the Stellplatz, to Bernd alone, MEA 200, 20,00 EUR a month; the plan lines are per owner, so Bernd's own Soll is
+20,00 EUR on each unit and Carla's 20,00 EUR on unit 2):
+
+| Payment | Credits |
+|---|---|
+| Bernd 40,00 EUR for March, no unit | 20,00 / 20,00 EUR (unit 2 / unit 3); Carla's 20,00 EUR go to unit 2, so unit 2 March is settled (20,00 + 20,00) |
+| Bernd 40,00 EUR for March naming unit 2 | 40,00 EUR on unit 2; Carla's further 40,00 EUR naming unit 2 make March a credit of −40,00 EUR |
+| Bernd 60,00 EUR for March, no unit | 30,00 / 30,00 EUR (the weight is the Soll, not the amount); with nothing from Carla unit 2 stays open 10,00 EUR and unit 3 is a credit of −10,00 EUR |
+| Bernd 400,00 EUR Sonderzahlung for June, levy 200,00 EUR per unit | 200,00 / 200,00 EUR |
+| the same 400,00 EUR on 15.07.2026, no period | 200,00 / 200,00 EUR (the levy of 01.06. is still open), counted under that levy: with Carla's 200,00 EUR both units' levies are settled (unit 2 400,00 of 400,00, unit 3 200,00 of 200,00) |
+| a further 400,00 EUR on 15.08.2026, no levy open | 266,67 / 133,33 EUR (MEA 400 : 200), each a credit position of its own in the payer's group; the settled levies stay settled |
+| Bernd 500,00 EUR on 15.07.2026, no period | 250,00 / 250,00 EUR (the open levy is 200 : 200): unit 3's levy of 200,00 EUR shows Ist 250,00 and a credit of −50,00 EUR |
+| a second levy of 1.000,00 EUR due 01.09.2026; Bernd 400,00 EUR on 15.07. and 400,00 EUR on 15.10., Carla 200,00 EUR on each day, no period | 15.07.: only the levy of June is due, 200,00 / 200,00 EUR under June, Carla 200,00 EUR on unit 2 under June. 15.10.: June is paid, September is the one open claim, 200,00 / 200,00 EUR under September, Carla 200,00 EUR on unit 2. Every levy of both units is settled, no position without a period, whatever the order the four payments were booked in |
+| the same, then the Storno of Bernd's payment of 15.07. | the payment of 15.07. and its Storno count for nothing, so on 15.10. June and September are both open on unit 3: 200,00 EUR do not name one, the credit stays a position of its own and both levies are open with 200,00 EUR (the owner's open question; a replacement booked with the value date 15.07. restores the two settled levies, one dated after 15.10. does not) |
+| two levies of 200,00 EUR due 01.06. and 20.06.2026 (one claim, June); Bernd 200,00 EUR on 25.07. and 200,00 EUR on 15.08., no period | each 200,00 EUR counts under June and the account's matching pays the older levy first: after the first payment the levy of 01.06. is settled and the one of 20.06. is open with 200,00 EUR, after the second both are settled |
+| levies of 200,00 EUR due 01.03. and 01.06.2026, both open; Bernd 200,00 EUR or 400,00 EUR on 15.07., no period | the credit of 200,00 or 400,00 EUR stays a position of its own and both levies stay open (several claims open on the unit: the owner's open question, also where the payment covers both) |
+| Bernd 30,00 EUR Rücklagenanteil for March | 15,00 / 15,00 EUR, each a credit under its own type |
+| refund of 40,00 EUR for March (OUT) | −20,00 / −20,00 EUR |
+| 1.234,57 EUR over own Soll 1.000,00 and 333,33 EUR | 925,93 / 308,64 EUR (exact 925,9298… and 308,6401…) |
+| Bernd 40,00 EUR for January 2027, no plan | 26,67 / 13,33 EUR by MEA; the view shows no Hausgeld-Soll for 2027 |
+| Bernd's half of unit 2 passes to Carla and unit 3 to Dora on 01.07.2026; Bernd 60,00 EUR on 15.08., no unit, no period | 40,00 / 20,00 EUR by MEA, each a credit of the January to June group of its unit; unit 2 July stays open 40,00 EUR, owed by Carla alone |
+
+The route answers 404 for a unit of another organization and for one outside the selected accounting scope; a read without
+an accounting scope of a property whose finance is classified into scopes is refused with 409 (the message asks for an Abrechnungskreis), because only a scope says which payments and levies are the unit's. A payment of another WEG never
+counts here (it belongs to another property); in one WEG with two accounting scopes the account reads the plan and the levies
+of the selected one.
 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 

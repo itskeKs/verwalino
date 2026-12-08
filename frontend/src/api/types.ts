@@ -1219,6 +1219,8 @@ export interface BankMatchLine extends Omit<BankAssignmentLine, "amount" | "leas
   lease_agreement_id?: string | null;
   tenant_profile_id?: string | null;
   owner_profile_id?: string | null;
+  /** The unit whose Hausgeld account the open item belongs to (#1125); null for a lease's item. */
+  unit_id?: string | null;
 }
 
 export interface BankMatchSuggestion {
@@ -1394,6 +1396,11 @@ export interface OwnerMietkontoResult extends MietkontoResult {
   open_items: (OpenItem & { is_due: boolean; due_date: string | null })[];
   due_balance: string;
   not_yet_due_balance: string;
+}
+
+/** The Hausgeld account of one unit (#1125): one claim whoever owes it; `owners` are the unit's owners in the period (inclusive dates). */
+export interface UnitMietkontoResult extends OwnerMietkontoResult {
+  owners: { owner_profile_id: string; valid_from: string; valid_to: string | null }[];
 }
 
 // --- M7 Dunning (Mahnwesen) ---

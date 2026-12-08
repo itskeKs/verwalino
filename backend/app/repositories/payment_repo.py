@@ -178,6 +178,21 @@ class PaymentRepository(TenantRepository[Payment]):
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
+    async def list_owner_payments_for_property(self, property_id: uuid.UUID) -> Sequence[Payment]:
+        """Every payment an owner made on the property, in booking order: what the unit account credits to its units (#1125).
+
+        The computation context is checked for every owner found, as `list_for_owner` does for one: a payment that an
+        accounting scope hides must not become a zero in an account.
+        """
+        stmt = (
+            self._base_query()
+            .where(Payment.property_id == property_id, Payment.owner_profile_id.is_not(None))
+            .order_by(Payment.value_date, Payment.created_at, Payment.id)
+        )
+        rows = (await self._session.execute(stmt)).scalars().all()
+        await self.require_owners_computation_context({row.owner_profile_id for row in rows})
+        return rows
+
     # ------------------------------------------------------------------
     # DERIVED filter queries (m6 section 6.1/6.2/6.3). booked + not reversed +
     # not a reversal row (Storno Variante A, section 6.6). The pure engine then

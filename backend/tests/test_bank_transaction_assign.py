@@ -693,6 +693,35 @@ async def test_owner_soll_only_from_finalized_plan(bank_seed, bank_db, other_pro
     assert (await listing(api,ids,status='ZUGEORDNET')).json()['items'][0]['suggestions']==[]
 
 
+async def test_an_owner_suggestion_names_the_unit_of_each_open_item(bank_seed, bank_db):
+    """An owner of two units pays one transfer: each open item of the suggestion carries its unit (#1125), and accepting it books
+    one payment per unit (by hand: 3600,00 over the MEA 600 : 400 is 2160,00 + 1440,00 a year, 180,00 + 120,00 a month)."""
+    api, ids = bank_seed
+    second = uuid.uuid4()
+    await bank_db.execute(text("UPDATE unit SET mea=600 WHERE id=:unit"), ids)
+    await bank_db.execute(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea) VALUES (:second,:org,:property,'2','WOHNUNG',100,100,400)"), {**ids, 'second': second})
+    await bank_db.execute(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,mea_share) VALUES (:org,:second,:owner,'2020-01-01',1000)"), {**ids, 'second': second})
+    await bank_db.commit()
+    tid = await transaction(bank_db, ids, amount='300.00', purpose='Hausgeld Juni 2025')
+    plan = await api.post('/api/economic-plans', json={'property_id': str(ids['property']), 'plan_year': 2025, 'period_start': '2025-01-01', 'period_end': '2025-12-31'})
+    assert plan.status_code == 201, plan.text
+    body = {'planned_costs': [{'category_code': 'GRUNDSTEUER', 'label': 'Grundsteuer', 'planned_amount': '3600.00', 'cost_group': 'UMLAGEFAEHIG'}], 'reserve_contribution_total': '0.00'}
+    await attest_fixture(api, 'economic_plan', plan.json()['id'], body)
+    assert (await api.post(f"/api/economic-plans/{plan.json()['id']}/finalize", json=body)).status_code == 200
+    suggestion = (await listing(api, ids)).json()['items'][0]['suggestions'][0]
+    lines = {line['unit_id']: line for line in suggestion['lines']}
+    assert {unit: (line['amount'], line['open_amount']) for unit, line in lines.items()} == {
+        str(ids['unit']): ('180.00', '180.00'), str(second): ('120.00', '120.00')}
+    assert {line['owner_profile_id'] for line in suggestion['lines']} == {str(ids['owner'])}
+    assert suggestion['unallocated_amount'] == '0.00'
+    accepted = await api.post(f'{BASE}/{tid}/assign', json={'lines': [
+        {'payment_type': 'HAUSGELD_VORSCHUSS', 'amount': line['amount'], 'period_year': 2025, 'period_month': 6,
+         'owner_profile_id': line['owner_profile_id'], 'unit_id': line['unit_id']} for line in suggestion['lines']]})
+    assert accepted.status_code == 200, accepted.text
+    assert sorted((p['unit_id'], p['amount']) for p in accepted.json()['payments']) == sorted([
+        (str(ids['unit']), '180.00'), (str(second), '120.00')])
+
+
 async def test_pagination_filters_and_order(bank_seed,bank_db):
     api,ids=bank_seed
     tids=[await transaction(bank_db,ids) for _ in range(3)]

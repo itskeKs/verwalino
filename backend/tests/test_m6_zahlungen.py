@@ -37,19 +37,22 @@ SYNC_URL = os.environ.get(
 
 
 @pytest.mark.asyncio
-async def test_owner_statement_exposes_signed_cutoff_balances_and_original_due_dates(monkeypatch):
+async def test_unit_statement_exposes_signed_cutoff_balances_original_due_dates_and_owners(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from app.api import payments
-    from app.engine.mietkonto import ExpectedCharge, account_statement
+    from app.engine.mietkonto import ExpectedCharge
+    from app.engine.types import OwnerPeriodInput
+    from app.engine.unit_account import unit_account
 
     cutoff = date(2026, 7, 2)
-    owner = uuid.uuid4()
-    result = account_statement([ExpectedCharge(2026, 7, 'HAUSGELD_VORSCHUSS', Decimal('600.00'),
-        owner_profile_id=owner, due_date=date(2026, 7, 3))], [], as_of=cutoff)
+    unit, owner = uuid.uuid4(), uuid.uuid4()
+    held = [OwnerPeriodInput(unit, owner, date(2020, 1, 1), None, Decimal('100'))]
+    result = unit_account([ExpectedCharge(2026, 7, 'HAUSGELD_VORSCHUSS', Decimal('600.00'), due_date=date(2026, 7, 3))],
+                          [], held, as_of=cutoff, period=(date(2026, 7, 1), date(2026, 7, 31)))
     statement = AsyncMock(return_value=result)
-    monkeypatch.setattr(payments, 'PaymentService', lambda *args: SimpleNamespace(account_statement_for_owner=statement))
-    response = await payments.owner_statement(owner, date(2026, 7, 1), date(2026, 7, 31),
+    monkeypatch.setattr(payments, 'PaymentService', lambda *args: SimpleNamespace(unit_account=statement))
+    response = await payments.unit_statement(unit, date(2026, 7, 1), date(2026, 7, 31),
         economic_plan_id=None, accounting_scope_id=None, as_of=cutoff,
         auth=SimpleNamespace(organization_id=uuid.uuid4(), user_id=uuid.uuid4()), db=None)
     output = response.model_dump(mode='json')
@@ -57,7 +60,8 @@ async def test_owner_statement_exposes_signed_cutoff_balances_and_original_due_d
     assert output['due_balance'] == '0.00'
     assert output['open_items'][0]['due_date'] == '2026-07-03'
     assert output['open_items'][0]['is_due'] is False
-    statement.assert_awaited_once_with(owner, None, date(2026, 7, 1), date(2026, 7, 31), None, as_of=cutoff)
+    assert output['owners'] == [{'owner_profile_id': str(owner), 'valid_from': '2020-01-01', 'valid_to': None}]
+    statement.assert_awaited_once_with(unit, None, date(2026, 7, 1), date(2026, 7, 31), None, as_of=cutoff)
 
 
 # ===========================================================================
@@ -2699,7 +2703,7 @@ class TestHausgeldBooking:
         assert sum(Decimal(row["amount"]) for row in created) == Decimal("7200.00")
         listed = await _booked(client_a_admin, world, payment_type="HAUSGELD_VORSCHUSS", status="booked")
         assert sorted(row["id"] for row in listed) == sorted(row["id"] for row in created)
-        statement = await client_a_admin.get(f"/api/payments/mietkonto/owner/{world['owners']['anna']}", params={
+        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['1']['id']}", params={
             "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})
         assert statement.status_code == 200, statement.text
         assert (statement.json()["soll_total"], statement.json()["ist_total"], statement.json()["balance"]) == (
@@ -2823,7 +2827,7 @@ class TestHausgeldBooking:
         assert refused.status_code == 409, refused.text
         assert refused.json()["detail"]["code"] == "HAUSGELD_MONTH_BOOKED"
         assert [row["id"] for row in await _booked(client_a_admin, world)] == [single["id"]]
-        statement = await client_a_admin.get(f"/api/payments/mietkonto/owner/{world['owners']['anna']}", params={
+        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['1']['id']}", params={
             "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})
         assert statement.json()["ist_total"] == "600.00"  # the statement counts the same payment
         february = await client_a_admin.post(base, json=_booking(world, "anna", [2]))
@@ -2869,9 +2873,10 @@ class TestHausgeldBooking:
         karl = await client_a_admin.post(base, json=_booking(world, "karl", range(1, 7), amount="400.00"))
         lena = await client_a_admin.post(base, json=_booking(world, "lena", range(7, 13), amount="400.00"))
         assert (karl.status_code, lena.status_code) == (201, 201), (karl.text, lena.text)
-        statement = await client_a_admin.get(f"/api/payments/mietkonto/owner/{world['owners']['lena']}", params={
+        # Unit 2 owes 400,00 EUR in each of the twelve months, Karl's six and Lena's six paid: nothing is open.
+        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['2']['id']}", params={
             "period_start": "2026-01-01", "period_end": "2026-12-31", "economic_plan_id": world["plan"]})
-        assert (statement.json()["soll_total"], statement.json()["balance"]) == ("2400.00", "0.00")
+        assert (statement.json()["soll_total"], statement.json()["balance"]) == ("4800.00", "0.00")
 
     @pytest.mark.asyncio
     async def test_a_transfer_inside_a_month_leaves_that_month_to_the_owner_on_its_due_date(self, client_a_admin):
@@ -2891,22 +2896,19 @@ class TestHausgeldBooking:
 
     @pytest.mark.asyncio
     async def test_a_payment_stays_with_its_payer_when_the_installment_belongs_to_the_other_owner(self, client_a_admin):
-        # Lena pays 400,00 EUR for July although Karl owns the unit on its due date: it is a credit on
-        # Lena's account, Karl's July stays open, and nothing moves between the two owners.
+        # Lena pays 400,00 EUR for July although Karl owns the unit on its due date: Lena is no debtor of that claim,
+        # so her payment is a credit of her own group, Karl's July stays open, and nothing moves between the two.
         world = await _hausgeld_world(client_a_admin, karl_until="2026-07-15", lena_from="2026-07-16")
         await _single_hausgeld(client_a_admin, world, value_date="2026-07-05", amount="400.00", owner="lena",
                                period_year=2026, period_month=7)
 
-        async def july(owner):
-            statement = await client_a_admin.get(f"/api/payments/mietkonto/owner/{world['owners'][owner]}", params={
-                "period_start": "2026-07-01", "period_end": "2026-07-31", "economic_plan_id": world["plan"],
-                "as_of": "2026-07-31"})
-            assert statement.status_code == 200, statement.text
-            return [(item["soll"], item["ist"], item["open_amount"], item["due_date"])
-                    for item in statement.json()["open_items"]]
-
-        assert await july("karl") == [("400.00", "0.00", "400.00", "2026-07-01")]
-        assert await july("lena") == [("0.00", "400.00", "-400.00", None)]
+        statement = await client_a_admin.get(f"/api/payments/mietkonto/unit/{world['units']['2']['id']}", params={
+            "period_start": "2026-07-01", "period_end": "2026-07-31", "economic_plan_id": world["plan"],
+            "as_of": "2026-07-31"})
+        assert statement.status_code == 200, statement.text
+        assert [(item["soll"], item["ist"], item["open_amount"], item["due_date"])
+                for item in statement.json()["open_items"]] == [
+            ("0.00", "400.00", "-400.00", None), ("400.00", "0.00", "400.00", "2026-07-01")]
 
     @pytest.mark.asyncio
     async def test_a_unit_without_an_owner_in_a_plan_month_offers_and_books_nothing(self, client_a_admin):

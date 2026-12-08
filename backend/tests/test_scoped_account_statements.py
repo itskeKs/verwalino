@@ -18,7 +18,8 @@ from tests.test_scope_grants import scope_fixture
 pytestmark = pytest.mark.asyncio
 
 
-async def statement_fixture(session, seed, kind):
+async def statement_fixture(session, seed, kind, *, owns_unit=False):
+    """The statement world of one scope; `owns_unit`: the owner of an owner world holds the unit (a unit account needs an owner, #1125)."""
     ids = await scope_fixture(session, seed)
     ids.update(person=uuid.uuid4(), profile=uuid.uuid4(), unit=uuid.uuid4(), lease=uuid.uuid4(),
                second_scope=uuid.uuid4(), second_bank=uuid.uuid4())
@@ -31,6 +32,8 @@ async def statement_fixture(session, seed, kind):
     profile_table = 'tenant_profile' if kind == 'lease' else 'owner_profile'
     await session.execute(text(f"INSERT INTO {profile_table}(id,organization_id,person_id,notes) VALUES (:profile,:org,:person,'')"), ids)
     await session.execute(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:unit,:org,:property,'1','WOHNUNG')"), ids)
+    if kind == 'owner' and owns_unit:
+        await session.execute(text("INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (gen_random_uuid(),:org,:unit,:profile,'2020-01-01')"), ids)
     if kind == 'lease':
         await session.execute(text('INSERT INTO accounting_scope_unit(organization_id,scope_id,unit_id,property_id) VALUES (:org,:scope,:unit,:property)'), ids)
         ids.update(excluded_unit=uuid.uuid4(), excluded_lease=uuid.uuid4())
@@ -81,8 +84,8 @@ def client(ids, actor='clerk'):
 
 
 def url(ids, kind):
-    subject = ids['lease'] if kind == 'lease' else ids['profile']
-    return f'/api/payments/mietkonto/{kind}/{subject}'
+    """The statement of a lease, or the Hausgeld account of the unit the owner holds (#1125)."""
+    return f"/api/payments/mietkonto/lease/{ids['lease']}" if kind == 'lease' else f"/api/payments/mietkonto/unit/{ids['unit']}"
 
 
 def query(ids):
@@ -91,7 +94,7 @@ def query(ids):
 
 @pytest.mark.parametrize('kind', ['lease', 'owner'])
 async def test_explicit_read_scope_selects_only_its_money(migrator_session, scope_seed, kind):
-    ids = await statement_fixture(migrator_session, scope_seed, kind)
+    ids = await statement_fixture(migrator_session, scope_seed, kind, owns_unit=True)
     async with client(ids) as api:
         response = await api.get(url(ids, kind), params=query(ids))
         assert response.status_code == 200, response.text
@@ -118,7 +121,7 @@ async def test_explicit_read_scope_selects_only_its_money(migrator_session, scop
 
 @pytest.mark.parametrize('kind', ['lease', 'owner'])
 async def test_scope_report_requires_correct_type_and_effective_period(migrator_session, scope_seed, kind):
-    ids = await statement_fixture(migrator_session, scope_seed, kind)
+    ids = await statement_fixture(migrator_session, scope_seed, kind, owns_unit=True)
     async with client(ids) as api:
         for overrides in [{'accounting_scope_id': str(ids['other_scope'])}, {'period_start': '2024-01-01'}, {'period_end': '2024-12-31'}, {'period_end': '2026-01-01'}]:
             response = await api.get(url(ids, kind), params={**query(ids), **overrides})
@@ -127,7 +130,7 @@ async def test_scope_report_requires_correct_type_and_effective_period(migrator_
 
 @pytest.mark.parametrize('kind', ['lease', 'owner'])
 async def test_report_rechecks_live_grant_and_never_uses_admin_fallback(migrator_session, scope_seed, kind):
-    ids = await statement_fixture(migrator_session, scope_seed, kind)
+    ids = await statement_fixture(migrator_session, scope_seed, kind, owns_unit=True)
     async with client(ids, 'actor') as admin:
         assert (await admin.get(url(ids, kind), params=query(ids))).status_code == 404
     await mutate(text('UPDATE scope_grant SET revoked_at=now(),revoked_by=:actor WHERE organization_id=:org AND scope_id=:scope AND user_id=:clerk AND revoked_at IS NULL'), ids)
@@ -137,14 +140,14 @@ async def test_report_rechecks_live_grant_and_never_uses_admin_fallback(migrator
 
 @pytest.mark.parametrize('kind', ['lease', 'owner'])
 async def test_report_blocks_unclassified_financial_evidence(migrator_session, scope_seed, kind):
-    ids = await statement_fixture(migrator_session, scope_seed, kind)
+    ids = await statement_fixture(migrator_session, scope_seed, kind, owns_unit=True)
     await mutate(text("INSERT INTO bank_account(organization_id,property_id,account_type,label) VALUES (:org,:property,'LAUFEND','Unclassified')"), ids)
     async with client(ids) as api:
         response = await api.get(url(ids, kind), params=query(ids))
         assert response.status_code == 409, response.text
 
-async def test_owner_plan_inheritance_and_explicit_scope_must_agree(migrator_session, scope_seed):
-    ids = await statement_fixture(migrator_session, scope_seed, 'owner')
+async def test_unit_plan_inheritance_and_explicit_scope_must_agree(migrator_session, scope_seed):
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
     ids['plan'] = uuid.uuid4()
     await mutate(text("INSERT INTO economic_plan(id,organization_id,property_id,plan_year,period_start,period_end,status,engine_version) VALUES (:plan,:org,:property,2025,'2025-01-01','2025-06-30','draft','fixture')"), ids)
     await mutate(text("INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,economic_plan_id,origin,reason,reviewed_by) VALUES (:org,:property,:scope,:plan,'REVIEWED','Exact plan fixture',:actor)"), ids)
@@ -157,7 +160,43 @@ async def test_owner_plan_inheritance_and_explicit_scope_must_agree(migrator_ses
             assert result.json()['ist_total'] == '100.00'
         assert (await api.get(url(ids, 'owner'), params={**params, 'accounting_scope_id': str(ids['second_scope'])})).status_code == 404
         assert (await api.get(url(ids, 'owner'), params={**params, 'period_end': '2025-12-31'})).status_code == 422
-        assert (await api.get(f"/api/payments/mietkonto/owner/{uuid.uuid4()}", params=params)).status_code == 409
+        assert (await api.get(f"/api/payments/mietkonto/unit/{uuid.uuid4()}", params=params)).status_code == 404
+
+
+async def test_a_unit_outside_the_selected_scope_is_not_found_and_one_inside_is_read(migrator_session, scope_seed):
+    """A scope that holds one unit only: the other unit of the property answers 404 like a unit that does not exist (#1125)."""
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
+    ids.update(other_unit=uuid.uuid4(), partial=uuid.uuid4())
+    await mutate(text("INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:other_unit,:org,:property,'2','WOHNUNG')"), ids)
+    await mutate(text("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,valid_to,whole_property,origin,created_by) VALUES (:partial,:org,:property,'WEG','One unit only','2025-01-01','2025-12-31',false,'REVIEWED',:actor)"), ids)
+    await mutate(text('INSERT INTO accounting_scope_unit(organization_id,scope_id,unit_id,property_id) VALUES (:org,:partial,:other_unit,:property)'), ids)
+    await mutate(text("INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason) VALUES (:org,:partial,:clerk,ARRAY['read'],:actor,'Read statements')"), ids)
+    async with client(ids) as api:
+        params = {**query(ids), 'accounting_scope_id': str(ids['partial'])}
+        outside = await api.get(f"/api/payments/mietkonto/unit/{ids['unit']}", params=params)
+        unknown = await api.get(f"/api/payments/mietkonto/unit/{uuid.uuid4()}", params=params)
+        assert (outside.status_code, unknown.status_code) == (404, 404), (outside.text, unknown.text)
+        assert (await api.get(f"/api/payments/mietkonto/unit/{ids['other_unit']}", params=params)).status_code == 200
+        assert (await api.get(url(ids, 'owner'), params=query(ids))).status_code == 200
+
+
+async def test_a_payment_of_another_weg_of_the_organization_never_counts_in_the_account_of_a_unit(migrator_session, scope_seed):
+    """The owner of the unit also holds a unit of a sibling WEG and paid 4000.00 there: that payment belongs to another
+    property, so it is neither an amount nor a zero in this unit's account."""
+    ids = await statement_fixture(migrator_session, scope_seed, 'owner', owns_unit=True)
+    ids.update(sibling=uuid.uuid4(), sibling_unit=uuid.uuid4(), sibling_bank=uuid.uuid4(), sibling_payment=uuid.uuid4())
+    for statement in (
+        "INSERT INTO property(id,organization_id,name,management_type) VALUES (:sibling,:org,'Sibling WEG','WEG')",
+        "INSERT INTO unit(id,organization_id,property_id,number,usage_type) VALUES (:sibling_unit,:org,:sibling,'1','WOHNUNG')",
+        "INSERT INTO ownership_history(id,organization_id,unit_id,owner_profile_id,valid_from) VALUES (gen_random_uuid(),:org,:sibling_unit,:profile,'2020-01-01')",
+        "INSERT INTO bank_account(id,organization_id,property_id,account_type,label) VALUES (:sibling_bank,:org,:sibling,'LAUFEND','Sibling account')",
+        "INSERT INTO payment(id,organization_id,property_id,bank_account_id,amount,direction,value_date,payment_type,owner_profile_id,period_year,period_month,status) VALUES (:sibling_payment,:org,:sibling,:sibling_bank,4000,'IN','2025-06-01','HAUSGELD_VORSCHUSS',:profile,2025,6,'booked')",
+    ):
+        await mutate(text(statement), ids)
+    async with client(ids) as api:
+        own = await api.get(url(ids, 'owner'), params=query(ids))
+        assert own.status_code == 200, own.text
+        assert (own.json()['ist_total'], own.json()['soll_total']) == ('100.00', '0.00')
 
 
 # ---------------------------------------------------------------------------
