@@ -9,10 +9,12 @@ the settings stay what they are for tenants.
 The new table `weg_dunning_fee` holds one row per property and level (`UNIQUE(organization_id, property_id, level)`): the
 amount (not negative, two decimals; a row of 0,00 is a resolved fee of nothing and is told apart from no row only by its
 date) and `resolved_on`, the date of the resolution. A composite foreign key binds the row to its property and its
-organization, so no row can name a property of another organization. Row-level security follows the neighbouring organization
-tables: a row is read where the property's master data may be read (`property_master_access`, `read`) and written by the
-organization's administrator where it may be prepared (`prepare`); `dunning_settings` has the same administrator-only write
-policy. `app_rw` has DELETE as on `dunning_settings`, so that the organization's erasure removes the rows (the retention
+organization, so no row can name a property of another organization. Row-level security is that of `dunning_settings`, the
+neighbouring organization table: a row is read by every member of the organization and written by its administrator only. The
+policies do not call `property_master_access`: a fee is configuration that every owner notice of the organization must read (a
+reader that cannot see a row would read an unknown fee as 0,00 EUR), the API resolves the property in the organization and
+checks its master-data right before it reads or writes (404 otherwise), and a function that 0061 drops stays free of a dependent
+object. `app_rw` has DELETE as on `dunning_settings`, so that the organization's erasure removes the rows (the retention
 catalog of 0147 classifies a table without a runtime DELETE as retained); no DELETE trigger is added besides the lifecycle
 guard that every organization table carries and that the catalog exempts, so the catalog classifies the table as `delete`
 and no existing table changes its disposition. The organization export and import carry the table like every other
@@ -57,15 +59,12 @@ def upgrade():
       ALTER TABLE public.weg_dunning_fee ENABLE ROW LEVEL SECURITY;
       ALTER TABLE public.weg_dunning_fee FORCE ROW LEVEL SECURITY;
       CREATE POLICY weg_dunning_fee_read ON public.weg_dunning_fee FOR SELECT TO app_rw
-        USING (organization_id = NULLIF(current_setting('app.current_org_id',true),'')::uuid
-          AND public.property_master_access(organization_id, property_id, 'read'));
+        USING (organization_id = NULLIF(current_setting('app.current_org_id',true),'')::uuid);
       CREATE POLICY weg_dunning_fee_admin ON public.weg_dunning_fee FOR ALL TO app_rw
         USING (organization_id = NULLIF(current_setting('app.current_org_id',true),'')::uuid
-          AND public.scope_actor_role(organization_id) = 'OWNER_ADMIN'
-          AND public.property_master_access(organization_id, property_id, 'prepare'))
+          AND public.scope_actor_role(organization_id) = 'OWNER_ADMIN')
         WITH CHECK (organization_id = NULLIF(current_setting('app.current_org_id',true),'')::uuid
-          AND public.scope_actor_role(organization_id) = 'OWNER_ADMIN'
-          AND public.property_master_access(organization_id, property_id, 'prepare'));
+          AND public.scope_actor_role(organization_id) = 'OWNER_ADMIN');
       REVOKE ALL ON public.weg_dunning_fee FROM PUBLIC, app_worker, app_review;
       GRANT SELECT, INSERT, UPDATE, DELETE ON public.weg_dunning_fee TO app_rw;
       CREATE TRIGGER a_organization_lifecycle BEFORE INSERT OR UPDATE OR DELETE ON public.weg_dunning_fee

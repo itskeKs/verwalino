@@ -88,6 +88,11 @@ async def test_the_table_has_the_columns_keys_policies_and_privileges_of_an_orga
         assert {row[0] for row in connection.execute(text(
             "SELECT polname FROM pg_policy WHERE polrelid='public.weg_dunning_fee'::regclass"))} == {
                 "weg_dunning_fee_read", "weg_dunning_fee_admin"}
+        # No policy depends on the function that revision 0061 drops on its downgrade (tests/test_property_master_access.py).
+        assert connection.scalar(text(
+            "SELECT count(*) FROM pg_policy p JOIN pg_depend d ON d.classid='pg_policy'::regclass AND d.objid=p.oid "
+            "JOIN pg_proc f ON d.refclassid='pg_proc'::regclass AND f.oid=d.refobjid "
+            "WHERE p.polrelid='public.weg_dunning_fee'::regclass AND f.proname='property_master_access'")) == 0
         privileges = {role: [p for p in ("SELECT", "INSERT", "UPDATE", "DELETE") if connection.scalar(
             text("SELECT has_table_privilege(:role, 'public.weg_dunning_fee', :privilege)"), {"role": role, "privilege": p})]
             for role in ("app_rw", "app_review")}
