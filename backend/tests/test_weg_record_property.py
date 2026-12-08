@@ -33,7 +33,7 @@ from dataclasses import replace
 
 from app.engine import payment_record
 from app.engine.payment_placement import (
-    BY_VALUE_DATE_FROM, PENDING, R1, R6, R7, RECORD_FROM, Placement, Statement, engine_version, signed,
+    BY_VALUE_DATE_FROM, PENDING, R1, R6, R7, RECORD_FROM, Placement, RecordRefusal, Statement, engine_version, signed,
 )
 from app.engine.payment_record import exactly_once, reproduce_record, unreproduced_fields
 from tests.weg_record_world import World
@@ -600,22 +600,33 @@ def _after(seed: int, path: str, last: int):
     return sim
 
 
-@pytest.mark.parametrize("seed, last", [(14930908, 40)])
-def test_a_correction_waits_for_the_year_whose_late_row_leaves_a_netted_pair_deferred(seed, last):
-    """Review round 1 of #1119, on the sequence above stopped after event 40: the correction 2022'' of an assigned-month year nets the
+@pytest.mark.parametrize("seed, last", [(14930908, 39)])
+def test_a_new_year_waits_for_the_year_whose_late_row_leaves_a_netted_pair_deferred(seed, last):
+    """Review round 1 of #1119, on the sequence above stopped after event 39: the correction 2022' of an assigned-month year nets the
     pair (`m0` +1.000 and its Storno `s1`, a Rücklagenanteil booked in 2022 for December 2021) and counts it by its own rule (deferred),
     because 2023, still the assigned-month root, books one late split row for 2021 that names the pair together with another payment
-    (`m9`; several units, so the part of the pair is unknown). Both halves are held by 2022'' itself and no older statement holds cash of
-    the pair, yet R4 holds every other year back until 2023 is corrected: the correction of 2021 is refused, naming 2023, the year the
-    part cannot be read of, and finalizes after the correction of 2023 with every checkpoint clean. An R4 that asked only for the holder
-    of the other half let it through, and the pair stood deferred while a later statement of the new engine stood (the invariant says so)."""
+    (`m9`; several units, so the part of the pair is unknown). Both halves are held by 2022' itself and no older statement holds cash of
+    the pair, yet R4 holds back every statement that does not replace one of an older engine until 2023 is corrected: the further
+    correction 2022'' (a draft since event 32) and the root of 2024 are refused, naming 2023, the year the part cannot be read of. An R4
+    that asked only for the holder of the other half let them through. The correction of 2021, still the assigned-month root, replaces a
+    statement of an older engine and is let through (review round 2 of PR #1161: R4 never refuses a step on the way out); every
+    checkpoint stays clean, and 2022'' and 2024 finalize once 2023 is corrected."""
     sim = _after(seed, "AN", last)
+    w = sim.world
+    for year in (2022, 2024):
+        with pytest.raises(RecordRefusal) as refused:
+            w.compute(year)
+        assert (refused.value.code, refused.value.reason, refused.value.statement.period_start.year) == (R1, PENDING, 2023)
+    del w.chains[2024]                  # computing the root of 2024 left an empty chain behind; nothing was finalized
+    refusals = len(w.refusals)
     sim.apply(("corr", 2021))
-    refusals = len(sim.world.refusals)
-    assert sim.finalize(2021)
-    first = sim.world.refusals[refusals][1]
-    assert (first.code, first.reason, first.statement.period_start.year) == (R1, PENDING, 2023)
+    assert sim.finalize(2021) and len(w.refusals) == refusals
     assert sim.failures == [] and violations(sim) == []
+    # 2022'' still waits for 2023: its way out deletes the draft, corrects 2023 (the draft of the year before would hold that back,
+    # #1117), and makes and finalizes 2022'' again; then 2024 computes at once
+    assert sim.finalize(2022) and sim.finalize(2024)
+    assert {(r.reason, r.statement.period_start.year) for _, r in w.refusals[refusals:]} == {(PENDING, 2023)}
+    assert w.standing(2023).statement.placed and sim.failures == [] and violations(sim) == []
 
 
 def _pair():

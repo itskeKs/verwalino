@@ -518,8 +518,9 @@ def exactly_once(
     half is checked as well: a reversed pair nets to nothing in `paid`, `levy` and `out` (an older statement read as
     `Placement.unit_parts` does, its anchored late rows included), the pair that only older statements hold and one of them
     took back in cash only is taken back once the period it belongs to stands (`missed take-back`), a pair whose parts cannot
-    be read is a deferred one that no statement finalized after it has overtaken, and an unreversed share holds a `paid` of
-    at most its amount and the sign of it; every statement of the new engine passes `oracle`. `late_out(owner, unit)` gives what
+    be read is a deferred one that no statement of the new engine finalized after it has overtaken unless that statement
+    replaced one of an older engine (R4 lets only such a correction through while a pair is open), and an unreversed share
+    holds a `paid` of at most its amount and the sign of it; every statement of the new engine passes `oracle`. `late_out(owner, unit)` gives what
     the anchored late split rows of the older ledgers add to the `out` of a unit, written out again by the caller (None where a
     row names several units); without it the placement's own reading is used. Returns the violations as text, empty where there
     is none. Nothing in the application calls it.
@@ -600,9 +601,14 @@ def _parts_violations(movements, standing, checked, held, reader: Placement, lat
                 holders = [x for x in standing if x.placed and deferred[x.id] & unit]
                 if not holders:
                     violations.append(f"pair {payment.id} / {storno.id}: its parts cannot be read and no statement defers it")
-                elif any(x.placed and x.finalized_at > holders[0].finalized_at for x in standing):
-                    violations.append(f"pair {payment.id} / {storno.id}: deferred by {holders[0].period_start.year} while later "
-                                      "statements of the new engine stand")
+                else:
+                    first = min(holders, key=lambda x: x.finalized_at)
+                    over = [x for x in standing if x.placed and x.finalized_at > first.finalized_at
+                            and not _replaced_an_older_one(reader, x)]
+                    if over:
+                        violations.append(f"pair {payment.id} / {storno.id}: deferred by {first.period_start.year} while "
+                                          f"{over[0].period_start.year}, a later statement of the new engine that replaced none of "
+                                          "an older engine, stands")
             elif any(parts):
                 violations.append(f"pair {payment.id} / {storno.id} does not net in its parts: paid {parts[0]}, levy {parts[1]}, "
                                   f"out {parts[2]}")
@@ -618,6 +624,13 @@ def _parts_violations(movements, standing, checked, held, reader: Placement, lat
         if x.placed and x.entries is not None:
             violations += oracle(x, reader)
     return violations
+
+
+def _replaced_an_older_one(reader: Placement, statement: Statement) -> bool:
+    """The statement replaced a standing statement of an older engine when it was finalized: the only finalization R4 lets
+    through while a pair is deferred (written out again from the rule, not read from `Placement.pending`)."""
+    before = reader.standing(statement.period, at=statement.finalized_at)
+    return before is not None and not before.placed
 
 
 def oracle(statement: Statement, reader: Placement) -> list[str]:

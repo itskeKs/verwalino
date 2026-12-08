@@ -276,16 +276,18 @@ def _refused(rows, statements, period, chain=None):
 def test_a_netted_pair_whose_part_a_late_row_of_several_units_holds_makes_every_other_year_wait_for_that_year(direction):
     # By hand: the pair nets in 2025' (cash 1.000 and -1.000), but what 2026's late split row took out of the reserve cannot be told
     # to the pair or to `other`, so the pair's `out` is open: 2025' counts it by its own rule (deferred, nothing pinned) and no
-    # other year may be finalized before 2026 is corrected, whichever year it is and whichever way the pair was booked.
+    # new year and no further correction of a statement of this engine may be finalized before 2026 is corrected, whichever way
+    # the pair was booked (R4). A correction of a year an older engine finalized is a step on the way out and is not refused.
     rows, statements, (sh, q), other = _netted_pair_world(direction)
     reader = placement(list(statements.values()), rows, period=Y27)
     pinned, deferred = reader.pins_of(statements["y25c"])
     assert pinned == set() and deferred == {sh.id: statements["y26"], q.id: statements["y26"]}
-    for period, chain in ((Y27, None), (Y28, None), (Y24, statements["y24"].chain)):
+    for period, chain in ((Y27, None), (Y28, None), (Y25, statements["y25"].chain)):
         refusal = _refused(rows, statements, period, chain)
         assert (refusal.code, refusal.reason, refusal.statement, refusal.owner_id) == (R1, PENDING, statements["y26"], OWNER)
-    # the way out: the correction of 2026 is the one year that is not refused, and the year after it computes once 2026 stands
-    # corrected (its correction drops the late row: the pair is then pinned to what the others hold of it, nothing)
+    _record(rows, statements, Y24, statements["y24"].chain)
+    # the way out: the correction of 2026 is not refused, and the year after it computes once 2026 stands corrected (its
+    # correction drops the late row: the pair is then pinned to what the others hold of it, nothing)
     _record(rows, statements, Y26, statements["y26"].chain)
     corrected = Statement(*Y26, when("2026-05-02"), "m4.19.0", paid={OWNER: Z}, plan_soll=PLAN, id=uuid.uuid4(),
                           chain=statements["y26"].chain, entries=(), unit_owners={OWNER: True}, ledger=Ledger())
@@ -324,15 +326,22 @@ def test_an_older_year_that_is_unreadable_for_the_owner_but_holds_nothing_of_the
     _record(rows + [mine], statements, Y27)
 
 
-def test_two_older_years_that_cannot_be_read_are_named_in_the_order_of_their_periods_and_corrected_in_it():
-    # 2026 and 2027 both book a late row of several units for the pair: the pair waits for 2026 first, whose correction is the way
-    # out; the correction of 2027 and every other year wait for it, and 2027 is named once 2026 stands corrected
+def test_two_older_years_that_cannot_be_read_are_named_in_the_order_of_their_periods_and_corrected_in_any_order():
+    # 2026 and 2027 both book a late row of several units for the pair: the pair waits for 2026 first, then for 2027 once 2026
+    # stands corrected; the correction of either year is a step on the way out and is never refused (review round 2)
     rows, statements, (sh, q), other = _netted_pair_world(late_years=(2026, 2027))
     assert _refused(rows, statements, Y28).statement is statements["y26"]
-    assert _refused(rows, statements, Y27, statements["y27"].chain).statement is statements["y26"]
+    _record(rows, statements, Y27, statements["y27"].chain)
     _record(rows, statements, Y26, statements["y26"].chain)
-    statements["y26c"] = Statement(*Y26, when("2026-05-02"), "m4.19.0", paid={OWNER: Z}, plan_soll=PLAN, id=uuid.uuid4(),
-                                   chain=statements["y26"].chain, entries=(), unit_owners={OWNER: True}, ledger=Ledger())
+
+    def corrected(period, chain, finalized):
+        return Statement(*period, when(finalized), "m4.19.0", paid={OWNER: Z}, plan_soll=PLAN, id=uuid.uuid4(), chain=chain,
+                         entries=(), unit_owners={OWNER: True}, ledger=Ledger())
+
+    later_first = {**statements, "y27c": corrected(Y27, statements["y27"].chain, "2027-05-02")}
+    assert _refused(rows, later_first, Y28).statement is statements["y26"]
+    _record(rows, later_first, Y26, statements["y26"].chain)
+    statements["y26c"] = corrected(Y26, statements["y26"].chain, "2026-05-02")
     assert _refused(rows, statements, Y28).statement is statements["y27"]
     _record(rows, statements, Y27, statements["y27"].chain)
 

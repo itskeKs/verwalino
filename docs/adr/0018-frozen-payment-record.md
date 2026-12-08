@@ -150,11 +150,27 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
   both in one statement, the pair's `paid` or `levy` over the others is not 0, and either this statement's chain counts the
   Storno or this period is the first from its booking day whose root is not older while every statement holding the pair is older.
 - **Deferral and R4.** A correction of an older chain whose pin needs a part that cannot be read counts its half by its own rule
-  (a pair that it holds both halves of, netted, as one). Every other statement then refuses, naming the older statement the part
-  cannot be read of (the holder of the other half, a split its ledger booked otherwise, a late row of several units, an amount
-  that is not reproduced; the first of them by period where there are several), until that year's correction pins against what
-  the deferred one holds. Which entries are deferred, and by which older statement, is recomputed from the record and the older
-  statements, never frozen.
+  (a pair that it holds both halves of, netted, as one). R4 is one rule over every deferred unit of every standing statement:
+  while anything is deferred, every statement refuses except one that replaces a standing statement of an older engine (a
+  correction of a year an older engine finalized, which pins what it can read and defers what it cannot). The refusal names, of
+  all the older statements a deferred part cannot be read of (the holder of the other half, a split its ledger booked otherwise,
+  a late row of several units, an amount that is not reproduced), the first by period; one statement stands per period, so the
+  order is total, and the named statement is of an older engine, so its correction is never refused by R4. When it stands, the
+  correction pins against what the deferred one holds. Which entries are deferred, and by which older statement, is recomputed
+  from the record and the older statements, never frozen.
+  - *Sound*: a statement finalized while a unit is deferred is a correction of an older year, which reads every part it pins or
+    defers it itself; no new year and no further correction of a statement of this engine is finalized on top of an open unit.
+  - *Ends*: let μ be the number of periods whose standing statement an older engine finalized. Every finalization R4 lets
+    through while something is deferred replaces such a statement by one of this engine, so μ falls by one, and no finalization
+    raises it. A deferred part is always one of an older standing statement, so at μ = 0 nothing is deferred and R4 refuses
+    nothing: at most μ corrections, in any order, end every wait. R1, R6, R7 and the levy refusal also name older statements,
+    so R4 never refuses the way out of another refusal.
+  - *Amends the design of #916*: its R4 (§3.5, §3.6 iii) let only the named year's correction through, per deferral, and across
+    deferrals named the one it met first. Two units that cannot be read in two different years then made each year's correction
+    wait for the other (review round 2 of PR #1161), and a correction of the named year that another rule refuses (a late
+    Sonderzahlung of a year without levy block, which names that year) waited for a year whose correction waited for R4. Its
+    trigger was also narrower, only an older statement holding cash of the other half; netted pairs and late rows came with
+    review round 1.
 - **A test aid.** `exactly_once` gains the parts half (a reversed pair nets in `paid`, `levy` and `out`, an unreversed share holds a
   `paid` between 0 and its amount, a pair held by older statements only is taken back once its period stands) and `oracle`
   recomputes the split of an m4.19.0 statement from its record alone.

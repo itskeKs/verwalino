@@ -25,8 +25,9 @@ gives the typed-in figure. A movement a statement does not count is held at 0, n
   (*readable*), and its late split rows (`Ledger.late`) belong to the unit (a movement, or a payment with its Storno) whose
   movements its ledger listed late in the period they correct. The parts of the other statements of the reserve that a
   statement reads of a unit are its *pin* (`Placement.pin`): where an older one cannot be read, a correction of an older
-  chain counts its half by its own rule (*deferred*) and every other statement refuses until the older year is corrected
-  (R4), anything else refuses naming the older year (R1).
+  chain counts its half by its own rule (*deferred*) and, while anything is deferred, every statement but a correction of a
+  year an older engine finalized refuses, naming the first by period of the older statements a deferred part cannot be read
+  of (R4); anything else refuses naming the older year (R1).
 """
 
 from __future__ import annotations
@@ -898,18 +899,29 @@ class Placement:
         return set(self.pins_of(statement)[1])
 
     def pending(self) -> None:
-        """R4: a pair that an m4.19.0 correction of an older chain holds by its own rule (deferred) because an older standing
-        statement's part of it cannot be read (the other half, a split its ledger booked otherwise, a late row of several units,
-        an amount not reproduced) refuses every statement but that older year's correction, naming it; the correction of that year
-        pins against what the deferred one holds. Both halves may be the deferring statement's own (a `netted` pair): the older
-        statement is the one the part cannot be read of, not one that holds cash of the pair."""
-        others = self.others()
-        for y in others:
-            if not y.placed or not self.correction_of_older_chain(y):
+        """R4, one rule over every deferred unit of every standing statement: while an m4.19.0 correction of an older chain holds
+        a unit by its own rule (deferred, `pins_of`) because an older standing statement's part of it cannot be read (the other
+        half, a split its ledger booked otherwise, a late row of several units, an amount not reproduced; both halves may be its
+        own, a `netted` pair), every statement refuses except one that replaces a standing statement of an older engine: a
+        correction of such a year is a step on the way out (it pins what it can read and defers what it cannot) and is never
+        refused here. The refusal names, of all the older statements a deferred part cannot be read of, the first by period (one
+        statement stands per period, so the order is total; its owner is the first by id among the owners of the units deferred for
+        it). That statement is of an older engine, so its correction is one of those let through; once it stands, the deferrals are
+        recomputed."""
+        own = self.standing(self.period)
+        if own is not None and not own.placed:
+            return
+        found = []
+        for period in sorted(self.members):
+            y = self.standing(period)
+            if y is None or not y.placed or not self.correction_of_older_chain(y):
                 continue
             for movement_id, unread in self.pins_of(y)[1].items():
-                if any(unread is x for x in others):        # not the statement of this very period: its correction is the way out
-                    raise RecordRefusal(R1, unread, owner_id=self.rows[movement_id].owner_profile_id, reason=PENDING)
+                owner = self.rows[movement_id].owner_profile_id
+                found.append((unread.period, str(owner), owner, unread))
+        if found:
+            _, _, owner, unread = min(found, key=lambda item: item[:2])
+            raise RecordRefusal(R1, unread, owner_id=owner, reason=PENDING)
 
     def _t2(self, storno) -> Period:
         """The first period from the Storno's booking day on whose root is not of an older engine."""
