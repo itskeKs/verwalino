@@ -429,3 +429,19 @@ it.each(["MIET", "SEV"])("shows no owners' reminder fees on a %s property", asyn
   await screen.findByRole("heading", { name: "Objektdaten" });
   expect(screen.queryByLabelText("Mahngebühren für Eigentümer")).toBeNull();
 });
+
+it("renders the owners' reminder fee card once after the page re-renders and logs no duplicate-key warning (#1054)", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    renderMeaProperty("WEG", [], "CONFIRMED", "OWNER_ADMIN");
+    await screen.findByLabelText("Mahngebühren für Eigentümer");
+    expect(screen.getAllByLabelText("Mahngebühren für Eigentümer")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "+ Neue Einheit" }));
+    expect(await screen.findByRole("heading", { name: "Neue Einheit anlegen" })).toBeVisible();
+    expect(logged.mock.calls.filter(call => /same key/i.test(String(call[0])))).toEqual([]);
+    expect(screen.getAllByLabelText("Mahngebühren für Eigentümer")).toHaveLength(1);
+    expect(screen.getAllByLabelText("Zähler")).toHaveLength(1);
+  } finally {
+    logged.mockRestore();
+  }
+});

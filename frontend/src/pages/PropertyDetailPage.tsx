@@ -265,7 +265,7 @@ function PropertyDetailPageContent({ propertyId }: { propertyId?: string }) {
       </div>
 
       {(property.management_type === "WEG" || property.management_type === "MISCH") && (
-        <WegDunningFees key={property.id} propertyId={property.id} canEdit={session?.role === "OWNER_ADMIN"} />
+        <WegDunningFees propertyId={property.id} canEdit={session?.role === "OWNER_ADMIN"} />
       )}
 
       {isWrite && showMea && property.mea_scale_status === "LEGACY_UNCONFIRMED" && (
