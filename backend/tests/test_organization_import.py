@@ -1339,6 +1339,37 @@ async def test_import_restores_reversed_payments_with_their_storno_links(
     await rent_db.rollback()
 
 
+async def test_import_restores_the_period_of_a_draft_and_a_notice_made_without_an_accounting_scope(
+    rent_world, import_target, rent_db, export_store,
+):
+    """A draft and an issued notice over a part month (#1070): the stored period is a column of an existing table, so it
+    travels in the archive and comes back as it was, the issued notice's included (frozen, never rewritten)."""
+    from tests.test_dunning_principal_recheck import unscoped_lease
+    from tests.test_m7_dunning import _issue_notice, _tenant_notice
+
+    periods = {'issued': ('2026-01-15', '2026-02-28'), 'draft': ('2026-01-01', '2026-02-14')}
+    async with api_client(rent_world) as api:
+        lease, _ = await unscoped_lease(api, rent_world)
+        issued = await _tenant_notice(api, rent_world, lease, *periods['issued'], '2026-03-05')
+        await _issue_notice(api, issued['id'])
+        await _tenant_notice(api, rent_world, lease, *periods['draft'], '2026-03-05')
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    exported_rows = [json.loads(line) for line in unpack(archive.content)['entities/dunning_notice.jsonl'].splitlines()]
+    assert sorted((row['status'], row['period_start'], row['period_end']) for row in exported_rows) == sorted(
+        (status, *period) for status, period in periods.items())
+    await source_organization_deleted(rent_db, rent_world['org'], rent_world['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('periods.tar.gz', archive.content)})
+        assert answer.status_code == 200, answer.text
+    restored = (await rent_db.execute(text(
+        'SELECT status, period_start, period_end FROM dunning_notice WHERE organization_id=:org ORDER BY status'),
+        import_target)).all()
+    assert [(status, start.isoformat(), end.isoformat()) for status, start, end in restored] == sorted(
+        (status, *period) for status, period in periods.items())
+    await rent_db.rollback()
+
+
 async def bank_matched_split(api, db, world, bank):
     """A bank movement booked as rent plus advance: two payments that carry the movement's id."""
     movement = uuid.uuid4()

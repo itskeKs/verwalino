@@ -45,7 +45,7 @@ from app.engine.mietkonto import (
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.audit_event import AuditEvent
 from app.models.bank_account import BankAccount
-from app.models.dunning_notice import LEASE_SOURCE_KEY, PERIOD_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
+from app.models.dunning_notice import LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
 from app.models.dunning_scope_context import DunningScopeContext
 from app.repositories.audit_repo import AuditRepository
 from app.core.rbac import ScopeCapability
@@ -70,9 +70,10 @@ from app.services.render_names import freeze_block, read_frozen_values
 
 # The way out of a draft that no longer holds (its levies or its level moved): the user makes the notice again.
 ASK_FOR_A_NEW_DRAFT = "Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."
-# What a draft without an Abrechnungskreis is told on top of it when the account disagrees with it (#973): it stores no
-# period and is read over whole calendar years, so a new draft issues only over whole months (a scoped one stores its
-# period, is read over it and needs no hint).
+# What a tenant draft is told on top of it when the account disagrees with it and it has neither a scope context nor a
+# stored period (#973): a draft made before revision 0228 (#1070) is read over whole calendar years, so a new draft issues
+# only over whole months. A draft in an Abrechnungskreis keeps its period in its scope context, one without stores it in
+# `period_start` and `period_end`; both are read over it and need no hint.
 WHOLE_MONTHS_HINT = "Wählen Sie dabei als Zeitraum ganze Monate."
 # The way out of a draft whose paid amounts cannot be read when it is issued (#973): the assignments come first, then the
 # same draft is issued or refused for its amounts. Only for a refusal of the read that has no sentence of its own.
@@ -170,6 +171,7 @@ class DunningService:
             interest_snapshot=dunning.interest_snapshot,
             included_items=items,
             status="draft",
+            **self._unscoped_period_columns(sphere, period_start, period_end),
         )
         await context.attach(notice, sphere, period_start, period_end, lease_id=lease_agreement_id)
         notice = await self._repo.create(notice)
@@ -337,9 +339,6 @@ class DunningService:
 
         items = dunning.items_snapshot()
         items[0][PROPERTY_SOURCE_KEY] = str(property_id)
-        if sphere is None:
-            # A draft in an accounting scope keeps its period in the scope context (`attach`); this one has none.
-            items[0][PERIOD_SOURCE_KEY] = {"start": period_start.isoformat(), "end": period_end.isoformat()}
         notice = DunningNotice(
             organization_id=self._org_id,
             owner_profile_id=owner_profile_id,
@@ -354,6 +353,7 @@ class DunningService:
             interest_snapshot=dunning.interest_snapshot,
             included_items=items,
             status="draft",
+            **self._unscoped_period_columns(sphere, period_start, period_end),
         )
         await context.attach(notice, sphere, period_start, period_end, plan_id=economic_plan_id,
             levy_ids=sorted({allocation.special_levy_id for allocation, _ in allocations}, key=str))
@@ -378,6 +378,11 @@ class DunningService:
             )
         )
         return notice
+
+    @staticmethod
+    def _unscoped_period_columns(sphere, period_start: date, period_end: date) -> dict:
+        """The period a draft without an Abrechnungskreis stores (#1070); a draft in one keeps it in its scope context."""
+        return {} if sphere is not None else {"period_start": period_start, "period_end": period_end}
 
     @staticmethod
     def _owner_notice_property(read_property, overdue, payments):
@@ -528,9 +533,10 @@ class DunningService:
         moved is not refused for it: only the principal is compared. Where nothing can be assigned to make this draft
         issuable (the account holds no single position for an item, or the unscoped read of the draft is refused for
         good) the refusal asks for a new draft; where an assignment would do, the read's own sentence says which, or the
-        open assignments are asked for first. Unknown is neither zero nor unchanged. A tenant draft without an
-        Abrechnungskreis (no scope context) is told on top of the new draft to choose whole months, the only period its
-        account is read over; an owner draft's Soll is frozen and needs no hint.
+        open assignments are asked for first. Unknown is neither zero nor unchanged. A tenant draft is read over the
+        period it was made for (its scope context's, or the one it stores without an Abrechnungskreis, #1070) and needs no
+        hint; only a draft made before the period was stored is read over whole calendar years, which is the one place
+        left that is told on top of the new draft to choose whole months. An owner draft's Soll is frozen and needs no hint.
         """
         rows = [row for row in notice.included_items or () if "payment_type" in row]
         if not rows:
@@ -539,7 +545,10 @@ class DunningService:
         owed = await (self._owner_open_principals_now if for_owner else self._open_principals_now)(
             notice, scope_context, rows)
         account = OWNER_ACCOUNT if for_owner else LEASE_ACCOUNT
-        way_out = ASK_FOR_A_NEW_DRAFT if scope_context is not None or for_owner else f"{ASK_FOR_A_NEW_DRAFT} {WHOLE_MONTHS_HINT}"
+        # Only a tenant draft with neither a scope context nor a stored period (made before revision 0228) is read over
+        # whole calendar years, the one reading in which a month it cut shows whole.
+        read_over_years = not for_owner and scope_context is None and notice.period_start is None
+        way_out = f"{ASK_FOR_A_NEW_DRAFT} {WHOLE_MONTHS_HINT}" if read_over_years else ASK_FOR_A_NEW_DRAFT
         for row in rows:
             item = self._frozen_item(row)
             now = owed.get(item_identity(item))
@@ -551,10 +560,13 @@ class DunningService:
     async def _open_principals_now(self, notice: DunningNotice, scope_context, rows: list[dict]):
         """The open principal every position of the notice's lease holds now, by item identity (#973).
 
-        A scoped draft reads the period of its scope context, an unscoped one stores none and reads the complete
-        calendar years of its items (a surplus is set off within a calendar year, so the years are what decides the
-        Ist of a month; an edge month a draft cut shows whole). Always as of the draft's issue date, which is the
-        reference date the draft was made with. A refusal of the read is told by its structure, never by its sentence:
+        The statement is the one the draft was made with: the same call over the same period, scope and date. A scoped
+        draft reads the period of its scope context, an unscoped one the period it stored (`period_start`, `period_end`,
+        #1070), so a month the period cut is the day-accurate Soll the draft froze. A draft made before the period was
+        stored reads the complete calendar years of its items (a surplus is set off within a calendar year, so the years
+        are what decides the Ist of a month; an edge month such a draft cut shows whole, which is why it is told to choose
+        whole months). Always as of the draft's issue date, which is the reference date the draft was made with. A
+        refusal of the read is told by its structure, never by its sentence:
         a code that names unclassified inputs is passed on as it is; any other refusal of an unscoped draft cannot be
         undone by an assignment, the draft is made anew; any other refusal of a scoped one leaves the paid amounts
         unknown until what it forbids is done.
@@ -564,6 +576,8 @@ class DunningService:
             raise self._unscoped_draft_unreadable()
         if scope_context is not None:
             start, end, scope_id = scope_context.period_start, scope_context.period_end, scope_context.scope_id
+        elif notice.period_start is not None:
+            start, end, scope_id = notice.period_start, notice.period_end, None
         else:
             years = [row["period_year"] or (date.fromisoformat(row["due_date"]).year if row.get("due_date")
                                             else notice.issue_date.year) for row in rows]
@@ -588,7 +602,8 @@ class DunningService:
         booked payments of the notice's property (the one its first item stores, or the accounting scope's), kept for
         the period, with a Storno or a reversed booking counting nothing and a refund counting negative. A scoped draft
         reads the period of its scope context and only the payments of that scope, an unscoped one the period it stored
-        (`_unscoped_period`), both through `_scope_payments_to_period`, the selection the draft was made with. A refusal
+        (`_unscoped_period`, the columns `period_start` and `period_end`), both through `_scope_payments_to_period`, the
+        selection the draft was made with. A refusal
         of the read is told by its structure, never by its sentence, as for a tenant draft: a code that names
         unclassified inputs is passed on as it is; any other refusal of an unscoped draft cannot be undone by an
         assignment, the draft is made anew; any other refusal of a scoped one leaves the paid amounts unknown until what
@@ -627,18 +642,18 @@ class DunningService:
         return open_principal_by_item(statement.open_items)
 
     def _unscoped_period(self, notice: DunningNotice, items: list[OverdueItem]) -> tuple[date, date]:
-        """The period an owner draft without an accounting scope was made for: the one it stored (#1065).
+        """The period an owner draft without an accounting scope was made for: the one it stored (#1065, #1070).
 
         The draft read the owner's payments through `_scope_payments_to_period` with that period, so the issue reads them
-        through the same function with the same dates. A draft made before the period was stored has none: its items with
+        through the same function with the same dates. The columns hold both dates or none (a CHECK), so a half or a
+        reversed period cannot reach this reader. A draft made before the period was stored has none: its items with
         a year are read over the complete calendar years of those items (a payment with a year is kept by its year alone,
         and a year outside them reaches none of the items), but an item without a year says nothing about the value dates
         of the payments the draft read, so such a draft cannot be read again and is made anew, like any draft whose read is
         refused for good.
         """
-        stored = notice.included_items[0].get(PERIOD_SOURCE_KEY)
-        if stored:
-            return date.fromisoformat(stored["start"]), date.fromisoformat(stored["end"])
+        if notice.period_start is not None:
+            return notice.period_start, notice.period_end
         if not all(item.period_year for item in items):
             raise self._unscoped_draft_unreadable()
         years = [item.period_year for item in items]
@@ -666,8 +681,8 @@ class DunningService:
         """The refusal of a draft that demands another amount than its account holds open: names both.
 
         The sentence says only what is always true: the draft and the account disagree. It does not say that anything
-        changed since the draft was made, because a tenant draft without an Abrechnungskreis that cut a month
-        disagrees from the start (#973). A credit (an overpaid item) is named as the negative open amount it is.
+        changed since the draft was made, because a tenant draft made before its period was stored (#1070) that cut a
+        month disagrees from the start (#973). A credit (an overpaid item) is named as the negative open amount it is.
         """
         return HTTPException(409, {"code": "dunning_principal_changed", "message":
             f"Die Mahnung stimmt nicht mit dem {account} überein: Sie fordert für "
