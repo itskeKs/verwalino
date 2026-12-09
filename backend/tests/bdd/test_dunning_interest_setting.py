@@ -44,7 +44,7 @@ def owner_with_hausgeld(world, period_data_cleanup, monthly):
     world.run(attest_fixture(world.actor, "economic_plan", plan["id"], inputs))
     answer = world.act("POST", f"/api/economic-plans/{plan['id']}/finalize", json=inputs)
     assert answer.status_code == 200, world.describe_response()
-    world.data["hausgeld"] = {"owner": owner, "plan": plan["id"]}
+    world.data["hausgeld"] = {"owner": owner, "unit": unit["id"], "plan": plan["id"]}
 
 
 @when("the manager creates a notice for January 2026 as of 1 March 2026")
@@ -61,7 +61,7 @@ def create_tenant_notice(world):
 def create_owner_notice(world):
     hausgeld = world.data["hausgeld"]
     response = world.act("POST", "/api/dunning/owner", json={
-        "owner_profile_id": hausgeld["owner"]["id"], "economic_plan_id": hausgeld["plan"],
+        "unit_id": hausgeld["unit"], "economic_plan_id": hausgeld["plan"],
         "period_start": "2026-01-01", "period_end": "2026-01-31", "reference_date": "2026-03-01"})
     assert response.status_code == 201, world.describe_response()
     world.data["notice"] = response.json()

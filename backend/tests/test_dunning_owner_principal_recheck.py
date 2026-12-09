@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.rbac import ScopeCapability
 from app.models.dunning_notice import DunningNotice
-from app.repositories.payment_repo import PaymentRepository
+from app.services.payment_service import PaymentService
 from app.services import dunning_service
 from app.services.authorization_service import AuthorizationService
 from app.services.dunning_pdf import build_dunning_html
@@ -88,7 +88,7 @@ FEBRUARY_TO_MARCH = ('2025-02-01', '2025-03-31')  # the items: February and Marc
 
 async def prepare(api, ids, *, period=FEBRUARY_TO_MARCH, reference='2026-01-15'):
     response = await api.post('/api/dunning/owner', json={
-        'owner_profile_id': str(ids['profile']), 'economic_plan_id': str(ids['plan']),
+        'unit_id': str(ids['unit']), 'economic_plan_id': str(ids['plan']),
         'accounting_scope_id': str(ids['scope']), 'period_start': period[0], 'period_end': period[1],
         'reference_date': reference})
     assert response.status_code == 201, response.text
@@ -215,7 +215,7 @@ async def test_a_draft_is_issued_only_while_the_paid_amounts_it_was_made_with_st
         # The draft made again demands what is owed now, and issues; with nothing overdue left there is none.
         if case['again'] is None:
             nothing = await api.post('/api/dunning/owner', json={
-                'owner_profile_id': str(ids['profile']), 'economic_plan_id': str(ids['plan']),
+                'unit_id': str(ids['unit']), 'economic_plan_id': str(ids['plan']),
                 'accounting_scope_id': str(ids['scope']), 'period_start': FEBRUARY_TO_MARCH[0],
                 'period_end': FEBRUARY_TO_MARCH[1], 'reference_date': '2026-01-15'})
             assert (nothing.status_code, nothing.json()['detail']) == (422, NO_OVERDUE)
@@ -318,7 +318,7 @@ async def test_whatever_refusal_the_ledger_gives_a_scoped_owner_draft_is_told_by
     async with client(ids) as api:
         draft = await prepare(api, ids)
         with monkeypatch.context() as patch:
-            patch.setattr(PaymentRepository, 'list_for_owner', refusing(refusal))
+            patch.setattr(PaymentService, 'unit_account', refusing(refusal))
             assert await refusal_of(api, draft, code) == sentence
         await untouched(api, draft)
 
@@ -466,7 +466,7 @@ MARCH = {'period_start': '2026-03-01', 'period_end': '2026-03-31', 'reference_da
 async def unscoped_draft(api, w, **overrides):
     """A draft for the Hausgeld of March 2026: 4800.00 a year, 400.00 a month, due on the 6th."""
     response = await api.post('/api/dunning/owner', json={
-        'owner_profile_id': w['seller'], 'economic_plan_id': w['plan'], **MARCH, **overrides})
+        'unit_id': w['unit'], 'economic_plan_id': w['plan'], **MARCH, **overrides})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -498,7 +498,7 @@ async def test_a_payment_after_the_draft_refuses_the_issue_of_an_owner_without_a
         assert await refused(api, draft, MOVED) == moved_sentence(f'{HAUSGELD} 03/2026', '400,00', now)
         if again is None:
             nothing = await api.post('/api/dunning/owner', json={
-                'owner_profile_id': w['seller'], 'economic_plan_id': w['plan'], **MARCH})
+                'unit_id': w['unit'], 'economic_plan_id': w['plan'], **MARCH})
             assert (nothing.status_code, nothing.json()['detail']) == (422, NO_OVERDUE)
             return
         fresh = await unscoped_draft(api, w)
@@ -554,21 +554,9 @@ async def test_whatever_refusal_the_ledger_gives_an_unscoped_owner_draft_is_told
     async with ownership_client(w) as api:
         draft = await unscoped_draft(api, w)
         with monkeypatch.context() as patch:
-            patch.setattr(PaymentRepository, 'list_for_owner', refusing(refusal))
+            patch.setattr(PaymentService, 'unit_account', refusing(refusal))
             assert await refusal_of(api, draft, code) == sentence
         await untouched(api, draft)
-
-
-async def test_an_unscoped_owner_draft_that_names_no_property_cannot_say_whose_payments_to_read(unscoped):
-    """A draft made before a notice stored its property: no scope and no property, so it is made anew (never zero)."""
-    w = unscoped
-    async with ownership_client(w) as api:
-        draft = await unscoped_draft(api, w)
-        stored = await _count(w, "SELECT included_items->0->>'_dunning_property_id' FROM dunning_notice WHERE id=:id", {'id': uuid.UUID(draft['id'])})
-        assert stored == w['property']
-        await mutate(text("UPDATE dunning_notice SET included_items = jsonb_set(included_items,'{0}',(included_items->0) - '_dunning_property_id') WHERE id=:id"),
-                     {'id': uuid.UUID(draft['id'])})
-        assert await refused(api, draft, SCOPE_REQUIRED) == UNSCOPED_DRAFT_UNREADABLE
 
 
 # --- an owner without an accounting scope: payments without a year (#1065, review round 1) -----------------------------
@@ -792,8 +780,6 @@ async def test_a_draft_that_carried_the_period_key_before_the_upgrade_is_issued_
             engine.dispose()
         assert await _count(w, 'SELECT period_start::text || period_end::text FROM dunning_notice WHERE id=:id', row) == '2026-03-012026-03-31'
         assert await _count(w, "SELECT included_items->0 ? '_dunning_period' FROM dunning_notice WHERE id=:id", row) is False
-        # The rest of the first item stays, the link to the property included.
-        assert await _count(w, "SELECT included_items->0->>'_dunning_property_id' FROM dunning_notice WHERE id=:id", row) == w['property']
         issued = await issue(api, draft)
         assert (issued['principal_amount'], issued['included_items']) == ('450.00', draft['included_items'])
 
@@ -842,6 +828,9 @@ async def test_the_downgrade_writes_the_period_of_an_owner_draft_back_as_the_key
             point = connection.begin_nested()
             try:
                 connection.execute(text('CREATE TEMP TABLE dunning_0228_fixture AS SELECT * FROM dunning_notice WHERE id=:id'), row)
+                # 0228 knows owner drafts: the draft of the unit is turned into the one of the owner the 0227 code made.
+                connection.execute(text('UPDATE dunning_0228_fixture SET unit_id=NULL, owner_profile_id=CAST(:owner AS uuid)'),
+                                   {'owner': w['seller']})
                 connection.execute(text('TRUNCATE public.dunning_notice CASCADE'))
                 connection.execute(text('INSERT INTO dunning_notice SELECT * FROM dunning_0228_fixture'))
                 connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))

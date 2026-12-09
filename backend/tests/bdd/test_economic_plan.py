@@ -189,17 +189,26 @@ def installment_due(world, month, due):
     assert item['due_date'] == due
 
 
-@when(parsers.parse('the manager creates an owner notice for the buyer as of {cutoff}'))
-def buyer_notice(world, cutoff):
+@when(parsers.parse('the manager creates an owner notice for the unit from {first} to {last} as of {cutoff}'))
+def unit_notice(world, first, last, cutoff):
     data = world.data['hausgeld']
-    answer = world.act('POST', '/api/dunning/owner', json={
-        'period_start': '2026-01-01', 'period_end': '2026-12-31', 'owner_profile_id': data['buyer']['id'],
+    world.act('POST', '/api/dunning/owner', json={
+        'period_start': first, 'period_end': last, 'unit_id': data['unit']['id'],
         'economic_plan_id': data['plan']['id'], 'reference_date': cutoff})
-    assert answer.status_code == 201, world.describe_response()
+
+
+@then(parsers.parse('the notice is refused because the owners changed on {day}'))
+def owners_changed(world, day):
+    assert world.response.status_code == 422, world.describe_response()
+    detail = world.response.json()['detail']
+    assert detail == {'code': 'dunning_unit_owners_changed', 'message': (
+        f"Im gewählten Zeitraum wechselten die Eigentümer der Einheit {world.data['hausgeld']['unit']['number']} am {day}. "
+        'Bitte wählen Sie einen Zeitraum davor oder danach.')}, detail
 
 
 @then(parsers.parse('the notice lists {first} to {last} and demands {total:d} euros'))
 def notice_lists_months(world, first, last, total):
+    assert world.response.status_code == 201, world.describe_response()
     notice = world.response.json()
     assert [item['period_month'] for item in notice['included_items']] == list(range(MONTHS[first], MONTHS[last] + 1))
     assert notice['principal_amount'] == f'{total}.00'
@@ -286,7 +295,7 @@ def due_now(world, due):
 def owner_notice(world, month, cutoff, due):
     data = world.data['hausgeld']
     answer = world.act('POST', '/api/dunning/owner', json={**month_params(month),
-        'owner_profile_id': data['owner']['id'], 'economic_plan_id': data['plan']['id'],
+        'unit_id': data['unit']['id'], 'economic_plan_id': data['plan']['id'],
         'reference_date': cutoff})
     assert answer.status_code == 201, world.describe_response()
     notice = answer.json()

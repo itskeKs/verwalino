@@ -68,7 +68,8 @@ from app.engine.types import (
 )
 from app.engine.vermoegensbericht import AssetReportResult, build_vermoegensbericht
 from app.engine.weg import (
-    WegCostCapError, WegLevyOwnerError, WegShareSumError, WegValidationError, compute_weg_jahresabrechnung,
+    WegCostCapError, WegLevyOwnerError, WegOwnerOverlapError, WegShareSumError, WegSoleOwnerShareError,
+    WegValidationError, compute_weg_jahresabrechnung,
 )
 from app.models.audit_event import AuditEvent
 from app.services.financial_scope_service import FinancialScopeService
@@ -124,6 +125,48 @@ def _share_sum_refusal(exc: WegShareSumError) -> dict:
             f'{exc.span_start:%d.%m.%Y} bis {exc.span_end:%d.%m.%Y} zusammen {total.replace(".", ",")} '
             f'statt 1 oder 100. Bitte korrigieren Sie die MEA-Anteile mit „Korrigieren“ in der '
             f'Eigentümer-Historie der Einheit und berechnen Sie die Abrechnung erneut.'),
+    }
+
+
+def _sole_owner_share_refusal(exc: WegSoleOwnerShareError, owner_name: str) -> dict:
+    """The structured 422 of a unit whose only owner on the key date has a share that is neither empty, 1 nor 100 (#747).
+
+    The unit would be charged to that owner whole, which a stale share (a co-owner list with a gap, a buy-out) does not
+    say; the statement names the unit, the owner and the period and leaves the decision to the manager.
+    """
+    share = format(exc.mea_share.normalize(), 'f').replace('.', ',')
+    return {
+        'code': 'weg_sole_owner_share_mismatch',
+        'unit_id': str(exc.unit_id), 'unit_number': exc.unit_number, 'owner_profile_id': str(exc.owner_profile_id),
+        'span_start': exc.span_start.isoformat(), 'span_end': exc.span_end.isoformat(),
+        'mea_share': str(exc.mea_share),
+        'message': (
+            f'Laut Eigentümer-Historie ist {owner_name} vom {exc.span_start:%d.%m.%Y} bis zum Stichtag '
+            f'{exc.span_end:%d.%m.%Y} der einzige Eigentümer von Einheit {exc.unit_number}, der MEA-Anteil ist aber '
+            f'mit {share} eingetragen statt leer, 1 oder 100. Damit trüge {owner_name} die ganze Einheit. Bitte prüfen '
+            f'Sie die Eigentümer-Historie der Einheit: Tragen Sie einen fehlenden Miteigentümer ein, oder beenden Sie '
+            f'den Eintrag von {owner_name} am Tag vor dem Wechsel und tragen Sie {owner_name} ab dem Wechsel ohne Anteil '
+            f'oder mit 100 neu ein; war der Anteil von Anfang an falsch, korrigieren Sie ihn mit „Korrigieren“. '
+            f'Berechnen Sie die Abrechnung danach erneut.'),
+    }
+
+
+def _owner_overlap_refusal(exc: WegOwnerOverlapError, owner_name: str) -> dict:
+    """The structured 422 of a unit whose ownership history holds one owner twice on the same days (#747).
+
+    The database refuses such rows, so this only guards input that bypassed it; the statement names the unit, the
+    owner and the days instead of reporting a co-ownership that does not exist.
+    """
+    return {
+        'code': 'weg_owner_rows_overlap',
+        'unit_id': str(exc.unit_id), 'unit_number': exc.unit_number, 'owner_profile_id': str(exc.owner_profile_id),
+        'period_start': exc.period_start.isoformat(), 'period_end': exc.period_end.isoformat(),
+        'message': (
+            f'Laut Eigentümer-Historie ist {owner_name} für Einheit {exc.unit_number} vom {exc.period_start:%d.%m.%Y} '
+            f'bis {exc.period_end:%d.%m.%Y} mehrfach zugleich eingetragen. Ein Eigentümer kann '
+            f'eine Einheit an einem Tag nur einmal besitzen, deshalb kann die Abrechnung nicht berechnet werden. Bitte '
+            f'korrigieren Sie die Einträge in der Eigentümer-Historie der Einheit und berechnen Sie die Abrechnung '
+            f'erneut.'),
     }
 
 
@@ -703,9 +746,24 @@ class WegSettlementService:
             raise HTTPException(status_code=422, detail=_levy_owner_refusal(exc)) from exc
         except WegCostCapError as exc:
             raise HTTPException(status_code=422, detail=_cost_cap_refusal(exc)) from exc
+        except WegSoleOwnerShareError as exc:
+            raise HTTPException(
+                status_code=422, detail=_sole_owner_share_refusal(exc, await self._owner_name(run, exc.owner_profile_id))
+            ) from exc
+        except WegOwnerOverlapError as exc:
+            raise HTTPException(
+                status_code=422, detail=_owner_overlap_refusal(exc, await self._owner_name(run, exc.owner_profile_id))
+            ) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
             raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht möglich: {exc}")
         return inp, result
+
+    async def _owner_name(self, run: SettlementRun, owner_id: uuid.UUID) -> str:
+        """The name of an owner of the statement's property for a refusal, 'der Eigentümer' when it has none."""
+        for owner, person in await self._runs.owner_profiles_for_property(run.property_id):
+            if owner.id == owner_id and person is not None:
+                return ' '.join(part for part in (person.first_name, person.last_name) if part) or 'der Eigentümer'
+        return 'der Eigentümer'
 
     def _plan_reserve_per_owner(self, rows: list[dict]) -> tuple[OwnerAdvanceInput, ...]:
         """Sum canonical reserve plan rows without another owner distribution (#401).

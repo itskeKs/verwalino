@@ -1036,6 +1036,21 @@ def tenant_refund_buckets(
     }
 
 
+def tenant_reversal_buckets(payments: list[PaymentInput]) -> set[tuple[int, int | None]]:
+    """Find the buckets of tenant advances that were reversed, an advance or a refund alike.
+
+    A reversed payment and its Storno both drop out of the booked advances (`AdvanceFilter.matches`), so a bucket
+    shows no sign of the reversal afterwards; this reads the rows before that filter. A Storno cannot itself be
+    reversed, so a corrected booking is a new payment and a chain of corrections marks its bucket once, however long it
+    is. Whether a reversal came before or after a statement froze its month cannot be told from the rows.
+    """
+    return {
+        (p.period_year, p.period_month) for p in payments
+        if p.payment_type in _TENANT_ADVANCE_TYPES and p.period_year is not None and p.is_booked
+        and (p.is_reversed or p.is_reversal)
+    }
+
+
 def derive_advance_credits_for_period(
     payments: list[PaymentInput],
     filt: AdvanceFilter,

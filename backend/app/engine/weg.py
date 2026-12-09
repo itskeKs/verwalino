@@ -115,6 +115,56 @@ class WegShareSumError(WegValidationError):
         )
 
 
+class WegSoleOwnerShareError(WegValidationError):
+    """The only owner of a unit on the key date has a MEA-Anteil that is neither empty, 1 nor 100 (#747).
+
+    A sole owner bears the whole unit (weight 1, whatever the share says) in every span but the one that
+    holds the key date, where the unit's amount is decided: a stored 50 there is a co-owner list with a gap
+    or a buy-out that left a stale share, and charging the whole unit to the one owner left may be wrong.
+    Structured so the service answers with a code and the names, never by parsing the message: the unit,
+    the owner, the span of the settlement period in which the owner is alone and the stored share.
+    """
+
+    def __init__(
+        self, unit_id: uuid.UUID, unit_number: str, owner_profile_id: uuid.UUID, span_start: date,
+        span_end: date, mea_share: Decimal,
+    ) -> None:
+        self.unit_id = unit_id
+        self.unit_number = unit_number
+        self.owner_profile_id = owner_profile_id
+        self.span_start = span_start
+        self.span_end = span_end
+        self.mea_share = mea_share
+        super().__init__(
+            f"Owner {owner_profile_id} is the only owner of unit {unit_number} ({unit_id}) on "
+            f"[{span_start}..{span_end}], which holds the key date, but has mea_share {mea_share}, "
+            f"neither empty, 1 nor 100 (escalate, #747)."
+        )
+
+
+class WegOwnerOverlapError(WegValidationError):
+    """One owner holds the same unit in two ownership rows on the same days (#747).
+
+    The database refuses it (excl_ownership_no_overlap), so only input that bypassed it gets here. It is
+    no co-ownership, and the co-ownership errors would describe it wrongly. Structured for the service:
+    the unit, the owner and the days on which the owner's rows overlap.
+    """
+
+    def __init__(
+        self, unit_id: uuid.UUID, unit_number: str, owner_profile_id: uuid.UUID, period_start: date,
+        period_end: date,
+    ) -> None:
+        self.unit_id = unit_id
+        self.unit_number = unit_number
+        self.owner_profile_id = owner_profile_id
+        self.period_start = period_start
+        self.period_end = period_end
+        super().__init__(
+            f"Owner {owner_profile_id} holds unit {unit_number} ({unit_id}) in more than one ownership row on "
+            f"[{period_start}..{period_end}] (escalate, #747)."
+        )
+
+
 class WegCostCapError(WegValidationError):
     """A cost charged in the period exceeds what finalized statements left of it (#903).
 
@@ -285,20 +335,38 @@ class _OwnerSpan:
     share_sum: Decimal | None
 
 
+def _require_one_row_per_owner(unit: UnitInput, slices: list[OwnerCoverPeriod], active: list[int]) -> None:
+    """Refuse an owner who holds the unit in two of the rows active on the same days (#747).
+
+    The days named are those on which all of the owner's rows active in the span overlap.
+    """
+    rows: dict[uuid.UUID, list[OwnerCoverPeriod]] = {}
+    for i in active:
+        rows.setdefault(slices[i].owner_profile_id, []).append(slices[i])
+    for owner, held in rows.items():
+        if len(held) > 1:
+            raise WegOwnerOverlapError(
+                unit.id, unit.number, owner, max(r.start for r in held), min(r.end for r in held)
+            )
+
+
 def _unit_owner_spans(unit: UnitInput, slices: list[OwnerCoverPeriod]) -> list[_OwnerSpan]:
     """Split a unit's owner cover at every ownership boundary (m4 §4.3 stage 2, #404).
 
-    On each span a SOLE owner bears the whole unit share (weight 1, whatever mea_share says).
+    On each span a SOLE owner bears the whole unit share (weight 1, whatever mea_share says; the
+    share of the owner of the key date is checked by _require_key_date_sole_owner_share).
     CO-OWNERS bear mea_share / (sum of the mea_share of the owners active on the same days),
     so the share is a ratio of any scale. A missing or non-positive mea_share of a co-owner is
     escalated ([F4-7], m4 section 4.3). Whether the shares add up to 1 or 100 is a separate
-    check (_require_share_sums).
+    check (_require_share_sums). One owner in two rows on the same days is no co-ownership and is
+    refused first (WegOwnerOverlapError, #747).
     """
     bounds = sorted({s.start for s in slices} | {s.end + timedelta(days=1) for s in slices})
     spans: list[_OwnerSpan] = []
     for lo, after in zip(bounds, bounds[1:]):
         hi = after - timedelta(days=1)
         active = [i for i, s in enumerate(slices) if s.start <= lo and hi <= s.end]
+        _require_one_row_per_owner(unit, slices, active)
         if len(active) == 1:
             spans.append(_OwnerSpan(lo, hi, {active[0]: Fraction(1)}, None))
             continue
@@ -349,6 +417,28 @@ def _require_share_sums(unit: UnitInput, spans: list[_OwnerSpan]) -> None:
             continue
         if not share_sum_is_accepted(span.share_sum, len(span.fractions)):
             raise WegShareSumError(unit.id, unit.number, span.start, span.end, span.share_sum)
+
+
+def _require_key_date_sole_owner_share(
+    unit: UnitInput, slices: list[OwnerCoverPeriod], spans: list[_OwnerSpan], key_date: date
+) -> None:
+    """Refuse a unit whose ONE owner on the key date has a MEA-Anteil neither empty, 1 nor 100 (#747).
+
+    A sole owner weighs 1 whatever the stored share says, and in every span but the one that holds the
+    key date nothing is charged to anybody (#899), so a gap in a co-owner list inside the year moves no
+    amount. On the key date the unit's amount is decided: a lone owner with a stored 50 is a co-owner
+    list with a gap or a buy-out with a stale share, and the engine cannot tell which, so it stops and
+    names the unit, the owner and the days (owner decision on #747, option B).
+    """
+    span = next((sp for sp in spans if sp.start <= key_date <= sp.end), None)
+    if span is None or span.share_sum is not None:  # no span: the recipients refuse; co-owners: summed
+        return
+    (index,) = span.fractions
+    owner = slices[index]
+    if owner.mea_share is not None and owner.mea_share not in SHARE_SUM_SCALES:
+        raise WegSoleOwnerShareError(
+            unit.id, unit.number, owner.owner_profile_id, span.start, span.end, owner.mea_share
+        )
 
 
 def _require_levy_owners(
@@ -588,6 +678,8 @@ def _key_date_recipients(
     on that day (the span of `_unit_owner_spans` holding the key date). The order is the cover's
     (start, owner id), so a cent that cannot be split goes to the same co-owner on every run. The
     fractions add up to exactly 1. The cover is gap-free (build_owner_cover), so a span holds the day.
+    The unit's amount is divided once among these owners, never row by row (#747): the cents of an
+    owner with several rows of the unit are those of one split.
     """
     span = next((sp for sp in spans if sp.start <= key_date <= sp.end), None)
     if span is None:
@@ -648,12 +740,14 @@ def compute_weg_jahresabrechnung(inp: WegSettlementInput) -> WegResult:
         raise WegValidationError(str(exc)) from exc
 
     # Split every unit's owner timeline at the ownership boundaries and refuse a unit whose
-    # co-owner shares do not add up (#404). Independent of the cost positions: the shares of
-    # the settlement period are wrong whichever days the costs fall on.
+    # co-owner shares do not add up (#404) or whose only owner on the key date has a share that
+    # says otherwise (#747). Independent of the cost positions: the shares of the settlement
+    # period are wrong whichever days the costs fall on.
     owner_spans: dict[uuid.UUID, list[_OwnerSpan]] = {}
     for unit in units:
         owner_spans[unit.id] = _unit_owner_spans(unit, owner_covers[unit.id])
         _require_share_sums(unit, owner_spans[unit.id])
+        _require_key_date_sole_owner_share(unit, owner_covers[unit.id], owner_spans[unit.id], key_date)
     _require_levy_owners(inp, units, owner_periods)
 
     # The owners of every unit on the key date (#899): they receive the unit's costs and its Spitze.
