@@ -519,8 +519,13 @@ def test_half_year_consumption_invoices_keep_their_own_cost_periods():
 def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
     """Guard new computations, with split keys added to the f3869e1 fixture set.
 
-    Since #637 the note of a credit balance reads „Guthaben (Mieter erhält zurück)“: 7 of the 963 records differ from
-    f3869e1 by that spelling and by nothing else (the old engine reproduces the former digest).
+    One cent moved with #1265 (exact cell weights), in seed 35 only: 3,073.30 by EINHEIT over three units, one of them
+    with two tenants, gives the cells 1,024.4333.., 595.0133.., 429.42 and 1,024.4333.. (vacancy); the floors leave one
+    cent and three remainders tie exactly at 1/3 of a cent. ADR-0005 gives the cent to the larger exact share, then the
+    earlier cell: the first tenant 1,024.44 (was 1,024.43), the second tenant of the next unit 595.01 (was 595.02),
+    where rounding noise in the time factor had decided the tie. The sum is the same.
+    Since #637 the note of a credit balance reads „Guthaben (Mieter erhält zurück)“: 7 of the 963 records carry it, and
+    with the former ASCII note the engine reproduces the digest of #1265 (497e1222...), so that spelling is the only difference.
     """
     import hashlib
     import json
@@ -530,7 +535,7 @@ def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
     assert len(records) == 963
     assert (
         hashlib.sha256(json.dumps(records).encode()).hexdigest()
-        == "cd5e399ff80869d9b04d527eaa253f51e3a7192833bdce7cec1893fb78aeb7df"
+        == "37fd34502e75c10acc68ca5bc91631c71c7bfabcd0e97f816e48b4dcd85ef10e"
     )
 
 
