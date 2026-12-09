@@ -231,6 +231,20 @@ the year before (the sentence of [#1117](#a-year-is-finalized-after-the-correcti
 Abrechnungskreis, of another period or of another property refuses nothing. A Vermögensbericht that was finalized before the
 correction draft existed is neither refused nor changed.
 
+## The Kontostand of a Vermögensbericht draft is shown again after a reload (#1155)
+
+„Vermögenswerte erfassen“ of a Vermögensbericht draft has one field „Kontostand · <Konto>“ per bank account of the property. What
+was saved with „Datengrundlage speichern“ comes back with the draft: after a reload each field shows the balance as saved, in
+German notation (12.345,67 saved reads „12.345,67“, 0,00 reads „0,00“, a negative balance „-250,00“). The draft answers with the
+Kontostand of the last saved Datengrundlage of that draft only (`saved_bank_balances` of `GET /api/weg-settlements/{id}`; a
+draft of another year or Abrechnungskreis keeps its own, a finalized report answers with none). An account with no saved
+balance stays empty (placeholder „Unbekannt“), never 0,00.
+
+Every account needs its Kontostand, also 0,00 for an empty account. „Berechnen“, „Finalisieren“ and „Datengrundlage speichern“
+send nothing while one is empty and name the account at its field: „Kontostand · Girokonto: Bitte den Kontostand zum Stichtag
+eingeben, bei einem leeren Konto 0,00.“ Only the Kontostand is returned with the draft; the other typed values of the form
+(Rücklage Anfangsbestand, Forderungen, Verbindlichkeiten) are still entered again after a reload (#606).
+
 ## The Hausgeld account of a unit: one claim, one account (#1125)
 
 Under the owner decision of 2026-12-01 the co-owners of a unit are one party: the unit owes its Hausgeld once, and
