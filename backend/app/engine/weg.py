@@ -428,7 +428,8 @@ def _require_key_date_sole_owner_share(
     key date nothing is charged to anybody (#899), so a gap in a co-owner list inside the year moves no
     amount. On the key date the unit's amount is decided: a lone owner with a stored 50 is a co-owner
     list with a gap or a buy-out with a stale share, and the engine cannot tell which, so it stops and
-    names the unit, the owner and the days (owner decision on #747, option B).
+    names the unit, the owner and the days (owner decision on #747, option B). The day of a resolution
+    is checked the same way when the resolution is linked (spitze_recipients_on, #1219).
     """
     span = next((sp for sp in spans if sp.start <= key_date <= sp.end), None)
     if span is None or span.share_sum is not None:  # no span: the recipients refuse; co-owners: summed
@@ -704,7 +705,8 @@ def spitze_recipients_on(
     The rule of the key date (_key_date_recipients), applied to the day of the resolution instead: a
     sole owner bears the whole Spitze, co-owners their mea_share over the sum of the shares active on
     that day, the cents by largest remainder (ADR-0005) in the cover's order, and shares that add up to
-    neither 1 nor 100 are refused (#404). `owner_periods` is the unit's whole ownership history, also
+    neither 1 nor 100 are refused (#404), as is a sole owner of that day whose MEA-Anteil is neither empty,
+    1 nor 100 (#747, #1219). `owner_periods` is the unit's whole ownership history, also
     of days outside the settlement period; a day without an owner is refused (a unit is never owner-less).
     """
     try:
@@ -713,6 +715,7 @@ def spitze_recipients_on(
         raise WegValidationError(str(exc)) from exc
     spans = _unit_owner_spans(unit, cover)
     _require_share_sums(unit, spans)
+    _require_key_date_sole_owner_share(unit, cover, spans, day)
     recipients = _key_date_recipients(unit, cover, spans, day)
     return [UnitRecipient(owner_profile_id=owner_id, amount=share)
             for (owner_id, _fraction), share in zip(recipients, _split(spitze, recipients))]

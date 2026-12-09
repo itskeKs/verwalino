@@ -135,6 +135,19 @@ Feature: WEG settlement and the owner's Hausgeld balance
     And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
     Then linking the resolution to their statement is refused with a German message and the statement is unchanged
 
+  # The owner of the day alone with a MEA-Anteil that is neither empty, 1 nor 100 is refused like on the key date of the
+  # statement (#747): a buyer entered with half a share would bear the whole Spitze (#1219).
+  Scenario: A sole owner with a stale share on the day of the resolution refuses the link until the share is corrected
+    Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs
+    When I finalize their sold unit's WEG annual settlement
+    And Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027 with a share of 50
+    And the owners' meeting on 20 April 2027 accepted the annual settlement 2026 of their unit
+    Then Clara's Einzelabrechnung shows no Abrechnungsspitze until the resolution is linked
+    And linking the resolution to their statement is refused naming Clara Roth, unit 1 and 20.04.2027 and the statement is unchanged
+    When I correct Clara's share of the unit to 100
+    And I link the accepted resolution of the meeting on 20 April 2027 to their statement
+    Then Clara receives the Abrechnungsspitze of unit 1 of 1500 euros on 20.04.2027 and Bernd and Anna receive none
+
   @browser
   Scenario: The statement page shows the owner on the day of the resolution at desktop width and on a 360 pixel phone
     Given Anna owns the whole unit until June and Bernd owns it from July with a 12000 euro plan and 13500 euro costs

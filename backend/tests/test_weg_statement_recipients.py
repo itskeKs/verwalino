@@ -406,6 +406,98 @@ async def test_a_day_without_an_owner_refuses_the_link_and_freezes_nothing(clien
     assert (await _link(api, w['run'], w['accepted'])).status_code == 200
 
 
+async def co_owned_statement(api, seed_data, *, costs='13500.00'):
+    """The statement 2026 of unit 1 (plan 12,000.00 EUR) finalized while Anna Alt and Carla Clever own it 50 / 50."""
+    w = await _single_unit_weg(api, seed_data, period_start='2026-01-01', period_end='2026-12-31', plan_year=2026,
+                               cost=costs, co_owner=True)
+    w['statement'] = await _finalize_single_run(api, w, [w['anna'], w['carla']])
+    w['run'] = w['statement']['id']
+    return w
+
+
+async def ownership_rows(api, w):
+    return {row['owner_profile_id']: row for row in (await api.get('/api/ownership', params={'unit_id': w['unit']})).json()}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('costs,spitze', [('13500.00', '1500.00'), ('10800.00', '-1200.00')])
+async def test_a_sole_owner_of_the_day_with_a_stale_share_refuses_the_link_until_it_is_corrected(
+        client_a_admin, seed_data, migrator_session, costs, spitze):
+    api = client_a_admin
+    # Plan 12,000.00 EUR: costs 13,500.00 give a Spitze of +1,500.00, costs 10,800.00 one of -1,200.00 (a credit).
+    w = await co_owned_statement(api, seed_data, costs=costs)
+    # Carla's entry ends on 28.02.2027 and nobody follows: on 15.03.2027 Anna is alone, with the 50 she was entered with.
+    carla = (await ownership_rows(api, w))[w['carla']]
+    assert (await api.patch(f"/api/ownership/{carla['id']}", json={'valid_to': '2027-02-28'})).status_code == 200
+    await resolve_on(api, w, '2027-03-15')
+    frozen = await _frozen(migrator_session, w['run'])
+    before = (await api.get(f"/api/weg-settlements/{w['run']}")).json()
+
+    response = await _link(api, w['run'], w['accepted'])
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert {k: v for k, v in detail.items() if k not in ('message', 'mea_share')} == {
+        'code': 'weg_sole_owner_share_mismatch', 'unit_id': w['unit'], 'unit_number': '1', 'owner_profile_id': w['anna'],
+        'span_start': '2027-03-15', 'span_end': '2027-03-15'}
+    assert Decimal(detail['mea_share']) == Decimal('50')
+    for named in ('Anna Alt', 'Einheit 1', '15.03.2027', 'statt leer, 1 oder 100', 'Ordnen Sie den Beschluss danach zu'):
+        assert named in detail['message'], named
+    # Nothing is linked or frozen, the statement is as finalization left it.
+    assert (await api.get(f"/api/weg-settlements/{w['run']}")).json() == before
+    assert before['resolution_id'] is None and await recipients_of(migrator_session, w['run']) == []
+    assert (await migrator_session.scalar(text('SELECT count(*) FROM settlement_run_resolution WHERE settlement_run_id=:r'),
+                                          {'r': w['run']})) == 0
+    assert await _frozen(migrator_session, w['run']) == frozen
+
+    # Anna's share is corrected (the stale row is superseded and no longer read): the same resolution links, whole Spitze to her.
+    anna = (await ownership_rows(api, w))[w['anna']]
+    corrected = await api.post(f"/api/ownership/{anna['id']}/correction", json={'valid_from': anna['valid_from'], 'mea_share': '100'})
+    assert corrected.status_code == 201, corrected.text
+    linked = await _link(api, w['run'], w['accepted'])
+    assert linked.status_code == 200, linked.text
+    assert (linked.json()['resolution_date'], results_of(linked.json())[w['anna']]['abrechnungsspitze']) == ('2027-03-15', spitze)
+    assert await recipients_of(migrator_session, w['run']) == [(w['unit'], w['anna'], 'Anna Alt', Decimal(spitze))]
+
+
+@pytest.mark.asyncio
+async def test_co_owner_shares_that_no_longer_add_up_on_the_day_refuse_the_link_with_their_sum(
+        client_a_admin, seed_data, migrator_session):
+    api = client_a_admin
+    w = await co_owned_statement(api, seed_data)
+    # Carla's 50 is corrected to 40 after the statement was finalized: 50 + 40 = 90 on the day of the resolution.
+    carla = (await ownership_rows(api, w))[w['carla']]
+    corrected = await api.post(f"/api/ownership/{carla['id']}/correction", json={'valid_from': carla['valid_from'], 'mea_share': '40'})
+    assert corrected.status_code == 201, corrected.text
+    await resolve_on(api, w, '2027-03-15')
+    response = await _link(api, w['run'], w['accepted'])
+    assert response.status_code == 422, response.text
+    message = response.json()['detail']
+    assert 'Einheit 1' in message and 'am 15.03.2027 zusammen 90 statt 1 oder 100' in message
+    assert await recipients_of(migrator_session, w['run']) == []
+
+
+@pytest.mark.asyncio
+async def test_a_stale_sole_owner_share_of_another_organizations_unit_with_the_same_number_is_never_read(
+        client_a_admin, client_b_admin, seed_data, migrator_session):
+    # Organization B's unit 1 has one owner with a stored 50 on 15.03.2027; organization A's unit 1 has Anna 50 / Carla 50.
+    b = client_b_admin
+    home = await b.post('/api/properties', json={'name': 'WEG Gegenüber', 'management_type': 'WEG', 'mea_denominator': 1000})
+    assert home.status_code == 201, home.text
+    unit = await b.post('/api/units', json={'property_id': home.json()['id'], 'number': '1', 'usage_type': 'WOHNUNG',
+                                            'mea': '1000', 'area': '100'})
+    assert unit.status_code == 201, unit.text
+    person = await b.post('/api/persons', json={'first_name': 'Berta', 'last_name': 'Fremd'})
+    owner = await b.post('/api/owner-profiles', json={'person_id': person.json()['id']})
+    assert (await b.post('/api/ownership', json={'unit_id': unit.json()['id'], 'owner_profile_id': owner.json()['id'],
+                                                 'valid_from': '2020-01-01', 'mea_share': '50'})).status_code == 201
+    api = client_a_admin
+    w = await co_owned_statement(api, seed_data)
+    await resolve_on(api, w, '2027-03-15')
+    linked = await _link(api, w['run'], w['accepted'])
+    assert linked.status_code == 200, linked.text
+    assert sorted(amount for *_, amount in await recipients_of(migrator_session, w['run'])) == [Decimal('750.00')] * 2
+
+
 @pytest.mark.asyncio
 async def test_co_owners_of_the_day_receive_their_shares_of_the_cent(client_a_admin, seed_data, migrator_session):
     api = client_a_admin
