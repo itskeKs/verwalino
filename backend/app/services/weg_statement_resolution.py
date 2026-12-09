@@ -25,7 +25,7 @@ from app.core.temporal import db_exclusive_to_engine_inclusive
 from app.engine.periods import owner_at
 from app.engine.rounding import DistributionError
 from app.engine.types import OwnerPeriodInput, UnitInput
-from app.engine.weg import WegShareSumError, WegValidationError, spitze_recipients_on
+from app.engine.weg import WegShareSumError, WegSoleOwnerShareError, WegValidationError, spitze_recipients_on
 from app.models.audit_event import AuditEvent
 from app.models.owners_meeting import OwnersMeeting
 from app.models.resolution import Resolution
@@ -63,6 +63,27 @@ async def resolution_recipients(db: AsyncSession, org_id: uuid.UUID,
     return found
 
 
+def _sole_owner_share_refusal(exc: WegSoleOwnerShareError, owner_name: str) -> dict:
+    """The structured 422 of a unit whose only owner on the day of the resolution has a share that is neither empty, 1 nor 100 (#1219).
+
+    The code and the fields are those of the statement's refusal of the key date (#747); the message names the day of the
+    resolution and the way on of this action: the statement is final, so the resolution is linked again afterwards.
+    """
+    share = format(exc.mea_share.normalize(), 'f').replace('.', ',')
+    return {
+        'code': 'weg_sole_owner_share_mismatch',
+        'unit_id': str(exc.unit_id), 'unit_number': exc.unit_number, 'owner_profile_id': str(exc.owner_profile_id),
+        'span_start': exc.span_start.isoformat(), 'span_end': exc.span_end.isoformat(), 'mea_share': str(exc.mea_share),
+        'message': (
+            f'Laut Eigentümer-Historie ist {owner_name} am {exc.span_start:%d.%m.%Y} der einzige Eigentümer von Einheit '
+            f'{exc.unit_number}, der MEA-Anteil ist aber mit {share} eingetragen statt leer, 1 oder 100. Damit erhielte '
+            f'{owner_name} die ganze Abrechnungsspitze der Einheit. Bitte prüfen Sie die Eigentümer-Historie der Einheit: '
+            f'Tragen Sie einen fehlenden Miteigentümer ein, oder beenden Sie den Eintrag von {owner_name} am Tag vor dem '
+            f'Wechsel und tragen Sie {owner_name} ab dem Wechsel ohne Anteil oder mit 100 neu ein; war der Anteil von '
+            f'Anfang an falsch, korrigieren Sie ihn mit „Korrigieren“. Ordnen Sie den Beschluss danach zu.'),
+    }
+
+
 class WegStatementResolutionService:
     def __init__(self, db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID):
         self.db, self.org, self.user = db, org_id, user_id
@@ -73,7 +94,8 @@ class WegStatementResolutionService:
         Read from the live ownership history, uncorrected rows only, once: what is frozen is what the owners' meeting
         resolved on, so a later ownership correction moves none of them. A statement of an engine before m4.14.0 has
         no Spitze per unit (``result.units``) and freezes none. A unit without an owner who has a name on that day
-        refuses the link, as does one whose co-owner shares add up to neither 1 nor 100.
+        refuses the link, as does one whose co-owner shares add up to neither 1 nor 100, and one whose only owner
+        of that day has a MEA-Anteil that is neither empty, 1 nor 100 (#1219).
         """
         entries = ((run.snapshot_payload or {}).get('result') or {}).get('units')
         if entries is None:
@@ -101,6 +123,8 @@ class WegStatementResolutionService:
                                          f'{day:%d.%m.%Y} zusammen {total} statt 1 oder 100. Bitte korrigieren Sie die '
                                          'MEA-Anteile mit „Korrigieren“ in der Eigentümer-Historie der Einheit und '
                                          'ordnen Sie den Beschluss danach zu.') from exc
+            except WegSoleOwnerShareError as exc:
+                raise HTTPException(422, _sole_owner_share_refusal(exc, names[exc.owner_profile_id])) from exc
             except (WegValidationError, DistributionError) as exc:
                 raise HTTPException(422, f'Die Abrechnungsspitze von Einheit {number} kann nicht zugeordnet werden: {exc}') from exc
             rows.extend(SettlementRunRecipient(

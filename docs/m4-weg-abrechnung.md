@@ -280,7 +280,16 @@ that day: the owner, the owner's name and the owner's cent-exact share of the un
 of it; co-owners by their shares of that day as ratios, cents by largest remainder in owner-id order, ADR-0005, the
 rule of #899's key date) in the table `settlement_run_recipient` (migration 0218). A unit without an owner who has a
 name on that day refuses the link (422, „Für Einheit 1 fehlt ein Eigentümer mit Namen am 20.04.2027. …“, nothing is
-frozen, the statement is unchanged), as does one whose co-owner shares add up to neither 1 nor 100. Example: Anna until
+frozen, the statement is unchanged), as does one whose co-owner shares add up to neither 1 nor 100, and one whose ONE
+owner on that day has a `mea_share` that is neither empty, 1 nor 100 (#1219): the key-date rule of #747 (§4.3.3) applied
+to the day of the resolution, because an owner left alone by a buy-out or a gap in the co-owner list with a stale
+share would receive the whole Spitze. The 422 carries the structured detail of §4.3.3 (`code:
+weg_sole_owner_share_mismatch`, `unit_id`, `unit_number`, `owner_profile_id`, `span_start` and `span_end`, both the day
+of the resolution, `mea_share`, `message`) with a message for the link, for example „Laut Eigentümer-Historie ist Anna
+Alt am 15.03.2027 der einzige Eigentümer von Einheit 1, der MEA-Anteil ist aber mit 50 eingetragen statt leer, 1 oder
+100. Damit erhielte Anna Alt die ganze Abrechnungsspitze der Einheit. … Ordnen Sie den Beschluss danach zu.“; only the
+owners of that day are looked at, a stale share of a former owner or of one who owns from the next day is not, and a
+corrected entry replaces its superseded row. Example: Anna until
 30.06.2026, Bernd from 01.07.2026, Clara from 01.03.2027, meeting on 20.04.2027, Spitze 1.500,00 EUR: Clara receives
 +1.500,00 EUR, Bernd and Anna none of it; a sale from 20.04.2027 gives it to Clara, a resolution on 15.02.2027 to Bernd,
 one dated before the period end to the owner of that day; 1.500,01 EUR between two equal co-owners is 750,01 and
@@ -1636,7 +1645,7 @@ its other calculation refusals; classification uses the code, never the text.
   from 01.08., Carla 50 all year) is accepted by the engine and moves no amount, because only the owners of the
   key date are charged (`m4.14.0`, #899); the product refuses such a history earlier, in the dated Hausgeld Soll
   of the frozen plan (a transfer must replace a previous owner, `hausgeld_ownership_invalid`, §5.3a, M6 §2.2).
-  **The one exception is the key date (#747, owner decision, option B):** a unit
+  **The one exception is the key date (#747, owner decision, option B; also the day of the resolution when it is linked, §2.2, #1219):** a unit
   whose ONE owner on the key date has a `mea_share` that is neither empty, 1 nor 100 refuses the calculation
   with HTTP 422 and the structured detail `code: weg_sole_owner_share_mismatch`, `unit_id`, `unit_number`,
   `owner_profile_id`, `span_start`, `span_end` (the days up to the key date on which the owner is alone),
