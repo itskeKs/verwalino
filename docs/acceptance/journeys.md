@@ -261,7 +261,9 @@ PDF name the applied premium (5 or 9 points) and that it follows from the unit's
 The [unit notice scenarios](../../features/dunning_owner_unit.feature) also make the notice of unit 2 of Bernd Brandt and
 Carla Brandt in the form at 1280 and 360 px („Einheit *“ lists the units of the chosen property, no „Eigentümer *“), read
 its draft (January and February, 80,00 €, „Bernd Brandt und Carla Brandt“), the list and the issued PDF, and read a notice
-made per owner before the unit decision under its one owner.
+made per owner before the unit decision under its one owner. With Carla Brandt at „Seeweg 2, 20095 Hamburg“ and Bernd Brandt
+at „Dachweg 1, 10115 Berlin“ (#1134) the same notice is made and issued, and its PDF holds two letters of level 1 and 80,00 €,
+one to each address, each naming both owners.
 The [organization settings scenarios](../../features/dunning_settings.feature) also verify
 the second-level fee and the residential and commercial premiums, and that the PDF and the notice
 data state the unit's usage as the rule. The

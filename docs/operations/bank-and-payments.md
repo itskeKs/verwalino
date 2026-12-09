@@ -315,9 +315,11 @@ single owner: the notice demands the unit's overdue months in full and is addres
 the one claim, and issuing a draft that such a payment settled is refused. Creation is refused, with the sentence in the
 form, when the owners of the unit changed inside the period („Im gewählten Zeitraum wechselten die Eigentümer der Einheit 2
 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ — make one notice for the period before and one for the
-period after), when the owners of a month are not known („Für 03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“) and
-while the owners live at different postal addresses („Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine
-Mahnung an verschiedene Anschriften ist noch nicht möglich.“). A draft made for one owner before this change cannot be
+period after) and when the owners of a month are not known („Für 03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“).
+Owners at different postal addresses get the one notice, and its PDF holds one copy of the letter per address (#1134): each copy
+is addressed to the owners who live there, shows only that address and names all owners in the salutation, with the same level,
+amounts and dates; an owner without a stored address gets a copy addressed by name alone. The PDF you download holds every copy;
+the PDF mailed to one owner holds only his. A draft made for one owner before this change cannot be
 issued („Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die
 Einheit neu an.“); discard it and make the notice for the unit. See [M4 §2.4c](../m4-weg-abrechnung.md#24c-owner-dunning-per-unit-1127).
 

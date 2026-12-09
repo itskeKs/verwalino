@@ -200,14 +200,12 @@ it("shows the sentence of a refused unit notice at creation and at issue verbati
   expect(await screen.findByRole("alert")).toHaveTextContent(changed);
   expect(screen.getByRole("combobox", { name: "Einheit *" })).toHaveValue("unit-2");
   cleanup();
-  const differ = "Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine Mahnung an verschiedene Anschriften ist noch nicht möglich.";
-  for (const [code, sentence] of [["dunning_unit_addresses_differ", differ], ["dunning_owner_draft_per_owner", "Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an."]]) {
-    vi.mocked(endpoints.getDunningNotice).mockResolvedValue({ ...notice, tenant_profile_id: null, unit_id: "unit-2", addressee: "Bernd Brandt und Carla Brandt" } as never);
-    vi.mocked(endpoints.issueDunningNotice).mockRejectedValue(new ApiError(409, sentence, code));
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: /ausgeben/i }));
-    expect(await screen.findByText(sentence)).toBeVisible();
-    cleanup();
-  }
+  const sentence = "Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.";
+  vi.mocked(endpoints.getDunningNotice).mockResolvedValue({ ...notice, tenant_profile_id: null, unit_id: "unit-2", addressee: "Bernd Brandt und Carla Brandt" } as never);
+  vi.mocked(endpoints.issueDunningNotice).mockRejectedValue(new ApiError(409, sentence, "dunning_owner_draft_per_owner"));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: /ausgeben/i }));
+  expect(await screen.findByText(sentence)).toBeVisible();
+  cleanup();
 });

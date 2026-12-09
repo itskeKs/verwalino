@@ -44,6 +44,32 @@ Feature: One owner notice per unit for all its owners
       | 1280  |
       | 360   |
 
+  Scenario: Owners at different postal addresses get one notice whose letter has one copy per address
+    # Owner decision of 2026-12-06 on #1051 (part K, #1134): one notice, one number of level and amounts, one PDF with a
+    # copy of the letter for each distinct postal address, each naming all owners.
+    Given Carla Brandt lives at "Seeweg 2, 20095 Hamburg" and Bernd Brandt at "Dachweg 1, 10115 Berlin"
+    When the manager creates a notice for unit 2 from 1 January to 31 March 2026 as of 15 April 2026
+    And the manager issues the notice
+    Then the notice is a level 1 reminder with 0.00 fee and 80.00 total
+    And the letter of the issued notice has two copies, each a level 1 reminder of 80,00 € naming "Bernd Brandt und Carla Brandt": one to "Dachweg 1, 10115 Berlin" and one to "Seeweg 2, 20095 Hamburg"
+
+  @browser
+  Scenario Outline: The manager makes the notice of unit 2 for owners at different postal addresses and reads both letters
+    # The user check of #1134 at both widths. VERWALINO_CAPTURE_DESIGN=1 writes the pictures of DESIGN.md;
+    # VERWALINO_CAPTURE_STATE=before on the previous code shows the refusal of the notice.
+    Given Carla Brandt lives at "Seeweg 2, 20095 Hamburg" and Bernd Brandt at "Dachweg 1, 10115 Berlin"
+    When the manager fills in the form of a notice for unit 2 from 1 January to 31 March 2026 as of 15 April 2026 at <width> px
+    And the manager creates the notice of the owners at different addresses in the form
+    Then the draft is addressed to "Bernd Brandt und Carla Brandt" and demands 80,00 € for January and February only
+    When the manager confirms "Mahnung ausgeben"
+    Then the list shows the notice under "Bernd Brandt und Carla Brandt" as issued at level 1
+    And the letter of the issued notice has two copies, each a level 1 reminder of 80,00 € naming "Bernd Brandt und Carla Brandt": one to "Dachweg 1, 10115 Berlin" and one to "Seeweg 2, 20095 Hamburg"
+
+    Examples:
+      | width |
+      | 1280  |
+      | 360   |
+
   @browser
   Scenario Outline: A notice that names one owner, made before the unit decision, is still read under its owner
     # Before the decision a notice was made per owner: Carla Brandt alone was asked for her former share of 20.00 euros
