@@ -80,6 +80,10 @@ async function readCorrectionChain(costId: string): Promise<CostEntry[]> {
   return items;
 }
 
+/** A read of the page: until it is answered it is `pending`, and a `failed` one is no answer either; the card never takes either for one. */
+type Read<T> = { state: "pending" } | { state: "failed" } | { state: "done"; value: T };
+const PENDING: Read<never> = { state: "pending" };
+
 /** The cost items whose receipts decide the card: where the current version of a replaced one may hang, or the open correction at the end of a confirmed chain. */
 function receiptCostIds(doc: Pick<InvoiceDocument, "status">, chain: CostEntry[] | null): string[] {
   if (doc.status === "superseded") return chain ? chain.map((item) => item.id) : [];
@@ -87,24 +91,50 @@ function receiptCostIds(doc: Pick<InvoiceDocument, "status">, chain: CostEntry[]
   return chain && chain[0].status === "confirmed" && last && !["confirmed", "rejected"].includes(last.status) ? [last.id] : [];
 }
 
+type Card = {
+  form: boolean;
+  target: string | null;
+  hint: { text: string; link?: { to: string; label: string } | null; role?: "status" | "alert" } | null;
+};
+
 /**
- * What the card „Neue Version hochladen“ says and where the upload goes: one rule for every state of the chain, the one the API
- * applies (`InvoiceDocumentService._correction_end`). `form` is false where no upload can succeed; `target` is the open correction
- * the upload carries (null: no target). `receipts` are the receipts on the items of `receiptCostIds`, null while unknown.
+ * What the card „Neue Version hochladen“ says and where the upload goes: the one place that decides it for every state of the
+ * chain, by the rule the API applies (`InvoiceDocumentService._correction_end`). `form` is false where no upload can succeed
+ * and while the state is not known; `target` is the open correction the upload carries (null: no target). `chain` is the read
+ * of the cost item and its corrections (null: the receipt has no cost item), `receipts` the read of the receipts on the items
+ * of `receiptCostIds` (null: none is needed). A read that is pending or failed establishes nothing: no sentence of a state,
+ * and an upload the API decides on and explains when it refuses.
  */
-function versionCard(doc: InvoiceDocument, chain: CostEntry[] | null, receipts: InvoiceDocument[] | null) {
-  const none = { form: true, target: null, hint: null };
+function versionCard(doc: InvoiceDocument, chain: Read<CostEntry[]> | null, receipts: Read<InvoiceDocument[]> | null): Card {
+  const plain: Card = { form: true, target: null, hint: null };
+  const loading: Card = { form: false, target: null, hint: { text: "Lade...", role: "status" } };
+  const unreadable = (target: string | null): Card => ({ form: true, target, hint: {
+    text: "Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. Beim Hochladen prüft das System, ob und wo die neue Version angehängt werden kann, und nennt andernfalls den Grund.",
+    role: "alert",
+  } });
   if (doc.status === "superseded") {
-    const current = receipts?.find((receipt) => receipt.status === "active" && receipt.chain_root_id === doc.chain_root_id);
+    const current = receipts?.state === "done" ? receipts.value.find((receipt) => receipt.status === "active" && receipt.chain_root_id === doc.chain_root_id) : undefined;
     return { form: false, target: null, hint: {
       text: "Diese Version des Belegs wurde ersetzt. Eine neue Version lässt sich nur an die aktuelle Version des Belegs hochladen. ",
       link: current ? { to: `/belege/${current.id}`, label: "Zur aktuellen Version" } : null,
     } };
   }
-  const last = chain?.[chain.length - 1];
-  // A cost item that is not confirmed is no concern of the card; a chain that cannot be read is left to the API's refusal.
-  if (!chain || !last || chain[0].status !== "confirmed") return none;
-  const corrections = chain.length - 1;
+  if (!chain) return plain;
+  if (chain.state === "pending") return loading;
+  if (chain.state === "failed") return unreadable(null);
+  const [first] = chain.value;
+  const last = chain.value[chain.value.length - 1];
+  if (!first || !last) return unreadable(null);
+  // A cost item that was rejected and never confirmed counts nowhere and takes no correction (`CostEntryService._correction_anchor`); the API refuses the version (`cost_correction_rejected`).
+  if (first.status === "rejected" && !first.counted_entry_id) {
+    return { form: false, target: null, hint: {
+      text: "Die Kostenposition dieses Belegs wurde verworfen und wird nicht gezählt. Eine neue Version des Belegs lässt sich daran nicht anhängen. Wird der Beleg noch gebraucht, muss er unter „Belege“ erneut hochgeladen und aus dem neuen Beleg eine neue Kostenposition erstellt werden. ",
+      link: { to: "/belege", label: "Zu den Belegen" },
+    } };
+  }
+  // Any other cost item that is not confirmed is no concern of the card.
+  if (first.status !== "confirmed") return plain;
+  const corrections = chain.value.length - 1;
   const frozenIntro = "Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). ";
   if (last.status === "confirmed") {
     return { form: false, target: null, hint: corrections === 0
@@ -118,8 +148,10 @@ function versionCard(doc: InvoiceDocument, chain: CostEntry[] | null, receipts: 
     } };
   }
   // The open end takes the new version unless another receipt hangs there already (the API refuses a second one: `cost_has_active_source`).
+  if (!receipts || receipts.state === "pending") return loading;
+  if (receipts.state === "failed") return unreadable(last.id);
   const single = corrections === 1;
-  const other = receipts?.find((receipt) => receipt.status === "active" && receipt.chain_root_id !== doc.chain_root_id);
+  const other = receipts.value.find((receipt) => receipt.status === "active" && receipt.chain_root_id !== doc.chain_root_id);
   if (other) {
     return { form: false, target: null, hint: {
       text: `${frozenIntro}An ${single ? "der Korrektur" : "der letzten Korrektur"} der Kostenposition hängt bereits ein anderer Beleg; die neue Version dieses Belegs kann dort nicht angehängt werden. Eine neue Version jenes Belegs lässt sich auf seiner Seite hochladen. `,
@@ -150,9 +182,9 @@ export function InvoiceDocumentDetailPage() {
   // Version upload: its refusal is shown beside the form, and the cost item decides where the new version goes
   const versionFileRef = useRef<HTMLInputElement>(null);
   const [versionError, setVersionError] = useState<string | null>(null);
-  const [costChain, setCostChain] = useState<CostEntry[] | null>(null);
-  // The receipts that hang on the cost items the card depends on (`receiptCostIds`), once read
-  const [chainReceipts, setChainReceipts] = useState<InvoiceDocument[] | null>(null);
+  const [costChain, setCostChain] = useState<{ key: string; read: Read<CostEntry[]> } | null>(null);
+  // The receipts that hang on the cost items the card depends on (`receiptCostIds`), by the ids they were read for
+  const [chainReceipts, setChainReceipts] = useState<{ key: string; read: Read<InvoiceDocument[]> } | null>(null);
 
   const costAttempt = useRef<{ payload: string; key: string } | null>(null);
 
@@ -205,23 +237,23 @@ export function InvoiceDocumentDetailPage() {
     if (!linkedCostId) return;
     let active = true;
     readCorrectionChain(linkedCostId)
-      .then((items) => { if (active) setCostChain(items); })
-      // Unreadable: the plain form stays, and the API's refusal explains what is needed.
-      .catch(() => { if (active) setCostChain(null); });
+      .then((items) => { if (active) setCostChain({ key: linkedCostId, read: { state: "done", value: items } }); })
+      .catch(() => { if (active) setCostChain({ key: linkedCostId, read: { state: "failed" } }); });
     return () => { active = false; };
   }, [linkedCostId]);
 
   // Which receipts hang on the items that matter: the current version of a replaced one, or the receipt of the open correction at the end.
-  const chain = costChain && costChain[0]?.id === linkedCostId ? costChain : null;
+  // A read that belongs to another cost item (the page moved on) counts as not yet answered.
+  const chainRead: Read<CostEntry[]> | null = !linkedCostId ? null : costChain?.key === linkedCostId ? costChain.read : PENDING;
+  const chain = chainRead?.state === "done" ? chainRead.value : null;
   const costIds = doc ? receiptCostIds(doc, chain).join(",") : "";
+  const receiptsRead: Read<InvoiceDocument[]> | null = !costIds ? null : chainReceipts?.key === costIds ? chainReceipts.read : PENDING;
   useEffect(() => {
-    setChainReceipts(null);
     if (!costIds) return;
     let active = true;
     Promise.all(costIds.split(",").map((id) => listInvoiceDocuments(id)))
-      .then((lists) => { if (active) setChainReceipts(lists.flat()); })
-      // Unreadable: the card goes without it, and the API's refusal explains.
-      .catch(() => { if (active) setChainReceipts(null); });
+      .then((lists) => { if (active) setChainReceipts({ key: costIds, read: { state: "done", value: lists.flat() } }); })
+      .catch(() => { if (active) setChainReceipts({ key: costIds, read: { state: "failed" } }); });
     return () => { active = false; };
   }, [costIds]);
 
@@ -352,7 +384,7 @@ export function InvoiceDocumentDetailPage() {
   const ext = doc.extraction_payload;
   const isReleased = doc.released_at !== null;
   // A confirmed cost item and its receipt are frozen: the card says where a new version can go (the API enforces the same rule).
-  const card = versionCard(doc, chain, chainReceipts);
+  const card = versionCard(doc, chainRead, receiptsRead);
 
   return (
     <div>
@@ -622,9 +654,11 @@ export function InvoiceDocumentDetailPage() {
         <h2>Neue Version hochladen</h2>
         {card.hint ? (
           <p
+            role={card.hint.role}
+            className={card.hint.role === "alert" ? "error-text" : undefined}
             style={{
               fontSize: "0.85rem",
-              color: "var(--text-muted)",
+              color: card.hint.role === "alert" ? undefined : "var(--text-muted)",
               marginBottom: "0.75rem",
             }}
           >

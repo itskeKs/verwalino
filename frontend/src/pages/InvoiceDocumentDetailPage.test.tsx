@@ -401,20 +401,27 @@ const refusal = { detail: { code: "cost_correction_required", message: "Die Kost
 /**
  * The receipt page of `doc-1`; `cost` is what the API answers for its cost item (null: the item cannot be read), `corrections`
  * the items after it in the chain (an item that is not listed cannot be read), `receipts` the receipt versions that hang on
- * a cost item by its id (an item that is not listed has none); the uploads and the requests are recorded.
+ * a cost item by its id (an item that is not listed has none); the uploads and the requests are recorded. `outage` leaves
+ * the read of the cost items or of the receipts unanswered (`pending`) or fails it (`failed`).
  */
 function openReceipt(document: InvoiceDocument, cost: object | null, answer: () => Response = () => json(receiptOf("cost-2", { id: "doc-2", version: 2 }), 201), corrections: object[] = [],
-  receipts: Record<string, InvoiceDocument[]> = {}) {
+  receipts: Record<string, InvoiceDocument[]> = {}, outage: { chain?: "pending" | "failed"; receipts?: "pending" | "failed" } = {}) {
+  const unanswered = () => new Promise<Response>(() => {});
   const uploads: FormData[] = [];
   const requested: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     requested.push(url);
     if (url === "/api/invoice-documents/doc-1/version") { uploads.push(init!.body as FormData); return answer(); }
     if (url === "/api/invoice-documents/doc-1") return json(document);
-    if (url.startsWith("/api/invoice-documents?cost_entry_id=")) return json(receipts[url.slice(url.indexOf("=") + 1)] ?? []);
+    if (url.startsWith("/api/invoice-documents?cost_entry_id=")) {
+      if (outage.receipts === "pending") return unanswered();
+      return outage.receipts === "failed" ? json({ detail: "Internal error" }, 500) : json(receipts[url.slice(url.indexOf("=") + 1)] ?? []);
+    }
     if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
     if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
     if (url.startsWith("/api/cost-entries/")) {
+      if (outage.chain === "pending") return unanswered();
+      if (outage.chain === "failed") return json({ detail: "Internal error" }, 500);
       const item = [cost, ...corrections].find((candidate) => candidate && `/api/cost-entries/${(candidate as { id: string }).id}` === url);
       return item ? json(item) : json({ detail: "Cost entry not found" }, 404);
     }
@@ -461,6 +468,8 @@ it.each([
   const { uploads, requested } = openReceipt(document, cost);
   const card = await versionCard();
   await waitFor(() => expect(requested.includes("/api/cost-entries/cost-1")).toBe(readsCost));
+  // The form is there once the cost item is known to need no target.
+  await within(card).findByLabelText("Datei der neuen Version");
   expect(within(card).queryByText(/Korrektur/)).not.toBeInTheDocument();
   chooseVersion();
   fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
@@ -513,6 +522,7 @@ it("keeps the plain form when a correction of the chain cannot be read", async (
   const [first] = chain("confirmed", "confirmed", "needs_review");
   const { uploads } = openReceipt(receiptOf("cost-1"), first);
   const card = await versionCard();
+  await within(card).findByLabelText("Datei der neuen Version");
   chooseVersion();
   expect(within(card).queryByText(/Korrektur/)).not.toBeInTheDocument();
   fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
@@ -611,4 +621,76 @@ it("asks for a file when none is chosen, sends nothing, and drops the request on
   fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
   await screen.findByText("Zweite Version geöffnet");
   expect(uploads).toHaveLength(1);
+});
+
+// ---- the card promises nothing before the state is known, and offers no form for a rejected cost item (issue #947, review round 1) ----
+
+const noPromise = (card: HTMLElement) => {
+  expect(within(card).queryByText(/wird an die|bestätigt und unveränderbar|hängt bereits/)).not.toBeInTheDocument();
+  expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+};
+const noForm = (card: HTMLElement) => {
+  expect(within(card).queryByRole("button", { name: "Version erstellen" })).not.toBeInTheDocument();
+  expect(within(card).queryByLabelText("Datei der neuen Version")).not.toBeInTheDocument();
+};
+const unreadable = "Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. Beim Hochladen prüft das System, ob und wo die neue Version angehängt werden kann, und nennt andernfalls den Grund.";
+
+it.each([
+  ["the cost items", { chain: "pending" as const }, undefined],
+  ["the receipts on the open correction", { receipts: "pending" as const }, chain("confirmed", "needs_review")],
+])("shows no form and promises no target while %s are being read", async (_name, outage, states) => {
+  const [first, ...later] = states ?? chain("confirmed");
+  const { uploads, requested } = openReceipt(receiptOf("cost-1"), first, undefined, later, {}, outage);
+  const card = await versionCard();
+  // The read in question has been asked for and stays unanswered.
+  await waitFor(() => expect(requested).toContain("chain" in outage ? "/api/cost-entries/cost-1" : "/api/invoice-documents?cost_entry_id=cost-2"));
+  noPromise(card);
+  noForm(card);
+  expect(await within(card).findByRole("status")).toHaveTextContent("Lade...");
+  expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+  expect(uploads).toHaveLength(0);
+});
+
+it("says that the cost items cannot be read, promises no target and leaves the refusal to the API", async () => {
+  const { uploads } = openReceipt(receiptOf("cost-1"), costItem("confirmed"), () => json(refusal, 409), [], {}, { chain: "failed" });
+  const card = await versionCard();
+  expect(await within(card).findByRole("alert")).toHaveTextContent(unreadable);
+  noPromise(card);
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await waitFor(() => expect(within(card).getAllByRole("alert")).toHaveLength(2));
+  expect(within(card).getAllByRole("alert")[1]).toHaveTextContent(refusal.detail.message);
+  expect(uploads[0].has("cost_entry_id")).toBe(false);
+});
+
+it("says that the receipts on the open correction cannot be read, promises no target and leaves the refusal to the API", async () => {
+  const [first, ...later] = chain("confirmed", "needs_review");
+  const active = { detail: { code: "cost_has_active_source", message: "An der Kostenposition hängt bereits ein Beleg. Eine neue Version kann nur an eine Kostenposition ohne Beleg angehängt werden." } };
+  const { uploads } = openReceipt(receiptOf("cost-1"), first, () => json(active, 409), later, { "cost-2": [otherReceipt("cost-2")] }, { receipts: "failed" });
+  const card = await versionCard();
+  expect(await within(card).findByRole("alert")).toHaveTextContent(unreadable);
+  noPromise(card);
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await waitFor(() => expect(within(card).getAllByRole("alert")).toHaveLength(2));
+  expect(within(card).getAllByRole("alert")[1]).toHaveTextContent(active.detail.message);
+  expect(uploads[0].get("cost_entry_id")).toBe("cost-2");
+});
+
+it("says that a rejected cost item that was never confirmed takes no new version, and what to do instead", async () => {
+  const { uploads, requested } = openReceipt(receiptOf("cost-1", { released_at: null }), costItem("rejected"));
+  const card = await versionCard();
+  expect(await within(card).findByText(/Die Kostenposition dieses Belegs wurde verworfen und wird nicht gezählt\. Eine neue Version des Belegs lässt sich daran nicht anhängen\..*erneut hochgeladen/s)).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Zu den Belegen" })).toHaveAttribute("href", "/belege");
+  expect(within(card).queryByText(/Korrektur|wird an die/)).not.toBeInTheDocument();
+  noForm(card);
+  expect(requested.filter((url) => url.startsWith("/api/invoice-documents?"))).toEqual([]);
+  expect(uploads).toHaveLength(0);
+});
+
+it("does not send the receipt of a rejected correction to be uploaded anew, for its cost item counts elsewhere", async () => {
+  openReceipt(receiptOf("cost-1"), costItem("rejected", { counted_entry_id: "cost-0" }));
+  const card = await versionCard();
+  await waitFor(() => expect(within(card).getByRole("button", { name: "Version erstellen" })).toBeVisible());
+  expect(within(card).queryByText(/verworfen|erneut hochgeladen/)).not.toBeInTheDocument();
 });

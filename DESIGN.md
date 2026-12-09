@@ -3421,14 +3421,30 @@ upload fail; the page and the API (`InvoiceDocumentService._correction_end`) app
   des Belegs hochladen.“ and links „Neue Korrektur der Kostenposition erstellen“ to that correction, where „Neue Korrektur erstellen“
   starts it. No file field and no button; once the new correction exists the upload goes to it;
 - the open last correction has a receipt of its own (an upload with a cost item as its target is allowed on an open correction, and the
-  API allows one active receipt per cost item): the card says „An der Korrektur der Kostenposition hängt bereits ein anderer Beleg“
-  („An der letzten Korrektur …“ with more than one correction), that the new version of this receipt cannot go there, and links „Zum
-  anderen Beleg“, whose page takes a new version of that receipt. No file field and no button. A replaced version of another receipt
-  on the correction does not count;
+  API allows one active receipt per cost item): the card says „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD).
+  An der Korrektur der Kostenposition hängt bereits ein anderer Beleg; die neue Version dieses Belegs kann dort nicht angehängt werden.
+  Eine neue Version jenes Belegs lässt sich auf seiner Seite hochladen.“ („An der letzten Korrektur der Kostenposition hängt bereits …“
+  with more than one correction) and links „Zum anderen Beleg“, whose page takes a new version of that receipt. No file field and no
+  button. A replaced version of another receipt on the correction does not count;
+- the cost item itself was rejected and never confirmed (nothing in its chain counts, no correction can be made on it, and the API
+  refuses the version with `cost_correction_rejected`): the card says „Die Kostenposition dieses Belegs wurde verworfen und wird nicht
+  gezählt. Eine neue Version des Belegs lässt sich daran nicht anhängen. Wird der Beleg noch gebraucht, muss er unter „Belege“ erneut
+  hochgeladen und aus dem neuen Beleg eine neue Kostenposition erstellt werden.“ and links „Zu den Belegen“ to `/belege`. It names no
+  correction. No file field and no button. A rejected correction whose confirmed cost item counts elsewhere is not this state;
 - the receipt shown is itself a version that was replaced („superseded“): the card says „Diese Version des Belegs wurde ersetzt. Eine neue
   Version lässt sich nur an die aktuelle Version des Belegs hochladen.“ and links „Zur aktuellen Version“ (found among the receipts on the
   items of its cost chain; no link when it cannot be found). No file field and no button, whatever the chain looks like;
-- a draft cost item, no cost item, or a chain that cannot be read to its end: the card as before (the API's refusal then explains).
+- a cost item that is not confirmed (a draft or one under review) or no cost item: the card as before, „Die bestehende Version bleibt
+  erhalten (GoBD). Es wird eine neue Version in der Belegkette angelegt.“ with the file field and the button, the upload without a
+  target (the API's refusal then explains);
+- the cost item and its corrections, or the receipts on the open last correction, are still being read: the card promises nothing
+  and offers nothing for a state it does not know. It says only „Lade...“ (`role="status"`), with no sentence about a correction, no
+  link, no file field and no button;
+- one of these two reads failed: the card says, in the error style (`role="alert"`, `.error-text`), „Der Stand der Kostenposition
+  dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. Beim Hochladen prüft das System, ob und wo die neue Version
+  angehängt werden kann, und nennt andernfalls den Grund.“ and says nothing else about the state. The file field and the button stay,
+  because the API decides and explains its refusal in German (below): the upload carries the open correction as its target when only
+  the receipts could not be read, and no target when the cost items could not.
 
 „Version erstellen“ without a chosen file sends nothing and says „Bitte zuerst die Datei der neuen Version auswählen.“ under the form
 (`role="alert"`, `.error-text`); choosing a file removes the sentence. A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
@@ -3452,6 +3468,9 @@ frontend the "before" files):
 | Page after the upload past a confirmed correction (before: not reachable, the upload was refused; after: the new version attached to the last correction) | — | — | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-360.png) |
 | Card when the last correction was rejected (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a new correction is needed first) | [view](docs/assets/design/receipt-version/last-rejected-before-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-before-360.png) | [view](docs/assets/design/receipt-version/last-rejected-after-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-after-360.png) |
 | Card when the open correction has a receipt of its own (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a link to the other receipt) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-receipt-after-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-after-360.png) |
+| Card while the receipts on the open correction are being read (#947; before: the sentence „wird an die Korrektur … angehängt“ and the form, which the upload refused when another receipt hung there; after: only „Lade...“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/loading-after-1280.png) | [view](docs/assets/design/receipt-version/loading-after-360.png) |
+| Card when the receipts on the open correction cannot be read (#947; before: the same promise and form; after: „Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. …“ in the error style, the form stays and the API explains a refusal) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/unreadable-after-1280.png) | [view](docs/assets/design/receipt-version/unreadable-after-360.png) |
+| Card on a cost item that was rejected and never confirmed (#947; before: the form, which the upload refused with „Die letzte Korrektur … wurde verworfen“; after: „Die Kostenposition dieses Belegs wurde verworfen und wird nicht gezählt. …“, a link to „Zu den Belegen“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/rejected-item-after-1280.png) | [view](docs/assets/design/receipt-version/rejected-item-after-360.png) |
 | Card on a version that was replaced (#947; before: the upload form of the old version; after: no form, a link to the current version) | [view](docs/assets/design/receipt-version/replaced-before-1280.png) | [view](docs/assets/design/receipt-version/replaced-before-360.png) | [view](docs/assets/design/receipt-version/replaced-after-1280.png) | [view](docs/assets/design/receipt-version/replaced-after-360.png) |
 | „Version erstellen“ without a chosen file (#947; before: nothing happened; after: the request for the file) | [view](docs/assets/design/receipt-version/no-file-before-1280.png) | [view](docs/assets/design/receipt-version/no-file-before-360.png) | [view](docs/assets/design/receipt-version/no-file-after-1280.png) | [view](docs/assets/design/receipt-version/no-file-after-360.png) |
 

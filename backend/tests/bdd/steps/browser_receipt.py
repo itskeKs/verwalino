@@ -4,6 +4,7 @@ The receipt and its confirmed cost item are created through the API, the way an 
 manager's part runs in the browser. Expected values are the domain's: a confirmed cost item and its receipt are never
 changed in place, so the new version lives with the correction and the original keeps its first version.
 """
+import asyncio
 import os
 from pathlib import Path
 
@@ -20,12 +21,13 @@ DESKTOP, PHONE = {"width": 1280, "height": 900}, {"width": 360, "height": 800}
 HEADING = "Neue Version hochladen"
 
 
-async def _capture(browser_world, name: str | None, *, card: bool):
+async def _capture(browser_world, name: str | None, *, card: bool, settled: bool = True):
     """With ``VERWALINO_CAPTURE_DESIGN=1``: the receipt page at both widths for the PR and DESIGN.md.
 
     The files are ``docs/assets/design/receipt-version/<name>-<state>-<width>.png``; ``VERWALINO_CAPTURE_STATE`` names the
     state (``after`` unless a run on the previous frontend says ``before``). ``card`` limits the picture to the card
-    „Neue Version hochladen“; otherwise it is the whole page. A previous frontend is captured as well.
+    „Neue Version hochladen“; otherwise it is the whole page. A previous frontend is captured as well. ``settled`` is
+    false while a request is held on purpose, which the page never finishes waiting for.
     """
     if name is None or os.environ.get("VERWALINO_CAPTURE_DESIGN") != "1":
         return
@@ -33,7 +35,8 @@ async def _capture(browser_world, name: str | None, *, card: bool):
     directory = ROOT / "docs/assets/design/receipt-version"
     directory.mkdir(parents=True, exist_ok=True)
     state = os.environ.get("VERWALINO_CAPTURE_STATE", "after")
-    await page.wait_for_load_state("networkidle")
+    if settled:
+        await page.wait_for_load_state("networkidle")
     for viewport in (DESKTOP, PHONE):
         await page.set_viewport_size(viewport)
         file = str(directory / f"{name}-{state}-{viewport['width']}.png")
@@ -61,28 +64,42 @@ async def _open_receipt(browser_world):
     await expect(page.get_by_role("heading", name=HEADING, exact=True)).to_be_visible()
 
 
-@given(parsers.parse("a confirmed {amount:d} euro cost item with its receipt exists"))
-def confirmed_cost_with_receipt(world, seed_data, amount):
-    user_id = str(seed_data["user_a_admin_id"])
-    world.data["property"] = create(world, "/api/properties", {
-        "name": unique(world, "Belegkorrektur"), "management_type": "MISCH", "street": "Test 1", "zip_code": "12345", "city": "Test",
-    })
-    scope = create_scope(world, user_id, unique(world, "Belegkorrektur Mietkreis"))
+def _receipt_with_cost(world, seed_data, amount):
+    """An uploaded receipt and the draft cost item made from it (the property and the scope are made once per scenario)."""
+    if "property" not in world.data:
+        world.data["property"] = create(world, "/api/properties", {
+            "name": unique(world, "Belegkorrektur"), "management_type": "MISCH", "street": "Test 1", "zip_code": "12345", "city": "Test",
+        })
+        world.data["scope"] = create_scope(world, str(seed_data["user_a_admin_id"]), unique(world, "Belegkorrektur Mietkreis"))
     answer = world.act("POST", "/api/invoice-documents/upload",
                        files={"file": ("rechnung-v1.pdf", make_text_pdf(f"Rechnung {amount},00 EUR"), "application/pdf")})
     assert answer.status_code == 201, world.describe_response()
     receipt = answer.json()
     category = next(row for row in world.look(world.actor, "/api/cost-categories").json() if row["code"] == "GRUNDSTEUER")
     cost = create(world, "/api/cost-entries", {
-        "property_id": world.data["property"]["id"], "accounting_scope_id": scope["id"],
+        "property_id": world.data["property"]["id"], "accounting_scope_id": world.data["scope"]["id"],
         "cost_category_id": category["id"], "cost_category_plan_version": category["plan_version"],
         "invoice_date": "2026-03-01", "service_period_from": "2026-01-01", "service_period_to": "2026-12-31",
         "gross_amount": f"{amount}.00", "tenant_apportionable": "UMLAGEFAEHIG", "source": "PDF_IMPORT",
         "source_document_id": receipt["id"],
     }, keyed=True)
+    world.data.update(receipt=receipt, cost=cost, amount=amount)
+    return cost
+
+
+@given(parsers.parse("a confirmed {amount:d} euro cost item with its receipt exists"))
+def confirmed_cost_with_receipt(world, seed_data, amount):
+    cost = _receipt_with_cost(world, seed_data, amount)
     answer = world.act("POST", f"/api/cost-entries/{cost['id']}/confirm")
     assert answer.status_code == 200, world.describe_response()
-    world.data.update(receipt=receipt, cost=cost, amount=amount)
+
+
+@given(parsers.parse("a {amount:d} euro cost item with its receipt was rejected before it was ever confirmed"))
+def rejected_cost_with_receipt(world, seed_data, amount):
+    # The receipt of the confirmed item above stays as it is; this scenario is about the receipt of the rejected one.
+    cost = _receipt_with_cost(world, seed_data, amount)
+    answer = world.act("POST", f"/api/cost-entries/{cost['id']}/reject")
+    assert answer.status_code == 200, world.describe_response()
 
 
 @when("the manager opens the receipt")
@@ -171,6 +188,87 @@ async def correction_has_receipt(browser_world):
     await expect(card.get_by_role("link", name="Zum anderen Beleg")).to_have_attribute("href", f"/belege/{world.data['other_receipt']['id']}")
     await expect(button(card, "Version erstellen")).to_have_count(0)
     await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(0)
+
+
+@then("the page says in German that the cost item was rejected and the receipt has to be uploaded anew")
+@browser_step
+async def rejected_item(browser_world):
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "rejected-item", card=True)
+    await expect(card).to_contain_text("Die Kostenposition dieses Belegs wurde verworfen und wird nicht gezählt")
+    await expect(card).to_contain_text("Eine neue Version des Belegs lässt sich daran nicht anhängen")
+    await expect(card).to_contain_text("muss er unter „Belege“ erneut hochgeladen")
+    await expect(card.get_by_role("link", name="Zu den Belegen")).to_have_attribute("href", "/belege")
+    # No correction is possible on this item, so none is named, and nothing is promised.
+    await expect(card).not_to_contain_text("Korrektur")
+    await expect(card).not_to_contain_text("wird an die")
+    await expect(button(card, "Version erstellen")).to_have_count(0)
+    await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(0)
+
+
+@when("the receipts on the open correction are not answered")
+@browser_step
+async def receipts_not_answered(browser_world):
+    # A request that nobody answers until the scenario has looked: the page keeps waiting for it.
+    asked, release, answered = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    browser_world.world.data.update(receipts_asked=asked, receipts_release=release, receipts_answered=answered)
+
+    async def hold(route):
+        asked.set()
+        await release.wait()
+        try:
+            await route.abort()
+        finally:
+            answered.set()
+    await browser_world.page.route(_receipts_of_a_cost_item, hold)
+
+
+@when("the receipts on the open correction cannot be read")
+@browser_step
+async def receipts_unreadable(browser_world):
+    async def refuse(route):
+        await route.fulfill(status=500, content_type="application/json", body='{"detail":"Internal error"}')
+    await browser_world.page.route(_receipts_of_a_cost_item, refuse)
+
+
+def _receipts_of_a_cost_item(url: str) -> bool:
+    return "/api/invoice-documents?cost_entry_id=" in url
+
+
+@then("the card only says in German that it is loading and offers no upload")
+@browser_step
+async def card_is_loading(browser_world):
+    card = _version_card(browser_world.page)
+    # The read of the receipts is under way and stays unanswered.
+    data = browser_world.world.data
+    await asyncio.wait_for(data["receipts_asked"].wait(), timeout=10)
+    try:
+        await _capture(browser_world, "loading", card=True, settled=False)
+        await expect(card.get_by_role("status")).to_have_text("Lade...")
+        # Nothing is promised about the correction before it is known whether another receipt hangs on it.
+        await expect(card).not_to_contain_text("wird an die")
+        await expect(card).not_to_contain_text("angehängt")
+        await expect(card.get_by_role("link")).to_have_count(0)
+        await expect(button(card, "Version erstellen")).to_have_count(0)
+        await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(0)
+    finally:
+        # The held request is let go, so that no handler is left running when the page closes.
+        data["receipts_release"].set()
+        await asyncio.wait_for(data["receipts_answered"].wait(), timeout=10)
+
+
+@then("the card says in German that the state could not be loaded and names no target")
+@browser_step
+async def card_is_unreadable(browser_world):
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "unreadable", card=True)
+    await expect(card.get_by_role("alert")).to_have_text(
+        "Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. "
+        "Beim Hochladen prüft das System, ob und wo die neue Version angehängt werden kann, und nennt andernfalls den Grund.")
+    await expect(card).not_to_contain_text("wird an die")
+    await expect(card.get_by_role("link")).to_have_count(0)
+    # The upload stays: the API decides and explains a refusal.
+    await expect(button(card, "Version erstellen")).to_have_count(1)
 
 
 @when("the manager follows the link to the other receipt")

@@ -4,8 +4,10 @@ Feature: A new receipt version for a confirmed cost item goes to its correction
   correction of the cost item is needed first. Once the correction exists, a new version of the receipt is attached
   to it, and the confirmed cost item keeps the first version. A correction can be confirmed while the receipt still
   hangs on the original; the new version then goes past it to the open correction after it. Where no upload can
-  succeed, the page says why and what to do instead: after a rejected last correction, when the open correction
-  has a receipt of its own, and on a version that was replaced. A click without a chosen file asks for the file.
+  succeed, the page says why and what to do instead: after a rejected last correction, for a cost item that was
+  rejected and never confirmed, when the open correction has a receipt of its own, and on a version that was replaced.
+  While the page does not know the state yet, or could not read it, it promises no upload target. A click without
+  a chosen file asks for the file.
 
   Background:
     Given an administrator of "Verwaltung Alpha" is signed in
@@ -66,3 +68,20 @@ Feature: A new receipt version for a confirmed cost item goes to its correction
     And the manager presses the upload button without choosing a file
     Then the card asks in German for the file of the new version
     And the correction lists no receipt
+
+  Scenario: A cost item that was rejected before it was ever confirmed takes no new version of its receipt
+    Given a 190 euro cost item with its receipt was rejected before it was ever confirmed
+    When the manager opens the receipt
+    Then the page says in German that the cost item was rejected and the receipt has to be uploaded anew
+
+  Scenario: The card promises nothing while the receipts on the open correction are being read
+    When the manager creates a correction of the cost item over 283 euro
+    And the receipts on the open correction are not answered
+    And the manager opens the receipt
+    Then the card only says in German that it is loading and offers no upload
+
+  Scenario: The card promises nothing when the receipts on the open correction cannot be read
+    When the manager creates a correction of the cost item over 283 euro
+    And the receipts on the open correction cannot be read
+    And the manager opens the receipt
+    Then the card says in German that the state could not be loaded and names no target
