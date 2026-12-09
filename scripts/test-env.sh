@@ -2,8 +2,11 @@
 # Export environment variables for the disposable test database and Mailpit.
 # Source this file before running backend tests that need a live database.
 #
-#     source scripts/test-env.sh
-#     uv run pytest tests/test_declaration_runtime_config.py
+#     ( . scripts/testdb-lock.sh <label> && . scripts/test-env.sh && cd backend \
+#       && uv run pytest tests/test_declaration_runtime_config.py )
+#
+# A pytest run that needs the database refuses to start unless it holds /tmp/verwalino-testdb.lock, which
+# scripts/testdb-lock.sh takes (the make targets do so themselves).
 
 set -eu
 
