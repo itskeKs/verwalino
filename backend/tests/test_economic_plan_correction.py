@@ -1,5 +1,9 @@
 """A correction draft of a finalized Wirtschaftsplan starts with the positions of the plan it corrects (#1076).
 
+A plan frozen without a data basis (#1225): a plan of 7.200,00 € (1.200,00 € + 6.000,00 €) for one unit with 1000/1000 MEA
+gives 600,00 € a month; its correction draft, opened and calculated without an edit, gives the same 600,00 €; the first
+position changed to 2.400,00 € gives 8.400,00 €, 700,00 € a month.
+
 Hand figures of the issue: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €); the first one
 corrected to 1.250,00 € gives 2.550,00 €. The property has one unit with the whole MEA and one owner, so the
 owner's annual advance is the plan total: 2.500,00 € = 4 x 208,34 € + 8 x 208,33 €, and 2.550,00 € = 12 x 212,50 €.
@@ -7,6 +11,7 @@ owner's annual advance is the plan total: 2.500,00 € = 4 x 208,34 € + 8 x 20
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import text
 
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create, period_data_cleanup, period_property  # noqa: F401
@@ -324,3 +329,227 @@ async def test_a_copy_that_fails_leaves_no_draft_and_the_plan_unreplaced(client_
     assert stored(original["id"]) == (row_before, lines_before) and count_lines() == lines_all
     # The plan can be corrected afterwards: the failed attempt left no pointer behind.
     assert (await correction_of(api, original["id"]))["status"] == "draft"
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A plan frozen without a data basis (#1225): the draft's editor starts with the lines, "Berechnen" never drops them
+# ---------------------------------------------------------------------------------------------------------------------
+HAND_POSITIONS = [
+    {"category_code": "GARTENPFLEGE", "label": "Gartenpflege", "planned_amount": "1200.00"},
+    {"category_code": "HAUSMEISTER", "label": "Hausmeister", "planned_amount": "6000.00"},
+]
+PAGE_PATH = "/api/economic-plans/{}/{}"  # compute and finalize of a draft
+
+
+async def plan_frozen_without_data_basis(api, data, positions, reserve="0.00"):
+    """A finalized plan that holds its lines and no data basis, as a plan frozen before the attestation existed.
+
+    The product no longer finalizes such a plan, so the fixture calculates a draft and freezes it with its snapshot
+    stripped of `financial_input_coverage`: what is left of the inputs is what the lines show."""
+    plan = await create(api, "/api/economic-plans", {"property_id": data["property"]["id"], "plan_year": 2026,
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    inputs = {"planned_costs": positions, "reserve_contribution_total": reserve}
+    await attest_fixture(api, "economic_plan", plan["id"], inputs)
+    answer = await api.post(PAGE_PATH.format(plan["id"], "compute"), json=inputs)
+    assert answer.status_code == 200, answer.text
+    await mutate(text("UPDATE economic_plan SET status='finalized',finalized_at=now(),"
+        "snapshot_payload=snapshot_payload - 'financial_input_coverage',snapshot_sha256=:sha WHERE id=:id"),
+        {"id": plan["id"], "sha": "d" * 64})
+    row, _lines = stored(plan["id"])
+    assert row["status"] == "finalized" and "financial_input_coverage" not in row["snapshot_payload"]
+    frozen = (await api.get(f"/api/economic-plans/{plan['id']}")).json()
+    assert frozen["draft_inputs"] is None and frozen["lines"]
+    return frozen
+
+
+def frozen_with(without_basis):
+    return plan_frozen_without_data_basis if without_basis else finalized_plan
+
+
+def monthly(plan):
+    return [line["monthly_amount"] for line in plan["lines"] if line["line_type"] == "OWNER_ADVANCE"]
+
+
+def as_the_page_sends(draft, first=None):
+    """The request of the editor: the rows the draft shows, the first position's amount changed when `first` is given."""
+    rows = [{**row, "planned_amount": first} if first and index == 0 else row
+        for index, row in enumerate(draft["draft_inputs"]["planned_costs"])]
+    return {"planned_costs": rows, "reserve_contribution_total": draft["draft_inputs"]["reserve_contribution_total"]}
+
+
+async def calculated(api, draft, inputs):
+    """„Datengrundlage bestätigen“, then „Berechnen“."""
+    await attest_fixture(api, "economic_plan", draft["id"], inputs)
+    answer = await api.post(PAGE_PATH.format(draft["id"], "compute"), json=inputs)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+WITHOUT_AND_WITH = pytest.mark.parametrize("without_basis", [True, False], ids=["without a data basis", "with a data basis"])
+
+
+@WITHOUT_AND_WITH
+async def test_a_correction_opened_and_calculated_without_an_edit_keeps_600_a_month_and_one_edit_gives_700(client_a_admin, without_basis):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await frozen_with(without_basis)(api, data, HAND_POSITIONS)
+    assert advance_total(original) == Decimal("7200.00") and monthly(original) == ["600.00"]
+    row_before, lines_before = stored(original["id"])
+
+    draft = await correction_of(api, original["id"])
+
+    # The editor starts with both positions, in the order of the lines, and the reserve of the plan.
+    assert typed(draft) == ([("GARTENPFLEGE", Decimal("1200")), ("HAUSMEISTER", Decimal("6000"))], Decimal("0"))
+    assert (await api.get(f"/api/economic-plans/{draft['id']}")).json() == draft
+    assert stored(draft["id"])[1] == lines_before
+
+    same = await calculated(api, draft, as_the_page_sends(draft))
+    assert positions_of(same) == [("GARTENPFLEGE", "Gartenpflege", "1200.00"), ("HAUSMEISTER", "Hausmeister", "6000.00")]
+    assert advance_total(same) == Decimal("7200.00") and monthly(same) == ["600.00"]
+
+    changed = await calculated(api, draft, as_the_page_sends(draft, first="2400.00"))
+    assert positions_of(changed) == [("GARTENPFLEGE", "Gartenpflege", "2400.00"), ("HAUSMEISTER", "Hausmeister", "6000.00")]
+    assert advance_total(changed) == Decimal("8400.00") and monthly(changed) == ["700.00"]
+
+    # The plan it corrects is the one it was: lines and snapshot byte for byte, only the pointer is new.
+    row_after, lines_after = stored(original["id"])
+    unchanged_but_replaced(row_before, row_after)
+    assert lines_after == lines_before
+    assert (await api.get(f"/api/economic-plans/{original['id']}")).json() == {**original, "superseded_by_id": draft["id"]}
+
+
+async def test_the_category_cost_group_and_amount_of_every_position_come_back_from_a_plan_without_a_data_basis(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    categories = {row["code"]: row for row in (await api.get("/api/cost-categories")).json()}
+    positions = [
+        {"category_code": "GARTENPFLEGE", "label": "Gartenpflege", "planned_amount": "1200.00",
+         "category_id": categories["GARTENPFLEGE"]["id"], "cost_group": "UMLAGEFAEHIG"},
+        {"category_code": "WEG_VERWALTERKOSTEN", "label": "Verwalter", "planned_amount": "3000.00",
+         "category_id": categories["WEG_VERWALTERKOSTEN"]["id"], "cost_group": "NICHT_UMLAGEFAEHIG"},
+        {"category_code": "SONSTIGE", "label": "Ohne Kategorie", "planned_amount": "50.50", "cost_group": "UMLAGEFAEHIG"},
+    ]
+    original = await plan_frozen_without_data_basis(api, data, positions, reserve="600.00")
+
+    draft = await correction_of(api, original["id"])
+
+    rows = draft["draft_inputs"]["planned_costs"]
+    assert [(row["category_code"], row["label"], Decimal(row["planned_amount"]), row["category_id"], row["cost_group"],
+        row["distribution_key"]) for row in rows] == [
+        ("GARTENPFLEGE", "Gartenpflege", Decimal("1200"), categories["GARTENPFLEGE"]["id"], "UMLAGEFAEHIG", "MEA"),
+        ("SONSTIGE", "Ohne Kategorie", Decimal("50.50"), None, "UMLAGEFAEHIG", "MEA"),
+        ("WEG_VERWALTERKOSTEN", "Verwalter", Decimal("3000"), categories["WEG_VERWALTERKOSTEN"]["id"],
+         "NICHT_UMLAGEFAEHIG", "MEA")]
+    assert Decimal(draft["draft_inputs"]["reserve_contribution_total"]) == Decimal("600")
+    # What the editor shows gives the plan it started from: 1.200,00 + 50,50 + 3.000,00 + 600,00 = 4.850,50 €.
+    again = await calculated(api, draft, as_the_page_sends(draft))
+    assert advance_total(again) == Decimal("4850.50") == advance_total(original)
+    assert [line["note"] for line in again["lines"] if line["line_type"] == "PLANNED_COST"] == [
+        line["note"] for line in original["lines"] if line["line_type"] == "PLANNED_COST"]
+
+
+async def test_a_correction_of_a_correction_of_a_plan_without_a_data_basis_starts_with_the_corrected_positions(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await plan_frozen_without_data_basis(api, data, HAND_POSITIONS)
+    row_before, lines_before = stored(original["id"])
+    first = await correction_of(api, original["id"])
+    corrected = await finalized_correction(api, first, as_the_page_sends(first, first="2400.00"))
+    assert advance_total(corrected) == Decimal("8400.00") and monthly(corrected) == ["700.00"]
+
+    second = await correction_of(api, corrected["id"])
+
+    assert typed(second) == ([("GARTENPFLEGE", Decimal("2400")), ("HAUSMEISTER", Decimal("6000"))], Decimal("0"))
+    again = await calculated(api, second, as_the_page_sends(second))
+    assert advance_total(again) == Decimal("8400.00") and monthly(again) == ["700.00"]
+    # The chain, and the first plan as it was frozen.
+    assert (await api.get(f"/api/economic-plans/{original['id']}")).json()["superseded_by_id"] == first["id"]
+    assert (await api.get(f"/api/economic-plans/{first['id']}")).json()["superseded_by_id"] == second["id"]
+    unchanged_but_replaced(row_before, stored(original["id"])[0])
+    assert stored(original["id"])[1] == lines_before
+
+
+async def test_a_position_of_zero_euros_and_the_reserve_are_kept_when_the_plan_has_no_data_basis(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    # 0,00 € + 7.200,00 € + the reserve of 1.200,00 € = 8.400,00 €, 700,00 € a month.
+    positions = [{"category_code": "GARTENPFLEGE", "label": "Gartenpflege", "planned_amount": "0.00"},
+        {"category_code": "HAUSMEISTER", "label": "Hausmeister", "planned_amount": "7200.00"}]
+    original = await plan_frozen_without_data_basis(api, data, positions, reserve="1200.00")
+    assert advance_total(original) == Decimal("8400.00")
+
+    draft = await correction_of(api, original["id"])
+
+    assert typed(draft) == ([("GARTENPFLEGE", Decimal("0")), ("HAUSMEISTER", Decimal("7200"))], Decimal("1200"))
+    same = await calculated(api, draft, as_the_page_sends(draft))
+    assert positions_of(same) == [("GARTENPFLEGE", "Gartenpflege", "0.00"), ("HAUSMEISTER", "Hausmeister", "7200.00")]
+    assert advance_total(same) == Decimal("8400.00") and monthly(same) == ["700.00"]
+
+
+async def test_a_plan_without_a_data_basis_and_without_positions_starts_with_none_and_its_reserve(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    # No position is a known fact here (the plan was calculated), not an unknown: 7.200,00 € reserve, 600,00 € a month.
+    original = await plan_frozen_without_data_basis(api, data, [], reserve="7200.00")
+    draft = await correction_of(api, original["id"])
+
+    assert typed(draft) == ([], Decimal("7200"))
+    same = await calculated(api, draft, as_the_page_sends(draft))
+    assert positions_of(same) == [] and advance_total(same) == Decimal("7200.00") and monthly(same) == ["600.00"]
+
+
+@WITHOUT_AND_WITH
+async def test_calculating_a_correction_without_any_position_is_refused_with_a_sentence_and_replaces_nothing(client_a_admin, without_basis):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await frozen_with(without_basis)(api, data, HAND_POSITIONS)
+    draft = await correction_of(api, original["id"])
+    empty = {"planned_costs": [], "reserve_contribution_total": "0.00"}
+    # The data basis of the empty editor is confirmed: the refusal is about the positions, not about the basis.
+    await attest_fixture(api, "economic_plan", draft["id"], empty)
+    before = stored(draft["id"])
+
+    answer = await api.post(PAGE_PATH.format(draft["id"], "compute"), json=empty)
+
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()["detail"]
+    assert detail["code"] == "plan_positions_missing"
+    assert detail["message"].startswith("Ohne Position kann der Wirtschaftsplan nicht berechnet werden.")
+    assert "löschen" in detail["message"]
+    # Not a line, not an input and not the status moved.
+    assert stored(draft["id"]) == before
+    assert (await api.get(f"/api/economic-plans/{draft['id']}")).json() == draft
+    assert positions_of(draft) == positions_of(original) and len(positions_of(draft)) == 2
+
+    # The editor as it was opened still calculates the plan it started from.
+    same = await calculated(api, draft, as_the_page_sends(draft))
+    assert advance_total(same) == Decimal("7200.00") and monthly(same) == ["600.00"]
+
+
+async def test_a_draft_that_holds_no_position_still_calculates_without_one(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    plan = await create(api, "/api/economic-plans", {"property_id": data["property"]["id"], "plan_year": 2026,
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    inputs = {"planned_costs": [], "reserve_contribution_total": "7200.00"}
+
+    computed = await calculated(api, plan, inputs)
+
+    assert positions_of(computed) == [] and advance_total(computed) == Decimal("7200.00") and monthly(computed) == ["600.00"]
+
+
+async def test_a_calculated_draft_refuses_a_second_calculation_without_any_position(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    plan = await create(api, "/api/economic-plans", {"property_id": data["property"]["id"], "plan_year": 2026,
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    first = await calculated(api, plan, {"planned_costs": HAND_POSITIONS, "reserve_contribution_total": "0.00"})
+    assert advance_total(first) == Decimal("7200.00")
+    empty = {"planned_costs": [], "reserve_contribution_total": "0.00"}
+    await attest_fixture(api, "economic_plan", plan["id"], empty)
+    before = stored(plan["id"])
+
+    answer = await api.post(PAGE_PATH.format(plan["id"], "compute"), json=empty)
+
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "plan_positions_missing"
+    assert stored(plan["id"]) == before
