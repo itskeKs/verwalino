@@ -98,6 +98,51 @@ def _date(value: str) -> str:
     return '.'.join(reversed(value.split('-')))
 
 
+_PAYMENT_TYPES = {'HAUSGELD_VORSCHUSS': 'Hausgeld', 'RUECKLAGENANTEIL': 'Rücklagenanteil', 'SONDERZAHLUNG': 'Sonderumlage'}
+
+
+def _listed(items: list[str]) -> str:
+    """„A“, „A und B“, „A, B und C“."""
+    return items[0] if len(items) < 2 else ', '.join(items[:-1]) + ' und ' + items[-1]
+
+
+def _takeback_html(takebacks: list[dict] | None) -> str:
+    """The credits of earlier statements that a Storno of this period took back, each named with the statements that credited it
+    (#1121); nothing for an owner who has none."""
+    if not takebacks:
+        return ''
+    items = []
+    for t in takebacks:
+        periods = [f"{_date(c['start'])} bis {_date(c['end'])}" for c in t['credited']]
+        credited = (f": gutgeschrieben in {'der Abrechnung' if len(periods) == 1 else 'den Abrechnungen'} {_listed(periods)}"
+                    if periods else '')
+        items.append(f"<li>{_PAYMENT_TYPES.get(t['payment_type'], '')}, Zahlung vom {_date(t['value_date'])}{credited}, "
+                     f"storniert am {_date(t['reversed_on'])}, zurückgenommen {_eur(Decimal(t['amount']))}</li>")
+    return ('<p>Zurückgenommene Gutschriften: Eine Zahlung, die eine abgeschlossene Abrechnung gutgeschrieben hat und die '
+            'danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno gebucht wurde '
+            '(Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.</p>'
+            f"<ul>{''.join(items)}</ul>")
+
+
+def _late_booking_html(late_bookings: list[dict] | None) -> str:
+    """The payments this statement credits for a year that was already closed, each named with the statement that closed it (#1122);
+    nothing for an owner who has none."""
+    if not late_bookings:
+        return ''
+    items = []
+    for b in late_bookings:
+        closed = f" (Abrechnung {_date(b['closed']['start'])} bis {_date(b['closed']['end'])} bereits abgeschlossen)" if b['closed'] else ''
+        items.append(f"<li>{_PAYMENT_TYPES.get(b['payment_type'], '')}, Zahlung vom {_date(b['value_date'])}{closed}: "
+                     f"{_eur(Decimal(b['amount']))}</li>")
+    # One sentence that states only what the frozen key means and so holds for every line: what the closed statement does not contain
+    # counts once in this one. It says nothing of when the payment was booked (an older statement can leave a payment that was booked
+    # before its finalization to a later year) nor of how much of it the closed statement holds (an assigned-month statement counts the
+    # months of a payment that lie in its period, and the line shows the rest). The page says the same (`LateBookings`).
+    return ('<p>Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, '
+            'zählt sie einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>'
+            f"<ul>{''.join(items)}</ul>")
+
+
 def _spitze_status(resolution_date: date | None) -> str:
     """„beschlossen am <Tag des Beschlusses>“ only with a linked resolution (#900), otherwise provisional."""
     return f"beschlossen am {resolution_date.strftime('%d.%m.%Y')}" if resolution_date else 'vorläufig'
@@ -135,11 +180,15 @@ def build_weg_jahresabrechnung_html(
     names: WegDisplayNames | None = None,
     resolution_date: date | None = None,
     recipients=None,
+    takebacks=None,
+    late_bookings=None,
 ) -> str:
     """`resolution_date` is the day of the linked resolution (#900). Whatever the engine, the Spitze is called
     „beschlossen“ only with it and „vorläufig“ without; amounts and lines come from the frozen statement.
     `recipients` are the owners of each unit on that day frozen with the link (#901, engine m4.14.0): the Spitze
-    of a unit is theirs, and an owner of the statement who is none shows none."""
+    of a unit is theirs, and an owner of the statement who is none shows none. `takebacks` are the lines of the credits that a
+    Storno took back, per owner (`app.services.weg_takebacks`, #1121), `late_bookings` those of the payments it credits for a year
+    that was already closed (`app.services.weg_late_bookings`, #1122); without any the statement is drawn as it always was."""
     dn = names or WegDisplayNames()
     status = _spitze_status(resolution_date)
     day = resolution_date.strftime('%d.%m.%Y') if resolution_date else None
@@ -162,7 +211,8 @@ def build_weg_jahresabrechnung_html(
     owner_blocks = []
     # Every owner of a unit of the property at any time, as the statement froze the ownership history (#917).
     owners_ever = {p['owner_profile_id'] for p in ((run.snapshot_payload or {}).get('inputs') or {}).get('owner_periods', [])}
-    balances = {o['owner_profile_id']: o for o in owner_balance_results(run.snapshot_payload, recipients, resolution_date)}
+    balances = {o['owner_profile_id']: o
+                for o in owner_balance_results(run.snapshot_payload, recipients, resolution_date, takebacks, late_bookings)}
     recipient_names = {str(r.owner_profile_id): r.owner_name for r in recipients or ()}
     if on_the_day:
         # A recipient who owned no unit in the statement period has no line in it, only the unit's Spitze. Their blocks
@@ -326,6 +376,8 @@ def build_weg_jahresabrechnung_html(
                     f'{transition_note}'
                     'Offene oder ungebuchte Zahlungen zählen nicht. '
                     'Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>'
+                    f"{_takeback_html(balance.get('takebacks'))}"
+                    f"{_late_booking_html(balance.get('late_bookings'))}"
                     f'{levy_source}'
                     f'<p>Eigentümerzuordnung im Abrechnungszeitraum:<br>{ownership}</p>'
                     if own_figures else
@@ -430,5 +482,7 @@ def render_weg_jahresabrechnung_pdf(
     names: WegDisplayNames | None = None,
     resolution_date: date | None = None,
     recipients=None,
+    takebacks=None,
+    late_bookings=None,
 ) -> bytes:
-    return render_pdf(build_weg_jahresabrechnung_html(run, lines, names, resolution_date, recipients))
+    return render_pdf(build_weg_jahresabrechnung_html(run, lines, names, resolution_date, recipients, takebacks, late_bookings))

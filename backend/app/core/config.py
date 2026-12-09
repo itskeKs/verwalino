@@ -15,6 +15,10 @@ class DeploymentMode(StrEnum):
 
 
 QA_FINALIZATION_MARGIN_SECONDS = 10
+# The longest a session cookie can be valid, whatever an operator configures (issue #976): a sign-out is recorded
+# until a token issued at the same moment could no longer verify under any permitted maximum age, so raising
+# `session_max_age_seconds` later cannot make a signed-out token valid again. A larger value is refused at start-up.
+SESSION_MAX_AGE_CEILING_SECONDS = 30 * 24 * 3600
 
 
 class Settings(BaseSettings):
@@ -43,7 +47,7 @@ class Settings(BaseSettings):
     # --- Session ---
     session_secret: str = "CHANGE-ME-IN-PRODUCTION"
     session_cookie_name: str = "hv_session"
-    session_max_age_seconds: int = 7200
+    session_max_age_seconds: int = Field(7200, le=SESSION_MAX_AGE_CEILING_SECONDS)
     # Set true in production (HTTPS): the browser then only sends the cookie
     # over TLS. Must be false for plain-HTTP setups, else the login cookie is
     # dropped by the browser and authentication silently fails.

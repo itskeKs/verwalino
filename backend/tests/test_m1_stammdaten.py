@@ -260,18 +260,19 @@ async def test_parent_foreign_keys_roundtrip_and_reject_existing_invalid_referen
         with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
             retained = _chain_snapshot(db)
             # PostgreSQL must reject removing a unique parent still referenced
-            # by the newer household and statement-recipient FKs; the refusal itself changes no state.
+            # by the newer household, statement-recipient and unit-notice FKs; the refusal itself changes no state.
             with pytest.raises(DBAPIError, match='uq_unit_org_id'):
                 with db.begin_nested():
                     migration.downgrade()
             assert _chain_snapshot(db) == retained
             point = db.begin_nested()
             try:
-                # The historical round trip predates these FKs (0164 household, 0218 statement recipients). Their
-                # original rows and constraints are restored by the enclosing savepoint.
+                # The historical round trip predates these FKs (0164 household, 0218 statement recipients, 0230 unit
+                # notices). Their original rows and constraints are restored by the enclosing savepoint.
                 db.execute(text('ALTER TABLE unit_household DROP CONSTRAINT fk_unit_household_unit_org'))
                 db.execute(text('ALTER TABLE settlement_run_recipient '
                                 'DROP CONSTRAINT settlement_run_recipient_organization_id_unit_id_fkey'))
+                db.execute(text('ALTER TABLE dunning_notice DROP CONSTRAINT fk_dunning_notice_unit'))
                 tables = sorted(set(rows) | {"unit", "tenant_profile", "vendor"})
 
                 def constraints():

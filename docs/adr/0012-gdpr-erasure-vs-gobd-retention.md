@@ -47,6 +47,8 @@ A `person` is **retention-bound** if at least one of the following references ex
 | **Tenant/owner in `lease`/`ownership` of a finalized settlement** | finalized `settlement_run` → `lease_agreement_id` → `tenant_profile_id`; or WEG run → `ownership_history` of the settled units → `owner_profile_id` | Component of the finalized settlement basis |
 | **Addressee of an issued `dunning_notice`** | `dunning_notice.tenant_profile_id`/`.owner_profile_id`, only `status='issued'` | Dunning case/booking document |
 
+An issued notice for a unit (`dunning_notice.unit_id`, #1127) names no single owner: the issue freezes the ids of all owners of the unit on the due days of its items in `frozen_display_names` (`values.owner_profile_ids`), and each of them is retention-bound under the dunning category until the notice's retention end, never through the later ownership history.
+
 > **[§18/domain]** The **exact scope** of this list (e.g., whether a *booked* `payment` binds on its own as a booking voucher, whether `cost_entry` already binds without an attached voucher) must be confirmed by domain experts (tax advisor/DSB). The list chosen here is conservatively broad: when in doubt, **rather bind (restrict) than anonymize**, because an accidental anonymization of a retention-bound reference is the more serious error (it violates the retention irreversibly).
 
 ### 2. Relevant `retention_until`

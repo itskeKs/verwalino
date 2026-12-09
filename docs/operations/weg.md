@@ -151,7 +151,31 @@ credited is taken back in the year of its booking day in Europe/Berlin (`taken_b
 the correction of either year ([m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4). A year counted by the assigned month
 credited only the owners on its roster: the payment of a buyer who holds the unit from the next year, returned after its
 finalization, was credited by no statement, so the correction of that year shows him 0,00 € (the pair netted) and no later year
-takes it back. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
+takes it back. The statement that takes a credit back says so (#1121, from engine `m4.19.0`): the page and the PDF of the Jahresabrechnung
+of the year of the Storno list under „Zurückgenommene Gutschriften“ one line for each payment taken back, for example „Hausgeld,
+Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026, zurückgenommen 600,00 €“ (the
+value date of the payment, the period of the statement that credited it, the day of the Storno in Europe/Berlin and the amount the
+Storno took back: for a Rücklagenanteil what the cover of the credited year took of it, for a Sonderumlage its levy; two or more
+crediting statements are named in period order). Only the take-back of a credit has a line: the Storno of a refund (an outgoing
+payment) gives back what the refund of the earlier year charged the owner, so the statement of the Storno shows no line for it, and
+its figures are what they are (a refund of 200,00 € on 05.12.2025 reversed on 11.02.2026 raises the paid Hausgeld of 2026 by 200,00 €).
+A statement finalized by an older program version names no credit, and its page and PDF are as they were. The statement that credits a
+payment, or the part of a payment, that the finalized statement of its year does not contain (booked after it was finalized, left to a
+later year by its engine, or held by it only in part) says so too (#1122, from engine `m4.19.0`): the page and the PDF of the
+Jahresabrechnung that carries it list under „Nachträglich gebuchte Zahlungen“ one line for each such payment, for example „Hausgeld,
+Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“ (the value date of the payment, the period of
+the statement that was already closed, always the statement that closed the year and never one of its corrections, and the amount this
+statement counts of the payment: for a Rücklagenanteil all that it counts of it, also where the Hausgeld Soll leaves nothing for it to
+cover, for a Sonderumlage its levy). Where the closed statement holds the payment in part, the line shows only the rest, never the amount
+of the whole payment: a Hausgeld payment of 1.200,00 € dated 15.06.2025 and assigned to the whole year, in a fiscal year that ended on
+30.06.2025 and was finalized by an engine that counts by the assigned month, is held by that statement for 600,00 € (6 of 12 months), and
+the next statement shows „Hausgeld, Zahlung vom 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“. The
+closed statement does not change, and a correction of the year that carried the payment names the
+same closed year, also where a later year has taken the payment back by a Storno (the correction keeps the payment, and its figure and
+its line stay as they were); a correction of the closed year counts of the payment what that statement counted of it and no more (600,00 €
+in the example), and names no year. A refund booked late counts negative in the statement that carries
+it and has no line, and a payment that is booked late and reversed before the statement is finalized nets and has none. A statement
+finalized by an older program version has no such line, a `carried` payment of the #907 transition included. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
 scope; for a whole-property WEG scope every scope of the property must be readable to the user, else „Rücklagenabrechnung nicht
 gefunden.“ (404). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
@@ -224,8 +248,8 @@ and book them: the payments name the unit, so the account of the unit shows the 
 again. A co-owner who is not a debtor of the month is refused („<Name> schuldet das Hausgeld der Einheit <Nummer> für <Monat>
 nicht.“), and a month whose due date falls in a gap of the ownership history is marked „Eigentümer unbekannt“ and cannot be
 booked until the ownership is corrected. Payments booked per owner before are credited by their own Soll and make a month booked
-for the units they paid, so nothing has to be entered again. Dunning and the annual settlement still work per owner (parts D and
-E of #1051).
+for the units they paid, so nothing has to be entered again. Dunning works per unit since #1127; the annual settlement still works per
+owner (part E of #1051).
 
 ## Taking back a correction of a draft in the reserve ledger (#1143)
 
@@ -267,9 +291,12 @@ due day of its last month has that installment due on its last day (due day 25, 
 the seller nothing.
 
 A payment stays with the owner who paid: Lena paying 400,00 € for July is a credit on her account, Karl's July
-stays open, and nothing moves between them. A draft owner dunning notice of an accounting scope (its economic plan is
-recorded with it) written before a sale or an ownership correction is refused at issue (409 `dunning_hausgeld_moved`) when the Soll of one of its Hausgeld months
-differs from what the owner is now charged for that month; delete the draft and create the notice again. Issued
+stays open, and nothing moves between them. A draft owner dunning notice for a unit (#1127) written before a sale or an ownership correction is refused at issue
+(409 `dunning_unit_owners_changed`) when its months are now owed by more than one group of owners (a draft names the owners
+of the unit on the due days as they are recorded now, so a correction that moves all its months to other owners re-addresses it
+and changes no amount), and a draft of an
+accounting scope (its economic plan is recorded with it) is refused (409 `dunning_hausgeld_moved`) when the Soll of one of
+its Hausgeld months differs from what the unit is now charged for that month; delete the draft and create the notice again. Issued
 notices stay as they are. The Wirtschaftsplan PDF prints no due dates and does not change; statements finalized
 under engine `m4.12.0` or earlier keep their figures, digest and PDF
 ([M4 §2.4a](../m4-weg-abrechnung.md#24a-booking-the-monthly-hausgeld-from-the-finalized-plan-186),
@@ -355,7 +382,13 @@ and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charge
 Enter the „MEA-Anteil“ of every co-owner of a unit in the unit's Eigentumshistorie as a fraction
 (0,5 / 0,5) or as percent (50 / 50); the annual settlement divides the unit's share among the
 owners active on the same days by these values as ratios, span by span when an owner joins or
-leaves during the year. A sole owner needs no share. If the active shares of a unit add up to
+leaves during the year. A sole owner needs no share, or 1 or 100: if the only owner on the last day of the
+statement year has any other share (Dora's row ended on 30.11. and Carla alone keeps her 50), „Berechnen“ and
+„Finalisieren“ stop with a „Fehler“ naming the unit, the owner and the days („Laut Eigentümer-Historie ist
+Carla Clever vom 01.12.2026 bis zum Stichtag 31.12.2026 der einzige Eigentümer von Einheit 2, der MEA-Anteil
+ist aber mit 50 eingetragen statt leer, 1 oder 100. …“); enter the missing co-owner, or end the entry of the
+owner left on the day before the change and enter the owner again from the change without a share or with 100
+(for a share that was wrong from the start, „Korrigieren“ is right). A gap earlier in the year changes nothing. If the active shares of a unit add up to
 neither 1 nor 100 (0,6 and 0,3, or three times 33,33), „Berechnen“ and „Finalisieren“ stop with a
 „Fehler“ naming the unit and the period („Die Miteigentumsanteile der Eigentümer von Einheit 2
 ergeben vom 01.01.2026 bis 31.12.2026 zusammen 0,9 statt 1 oder 100.“); add the missing co-owner or
@@ -502,8 +535,8 @@ seller before this rule is not rewritten by the upgrade; the annual settlement r
 (`weg_levy_owner_mismatch`). Every write to the unit's ownership history runs the move, also a `PATCH`
 with an unchanged end date, and moves such a levy when the owners or shares of its due date differ.
 A draft owner dunning notice written before a move is refused at issue (409 `dunning_levy_moved`) when
-the Soll of one of its levy items differs from what the owner now holds of the levies due that day
-(another owner, or another share); levies the notice does not contain are not looked at. Delete the
+the Soll of one of its levy items differs from what the unit now holds of the levies due that day;
+levies the notice does not contain are not looked at. Delete the
 draft and create the notice again.
 Special levies become overdue only after their actual due date (plus grace period);
 payments of the same month are applied once to the oldest due date.

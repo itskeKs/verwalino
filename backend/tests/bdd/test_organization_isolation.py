@@ -245,6 +245,33 @@ def beta_fee_refused(world, alpha_weg_fee, beta_fee_answers):
     assert world.act("GET", path).json() == [held]
 
 
+@given("Verwaltung Alpha has a unit of a WEG property", target_fixture="alpha_weg_unit")
+def alpha_weg_unit(world):
+    prop = world.act("POST", "/api/properties", json={"name": "Alpha WEG der Mahnung", "management_type": "WEG"})
+    assert prop.status_code == 201, world.describe_response()
+    unit = world.act("POST", "/api/units", json={"property_id": prop.json()["id"], "number": "A1", "usage_type": "WOHNUNG"})
+    assert unit.status_code == 201, world.describe_response()
+    return unit.json()["id"]
+
+
+@when("Verwaltung Beta tries to make an owner notice for that unit", target_fixture="beta_notice_answers")
+def beta_notice_answers(world, alpha_weg_unit):
+    from uuid import uuid4
+
+    beta = world.administrator_of("Verwaltung Beta")
+    body = {"period_start": "2026-01-01", "period_end": "2026-03-31", "reference_date": "2026-04-15"}
+    return (world.send(beta, "POST", "/api/dunning/owner", json={**body, "unit_id": alpha_weg_unit}),
+            world.send(beta, "POST", "/api/dunning/owner", json={**body, "unit_id": str(uuid4())}))
+
+
+@then("the unit is reported as missing like an unknown unit and Alpha has no notice for it")
+def beta_notice_refused(world, alpha_weg_unit, beta_notice_answers):
+    foreign, unknown = beta_notice_answers
+    assert (foreign.status_code, unknown.status_code) == (404, 404), (foreign.text, unknown.text)
+    assert foreign.json() == unknown.json()
+    assert [row for row in world.act("GET", "/api/dunning").json() if row["unit_id"] == alpha_weg_unit] == []
+
+
 @given("an owner of a unit and a pending Hausgeld bank line belong to Verwaltung Alpha", target_fixture="unit_payment_records")
 def alpha_unit_payment_records(world):
     from tests.bdd.steps.records import create_unit

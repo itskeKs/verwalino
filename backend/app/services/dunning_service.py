@@ -5,7 +5,7 @@ pure engine (app.engine.dunning + app.engine.mietkonto), and persists.
 The engine never sees the DB; the service never re-implements the math.
 
 Lifecycle (mirrors payment_service / cost_entry_service):
-  create_dunning_for_tenant / create_dunning_for_owner
+  create_dunning_for_tenant / create_dunning_for_unit
     -> draft dunning notice (editable).
   issue -> draft -> issued (atomic; sets issued_at/by, audit).
     Immutable from commit (ADR-0003 trigger, 0019).
@@ -14,6 +14,7 @@ Lifecycle (mirrors payment_service / cost_entry_service):
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timezone
@@ -34,25 +35,22 @@ from app.engine.dunning import (
     find_overdue_items,
     frozen_soll_charges,
     item_identity,
+    open_item_identity,
     item_key,
     next_dunning_level,
     open_principal_by_item,
 )
-from app.engine.mietkonto import (
-    account_statement,
-    special_levy_expected_charges,
-)
+from app.engine.unit_account import holders_on, owner_change_day
 from app.models.accounting_scope import AccountingScopeBinding
 from app.models.audit_event import AuditEvent
 from app.models.bank_account import BankAccount
-from app.models.dunning_notice import FEE_RESOLUTION_KEY, LEASE_SOURCE_KEY, PROPERTY_SOURCE_KEY, DunningNotice
+from app.models.dunning_notice import FEE_RESOLUTION_KEY, LEASE_SOURCE_KEY, DunningNotice
 from app.models.dunning_scope_context import DunningScopeContext
 from app.repositories.audit_repo import AuditRepository
 from app.core.rbac import ScopeCapability
 from app.services.dunning_scope_service import DunningScopeService
-from app.services.financial_scope_service import FinancialScopeService
 from app.services.special_levy_service import SpecialLevyService
-from app.services.payment_service import PaymentService, to_payment_input
+from app.services.payment_service import PaymentService
 from app.repositories.unit_repo import UnitRepository
 from app.repositories.dunning_notice_repo import DunningNoticeRepository
 from app.repositories.dunning_settings_repo import DunningSettingsRepository
@@ -256,11 +254,11 @@ class DunningService:
         return lease, tenant, result, dunning
 
     # ------------------------------------------------------------------
-    # Create dunning for owner
+    # Create dunning for a unit (the owners of the unit together, #1127)
     # ------------------------------------------------------------------
-    async def create_dunning_for_owner(
+    async def create_dunning_for_unit(
         self,
-        owner_profile_id: uuid.UUID,
+        unit_id: uuid.UUID,
         period_start: date,
         period_end: date,
         economic_plan_id: uuid.UUID | None = None,
@@ -269,52 +267,50 @@ class DunningService:
         override_fee: Decimal | None = None,
         accounting_scope_id: uuid.UUID | None = None,
     ) -> DunningNotice:
-        """Create a draft dunning notice for an owner based on overdue open items."""
+        """Create a draft dunning notice for a unit based on its overdue open items.
+
+        The co-owners of a unit are one party with one claim (owner decisions of 2026-12-01 and 2026-12-03 on #1051): the
+        notice demands the open amount of each overdue item of the unit's account (`PaymentService.unit_account`) in full,
+        counts its level per unit and item, and is addressed to the owners of the unit on the items' due days together.
+        """
         ref_date = reference_date or date.today()
+        unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
+        if unit is None:
+            raise HTTPException(status_code=404, detail="Unit not found")
         context = DunningScopeService(self._session, self._org_id, self._user_id)
-        sphere = await context.prepare(accounting_scope_id, 'WEG', period_start, period_end, owner_id=owner_profile_id)
+        sphere = await context.prepare(accounting_scope_id, 'WEG', period_start, period_end, property_id=unit.property_id)
 
-        owner = await self._owners.get_by_id(owner_profile_id)
-        if owner is None:
-            raise HTTPException(status_code=404, detail="Owner profile not found")
-
-        # Compute Soll from finalized plan (if available)
-        charges = []
         plan = None
         if economic_plan_id is not None:
             plan = await self._plans.get_by_id(economic_plan_id)
             if plan is None:
                 raise HTTPException(404, "Economic plan not found")
             plan_scope = await context.financial.enter(plan, computation=True)
-            sphere = await context.prepare(accounting_scope_id, 'WEG', period_start, period_end, owner_id=owner_profile_id)
+            sphere = await context.prepare(accounting_scope_id, 'WEG', period_start, period_end, property_id=unit.property_id)
             if sphere is not None and plan_scope is None:
                 raise HTTPException(422, 'Economic plan must be bound to the selected scope')
             if sphere is not None and (plan.status != 'finalized' or period_start < plan.period_start or period_end > plan.period_end):
                 raise HTTPException(422, 'Scoped owner dunning requires a finalized plan covering its period')
-            if plan.status == "finalized":
-                charges = await PaymentService(self._session, self._org_id, self._user_id).owner_plan_charges(
-                    plan, owner_profile_id, period_start, period_end)
 
-        allocations = await SpecialLevyService(self._session, self._org_id, self._user_id).owner_allocations(
-            owner_profile_id, period_start, period_end, sphere.id if sphere is not None else None)
-        if sphere is not None and economic_plan_id is None and not allocations:
+        levies = sorted({allocation.special_levy_id for allocation, _ in await SpecialLevyService(
+            self._session, self._org_id, self._user_id).property_allocations(
+                unit.property_id, period_start, period_end, sphere.id if sphere is not None else None)
+            if allocation.unit_id == unit.id}, key=str)
+        if sphere is not None and economic_plan_id is None and not levies:
             raise HTTPException(422, 'Scoped owner dunning requires a finalized economic plan or frozen special levies')
-        charges.extend(special_levy_expected_charges(
-            [(due, allocation.amount) for allocation, due in allocations],
-            owner_profile_id, period_start, period_end))
-        # The payments of the notice's property only, like the owner statement of that property (#675).
-        read_property = PaymentService.owner_payments_property(sphere, plan)
-        payments = await self._payments.list_for_owner(owner_profile_id, property_id=read_property)
-        scoped = self._scope_payments_to_period(payments, period_start, period_end)
         # The organization's fees are the tenants'; an owner owes the fee that the owners of the WEG resolved (#1054).
         _, rates = await self.terms()
-        result = account_statement(charges, [to_payment_input(p) for p in scoped],
-                                   include_payment_dates=rates is not None)
+        account = await PaymentService(self._session, self._org_id, self._user_id).unit_account(
+            unit.id, economic_plan_id, period_start, period_end, accounting_scope_id,
+            as_of=ref_date, include_payment_dates=rates is not None)
 
-        overdue = self._engine_result(
-            find_overdue_items, list(result.open_items), ref_date, grace_days=grace_days, current_year=date.today().year
-        )
-        if not overdue:
+        # One overdue item per open item, with the debtors of its group: the rule is the engine's, applied item by item.
+        overdue_entries = []
+        for entry in account.items:
+            overdue_entries += [(item, entry.debtors) for item in self._engine_result(
+                find_overdue_items, [entry.item], ref_date, grace_days=grace_days, current_year=date.today().year)]
+        overdue_entries.sort(key=lambda found: (found[0].period_year, found[0].period_month or 0, found[0].payment_type))
+        if not overdue_entries:
             raise HTTPException(
                 status_code=422,
                 detail=(
@@ -322,14 +318,16 @@ class DunningService:
                     "zum Stichtag keine überfälligen Beträge."
                 ),
             )
+        overdue = [item for item, _ in overdue_entries]
+        owners = self._require_one_group(unit, account, overdue_entries, refuse=422)
 
-        property_id = self._owner_notice_property(read_property, overdue, scoped)
         # The fee of this property and of the level the notice gets; a level without a row holds none and is charged 0,00 EUR.
-        held = {row.level: row for row in await WegDunningFeeRepository(self._session, self._org_id).list_for_property(property_id)}
-        await context.history(owner_id=owner_profile_id)
-        demanded = await self._repo.highest_item_demand_count(
-            item_keys=[item_key(item) for item in overdue], owner_profile_id=owner_profile_id,
-            property_id=property_id)
+        held = {row.level: row for row in await WegDunningFeeRepository(self._session, self._org_id).list_for_property(
+            unit.property_id)}
+        await context.history(unit_id=unit.id, owner_ids=sorted(owners))
+        demanded = await self._repo.highest_unit_item_demand_count(
+            item_keys=[item_key(item) for item in overdue], unit_id=unit.id, owner_ids=sorted(owners),
+            property_id=unit.property_id)
         dunning = self._engine_result(
             assemble_dunning,
             overdue_items=overdue,
@@ -342,14 +340,18 @@ class DunningService:
             raise HTTPException(status_code=422, detail="Could not assemble dunning notice")
 
         items = dunning.items_snapshot()
-        items[0][PROPERTY_SOURCE_KEY] = str(property_id)
         resolution = held.get(dunning.level)
         if resolution is not None and override_fee is None:
             # Only the resolved fee names its resolution: a free override fee is not it.
             items[0][FEE_RESOLUTION_KEY] = resolution.resolved_on.isoformat()
+        # The database reads the same owners from the stored items (`dunning_notice_owner_ids`) for its access rule: money and
+        # access follow one group.
+        self._require_database_owners(unit, account, overdue_entries, owners,
+                                      await self._owner_ids_of(unit.id, "draft", None, items), refuse=422)
         notice = DunningNotice(
             organization_id=self._org_id,
-            owner_profile_id=owner_profile_id,
+            unit_id=unit.id,
+            owner_profile_id=None,
             tenant_profile_id=None,
             level=dunning.level,
             issue_date=dunning.issue_date,
@@ -363,8 +365,7 @@ class DunningService:
             status="draft",
             **self._unscoped_period_columns(sphere, period_start, period_end),
         )
-        await context.attach(notice, sphere, period_start, period_end, plan_id=economic_plan_id,
-            levy_ids=sorted({allocation.special_levy_id for allocation, _ in allocations}, key=str))
+        await context.attach(notice, sphere, period_start, period_end, plan_id=economic_plan_id, levy_ids=levies)
         notice = await self._repo.create(notice)
         await self._session.refresh(notice)
 
@@ -375,7 +376,7 @@ class DunningService:
                 entity_id=notice.id,
                 action="dunning_notice.created",
                 payload_diff={
-                    "owner_profile_id": str(owner_profile_id),
+                    "unit_id": str(unit.id),
                     "level": dunning.level,
                     "principal_amount": str(dunning.principal_amount),
                     "fee_amount": str(dunning.fee_amount),
@@ -392,31 +393,141 @@ class DunningService:
         """The period a draft without an Abrechnungskreis stores (#1070); a draft in one keeps it in its scope context."""
         return {} if sphere is not None else {"period_start": period_start, "period_end": period_end}
 
+    # ------------------------------------------------------------------
+    # The debtors of a unit notice (#1127)
+    # ------------------------------------------------------------------
     @staticmethod
-    def _owner_notice_property(read_property, overdue, payments):
-        """The one property (WEG) an owner notice belongs to: the property its payments were read for.
+    def _due_day(item: OverdueItem) -> date:
+        """The day the owners of a claim are read on: its due date, else the first of its month (as `unit_account` does)."""
+        return item.due_date or date(item.period_year or date.today().year, item.period_month or 1, 1)
 
-        That is the selected accounting scope's, otherwise the economic plan's (`owner_payments_property`).
-        Without both, the owner's payments of every property are read and the items are those payments
-        (a refund without a charge is an open item; levies always carry a scope): the property is the one
-        of the payments that make up the overdue items. No or several properties are refused, because a
-        notice has to count the demands of its own WEG only.
+    @staticmethod
+    def _month_of(item: OverdueItem) -> str:
+        day = DunningService._due_day(item)
+        return f"{item.period_month or day.month:02d}/{item.period_year or day.year}"
+
+    def _owners_unknown(self, unit, item: OverdueItem, *, refuse: int) -> HTTPException:
+        return HTTPException(refuse, {"code": "dunning_unit_owners_unknown", "message":
+            f"Für {self._month_of(item)} sind die Eigentümer der Einheit {unit.number} nicht bekannt."})
+
+    def _owners_changed(self, unit, account, culprit: OverdueItem, *, refuse: int) -> HTTPException:
+        """The refusal of a period whose items are owed by different owners: names the day the later group took over.
+
+        `culprit` is the first item (by its due day) that is owed by another group than the first item or than the owners the
+        database reads. The day is the last day up to its due day on which the owners of the unit changed, else its due day.
         """
-        if read_property is not None:
-            return read_property
-        keys = {(item.period_year, item.period_month, item.payment_type) for item in overdue}
-        properties = {p.property_id for p in payments
-                      if p.status == "booked" and p.reversed_by_id is None and p.reverses_id is None
-                      and (p.period_year or 0, p.period_month, p.payment_type) in keys}
-        if len(properties) != 1:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    "Die offenen Beträge des Eigentümers gehören zu mehreren Objekten. "
-                    "Bitte einen Wirtschaftsplan oder Abrechnungskreis auswählen."
-                ),
-            )
-        return properties.pop()
+        due = self._due_day(culprit)
+        day = owner_change_day(account.owners, due) or due
+        return HTTPException(refuse, {"code": "dunning_unit_owners_changed", "message":
+            f"Im gewählten Zeitraum wechselten die Eigentümer der Einheit {unit.number} am {day:%d.%m.%Y}. "
+            f"Bitte wählen Sie einen Zeitraum davor oder danach."})
+
+    def _require_one_group(self, unit, account, entries, *, refuse: int) -> frozenset[uuid.UUID]:
+        """The one group of debtors of every overdue item (#788): unknown debtors and several groups are refused.
+
+        Never left out silently: an item whose debtors are unknown (a day in a gap of the ownership history) and a period
+        in which the owners changed both refuse, and the user chooses another period.
+        """
+        ordered = sorted(entries, key=lambda found: self._due_day(found[0]))
+        for item, debtors in ordered:
+            if debtors is None:
+                raise self._owners_unknown(unit, item, refuse=refuse)
+        first = ordered[0][1]
+        for item, debtors in ordered:
+            if debtors != first:
+                raise self._owners_changed(unit, account, item, refuse=refuse)
+        return first
+
+    def _require_database_owners(self, unit, account, entries, owners, stored, *, refuse: int) -> None:
+        """The owners the database reads from the stored items are the group of the account (`dunning_notice_owner_ids`).
+
+        Its access rule asks for exactly these owners, so a different answer would let money and access follow two groups.
+        """
+        if stored is not None and set(stored) == owners:
+            return
+        ordered = sorted(entries, key=lambda found: self._due_day(found[0]))
+        culprit = next((item for item, _ in ordered if holders_on(account.owners, self._due_day(item)) != owners), ordered[0][0])
+        raise self._owners_changed(unit, account, culprit, refuse=refuse)
+
+    @staticmethod
+    def _person_address(person) -> str:
+        """The postal address of a person as the notice writes it: street, then zip and city."""
+        parts = []
+        if person.street:
+            parts.append(person.street)
+        if person.zip_code or person.city:
+            parts.append(f"{person.zip_code} {person.city}".strip())
+        return ", ".join(parts)
+
+    @staticmethod
+    def _person_name(person) -> str:
+        return " ".join(p for p in (person.first_name, person.last_name) if p).strip() or person.company_name or "---"
+
+    async def _owner_persons(self, owner_ids) -> list:
+        """The (owner id, person) pairs of the given owner profiles, sorted by last name, first name and id (the order the notice
+        names them in)."""
+        persons = []
+        for owner_id in owner_ids:
+            profile = await self._owners.get_by_id(uuid.UUID(str(owner_id)))
+            person = await self._persons.get_by_id(profile.person_id) if profile is not None else None
+            if person is None:
+                raise HTTPException(404, "Owner profile not found")
+            persons.append((person.last_name or "", person.first_name or "", str(owner_id), person))
+        return [(owner_id, person) for _, _, owner_id, person in sorted(persons, key=lambda found: found[:3])]
+
+    async def _address_copies(self, owner_ids) -> list[dict]:
+        """The copies of the one letter of a unit notice: one for each distinct postal address of its owners (#1134, part K).
+
+        The owners, in the order the notice names them, are grouped by the address their person has; addresses that read the
+        same apart from spacing and case (street, zip code and city each) are one address. An owner without a stored address
+        (`_person_address` gives "") is an address of his own: he is never merged into another owner's address and never
+        given a guessed one, so two owners without an address get two copies, each addressed by name alone. A copy holds the
+        owner ids, the names and the address of its group; the copies follow the order of the first owner of each group.
+        Every copy is the same letter apart from this address block, so the notice is still one: its level counts once and
+        its fee is held once.
+        """
+        groups: dict = {}
+        for owner_id, person in await self._owner_persons(owner_ids):
+            address = self._person_address(person)
+            # Street, zip code and city each compare without spacing and case; an owner without an address is his own key.
+            key = tuple(" ".join((part or "").split()).casefold() for part in (person.street, person.zip_code, person.city))
+            group = groups.setdefault(key if address else owner_id, {"owner_profile_ids": [], "names": [], "person_address": address})
+            group["owner_profile_ids"].append(owner_id)
+            group["names"].append(self._person_name(person))
+        return [{"owner_profile_ids": group["owner_profile_ids"], "person_name": self._joined(group["names"]),
+                 "person_address": group["person_address"]} for group in groups.values()]
+
+    async def _owner_ids_of(self, unit_id, status: str, frozen, items) -> list[uuid.UUID] | None:
+        """`dunning_notice_owner_ids`: the owners a unit notice concerns, the frozen ones once issued, else the owners of the
+        unit on the due day of every item; None where that is not known."""
+        found = await self._session.scalar(text(
+            "SELECT dunning_notice_owner_ids(:org,:unit,:status,CAST(:frozen AS jsonb),CAST(:items AS jsonb))"),
+            {"org": self._org_id, "unit": unit_id, "status": status, "frozen": json.dumps(frozen), "items": json.dumps(items)})
+        return sorted(found) if found is not None else None
+
+    async def _draft_owner_ids(self, notice: DunningNotice) -> list[uuid.UUID] | None:
+        return await self._owner_ids_of(notice.unit_id, notice.status, notice.frozen_display_names, notice.included_items)
+
+    @staticmethod
+    def _joined(names: list[str]) -> str:
+        """Names as the notice writes them: „A“, „A und B“, „A, B und C“."""
+        return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} und {names[-1]}"
+
+    async def unit_addressee(self, notice: DunningNotice) -> str | None:
+        """The owners' names of a unit notice as its letter writes them: frozen once issued, live for a draft; None for others."""
+        if notice.unit_id is None:
+            return None
+        if notice.status == "issued":
+            frozen = read_frozen_values(notice.frozen_display_names)
+            return frozen.get("person_name") if frozen is not None else None
+        owners = await self._draft_owner_ids(notice)
+        if owners is None:
+            return None
+        try:
+            persons = await self._owner_persons(owners)
+        except HTTPException:
+            return None
+        return self._joined([self._person_name(person) for _, person in persons])
 
     # ------------------------------------------------------------------
     # Issue (freeze)
@@ -450,31 +561,50 @@ class DunningService:
                 status_code=409,
                 detail=f"Cannot issue from status '{notice.status}'",
             )
-        await self._require_level_unchanged(notice, scope_context)
+        if notice.owner_profile_id is not None:
+            # A draft made before the unit decision of #1051 mahnt one owner, not the unit: the user makes it for the unit.
+            raise HTTPException(409, {"code": "dunning_owner_draft_per_owner", "message":
+                "Dieser Entwurf mahnt einen Eigentümer statt der Einheit. "
+                "Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an."})
+        owned = owners = None
+        if notice.unit_id is not None:
+            owned = await UnitRepository(self._session, self._org_id).get_by_id(notice.unit_id)
+            if owned is None:
+                raise HTTPException(404, "Unit not found")
+            owners = await self._draft_owner_ids(notice)
+            if owners is None:
+                raise self._owners_unknown(owned, self._frozen_item(self._item_rows(notice)[0]), refuse=409)
+        await self._require_level_unchanged(notice, scope_context, owned, owners)
         if notice.tenant_profile_id is not None:
             await self._require_principal_unchanged(notice, scope_context)
-        if notice.owner_profile_id is not None:
+        if owned is not None:
             if scope_context is not None:
-                await self._require_levies_count_for_owner(notice, scope_context)
-                await self._require_hausgeld_for_owner(notice, scope_context)
-            await self._require_principal_unchanged(notice, scope_context)
+                await self._require_levies_count_for_unit(notice, scope_context, owned)
+                await self._require_hausgeld_for_unit(notice, scope_context, owned)
+            account = await self._unit_account_now(notice, scope_context, owned)
+            await self._require_principal_unchanged(notice, scope_context, account)
+            self._require_unit_group_unchanged(notice, owned, account, owners)
 
         values = await self._display_values(notice)
         # Owner notices are outside the destination rule (#578): they issue as
         # before, with the generic payment wording and no frozen destination.
-        # They freeze their creditor instead (#799).
-        if notice.owner_profile_id is not None:
-            await self._freeze_owner_creditor(notice, values)
+        # They freeze their creditor, their owners and their unit instead (#799, #1127).
+        if owned is not None:
+            await self._freeze_owner_creditor(owned.property_id, values)
+            values["owner_profile_ids"] = [str(owner) for owner in owners]
+            values["unit_label"] = self._unit_label(owned)
+            # Owners at different postal addresses: one copy of the letter per address, frozen with the notice (#1134).
+            copies = await self._address_copies(owners)
+            values["person_address"] = copies[0]["person_address"] if len(copies) == 1 else ""
+            if len(copies) > 1:
+                values["address_copies"] = copies
         if notice.tenant_profile_id is not None:
             account = await self._select_payment_account(notice, bank_account_id)
             prop, unit = await self._notice_property_unit(notice)
             if prop is not None:
                 values["property_name"] = prop.name
                 if unit is not None:
-                    label = unit.number or ""
-                    if unit.location:
-                        label += f" ({unit.location})"
-                    values["unit_label"] = label
+                    values["unit_label"] = self._unit_label(unit)
             values["bank_iban"] = account.iban
             values["bank_bic"] = account.bic or ""
             values["bank_name"] = account.bank_name or ""
@@ -505,22 +635,28 @@ class DunningService:
         )
         return notice
 
-    async def _require_level_unchanged(self, notice: DunningNotice, scope_context) -> None:
+    async def _require_level_unchanged(self, notice: DunningNotice, scope_context, unit=None, owners=()) -> None:
         """Refuse a draft whose level is no longer the one its items would get now (#755).
 
         The level of a draft counts the demands issued until the draft was made, so two drafts made for the same
         items are both level n+1, and the letter issued second would say a level its items no longer have. The demands
         of the notice's own items are counted again, by the function that counted them for the draft: the same lease in
-        every accounting scope for a tenant notice (#818), the same owner and property for an owner notice. A moved
+        every accounting scope for a tenant notice (#818), the same unit and the legacy notices of its owners for an owner
+        notice (`highest_unit_item_demand_count`, #1127). A moved
         level refuses the issue and the user makes the draft again; the level is never changed on the draft, because an
         issued notice is a document and a draft is what the user saw.
         """
         # A row without a payment type is no item (a hand-made draft keeps only its lease link in it).
-        items = [self._frozen_item(row) for row in notice.included_items or () if "payment_type" in row]
+        items = [self._frozen_item(row) for row in self._item_rows(notice)]
         if not items:
             return
-        demanded = await self._repo.highest_item_demand_count(
-            item_keys=[item_key(item) for item in items], **self._demand_scope(notice, scope_context))
+        if unit is not None:
+            demanded = await self._repo.highest_unit_item_demand_count(
+                item_keys=[item_key(item) for item in items], unit_id=unit.id, owner_ids=list(owners),
+                property_id=unit.property_id)
+        else:
+            demanded = await self._repo.highest_item_demand_count(
+                item_keys=[item_key(item) for item in items], **self._demand_scope(notice, scope_context))
         level = next_dunning_level(demanded)
         if level != notice.level:
             raise HTTPException(409, {"code": "dunning_level_changed", "message":
@@ -528,13 +664,13 @@ class DunningService:
                 f"Der Entwurf ist als Mahnstufe {notice.level} angelegt, wäre jetzt aber Mahnstufe {level}. "
                 f"{ASK_FOR_A_NEW_DRAFT}"})
 
-    async def _require_principal_unchanged(self, notice: DunningNotice, scope_context) -> None:
-        """Refuse a draft whose items no longer owe what it demanded (#973 tenant drafts, #1065 owner drafts).
+    async def _require_principal_unchanged(self, notice: DunningNotice, scope_context, account=None) -> None:
+        """Refuse a draft whose items no longer owe what it demanded (#973 tenant drafts, #1065 and #1127 unit drafts).
 
         The open principal of every item (`open_principal`, the rule `find_overdue_items` made the draft with) is
         compared with the one the account holds for that item now: the lease's account for a tenant draft, as of the
-        draft's issue date, and for an owner draft the owner's account of the notice's property, in which the Soll of
-        an item stays the one the draft froze and only the paid amount is read again (`_owner_open_principals_now`).
+        draft's issue date, and for a unit draft the account of the unit (`account`, `_unit_account_now`), in which the
+        Hausgeld Soll of an item stays the one the draft froze and only what was paid, the levies and the owners are read again.
         Any difference refuses the issue, whatever its direction and whatever caused it (a payment, a refund, a Storno,
         and for a tenant a rent change or a lease that ends): the draft is what the user saw, and issuing it would
         freeze a demand that is no longer right. Fees and interest are not looked at again, and an item whose due date
@@ -546,12 +682,12 @@ class DunningService:
         hint; only a draft made before the period was stored is read over whole calendar years, which is the one place
         left that is told on top of the new draft to choose whole months. An owner draft's Soll is frozen and needs no hint.
         """
-        rows = [row for row in notice.included_items or () if "payment_type" in row]
+        rows = self._item_rows(notice)
         if not rows:
             return
-        for_owner = notice.owner_profile_id is not None
-        owed = await (self._owner_open_principals_now if for_owner else self._open_principals_now)(
-            notice, scope_context, rows)
+        for_owner = account is not None
+        owed = (open_principal_by_item(account.open_items) if for_owner
+                else await self._open_principals_now(notice, scope_context, rows))
         account = OWNER_ACCOUNT if for_owner else LEASE_ACCOUNT
         # Only a tenant draft with neither a scope context nor a stored period (made before revision 0228) is read over
         # whole calendar years, the one reading in which a month it cut shows whole.
@@ -602,42 +738,26 @@ class DunningService:
             raise self._payments_unknown() from refusal
         return open_principal_by_item(statement.open_items)
 
-    async def _owner_open_principals_now(self, notice: DunningNotice, scope_context, rows: list[dict]):
-        """The open principal every item of an owner draft holds in the owner's account now, by item identity (#1065).
+    async def _unit_account_now(self, notice: DunningNotice, scope_context, unit):
+        """The account of the notice's unit as it stands now, for the re-read of a unit draft at issue (#1065, #1127).
 
-        The account is read the way `create_dunning_for_owner` made it, with the Soll the draft froze for every item
-        (`frozen_soll_charges`) and the Soll of a special levy read from the owner's live allocations: the owner's
-        booked payments of the notice's property (the one its first item stores, or the accounting scope's), kept for
-        the period, with a Storno or a reversed booking counting nothing and a refund counting negative. A scoped draft
-        reads the period of its scope context and only the payments of that scope, an unscoped one the period it stored
-        (`_unscoped_period`, the columns `period_start` and `period_end`), both through `_scope_payments_to_period`, the
-        selection the draft was made with. A refusal
-        of the read is told by its structure, never by its sentence, as for a tenant draft: a code that names
-        unclassified inputs is passed on as it is; any other refusal of an unscoped draft cannot be undone by an
-        assignment, the draft is made anew; any other refusal of a scoped one leaves the paid amounts unknown until what
-        it forbids is done. A draft that names no property and has no scope cannot say whose payments to read: it is made
-        anew.
+        The account is read the way `create_dunning_for_unit` made it, with the Hausgeld Soll the draft froze for every
+        item (`frozen_soll_charges`) and the Soll of a special levy read from the live allocations of the unit; the credits
+        of the unit's payments are read now (`PaymentService.unit_account`, the selection of the creation): a scoped draft
+        reads the period of its scope context and its plan, an unscoped one the period it stored (`_unscoped_period`). A
+        refusal of the read is told by its structure, never by its sentence: a code that names unclassified inputs is
+        passed on as it is; any other refusal of an unscoped draft cannot be undone by an assignment, the draft is made
+        anew; any other refusal of a scoped one leaves the paid amounts unknown until what it forbids is done.
         """
-        owner_id = notice.owner_profile_id
-        linked = notice.included_items[0].get(PROPERTY_SOURCE_KEY)
-        if scope_context is None and not linked:
-            raise self._unscoped_draft_unreadable()
-        items = [self._frozen_item(row) for row in rows]
+        items = [self._frozen_item(row) for row in self._item_rows(notice)]
         if scope_context is not None:
-            start, end, scope_id = scope_context.period_start, scope_context.period_end, scope_context.scope_id
+            start, end, scope_id, plan_id = (scope_context.period_start, scope_context.period_end, scope_context.scope_id,
+                                             scope_context.economic_plan_id)
         else:
-            (start, end), scope_id = self._unscoped_period(notice, items), None
+            (start, end), scope_id, plan_id = self._unscoped_period(notice, items), None, None
         try:
-            sphere = await FinancialScopeService(self._session, self._org_id, self._user_id).select_report_scope(
-                scope_id, scope_type="WEG", period_start=start, period_end=end, owner_id=owner_id)
-            charges = frozen_soll_charges(items, owner_id)
-            if any("due_date" in item_key(item) for item in items):
-                allocations = await SpecialLevyService(self._session, self._org_id, self._user_id).owner_allocations(
-                    owner_id, start, end, scope_id)
-                charges.extend(special_levy_expected_charges(
-                    [(due, allocation.amount) for allocation, due in allocations], owner_id, start, end))
-            payments = await self._payments.list_for_owner(
-                owner_id, property_id=sphere.property_id if sphere is not None else uuid.UUID(linked))
+            return await PaymentService(self._session, self._org_id, self._user_id).unit_account(
+                unit.id, plan_id, start, end, scope_id, as_of=notice.issue_date, frozen_charges=frozen_soll_charges(items))
         except HTTPException as refusal:
             detail = refusal.detail
             if isinstance(detail, dict) and detail.get("code") in UNCLASSIFIED_REFUSAL_CODES:
@@ -645,20 +765,31 @@ class DunningService:
             if scope_context is None:
                 raise self._unscoped_draft_unreadable() from refusal
             raise self._payments_unknown() from refusal
-        statement = account_statement(
-            charges, [to_payment_input(p) for p in self._scope_payments_to_period(payments, start, end)])
-        return open_principal_by_item(statement.open_items)
+
+    def _require_unit_group_unchanged(self, notice: DunningNotice, unit, account, stored: list[uuid.UUID]) -> None:
+        """Refuse a draft whose items are no longer owed by one group of owners.
+
+        The group rule of the creation (#788) read again: every frozen item is owed by the same owners now, the owners are
+        known, and they are the ones the database reads from the items (`stored`, `dunning_notice_owner_ids`). Refusals are
+        409 with the codes and sentences of the creation. The owners' postal addresses never refuse: the issue freezes one copy
+        of the letter per address (#1134).
+        """
+        debtors_of = {open_item_identity(entry.item): entry.debtors for entry in account.items}
+        entries = []
+        for row in self._item_rows(notice):
+            item = self._frozen_item(row)
+            entries.append((item, debtors_of.get(item_identity(item))))
+        owners = self._require_one_group(unit, account, entries, refuse=409)
+        self._require_database_owners(unit, account, entries, owners, stored, refuse=409)
 
     def _unscoped_period(self, notice: DunningNotice, items: list[OverdueItem]) -> tuple[date, date]:
-        """The period an owner draft without an accounting scope was made for: the one it stored (#1065, #1070).
+        """The period a draft without an accounting scope was made for: the one it stored (#1065, #1070).
 
-        The draft read the owner's payments through `_scope_payments_to_period` with that period, so the issue reads them
-        through the same function with the same dates. The columns hold both dates or none (a CHECK), so a half or a
-        reversed period cannot reach this reader. A draft made before the period was stored has none: its items with
-        a year are read over the complete calendar years of those items (a payment with a year is kept by its year alone,
-        and a year outside them reaches none of the items), but an item without a year says nothing about the value dates
-        of the payments the draft read, so such a draft cannot be read again and is made anew, like any draft whose read is
-        refused for good.
+        The draft read the account over that period, so the issue reads it over the same dates. The columns hold both
+        dates or none (a CHECK), so a half or a reversed period cannot reach this reader. A draft made before the period
+        was stored has none: its items with a year are read over the complete calendar years of those items, but an item
+        without a year says nothing about the value dates of the payments the draft read, so such a draft cannot be read
+        again and is made anew, like any draft whose read is refused for good.
         """
         if notice.period_start is not None:
             return notice.period_start, notice.period_end
@@ -714,14 +845,24 @@ class DunningService:
 
     @staticmethod
     def _demand_scope(notice: DunningNotice, scope_context) -> dict:
-        """Whose demands `highest_item_demand_count` reads for the notice, as when it was made."""
+        """Whose demands `highest_item_demand_count` reads for a tenant notice, as when it was made."""
         first = notice.included_items[0]
-        if notice.tenant_profile_id is not None:
-            lease = scope_context.lease_agreement_id if scope_context is not None else first.get(LEASE_SOURCE_KEY)
-            return {"tenant_profile_id": notice.tenant_profile_id, "lease_id": uuid.UUID(str(lease)) if lease else None,
-                    "scope_id": scope_context.scope_id if scope_context is not None else None}
-        linked = first.get(PROPERTY_SOURCE_KEY)
-        return {"owner_profile_id": notice.owner_profile_id, "property_id": uuid.UUID(linked) if linked else None}
+        lease = scope_context.lease_agreement_id if scope_context is not None else first.get(LEASE_SOURCE_KEY)
+        return {"tenant_profile_id": notice.tenant_profile_id, "lease_id": uuid.UUID(str(lease)) if lease else None,
+                "scope_id": scope_context.scope_id if scope_context is not None else None}
+
+    @staticmethod
+    def _item_rows(notice: DunningNotice) -> list[dict]:
+        """The frozen item rows of a notice; a row without a payment type is no item (a hand-made draft keeps only its lease link)."""
+        return [row for row in notice.included_items or () if "payment_type" in row]
+
+    @staticmethod
+    def _unit_label(unit) -> str:
+        """The unit as the letter names it: its number and, where it has one, its location."""
+        label = unit.number or ""
+        if unit.location:
+            label += f" ({unit.location})"
+        return label
 
     @staticmethod
     def _weg_designation(prop) -> str:
@@ -735,56 +876,51 @@ class DunningService:
             return prop.name
         return address if prop.name == prop.street else f"{prop.name}, {address}"
 
-    async def _freeze_owner_creditor(self, notice: DunningNotice, values: dict) -> None:
+    async def _freeze_owner_creditor(self, property_id: uuid.UUID, values: dict) -> None:
         """Add the creditor of an owner notice to the values frozen at issue (#799).
 
-        The community of owners is the property the notice belongs to (the one its first frozen item
-        stores); the organization writes for it. Only a property managed as a community of owners has
-        one: WEG and MISCH. A rental (MIET) or single-owner (SEV) property has none, and a draft created
-        before the notice stored its property cannot name one; both issue without a creditor, like the
-        notices issued before.
+        The community of owners is the property of the notice's unit; the organization writes for it. Only a
+        property managed as a community of owners has one: WEG and MISCH. A rental (MIET) or single-owner (SEV)
+        property has none and issues without a creditor, like the notices issued before.
         """
-        property_id = (notice.included_items or [{}])[0].get(PROPERTY_SOURCE_KEY)
-        prop = await self._properties.get_by_id(uuid.UUID(property_id)) if property_id else None
+        prop = await self._properties.get_by_id(property_id)
         organization = await OrganizationRepository(self._session).get_by_id(self._org_id)
         if prop is None or organization is None or prop.management_type not in {"WEG", "MISCH"}:
             return
         values["weg_property"] = self._weg_designation(prop)
         values["organization_name"] = organization.name
 
-    async def _require_levies_count_for_owner(self, notice: DunningNotice, scope_context) -> None:
-        """Refuse a draft whose special levy items no longer match what counts for its owner (#681).
+    async def _require_levies_count_for_unit(self, notice: DunningNotice, scope_context, unit) -> None:
+        """Refuse a draft whose special levy items no longer match what is allocated to its unit (#681, #1127).
 
-        A sale or a share correction recorded after the draft moved the levy: each levy item of the
-        notice (due date and Soll) is compared with the owner's counting amount of the levies due that
-        day, and any difference refuses the issue. Levies the notice does not contain are not looked at.
-        Issuing would freeze a demand the owner no longer owes; issued notices are documents and stay.
+        A correction recorded after the draft moved the levy: each levy item of the notice (due date and Soll) is
+        compared with the unit's allocation of the levies due that day, and any difference refuses the issue. Levies the
+        notice does not contain are not looked at. Issuing would freeze a demand the unit no longer owes; issued notices
+        are documents and stay.
         """
         demanded = {date.fromisoformat(item["due_date"]): Decimal(item["soll"]) for item in notice.included_items
                     if item.get("payment_type") == "SONDERZAHLUNG" and item.get("due_date")}
         if not demanded:
             return
         counting = defaultdict(Decimal)
-        for allocation, due in await SpecialLevyService(self._session, self._org_id, self._user_id).owner_allocations(
-                notice.owner_profile_id, scope_context.period_start, scope_context.period_end, scope_context.scope_id):
-            counting[due] += allocation.amount
+        for allocation, due in await SpecialLevyService(self._session, self._org_id, self._user_id).property_allocations(
+                unit.property_id, scope_context.period_start, scope_context.period_end, scope_context.scope_id):
+            if allocation.unit_id == unit.id:
+                counting[due] += allocation.amount
         for due, soll in sorted(demanded.items()):
             if counting[due] != soll:
-                def euro(value):
-                    return f"{value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
                 raise HTTPException(409, {"code": "dunning_levy_moved", "message":
-                    f"Die Mahnung fordert für die Sonderumlage mit Fälligkeit am {due:%d.%m.%Y} {euro(soll)} €, "
-                    f"diesem Eigentümer sind nach einem Eigentümerwechsel oder einer Anteilskorrektur aber nur noch "
-                    f"{euro(counting[due])} € zugeordnet. {ASK_FOR_A_NEW_DRAFT}"})
+                    f"Die Mahnung fordert für die Sonderumlage mit Fälligkeit am {due:%d.%m.%Y} {_euro(soll)} €, "
+                    f"der Einheit {unit.number} sind nach einer Korrektur aber nur noch {_euro(counting[due])} € zugeordnet. "
+                    f"{ASK_FOR_A_NEW_DRAFT}"})
 
-    async def _require_hausgeld_for_owner(self, notice: DunningNotice, scope_context) -> None:
-        """Refuse a draft whose Hausgeld items no longer equal what the plan charges its owner (#898).
+    async def _require_hausgeld_for_unit(self, notice: DunningNotice, scope_context, unit) -> None:
+        """Refuse a draft whose Hausgeld items no longer equal what the plan charges its unit (#898, #1127).
 
-        An installment is owed in full by the owner on its due date, so a sale or an ownership correction
-        recorded after the draft can move a month to another owner: each Hausgeld item of the notice (its
-        month and Soll) is compared with the owner's charge of that month, and any difference refuses the
-        issue. Issuing would freeze a demand the owner no longer owes; months the notice does not contain
-        are not looked at, and issued notices are documents and stay.
+        An installment of a unit is owed in full whoever owns it, so only a correction of the plan lines or of the due day
+        can move a month: each Hausgeld item of the notice (its month and Soll) is compared with the unit's charge of that
+        month, and any difference refuses the issue. Months the notice does not contain are not looked at, and issued
+        notices are documents and stay.
         """
         demanded = {(item["period_year"], item["period_month"]): item for item in notice.included_items or []
                     if item.get("payment_type") == "HAUSGELD_VORSCHUSS" and item.get("period_month")}
@@ -794,18 +930,15 @@ class DunningService:
         if plan is None:
             return
         counting = {(charge.period_year, charge.period_month): charge.amount
-                    for charge in await PaymentService(self._session, self._org_id, self._user_id).owner_plan_charges(
-                        plan, notice.owner_profile_id, scope_context.period_start, scope_context.period_end)}
+                    for charge in await PaymentService(self._session, self._org_id, self._user_id).unit_plan_charges(
+                        plan, unit.id, scope_context.period_start, scope_context.period_end)}
         for (year, month), item in sorted(demanded.items()):
             soll, now = Decimal(item["soll"]), counting.get((year, month), Decimal("0.00"))
             if now != soll:
-                def euro(value):
-                    return f"{value:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
                 due = f" (fällig am {date.fromisoformat(item['due_date']):%d.%m.%Y})" if item.get("due_date") else ""
                 raise HTTPException(409, {"code": "dunning_hausgeld_moved", "message":
-                    f"Die Mahnung fordert für das Hausgeld {month:02d}/{year}{due} {euro(soll)} €, diesem Eigentümer sind "
-                    f"nach einem Eigentümerwechsel oder einer Korrektur der Eigentümer-Historie dafür aber nur noch "
-                    f"{euro(now)} € zugeordnet. Löschen Sie diesen Entwurf und erstellen Sie die Mahnung neu."})
+                    f"Die Mahnung fordert für das Hausgeld {month:02d}/{year}{due} {_euro(soll)} €, der Einheit {unit.number} "
+                    f"sind nach einer Korrektur aber nur noch {_euro(now)} € zugeordnet. {ASK_FOR_A_NEW_DRAFT}"})
 
     # ------------------------------------------------------------------
     # Payment destination selection (Owner decision on #331)
@@ -967,7 +1100,9 @@ class DunningService:
     # Name resolution for PDF
     # ------------------------------------------------------------------
     async def resolve_person_name(self, notice: DunningNotice) -> str:
-        """Resolve the person name behind a dunning notice's counterparty."""
+        """Resolve the person name behind a dunning notice's counterparty; for a unit notice the names of its owners together."""
+        if notice.unit_id:
+            return await self.unit_addressee(notice) or "---"
         if notice.tenant_profile_id:
             tp = await self._tenants.get_by_id(notice.tenant_profile_id)
             if tp:
@@ -985,7 +1120,11 @@ class DunningService:
         return "---"
 
     async def resolve_person_address(self, notice: DunningNotice) -> str:
-        """Resolve the address of the counterparty for the PDF."""
+        """Resolve the address of the counterparty for the PDF; for a unit notice the address its owners have in common, none
+        where they have several (the copies, `_address_copies`, freeze them)."""
+        if notice.unit_id:
+            copies = await self._address_copies(await self._draft_owner_ids(notice) or ())
+            return copies[0]["person_address"] if len(copies) == 1 else ""
         profile_id = notice.tenant_profile_id or notice.owner_profile_id
         if not profile_id:
             return ""
@@ -1000,12 +1139,7 @@ class DunningService:
         person = await self._persons.get_by_id(person_id)
         if not person:
             return ""
-        parts = []
-        if person.street:
-            parts.append(person.street)
-        if person.zip_code or person.city:
-            parts.append(f"{person.zip_code} {person.city}".strip())
-        return ", ".join(parts)
+        return self._person_address(person)
 
     async def _display_values(self, notice: DunningNotice) -> dict:
         """Aufgelöste Adressat-Anzeige-Werte -- EINE Quelle für Einfrieren + Live.
@@ -1023,12 +1157,15 @@ class DunningService:
             "organization_name": "",
         }
 
-    async def render_display_names(self, notice: DunningNotice):
+    async def render_display_names(self, notice: DunningNotice, person_id: uuid.UUID | None = None):
         """DunningDisplayNames für den Renderer: eingefroren (issued), sonst live.
 
         Ausgestellte Mahnung mit eingefrorenen Namen -> eingefrorene Werte
         (selbsttragend, immun gegen spätere Anonymisierung). Entwurf oder
         Altbestand ohne eingefrorene Namen -> Live-Auflösung wie bisher.
+
+        `person_id` is the one person the PDF goes to (the mail): of the copies of a unit notice at different postal addresses
+        it keeps the copy of the address that person lives at, so a co-owner never receives the address of another (#1134).
         """
         from app.services.dunning_pdf import DunningDisplayNames
 
@@ -1040,9 +1177,21 @@ class DunningService:
         values = frozen if frozen is not None else await self._display_values(notice)
         allowed = {
             "person_name", "person_address", "organization_name", "weg_property",
-            "property_name", "unit_label", "bank_iban", "bank_bic", "bank_name",
+            "property_name", "unit_label", "bank_iban", "bank_bic", "bank_name", "address_copies",
         }
-        return DunningDisplayNames(**{k: v for k, v in values.items() if k in allowed})
+        names = DunningDisplayNames(**{k: v for k, v in values.items() if k in allowed})
+        if person_id is not None and names.address_copies:
+            names.address_copies = [await self._copy_of_person(names.address_copies, person_id)]
+        return names
+
+    async def _copy_of_person(self, copies: list[dict], person_id: uuid.UUID) -> dict:
+        """The copy of the letter that lists an owner profile of the person; a person none of them belongs to gets none."""
+        for copy in copies:
+            for owner_id in copy["owner_profile_ids"]:
+                profile = await self._owners.get_by_id(uuid.UUID(owner_id))
+                if profile is not None and profile.person_id == person_id:
+                    return copy
+        raise HTTPException(404, "Recipient is not an addressee of the dunning notice")
 
     @staticmethod
     def _engine_result(compute, *args, **kwargs):
@@ -1056,19 +1205,3 @@ class DunningService:
             }) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _scope_payments_to_period(payments, period_start: date, period_end: date):
-        """Reuse the same scoping logic as PaymentService."""
-        y_lo, y_hi = period_start.year, period_end.year
-        scoped = []
-        for p in payments:
-            if p.period_year is not None:
-                if y_lo <= p.period_year <= y_hi:
-                    scoped.append(p)
-            elif period_start <= p.value_date <= period_end:
-                scoped.append(p)
-        return scoped

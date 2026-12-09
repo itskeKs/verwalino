@@ -20,13 +20,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(endpoints.getDunningSettings).mockResolvedValue({ fee_level_1: "0.00", fee_level_2: "2.50", fee_level_3: "2.50", default_interest_enabled: false, base_rate_covered_until: "2026-12-31" });
-  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "property", name: "Sonnenhof", management_type: "WEG" }] as never);
+  vi.mocked(endpoints.listProperties).mockResolvedValue([{ id: "property", name: "Sonnenhof", management_type: "WEG" }, { id: "other", name: "Lindenhof", management_type: "WEG" }] as never);
   const resolved = (name: "listLeases" | "listTenantProfiles" | "listOwnerProfiles" | "listPersons" | "listUnits" | "listEconomicPlans" | "listDunningNotices", value: unknown) => vi.mocked(endpoints[name]).mockResolvedValue(value as never);
   resolved("listLeases", [{ id: "lease", unit_id: "unit", tenant_profile_id: "tenant", valid_from: "2025-01-01" }, { id: "other", unit_id: "unit", tenant_profile_id: "tenant", valid_from: "2025-02-01" }]);
   resolved("listTenantProfiles", [{ id: "tenant", person_id: "person" }]);
   resolved("listOwnerProfiles", [{ id: "owner", person_id: "person" }]);
   resolved("listPersons", [{ id: "person", first_name: "Test", last_name: "Person" }]);
-  resolved("listUnits", [{ id: "unit", property_id: "property", number: "1" }]);
+  resolved("listUnits", [{ id: "unit", property_id: "property", number: "1" }, { id: "unit-10", property_id: "property", number: "10", location: "2. OG links" }, { id: "unit-2", property_id: "property", number: "2" }, { id: "other-unit", property_id: "other", number: "7" }]);
   resolved("listEconomicPlans", [{ id: "plan", property_id: "property", plan_year: 2025, status: "finalized" }]);
   resolved("listDunningNotices", []);
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
@@ -66,7 +66,8 @@ it("passes the owner plan and WEG scope and announces a refused submission", asy
   await screen.findByText("Keine Mahnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
   fireEvent.change(screen.getByLabelText("Empfängertyp *"), { target: { value: "owner" } });
-  fireEvent.change(screen.getByLabelText("Eigentümer *"), { target: { value: "owner" } });
+  fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "property" } });
+  fireEvent.change(screen.getByLabelText("Einheit *"), { target: { value: "unit" } });
   fireEvent.change(screen.getByLabelText("Wirtschaftsplan"), { target: { value: "plan" } });
   await screen.findByRole("option", { name: /Mietkreis · WEG/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
@@ -74,7 +75,8 @@ it("passes the owner plan and WEG scope and announces a refused submission", asy
   fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Plan not finalized");
   expect(screen.getByRole("combobox", { name: "Abrechnungskreis" })).toHaveValue("scope");
-  expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope", economic_plan_id: "plan", owner_profile_id: "owner", override_fee: "0.00" }));
+  expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ accounting_scope_id: "scope", economic_plan_id: "plan", unit_id: "unit", override_fee: "0.00" }));
+  expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.not.objectContaining({ owner_profile_id: expect.anything() }));
 });
 
 it("does not present unavailable notices as an empty result and offers retry", async () => {
@@ -135,14 +137,75 @@ it("creates owner dunning for frozen special levies without an economic plan", a
   await screen.findByText("Keine Mahnungen vorhanden.");
   fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
   fireEvent.change(screen.getByRole("combobox", { name: "Empfängertyp *" }), { target: { value: "owner" } });
-  fireEvent.change(screen.getByRole("combobox", { name: "Eigentümer *" }), { target: { value: "owner" } });
   fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "property" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Einheit *" }), { target: { value: "unit" } });
   await screen.findByRole("option", { name: /Mietkreis · WEG/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
   fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
   await screen.findByText("Prüfung behalten");
-  expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ owner_profile_id: "owner", accounting_scope_id: "scope", economic_plan_id: null }));
+  expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.objectContaining({ unit_id: "unit", accounting_scope_id: "scope", economic_plan_id: null }));
   expect(endpoints.createDunningForOwner).toHaveBeenCalledWith(expect.not.objectContaining({ property_id: expect.anything() }));
   fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "" } });
   expect(screen.queryByRole("combobox", { name: "Abrechnungskreis" })).toBeNull();
+});
+
+it("offers the units of the chosen WEG-Objekt in natural order, disabled until one is chosen, and no single owner", async () => {
+  render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
+  await screen.findByText("Keine Mahnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Empfängertyp *" }), { target: { value: "owner" } });
+  const unit = screen.getByRole("combobox", { name: "Einheit *" });
+  expect(unit).toBeDisabled();
+  expect(screen.queryByRole("combobox", { name: "Eigentümer *" })).toBeNull();
+  const options = () => Array.from(unit.querySelectorAll("option")).map(option => option.textContent);
+  expect(options()).toEqual(["-- Einheit wählen --"]);
+  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "property" } });
+  expect(unit).toBeEnabled();
+  expect(options()).toEqual(["-- Einheit wählen --", "Einheit 1", "Einheit 2", "Einheit 10 · 2. OG links"]);
+  fireEvent.change(unit, { target: { value: "unit-2" } });
+  expect(unit).toHaveValue("unit-2");
+  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "other" } });
+  expect(unit).toHaveValue("");
+  expect(options()).toEqual(["-- Einheit wählen --", "Einheit 7"]);
+});
+
+it("lists and shows a unit notice under the owners' addressee, a notice made per owner under its owner", async () => {
+  const unitNotice = { ...notice, id: "unit-notice", tenant_profile_id: null, owner_profile_id: null, unit_id: "unit-2", addressee: "Bernd Brandt und Carla Brandt", issue_date: "2026-04-15", due_date: "2026-04-29" };
+  const legacyNotice = { ...notice, id: "legacy-notice", tenant_profile_id: null, owner_profile_id: "owner", unit_id: null, addressee: null, issue_date: "2026-04-15", due_date: "2026-04-29" };
+  vi.mocked(endpoints.listDunningNotices).mockResolvedValue([unitNotice, legacyNotice] as never);
+  vi.mocked(endpoints.getDunningNotice).mockResolvedValue(unitNotice as never);
+  const { unmount } = render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
+  const rows = await screen.findAllByRole("row");
+  expect(rows[1]).toHaveTextContent("Bernd Brandt und Carla Brandt");
+  expect(rows[1]).toHaveTextContent("Eigentümer");
+  expect(rows[2]).toHaveTextContent("Test Person");
+  expect(rows[2]).toHaveTextContent("Eigentümer");
+  unmount();
+  render(<MemoryRouter initialEntries={["/mahnungen/unit-notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  expect(await screen.findByText("Eigentümer: Bernd Brandt und Carla Brandt")).toBeVisible();
+});
+
+it("shows the sentence of a refused unit notice at creation and at issue verbatim", async () => {
+  const changed = "Im gewählten Zeitraum wechselten die Eigentümer der Einheit 2 am 01.04.2026. Bitte wählen Sie einen Zeitraum davor oder danach.";
+  vi.mocked(endpoints.createDunningForOwner).mockRejectedValue(new ApiError(422, changed, "dunning_unit_owners_changed"));
+  render(<MemoryRouter><DunningNoticesPage /></MemoryRouter>);
+  await screen.findByText("Keine Mahnungen vorhanden.");
+  fireEvent.click(screen.getByRole("button", { name: "+ Neue Mahnung" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Empfängertyp *" }), { target: { value: "owner" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "WEG-Objekt *" }), { target: { value: "property" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Einheit *" }), { target: { value: "unit-2" } });
+  await screen.findByRole("option", { name: /Mietkreis · WEG/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "scope" } });
+  fireEvent.click(screen.getByRole("button", { name: "Mahnung erstellen" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(changed);
+  expect(screen.getByRole("combobox", { name: "Einheit *" })).toHaveValue("unit-2");
+  cleanup();
+  const sentence = "Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.";
+  vi.mocked(endpoints.getDunningNotice).mockResolvedValue({ ...notice, tenant_profile_id: null, unit_id: "unit-2", addressee: "Bernd Brandt und Carla Brandt" } as never);
+  vi.mocked(endpoints.issueDunningNotice).mockRejectedValue(new ApiError(409, sentence, "dunning_owner_draft_per_owner"));
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<MemoryRouter initialEntries={["/mahnungen/notice"]}><Routes><Route path="/mahnungen/:dunningId" element={<DunningNoticeDetailPage />} /></Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: /ausgeben/i }));
+  expect(await screen.findByText(sentence)).toBeVisible();
+  cleanup();
 });

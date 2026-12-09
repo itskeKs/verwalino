@@ -256,11 +256,6 @@ class SpecialLevyService:
             stmt = stmt.where(SpecialLevy.property_id == property_id)
         return stmt
 
-    async def owner_allocations(self, owner_id, start: date, end: date, scope_id, property_id=None):
-        stmt = self._allocations_due(start, end, scope_id, property_id).where(
-            SpecialLevyAllocation.owner_profile_id == owner_id)
-        return (await self.db.execute(stmt.order_by(SpecialLevy.due_date, SpecialLevyAllocation.id))).all()
-
     async def property_allocations(self, property_id, start: date, end: date, scope_id):
         """Every owner's counting share of the property's levies due in the period (the settlement, #405)."""
         stmt = self._allocations_due(start, end, scope_id, property_id)

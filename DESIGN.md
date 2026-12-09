@@ -1221,6 +1221,57 @@ into view without manual scrolling.
 | Before | [View](docs/assets/design/owner-dunning-no-overdue/before-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/before-360.png) |
 | After | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
 
+**Owner notice per unit (#1127).** An owner notice is made for a unit, not for one owner, because the co-owners of a unit are one
+party with one claim. With „Empfängertyp *“ „Eigentümer“ the form of **Neue Mahnung anlegen** asks for „WEG-Objekt *“ first (it
+moved up from below the period, because the units depend on it) and then „Einheit *“, which replaced „Eigentümer *“, in the
+standard responsive form grid; the form offers no way to choose a single owner. The select lists the units of the chosen property in natural number order (2 before 10) as
+„Einheit 2“, with „ · <Lage>“ where the unit has a location, after the first option „-- Einheit wählen --“. It is disabled
+and empty until a „WEG-Objekt *“ is chosen and is emptied again when the property changes; the other fields are as before. The
+list column „Empfänger“ and the row „Empfänger“ of the notice page show the addressee, the names of all owners of the unit as
+the letter writes them, „Bernd Brandt und Carla Brandt“ (on the page prefixed „Eigentümer: “), where they showed one owner’s name;
+a tenant notice and a notice made per owner before the change show their one name as before. The PDF names all owners in the
+address block and the salutation (at different postal addresses one copy per address, see „One letter per postal address“ below). The refusals use the existing places: the error above the form at creation and the
+„Fehler:“ card of the notice page at issue, each with the sentence of the API verbatim: „Im gewählten Zeitraum wechselten die
+Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ (the owners of the period differ), „Für
+03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“ and, at issue of a draft made per owner before the change,
+„Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit
+neu an.“ The form keeps its inputs after a refusal.
+
+Synthetic WEG of the shared test database: unit 2 of Bernd Brandt and Carla Brandt, Hausgeld 40,00 EUR a month, March paid by
+Bernd naming unit 2, January and February unpaid, notice as of 15 April 2026. The „before“ notice names Carla Brandt alone for
+her former share of 20,00 EUR a month (principal 40,00 EUR), a row of the time before the change; the „before“ form is the one of
+the refusal table above („Eigentümer *“). The „after“ pictures come from `features/dunning_owner_unit.feature`
+(`VERWALINO_CAPTURE_DESIGN=1`).
+
+| Owner notice per unit | 1280 px | 360 px |
+|---|---|---|
+| Before, form with „Eigentümer *“ | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
+| After, form with „Einheit *“ filled for unit 2 | [View](docs/assets/design/dunning-unit/after-form-1280.png) | [View](docs/assets/design/dunning-unit/after-form-360.png) |
+| Before, draft of Carla Brandt alone (40,00 EUR) | [View](docs/assets/design/dunning-unit/before-draft-1280.png) | [View](docs/assets/design/dunning-unit/before-draft-360.png) |
+| After, draft of unit 2 (80,00 EUR, Bernd Brandt und Carla Brandt) | [View](docs/assets/design/dunning-unit/after-draft-1280.png) | [View](docs/assets/design/dunning-unit/after-draft-360.png) |
+| After, list with the issued notice of unit 2 | [View](docs/assets/design/dunning-unit/after-list-1280.png) | [View](docs/assets/design/dunning-unit/after-list-360.png) |
+| Before, PDF to Carla Brandt alone | [View](docs/assets/design/dunning-unit/before-pdf-1280.png) | [View](docs/assets/design/dunning-unit/before-pdf-360.png) |
+| After, PDF to both owners | [View](docs/assets/design/dunning-unit/after-pdf-1280.png) | [View](docs/assets/design/dunning-unit/after-pdf-360.png) |
+
+**One letter per postal address (#1134).** When the owners of a unit live at different postal addresses the one notice is made and
+issued like any other, and its one PDF holds one copy of the letter per distinct address, each copy on a page of its own. The
+header (title, issue date, level), the table of items, the summary rows with principal, fee, interest and total, the interest
+section and the hints are the same on every copy. Only the row „An“ differs: it names the owners who live at the address of the
+copy, with the address below the name in the small grey style of the address line. The salutation on every copy names all owners,
+„Sehr geehrte/r Bernd Brandt und Carla Brandt,“. An owner without a stored address is an address of his own: his copy shows his
+name and no address line. A notice whose owners share one address is one letter as before (the same bytes as a notice of #1127).
+There is no form, list or page change: the refusal of such a notice, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften.
+Eine Mahnung an verschiedene Anschriften ist noch nicht möglich.“, is gone, and the list and the notice page show the owners
+together as before. Carla Brandt lives at „Seeweg 2, 20095 Hamburg“, Bernd Brandt at „Dachweg 1, 10115 Berlin“; the other data are
+those of the table above. The pictures come from `features/dunning_owner_unit.feature` (`VERWALINO_CAPTURE_DESIGN=1`, the
+„before“ one with `VERWALINO_CAPTURE_STATE=before` on the previous code).
+
+| One letter per postal address | 1280 px | 360 px |
+|---|---|---|
+| Before, the form refused (Bernd Brandt and Carla Brandt at different addresses) | [View](docs/assets/design/dunning-unit/before-refusal-1280.png) | [View](docs/assets/design/dunning-unit/before-refusal-360.png) |
+| After, PDF copy to Bernd Brandt (Dachweg 1, 10115 Berlin) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-360.png) |
+| After, PDF copy to Carla Brandt (Seeweg 2, 20095 Hamburg) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-360.png) |
+
 The frozen calculation shows the statutory premium and a separate table of
 **Zinsabschnitte** with the date range, amount, principal, annual and base rates
 and day count. The tenant account shows fees and interest in an **Ausgestellte
@@ -2886,6 +2937,67 @@ guard rows of `backend/tests/test_weg_record_rows.py`, not by a capture.
 | Jahresabrechnung 2027, „Hausgeld-Abgleich“ with the same source note | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-360.png) |
 | Vermögensbericht 2027 without Jahresabrechnung, „Vermögensaufstellung“ after the same correction of 2025 | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-360.png) |
 
+### WEG annual statement: the credits a Storno took back (#1121)
+
+From engine `m4.19.0` the statement of the year in which a Storno was booked says which credit it took back and which statement
+had credited it. The owner's „Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and before the special levy
+note, one paragraph and one list of the existing paragraph and list styles: „Zurückgenommene Gutschriften: Eine Zahlung, die eine
+abgeschlossene Abrechnung gutgeschrieben hat und die danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno
+gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.“ and per credit taken back one line:
+„Hausgeld, Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026,
+zurückgenommen 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the payment
+that was reversed; the periods are those of the statements that credited it (one: „in der Abrechnung A“, several:
+„in den Abrechnungen A und B“ or „A, B und C“, in period order, and no clause where none can be read); „storniert am“ is the
+Berlin day of the Storno; the amount is what the Storno took back (what the credited year took of a Rücklagenanteil, the levy of a
+Sonderumlage), always shown without a minus sign. Only the take-back of a credit has a line: the Storno of a refund gives back what
+the refund charged the owner, so it shows no line and no paragraph (the „Hausgeld gezahlt“ figure includes it as before). The
+figures of the balance block are the ones the existing rows show: the take-back is part of „Hausgeld gezahlt“ (or „Sonderumlage
+gezahlt“). The paragraph and the list are shown only for an owner who has a take-back that names the statement that credited it, so
+a statement finalized by an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the
+amount as „600,00 EUR“. No new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use synthetic data on the test database: Anna Berg with a
+Hausgeld-Soll of 7.200,00 € in both years, twelve payments of 600,00 € for the last year (finalized), 1.200,00 € received at the
+start of this year and the December payment returned by a Storno of this year. Before: „Hausgeld gezahlt“ 600,00 € and no paragraph
+(the credit of 7.200,00 € of the last year stays, and nothing says which payment was taken back); after: 600,00 €, the paragraph and
+the line of the December payment.
+
+| WEG: the statement names the credit a Storno took back | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
+| After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
+
+### WEG annual statement: the payments credited for a closed year (#1122)
+
+From engine `m4.19.0` the statement that credits a payment, or the part of a payment, that the finalized statement of its year does not
+contain (booked after that statement was finalized, left to a later year by its engine, or held by it only in part) says so. The owner's
+„Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and the credits taken back of #1121 (when there are any), and
+before the special levy note, one paragraph and one list of the existing paragraph and list styles: „Nachträglich gebuchte Zahlungen:
+Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal in dieser Abrechnung;
+die abgeschlossene Abrechnung bleibt unverändert.“ (one sentence that states only what the key means, that what the closed statement does
+not contain counts once in this one, and so holds for every line: it says nothing of when the payment was booked, because an older statement
+can leave a payment that was booked before its finalization to a later year, such as a prepayment of 20.12.2025 for January, and nothing
+of how much of the payment the closed statement holds, because an assigned-month statement counts the months of a payment that lie in its
+period) and per payment one line: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis
+31.12.2025 bereits abgeschlossen): 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of
+the payment; the period in brackets is that of the statement that closed the year, never of one of its corrections, and the brackets
+are left out where that statement cannot be read; the amount is what this statement counts of the payment, always positive, and never
+the amount of the whole payment where the closed statement holds a part of it: a payment of 1.200,00 € assigned to the whole short year
+01.01. to 30.06.2025 is held by that statement for 600,00 € (6 of 12 months), so the next statement shows „Hausgeld, Zahlung vom
+15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“ and the two statements count the payment once; for a
+Rücklagenanteil it is all that the statement counts of it, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts negative
+and has no line, and neither has a payment that is booked late and reversed before the statement is finalized. The paragraph and the
+list are shown only for an owner who has such a payment that names the statement that closed its year, so a statement finalized by
+an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the amount as „600,00 EUR“. No
+new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use
+synthetic data on the test database: Anna Berg with a Hausgeld-Soll of 7.200,00 € in both years, eleven payments of 600,00 € for last
+year (November missing, finalized), 1.200,00 € received at the start of this year and the November payment of last year booked after
+that. Before: „Hausgeld gezahlt“ 1.800,00 € and no paragraph (the 600,00 € of November counts and nothing says that it belongs to the
+year that was already closed); after: 1.800,00 €, the paragraph and the line of the November payment.
+
+| WEG: the statement names the payment credited for a closed year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-late-booking/before-1280.png) | [view](docs/assets/design/weg-late-booking/before-360.png) |
+| After | [view](docs/assets/design/weg-late-booking/after-1280.png) | [view](docs/assets/design/weg-late-booking/after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of
@@ -3407,30 +3519,86 @@ run with `VERWALINO_CAPTURE_STATE=before` against the previous frontend the "bef
 | AI settings card of an installation that processes invoices: one switch for declarations and invoices, invoice paragraph | [view](docs/assets/design/invoice-processing/settings-card-before-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-before-360.png) | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) |
 | AI settings card of an installation that processes no invoices (the local stack, as an installation whose operator switched invoice processing off) as of #500: declarations only; the before files are the card above, which named invoices there. Since #501 the card of such an installation names the inbox, see the inbox rows below | [view](docs/assets/design/invoice-processing/settings-card-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-after-360.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-1280.png) | [view](docs/assets/design/invoice-processing/settings-card-no-invoices-after-360.png) |
 
-### Receipt: a new version for the receipt of a confirmed cost item (#436)
+### Receipt: a new version for the receipt of a confirmed cost item (#436, #947)
 
 The card „Neue Version hochladen“ on the receipt screen (`/belege/:id`) follows the cost item the receipt belongs to and the chain of its
 corrections (read with `GET /api/cost-entries/:id`, one item after the other until an item has no correction). A confirmed cost item
 and its receipt are never changed in place (GoBD), so the card guides the person to the end of that chain instead of letting the
-upload fail; the page and the API (`InvoiceDocumentService._correction_end`) apply the same rule, the last item of the chain decides:
+upload fail. The page and the API (`InvoiceDocumentService.create_new_version`, `_correction_end`) apply the same rule: the API starts
+at the receipt's own cost item, follows the corrections to the END of the chain and answers by the end alone, whatever the first item
+is; `versionCard()` computes the same end first and then maps it to the text, the link, the form and the upload target in one place:
 
-- the cost item is confirmed and has no correction: the card says „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar
-  (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs
-  hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts it. There is
-  no file field and no button until the correction exists;
-- the cost item is confirmed and its last correction is not: the card says that the new version is attached to the correction of the
-  cost item and that the existing version stays with the confirmed one, links „Zur Korrektur der Kostenposition“, and the upload
-  carries the correction as its target (the correction then lists the receipt; the confirmed cost item keeps its first version).
-  With more than one correction the card says „an die letzte Korrektur“ and links „Zur letzten Korrektur der Kostenposition“;
-  the confirmed corrections in between keep no receipt;
-- the last correction of the chain is confirmed (a manual correction needs no receipt to be confirmed): the card says „Die letzte
-  Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese Korrektur eine weitere
-  Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen.“ and links „Weitere Korrektur der
-  Kostenposition erstellen“ to that correction, where „Korrektur erstellen“ starts the next one. No file field and no button, as
-  without a correction;
-- a draft cost item, no cost item, or a chain that cannot be read to its end: the card as before (the API's refusal then explains).
+| End of the chain | Another receipt on the end | API | Card |
+|---|---|---|---|
+| confirmed (the receipt's own item or a correction) | not read | 409 `cost_correction_required` | no form, a correction first |
+| rejected, a confirmed item in its chain (`counted_entry_id` or a confirmed item read) | not read | 409 `cost_correction_rejected` | no form, a new correction first |
+| rejected, nothing in its chain was ever confirmed | not read | 409 `cost_correction_rejected` | no form, upload the receipt anew |
+| open, the receipt's own item | none can exist | accepted, no target | the form, no sentence |
+| open, a correction | no | accepted with the end as target (another target: 409 `receipt_destination_mismatch`) | the form, the end as target |
+| open, a correction | yes | 409 `cost_has_active_source` | no form, a link to the other receipt |
 
-A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
+The first item (the receipt's own cost item) decides only what the card may say about it: „bestätigt und unveränderbar (GoBD)“ is said
+of it only when it is confirmed, „verworfen“ only when it is rejected. The states, with the texts as the page shows them:
+
+- the end is the receipt's own cost item and it is confirmed (no correction): the card says „Die Kostenposition dieses Belegs ist
+  bestätigt und unveränderbar (GoBD). Zuerst muss für die Kostenposition eine Korrektur erstellt werden; danach lässt sich hier die neue
+  Version des Belegs hochladen.“ and links „Korrektur der Kostenposition erstellen“ to the cost item, where „Korrektur erstellen“ starts
+  it. There is no file field and no button until the correction exists;
+- the end is a correction and it is confirmed (a manual correction needs no receipt to be confirmed), whatever the first item is: the
+  card says „Die letzte Korrektur der Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Zuerst muss für diese
+  Korrektur eine weitere Korrektur erstellt werden; danach lässt sich hier die neue Version des Belegs hochladen.“ and links „Weitere
+  Korrektur der Kostenposition erstellen“ to that correction, where „Korrektur erstellen“ starts the next one. No file field and no
+  button, as without a correction;
+- the end is the receipt's own cost item and it is a rejected correction (a confirmed item counts before it; the receipt got there
+  when the correction was open, and the correction was rejected afterwards; a rejected correction is no cost item): the card says
+  „Die Kostenposition dieses Belegs ist eine Korrektur und wurde verworfen. Zuerst muss eine neue Korrektur erstellt werden; danach
+  lässt sich hier die neue Version des Belegs hochladen.“ and links „Neue Korrektur der Kostenposition erstellen“ to that correction,
+  where „Neue Korrektur erstellen“ starts it. It does not say „bestätigt und unveränderbar“, which is not true of that item. No file
+  field and no button; once the new correction exists the upload goes to it (a card of the open end below);
+- the end is a rejected correction after other items (the first item is confirmed, or a rejected correction itself): the card says
+  „Die letzte Korrektur der Kostenposition dieses Belegs wurde verworfen. Zuerst muss eine neue Korrektur erstellt werden; danach lässt
+  sich hier die neue Version des Belegs hochladen.“ and links „Neue Korrektur der Kostenposition erstellen“ to that correction, where
+  „Neue Korrektur erstellen“ starts it. No file field and no button; once the new correction exists the upload goes to it;
+- the end is the receipt's own cost item, rejected, and nothing in its chain was ever confirmed (nothing counts, no correction can be
+  made on it, and the API refuses the version with `cost_correction_rejected`): the card says „Die Kostenposition dieses Belegs wurde
+  verworfen und wird nicht gezählt. Eine neue Version des Belegs lässt sich daran nicht anhängen. Wird der Beleg noch gebraucht, muss er
+  unter „Belege“ erneut hochgeladen und aus dem neuen Beleg eine neue Kostenposition erstellt werden.“ and links „Zu den Belegen“ to
+  `/belege`. It names no correction. No file field and no button;
+- the end is a correction, it is open and no other receipt hangs on it: the form, and the upload carries the end as its target (the
+  correction then lists the receipt; the first item keeps its version). With a confirmed first item and one correction the card says
+  „Die Kostenposition dieses Belegs ist bestätigt und unveränderbar (GoBD). Die neue Version wird an die Korrektur der Kostenposition
+  angehängt; die bestehende Version bleibt an der bestätigten Kostenposition erhalten.“ and links „Zur Korrektur der Kostenposition“.
+  With a rejected first item (the receipt hangs on a rejected correction and a new correction follows it) it says „Die neue Version
+  wird an die Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der verworfenen Kostenposition erhalten.“ with the
+  same link. With more than one correction it says „… wird an die letzte Korrektur der Kostenposition angehängt; …“ and links „Zur
+  letzten Korrektur der Kostenposition“; the confirmed or rejected items in between keep no receipt;
+- the end is a correction, it is open and another receipt hangs on it (an upload with a cost item as its target is allowed on an open
+  correction, and the API allows one active receipt per cost item): the card says „Die Kostenposition dieses Belegs ist bestätigt und
+  unveränderbar (GoBD). An der Korrektur der Kostenposition hängt bereits ein anderer Beleg; die neue Version dieses Belegs kann dort
+  nicht angehängt werden. Eine neue Version jenes Belegs lässt sich auf seiner Seite hochladen.“ („An der letzten Korrektur der
+  Kostenposition hängt bereits …“ with more than one correction) and links „Zum anderen Beleg“, whose page takes a new version of that
+  receipt. With a rejected first item the sentence starts at „An der Korrektur der Kostenposition hängt bereits …“ (no GoBD sentence).
+  No file field and no button. A replaced version of another receipt on the correction does not count;
+- the end is the receipt's own cost item and it is open (a draft or one under review), or the receipt has no cost item: the card as
+  before, „Die bestehende Version bleibt erhalten (GoBD). Es wird eine neue Version in der Belegkette angelegt.“ with the file field
+  and the button, the upload without a target;
+- the receipt shown is itself a version that was replaced („superseded“): the card says „Diese Version des Belegs wurde ersetzt. Eine neue
+  Version lässt sich nur an die aktuelle Version des Belegs hochladen.“ and links „Zur aktuellen Version“ (found among the receipts on the
+  items of its cost chain; no link when it cannot be found). No file field and no button, whatever the chain looks like;
+- the cost item and its corrections, or the receipts on the open end, are still being read: the card promises nothing and offers
+  nothing for a state it does not know. It says only „Lade...“ (`role="status"`), with no sentence about a correction, no link, no file
+  field and no button;
+- one of these two reads failed: the card says, in the error style (`role="alert"`, `.error-text`), „Der Stand der Kostenposition
+  dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. Beim Hochladen prüft das System, ob und wo die neue Version
+  angehängt werden kann, und nennt andernfalls den Grund.“ and says nothing else about the state. The file field and the button stay,
+  because the API decides and explains its refusal in German (below): the upload carries the open end as its target when only the
+  receipts could not be read, and no target when the cost items could not.
+
+The rule is kept by one table-driven unit test (`InvoiceDocumentDetailPage.test.tsx`): every chain of one to three items that the
+backend can produce, each with and without another receipt on its end, against the answer of the API written from its rules.
+
+„Version erstellen“ without a chosen file sends nothing and says „Bitte zuerst die Datei der neuen Version auswählen.“ under the form
+(`role="alert"`, `.error-text`); choosing a file removes the sentence. A refusal of the upload (`role="alert"`, `.error-text`) stands in the card under the form, not above the page heading outside the
 viewport, and the chosen file stays. Every 409 of the API for the version upload carries a code and a German text:
 `cost_correction_required` for a chain that ends in a confirmed item (the text names the item and the correction to create),
 `receipt_destination_mismatch` for a target that is not the last item of the chain (for example from a page that was opened before a
@@ -3449,6 +3617,15 @@ frontend the "before" files):
 | Card when the last correction is confirmed (before: the form that sent the upload to the confirmed correction, which the API refused; after: no form, one more correction is needed first) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-360.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-after-360.png) |
 | Card with two corrections, the last one open (before: the card of the row above, which reads only the first correction; after: the upload goes to the last correction) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-confirmed-before-360.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-with-correction-after-360.png) |
 | Page after the upload past a confirmed correction (before: not reachable, the upload was refused; after: the new version attached to the last correction) | — | — | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-360.png) |
+| Card when the last correction was rejected (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a new correction is needed first) | [view](docs/assets/design/receipt-version/last-rejected-before-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-before-360.png) | [view](docs/assets/design/receipt-version/last-rejected-after-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-after-360.png) |
+| Card when the open correction has a receipt of its own (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a link to the other receipt) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-receipt-after-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-after-360.png) |
+| Card while the receipts on the open correction are being read (#947; before: the sentence „wird an die Korrektur … angehängt“ and the form, which the upload refused when another receipt hung there; after: only „Lade...“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/loading-after-1280.png) | [view](docs/assets/design/receipt-version/loading-after-360.png) |
+| Card when the receipts on the open correction cannot be read (#947; before: the same promise and form; after: „Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. …“ in the error style, the form stays and the API explains a refusal) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/unreadable-after-1280.png) | [view](docs/assets/design/receipt-version/unreadable-after-360.png) |
+| Card on a cost item that was rejected and never confirmed (#947; before: the form, which the upload refused with „Die letzte Korrektur … wurde verworfen“; after: „Die Kostenposition dieses Belegs wurde verworfen und wird nicht gezählt. …“, a link to „Zu den Belegen“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/rejected-item-after-1280.png) | [view](docs/assets/design/receipt-version/rejected-item-after-360.png) |
+| Card on a receipt that hangs on a rejected correction (#947, round 2; before: the form with the generic sentence „Die bestehende Version bleibt erhalten (GoBD). …“, which the upload refused with `cost_correction_rejected`; after: „Die Kostenposition dieses Belegs ist eine Korrektur und wurde verworfen. …“, a link „Neue Korrektur der Kostenposition erstellen“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-after-1280.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-after-360.png) |
+| The same receipt once a new correction follows the rejected one (#947, round 2; before: the same form without a target, which the upload refused with `receipt_destination_mismatch`; after: „… die bestehende Version bleibt an der verworfenen Kostenposition erhalten.“, the upload goes to the new correction) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-followed-after-1280.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-followed-after-360.png) |
+| Card on a version that was replaced (#947; before: the upload form of the old version; after: no form, a link to the current version) | [view](docs/assets/design/receipt-version/replaced-before-1280.png) | [view](docs/assets/design/receipt-version/replaced-before-360.png) | [view](docs/assets/design/receipt-version/replaced-after-1280.png) | [view](docs/assets/design/receipt-version/replaced-after-360.png) |
+| „Version erstellen“ without a chosen file (#947; before: nothing happened; after: the request for the file) | [view](docs/assets/design/receipt-version/no-file-before-1280.png) | [view](docs/assets/design/receipt-version/no-file-before-360.png) | [view](docs/assets/design/receipt-version/no-file-after-1280.png) | [view](docs/assets/design/receipt-version/no-file-after-360.png) |
 
 ### Cost item: which version of a correction chain counts (#991)
 

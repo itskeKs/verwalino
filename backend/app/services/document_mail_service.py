@@ -31,7 +31,7 @@ from app.services.dunning_service import DunningService
 from app.services.dunning_scope_service import DunningScopeService
 from app.services.dunning_pdf import render_dunning_pdf
 from app.services.financial_scope_service import FinancialScopeService
-from app.services.render_names import settlement_render_names
+from app.services.render_names import read_frozen_values, settlement_render_names
 from app.services.settlement_pdf import render_settlement_pdf
 from app.services.meeting_service import MeetingService, invitation_short_notice
 from app.services.meeting_pdf import MeetingDisplayNames, render_invitation_pdf
@@ -88,9 +88,14 @@ class DocumentMailService:
             await DunningScopeService(self.db, self.org, self.auth.user_id).enter(source, ScopeCapability.EXPORT)
             if source.status != "issued" or source.cancelled_at:
                 raise HTTPException(409, "Nur ausgestellte Mahnungen können versendet werden")
-            person = await self._person("tenant_profile" if source.tenant_profile_id else "owner_profile",
-                                        source.tenant_profile_id or source.owner_profile_id)
-            people = [person]
+            if source.unit_id is not None:
+                # The one letter of a unit notice names all its owners and goes to each of them (#1127): its recipients are
+                # the owners the issue froze, each through the checks of a single recipient.
+                owner_ids = sorted(read_frozen_values(source.frozen_display_names)["owner_profile_ids"])
+                people = [await self._person("owner_profile", uuid.UUID(owner)) for owner in owner_ids]
+            else:
+                people = [await self._person("tenant_profile" if source.tenant_profile_id else "owner_profile",
+                                             source.tenant_profile_id or source.owner_profile_id)]
         elif kind == "settlement":
             source = await SettlementRunRepository(self.db, self.org).get_by_id(document_id)
             if source is None:
@@ -152,7 +157,7 @@ class DocumentMailService:
     async def render(self, kind, document, person):
         source = document.source
         if kind == "dunning":
-            names = await DunningService(self.db, self.org, self.auth.user_id).render_display_names(source)
+            names = await DunningService(self.db, self.org, self.auth.user_id).render_display_names(source, person.id)
             return render_dunning_pdf(source, names)
         if kind == "settlement":
             lines = await SettlementLineRepository(self.db, self.org).list_for_run(source.id)

@@ -304,9 +304,24 @@ it and submit the same form again. The refused submission creates no draft.
 
 If an owner has no overdue charges for the selected period and reference date,
 **Mahnungen** brings the German explanation into view without manual scrolling
-and creates no draft. The owner, property, plan, accounting scope, period and
+and creates no draft. The property, unit, plan, accounting scope, period and
 reference date remain selected. Adjust **Stichtag** and submit again
 when the charge is overdue.
+
+An owner notice is made for a unit (#1127): with **Empfängertyp** „Eigentümer“ choose **WEG-Objekt \*** and then
+**Einheit \*** (the units of that property; disabled until a property is chosen). The form offers no way to choose a
+single owner: the notice demands the unit's overdue months in full and is addressed to all owners of the unit together
+(„Bernd Brandt und Carla Brandt“), in the list, on the notice page and in the PDF. A payment of any of the owners settles
+the one claim, and issuing a draft that such a payment settled is refused. Creation is refused, with the sentence in the
+form, when the owners of the unit changed inside the period („Im gewählten Zeitraum wechselten die Eigentümer der Einheit 2
+am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ — make one notice for the period before and one for the
+period after) and when the owners of a month are not known („Für 03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“).
+Owners at different postal addresses get the one notice, and its PDF holds one copy of the letter per address (#1134): each copy
+is addressed to the owners who live there, shows only that address and names all owners in the salutation, with the same level,
+amounts and dates; an owner without a stored address gets a copy addressed by name alone. The PDF you download holds every copy;
+the PDF mailed to one owner holds only his. A draft made for one owner before this change cannot be
+issued („Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die
+Einheit neu an.“); discard it and make the notice for the unit. See [M4 §2.4c](../m4-weg-abrechnung.md#24c-owner-dunning-per-unit-1127).
 
 A notice for an owner of a WEG or mixed property names its creditor: the PDF shows **Gläubigerin** „Gemeinschaft der
 Wohnungseigentümer“ with the name and address of the property, and „vertreten durch“ your organization.
@@ -446,7 +461,8 @@ notice is frozen):
    again.
 
 The count is the one that made the level (see the [feature status](../feature-status.md)): the issued notices of the
-same lease in every accounting scope for a tenant notice, of the same owner and property for an owner notice. Two
+same lease in every accounting scope for a tenant notice, of the same unit for an owner notice (the notices made per owner
+before count once per item, the highest count among the owners of the item). Two
 drafts made for the same items are both level 1; once the first is issued, the second would be level 2 and is
 refused, and the draft made again carries level 2 with its fee. A notice issued for other items, for another lease
 or in another WEG changes nothing, and a draft at level 3 stays level 3 whatever is issued after it. The count does

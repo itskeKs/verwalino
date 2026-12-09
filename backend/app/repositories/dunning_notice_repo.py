@@ -182,6 +182,54 @@ class DunningNoticeRepository(TenantRepository[DunningNotice]):
                 context.scope_id.is_(None), or_(linked_lease == str(lease_id), linked_lease.is_(None)))
         return max((await self._session.execute(stmt)).one())
 
+    async def highest_unit_item_demand_count(
+        self,
+        *,
+        item_keys: Sequence[Mapping[str, Any]],
+        unit_id: uuid.UUID,
+        owner_ids: Sequence[uuid.UUID],
+        property_id: uuid.UUID,
+    ) -> int:
+        """How often the most often demanded of the given items of a unit was already demanded (#1127).
+
+        An item is demanded once per issued, non-cancelled notice of the unit that names it (`_DEMANDED_ITEM`, as
+        `highest_item_demand_count`), and once more for the issued legacy owner notices of the debtors that named it, those
+        made before the unit decision (`owner_profile_id` set, no unit): per item the highest of the debtors' counts, not
+        their sum, because the co-owners of a unit are one party and a notice to each of them was one demand. An owner
+        notice counts for its WEG only: its first item stores the property, a notice issued before the key existed stores
+        none and counts for every property. The answer is the highest of `unit + legacy` over the items, 0 without items;
+        the level of a new notice is one more than this number (`next_dunning_level`).
+        """
+        if not item_keys:
+            return 0
+        if len(item_keys) > ITEM_KEYS_PER_STATEMENT:
+            return max([await self.highest_unit_item_demand_count(
+                item_keys=item_keys[start:start + ITEM_KEYS_PER_STATEMENT],
+                unit_id=unit_id, owner_ids=owner_ids, property_id=property_id,
+            ) for start in range(0, len(item_keys), ITEM_KEYS_PER_STATEMENT)])
+        demanded = [func.jsonb_path_exists(DunningNotice.included_items, _DEMANDED_ITEM, cast(
+            _item_vars(key), JSONB), type_=Boolean) for key in item_keys]
+        linked_property = DunningNotice.included_items[0][PROPERTY_SOURCE_KEY].astext
+        # One pass over the unit's notices and the debtors' legacy notices: one row per owner (the unit's own notices
+        # have none), one count column per item.
+        stmt = select(DunningNotice.owner_profile_id, *(func.count().filter(item) for item in demanded)).where(
+            DunningNotice.organization_id == self._org_id,
+            DunningNotice.status == "issued",
+            DunningNotice.cancelled_at.is_(None),
+            or_(*demanded),
+            or_(DunningNotice.unit_id == unit_id,
+                and_(DunningNotice.owner_profile_id.in_(list(owner_ids)),
+                     or_(linked_property.is_(None), linked_property == str(property_id)))),
+        ).group_by(DunningNotice.owner_profile_id)
+        unit_counts = [0] * len(item_keys)
+        legacy_counts = [0] * len(item_keys)
+        for owner, *counts in (await self._session.execute(stmt)).all():
+            if owner is None:
+                unit_counts = list(counts)
+            else:
+                legacy_counts = [max(old, new) for old, new in zip(legacy_counts, counts)]
+        return max(unit + legacy for unit, legacy in zip(unit_counts, legacy_counts))
+
     async def update(self, entity: DunningNotice) -> DunningNotice:
         """Flush changes on an already-tracked entity (trigger blocks issued)."""
         await self._session.flush()
