@@ -119,7 +119,8 @@ class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     # Eingefrorene Anzeige-Namen des Adressaten (ADR-0012). Beim Ausstellen
     # (issue) gefüllt: {"schema_version": 1, "values": {person_name,
-    # person_address, organization_name}}. Danach vom Trigger (0019/0022)
+    # person_address, organization_name}}; ein Einheiten-Mahnschreiben ergänzt owner_profile_ids,
+    # unit_label und, bei Eigentümern mit verschiedenen Anschriften, address_copies (#1134). Danach vom Trigger (0019/0022)
     # unveränderbar. NULL bei Altbestand -> Renderer fällt auf Live-Auflösung
     # zurück. Verhindert, dass ein späteres DSGVO-Anonymisieren der Person das
     # bereits ausgestellte, aufbewahrungspflichtige Mahn-PDF verändert.

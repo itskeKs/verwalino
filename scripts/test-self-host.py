@@ -112,6 +112,39 @@ class SelfHostTests(unittest.TestCase):
         self.assertIn("admin_cli unlock", result.stdout)
         self.assertNotIn("unlock SQL", result.stdout)
 
+    def test_session_maximum_age_key_is_described_in_the_help_the_guide_and_the_example(self):
+        """Issue #1231: the key an operator raises, its default and its ceiling are stated where deployments are
+        configured. Default and ceiling are read from config.py, so a change there fails here until the texts follow."""
+        key = "HV_SESSION_MAX_AGE_SECONDS"
+        config = ast.parse((ROOT / "backend/app/core/config.py").read_text())
+        default = next(node.value.args[0].value for node in ast.walk(config)
+                       if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == key.removeprefix("HV_").lower())
+        ceiling_node = next(node.value for node in config.body if isinstance(node, ast.Assign)
+                            and [target.id for target in node.targets] == ["SESSION_MAX_AGE_CEILING_SECONDS"])
+        ceiling = eval(compile(ast.Expression(ceiling_node), "config.py", "eval"), {"__builtins__": {}})
+        self.assertEqual((default, ceiling), (7200, 30 * 24 * 3600))
+
+        result = self.run_script("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        help_lines = [line for line in result.stdout.splitlines() if line.startswith(key)]
+        guide = (ROOT / "DEPLOY.md").read_text().partition("\n## Session lifetime\n")[2].split("\n## ", 1)[0]
+        guide_rows = [line for line in guide.splitlines() if line.startswith(f"| `{key}` |")]
+        example = (ROOT / ".env.example").read_text().splitlines()
+        example_lines = [line for line in example if line.startswith(key + "=")]
+        self.assertEqual((len(help_lines), len(guide_rows), example_lines), (1, 1, [f"{key}={default}"]))
+        comment = []
+        for line in reversed(example[:example.index(example_lines[0])]):
+            if not line.startswith("#"):
+                break
+            comment.append(line)
+        for where, text in (("help", help_lines[0]), ("guide", guide_rows[0]), ("example", "\n".join(comment))):
+            with self.subTest(where=where):
+                self.assertIn(str(ceiling), text)
+                self.assertIn("30 days", text)
+        for where, text in (("help", help_lines[0]), ("guide", guide_rows[0])):
+            with self.subTest(where=where):
+                self.assertIn(str(default), text)
+
     def test_login_guidance_documents_implemented_signup_controls(self):
         for name in ("DEPLOY.md", "docs/architecture.md", "docs/feature-status.md"):
             with self.subTest(document=name):

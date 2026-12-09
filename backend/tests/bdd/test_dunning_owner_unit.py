@@ -184,10 +184,10 @@ async def capture(page, name):
         await page.set_viewport_size(before)
 
 
-def capture_letter(letter, name, width):
-    """The first page of the issued letter, rendered `width` px wide, as `<name>-<width>.png`."""
+def capture_letter(letter, name, width, page=0):
+    """A page of the issued letter (the first unless `page` says another), rendered `width` px wide, as `<name>-<width>.png`."""
     if directory := capture_directory():
-        letter.pages[0].to_image(width=width).save(directory / f"{name}-{width}.png")
+        letter.pages[page].to_image(width=width).save(directory / f"{name}-{width}.png")
 
 
 def letter_of(world, notice_id):
@@ -279,6 +279,47 @@ def letter_names_owners(world, names, total):
     with letter:
         assert names in text and total.replace(" €", "") in text, text
         capture_letter(letter, "after-pdf", world.data["unit_form"]["width"])
+
+
+@given(parsers.parse('Carla Brandt lives at "{street}, {zip_code} {city}" and Bernd Brandt at "Dachweg 1, 10115 Berlin"'))
+def carla_lives_elsewhere(world, street, zip_code, city):
+    data = world.data["unit_weg"]
+    moved = world.act("PUT", f"/api/persons/{data['owners']['Carla']['person_id']}",
+                      json={"street": street, "zip_code": zip_code, "city": city})
+    assert moved.status_code == 200, world.describe_response()
+
+
+@when("the manager creates the notice of the owners at different addresses in the form")
+@browser_step
+async def create_for_different_addresses(browser_world):
+    page, world = browser_world.page, browser_world.world
+    if os.environ.get("VERWALINO_CAPTURE_STATE") == "before":
+        # The state before #1134: the notice is refused, the sentence stands above the form.
+        await button(page, "Mahnung erstellen").click()
+        await expect(page.get_by_role("alert")).to_contain_text("haben verschiedene Anschriften")
+        await capture(page, "before-refusal")
+        raise AssertionError("A notice for owners at different postal addresses is refused (the state before #1134)")
+    world.data["notice"] = await submit(browser_world, "Mahnung erstellen", "/api/dunning/owner")
+    await expect(button(page, "Mahnung ausgeben")).to_be_visible()
+
+
+@then(parsers.parse(
+    'the letter of the issued notice has two copies, each a level {level:d} reminder of {total} naming "{names}": '
+    'one to "{first}" and one to "{second}"'))
+def letter_has_two_copies(world, level, total, names, first, second):
+    notice = world.data["notice"]
+    answer = world.act("GET", f"/api/dunning/{notice['id']}/pdf")
+    assert answer.status_code == 200 and answer.headers["content-type"].startswith("application/pdf"), world.describe_response()
+    with pdfplumber.open(io.BytesIO(answer.content)) as letter:
+        copies = [" ".join((page.extract_text() or "").split()) for page in letter.pages]
+        assert len(copies) == 2, copies
+        for copy, address, other in zip(copies, (first, second), (second, first)):
+            assert address in copy and other not in copy, copy
+            assert f"Sehr geehrte/r {names}," in copy and f"Mahnstufe {level} (Zahlungserinnerung)" in copy, copy
+            assert f"Gesamtbetrag {total.replace('€', 'EUR')}" in copy, copy
+        if "unit_form" in world.data:
+            for index in (0, 1):
+                capture_letter(letter, f"after-addresses-pdf-{index + 1}", world.data["unit_form"]["width"], index)
 
 
 def insert_legacy_notices(world, seed_data):

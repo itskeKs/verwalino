@@ -520,6 +520,50 @@ async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_an
     assert not [e for e in _payload(whole_2026)[0]["inputs"]["payment_record"] if e["role"] == "taken_back"]
 
 
+async def test_a_late_payment_of_a_teil_abrechnungskreis_names_its_own_2025_never_the_whole_property_scope_beside_it(
+        worker_tenant, clock):
+    """Row 17 for #1122: a Teil-Abrechnungskreis (its own account) and beside it a whole-property scope of the same property, both
+    finalize 2025 (the same period). Anna's Hausgeld of 600,00 EUR (value date 20.11.2025) is booked into the account of the
+    Teil-Abrechnungskreis on 01.02.2026, after both were finalized.
+
+    By hand: the Teil-Abrechnungskreis 2026 carries the 600,00 EUR once, so with the Hausgeld of 12.000,00 EUR it received on
+    01.03.2026 it has paid 12.600,00 EUR and its entry names the 2025 of the Teil-Abrechnungskreis, never the 2025 of the scope beside
+    it (the same period, another run); the whole-property scope 2026 holds only its own Hausgeld, 12.000,00 EUR, and carries and
+    names nothing.
+    """
+    from tests.test_reserve_ledger import teil_paid, teil_payment, teil_plan, teil_statement, teil_world
+
+    api, seed = worker_tenant
+    part = await teil_world(api, seed)
+    whole = await whole_property_scope(api, seed, part)
+    clock(at("2025-06-01"))
+    await teil_payment(api, part, "11400.00", HV, "2025-06-01")
+    await teil_payment(api, whole, "12000.00", HV, "2025-06-02")
+    clock(at("2026-01-20"))
+    plans = {key: await teil_plan(api, scope, 2025, administration="8000.00", reserve="0.00")
+             for key, scope in (("part", part), ("whole", whole))}
+    part_2025 = await teil_statement(api, part, plans["part"], 2025)
+    whole_2025 = await teil_statement(api, whole, plans["whole"], 2025)
+    clock(at("2026-02-01"))
+    late = await teil_payment(api, part, "600.00", HV, "2025-11-20")
+    clock(at("2026-03-01"))
+    await teil_payment(api, part, "12000.00", HV, "2026-03-01")
+    await teil_payment(api, whole, "12000.00", HV, "2026-03-02")
+    plans = {key: await teil_plan(api, scope, 2026, administration="8000.00", reserve="0.00")
+             for key, scope in (("part", part), ("whole", whole))}
+    clock(at("2026-03-20"))
+    part_2026 = await teil_statement(api, part, plans["part"], 2026)
+    whole_2026 = await teil_statement(api, whole, plans["whole"], 2026)
+    assert await teil_paid(api, part, part_2026) == D("12600.00") and await teil_paid(api, whole, whole_2026) == D("12000.00")
+    carried = lambda run: [e for e in _payload(run)[0]["inputs"]["payment_record"] if e["role"] == "carried"]  # noqa: E731
+    assert [(e["movement_id"], e["cash"], e["closed_by"]) for e in carried(part_2026)] == [(late, "600.00", part_2025)]
+    assert whole_2025 != part_2025 and carried(whole_2026) == []
+    line = (await api.get(f"/api/weg-settlements/{part_2026}")).json()["owner_results"][0]["late_bookings"]
+    assert line == [{"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
+                     "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]
+    assert "late_bookings" not in (await api.get(f"/api/weg-settlements/{whole_2026}")).json()["owner_results"][0]
+
+
 # --------------------------------------------------------------- 7. a typed opening of v0.1.x (review round 1 of PR #1182, B1)
 R1_CODE = "weg_older_statement_correction_required"
 OPENING_2026 = ("Die Abrechnung 01.01.2026 bis 31.12.2026 wurde mit einer älteren Programmversion finalisiert. {this} lässt sich "

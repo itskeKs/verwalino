@@ -19,6 +19,7 @@ from tests.test_m7_dunning import (
     levy_db as levy_db, levy_fixture as levy_fixture, scope_seed as scope_seed, worker_tenant as worker_tenant)
 
 MIGRATION = "migrations.versions.0230_dunning_notice_unit"
+NEWER = "migrations.versions.0231_dunning_unit_frozen_owners"
 ITEM = {"payment_type": "SONDERZAHLUNG", "period_year": 2026, "period_month": 6, "soll": "3000.00", "ist": "0.00",
         "open_amount": "3000.00", "due_date": "2026-06-15"}
 NOTICE = ("INSERT INTO dunning_notice(id,organization_id,{counterparty},level,issue_date,due_date,principal_amount,fee_amount,"
@@ -31,7 +32,12 @@ NEW_FUNCTIONS = ("dunning_notice_owner_ids(uuid,uuid,text,jsonb,jsonb)", "dunnin
 
 
 class Rehearsal:
-    """A connection of the migrator with the revision's operations, inside a transaction that is rolled back."""
+    """A connection of the migrator with the revision's operations, inside a transaction that is rolled back.
+
+    `module` is the revision that is rehearsed. The rehearsal of 0230 starts on the schema before 0231: the trigger of 0231 is
+    bound to `dunning_notice.unit_id`, which the downgrade of 0230 drops, so its own `downgrade()` peels it off first."""
+
+    module = MIGRATION
 
     def __enter__(self):
         from tests.conftest import MIGRATOR_SYNC_URL
@@ -41,7 +47,9 @@ class Rehearsal:
         self.transaction = self.connection.begin()
         self.operations = Operations.context(MigrationContext.configure(self.connection))
         self.operations.__enter__()
-        self.migration = importlib.import_module(MIGRATION)
+        self.migration = importlib.import_module(self.module)
+        if self.module == MIGRATION:
+            importlib.import_module(NEWER).downgrade()
         # Notices of earlier tests of the session: the rehearsal looks at its own rows only.
         # Quarantine dispositions of earlier tests reference notices; the contexts and the dispositions go with them.
         for table in ("dunning_notice", "dunning_scope_context", "dunning_quarantine_disposition"):
