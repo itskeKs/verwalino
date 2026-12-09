@@ -71,6 +71,10 @@ from app.repositories.settlement_repo import SettlementRunRepository
 
 ENGINE_VERSION = "m4.3.0"
 
+# What a correction copies of a line: every column but the ones that belong to the line's own row and plan (#1076).
+_LINE_VALUES = tuple(column.key for column in EconomicPlanLine.__table__.columns
+                     if column.key not in {"id", "organization_id", "economic_plan_id", "created_at"})
+
 
 class PlanCalculationRefused(HTTPException):
     """The engine refused a draft's calculation (HTTP 422) and the draft's earlier result is gone (#683).
@@ -508,9 +512,11 @@ class EconomicPlanService:
             reserve_contribution_total=original.reserve_contribution_total,
             status="draft",
             engine_version=ENGINE_VERSION,
+            snapshot_payload=self._correction_inputs(original),
         )
         await scope.prepare_new(new_plan)
         new_plan = await self._plans.create(new_plan)
+        await self._copy_lines(original, new_plan)
         original.superseded_by_id = new_plan.id
         await self._plans.update(original)
 
@@ -529,6 +535,27 @@ class EconomicPlanService:
             )
         )
         return new_plan
+
+    @staticmethod
+    def _correction_inputs(original: EconomicPlan) -> dict | None:
+        """What the editor of a correction draft starts with: the inputs the finalized plan was calculated from (#1076).
+
+        They are the confirmed values of its data basis, as the draft of the prior-year adoption keeps its inputs
+        (`draft_inputs`). The confirmation itself is not carried over: the draft needs its own.
+        """
+        values = ((original.snapshot_payload or {}).get("financial_input_coverage") or {}).get("values")
+        if values is None:
+            return None
+        return {"draft_inputs": {"planned_costs": values["planned_costs"],
+                                 "reserve_contribution_total": values["reserve_contribution_total"]}}
+
+    async def _copy_lines(self, source: EconomicPlan, target: EconomicPlan) -> None:
+        """Every line of the corrected plan, with every value and its place, as a line of the correction draft (#1076)."""
+        for line in await self._lines.list_for_plan(source.id):
+            self._session.add(EconomicPlanLine(
+                organization_id=self._org_id, economic_plan_id=target.id,
+                **{name: getattr(line, name) for name in _LINE_VALUES}))
+        await self._session.flush()
 
     # ------------------------------------------------------------------
     # internals
