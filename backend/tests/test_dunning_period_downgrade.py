@@ -103,6 +103,7 @@ async def test_the_downgrade_names_how_many_issued_notices_and_tenant_drafts_hol
         connection.execute(text('ALTER TABLE public.dunning_notice ENABLE TRIGGER USER'))
         assert counted(refusal_of(connection, migration)) == {'issued notices': 0, 'tenant drafts': 1, 'other': 0}
         connection.execute(text('DELETE FROM dunning_notice WHERE id=:id'), {'id': draft})
+        connection.execute(text('SET CONSTRAINTS ALL IMMEDIATE'))  # the deferred checks of the delete, before the ALTER TABLE
         migration.downgrade()
         assert connection.scalar(text("SELECT count(*) FROM information_schema.columns WHERE table_name='dunning_notice' "
                                       "AND column_name IN ('period_start','period_end')")) == 0
