@@ -9,7 +9,7 @@ from tests.bdd.steps.browser_common import button, euro, field, wait_scope_usabl
 from tests.bdd.steps.browser_setup import create
 
 
-TENANT_DEBT = "24 ueberfaellige(r) Posten (Mahnwesen pruefen)."
+TENANT_DEBT = "24 überfällige(r) Posten (Mahnwesen prüfen)."
 ALL_CLEAR = re.compile("Keine überfälligen|Keine Fristen ermittelt|Alle fälligen")
 DASHBOARD_UNAVAILABLE = "Fristenübersicht nicht verfügbar. Der Handlungsbedarf kann derzeit nicht ermittelt werden."
 DASHBOARD_ALL_CLEAR = re.compile("alles im grünen Bereich|Alles erledigt|keine offenen Posten")

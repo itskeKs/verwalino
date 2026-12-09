@@ -122,9 +122,9 @@ def save_named_pages(browser_world, width, request):
         await capture('persons')
 
         await b.visit(f"/personen/{d['people'][0].id}")
-        await save(button(page, 'Als Eigentuemer kennzeichnen'), f"/api/persons/{d['people'][0].id}", 'Eigentümerprofil gespeichert.', page.get_by_role('heading', name='Kontaktdaten', exact=True))
-        await expect(page.get_by_text('Eigentuemer', exact=True)).to_be_visible()
-        await expect(button(page, 'Als Eigentuemer kennzeichnen')).to_have_count(0)
+        await save(button(page, 'Als Eigentümer kennzeichnen'), f"/api/persons/{d['people'][0].id}", 'Eigentümerprofil gespeichert.', page.get_by_role('heading', name='Kontaktdaten', exact=True))
+        await expect(page.get_by_text('Eigentümer', exact=True)).to_be_visible()
+        await expect(button(page, 'Als Eigentümer kennzeichnen')).to_have_count(0)
         await capture('person')
 
         await b.visit(f'/objekte/{prop}/einheiten/{unit}')
@@ -132,7 +132,7 @@ def save_named_pages(browser_world, width, request):
         year = (await field(page, 'Vertragsbeginn *').input_value())[:4]
         end = f'{year}-12-30'
         await field(page, 'Vertragsende').fill(end)
-        await save(button(page, 'Speichern'), f'/api/units/{unit}', 'Mietvertrag gespeichert.', page.get_by_role('heading', name='Mietvertraege', exact=True))
+        await save(button(page, 'Speichern'), f'/api/units/{unit}', 'Mietvertrag gespeichert.', page.get_by_role('heading', name='Mietverträge', exact=True))
         await expect(page.get_by_role('cell', name=german_date(end), exact=True)).to_be_visible()
         await capture('unit')
 
@@ -190,7 +190,7 @@ def assign_imported_statement(browser_world, width, request):
         await expect(dialog.get_by_label('Mietvertrag', exact=True).first.locator(f"option[value='{d['leases'][0]['id']}']")).to_have_count(1)
         while await dialog.get_by_role('button', name='Zeile entfernen', exact=True).count() > 1:
             await dialog.get_by_role('button', name='Zeile entfernen', exact=True).last.click()
-        await b.select('Zahlungsart', 'KALTMIETE', dialog)
+        await b.select('Zahlungstyp', 'KALTMIETE', dialog)
         await field(dialog, 'Betrag (EUR)').fill('700,00')
         await b.select('Mietvertrag', d['leases'][0]['id'], dialog)
         await button(dialog, 'Zuordnung buchen').click()

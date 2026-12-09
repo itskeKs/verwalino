@@ -346,10 +346,10 @@ year for both engines and draws the assigned-month year one year earlier.
 (c) **The opening adjustment is a note, not a line type.** `opening_corrections` is a field of the ledger and the Rücklagenbuch shows
 it as the line „Anpassung aus Korrekturen früherer Abrechnungen“. On the statement its sum would be a line of its own, which needs a
 new value of `settlement_line.line_type` (a migration of its CHECK constraint), and the issue allows none. The line `RESERVE_OPENING`
-(„Erhaltungsruecklage Anfangsbestand“) therefore keeps its amount, the opening balance of the ledger, and its note names the
+(„Erhaltungsrücklage Anfangsbestand“) therefore keeps its amount, the opening balance of the ledger, and its note names the
 adjustment where it is not zero: „Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“
 (the amount with its sign). The payload carries `opening_corrections` in `reserve_ledger`. The same note, from one function
-(`app.engine.reserve_ledger.opening_note`), stands on the line „Erhaltungsruecklage Anfangsbestand“ of a Vermögensbericht, whose
+(`app.engine.reserve_ledger.opening_note`), stands on the line „Erhaltungsrücklage Anfangsbestand“ of a Vermögensbericht, whose
 ledger, computed for a period without Jahresabrechnung or copied from the Jahresabrechnung of its period, holds the same field:
 its page and its PDF say what its opening holds, as the statement does.
 

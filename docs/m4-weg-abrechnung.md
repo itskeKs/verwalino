@@ -195,7 +195,7 @@ The settlement balance is `actual − expected`, and the **Soll** is the **resol
 - New column **`settlement_run.economic_plan_id`** `UUID NULL` FK→`economic_plan` (`RESTRICT`), set for `WEG_JAHRESABRECHNUNG` (NULL for `BK_MIETER`). Additive migration (§10.2). Rationale for `RESTRICT`: a plan that a finalized settlement refers to must not be deleted (GoBD chain).
 - Additionally, the **expected advance payments per owner are frozen as a copy** into the settlement `snapshot_payload` (not just the plan ID), so that the settlement stays reproducible **without** recourse to the plan (snapshot philosophy, M3 §1.2). The plan reference (`economic_plan_id`) is the audit/display link; the frozen copy is the calculation/reproduction basis.
 
-> **[§18/domain F4-1] Soll source when no plan was resolved.** There can be WEGs without a formally resolved economic plan for the settlement year (e.g., a new WEG, a late resolution). What is the "Soll" then? Options: (a) Soll = the **actually paid** advance payments (then the "balance" = actual costs − payments made, which approaches a pure expected/actual settlement); (b) mandatory field — no annual settlement without a stored plan. **Not decided unilaterally.** Provisional assumption for M4 test cases: `economic_plan_id` is **required** for `WEG_JAHRESABRECHNUNG`; the expected advance payments per owner come from the plan (captured at least as `draft`). Domain clarification (tax advisor/specialist attorney) before production. See ADR-0007.
+> **[F4-1, decided] Soll source when no plan was resolved.** There can be WEGs without a formally resolved economic plan for the settlement year (e.g., a new WEG, a late resolution). What is the "Soll" then? Options were: (a) Soll = the **actually paid** advance payments (then the "balance" = actual costs − payments made, which approaches a pure expected/actual settlement); (b) mandatory field — no annual settlement without a stored plan. **Decided (question 6 of #785, [2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968), confirmed 2026-12-09): (b).** Without a resolved plan for the year the Jahresabrechnung is refused: `economic_plan_id` is **required** for `WEG_JAHRESABRECHNUNG` and the expected advance payments per owner come from the plan. The administrator records the plan, or the continuing plan of the year before as this year's plan; there is no substitute Soll. See ADR-0007.
 
 ### 1.6 What M4 does **not** touch in the existing schema
 
@@ -226,7 +226,7 @@ settlement balance (per UNIT, #899)
 
 **Important domain distinction (the most common mistake):** The settlement balance is **`actual costs + planned reserve Soll − expected advance`**, **not** `actual − actually-paid advances`. What the owner has **actually** paid (or not paid) is a **separate** quantity (payment arrears/credit on the Hausgeld account), which M4 shows **for information only** but does **not** mix with the resolution-relevant settlement balance. The subject of the resolution is the balance against the **Soll**; the payment status is an enforcement/dunning matter (M6/M7).
 
-> **[§18/domain F4-2]** The amended `actual costs + planned reserve Soll − expected advance − special levy Soll` formula follows the owner decisions recorded in ADR-0007, amendments 2026-11-08 (#401) and 2026-11-15 (#405). The levy rule is subject to confirmation by a WEG specialist before productive use, like ADR-0007 itself. The exact presentation (what counts as "resolved", what as "for information") and the handling of an unresolved plan (F4-1) must be domain-accepted (specialist attorney for WEG law); **no self-certification.**
+> **[F4-2, decided]** The amended `actual costs + planned reserve Soll − expected advance − special levy Soll` formula follows the owner decisions recorded in ADR-0007, amendments 2026-11-08 (#401) and 2026-11-15 (#405). The owner, a certified property manager, confirmed it on 2026-12-09: the Spitze keeps the Soll of special levies and of the reserve (question 5 of #785, [superseding answer of 2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327854311)) and the refusal without a plan stands (F4-1, question 6). The exact presentation (what counts as "resolved", what as "for information") was not one of the nine questions and stays as built.
 
 ### 2.2 What the Annual Settlement Discloses per Owner
 
@@ -353,7 +353,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   #449) is still frozen as evidence but no longer read by the engine, so the Spitze does not depend on who owned
   the unit when the plan began.
 - **Special levy Soll (#405):** a special levy is an additional Soll of the owner (a resolved advance,
-  § 28 Abs. 1 WEG; to be confirmed by a WEG specialist like ADR-0007 itself). An owner's `levy_soll`
+  § 28 Abs. 1 WEG; confirmed with ADR-0007, question 5 of #785). An owner's `levy_soll`
   is the sum of that owner's counting shares (`special_levy_allocation.amount`) of the levies of the
   run's property and accounting scope **whose due date lies within the settlement period** (both
   days inclusive; `SpecialLevyService.property_allocations`, which reads the counting rows only).
@@ -949,8 +949,8 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   2. *Out rows.* What leaves the reserve for a share is the `out` of its entry (#1119). Per owner the split, the negated sum of
      the `out` of his entries that are not pinned (dated the last day of the period, `correction` `SPLIT_RESERVE`, reason
      „Rücklagenanteil bereits im Hausgeld-Soll enthalten“): a `CONTRIBUTION` row for the entries of the period and a `LATE_CASH` row
-     (component `CONTRIBUTION`) for the `carried` ones, beside their late cash, so that the owner's line „Zufuehrung
-     Erhaltungsruecklage (Ihr Anteil)“ and the line of late bookings keep their meaning; per pinned entry one `LATE_CASH` row (component
+     (component `CONTRIBUTION`) for the `carried` ones, beside their late cash, so that the owner's line „Zuführung
+     Erhaltungsrücklage (Ihr Anteil)“ and the line of late bookings keep their meaning; per pinned entry one `LATE_CASH` row (component
      `CONTRIBUTION`), the negated `out`, with `correction` `PINNED`, the `movement_id` of the entry and the reason „Rücklagenanteil
      zurückgenommen (Zahlung vom 20.11.2025)“ (the value date of the payment). A payer credited in full (#917) has `out` = `paid` =
      cash on each of his shares (reason of his split row „Rücklagenanteil in der Abrechnung dem Eigentümer ohne Einheit
@@ -1010,7 +1010,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   payments that are not exactly an instalment in one statement (`ReserveLedgerRepository.hausgeld_shares`), and the plans of the dates of
   a draft without a plan of its own in one more, so one read costs the same with ten payments and with ten thousand. **Asset reports**
   copy the standing WEG statement of their period; a Vermögensbericht of a period without one computes rules 1 to 4 over the record of
-  its period, and its line „Erhaltungsruecklage Anfangsbestand“ names an adjustment of the opening as the statement's does (§3.3). **The history:** the ledger reads the standing statements of every period of its reserve, later ones too
+  its period, and its line „Erhaltungsrücklage Anfangsbestand“ names an adjustment of the opening as the statement's does (§3.3). **The history:** the ledger reads the standing statements of every period of its reserve, later ones too
   (a whole-property reserve asks the history guard `reserve_history_access` up to the last period, as the record already did; a user who
   may not read one of them gets `RESERVE_NOT_FOUND`). **GoBD:** an older statement is read and never rewritten; the only repairs are the
   two the owner decided, the take-back of a Storno an older engine missed and the credit of a late booking no older statement credited,
@@ -1419,7 +1419,7 @@ closing balance = opening balance + Σ contributions − Σ withdrawals
 - **Σ contributions**: sum of all `ERHALTUNGSRUECKLAGE` `cost_entry`s in the period (= Σ `RESERVE_CONTRIBUTION` across all owners).
 - **Σ withdrawals**: withdrawals from the reserve (e.g., to finance a repair). **[§18/domain F4-5]** In M4 captured **manually** (there is no booking logic yet that automatically marks a repair `cost_entry` as a reserve withdrawal). Provisional: manual withdrawal entry on the run; domain clarification of the link between withdrawal and financed measure before production.
 - **Closing balance** (`RESERVE_CLOSING`): computed; the engine **checks** the invariant and escalates on inconsistency (fail-loud, no silent netting).
-- **Since engine `m4.19.0` (#1120) the opening balance of a Jahresabrechnung is the sum of the standing statements of the reserve before it**, not the closing of the year before alone: the opening of the first standing statement plus Σ (`closing − opening`) of the standing statements before this one. `opening_corrections`, a field of the ledger (`reserve_ledger.opening_corrections`, 0,00 where nothing was corrected), is that opening minus the closing of the prior. A correction of an earlier year that is finalized after the year before changes nothing in the year before, so the next year opens with the difference: 2025 closes at 0,00 €, 2026 opens and closes at 0,00 €, the finalized correction of 2025 closes at 500,00 €, and 2027 opens at 500,00 € (`opening_corrections` +500,00 €) and shows it as the line „Anpassung aus Korrekturen früherer Abrechnungen“ in its Rücklagenbuch; 2026 keeps 0,00 €. The statement shows the sum in the line `RESERVE_OPENING` („Erhaltungsruecklage Anfangsbestand“), whose note then reads „Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“ (with the sign of the amount), and so does the same line of a Vermögensbericht (page and PDF) whose ledger holds the adjustment; a line type of its own would need a migration of the CHECK constraint of 3.2, which no change of this engine makes, and no note is added where the adjustment is 0,00 €. The closing is computed as before (`opening + contributions − withdrawals + overrides + late cash`), and a gap before the year still answers `RESERVE_PERIOD_GAP`. The rows between them are those of §2.4 („The reserve ledger from the record“): the payment rows `CONTRIBUTION` and `WITHDRAWAL` by value date, `LATE_CASH` rows (with `component`) for a movement outside the period, a late booking listed by value date, the take-back, the counter-entries and the kept rows, the split rows `correction` `SPLIT_RESERVE`, `PLANNED` rows that are no cash, `OVERRIDE` rows of the manager and `UNASSIGNED` rows that block computation.
+- **Since engine `m4.19.0` (#1120) the opening balance of a Jahresabrechnung is the sum of the standing statements of the reserve before it**, not the closing of the year before alone: the opening of the first standing statement plus Σ (`closing − opening`) of the standing statements before this one. `opening_corrections`, a field of the ledger (`reserve_ledger.opening_corrections`, 0,00 where nothing was corrected), is that opening minus the closing of the prior. A correction of an earlier year that is finalized after the year before changes nothing in the year before, so the next year opens with the difference: 2025 closes at 0,00 €, 2026 opens and closes at 0,00 €, the finalized correction of 2025 closes at 500,00 €, and 2027 opens at 500,00 € (`opening_corrections` +500,00 €) and shows it as the line „Anpassung aus Korrekturen früherer Abrechnungen“ in its Rücklagenbuch; 2026 keeps 0,00 €. The statement shows the sum in the line `RESERVE_OPENING` („Erhaltungsrücklage Anfangsbestand“), whose note then reads „Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €“ (with the sign of the amount), and so does the same line of a Vermögensbericht (page and PDF) whose ledger holds the adjustment; a line type of its own would need a migration of the CHECK constraint of 3.2, which no change of this engine makes, and no note is added where the adjustment is 0,00 €. The closing is computed as before (`opening + contributions − withdrawals + overrides + late cash`), and a gap before the year still answers `RESERVE_PERIOD_GAP`. The rows between them are those of §2.4 („The reserve ledger from the record“): the payment rows `CONTRIBUTION` and `WITHDRAWAL` by value date, `LATE_CASH` rows (with `component`) for a movement outside the period, a late booking listed by value date, the take-back, the counter-entries and the kept rows, the split rows `correction` `SPLIT_RESERVE`, `PLANNED` rows that are no cash, `OVERRIDE` rows of the manager and `UNASSIGNED` rows that block computation.
 
 The reserve is **owner-only**: it appears exclusively in WEG/owner documents, never in the tenant operating cost statement.
 
@@ -1720,7 +1720,7 @@ its other calculation refusals; classification uses the code, never the text.
   Carla's one entry to 100 with „Korrigieren“ would also change the days before the buy-out, where Dora's 50
   and Carla's 100 add up to 150 and the calculation is refused by the sum check. An empty share, 1 (also
   1,000000) and 100 are accepted, 0 and a negative share are not. The Wirtschaftsplan does not check this (§5.1a). A missing or non-positive `mea_share` of a co-owner
-  keeps its own refusal („WEG-Berechnung nicht moeglich: …“), checked first.
+  keeps its own refusal („WEG-Berechnung nicht möglich: …“), checked first.
 - **One owner twice on the same days (#747).** A unit whose ownership rows hold one owner twice on the same
   days is refused with `code: weg_owner_rows_overlap`, `unit_id`, `unit_number`, `owner_profile_id`,
   `period_start`, `period_end` (the days both rows cover) and a German `message` naming the owner, the unit and
@@ -1883,7 +1883,7 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
 - A sole owner is not checked, whatever `mea_share` carries. Owners whose row ended before
   `period_start` or starts after it are not counted: the plan does not split by them.
 - A missing or non-positive `mea_share` of a co-owner keeps its own refusal („Plan-Berechnung nicht
-  moeglich: …“), checked first; the sum is checked once every share is positive.
+  möglich: …“), checked first; the sum is checked once every share is positive.
 - „Berechnen“ and „Finalisieren“ both refuse with HTTP 422 and the structured detail
   `code: weg_co_owner_shares_mismatch`, `unit_id`, `unit_number`, `date` (the plan start), `share_sum`
   and a German `message` („Die Miteigentumsanteile der Eigentümer von Einheit 2 ergeben zum
@@ -1959,9 +1959,9 @@ monthly Hausgeld amount = annual_advance_owner / n    (largest remainder, to the
                                                         n = 12 for a full year, fewer for a short plan, §5.3a)
 ```
 
-Rationale: Hausgeld is a **monthly constant installment payable in advance** — the practical and domain-wise expected basis is **12 equal monthly installments**, not day-accurate daily amounts (unlike the retrospective actual cost distribution of the annual settlement, which remains day-accurate — ADR-0004). An owner change during the year does not affect the **plan** (the plan plans for the unit; who pays in which month is a payment/transition question for M6, possibly with a notarial cost arrangement on sale). The **12-installment rounding** runs through the same `distribute_amount` discipline (largest remainder over 12 installments, so that Σ monthly installments == annual advance exactly — no cent drift over the year).
+Rationale: Hausgeld is a **monthly constant installment payable in advance** — the practical and domain-wise expected basis is **12 equal monthly installments**, not day-accurate daily amounts (unlike the retrospective actual costs of the annual settlement, which follow the year of payment, heating and hot water their consumption period in days — ADR-0007, question 1 of #785). An owner change during the year does not change the amounts of the **plan** (the plan plans for the unit); who owes an installment is decided by its due date (ADR-0007, question 2 of #785). The **12-installment rounding** runs through the same `distribute_amount` discipline (largest remainder over 12 installments, so that Σ monthly installments == annual advance exactly — no cent drift over the year).
 
-> **[DECISION E4-3]** Plan advance payments **month-based** (12 equal installments, recommended) vs. day-accurate. ADR-0007 records the decision + rationale + the explicit separation "plan = month-based / actual settlement = day-accurate". Confirm.
+> **[E4-3, decided]** Plan advance payments **month-based** (12 equal installments) vs. day-accurate: month-based, confirmed 2026-12-09. ADR-0007 records the decision + rationale + the explicit separation "plan = month-based / actual costs by the year of payment".
 
 ### 5.3a Plans Shorter Than Twelve Months (#602)
 
@@ -2026,8 +2026,10 @@ only that owner.
 
 The new sentence applies to plans whose snapshot froze plan engine `m4.3.0` or later
 (`snapshot_payload.engine_version`, set when the plan is finalized, not the column of the draft). A plan
-finalized under an earlier engine renders its old sentence byte for byte, also with uneven installments:
-`test_a_plan_finalized_before_the_change_renders_its_old_html_byte_for_byte` pins the digest of its HTML.
+finalized under an earlier engine keeps its old sentence and layout, also with uneven installments; a reprint
+spells its words with umlauts since #637 (owner decisions named under the next heading), which is the only
+difference to the html rendered before #978. `test_a_plan_finalized_before_the_change_renders_its_old_text_and_layout`
+pins the digest of its HTML.
 The PDF is rendered from the stored plan on every download (`GET /api/economic-plans/{id}/pdf`), so
 no stored document changes.
 
@@ -2036,7 +2038,9 @@ only. Page (advance column) and PDF (plan-amount and advance columns, and the se
 table) read `is_twelve_month_period(period_start, period_end)` in `engine/periods.py` (page:
 `lib/planPeriod.ts`, tested against the same periods): a period whose last day is the day before the
 next anniversary of its first day, the longest period a plan may have, is a year, and a twelve-month
-plan keeps its original wording character for character (GoBD).
+plan keeps its original wording; a reprint renders today's spelling of that boilerplate (owner decisions on #50 of
+2026-11-11 and #619 of 2026-11-13), while the stored lines, the frozen snapshot and a PDF that was handed out earlier
+stay as they were.
 
 | Plan period | Plan amount heading | Advance heading |
 |---|---|---|
@@ -2151,31 +2155,31 @@ SDD §11 confirms: "The asset report contains **at least** the status of the mai
 
 ### 6.2 What M4 Can Deliver Cleanly Now vs. What Stays Manual/Later
 
-A **strict delimitation** is called for here — the current data state (M0–M3) determines what works automatically. **I am not deciding the domain scope unilaterally** (SDD §18, ADR-0008):
+A **strict delimitation** is called for here — the current data state (M0–M3) determines what works automatically. The domain scope is the owner's decision, confirmed on 2026-12-09 (SDD §18, ADR-0008); the table shows the data state of M4 and the handling that follows:
 
 | Component (§ 28 IV) | Data situation today | M4 MVP handling |
 | --- | --- | --- |
 | **Status of the maintenance reserve** | **Available/derivable** (§3.3: opening balance + contributions − withdrawals = closing balance; contributions from `ERHALTUNGSRUECKLAGE` `cost_entry`s). | **Works now** — from the reserve development (§3.3). Opening balance/withdrawals manual in M4 (F4-4/F4-5). |
-| **Bank account balances** | **`bank_account` exists as an M1 anchor but has NO balance/booking columns** (model comment: "model anchor: schema + FK only; full implementation in M6"). No bank statement import (SDD non-goal). | **Manual key-date balance per account** in M4 (input path §6.3); real balances with booking logic only in **M6**. **[§18/domain F4-8]** |
-| **Receivables** (e.g., Hausgeld arrears) | **Not modeled** (open items = `OpenItem` is M6/M7). | **Manual entry** or **open** in M4 (§6.4). **[§18/domain F4-9]** |
-| **Liabilities** (e.g., outstanding supplier invoices) | **Not directly modeled** (a `cost_entry` is a cost item, not a payment status; payments M6). | **Manual entry** or **open** in M4 (§6.4). **[§18/domain F4-9]** |
+| **Bank account balances** | **`bank_account` exists as an M1 anchor but has NO balance/booking columns** (model comment: "model anchor: schema + FK only; full implementation in M6"). No bank statement import (SDD non-goal). | **Manual key-date balance per account** in M4 (input path §6.3); real balances with booking logic only in **M6**. **[F4-8, decided]** |
+| **Receivables** (e.g., Hausgeld arrears) | **Not modeled** (open items = `OpenItem` is M6/M7). | **Manual entry** in M4, to be replaced by proposals from the bookings (§6.4). **[F4-9, decided]** |
+| **Liabilities** (e.g., outstanding supplier invoices) | **Not directly modeled** (a `cost_entry` is a cost item, not a payment status; payments M6). | **Manual entry** in M4, to be replaced by proposals from the bookings (§6.4). **[F4-9, decided]** |
 
-### 6.3 Input Path for Bank Account Balances in M4 (Proposal, Not Unilaterally Final)
+### 6.3 Input Path for Bank Account Balances in M4
 
 `bank_account` has no balance column. Two clean options, **without** anticipating M6:
 
 - **(A) Key-date balance in the asset report snapshot (recommended for the M4 MVP):** When creating the `VERMOEGENSBERICHT` run, the clerk (Sachbearbeiter) captures a **manual key-date balance** (as of period end) per `bank_account`. This is frozen into the `snapshot_payload` and disclosed as a `BANK_BALANCE` line. **No** schema addition to `bank_account` (that belongs to the M6 booking logic). Advantage: does not anticipate M6; the report remains a frozen key-date voucher.
 - **(B) Balance column/movement table on `bank_account`:** premature — that is M6 scope (payments/tenant ledger (Mietkonto)). **Not** in M4.
 
-> **[§18/domain F4-8]** Input path for bank account balances: recommendation (A) manual key-date balance in the report snapshot. Domain acceptance needed on whether a manually captured key-date balance suffices for § 28 IV in the MVP (it is an administrator statement without automatic account reconciliation — bank import is explicitly a non-goal of phase 1, SDD §3). ADR-0008.
+> **[F4-8, decided]** Input path for bank account balances: (A) manual key-date balance in the report snapshot, confirmed 2026-12-09 with ADR-0008 (it is an administrator statement without automatic account reconciliation — bank import is explicitly a non-goal of phase 1, SDD §3).
 
 ### 6.4 Receivables/Liabilities in M4
 
-**[§18/domain F4-9] — not decided unilaterally.** Since neither open items (`OpenItem`, M6/M7) nor the payment status of supplier invoices (M6) are modeled, M4 **cannot determine** receivables/liabilities **automatically**. Options, clearly put up for domain decision:
+**[F4-9, decided] — question 7 of #785.** Since neither open items (`OpenItem`, M6/M7) nor the payment status of supplier invoices (M6) were modeled when M4 was designed, M4 could not determine receivables/liabilities automatically. The options were:
 - **(a) Manual capture** as free items in the asset report run (`RECEIVABLE`/`PAYABLE` lines, frozen into the snapshot) — the MVP-pragmatic way.
 - **(b) Deliberately postpone to later (M6/M7)** and show in the asset report a **clearly marked placeholder** („Forderungen/Verbindlichkeiten: in dieser Ausbaustufe manuell zu ergänzen / folgt mit M6" — receivables/liabilities: to be added manually at this stage / follows with M6) instead of feigning an incomplete automatism.
 
-**Recommendation (for confirmation):** **(a) manual capture** in the report snapshot for the MVP, with a clear note in the PDF that these values are **administrator statements** and not an automatic receivable/liability balance derived from bookings. This way § 28 IV is formally servable without feigning correctness that the data cannot provide. **Domain acceptance required** on whether that suffices for the MVP.
+**Decided (owner decision of [2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968), confirmed 2026-12-09, ADR-0008 decision 3):** neither option alone. The Vermögensbericht proposes receivables (open Hausgeld and open special-levy amounts) and liabilities (unpaid costs) from the bookings and the administrator confirms them; manual entry alone is not the target. **Not built yet (#1053):** until it lands, (a) applies, with a clear note in the PDF that these values are **administrator statements** and not an automatic receivable/liability balance derived from bookings.
 
 ### 6.5 Asset Report Data Model
 
@@ -2322,15 +2326,15 @@ These invariants hold for **any** valid input (not only the examples) and are th
 | --- | --- | --- | --- | --- |
 | **E4-1** | Annual settlement + asset report as `run_type` of the same `settlement_run` envelope | [DECISION] | **same envelope** (M3-E3-6 line; mechanics done) | before M4 impl |
 | **E4-2** | Economic plan as separate entity `economic_plan`/`economic_plan_line` | [DECISION] | **separate entity** (SDD §11/§13), same snapshot/trigger/RLS mechanics | before M4 impl |
-| **E4-3** | Basis for plan advance payments: month-based (12 installments) vs. day-accurate | [DECISION] | **month-based** (actual settlement stays day-accurate, ADR-0004) | before M4 impl (ADR-0007) |
+| **E4-3** | Basis for plan advance payments: month-based (12 installments) vs. day-accurate | [DECIDED] | **month-based**; actual costs follow the year of payment (#787) | done, confirmed 2026-12-09 (ADR-0007) |
 | **E4-4** | WEG annual settlement: one run per WEG (per-owner lines) vs. one run per owner | [DECISION] | **one run per WEG**, property-wide, `addressee_owner_profile_id` | at impl |
-| **F4-1** | Soll source when no plan was resolved | [§18/domain] | provisional: plan required; otherwise clarify domain-wise | before production (ADR-0007) |
-| **F4-2** | Settlement balance == actual − expected advance payment (not − paid) | [§18/domain] | so (prevailing opinion on WEMoG); specialist attorney for WEG law to accept | before production (ADR-0007) |
+| **F4-1** | Soll source when no plan was resolved | [DECIDED 2026-12-09, #785 question 6] | plan required; the administrator records the plan or the continuing plan of the year before | done (ADR-0007) |
+| **F4-2** | Settlement balance == actual − expected advance payment (not − paid) | [DECIDED 2026-12-09, #785 question 5] | so (prevailing opinion on WEMoG); the Spitze keeps the Soll of levies and reserve | done, confirmed 2026-12-09 (ADR-0007) |
 | **F4-3** | Owner sphere distributes `gross_amount` (not tenant share) | [§18/domain] | so; accept special cases § 16 II WEG | before production |
 | **F4-4/5** | Data source for reserve opening balance + withdrawals | [§18/domain] | M4 manual; M6/booking later | before production |
 | **F4-7** | `mea_share` sum tolerance for co-ownership | [DECIDED 2026-11-14, #404] | shares are ratios; the calculation is refused when the active shares add up to neither 1 nor 100 (tolerance: the rounding of the stored shares, §4.3.3) | done |
-| **F4-8** | Input path for bank account balances (asset report) | [§18/domain] | manual key-date balance in the snapshot (no M6 anticipation) | before production (ADR-0008) |
-| **F4-9** | Receivables/liabilities in the asset report | [§18/domain] | manual capture with origin note (or deliberately later) | **decide domain-wise** (ADR-0008) |
+| **F4-8** | Input path for bank account balances (asset report) | [DECIDED 2026-12-09] | manual key-date balance in the snapshot (no M6 anticipation) | done (ADR-0008) |
+| **F4-9** | Receivables/liabilities in the asset report | [DECIDED 2026-12-09, #785 question 7] | proposed from the bookings, confirmed by the administrator; manual entry alone is not the target | decided; to be built by #1053 (ADR-0008) |
 | **F4-10/11** | Key date/layout/§ 35a EStG disclosure | [§18/domain] | data ready; layout + § 35a domain/product | before production |
 
 > **No self-certification (stance):** This design makes the economic plan, annual settlement, settlement balance, reserve development, and asset report **transparent, deterministic, and recomputable** (golden tests + property-based invariants as the objective benchmark). It **cannot** guarantee that a specific WEG settlement is court-proof, audit-proof, or resolution-proof in an individual case. The domain correctness (esp. the WEMoG settlement balance, separation of allocable/non-allocable/reserve, the scope under § 28 IV, § 35a EStG) must be accepted by a **tax advisor/specialist attorney for WEG law** before productive use.
@@ -2529,7 +2533,7 @@ allocation and WEMoG settlement-balance calculation; it changes neither.
   not implemented.
 - Opening comes from the immediately preceding finalized reserve snapshot (from `m4.19.0`
   the sum of the standing statements before the run, which differs from its closing by
-  `opening_corrections`, §3.3, named in the note of the report's line „Erhaltungsruecklage
+  `opening_corrections`, §3.3, named in the note of the report's line „Erhaltungsrücklage
   Anfangsbestand“ as on the statement); a gap blocks automatic carry-over. Same-period report/settlement reuse requires
   the exact accounting scope. Prior-year scopes must be readable and either the
   same scope or whole-property WEG scopes with the same mandate. First-period

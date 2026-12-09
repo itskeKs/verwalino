@@ -40,6 +40,10 @@ it("greets without a name and shows the organization on its own line above the h
   expect(screen.getByText("Sabine Muster Hausverwaltung").compareDocumentPosition(heading) & 4).toBeTruthy();
   expect(heading).not.toHaveTextContent("Sabine Muster Hausverwaltung");
 });
+it("names the read-only role as the top bar and the users page do", async () => {
+  show("READ_ONLY");
+  expect(await screen.findByText("Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.")).toBeVisible();
+});
 it("omits organization context until it is available", async () => {
   vi.mocked(endpoints.getMyOrganization).mockRejectedValue(new Error("offline"));
   show();

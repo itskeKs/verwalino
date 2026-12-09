@@ -43,6 +43,7 @@ import type {
 } from "../api/types";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
+import { formatLegalMea } from "../lib/mea";
 import { rentAmount } from "../lib/rentAmount";
 import { amountInputValue } from "../lib/germanAmount";
 import { ownershipEntryOwner } from "../lib/ownershipEntry";
@@ -55,14 +56,6 @@ import { MeterPanel } from "../components/MeterPanel";
 import { LeaseDocuments } from "../components/LeaseDocuments";
 
 import { MasterDataDelete } from "../components/MasterDataDelete";
-
-function formatLegalMea(mea: string | null, property: Property): string {
-  if (!mea) return "-";
-  if (property.mea_scale_status !== "CONFIRMED" || !Number.isSafeInteger(property.mea_denominator) || !property.mea_denominator) {
-    return `${mea} (Zähler/Skala unbestätigt)`;
-  }
-  return `${mea} / ${new Intl.NumberFormat("de-DE").format(property.mea_denominator)}`;
-}
 
 interface OwnershipFormData {
   owner_profile_id: string;
@@ -261,8 +254,8 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setOwnerFormError(
-          "Ueberschneidung: Fuer diese Einheit existiert bereits ein Eigentumseintrag im angegebenen Zeitraum. " +
-          "Bitte waehlen Sie einen anderen Zeitraum oder beenden Sie den bestehenden Eintrag zuerst."
+          "Überschneidung: Für diese Einheit existiert bereits ein Eigentumseintrag im angegebenen Zeitraum. " +
+          "Bitte wählen Sie einen anderen Zeitraum oder beenden Sie den bestehenden Eintrag zuerst."
         );
       } else if (err instanceof ApiError) {
         setOwnerFormError(err.message);
@@ -347,7 +340,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
     }
   }
 
-  if (loading && !unit) return <p>Lade...</p>;
+  if (loading && !unit) return <p>Lade…</p>;
   if (error && !unit) return <p className="error-text">{error}</p>;
   if (!unit || !property) return <p className="error-text">Einheit nicht gefunden.</p>;
 
@@ -367,11 +360,11 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
         <table className="info-table">
           <tbody>
             <tr><td>Nummer</td><td>{unit.number}</td></tr>
-            <tr><td>Lage</td><td>{unit.location || "-"}</td></tr>
+            <tr><td>Lage</td><td>{unit.location || "—"}</td></tr>
             <tr><td>Nutzungsart</td><td>{unit.usage_type}</td></tr>
-            <tr><td>Gebäudeteil</td><td>{unit.building_part || "-"}</td></tr>
-            <tr><td>Flaeche</td><td>{unit.area ? `${unit.area} m2` : "-"}</td></tr>
-            <tr><td>Beh. Flaeche</td><td>{unit.heated_area ? `${unit.heated_area} m2` : "-"}</td></tr>
+            <tr><td>Gebäudeteil</td><td>{unit.building_part || "—"}</td></tr>
+            <tr><td>Fläche</td><td>{unit.area ? `${unit.area} m²` : "—"}</td></tr>
+            <tr><td>Beh. Fläche</td><td>{unit.heated_area ? `${unit.heated_area} m²` : "—"}</td></tr>
             <tr><td>MEA</td><td>{formatLegalMea(unit.mea, property)}</td></tr>
           </tbody>
         </table>
@@ -385,7 +378,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       <MeterPanel key={`${unit.id}:${meterRevision}`} propertyId={property.id} unitId={unit.id} canWrite={canWriteOwnership} />
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-        <h2 style={{ margin: 0 }}>Eigentuemer-Historie</h2>
+        <h2 style={{ margin: 0 }}>Eigentümer-Historie</h2>
         {canWriteOwnership && <button className="btn btn--primary" disabled={savingOwner} onClick={() => {
           setOwnerFormError(null);
           setOwnerForm({ owner_profile_id: "", valid_from: ownerSuggestion?.valid_from ?? "", valid_to: "", mea_share: ownerSuggestion?.mea_share ?? "" });
@@ -402,28 +395,28 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <h2>Neues Eigentum anlegen</h2>
           {ownerProfiles.length === 0 && (
             <p className="empty-hint">
-              Noch keine Person als Eigentümer gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Eigentuemer kennzeichnen“.
+              Noch keine Person als Eigentümer gekennzeichnet. Unter <Link to="/personen" className="link">Personen</Link> → Rollen / Profile → „Als Eigentümer kennzeichnen“.
             </p>
           )}
           {ownerFormError && <p className="error-text">{ownerFormError}</p>}
           <form onSubmit={handleOwnerSubmit} className="form-grid">
             <label>
-              Eigentuemer *
+              Eigentümer *
               <select
                 ref={ownerSelect}
-                aria-label="Eigentuemer *"
+                aria-label="Eigentümer *"
                 required
                 value={ownerForm.owner_profile_id}
                 onChange={(e) => setOwnerForm({ ...ownerForm, owner_profile_id: e.target.value })}
               >
-                <option value="">-- waehlen --</option>
+                <option value="">-- wählen --</option>
                 {ownerProfiles.map((op) => (
                   <option key={op.id} value={op.id}>{personName(op.person_id)}</option>
                 ))}
               </select>
             </label>
             <label>
-              Gueltig ab *
+              Gültig ab *
               <input
                 ref={ownerFrom}
                 type="date"
@@ -433,7 +426,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
               />
             </label>
             <label>
-              Gueltig bis
+              Gültig bis
               <input
                 type="date"
                 value={ownerForm.valid_to}
@@ -451,7 +444,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             <div className="form-actions">
               <button type="submit" className="btn btn--primary" disabled={savingOwner}>
-                {savingOwner ? "Speichern..." : "Speichern"}
+                {savingOwner ? "Speichern…" : "Speichern"}
               </button>
               <button type="button" className="btn" onClick={() => setShowOwnerForm(false)}>
                 Abbrechen
@@ -468,7 +461,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
           <table className="data-table">
             <thead>
               <tr>
-                <th>Eigentuemer</th>
+                <th>Eigentümer</th>
                 <th>Von</th>
                 <th>Bis</th>
                 <th>MEA-Anteil</th>
@@ -484,7 +477,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                   </td>
                   <td>{formatDate(o.valid_from)}</td>
                   <td>{o.valid_to ? formatDate(o.valid_to) : "offen"}</td>
-                  <td>{o.mea_share ?? "-"}</td>
+                  <td>{o.mea_share ?? "—"}</td>
                   {canWriteOwnership && <td>{!o.corrected_at && o.unit_id === unitId && <>
                     {o.valid_to === null && <OwnershipEndAction
                       ownership={o}
@@ -493,7 +486,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                       onEnded={(ended, nextDay) => {
                         setOwnerships(previous => previous.map(row => row.id === ended.id ? ended : row));
                         setLeaseStatus(null);
-                        setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "-"} beendet. Neuen Eigentümer ab ${nextDay} bewusst auswählen und speichern.`);
+                        setOwnerStatus(`Eigentum bis einschließlich ${ended.valid_to ? formatDate(ended.valid_to) : "—"} beendet. Neuen Eigentümer ab ${nextDay} bewusst auswählen und speichern.`);
                         setOwnerFormError(null);
                         setOwnerSuggestion({ valid_from: nextDay, mea_share: o.mea_share ?? "" });
                         setOwnerForm({ owner_profile_id: "", valid_from: nextDay, valid_to: "", mea_share: o.mea_share ?? "" });
@@ -521,7 +514,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
 
       {/* Lease Agreements */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-        <h2 style={{ margin: 0 }}>Mietvertraege</h2>
+        <h2 style={{ margin: 0 }}>Mietverträge</h2>
         {canWriteOwnership && <button className="btn btn--primary" onClick={() => {
           setLeaseFormError(null);
           setEditingLease(null);
@@ -556,7 +549,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                 value={leaseForm.tenant_profile_id}
                 onChange={(e) => setLeaseForm({ ...leaseForm, tenant_profile_id: e.target.value })}
               >
-                <option value="">-- waehlen --</option>
+                <option value="">-- wählen --</option>
                 {tenantProfiles.map((tp) => (
                   <option key={tp.id} value={tp.id}>{personName(tp.person_id)}</option>
                 ))}
@@ -634,7 +627,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
             </label>
             <div className="form-actions">
               <button type="submit" className="btn btn--primary" disabled={savingLease}>
-                {savingLease ? "Speichern..." : "Speichern"}
+                {savingLease ? "Speichern…" : "Speichern"}
               </button>
               <button type="button" className="btn" onClick={() => setShowLeaseForm(false)}>
                 Abbrechen
@@ -645,7 +638,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
       )}
 
       {leases.length === 0 ? (
-        <p className="empty-hint">Keine Mietvertraege vorhanden.</p>
+        <p className="empty-hint">Keine Mietverträge vorhanden.</p>
       ) : (
         <><div className="card overflow-x-auto">
           <table className="data-table">
@@ -669,7 +662,7 @@ function UnitDetailPageContent({ propertyId, unitId }: { propertyId?: string; un
                     <td>{la.valid_to ? formatDate(la.valid_to) : "offen"}</td>
                     <td>{formatMoney(centsFromDecimal(la.base_rent))}</td>
                     <td>{advanceCell(la)}</td><td>{la.advance_mode === "COMBINED" ? "—" : formatMoney(centsFromDecimal(la.heating_advance_payment))}</td>
-                    <td>{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "-"}</td>
+                    <td>{la.deposit != null ? formatMoney(centsFromDecimal(la.deposit)) : "—"}</td>
                     <td>{canWriteOwnership && <button className="btn" onClick={() => {
                       setEditingLease(la);
                       setLeaseFormError(null);
@@ -769,7 +762,7 @@ function OwnershipEndAction({ ownership, ownerLabel, disabled, onEnded }: {
       <DialogContent>
         <DialogTitle>Eigentum beenden</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "-"}.
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "—"}.
           Der letzte Eigentumstag gilt einschließlich. Eigentümer, Beginn und MEA bleiben unverändert.
           Anschließend neuen Eigentümer ab Folgetag auswählen und separat speichern.
         </DialogDescription>
@@ -838,7 +831,7 @@ function OwnershipCorrectAction({ ownership, ownerLabel, disabled, onCorrected }
       <DialogContent>
         <DialogTitle>Eintrag korrigieren</DialogTitle>
         <DialogDescription>
-          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "-"}.
+          {ownerLabel} · Eigentum ab {formatDate(ownership.valid_from)} · MEA-Anteil {ownership.mea_share ?? "—"}.
           Der korrigierte Eintrag ersetzt diesen. Dieser bleibt als korrigiert sichtbar und geht in keine Berechnung mehr ein.
           Finalisierte Abrechnungen und Wirtschaftspläne werden nicht neu berechnet. Besteht für den Zeitraum ein finalisierter
           Wirtschaftsplan, kann das Hausgeld-Soll danach abgelehnt werden, bis Sie unter „Wirtschaftspläne“ mit „Korrektur erstellen“

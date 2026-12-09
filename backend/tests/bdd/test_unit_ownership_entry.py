@@ -95,8 +95,8 @@ async def save_ownership(b, owner, valid_from, shot):
     """The unit page's own form: the entry has opened it, so only the date is left to the user."""
     page = b.page
     await expect(page.get_by_role('heading', name='Neues Eigentum anlegen', exact=True)).to_be_in_viewport()
-    selection = page.get_by_role('combobox', name='Eigentuemer *', exact=True)
-    date_field = page.get_by_label('Gueltig ab *', exact=True)
+    selection = page.get_by_role('combobox', name='Eigentümer *', exact=True)
+    date_field = page.get_by_label('Gültig ab *', exact=True)
     # The form starts at what is still open: the owner when the person page chose it, the date otherwise.
     await expect(date_field if not owner else selection).to_be_focused()
     await capture(page, shot, page.viewport_size['width'], None, state='after')  # the form, as the entry left it
@@ -116,7 +116,7 @@ async def from_person_page(browser_world, number, width):
     await sign_in(b, width)
     await b.visit('/personen')
     await page.get_by_role('link', name='Anna Beispiel', exact=True).click()
-    await button(page, 'Als Eigentuemer kennzeichnen').click()
+    await button(page, 'Als Eigentümer kennzeichnen').click()
     await expect(page.get_by_role('status').filter(has_text='Eigentümerprofil gespeichert.')).to_be_visible()
     card = page.get_by_role('region', name='Eigentümer von Einheiten', exact=True)
     hint = card.get_by_text('Für Sie ist keine Einheit sichtbar, die dieser Person als Eigentümer zugeordnet ist.')

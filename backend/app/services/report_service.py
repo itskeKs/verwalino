@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.cost_category import category_display_label
 from app.repositories.cost_entry_repo import CostEntryRepository
 from app.repositories.payment_repo import PaymentRepository
 from app.repositories.property_repo import PropertyRepository
@@ -121,7 +122,7 @@ class ReportService:
             period_start=start, period_end=end, accounting_scope_id=sphere.id if sphere else None,
             income=[ReportIncome(payment_type=row.payment_type, amount=format(row.amount, '.2f')) for row in income_rows],
             expenses=[ReportExpense(category_id=row.category_id, category_code=row.category_code,
-                category_name=row.category_name, tenant_apportionability=row.tenant_apportionability,
+                category_name=category_display_label(row.category_name), tenant_apportionability=row.tenant_apportionability,
                 amount=format(row.amount, '.2f')) for row in expense_rows],
             income_total=format(income_total, '.2f'), expense_total=format(expense_total, '.2f'),
             balance=format(balance, '.2f'),

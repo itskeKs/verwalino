@@ -107,7 +107,7 @@ export function InvoiceDocumentsPage() {
             onClick={handleUpload}
             disabled={uploading}
           >
-            {uploading ? "Hochladen..." : "Hochladen"}
+            {uploading ? "Hochladen…" : "Hochladen"}
           </button>
         </div>
         {uploadError && (
@@ -120,7 +120,7 @@ export function InvoiceDocumentsPage() {
       {error && <p className="error-text">{error}</p>}
 
       {loading ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : documents.length === 0 ? (
         <p className="empty-hint">Keine Belege vorhanden.</p>
       ) : (
@@ -140,7 +140,7 @@ export function InvoiceDocumentsPage() {
             <tbody>
               {documents.map((doc) => (
                 <tr key={doc.id}>
-                  <td>{doc.original_filename ?? "-"}</td>
+                  <td>{doc.original_filename ?? "—"}</td>
                   <td>v{doc.version}</td>
                   <td>{formatBytes(doc.content_byte_size)}</td>
                   <td>{doc.mime_type}</td>
@@ -165,7 +165,7 @@ export function InvoiceDocumentsPage() {
                   </td>
                   <td>
                     <code title={doc.content_sha256}>
-                      {doc.content_sha256.slice(0, 12)}...
+                      {doc.content_sha256.slice(0, 12)}…
                     </code>
                   </td>
                   <td>

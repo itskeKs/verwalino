@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { ApiError } from "../api/client";
+import { countOf } from "../lib/format";
 import {
   applyMasterImport, previewMasterImport, readMasterImportFile,
   type MasterImportApplyInput, type MasterImportInput, type MasterImportPreview,
@@ -11,7 +12,7 @@ import {
 const CSV_HEADER = "kind;key;property_key;name;street;zip_code;city;management_type;number;area;heated_area;usage_type;first_name;last_name;email;phone;company_name";
 
 function countsText(counts: MasterImportCounts) {
-  return `${counts.properties} Objekte · ${counts.units} Einheiten · ${counts.persons} Kontakte`;
+  return `${countOf(counts.properties, "Objekt", "Objekte")} · ${countOf(counts.units, "Einheit", "Einheiten")} · ${countOf(counts.persons, "Kontakt", "Kontakte")}`;
 }
 
 export function MasterImport({ onImported }: { onImported: () => void }) {

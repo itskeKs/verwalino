@@ -742,7 +742,7 @@ class WegSettlementService:
         if run is None:
             raise HTTPException(status_code=404, detail="Settlement run not found")
         if run.run_type != "VERMOEGENSBERICHT":
-            raise HTTPException(status_code=422, detail="Run is not a Vermoegensbericht")
+            raise HTTPException(status_code=422, detail="Run is not a Vermögensbericht")
         if run.status != "draft":
             raise HTTPException(
                 status_code=409,
@@ -771,7 +771,7 @@ class WegSettlementService:
                 status_code=422, detail=_owner_overlap_refusal(exc, await self._owner_name(run, exc.owner_profile_id))
             ) from exc
         except (WegValidationError, DistributionError, PeriodOverlapError) as exc:
-            raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht moeglich: {exc}")
+            raise HTTPException(status_code=422, detail=f"WEG-Berechnung nicht möglich: {exc}")
         return inp, result
 
     async def _owner_name(self, run: SettlementRun, owner_id: uuid.UUID) -> str:
@@ -1164,38 +1164,38 @@ class WegSettlementService:
                 sort += 1
             # Subtotals (umlagefaehig / nicht / reserve) + cost total + plan + Spitze.
             self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
-                                         "Summe umlagefaehige Kosten", owner.subtotal_umlagefaehig,
-                                         sort, note="umlagefaehig + gemischt")); sort += 1
+                                         "Summe umlagefähige Kosten", owner.subtotal_umlagefaehig,
+                                         sort, note="umlagefähig + gemischt")); sort += 1
             self._session.add(self._line(run, owner.owner_profile_id, "SUBTOTAL",
-                                         "Summe nicht umlagefaehige Kosten",
+                                         "Summe nicht umlagefähige Kosten",
                                          owner.subtotal_nicht_umlagefaehig, sort,
-                                         note="nicht umlagefaehig")); sort += 1
+                                         note="nicht umlagefähig")); sort += 1
             self._session.add(self._line(run, owner.owner_profile_id, "OWNER_COST_TOTAL",
                                          "Summe anteilige Kosten (Ist)", owner.owner_cost_total,
-                                         sort, note="umlagefaehig + nicht umlagefaehig (ohne Ruecklage)")); sort += 1
+                                         sort, note="umlagefähig + nicht umlagefähig (ohne Rücklage)")); sort += 1
             if owner.plan_reserve_soll != 0:
                 self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_SOLL",
-                                             "Ruecklagenzufuehrung laut Wirtschaftsplan (Soll)",
+                                             "Rücklagenzuführung laut Wirtschaftsplan (Soll)",
                                              owner.plan_reserve_soll, sort,
                                              note="Soll-Position laut Wirtschaftsplan")); sort += 1
             self._session.add(self._line(run, owner.owner_profile_id, "PLAN_ADVANCE",
-                                         "Soll-Vorschuesse (Wirtschaftsplan)", owner.plan_advance,
+                                         "Soll-Vorschüsse (Wirtschaftsplan)", owner.plan_advance,
                                          sort, note="beschlossenes Soll")); sort += 1
             # The Spitze is one amount per unit (#899); this line is the owner's share of the units the owner owns
             # on the key date, 0.00 for an owner who owns none then.
             self._session.add(self._line(run, owner.owner_profile_id, "ABRECHNUNGSSPITZE",
                                          "Abrechnungsspitze (Nachschuss/Guthaben)" ,
                                          owner.abrechnungsspitze, sort,
-                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Ruecklage-Soll - "
-                                              "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorlaeufig)")); sort += 1
+                                         note="Anteil an der Abrechnungsspitze der Einheiten am Stichtag: Kosten + Rücklage-Soll - "
+                                              "Vorschuss-Soll - Sonderumlage-Soll je Einheit (WEMoG, vorläufig)")); sort += 1
             if owner.subtotal_reserve != Decimal("0.00"):
                 self._session.add(self._line(run, owner.owner_profile_id, "RESERVE_CONTRIBUTION",
-                                             "Zufuehrung Erhaltungsruecklage (Ihr Anteil)",
+                                             "Zuführung Erhaltungsrücklage (Ihr Anteil)",
                                              owner.subtotal_reserve, sort,
                                              note=owner.reserve_notice or "Vermögensbildung (keine Kostenumlage)")); sort += 1
             if owner.paid_advances is not None:
                 self._session.add(self._line(run, owner.owner_profile_id, "ADVANCE_PAYMENT",
-                                             "(nachrichtlich) geleistete Vorschuesse",
+                                             "(nachrichtlich) geleistete Vorschüsse",
                                              owner.paid_advances, sort,
                                              note="Zahlungsstand, nicht beschlussrelevant")); sort += 1
 
@@ -1205,7 +1205,7 @@ class WegSettlementService:
         # it after the year before was finalized, the note names the difference (a line type of its own would need a migration).
         corrections = Decimal((ledger or {}).get('opening_corrections') or '0.00')
         self._session.add(self._line(run, None, "RESERVE_OPENING",
-                                     "Erhaltungsruecklage Anfangsbestand", dev.opening_balance, sort,
+                                     "Erhaltungsrücklage Anfangsbestand", dev.opening_balance, sort,
                                      note=opening_note(corrections))); sort += 1
         if dev.late_cash_total:
             self._session.add(self._line(run, None, 'RESERVE_LATE_CASH', 'Nachträgliche Buchungen zum abgeschlossenen Jahr',
@@ -1214,13 +1214,13 @@ class WegSettlementService:
             self._session.add(self._line(run, None, 'RESERVE_ADJUSTMENT', 'Begründete Rücklagenkorrekturen',
                                          dev.overrides_total, sort, note='Rücklagenbuch')); sort += 1
         self._session.add(self._line(run, None, "RESERVE_CONTRIBUTION",
-                                     "Zufuehrung Erhaltungsruecklage (gesamt)", dev.contributions_total,
+                                     "Zuführung Erhaltungsrücklage (gesamt)", dev.contributions_total,
                                      sort)); sort += 1
         self._session.add(self._line(run, None, "RESERVE_WITHDRAWAL",
-                                     "Entnahme Erhaltungsruecklage", dev.withdrawals_total, sort,
+                                     "Entnahme Erhaltungsrücklage", dev.withdrawals_total, sort,
                                      note="Entnahme laut Rücklagenbuch")); sort += 1
         self._session.add(self._line(run, None, "RESERVE_CLOSING",
-                                     "Erhaltungsruecklage Endbestand", dev.closing_balance, sort,
+                                     "Erhaltungsrücklage Endbestand", dev.closing_balance, sort,
                                      note="Anfang + Zuführung − Entnahme ± Korrekturen + nachträgliche Buchungen")); sort += 1
         await self._session.flush()
 
@@ -1312,7 +1312,7 @@ class WegSettlementService:
         try:
             result = build_vermoegensbericht(inp)
         except (WegValidationError, DistributionError) as exc:
-            raise HTTPException(status_code=422, detail=f"Vermoegensbericht nicht moeglich: {exc}")
+            raise HTTPException(status_code=422, detail=f"Vermögensbericht nicht möglich: {exc}")
         return inp, result
 
     def _write_report_lines(self, run: SettlementRun, result: AssetReportResult) -> None:

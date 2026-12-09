@@ -154,7 +154,7 @@ it.each(['OWNER_ADMIN', 'CLERK'])("guides %s from empty tenant and owner lists t
   expect(within(screen.getByRole('combobox', { name: 'Mieter *' })).getAllByRole('option')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
   const ownerHint = screen.getByText(/Noch keine Person als Eigentümer gekennzeichnet/);
-  expect(ownerHint).toHaveTextContent('Rollen / Profile → „Als Eigentuemer kennzeichnen“');
+  expect(ownerHint).toHaveTextContent('Rollen / Profile → „Als Eigentümer kennzeichnen“');
   expect(within(ownerHint).getByRole('link', { name: 'Personen' })).toHaveAttribute('href', '/personen');
 });
 
@@ -167,7 +167,7 @@ it('omits each hint when its profile list is populated', async () => {
   fireEvent.click(screen.getByRole('button', { name: '+ Eigentum' }));
   expect(screen.queryByText(/Noch keine Person als/)).not.toBeInTheDocument();
   expect(within(screen.getByRole('combobox', { name: 'Mieter *' })).getByRole('option', { name: 'Anna Beispiel' })).toBeInTheDocument();
-  expect(within(screen.getByRole('combobox', { name: 'Eigentuemer *' })).getByRole('option', { name: 'Anna Beispiel' })).toBeInTheDocument();
+  expect(within(screen.getByRole('combobox', { name: 'Eigentümer *' })).getByRole('option', { name: 'Anna Beispiel' })).toBeInTheDocument();
 });
 
 it.each(['READ_ONLY', 'UNKNOWN'])("keeps profile guidance inside write forms for %s", async role => {
@@ -556,12 +556,12 @@ it("T26 ends June 30, preserves source data, persists and requires an explicit b
   expect(row).toHaveTextContent("01.01.2026"); expect(row).toHaveTextContent("30.06.2026"); expect(row).toHaveTextContent("125.0000");
   expect(within(row).queryByRole("button", { name: "Eigentum beenden" })).not.toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Korrigieren" })).toBeVisible(); // an ended entry can still be corrected (#668)
-  expect(screen.getByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("");
-  expect(screen.getByLabelText("Gueltig ab *", { exact: true })).toHaveValue("2026-07-01");
-  expect(screen.getByLabelText("Gueltig bis", { exact: true })).toHaveValue("");
+  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
+  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(screen.getByLabelText("Gültig bis", { exact: true })).toHaveValue("");
   expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125.0000");
   fireEvent.click(screen.getByRole("button", { name: "Speichern" })); expect(posts()).toHaveLength(0);
-  fireEvent.change(screen.getByRole("combobox", { name: "Eigentuemer *" }), { target: { value: "buyer" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Eigentümer *" }), { target: { value: "buyer" } });
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(posts()).toHaveLength(1)); expect(posts()[0][0]).toBe("/api/ownership");
   expect(JSON.parse(posts()[0][1].body)).toEqual({ unit_id: "unit", owner_profile_id: "buyer", valid_from: "2026-07-01", mea_share: "125.0000" });
@@ -583,7 +583,7 @@ it.each(["", "2025-12-31", "2026-02-30", "9999-12-31"])("T26 rejects missing, in
 it.each([["2026-01-01", "2026-01-02"], ["2026-02-28", "2026-03-01"], ["2026-12-31", "2027-01-01"], ["2028-02-29", "2028-03-01"]])("T26 computes the calendar day after %s as %s without today rules", async (lastDay, nextDay) => {
   ownershipSetup(); show("CLERK"); await openOwnershipEnd(); ownershipDate(lastDay); endOwnership();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: lastDay }); expect(screen.getByLabelText("Gueltig ab *", { exact: true })).toHaveValue(nextDay); expect(posts()).toHaveLength(0);
+  expect(JSON.parse(ownershipPatches()[0][1].body)).toEqual({ valid_to: lastDay }); expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue(nextDay); expect(posts()).toHaveLength(0);
 });
 it.each([403, 404, 409, 422, "network"] as const)("T26 preserves inputs after PATCH failure %s and retries", async status => {
   ownershipSetup(); failure = status; show(); await openOwnershipEnd(); ownershipDate("2026-06-30"); endOwnership();
@@ -591,14 +591,14 @@ it.each([403, 404, 409, 422, "network"] as const)("T26 preserves inputs after PA
   expect(screen.getByLabelText("Letzter Eigentumstag", { exact: true })).toHaveValue("2026-06-30"); expect(ownerRows).toEqual([originalOwner]); expect(posts()).toHaveLength(0);
   expect(screen.queryByRole("heading", { name: "Neues Eigentum anlegen" })).not.toBeInTheDocument();
   failure = null; endOwnership(); await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(ownershipPatches()).toHaveLength(2);
-  expect(screen.getByLabelText("Gueltig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
 });
 it("T26 scopes actions and MEA to the selected open row among several owners", async () => {
   ownershipSetup([originalOwner, { ...originalOwner, id: "ownership-second", owner_profile_id: "buyer", valid_from: "2026-03-01", mea_share: "75.0000" }, { ...originalOwner, id: "ownership-ended", valid_from: "2025-01-01", valid_to: "2025-12-31" }]);
   show(); await screen.findByRole("row", { name: /Berta Neu/ }); expect(screen.getAllByRole("button", { name: "Eigentum beenden" })).toHaveLength(2);
   expect(within(await openOwnershipEnd(1)).getByText(/Berta Neu/)).toBeVisible(); ownershipDate("2026-06-30"); endOwnership();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument()); expect(ownershipPatches()[0][0]).toBe("/api/ownership/ownership-second"); expect(ownerRows[0]).toEqual(originalOwner);
-  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("75.0000"); expect(screen.getByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("");
+  expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("75.0000"); expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
 });
 it("T26 leaves source-less MEA empty", async () => {
   ownershipSetup([{ ...originalOwner, mea_share: null }]); show(); await openOwnershipEnd(); ownershipDate("2026-06-30"); endOwnership();
@@ -627,8 +627,8 @@ it("T26 preserves the next-day proposal through cancel and explicit + Eigentum w
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "Abbrechen" }));
   fireEvent.click(screen.getByRole("button", { name: "+ Eigentum" }));
-  expect(screen.getByLabelText("Gueltig ab *", { exact: true })).toHaveValue("2026-07-01");
-  expect(screen.getByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("");
+  expect(screen.getByLabelText("Gültig ab *", { exact: true })).toHaveValue("2026-07-01");
+  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
   expect(screen.getByLabelText("MEA-Anteil", { exact: true })).toHaveValue("125.0000");
   expect(posts()).toHaveLength(0);
 });
@@ -1194,8 +1194,8 @@ it("opens the new ownership form with the owner of the address selected and leav
   annaProfiles();
   show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=owner-bernd");
   expect(await screen.findByRole("heading", { name: "Neues Eigentum anlegen" })).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("owner-bernd");
-  expect(screen.getByLabelText("Gueltig ab *")).toHaveValue("");
+  expect(screen.getByRole("combobox", { name: "Eigentümer *" })).toHaveValue("owner-bernd");
+  expect(screen.getByLabelText("Gültig ab *")).toHaveValue("");
   expect(screen.getByLabelText("MEA-Anteil")).toHaveValue("");
   await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/objekte\/property\/einheiten\/unit$/));
 });
@@ -1205,7 +1205,7 @@ it("saves the assignment made through the address with the existing form and sho
   vi.mocked(endpoints.createOwnership).mockResolvedValue({} as never);
   show("OWNER_ADMIN", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=owner-anna");
   await screen.findByRole("heading", { name: "Neues Eigentum anlegen" });
-  fireEvent.change(screen.getByLabelText("Gueltig ab *"), { target: { value: "2020-01-01" } });
+  fireEvent.change(screen.getByLabelText("Gültig ab *"), { target: { value: "2020-01-01" } });
   vi.mocked(endpoints.listOwnership).mockResolvedValue([{ id: "o", unit_id: "unit", owner_profile_id: "owner-anna", valid_from: "2020-01-01", valid_to: null, mea_share: null }]);
   fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => expect(endpoints.createOwnership).toHaveBeenCalledWith({ unit_id: "unit", owner_profile_id: "owner-anna", valid_from: "2020-01-01" }));
@@ -1217,10 +1217,10 @@ it("saves the assignment made through the address with the existing form and sho
 it("opens the form without an owner when the address names none, or one that is no owner of this organization", async () => {
   annaProfiles();
   const first = show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu");
-  expect(await screen.findByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("");
+  expect(await screen.findByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
   first.unmount();
   show("CLERK", "/objekte/property/einheiten/unit?eigentum=neu&eigentuemer=unknown");
-  expect(await screen.findByRole("combobox", { name: "Eigentuemer *" })).toHaveValue("");
+  expect(await screen.findByRole("combobox", { name: "Eigentümer *" })).toHaveValue("");
 });
 
 it("explains the missing owner profile in the form that the address opens", async () => {

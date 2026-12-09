@@ -145,7 +145,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
     }
   }
 
-  if (loading && !person) return <p>Lade...</p>;
+  if (loading && !person) return <p>Lade…</p>;
   if (error && !person) return <p className="error-text">{error}</p>;
   if (!person) return <p className="error-text">Person nicht gefunden.</p>;
 
@@ -170,13 +170,13 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         <h2>Kontaktdaten</h2>
         <table className="info-table">
           <tbody>
-            <tr><td>Vorname</td><td>{person.first_name || "-"}</td></tr>
+            <tr><td>Vorname</td><td>{person.first_name || "—"}</td></tr>
             <tr><td>Nachname</td><td>{person.last_name}</td></tr>
             {person.company_name && <tr><td>Firma</td><td>{person.company_name}</td></tr>}
-            <tr><td>E-Mail</td><td>{person.email ?? "-"}</td></tr>
-            <tr><td>Telefon</td><td>{person.phone ?? "-"}</td></tr>
-            <tr><td>Strasse</td><td>{person.street || "-"}</td></tr>
-            <tr><td>PLZ / Stadt</td><td>{[person.zip_code, person.city].filter(Boolean).join(" ") || "-"}</td></tr>
+            <tr><td>E-Mail</td><td>{person.email ?? "—"}</td></tr>
+            <tr><td>Telefon</td><td>{person.phone ?? "—"}</td></tr>
+            <tr><td>Straße</td><td>{person.street || "—"}</td></tr>
+            <tr><td>PLZ / Stadt</td><td>{[person.zip_code, person.city].filter(Boolean).join(" ") || "—"}</td></tr>
           </tbody>
         </table>
       </div>
@@ -186,9 +186,9 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
           <h2>Bankdaten</h2>
           <table className="info-table">
             <tbody>
-              <tr><td>IBAN</td><td>{person.iban ? formatIban(person.iban) : "-"}</td></tr>
-              <tr><td>BIC</td><td>{person.bic ?? "-"}</td></tr>
-              <tr><td>Bankname</td><td>{person.bank_name ?? "-"}</td></tr>
+              <tr><td>IBAN</td><td>{person.iban ? formatIban(person.iban) : "—"}</td></tr>
+              <tr><td>BIC</td><td>{person.bic ?? "—"}</td></tr>
+              <tr><td>Bankname</td><td>{person.bank_name ?? "—"}</td></tr>
             </tbody>
           </table>
         </div>
@@ -197,7 +197,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
       <div className="card" style={{ marginBottom: "1.5rem" }}>
         <h2>Rollen / Profile</h2>
         <div className="profile-badges">
-          {hasOwner && <span className="badge badge--weg">Eigentuemer</span>}
+          {hasOwner && <span className="badge badge--weg">Eigentümer</span>}
           {hasTenant && <span className="badge badge--miet">Mieter</span>}
           {hasVendor && <span className="badge badge--sev">Dienstleister</span>}
           {!hasOwner && !hasTenant && !hasVendor && (
@@ -208,7 +208,7 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
         <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
           {person.can_prepare && !hasOwner && (
             <button className="btn btn--small" onClick={addOwnerProfile} disabled={actionLoading}>
-              Als Eigentuemer kennzeichnen
+              Als Eigentümer kennzeichnen
             </button>
           )}
           {person.can_prepare && !hasTenant && (
@@ -274,8 +274,8 @@ function PersonDetailPageContent({ personId }: { personId?: string }) {
               active={v.is_active !== false} endLabel="Dienstleister beenden" setActive={is_active => { setSuccess(null); return updateVendor(v.id, { is_active }); }} />}
             <table className="info-table">
               <tbody>
-                <tr><td>Steuer-Nr.</td><td>{v.tax_id ?? "-"}</td></tr>
-                <tr><td>USt-IdNr.</td><td>{v.vat_id ?? "-"}</td></tr>
+                <tr><td>Steuer-Nr.</td><td>{v.tax_id ?? "—"}</td></tr>
+                <tr><td>USt-IdNr.</td><td>{v.vat_id ?? "—"}</td></tr>
                 {v.notes && <tr><td>Notizen</td><td>{v.notes}</td></tr>}
               </tbody>
             </table>

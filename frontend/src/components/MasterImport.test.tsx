@@ -59,7 +59,7 @@ it("previews all three kinds, preserves decimal text and requires explicit confi
   expect(post).toHaveBeenCalledWith({ csv_text: csv, data_audience: null }, expect.any(AbortSignal));
   const table = screen.getByRole("table", { name: "CSV-Vorschau" });
   for (const text of ["property", "unit", "person", "75,25", "ada@example.test"]) expect(within(table).getByText(text)).toBeVisible();
-  expect(screen.getByText("1 Objekte · 1 Einheiten · 1 Kontakte")).toBeVisible();
+  expect(screen.getByText("1 Objekt · 1 Einheit · 1 Kontakt")).toBeVisible();
   expect(screen.getByRole("button", { name: "Stammdaten importieren" })).toBeDisabled();
   confirm(); fireEvent.click(screen.getByRole("button", { name: "Stammdaten importieren" }));
   await screen.findByRole("region", { name: "Importergebnis" });

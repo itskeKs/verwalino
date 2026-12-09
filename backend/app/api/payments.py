@@ -351,7 +351,7 @@ async def lease_open_items(
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """The non-zero offene Posten of a lease (Rueckstand/Guthaben) -- M7 input."""
+    """The non-zero offene Posten of a lease (Rückstand/Guthaben) -- M7 input."""
     svc = PaymentService(db, auth.organization_id, auth.user_id)
     result = await svc.account_statement_for_lease(
         lease_agreement_id, period_start, period_end, accounting_scope_id

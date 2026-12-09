@@ -95,7 +95,7 @@ function PublicAuthRoutes() {
   // "Abmelden" or an ended session) the address returns to the sign-in at "/".
   if (location.pathname === "/zweiter-faktor") return <Navigate to="/" replace />;
 
-  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade...</main>;
+  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade…</main>;
 
   if (location.pathname === "/signup" || location.pathname === "/signup/confirm") {
     if (deployment.mode !== "hosted") return <Navigate to="/login" replace />;
@@ -118,7 +118,7 @@ export function AppRoutes() {
 
   if (loading || setupRequired === null) {
     return (
-      <div style={{ padding: "2rem", textAlign: "center" }}>Lade...</div>
+      <div style={{ padding: "2rem", textAlign: "center" }}>Lade…</div>
     );
   }
 

@@ -255,7 +255,7 @@ async def scan_proposal(browser_world, vendor):
         await expect(_row(page, "Belegnummer")).to_contain_text("RE-2026-0042")
         await expect(_row(page, "Bruttobetrag")).to_contain_text("312,00 €")
         # The category by its label, not by its code; a period as a German date.
-        await expect(_row(page, "Kategorievorschlag")).to_contain_text("Gebaeudeversicherung")
+        await expect(_row(page, "Kategorievorschlag")).to_contain_text("Gebäudeversicherung")
         await expect(_row(page, "Kategorievorschlag")).not_to_contain_text("GEBAEUDEVERSICHERUNG")
         await expect(_row(page, "Leistungszeitraum von")).to_contain_text("01.01.2026")
         # The account a person reviews before paying is the one the statement shows the insurer's debit from.

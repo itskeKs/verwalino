@@ -31,7 +31,7 @@ let browser;
   await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
   await page.goto(base + '/objekte'); await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(property); await page.getByLabel('Verwaltungsart').selectOption('MIET');
-  await field(page, 'Strasse').fill('Rundbriefweg 48'); await field(page, 'PLZ').fill('12345'); await field(page, 'Stadt').fill('Teststadt');
+  await field(page, 'Straße').fill('Rundbriefweg 48'); await field(page, 'PLZ').fill('12345'); await field(page, 'Stadt').fill('Teststadt');
   await page.getByLabel('Datenbereich anlegen').check(); await field(page, 'Begründung der Freigabe').fill('T48 ausschließlich synthetische lokale UI-Abnahme');
   await button(page, 'Speichern').click();
   await field(page, 'Objekte suchen').fill(prefix); await button(page.getByRole('search'), 'Suchen').click();
@@ -39,7 +39,7 @@ let browser;
   for (let index = 0; index < 2; index++) {
     await page.goto(propertyUrl); await button(page, '+ Neue Einheit').click();
     const unitName = `${prefix} Wohnung ${index + 1}`;
-    await field(page, 'Nummer *').fill(unitName); await field(page, 'Flaeche (m2)').fill('70'); await button(page, 'Speichern').click();
+    await field(page, 'Nummer *').fill(unitName); await field(page, 'Fläche (m²)').fill('70'); await button(page, 'Speichern').click();
     await page.getByRole('link', { name: unitName, exact: true }).click(); const unitUrl = page.url();
     await page.goto(base + '/personen'); await button(page, '+ Neue Person').click();
     await field(page, 'Vorname').fill(`${prefix} ${index === 0 ? 'Ada' : 'Berta'}`); await field(page, 'Nachname *').fill('Synthetisch');

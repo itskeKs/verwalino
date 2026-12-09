@@ -160,7 +160,7 @@ export function AssetReportDetailPage() {
     );
   }
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (!run) return <p className="error-text">{error ?? "Vermögensbericht nicht gefunden."}</p>;
   const editor = build();
   const firstReserveIndex = run.lines.findIndex(line => RESERVE_LABELS[line.line_type]);
@@ -238,7 +238,7 @@ export function AssetReportDetailPage() {
       {run.status === "draft" && <FinancialCoverageReview key={ledgerVersion} kind="settlement" subjectId={run.id} values={editor.request} blocked={editor.refusal?.message} onSaved={() => { void run_(() => getWegRun(run.id)); }} />}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
             <button className="btn btn--primary" disabled={busy} onClick={() => send(computeAssetReport)}>
-              {busy ? "Berechnen..." : "Berechnen"}
+              {busy ? "Berechnen…" : "Berechnen"}
             </button>
             <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy} onClick={handleFinalize}>
               Finalisieren

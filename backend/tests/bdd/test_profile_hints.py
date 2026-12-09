@@ -60,7 +60,7 @@ def unmarked_people(world, profile_identity):
 
 
 def labels(kind):
-    return ('+ Mietvertrag', 'Mieter *', 'Mieter') if kind == 'tenancy' else ('+ Eigentum', 'Eigentuemer *', 'Eigentuemer')
+    return ('+ Mietvertrag', 'Mieter *', 'Mieter') if kind == 'tenancy' else ('+ Eigentum', 'Eigentümer *', 'Eigentümer')
 
 
 @when(parsers.parse('I follow the empty {kind} hint and mark only Anna at {width:d} px'))
@@ -106,7 +106,7 @@ async def return_to_unit(browser_world, kind):
     action, select, _ = labels(kind)
     await button(page, action).click()
     selection = page.get_by_role('combobox', name=select, exact=True)
-    await expect(selection.locator('option')).to_have_text(['-- waehlen --', 'Anna Beispiel'])
+    await expect(selection.locator('option')).to_have_text(['-- wählen --', 'Anna Beispiel'])
     await expect(page.get_by_text('Noch keine Person als', exact=False)).to_have_count(0)
     await selection.select_option(label='Anna Beispiel')
     assert await selection.input_value()

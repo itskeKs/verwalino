@@ -192,7 +192,7 @@ export function PropertiesPage() {
               </select>
             </label>
             <label>
-              Strasse
+              Straße
               <input
                 type="text"
                 value={form.street ?? ""}
@@ -264,7 +264,7 @@ export function PropertiesPage() {
             </fieldset>}
             <div className="form-actions">
               <button type="submit" className="btn btn--primary" disabled={saving}>
-                {saving ? "Speichern..." : "Speichern"}
+                {saving ? "Speichern…" : "Speichern"}
               </button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>
                 Abbrechen
@@ -276,7 +276,7 @@ export function PropertiesPage() {
       )}
 
       {loading && properties.length === 0 ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : properties.length === 0 ? (
         <p className="empty-hint">{page.query ? "Keine Objekte für diese Suche gefunden." : "Keine Objekte vorhanden."}</p>
       ) : (
@@ -304,7 +304,7 @@ export function PropertiesPage() {
                       {p.management_type}
                     </span>
                   </td>
-                  <td>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "-"}</td>
+                  <td>{[p.street, p.zip_code, p.city].filter(Boolean).join(", ") || "—"}</td>
                   <td>{settlementPeriodPattern(p.fiscal_year_start_month)}</td>
                   <td>{isWrite && <button className="btn btn--small" onClick={() => openEdit(p)}>Bearbeiten</button>}</td>
                 </tr>

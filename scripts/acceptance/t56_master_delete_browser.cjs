@@ -170,7 +170,7 @@ let browser;
     assert.equal(principal.role, 'OWNER_ADMIN'); assert.ok(principal.user_id); authPhase = 'authenticated';
     await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
     await page.goto(`${base}/objekte`); await button(page, '+ Neues Objekt').click();
-    for (const [name, value] of [['Name *', propertyName], ['Strasse', 'Synthetischer Löschweg 56'],
+    for (const [name, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Löschweg 56'],
       ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, name).fill(value);
     await selectId(page, 'Verwaltungsart *', 'MIET');
     await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -190,7 +190,7 @@ let browser;
     const units = [];
     for (const number of [emptyName, usedName]) {
       await page.goto(base + propertyPath); await button(page, '+ Neue Einheit').click();
-      await field(page, 'Nummer *').fill(number); await field(page, 'Flaeche (m2)').fill('70.00');
+      await field(page, 'Nummer *').fill(number); await field(page, 'Fläche (m²)').fill('70.00');
       const unit = await uiWrite('POST', '/api/units', () => button(page, 'Speichern').click(), 201,
         bodyIs({ property_id: property.id, number, location: '', usage_type: 'WOHNUNG', area: '70.00' }));
       assert.equal(unit.property_id, property.id); assert.equal(unit.number, number); units.push(unit);
@@ -200,7 +200,7 @@ let browser;
     const unitPath = unit => `/objekte/${property.id}/einheiten/${unit.id}`;
     await page.goto(`${base}/personen`); await button(page, '+ Neue Person').click();
     for (const [name, value] of [['Vorname', firstName], ['Nachname *', lastName],
-      ['Strasse', 'Synthetischer Kontaktweg 56'], ['PLZ', '12346'], ['Stadt', 'Teststadt']]) await field(page, name).fill(value);
+      ['Straße', 'Synthetischer Kontaktweg 56'], ['PLZ', '12346'], ['Stadt', 'Teststadt']]) await field(page, name).fill(value);
     const person = await uiWrite('POST', '/api/persons', () => button(page, 'Speichern').click(), 201,
       bodyIs({ first_name: firstName, last_name: lastName, street: 'Synthetischer Kontaktweg 56', zip_code: '12346', city: 'Teststadt' }));
     assert.equal(person.first_name, firstName); assert.equal(person.last_name, lastName);

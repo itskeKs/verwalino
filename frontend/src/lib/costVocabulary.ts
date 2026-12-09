@@ -13,12 +13,12 @@
 // ======================================================================
 
 export const APPORTIONABILITY_LABELS: Record<string, string> = {
-  full: "Voll umlagefaehig",
-  partial: "Teilweise umlagefaehig",
-  none: "Nicht umlagefaehig",
-  extern_pruefen: "Umlagefaehig extern pruefen",
-  gemischt_pruefen: "Gemischt pruefen",
-  manuell_pruefen: "Manuell pruefen",
+  full: "Voll umlagefähig",
+  partial: "Teilweise umlagefähig",
+  none: "Nicht umlagefähig",
+  extern_pruefen: "Umlagefähig extern prüfen",
+  gemischt_pruefen: "Gemischt prüfen",
+  manuell_pruefen: "Manuell prüfen",
 };
 
 /** Frontend-Wert → DB-Wert (was an die API gesendet wird). */
@@ -68,8 +68,8 @@ export function fromDbApportionability(dbValue: string): string {
 export const DISTRIBUTION_KEY_LABELS: Record<string, string> = {
   "": "(kein)",
   MEA: "MEA",
-  AREA: "Flaeche",
-  HEATED_AREA: "Beheizte Flaeche",
+  AREA: "Fläche",
+  HEATED_AREA: "Beheizte Fläche",
   UNIT_COUNT: "Einheiten",
   PERSON_COUNT: "Personen",
   CONSUMPTION: "Verbrauch",

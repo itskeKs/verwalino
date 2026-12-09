@@ -199,7 +199,7 @@ let browser;
   await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
-  for (const [label, value] of [['Name *', propertyName], ['Strasse', 'Synthetischer CSVweg 40'],
+  for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer CSVweg 40'],
     ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
   await selectLabel(page, 'Verwaltungsart *', 'Mietobjekt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -216,7 +216,7 @@ let browser;
   assert.equal(new URL(page.url()).pathname, `/objekte/${property.id}`);
   await button(page, '+ Neue Einheit').click();
   await field(page, 'Nummer *').fill(unitName);
-  await field(page, 'Flaeche (m2)').fill('70');
+  await field(page, 'Fläche (m²)').fill('70');
   const { json: unit } = await uiWrite('POST', '/api/units', () => button(page, 'Speichern').click());
   assert.equal(unit.property_id, property.id);
   await page.getByRole('link', { name: unitName, exact: true }).click();
@@ -226,7 +226,7 @@ let browser;
   await page.goto(`${base}/personen`);
   await button(page, '+ Neue Person').click();
   for (const [label, value] of [['Vorname', firstName], ['Nachname *', lastName],
-    ['Strasse', 'Mieterweg 40'], ['PLZ', '12346'], ['Stadt', 'Mieterstadt']]) await field(page, label).fill(value);
+    ['Straße', 'Mieterweg 40'], ['PLZ', '12346'], ['Stadt', 'Mieterstadt']]) await field(page, label).fill(value);
   const { json: person } = await uiWrite('POST', '/api/persons', () => button(page, 'Speichern').click());
   assert.deepEqual([person.first_name, person.last_name, person.street, person.zip_code, person.city],
     [firstName, lastName, 'Mieterweg 40', '12346', 'Mieterstadt']);
@@ -302,7 +302,7 @@ let browser;
   const scopeBName = `${prefix} Mietkreis B`;
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
-  for (const [label, value] of [['Name *', propertyBName], ['Strasse', 'Synthetischer CSVweg 40'],
+  for (const [label, value] of [['Name *', propertyBName], ['Straße', 'Synthetischer CSVweg 40'],
     ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
   await selectLabel(page, 'Verwaltungsart *', 'Mietobjekt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -470,10 +470,10 @@ let browser;
   }
   const costs = [], documents = [];
   for (const [amount, apportionability, humanLabel, targetProperty, targetScope, targetScopeName, shouldConfirm] of [
-    ['100.00', 'UMLAGEFAEHIG', 'Voll umlagefaehig', property, scope, scopeName, true],
-    ['25.00', 'NICHT_UMLAGEFAEHIG', 'Nicht umlagefaehig', property, scope, scopeName, true],
-    ['11.00', 'UMLAGEFAEHIG', 'Voll umlagefaehig', property, scope, scopeName, false],
-    ['9.00', 'UMLAGEFAEHIG', 'Voll umlagefaehig', propertyB, scopeB, scopeBName, true],
+    ['100.00', 'UMLAGEFAEHIG', 'Voll umlagefähig', property, scope, scopeName, true],
+    ['25.00', 'NICHT_UMLAGEFAEHIG', 'Nicht umlagefähig', property, scope, scopeName, true],
+    ['11.00', 'UMLAGEFAEHIG', 'Voll umlagefähig', property, scope, scopeName, false],
+    ['9.00', 'UMLAGEFAEHIG', 'Voll umlagefähig', propertyB, scopeB, scopeBName, true],
   ]) {
     const number = `=${prefix} Beleg ${amount}`;
     const filename = `${prefix.replace(/ /g, '-')}-${amount}.pdf`;
@@ -495,7 +495,7 @@ let browser;
     for (const [label, value] of [['Rechnungsdatum *', '2026-06-15'], ['Leistungszeitraum von *', '2026-01-01'],
       ['Leistungszeitraum bis *', '2026-06-30'], ['Bruttobetrag *', amount], ['USt-Betrag', '0.00'],
       ['USt-Satz (%)', '0'], ['Belegnummer', number]]) await field(page, label).fill(value);
-    await selectLabel(page, 'Umlagefaehigkeit *', humanLabel);
+    await selectLabel(page, 'Umlagefähigkeit *', humanLabel);
     await selectScope(targetScope, targetScopeName);
     const { json: draft, payload } = await uiWrite('POST', '/api/cost-entries',
       () => button(page, 'Entwurf erstellen').click());
@@ -518,7 +518,7 @@ let browser;
       continue;
     }
     const { json: confirmed } = await uiWrite('POST', `/api/cost-entries/${draft.id}/confirm`,
-      () => button(page, 'Bestaetigen').click(), 200);
+      () => button(page, 'Bestätigen').click(), 200);
     assert.equal(confirmed.id, draft.id);
     assert.equal(confirmed.status, 'confirmed');
     assert.equal(confirmed.document_number, number);
@@ -594,7 +594,7 @@ let browser;
         const timer = setTimeout(() => reject(new Error(`No fresh filtered UI GET: ${pathname}`)), 20000);
         enteredPromise.finally(() => clearTimeout(timer));
       })]);
-      await page.getByText('Lade...', { exact: true }).waitFor();
+      await page.getByText('Lade…', { exact: true }).waitFor();
       const csv = button(page, 'CSV herunterladen');
       if (await csv.count()) assert.equal(await csv.isDisabled(), true, 'No enabled stale CSV while list is loading');
       assertClean();
@@ -611,7 +611,7 @@ let browser;
     const result = await pending;
     if (result.error) throw result.error;
     const data = await successfulJson(result.response);
-    await page.getByText('Lade...', { exact: true }).waitFor({ state: 'hidden' });
+    await page.getByText('Lade…', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal(await button(page, 'CSV herunterladen').isEnabled(), true, 'Settled list has its CSV button');
     assertClean();
     return data;
@@ -650,7 +650,7 @@ let browser;
           assert.ok(category, 'Observed category DTO required, no fabricated name');
           assert.equal(row.Kategorie, `${category.code} ${category.label}`);
           assert.equal(row.Objekt, value.property_id === property.id ? propertyName : propertyBName);
-          assert.equal(row.Status, { confirmed: 'Bestaetigt', needs_review: 'Pruefung' }[value.status]);
+          assert.equal(row.Status, { confirmed: 'Bestätigt', needs_review: 'Prüfung' }[value.status]);
           assert.equal(row.Quelle, { MANUAL: 'Manuell', PDF_IMPORT: 'PDF-Import', E_INVOICE: 'E-Rechnung' }[value.source]);
           equalDecimal(money(row.Brutto), value.gross_amount);
         }

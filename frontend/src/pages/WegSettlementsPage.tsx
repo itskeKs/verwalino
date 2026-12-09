@@ -106,7 +106,7 @@ export function WegSettlementsPage() {
               <input type="date" required value={form.period_end} onChange={(e) => setForm({ ...form, period_end: e.target.value })} />
             </label>
             <div className="form-actions">
-              <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen..." : "Anlegen"}</button>
+              <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>Abbrechen</button>
             </div>
           </form>
@@ -114,7 +114,7 @@ export function WegSettlementsPage() {
       )}
 
       {loading ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : runs.length === 0 ? (
         <p className="empty-hint">Keine WEG-Abrechnungen vorhanden.</p>
       ) : (
@@ -126,7 +126,7 @@ export function WegSettlementsPage() {
                 <tr key={r.id}>
                   <td>{formatDate(r.period_start)} bis {formatDate(r.period_end)}</td>
                   <td>{propName(r.property_id)}</td>
-                  <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "-"}</td>
+                  <td style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{r.balance != null ? formatMoney(centsFromDecimal(r.balance)) : "—"}</td>
                   <td><span className={`badge ${STATUS_CSS[r.status] ?? ""}`}>{STATUS_LABELS[r.status] ?? r.status}</span></td>
                   <td><Link to={`/weg-abrechnungen/${r.id}`} className="btn btn--small">Details</Link></td>
                 </tr>

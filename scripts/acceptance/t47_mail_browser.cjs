@@ -186,7 +186,7 @@ let browser;
   await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
-  for (const [label, value] of [['Name *', propertyName], ['Strasse', 'Synthetischer Mailweg 47'],
+  for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Mailweg 47'],
     ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
   await selectLabel(page, 'Verwaltungsart *', 'Mietobjekt');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -203,7 +203,7 @@ let browser;
   assert.equal(new URL(page.url()).pathname, `/objekte/${property.id}`);
   await button(page, '+ Neue Einheit').click();
   await field(page, 'Nummer *').fill(unitName);
-  await field(page, 'Flaeche (m2)').fill('70');
+  await field(page, 'Fläche (m²)').fill('70');
   const { json: unit } = await uiWrite('POST', '/api/units', () => button(page, 'Speichern').click());
   assert.equal(unit.property_id, property.id);
   await page.getByRole('link', { name: unitName, exact: true }).click();
@@ -213,7 +213,7 @@ let browser;
   await page.goto(`${base}/personen`);
   await button(page, '+ Neue Person').click();
   for (const [label, value] of [['Vorname', firstName], ['Nachname *', lastName],
-    ['Strasse', 'Mieterweg 35'], ['PLZ', '12346'], ['Stadt', 'Mieterstadt'], ['E-Mail', 'tenant@example.invalid']]) await field(page, label).fill(value);
+    ['Straße', 'Mieterweg 35'], ['PLZ', '12346'], ['Stadt', 'Mieterstadt'], ['E-Mail', 'tenant@example.invalid']]) await field(page, label).fill(value);
   const { json: person } = await uiWrite('POST', '/api/persons', () => button(page, 'Speichern').click());
   assert.deepEqual([person.first_name, person.last_name, person.street, person.zip_code, person.city],
     [firstName, lastName, 'Mieterweg 35', '12346', 'Mieterstadt']);

@@ -71,7 +71,7 @@ export function DepositsPage() {
       </div>
       {!scopeValid && <p role="alert" className="error-text">Bitte einen verfügbaren Abrechnungskreis wählen.</p>}
       {error && <p role="alert" className="error-text">{error}</p>}
-      {loading && <p role="status">Lade Kautionen...</p>}
+      {loading && <p role="status">Lade Kautionen…</p>}
       {!loading && !error && scopeValid && result && (
         result.accounts.length === 0 ? <p className="empty-hint">Keine Kautionen vorhanden.</p> : (
           <div className="card" style={{ overflowX: "auto" }}>

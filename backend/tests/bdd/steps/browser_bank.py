@@ -408,7 +408,7 @@ async def submit_invalid_deposit(browser_world, width):
     await open_transactions(b)
     await button(transaction(b, "Kaution Sonnenhof"), "Aufteilen").click()
     dialog = deposit_split(b)
-    await field(dialog, "Zahlungsart").select_option("KAUTION")
+    await field(dialog, "Zahlungstyp").select_option("KAUTION")
     await field(dialog, "Mietvertrag").select_option(b.world.data["leases"][0]["id"])
     await field(dialog, "Betrag (EUR)").fill("abc")
     await button(dialog, "Zuordnung buchen").click()

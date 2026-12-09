@@ -76,7 +76,7 @@ async function uiResponse(page, method, pathname, action) {
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
   await field(page, 'Verwaltungsart *').selectOption('MIET');
-  await field(page, 'Strasse').fill('Synthetischer Zählerweg 30');
+  await field(page, 'Straße').fill('Synthetischer Zählerweg 30');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
   await page.getByLabel('Datenbereich anlegen').check();
@@ -157,7 +157,7 @@ async function uiResponse(page, method, pathname, action) {
 
   await button(page, '+ Neue Einheit').click();
   await field(page, 'Nummer *').fill(unitName);
-  await field(page, 'Flaeche (m2)').fill('70');
+  await field(page, 'Fläche (m²)').fill('70');
   const createdUnit = await uiResponse(page, 'POST', '/api/units', () => button(page, 'Speichern').click());
   const unitId = createdUnit.data.id;
   await page.getByRole('link', { name: unitName, exact: true }).click();

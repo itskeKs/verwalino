@@ -474,7 +474,7 @@ export function SettlementsPage() {
                 className="btn btn--primary"
                 disabled={saving}
               >
-                {saving ? "Anlegen..." : "Anlegen"}
+                {saving ? "Anlegen…" : "Anlegen"}
               </button>
               <button
                 type="button"
@@ -489,7 +489,7 @@ export function SettlementsPage() {
       )}
 
       {loading ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : runs.length === 0 ? (
         <p className="empty-hint">Keine Abrechnungen vorhanden.</p>
       ) : (
@@ -516,11 +516,11 @@ export function SettlementsPage() {
                   <td>
                     {run.lease_agreement_id
                       ? getLeaseLabel(run.lease_agreement_id)
-                      : "-"}
+                      : "—"}
                   </td>
                   <td>{run.run_type}</td>
                   <td style={{ textAlign: "right", fontFamily: "var(--mono)" }}>
-                    {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "-"}
+                    {run.balance != null ? formatMoney(centsFromDecimal(run.balance)) : "—"}
                   </td>
                   <td>
                     <span

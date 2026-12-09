@@ -103,7 +103,7 @@ def build_vermoegensbericht_html(
     if reserve_rows:
         overdrawn = any(ln.line_type == 'RESERVE_CLOSING' and ln.amount < 0 for ln in ordered)
         sections.append(
-            "<h2>Stand der Erhaltungsruecklage</h2>"
+            "<h2>Stand der Erhaltungsrücklage</h2>"
             + ("<p class='hint'><strong>Die Rücklage ist überzogen.</strong> Bitte prüfen Sie die Finanzierung und die Belege.</p>" if overdrawn else "") +
             "<table class='lines'><tbody>" + "".join(reserve_rows) + "</tbody></table>"
         )
@@ -130,7 +130,7 @@ def build_vermoegensbericht_html(
     integrity = ""
     if run.snapshot_sha256:
         integrity = (
-            f"<div class='integrity'>Snapshot-Pruefsumme (SHA-256): "
+            f"<div class='integrity'>Snapshot-Prüfsumme (SHA-256): "
             f"{_esc(run.snapshot_sha256)}<br>Engine-Version: {_esc(run.engine_version)}</div>"
         )
 
@@ -138,7 +138,7 @@ def build_vermoegensbericht_html(
 <html lang="de">
 <head><meta charset="utf-8"/><style>{_CSS}</style></head>
 <body>
-  <h1>Vermoegensbericht (§ 28 Abs. 4 WEG)</h1>
+  <h1>Vermögensbericht (§ 28 Abs. 4 WEG)</h1>
   <div class="subtitle">Stichtag {run.period_end.strftime('%d.%m.%Y')}
      (Zeitraum {run.period_start.strftime('%d.%m.%Y')} bis {run.period_end.strftime('%d.%m.%Y')})</div>
 

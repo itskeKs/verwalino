@@ -119,7 +119,7 @@ async def test_exact_public_contract_and_read_only(migrator_session, scope_seed)
             'income_date_basis': 'value_date', 'expense_date_basis': 'invoice_date',
             'footnote': body['footnote'],
             'income': [{'payment_type': 'KALTMIETE', 'amount': '800.00'}],
-            'expenses': [{'category_id': str(category.id), 'category_code': category.code, 'category_name': category.label,
+            'expenses': [{'category_id': str(category.id), 'category_code': category.code, 'category_name': 'Grundsteuer / öffentliche Lasten',
                           'tenant_apportionability': flag, 'amount': amount} for flag, amount in
                          [('NICHT_UMLAGEFAEHIG','25.00'), ('UMLAGEFAEHIG','100.00')]],
             'income_total': '800.00', 'expense_total': '125.00', 'balance': '675.00'}
