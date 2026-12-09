@@ -69,7 +69,7 @@ from app.repositories.economic_plan_repo import (
 )
 from app.repositories.settlement_repo import SettlementRunRepository
 
-ENGINE_VERSION = "m4.2.0"
+ENGINE_VERSION = "m4.3.0"
 
 
 class PlanCalculationRefused(HTTPException):

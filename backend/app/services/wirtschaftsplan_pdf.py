@@ -5,7 +5,9 @@ economic_plan_line, computes NO plan figure (a test asserts PDF values == line v
 the number of monthly rates named in the hint is read from the frozen snapshot.
 The monthly Hausgeld column shows the installments of the stored annual advance, split by the
 engine's own helpers exactly as the owner account charges them (#461), because the stored
-monthly_amount is only the first installment. Renders only a finalized plan.
+monthly_amount is only the first installment. The sentence under the table names the same
+installments when they are not all equal (#978), for plans finalized under plan engine m4.3.0 or
+later; an earlier plan keeps its sentence (GoBD). Renders only a finalized plan.
 
 Shows: Planbetrag je Kategorie (+ Subtotals), je-Eigentuemer-Jahresvorschuss +
 monthly Hausgeld installments, Ruecklagenzufuehrung separat; the note "Vorschlag/
@@ -21,6 +23,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from app.core.pdf import render_pdf
+from app.engine.payment_placement import engine_version as parse_engine_version
 from app.engine.periods import is_twelve_month_period, plan_instalment_count
 from app.engine.rounding import distribute_amount
 from app.services.document_addressee_pdf import addressed_copies
@@ -74,31 +77,65 @@ def _amount_labels(plan: EconomicPlan) -> tuple[str, str]:
 
 _MONTH_NAMES = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
 
+# The plan engine version from which the sentence under the owner table names an uneven installment
+# split instead of calling the installments equal (#978). A plan keeps the sentence it was finalized
+# with: the version is the one the snapshot froze, so an earlier plan renders as before (GoBD).
+_UNEVEN_SPLIT_SENTENCE_FROM = parse_engine_version("m4.3.0")
 
-def _monthly_installments(plan: EconomicPlan, line: EconomicPlanLine) -> str:
-    """The monthly Hausgeld cell: one amount when all installments are equal, otherwise one line per
-    run of equal installments with its calendar months, counted from the plan's first month (#461).
+
+def _installment_runs(plan: EconomicPlan, line: EconomicPlanLine) -> list[list]:
+    """The installments of an owner advance as runs of equal amounts, `[amount, first, last]` by index.
 
     The split is the owner account's: the annual advance over one installment per plan month, the
     spare cents to the first ones. The stored monthly_amount is only the first installment.
     """
     count = plan_instalment_count(plan.period_start, plan.period_end)
-    rates = distribute_amount(line.planned_amount, [Decimal(1)] * count)
     runs: list[list] = []
-    for index, rate in enumerate(rates):
+    for index, rate in enumerate(distribute_amount(line.planned_amount, [Decimal(1)] * count)):
         if runs and runs[-1][0] == rate:
             runs[-1][2] = index
         else:
             runs.append([rate, index, index])
-    if len(runs) == 1:
-        return _eur(rates[0])
+    return runs
+
+
+def _run_text(plan: EconomicPlan, run: list) -> str:
+    """`83,34 EUR (Jan–Apr)`: a run's amount and its calendar months, counted from the plan's first month."""
+    rate, first, last = run
 
     def month(index: int) -> str:
         return _MONTH_NAMES[(plan.period_start.month - 1 + index) % 12]
 
-    return "<br/>".join(
-        f"{_eur(rate)} ({month(first) if first == last else f'{month(first)}–{month(last)}'})"
-        for rate, first, last in runs
+    return f"{_eur(rate)} ({month(first) if first == last else f'{month(first)}–{month(last)}'})"
+
+
+def _monthly_installments(plan: EconomicPlan, runs: list[list]) -> str:
+    """The monthly Hausgeld cell: one amount when all installments are equal, otherwise one line per
+    run of equal installments with its calendar months, counted from the plan's first month (#461).
+    """
+    if len(runs) == 1:
+        return _eur(runs[0][0])
+    return "<br/>".join(_run_text(plan, run) for run in runs)
+
+
+def _uneven_split_hint(plan: EconomicPlan, advance_name: str, owners: list[tuple[str, list[list]]]) -> str:
+    """The sentence under the owner table when an advance does not divide into equal installments (#978).
+
+    `owners` are the owners whose installments differ, each with the runs the table cell prints. The
+    spare cents go to the first months, except for a credit: its installments are negative and the
+    larger amount comes last, so the months are named by the larger amount instead.
+    """
+    count = plan_instalment_count(plan.period_start, plan.period_end)
+    first_months_larger = all(abs(runs[0][0]) > abs(runs[-1][0]) for _, runs in owners)
+    carrier = ("die ersten Monate" if first_months_larger
+               else "die Monate des betragsmäßig höheren Betrags")
+    figures = "; ".join(
+        f"{_esc(name)}: " + " / ".join(_run_text(plan, run) for run in runs) for name, runs in owners)
+    return (
+        f"{count} Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der {count}\n"
+        f"    Raten ergibt exakt den {advance_name}). Wo der {advance_name} nicht ohne Cent-Rest durch\n"
+        f"    {count} teilbar ist, unterscheiden sich die Raten um einen Cent und {carrier} tragen\n"
+        f"    den überschüssigen Cent: {figures}."
     )
 
 
@@ -136,13 +173,17 @@ def build_wirtschaftsplan_html(
         )
 
     advance_rows = []
+    uneven_owners = []
     for ln in advance_lines:
         owner_name = dn.owner_names.get(str(ln.owner_profile_id), "Eigentümer")
+        runs = _installment_runs(plan, ln)
         advance_rows.append(
             f"<tr><td>{_esc(owner_name)}</td>"
             f"<td class='num'>{_eur(ln.planned_amount)}</td>"
-            f"<td class='num'>{_monthly_installments(plan, ln)}</td></tr>"
+            f"<td class='num'>{_monthly_installments(plan, runs)}</td></tr>"
         )
+        if len(runs) > 1:
+            uneven_owners.append((owner_name, runs))
 
     property_display = _esc(dn.property_name)
     if dn.property_address:
@@ -166,6 +207,11 @@ def build_wirtschaftsplan_html(
         if count > 1 else
         f"1 Monatsrate umgelegt (die Rate ergibt exakt\n    den {advance_name})."
     )
+    # Installments that are not all equal are named, never called equal; the plans finalized under an
+    # older engine keep the sentence above, whatever their installments (#978).
+    frozen_version = parse_engine_version((plan.snapshot_payload or {}).get("engine_version"))
+    if uneven_owners and frozen_version is not None and frozen_version >= _UNEVEN_SPLIT_SENTENCE_FROM:
+        rates_hint = _uneven_split_hint(plan, advance_name, uneven_owners)
 
     return f"""<!DOCTYPE html>
 <html lang="de">

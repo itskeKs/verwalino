@@ -7,7 +7,16 @@ import { getMyOrganization, getFristenContext, listTasks, listFristen, listPerso
 import type { DeadlineItem } from "../api/types";
 
 vi.mock("../api/endpoints", () => ({ getOrganizationQuota: vi.fn(async () => ({ plan: "unlimited" })), getMyOrganization: vi.fn(), getFristenContext: vi.fn(), listTasks: vi.fn(), listFristen: vi.fn(), listPersons: vi.fn(), listProperties: vi.fn() }));
-vi.mock("../components/AccountingScopeSelector", () => ({ AccountingScopeSelector: () => null }));
+// Offers one rental and one WEG scope and reports the chosen scope's type like the real selector does.
+vi.mock("../components/AccountingScopeSelector", () => ({
+  AccountingScopeSelector: ({ onChange }: { onChange: (id: string | null, scopeType?: string | null) => void }) => (
+    <select aria-label="Abrechnungskreis" onChange={e => onChange(e.target.value || null, e.target.selectedOptions[0]?.dataset.type ?? null)}>
+      <option value="">Wählen</option>
+      <option value="rental" data-type="MIET">Mietkreis</option>
+      <option value="weg" data-type="WEG">WEG-Kreis</option>
+    </select>
+  ),
+}));
 vi.mock("../auth/useAuth", () => ({ useAuth: () => ({ session: null }) }));
 afterEach(cleanup);
 beforeEach(() => {
@@ -25,6 +34,10 @@ const deferred = <T,>() => {
   return { promise, resolve, reject };
 };
 const item: DeadlineItem = { property_id: "property", kind: "BK_ABRECHNUNG", status: "OVERDUE", reference: "Altes Objekt", due_date: "2025-12-31", detail: "Abrechnung fehlt", is_statutory: true, is_provisional: false };
+// The OFFENE_POSTEN rows of GET /api/fristen exactly as backend/app/engine/fristen.py emits them.
+const noOverdueItems: DeadlineItem = { kind: "OFFENE_POSTEN", reference: "Ueberfaellige offene Posten", due_date: null, status: "OK", is_statutory: false, is_provisional: false, property_id: null, detail: "Keine ueberfaelligen offenen Posten." };
+const overdueItems = (count: number): DeadlineItem => ({ ...noOverdueItems, status: "DUE", detail: `${count} ueberfaellige(r) Posten (Mahnwesen pruefen).` });
+const overdueCard = () => within(screen.getByRole("link", { name: /^Überfällige Posten/ }));
 const expectNoAllClear = () => {
   expect(screen.queryAllByText(/alles im grünen Bereich|Alles erledigt|keine offenen Posten|Keine überfälligen oder fälligen|Alle fälligen Fristen sind erledigt|Keine Fristen ermittelt/i)).toHaveLength(0);
 };
@@ -93,12 +106,84 @@ it("ignores an obsolete response when reference dates change quickly", async () 
   expectNoAllClear();
 });
 
-it("preserves verified zero counts and completed deadlines after a successful response", async () => {
-  vi.mocked(listFristen).mockResolvedValue([{ ...item, kind: "OFFENE_POSTEN", status: "OK", detail: "0 überfällige Posten" }]);
-  const dashboard = render(<MemoryRouter><DashboardPage /></MemoryRouter>);
-  await screen.findByText("keine offenen Posten");
-  expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("0")).toBeInTheDocument();
-  dashboard.unmount();
+it("preserves completed deadlines after a successful response", async () => {
+  vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
   render(<FristenmonitorPage />);
   expect(await screen.findByText("Alle fälligen Fristen sind erledigt.")).toBeInTheDocument();
+});
+
+it("shows 0 and the zero copy on a fresh organization without a scope", async () => {
+  vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  await screen.findByText("keine offenen Posten");
+  expect(overdueCard().getByText("0")).toBeInTheDocument();
+  expect(screen.queryByText("Für diesen Bereich nicht ausgewiesen")).toBeNull();
+});
+
+it("shows 0 for a rental scope that has no overdue items", async () => {
+  vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
+  vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  fireEvent.change(await screen.findByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "rental" } });
+  await screen.findByText("keine offenen Posten");
+  expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "rental");
+  expect(overdueCard().getByText("0")).toBeInTheDocument();
+  expect(screen.queryByText("Für diesen Bereich nicht ausgewiesen")).toBeNull();
+});
+
+it("keeps a WEG scope without overdue items as not reported instead of 0", async () => {
+  vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
+  vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  fireEvent.change(await screen.findByRole("combobox", { name: "Abrechnungskreis" }), { target: { value: "weg" } });
+  await screen.findByText("Für diesen Bereich nicht ausgewiesen");
+  expect(listFristen).toHaveBeenLastCalledWith(expect.any(String), "weg");
+  expect(overdueCard().getByText("—")).toBeInTheDocument();
+  expect(screen.queryByText("keine offenen Posten")).toBeNull();
+});
+
+it("shows 0 again after switching from a WEG scope to a rental scope", async () => {
+  vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
+  vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
+  fireEvent.change(selector, { target: { value: "weg" } });
+  await screen.findByText("Für diesen Bereich nicht ausgewiesen");
+  fireEvent.change(selector, { target: { value: "rental" } });
+  await screen.findByText("keine offenen Posten");
+  expect(overdueCard().getByText("0")).toBeInTheDocument();
+});
+
+it("shows the count of a DUE row in a rental and in a WEG scope", async () => {
+  vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
+  vi.mocked(listFristen).mockResolvedValue([overdueItems(33)]);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
+  for (const scope of ["rental", "weg"]) {
+    fireEvent.change(selector, { target: { value: scope } });
+    await screen.findByText("Mahnwesen prüfen");
+    expect(overdueCard().getByText("33")).toBeInTheDocument();
+    expect(screen.queryByText("Für diesen Bereich nicht ausgewiesen")).toBeNull();
+  }
+});
+
+it("reads the count from the text of a DUE row only, never from an OK row", async () => {
+  vi.mocked(listFristen).mockResolvedValue([{ ...noOverdueItems, detail: "Keine ueberfaelligen offenen Posten (Stand 2026-12-08)." }]);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  await screen.findByText("keine offenen Posten");
+  expect(overdueCard().getByText("0")).toBeInTheDocument();
+  expect(overdueCard().queryByText("2026")).toBeNull();
+});
+
+it("marks both cards unavailable while no scope is chosen and the overview requires one", async () => {
+  vi.mocked(getFristenContext).mockResolvedValue({ requires_accounting_scope: true });
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  await screen.findByText("Finanzielle Fristen: Abrechnungskreis auswählen");
+  for (const label of [/^Fristen überfällig/, /^Überfällige Posten/]) {
+    const card = within(screen.getByRole("link", { name: label }));
+    expect(card.getByText("—")).toBeInTheDocument();
+    expect(card.getByText("Nicht verfügbar")).toBeInTheDocument();
+  }
+  expect(listFristen).not.toHaveBeenCalled();
+  expectNoAllClear();
 });
