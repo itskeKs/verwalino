@@ -8,6 +8,8 @@ Pure-function tests -- no DB, no server.
 
 from __future__ import annotations
 
+import math
+import random
 import uuid
 from dataclasses import replace
 from datetime import date
@@ -410,6 +412,164 @@ class TestPlanRoundsCommercially:
     def test_a_negative_planned_amount_is_refused_so_no_negative_half_cent_is_rounded(self):
         with pytest.raises(WegValidationError, match="negative amount"):
             compute_wirtschaftsplan(self._plan("-0.125", "0.00", "0.00"))
+
+
+# ===========================================================================
+# MEA shares of the plan (#1254): the cents are distributed by the exact MEA of the units (and the
+# exact shares of their co-owners), never by a rounded quotient of them. Hand figures, 2025.
+# ===========================================================================
+def _mea_plan(meas, total, *, co_owned=None):
+    """One unit per entry of `meas` (unit i: _U(100 + i), sole owner _U(200 + i)) and a plan of `total`.
+
+    `co_owned` maps a unit index to [(owner id, share)], which replaces its sole owner.
+    """
+    units = tuple(UnitInput(id=_U(100 + i), number=str(i + 1), usage_type="WOHNUNG", mea=Decimal(mea))
+                  for i, mea in enumerate(meas))
+    owners = []
+    for i in range(len(meas)):
+        for owner, share in (co_owned or {}).get(i, [(_U(200 + i), None)]):
+            owners.append(OwnerPeriodInput(unit_id=_U(100 + i), owner_profile_id=owner, valid_from=date(2000, 1, 1),
+                                           valid_to=None, mea_share=None if share is None else Decimal(share)))
+    return WirtschaftsplanInput(
+        plan_year=2025, period_start=YEAR_START, period_end=YEAR_END,
+        property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
+        units=units, owner_periods=tuple(owners),
+        planned_costs=(PlannedCostInput(category_id=_U(91), category_code="HEIZUNG", label="x",
+                                        planned_amount=Decimal(total), distribution_key="MEA",
+                                        cost_group="UMLAGEFAEHIG"),),
+    )
+
+
+@pytest.mark.parametrize("count", range(1, 81))
+def test_equal_units_share_a_total_that_divides_evenly_without_a_remainder_cent(count):
+    # `count` units of the same MEA each carry per_unit: 1,200.00 / 12 = 100.00 and 1,234.56 / 12 = 102.88
+    # to the cent, so no unit gets a cent more or less than another, whatever the number of units.
+    for per_unit, monthly in (("1200.00", "100.00"), ("1234.56", "102.88")):
+        total = Decimal(per_unit) * count
+        result = compute_wirtschaftsplan(_mea_plan(["100"] * count, str(total)))
+        assert result.total_advance_volume == total
+        assert [o.annual_advance for o in result.owners] == [Decimal(per_unit)] * count, (count, per_unit)
+        assert all(o.monthly_rates == (Decimal(monthly),) * 12 for o in result.owners), (count, per_unit)
+
+
+@pytest.mark.parametrize("count", [18, 24, 60])
+def test_a_co_owned_unit_among_equal_units_splits_only_its_own_share(count):
+    # The first unit belongs to Bernd and Carla, 50 and 50: 1,200.00 / 2 = 600.00 each; every other unit
+    # of the same MEA carries 1,200.00 alone.
+    plan = _mea_plan(["100"] * count, str(Decimal("1200.00") * count),
+                     co_owned={0: [(BERND, "50"), (CARLA, "50")]})
+    result = compute_wirtschaftsplan(plan)
+    advances = _advances(result)
+    assert advances[BERND] == advances[CARLA] == (Decimal("600.00"), (Decimal("50.00"),) * 12)
+    assert all(advances[_U(200 + i)] == (Decimal("1200.00"), (Decimal("100.00"),) * 12) for i in range(1, count))
+    assert sum((a for a, _ in advances.values()), Decimal("0.00")) == Decimal("1200.00") * count
+
+
+def test_three_equal_units_give_the_spare_cent_to_the_first_unit():
+    # 1,000.00 / 3 = 333.33 and a spare cent: ADR-0005 breaks the tie of the equal remainders by the unit order.
+    result = compute_wirtschaftsplan(_mea_plan(["100", "100", "100"], "1000.00"))
+    assert [_plan_owner(result, _U(200 + i)).annual_advance for i in range(3)] == [
+        Decimal("333.34"), Decimal("333.33"), Decimal("333.33")]
+    assert all(sum(o.monthly_rates, Decimal("0.00")) == o.annual_advance for o in result.owners)
+
+
+def test_unequal_units_keep_their_figures():
+    # 333/333/334 MEA of 12,345.67: 4,111.10811, 4,111.10811 and 4,123.45378; the floors add up to
+    # 12,345.65, the two spare cents go to the two largest remainders (.00811 and .00811).
+    result = compute_wirtschaftsplan(_mea_plan(["333", "333", "334"], "12345.67"))
+    assert [_plan_owner(result, _U(200 + i)).annual_advance for i in range(3)] == [
+        Decimal("4111.11"), Decimal("4111.11"), Decimal("4123.45")]
+    # 100/200/300 MEA of 1,000.00: 166.666.., 333.333.. and 500.00; the one spare cent goes to the
+    # largest remainder (.666..).
+    result = compute_wirtschaftsplan(_mea_plan(["100", "200", "300"], "1000.00"))
+    assert [_plan_owner(result, _U(200 + i)).annual_advance for i in range(3)] == [
+        Decimal("166.67"), Decimal("333.33"), Decimal("500.00")]
+
+
+def test_co_owned_units_keep_their_figures():
+    # Unit 1 (600 MEA) belongs to Bernd and Carla, 50 and 50, unit 2 (400 MEA) to Anna; 1,000.01 gives
+    # 300.003 + 300.003 + 400.004: the spare cent goes to Anna (.004 beats .003).
+    result = compute_wirtschaftsplan(_mea_plan(["600", "400"], "1000.01", co_owned={0: [(BERND, "50"), (CARLA, "50")]}))
+    assert {owner: advance for owner, (advance, _) in _advances(result).items()} == {
+        BERND: Decimal("300.00"), CARLA: Decimal("300.00"), _U(201): Decimal("400.01")}
+    # Unit 1 (300 MEA) belongs to Bernd and Carla, 33.33 and 66.67, unit 2 (700 MEA) to Anna; 1,000.01 gives
+    # 99.9909999, 200.0120001 and 700.007: the floors leave one cent, to Anna (.007 is the largest).
+    result = compute_wirtschaftsplan(_mea_plan(["300", "700"], "1000.01", co_owned={0: [(BERND, "33.33"), (CARLA, "66.67")]}))
+    assert {owner: advance for owner, (advance, _) in _advances(result).items()} == {
+        BERND: Decimal("99.99"), CARLA: Decimal("200.01"), _U(201): Decimal("700.01")}
+
+
+def test_an_exact_tie_of_the_remainders_goes_to_the_larger_exact_share():
+    """MEA 1/1/3/7 and 100.00 give 8.33 / 8.33 / 25.00 / 58.34, worked out by hand from ADR-0005.
+
+    The exact shares are 100.00 * 1/12, 1/12, 3/12 and 7/12 = 8.3333.., 8.3333.., 25.00 and 58.3333..; the floors
+    8.33, 8.33, 25.00 and 58.33 add up to 99.99, so one cent is left. The sub-cent remainders are 1/300 of a euro
+    for units 1, 2 and 4 and 0 for unit 3: units 1, 2 and 4 tie exactly. ADR-0005 breaks the tie by the larger
+    exact share, then by the unit order: unit 4 (58.33..) takes the cent. A quotient rounded to the decimal context
+    made the remainders of 1/12 and 7/12 differ in the last digit and gave the cent to unit 1
+    (8.34 / 8.33 / 25.00 / 58.33).
+    """
+    result = compute_wirtschaftsplan(_mea_plan(["1", "1", "3", "7"], "100.00"))
+    assert [_plan_owner(result, _U(200 + i)).annual_advance for i in range(4)] == [
+        Decimal("8.33"), Decimal("8.33"), Decimal("25.00"), Decimal("58.34")]
+    assert result.total_advance_volume == Decimal("100.00")
+
+
+def _largest_remainder(total_cents, weights):
+    """The cents of ADR-0005 over exact fractions, coded apart from distribute_amount.
+
+    Whole cents as integers: the floor of each exact share, the spare cents to the largest sub-cent remainder, on a
+    tie to the larger exact share, then to the earlier cell. Also says whether the last spare cent was decided
+    between exactly equal remainders.
+    """
+    weight_sum = sum(weights)
+    exact = [Fraction(total_cents) * weight / weight_sum for weight in weights]
+    cents = [math.floor(share) for share in exact]
+    remainders = [share - whole for share, whole in zip(exact, cents)]
+    spare = total_cents - sum(cents)
+    ranking = sorted(range(len(weights)), key=lambda i: (remainders[i], exact[i], -i), reverse=True)
+    for i in ranking[:spare]:
+        cents[i] += 1
+    tied = 0 < spare < len(weights) and remainders[ranking[spare - 1]] == remainders[ranking[spare]]
+    return cents, tied
+
+
+_MEA_CHOICES = ("1", "2", "3", "5", "7", "11", "33.3", "100", "100", "250")
+_SHARE_SETS = (("50", "50"), ("60", "40"), ("20", "30", "50"), ("33.33", "33.33", "33.34"), ("0.25", "0.75"),
+               ("0.333333", "0.333333", "0.333333"))
+
+
+def test_the_plan_matches_a_reference_of_the_largest_remainder_over_exact_fractions():
+    """400 seeded plans of 1 to 30 units, a third of the units co-owned, MEA often equal or in small ratios.
+
+    The reference weighs a cell by the unit's MEA times the owner's share over the sum of the unit's shares, as
+    exact fractions, and splits the total in whole cents. Every plan is equal to it to the cent and adds up to its total,
+    among them the plans whose last spare cent is decided between exactly equal remainders.
+    """
+    rng = random.Random(1254)
+    ties = 0
+    for _ in range(400):
+        count = rng.randint(1, 30)
+        meas = [rng.choice(_MEA_CHOICES) for _ in range(count)]
+        co_owned = {i: [(_U(400 + 3 * i + j), share) for j, share in enumerate(rng.choice(_SHARE_SETS))]
+                    for i in range(count) if rng.random() < 0.3}
+        total_cents = rng.randint(0, 3_000_000)
+        weights, owners = [], []
+        for i, mea in enumerate(meas):
+            cells = co_owned.get(i, [(_U(200 + i), None)])
+            share_sum = sum((Fraction(share) for _, share in cells if share is not None), Fraction(0))
+            for owner, share in cells:
+                weights.append(Fraction(mea) if share is None else Fraction(mea) * Fraction(share) / share_sum)
+                owners.append(owner)
+        expected, tied = _largest_remainder(total_cents, weights)
+        ties += tied
+
+        result = compute_wirtschaftsplan(_mea_plan(meas, str(Decimal(total_cents).scaleb(-2)), co_owned=co_owned))
+
+        assert {o.owner_profile_id: o.annual_advance for o in result.owners} == {
+            owner: Decimal(cents).scaleb(-2) for owner, cents in zip(owners, expected)}, (meas, co_owned, total_cents)
+        assert sum((o.annual_advance for o in result.owners), Decimal("0.00")) == Decimal(total_cents).scaleb(-2)
+    assert ties >= 100, ties  # not vacuous: 165 of these 400 plans end in such a tie
 
 
 # ===========================================================================
