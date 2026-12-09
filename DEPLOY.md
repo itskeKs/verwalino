@@ -621,7 +621,7 @@ scenario children omit cosign from PATH; release signature verification remains
 covered by the existing installer contracts. This does not verify release signing,
 anonymous downloads, multi-platform publication or public TLS.
 
-`scripts/install-scenarios.sh` runs these four dependent scenarios in order:
+`scripts/install-scenarios.sh` runs these five dependent scenarios in order:
 
 | Scenario | Pass criteria |
 | --- | --- |
@@ -629,9 +629,13 @@ anonymous downloads, multi-platform publication or public TLS.
 | Second run is harmless | The same command refuses with the `--force` hint; retry with `--force` and no port option succeeds, every installed file is unchanged, readiness still succeeds. |
 | Busy port is refused | Stop the instance and occupy its app port with a dummy listener; new init and existing start both refuse with `Port … is already in use; choose a free --port or stop its listener.`; no installation containers run. |
 | Restart keeps data | Start, create an admin through the CLI with stdin password, log in, stop, remove containers without deleting named volumes, start again, then log in with the same credentials and user/organization identity and check the named documents volume. |
+| Restore returns to the backup | The installation holds only the files a release ships (no `backend/`). `backup` of the running instance publishes one archive in `backups/`. A second organization with its own administrator is created after it and can log in. Stop, `restore <archive> --yes`, start: that administrator's login is answered with `401`, and the first administrator logs in again with the same user and organization identity. |
 
 The restart scenario proves that administrator and organization data survive
-container recreation and that the named documents volume still exists.
+container recreation and that the named documents volume still exists. The
+restore scenario runs the helper exactly as `install.sh` lays it out, so a
+helper that reads a file only a checkout has (as the archive step did before
+#880) fails its `backup` step. The archive module runs from the image under test.
 
 An existing `verwalino` container or volume blocks the run before any installation
 operation. A failed scenario fails the job and skips dependent scenarios.
@@ -650,8 +654,8 @@ and `error`; errors are null or `{type, message}`. Failed scenarios attach
 relative paths to helper `status` output and bounded, non-colored Compose logs.
 An unsuccessful artifact capture is recorded in the corresponding file.
 
-TODO matrix entries: **update N-1 → N** after #9 / PR #76 and **backup/restore
-round trip** after #10 / PR #57. They are not executed or counted as passing.
+TODO matrix entry: **update N-1 → N** after #9 / PR #76, which needs two images.
+It is not executed or counted as passing.
 The #15 reporter (`scripts/scenario_issues.py`, PR #89) is absent on this branch.
 Once available, the intended reporting step consumes this JSON and its uploaded
 artifacts with run URL/OS provenance in a separately authorized issue-writing
@@ -671,7 +675,7 @@ bash scripts/install-scenarios.sh --version v0.0.0 \
   --bundle ./checkout-bundle --report ./report
 ```
 
-The command runs the four scenarios together against that VM's Docker daemon.
+The command runs the five scenarios together against that VM's Docker daemon.
 Inspect `report/summary.md` and failure artifacts, then discard the VM. Do not
 reuse retained volumes as a fresh-install test. On the development machine,
 run only `python3 -B scripts/test-install-scenarios.py` or `make test-installer`:

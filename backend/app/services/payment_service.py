@@ -36,6 +36,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.temporal import db_exclusive_to_engine_inclusive
+from app.engine.booking_day import booking_date
 from app.engine.types import OwnerPeriodInput
 from app.engine.payment_transition import (
     HAUSGELD, RESERVE, net_received_in_period as transition_net_received, own_cash_credited,
@@ -734,9 +735,9 @@ class PaymentService:
             booked_at=now,
             booked_by=self._user_id,
             # A Storno is a new record booked now: its retention counts from its own booking
-            # date (UTC, like booked_at), never from the older value date it copies; a future
-            # value date keeps the anchor no earlier than the original's.
-            retention_until=_compute_retention_until(max(original.value_date, now.date())),
+            # date (the day of booked_at in Europe/Berlin, #749), never from the older value date
+            # it copies; a future value date keeps the anchor no earlier than the original's.
+            retention_until=_compute_retention_until(max(original.value_date, booking_date(now))),
             reverses_id=original.id,
             note=note or f"Storno zu {original.id}",
         )
@@ -878,7 +879,7 @@ class PaymentService:
         # What a payment paid beyond its position owed settles the oldest due open position of its calendar year and
         # payment type (#806): the open items, the rent account, the bank matching, the deadline monitor and a
         # dunning notice all read the same positions of the period.
-        return account_statement(charges, inputs, as_of=as_of or date.today(), include_payment_dates=include_payment_dates,
+        return account_statement(charges, inputs, as_of=as_of or booking_date(datetime.now(timezone.utc)), include_payment_dates=include_payment_dates,
                                  set_off_surplus=True, period=(period_start, period_end),
                                  period_charges=period_charges)
 
@@ -1078,7 +1079,7 @@ class PaymentService:
                     payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
                     period_year=year, period_month=month, owner_profile_id=p.owner_profile_id, value_date=p.value_date))
         account = engine_unit_account(
-            charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of or date.today(),
+            charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of or booking_date(datetime.now(timezone.utc)),
             period=(period_start, period_end), include_payment_dates=include_payment_dates)
         await self._require_owner_profiles_readable(
             {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})

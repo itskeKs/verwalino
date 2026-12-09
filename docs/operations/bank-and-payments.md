@@ -259,7 +259,8 @@ Storno. A Storno cannot itself be reversed; a correction is a new payment.
 
 The Storno is a new booking record, so its retention period counts from its own booking, not
 from the old value date: `retention_until` (shown by `GET /api/payments/{id}`) is 31 December of
-the year of the later of the original's value date and the Storno's booking date (UTC), plus
+the year of the later of the original's value date and the Storno's booking day in German time
+(`Europe/Berlin`: a Storno booked on 01.01.2027 at 00:30 counts in 2027 although it is still 31.12.2026 in UTC), plus
 8 years. A payment dated 15.03.2016 and reversed on 08.11.2026 gives a Storno with value date
 2016-03-15 and `retention_until` 2034-12-31; the original keeps 2024-12-31. Until that date the
 person's retention, the organization deletion preview and the erasure run keep the Storno and

@@ -61,6 +61,8 @@ from tests.bdd.world import admin_credentials, target_url
 # collection order between test modules.
 pytest_plugins = (
     "tests.bdd.report",
+    # A run that needs the shared test database refuses to start without its lock (#782).
+    "tests.testdb_lock",
     "tests.test_declaration_approval_new_property",
     "tests.test_declaration_approval_existing_property",
 )
@@ -383,13 +385,17 @@ def pytest_collection_modifyitems(items):
 
 
 # False when every selected test is marked `no_db` (pytest -m no_db): the run then
-# needs neither the migrations nor a reachable test database.
+# needs neither the migrations nor a reachable test database nor the database lock
+# (tests/testdb_lock.py refuses any other run that does not hold it, before this set-up).
 _session_needs_database = True
 
 
 def pytest_collection_finish(session):
     global _session_needs_database
-    _session_needs_database = any(not item.get_closest_marker('no_db') for item in session.items)
+    # Imported here, not at the top: the plugin is registered by name in pytest_plugins above, and importing it
+    # earlier makes pytest warn that it cannot rewrite an already imported module.
+    from tests.testdb_lock import needs_database
+    _session_needs_database = needs_database(session.items)
 
 
 # ---------------------------------------------------------------------------

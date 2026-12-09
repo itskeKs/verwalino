@@ -59,6 +59,8 @@ The `retention_until` relevant for the person is the **maximum** of the `retenti
 
 with relevant date = `period_end` (settlement) or `issue_date` (dunning notice), `invoice_date` (cost_entry, if no voucher is linked).
 
+A relevant date that is an instant, such as the booking of a Storno or the run of an organization erasure, counts as its calendar day in German time (`Europe/Berlin`), never as its UTC date: an instant in the first hour of 1 January belongs to the new year (owner decision of 2026-12-01, #749; `app.engine.booking_day`).
+
 > **[§18/domain]** This is **the same provisional assumption** as in `m2-gobd-belegfluss.md` §7.3 (period starts at the end of the calendar year, + 8 years). **Which start date applies per voucher type** (invoice date vs. calendar-year end vs. posting-lock date vs. fiscal-year end) is open in SDD §18 and is **not decided unilaterally**. The function is testable and transparent; its legal bindingness must be signed off.
 
 ### 3. Reaction to an erasure request (`request_deletion`)
@@ -121,7 +123,7 @@ immutability exception.
 
 ### 5. Purge after retention expiry
 
-A person with `deletion_requested_at` and a binding becomes **purgeable** as soon as `retention_until < today` holds for **all** bindings: then §4 (anonymization) applies subsequently. The purge is a separate, deliberate operation (no automatism in the MVP).
+A person with `deletion_requested_at` and a binding becomes **purgeable** as soon as `retention_until < today` holds for **all** bindings (today is the German calendar day, `Europe/Berlin`, owner decision of 2026-12-01 on #749): then §4 (anonymization) applies subsequently. The purge is a separate, deliberate operation (no automatism in the MVP).
 
 The purge is realized via the **guarded `anonymize` operation**: the pure function `decide_deletion` returns `purgeable_now=True` (→ `ANONYMIZE_NOW`) when the binding has expired; the service then anonymizes, but otherwise (binding not yet expired) rejects with **409**. Thus the retention period is the hard gate before anonymization — the same code path for "unbound" and "purged after expiry".
 
