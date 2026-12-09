@@ -829,7 +829,8 @@ accounts of the plan's units once per plan and year of the page, in one batch
 accounting scope, the frozen lines with the ownership history, the credits of the property's
 booked payments and the readability of the owners are read once, and only the pure account of
 each unit is computed per unit. The number of statements of those reads does not grow with the
-units of the plan or the months of the page. Each receipt is evaluated
+units of the plan or the months of the page. A Hausgeld target is built only for an owner whose
+IBAN or name meets a receipt of the month (`identities_meet`), as a lease target is. Each receipt is evaluated
 against those targets with its own amount and purpose. Before returning the page, the service rechecks live account, scope
 and source access for every account used in matching. Hausgeld uses the matching
 finalized, non-superseded plan. The owner actual filter additionally restricts to

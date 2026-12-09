@@ -227,6 +227,10 @@ class BankImportService:
                             await payments.plan_unit_ids(plan), plan.id, accounts_key[2], accounts_key[3], scope_id)
                     accounts = reads.unit_accounts[accounts_key]
                     for owner, person in owners:
+                        name = f"{person.first_name} {person.last_name}".strip()
+                        owner_identity = identity_of(name, person.iban)
+                        if not any(identities_meet(receipt, owner_identity) is not None for receipt in reads.identities[key]):
+                            continue  # only an owner that meets a receipt of the month can be proposed: no target is built
                         merged: dict[tuple, UnitOpenItem] = {}
                         for unit_id, account_of_unit in accounts.items():
                             for entry in account_of_unit.items:
@@ -241,8 +245,7 @@ class BankImportService:
                                                    open_amount=first.open_amount + item.open_amount)
                                 merged[item_key] = UnitOpenItem(unit_id, item)
                         targets.append(MatchTarget(
-                            name=f"{person.first_name} {person.last_name}".strip(), iban=person.iban,
-                            unit_items=tuple(merged.values()), owner_profile_id=owner.id))
+                            name=name, iban=person.iban, unit_items=tuple(merged.values()), owner_profile_id=owner.id))
         # This request holds the source locks while it uses these targets.
         # Match each receipt separately, including its amount and purpose.
         reads.targets[key] = targets

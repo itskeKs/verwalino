@@ -12,6 +12,7 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+import app.services.bank_import_service as bank_import_service
 from app.services.payment_service import PaymentService
 from tests.conftest import APP_RW_URL, MIGRATOR_URL
 from tests.financial_coverage_helpers import attest_fixture
@@ -342,3 +343,23 @@ async def test_the_batch_never_reads_the_account_of_another_organization(worker_
         with pytest.raises(HTTPException) as refused:
             await service.unit_accounts(mine_units, other.plan[other.property], start, end)
         assert (refused.value.status_code, refused.value.detail) == (404, 'Economic plan not found')
+
+
+async def test_an_owner_is_a_target_only_where_a_receipt_of_the_month_can_meet_him(worker_tenant, monkeypatch):
+    """The accounts of every unit are read for the page, but a target is built only for an owner that meets a receipt of the month."""
+    world = await build_world(worker_tenant, units=12, months=6)
+    original = bank_import_service.suggest_matches
+    targets_of = {}
+
+    def observing(transaction, targets):
+        targets_of[transaction.import_hash] = sorted(target.name for target in targets)
+        return original(transaction, targets)
+
+    monkeypatch.setattr(bank_import_service, 'suggest_matches', observing)
+    response = await listing(world, bank_account_id=str(world.bank))
+    assert response.status_code == 200, response.text
+    # January of P: the receipts of owner 1, owner 7, owner 3 (partial), owner 90 (not yet an owner) and owner 91. Owner 90 holds
+    # nothing in January, so twelve owners of units, owner 90 and the owners of the other months are no targets.
+    assert targets_of[world.receipts['owner 1'].hex] == ['Owner 1', 'Owner 3', 'Owner 7', 'Owner 91']
+    # June: the receipts of owner 6, owner 12 and owner 90, who owns unit 2 from April.
+    assert targets_of[world.receipts['owner 6'].hex] == ['Owner 12', 'Owner 6', 'Owner 90']
