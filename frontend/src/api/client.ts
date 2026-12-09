@@ -23,7 +23,7 @@ export class ApiError extends Error {
 
 function importDetails(detail: { missing_dependencies?: { entity: string; source_ids: string[]; count: number }[]; entity?: string; source_ids?: string[]; count?: number }): string | undefined {
   const items = Array.isArray(detail.missing_dependencies) ? detail.missing_dependencies : detail.entity ? [detail] : [];
-  return items.map(item => `Entität: ${item.entity}\nDatensätze: ${item.count ?? "–"}\nQuellkennungen: ${item.source_ids?.join(", ") ?? "–"}`).join("\n\n") || undefined;
+  return items.map(item => `Entität: ${item.entity}\nDatensätze: ${item.count ?? "—"}\nQuellkennungen: ${item.source_ids?.join(", ") ?? "—"}`).join("\n\n") || undefined;
 }
 
 function financialInputMessage(detail: { blockers?: { code: string }[] }): string {

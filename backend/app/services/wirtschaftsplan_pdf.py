@@ -65,7 +65,8 @@ def _esc(text: str | None) -> str:
 def _amount_labels(plan: EconomicPlan) -> tuple[str, str]:
     """Header of the plan amount and the name of the owner advance: „Jahr“ only for a twelve-month plan.
 
-    The wording of a twelve-month plan is the original one, character for character (GoBD); any
+    The wording of a twelve-month plan is the original one; only its spelling follows today's text
+    when the plan is rendered again (#637; the stored lines and the frozen snapshot do not change); any
     shorter plan names its amounts after its period (#751). Page and PDF decide alike (frontend
     `planAdvanceLabel`).
     """
@@ -174,7 +175,7 @@ def build_wirtschaftsplan_html(
     advance_rows = []
     uneven_owners = []
     for ln in advance_lines:
-        owner_name = dn.owner_names.get(str(ln.owner_profile_id), "Eigentuemer")
+        owner_name = dn.owner_names.get(str(ln.owner_profile_id), "Eigentümer")
         runs = _installment_runs(plan, ln)
         advance_rows.append(
             f"<tr><td>{_esc(owner_name)}</td>"
@@ -191,17 +192,17 @@ def build_wirtschaftsplan_html(
     integrity = ""
     if plan.snapshot_sha256:
         integrity = (
-            f"<div class='integrity'>Snapshot-Pruefsumme (SHA-256): "
+            f"<div class='integrity'>Snapshot-Prüfsumme (SHA-256): "
             f"{_esc(plan.snapshot_sha256)}<br>Engine-Version: {_esc(plan.engine_version)}</div>"
         )
 
     count = _frozen_rate_count(plan)
     cost_header, advance_name = _amount_labels(plan)
-    # For twelve rates of a twelve-month plan this is the original wording, character for character: a
-    # finalized document keeps its content (GoBD); a shorter plan names its own number of rates (#602)
-    # and its amounts after its period (#751).
+    # For twelve rates of a twelve-month plan this is the original wording, spelled with umlauts since #637 (the
+    # owner decided that boilerplate needs no versioning): a finalized document keeps its content (GoBD); a
+    # shorter plan names its own number of rates (#602) and its amounts after its period (#751).
     rates_hint = (
-        f"{count} gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der {count}\n"
+        f"{count} gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der {count}\n"
         f"    Raten ergibt exakt den {advance_name})."
         if count > 1 else
         f"1 Monatsrate umgelegt (die Rate ergibt exakt\n    den {advance_name})."
@@ -230,17 +231,17 @@ def build_wirtschaftsplan_html(
     <tbody>{''.join(cost_rows)}</tbody>
   </table>
 
-  <h2>Hausgeldvorschuesse je Eigentuemer</h2>
+  <h2>Hausgeldvorschüsse je Eigentümer</h2>
   <table class="lines">
-    <thead><tr><th>Eigentuemer</th><th class="num">{advance_name}</th>
+    <thead><tr><th>Eigentümer</th><th class="num">{advance_name}</th>
       <th class="num">Monatlich (Hausgeld)</th></tr></thead>
     <tbody>{''.join(advance_rows)}</tbody>
   </table>
 
   <div class="hint">
-    Die Hausgeldvorschuesse sind nach Miteigentumsanteilen (MEA) verteilt und in
-    {rates_hint} Die Zufuehrung zur
-    Erhaltungsruecklage ist Vermoegensbildung und keine Kostenumlage.
+    Die Hausgeldvorschüsse sind nach Miteigentumsanteilen (MEA) verteilt und in
+    {rates_hint} Die Zuführung zur
+    Erhaltungsrücklage ist Vermögensbildung und keine Kostenumlage.
   </div>
   <div class="disclaimer">
     Hinweis: Der Wirtschaftsplan ist eine <strong>Unterlage/ein

@@ -14,7 +14,7 @@ const blockers: Record<string, string> = {
   already_classified: "Bereits zugeordnet – Vorschau neu laden",
   unproven_settlement_source: "Zugehörige Abrechnung noch nicht eindeutig zugeordnet",
   conflicting_correction_account: "Stornokette passt nicht zum Konto",
-  binding_semantics_conflict: "Zeitraum, Mandat oder Zahlungsart passen nicht zum Kreis",
+  binding_semantics_conflict: "Zeitraum, Mandat oder Zahlungstyp passen nicht zum Kreis",
   not_available: "Datensatz nicht verfügbar",
 };
 

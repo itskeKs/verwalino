@@ -77,25 +77,25 @@ let context;
   console.log('Expected pre-login session probes:', anonymousSessionProbes);
 
   await go('/objekte'); await click('+ Neues Objekt'); await fill('Name *', property);
-  await select('Verwaltungsart', 'WEG'); await fill('Strasse', 'Synthetischer WEG-Weg 13'); await fill('PLZ', '12345'); await fill('Stadt', 'Teststadt');
+  await select('Verwaltungsart', 'WEG'); await fill('Straße', 'Synthetischer WEG-Weg 13'); await fill('PLZ', '12345'); await fill('Stadt', 'Teststadt');
   await page.getByLabel('Datenbereich anlegen').check(); await fill('Begründung der Freigabe', 'T13 synthetischer WEG-Jahresdurchstich'); await click('Speichern');
   await page.getByRole('link', { name: property, exact: true }).click();
   await page.getByLabel('Nenner *').fill('1000'); await click('MEA-Skala bestätigen');
   await click('+ Neue Einheit');
   for (const [unit, area, mea] of [['T13-A', '60', '600'], ['T13-B', '40', '400']]) {
     if (unit === 'T13-B') await click('+ Neue Einheit');
-    await fill('Nummer *', unit); await fill('Flaeche (m2)', area); await fill('MEA (Miteigentumsanteil)', mea); await click('Speichern');
+    await fill('Nummer *', unit); await fill('Fläche (m²)', area); await fill('MEA (Miteigentumsanteil)', mea); await click('Speichern');
     await page.getByRole('link', { name: unit, exact: true }).waitFor();
     assert.match(await page.getByRole('row').filter({ has: page.getByRole('link', { name: unit, exact: true }) }).innerText(), new RegExp(`${mea}\\.000000 / 1\\.000`));
   }
   const propertyUrl = page.url(); const propertyId = propertyUrl.split('/').pop();
   for (const [first, last] of [[`${prefix} Ada`, 'Sechzig'], [`${prefix} Bruno`, 'Vierzig']]) {
     await go('/personen'); await click('+ Neue Person'); await fill('Vorname', first); await fill('Nachname *', last); await click('Speichern');
-    await page.getByRole('link', { name: `${first} ${last}`, exact: true }).click(); await click('Als Eigentuemer kennzeichnen'); await page.getByText('Eigentuemer', { exact: true }).waitFor();
+    await page.getByRole('link', { name: `${first} ${last}`, exact: true }).click(); await click('Als Eigentümer kennzeichnen'); await page.getByText('Eigentümer', { exact: true }).waitFor();
   }
   for (const [unit, owner, mea] of [['T13-A', ada, '600'], ['T13-B', bruno, '400']]) {
     await page.goto(propertyUrl); await page.getByRole('link', { name: unit, exact: true }).click(); await click('+ Eigentum');
-    await select('Eigentuemer *', { label: owner }); await fill('Gueltig ab *', '2025-01-01'); await fill('MEA-Anteil', mea); await click('Speichern');
+    await select('Eigentümer *', { label: owner }); await fill('Gültig ab *', '2025-01-01'); await fill('MEA-Anteil', mea); await click('Speichern');
     await page.getByRole('cell', { name: owner, exact: true }).waitFor();
   }
   console.log('UI property, confirmed 600/1000 + 400/1000 MEA, two owners and ownerships created');
@@ -123,15 +123,15 @@ let context;
   for (const [owner, amount, months] of [[ada, '300.00', 12], [bruno, '200.00', 11]]) {
     for (let m = 1; m <= months; m++) {
       await go('/zahlungen'); await click('+ Neue Zahlung'); await select('Bankkonto *', { label: `${account} (${property})` }); await select('Zahlungstyp *', 'HAUSGELD_VORSCHUSS');
-      await fill('Betrag *', amount); await fill('Wertstellungsdatum *', `2025-${String(m).padStart(2, '0')}-03`); await select('Eigentuemer', { label: owner }); await fill('Periode Jahr', '2025'); await fill('Periode Monat', String(m)); await fill('Notiz', `${prefix} Hausgeld ${m}/2025`);
+      await fill('Betrag *', amount); await fill('Wertstellungsdatum *', `2025-${String(m).padStart(2, '0')}-03`); await select('Eigentümer', { label: owner }); await fill('Periode Jahr', '2025'); await fill('Periode Monat', String(m)); await fill('Notiz', `${prefix} Hausgeld ${m}/2025`);
       await click('Anlegen'); await click('Buchen'); await page.getByRole('heading', { name: 'Zahlung Gebucht', exact: true }).waitFor();
     }
     console.log('UI booked monthly Hausgeld:', owner, months, amount);
   }
-  for (const [category, label, amount] of [['WEG_VERWALTERKOSTEN', 'WEG-Verwalterkosten', '3000.00'], ['GARTENPFLEGE', 'Gartenpflege', '2000.00'], ['ERHALTUNGSRUECKLAGE', 'Erhaltungsruecklage / Instandhaltungsruecklage', '1000.00']]) {
+  for (const [category, label, amount] of [['WEG_VERWALTERKOSTEN', 'WEG-Verwalterkosten', '3000.00'], ['GARTENPFLEGE', 'Gartenpflege', '2000.00'], ['ERHALTUNGSRUECKLAGE', 'Erhaltungsrücklage / Instandhaltungsrücklage', '1000.00']]) {
     await go('/kosten'); await click('+ Neue Kostenposition'); await select('Objekt *', propertyId); await select('Kategorie *', { label: `${category} ${label}` });
-    await fill('Rechnungsdatum *', '2025-12-15'); await fill('Leistungszeitraum von *', '2025-01-01'); await fill('Leistungszeitraum bis *', '2025-12-31'); await fill('Bruttobetrag *', amount); await fill('Belegnummer', `${prefix}-${category}`); await select('Verteilerschl. Eigentuemer', 'MEA'); await click('Speichern');
-    await page.getByRole('row').filter({ hasText: `${category} ` }).filter({ hasText: property }).getByRole('link', { name: 'Details', exact: true }).click(); await click('Bestaetigen'); await page.getByText('Bestaetigt', { exact: true }).first().waitFor();
+    await fill('Rechnungsdatum *', '2025-12-15'); await fill('Leistungszeitraum von *', '2025-01-01'); await fill('Leistungszeitraum bis *', '2025-12-31'); await fill('Bruttobetrag *', amount); await fill('Belegnummer', `${prefix}-${category}`); await select('Verteilerschl. Eigentümer', 'MEA'); await click('Speichern');
+    await page.getByRole('row').filter({ hasText: `${category} ` }).filter({ hasText: property }).getByRole('link', { name: 'Details', exact: true }).click(); await click('Bestätigen'); await page.getByText('Bestätigt', { exact: true }).first().waitFor();
   }
   console.log('UI confirmed costs 3000 + 2000 and separate reserve 1000');
 
@@ -151,7 +151,7 @@ let context;
   const totals = { garden: 0, admin: 0, cost: 0, plan: 0, paid: 0, balance: 0, reserve: 0 };
   for (const [owner, garden, admin, cost, plan, paid, balance, reserve] of [[ada, '1200.00', '1800.00', '3000.00', '3600.00', '3600.00', '-600.00', '600.00'], [bruno, '800.00', '1200.00', '2000.00', '2400.00', '2200.00', '-400.00', '400.00']]) {
     const card = page.locator('.card').filter({ has: page.getByRole('heading', { name: owner, exact: true }) }); await card.waitFor();
-    for (const [label, expected, key] of [['Gartenpflege', garden, 'garden'], ['WEG-Verwalterkosten', admin, 'admin'], ['Summe Ist-Kosten', cost, 'cost'], ['Soll-Vorschüsse', plan, 'plan'], ['geleistete Vorschuesse', paid, 'paid'], ['Abrechnungsspitze', balance, 'balance'], ['Vermoegensbildung', reserve, 'reserve']]) {
+    for (const [label, expected, key] of [['Gartenpflege', garden, 'garden'], ['WEG-Verwalterkosten', admin, 'admin'], ['Summe Ist-Kosten', cost, 'cost'], ['Soll-Vorschüsse', plan, 'plan'], ['geleistete Vorschüsse', paid, 'paid'], ['Abrechnungsspitze', balance, 'balance'], ['Vermoegensbildung', reserve, 'reserve']]) {
       const row = card.getByRole('row').filter({ hasText: label }); assert.ok((await row.innerText()).endsWith(`${expected} EUR`), `${owner}: ${label} ${expected}`);
       totals[key] += cents((await row.getByRole('cell').last().innerText()).replace(/ EUR$/, ''));
     }

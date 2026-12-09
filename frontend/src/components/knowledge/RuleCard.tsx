@@ -3,7 +3,7 @@ import type { KnowledgeSource, PropertyRule } from "../../api/types";
 import { KnowledgeSourceButton } from "./KnowledgeSourceButton";
 
 function displayValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "–";
+  if (value === null || value === undefined || value === "") return "—";
   if (Array.isArray(value)) return value.map(displayValue).join(", ");
   if (typeof value === "object") return Object.entries(value as Record<string, unknown>).map(([key, item]) => `${key}: ${displayValue(item)}`).join(" · ");
   return String(value);

@@ -74,7 +74,7 @@ def pdf_sentences(world):
 @then('the sentence under the table names both amounts and does not call the installments equal')
 def annual_plan_pdf_sentence(world):
     text = pdf_sentences(world)
-    sentence = text[text.index('verteilt und in'):text.index('Die Zufuehrung zur')]
+    sentence = text[text.index('verteilt und in'):text.index('Die Zuführung zur')]
     assert 'unterscheiden sich die Raten um einen Cent und die ersten Monate tragen den überschüssigen Cent' in sentence
     assert '83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)' in sentence
     assert 'gleiche' not in text
@@ -84,7 +84,7 @@ def annual_plan_pdf_sentence(world):
 def equal_plan_pdf_sentence(world):
     text = pdf_sentences(world)
     assert '1.200,00 EUR 100,00 EUR' in text
-    assert ('12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12 Raten ergibt exakt '
+    assert ('12 gleiche Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 12 Raten ergibt exakt '
             'den Jahresvorschuss)') in text
     assert 'unterscheiden sich' not in text
 

@@ -1146,7 +1146,7 @@ class SettlementService:
             # Escalate fail-loud as a 422 (do not persist a wrong/partial run).
             # PeriodOverlapError: a genuine (EXCLUDE-bypassing) lease overlap is a
             # 4xx data problem, not a 500 server fault.
-            raise HTTPException(status_code=422, detail=f"Berechnung nicht moeglich: {exc}")
+            raise HTTPException(status_code=422, detail=f"Berechnung nicht möglich: {exc}")
         return inp, result
 
     async def _advance_modes_for_run(self, run: SettlementRun, lease=None):
@@ -1307,7 +1307,7 @@ class SettlementService:
         commercial_rules.update({rule.cost_entry_id: rule for rule in extras.commercial_preallocations or []})
         for entry, category in entries:
             code = category.code if category is not None else "UNBEKANNT"
-            label = category.label if category is not None else code
+            label = category.display_label if category is not None else code
             ext = tuple(
                 ExternalAmountInput(
                     unit_id=e.unit_id,

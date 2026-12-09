@@ -193,7 +193,7 @@ export function DsgvoPanel({ personId, canPrepare, canExport, onChanged }: Props
             Aufbewahrungspflichtige Belege (Buchungen, finalisierte Abrechnungen,
             Mahnungen) werden nie verändert; geändert werden ausschließlich die
             Personenstammdaten. Fristen/Aufbewahrungsdauer sind provisorisch
-            ([§18] fachlich zu bestätigen, ADR-0012).
+            und fachlich zu bestätigen.
           </p>
 
           {exportData && (

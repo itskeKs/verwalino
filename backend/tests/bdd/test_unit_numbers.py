@@ -65,7 +65,7 @@ async def submit_invalid_area(browser_world, width):
     await button(b.page, "+ Neue Einheit").click()
     await field(b.page, "Nummer *").fill("Wohnung 2")
     await field(b.page, "Lage").fill("Vorderhaus")
-    await field(b.page, "Flaeche (m2)").fill("abc")
+    await field(b.page, "Fläche (m²)").fill("abc")
     async with b.page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/units")) as response:
         await button(b.page, "Speichern").click()
     b.world.data["area_status"] = (await response.value).status
@@ -78,10 +78,10 @@ async def area_refusal(browser_world, tmp_path):
     b = browser_world
     try:
         assert b.world.data["area_status"] == 422
-        await expect(field(b.page, "Flaeche (m2)")).to_have_accessible_description(
+        await expect(field(b.page, "Fläche (m²)")).to_have_accessible_description(
             "Fläche: Bitte eine Zahl wie 75,50 mit höchstens zwei Nachkommastellen eingeben."
         )
-        await expect(field(b.page, "Flaeche (m2)")).to_have_value("abc")
+        await expect(field(b.page, "Fläche (m²)")).to_have_value("abc")
         await expect(field(b.page, "Nummer *")).to_have_value("Wohnung 2")
         await expect(field(b.page, "Lage")).to_have_value("Vorderhaus")
         await expect(b.page.get_by_role("link", name="Wohnung 2", exact=True)).to_have_count(0)
@@ -94,7 +94,7 @@ async def area_refusal(browser_world, tmp_path):
 @when(parsers.parse('the manager corrects the area to "{area}" and saves'))
 @browser_step
 async def correct_area(browser_world, area):
-    await field(browser_world.page, "Flaeche (m2)").fill(area)
+    await field(browser_world.page, "Fläche (m²)").fill(area)
     await button(browser_world.page, "Speichern").click()
 
 
@@ -104,7 +104,7 @@ async def edit_area(browser_world, area):
     page = browser_world.page
     row = page.get_by_role("row").filter(has=page.get_by_role("link", name="Wohnung 2", exact=True))
     await button(row, "Bearbeiten").click()
-    await field(page, "Flaeche (m2)").fill(area)
+    await field(page, "Fläche (m²)").fill(area)
     await button(page, "Speichern").click()
 
 

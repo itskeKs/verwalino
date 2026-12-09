@@ -220,7 +220,7 @@ function BankAccounts() {
                 onChange={(e) =>
                   setForm({ ...form, label: e.target.value })
                 }
-                placeholder="z.B. Girokonto Mietobjekt"
+                placeholder="z. B. Girokonto Mietobjekt"
               />
             </label>
             <div>
@@ -269,7 +269,7 @@ function BankAccounts() {
                 className="btn btn--primary"
                 disabled={saving}
               >
-                {saving ? "Speichern..." : "Speichern"}
+                {saving ? "Speichern…" : "Speichern"}
               </button>
               <button
                 type="button"
@@ -286,7 +286,7 @@ function BankAccounts() {
 
       {success && <p role="status" className="sticky top-0 z-10 bg-background py-2">{success}</p>}
       {loading && !loaded ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : shown.length === 0 ? (
         !error && <p className="empty-hint">{accounts.length === 0 ? "Keine Bankkonten vorhanden." : "Alle Bankkonten haben einen Abrechnungskreis."}</p>
       ) : (
@@ -315,9 +315,9 @@ function BankAccounts() {
                   </td>
                   <td>{a.accounting_scope_label ?? <span className="badge badge--review">Nicht zugeordnet</span>}</td>
                   <td style={{ fontFamily: "var(--mono)", fontSize: "0.85rem" }}>
-                    {a.iban ? formatIban(a.iban) : "-"}
+                    {a.iban ? formatIban(a.iban) : "—"}
                   </td>
-                  <td>{a.bank_name ?? "-"}</td>
+                  <td>{a.bank_name ?? "—"}</td>
                   <td>
                     <Link className="btn" to={`/bankkonten/${a.id}/umsaetze`}>Umsätze</Link>
                     {canImport && <MasterDataEditor key={`${propertyFilter}:${a.id}`} title="Bankkonto bearbeiten"

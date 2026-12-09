@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { getPropertyKnowledge, propertyDocumentContentUrl, queryPropertyKnowledge } from "../api/endpoints";
 import type { KnowledgeAnswerOut, KnowledgeSource, PropertyKnowledgeOverview } from "../api/types";
 import { ApiError } from "../api/client";
+import { countOf } from "../lib/format";
 import { PropertyDocuments } from "../components/knowledge/PropertyDocuments";
 import { RuleCard } from "../components/knowledge/RuleCard";
 import { KnowledgeSearch } from "../components/knowledge/KnowledgeSearch";
@@ -89,7 +90,7 @@ export function PropertyKnowledgePage() {
     <p><Link to={`/objekte/${propertyId}`} className="link">← Zum Objekt</Link></p>
     <div className="knowledge-page-heading">
       <div><h1>Dokumente &amp; Wissen</h1><p>Freigegebene Teilungserklärungsdaten mit nachvollziehbaren Quellen.</p></div>
-      <span className="knowledge-counts">{overview.documents.length} Dokumente · {rules.flatMap(([, topicRules]) => topicRules).length} Regeln</span>
+      <span className="knowledge-counts">{countOf(overview.documents.length, "Dokument", "Dokumente")} · {countOf(rules.flatMap(([, topicRules]) => topicRules).length, "Regel", "Regeln")}</span>
     </div>
     <PropertyDocuments documents={overview.documents} relations={overview.document_relations} />
 

@@ -1008,8 +1008,8 @@ class TestDunningAPI:
         if dated:
             assert 'Fällig am 03.07.2026' in html
         else:
-            # Fingerprint of the pre-date-rendering template, including an old dated levy.
-            assert sha256(html.encode()).hexdigest() == 'dc4f5138fea695bd60344a59af98be9defbe8edcc32227a47e5591126975b112'
+            # Fingerprint of the pre-date-rendering template, including an old dated levy; spelled with umlauts since #637.
+            assert sha256(html.encode()).hexdigest() == '4522f79c7af80f12fb4a4d4a5ea9e92e5f8484ca4236a0483586584bd325d7ab'
 
     def test_owner_notice_omits_the_fallback_date_for_a_payment_without_a_period(self):
         from types import SimpleNamespace

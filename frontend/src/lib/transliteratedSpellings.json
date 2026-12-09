@@ -1,0 +1,14 @@
+[
+  "Eigentuemer", "(?<=[a-zäöü])eigentuemer", "koennen", "Flaeche", "(?<=[a-zäöü])flaeche", "Ruecklage",
+  "(?<=[a-zäöü])ruecklage", "Durchfuehrung", "[Dd]urchgefuehrt", "[Uu]nveraender", "[Mm]oeglich", "Beschluesse",
+  "[Gg]eaendert", "aenderbar", "Aenderung", "geloescht", "[Ll]oeschen", "hinzufuegen", "hinzugefuegt",
+  "[Uu]ebernommen", "[Uu]ebernehm", "Uebersicht", "Ueberschneidung", "\\b[Ff]uer\\b", "[Ww]aehlen", "Empfaenger",
+  "Groesse", "Verknuepf", "Pruef", "\\bpruefen\\b", "Integritaet", "noetig", "[Bb]estaetig", "[Uu]mlagefaeh",
+  "Mietvertraege", "Betraege", "Rueckstaend", "Rueckstand", "Eintraege", "Umlageschluessel", "Schluessel",
+  "(?<=[a-zäöü])schluessel", "Ausserordentlich", "ausserordentlich", "schliessen", "Strasse", "Gebuehr",
+  "zusaetzlich", "fuehren", "Aendern", "Vorgaengerversion", "ergaenzen", "[Uu]eberfaellig", "Gueltig",
+  "Faelligkeit", "[Uu]eberweis", "[Vv]ollstaendig", "aufgefuehrt", "Maerz", "Zufuehr", "(?<=[a-zäöü])zufuehr",
+  "Vermoegen", "(?<=[a-zäöü])vermoegen", "Vorschuess", "(?<=[a-zäöü])vorschuess", "kaufmaennisch", "Gebaeude",
+  "[Aa]bzueglich", "[Zz]uzueglich", "Zurueck", "zurueck(?!setzen)", "erhaelt", "[Ff]ruehest", "unterjaehrig",
+  "[Vv]orlaeufig"
+]

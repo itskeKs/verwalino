@@ -242,7 +242,7 @@ it("keeps outgoing refund and reserve assignment available when choosing payment
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
   const mode = await screen.findByLabelText("Zuordnen als");
   fireEvent.change(mode, { target: { value: "payment" } });
-  expect(await screen.findByLabelText("Zahlungsart")).toBeInTheDocument();
+  expect(await screen.findByLabelText("Zahlungstyp")).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "Rücklagenentnahme" })).toBeInTheDocument();
 });
 
@@ -407,7 +407,7 @@ it("ermöglicht manuelle Miet- und Eigentümerziele ohne Vorschlag nur im Bankob
   fireEvent.change(lease, { target: { value: "lease" } });
   fireEvent.change(screen.getByLabelText("Betrag (EUR)"), { target: { value: "700,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Zeile hinzufügen" }));
-  fireEvent.change(screen.getAllByLabelText("Zahlungsart")[1], { target: { value: "HAUSGELD_VORSCHUSS" } });
+  fireEvent.change(screen.getAllByLabelText("Zahlungstyp")[1], { target: { value: "HAUSGELD_VORSCHUSS" } });
   fireEvent.change(screen.getByLabelText("Eigentümer"), { target: { value: "owner" } });
   fireEvent.change(screen.getAllByLabelText("Betrag (EUR)")[1], { target: { value: "150,00" } });
   fireEvent.click(screen.getByRole("button", { name: "Zuordnung buchen" }));
@@ -507,7 +507,7 @@ it("retains an invalid deposit amount and then books the grouped amount to the s
   const fetchMock = assignmentSetup({ ...warm, amount: "2250.00", suggestions: [] });
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
   await screen.findByRole("option", { name: /Anna Muster.*01\.01\.2025/ });
-  fireEvent.change(screen.getByLabelText("Zahlungsart"), { target: { value: "KAUTION" } });
+  fireEvent.change(screen.getByLabelText("Zahlungstyp"), { target: { value: "KAUTION" } });
   fireEvent.change(screen.getByLabelText("Mietvertrag"), { target: { value: "lease" } });
   const amount = screen.getByLabelText("Betrag (EUR)");
   const book = screen.getByRole("button", { name: "Zuordnung buchen" });
@@ -609,7 +609,7 @@ it("lädt bei Alle explizit status=ALL und zeigt NEU, Zugeordnet und Ignoriert o
   expect(new URL(fetchMock.mock.calls.filter(([url]) => isTransactionList(url)).at(-1)![0], "http://test").searchParams.get("status")).toBe("NEU");
 });
 
-it.each(["Mietvertrag", "Zahlungsart"])("beschriftet beide Split-Comboboxen exakt mit %s ohne Optionstexte", async label => {
+it.each(["Mietvertrag", "Zahlungstyp"])("beschriftet beide Split-Comboboxen exakt mit %s ohne Optionstexte", async label => {
   assignmentSetup();
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
   await screen.findAllByRole("option", { name: /Anna Muster.*01\.01\.2025/ });
@@ -640,7 +640,7 @@ it("nennt die Einheiten eines Eigentümers nur nach den gültigen Eigentümerzei
   try {
     assignmentSetup({ ...warm, suggestions: [] });
     fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
-    fireEvent.change(await screen.findByLabelText("Zahlungsart"), { target: { value: "HAUSGELD_VORSCHUSS" } });
+    fireEvent.change(await screen.findByLabelText("Zahlungstyp"), { target: { value: "HAUSGELD_VORSCHUSS" } });
     const select = await screen.findByLabelText("Eigentümer");
     await within(select).findByRole("option", { name: /Anna Muster/ });
     expect(within(select).getAllByRole("option").map(option => option.textContent)).toEqual(["Eigentümer wählen", "Anna Muster · Einheit 1"]);
@@ -651,7 +651,7 @@ it("nennt die Einheiten eines Eigentümers nur nach den gültigen Eigentümerzei
 
 async function splitIntoOwnerLine() {
   fireEvent.click(await screen.findByRole("button", { name: "Aufteilen" }));
-  fireEvent.change(await screen.findByLabelText("Zahlungsart"), { target: { value: "HAUSGELD_VORSCHUSS" } });
+  fireEvent.change(await screen.findByLabelText("Zahlungstyp"), { target: { value: "HAUSGELD_VORSCHUSS" } });
   const owner = await screen.findByLabelText("Eigentümer");
   await within(owner).findByRole("option", { name: /Anna Muster/ });
   fireEvent.change(owner, { target: { value: "owner" } });
@@ -724,7 +724,7 @@ it('keeps a reserve payout without evidence as a draft and explains the next ste
   await screen.findByText('Heizung');
   fireEvent.click(screen.getByRole('button', { name: /Aufteilen/ }));
   fireEvent.change(await screen.findByLabelText('Zuordnen als'), { target: { value: 'payment' } });
-  fireEvent.change(await screen.findByLabelText('Zahlungsart'), { target: { value: 'RUECKLAGENENTNAHME' } });
+  fireEvent.change(await screen.findByLabelText('Zahlungstyp'), { target: { value: 'RUECKLAGENENTNAHME' } });
   fireEvent.change(screen.getByLabelText('Betrag (EUR)'), { target: { value: '200,01' } });
   expect(screen.queryByLabelText('Mietvertrag')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Eigentümer')).not.toBeInTheDocument();

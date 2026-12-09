@@ -125,6 +125,19 @@ it('shows the unit an owner payment names next to the owner', async () => {
   expect(counterparty).toHaveTextContent('Einheit: 2');
 });
 
+it.each([
+  ['storniert', { id: 'original', reversed_by_id: 'storno', status: 'booked' }, 'Diese Zahlung wurde storniert.', 'Stornobuchung anzeigen', '/zahlungen/storno'],
+  ['ein Storno', { id: 'storno', reverses_id: 'original', is_storno: true, status: 'booked' }, 'Dies ist eine Stornobuchung (Gegenbuchung).', 'Originalbuchung anzeigen', '/zahlungen/original'],
+])('says in a sentence that a payment is %s and puts the link beside it', async (_name, extra, sentence, linkText, href) => {
+  const payment = { property_id: 'property', bank_account_id: 'bank', payment_type: 'KALTMIETE', amount: '40.00', direction: 'IN', value_date: '2026-03-02', ...extra };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === `/api/payments/${payment.id}` ? payment : [])));
+  render(<MemoryRouter initialEntries={[`/zahlungen/${payment.id}`]}><Routes><Route path="/zahlungen/:paymentId" element={<PaymentDetailPage />} /></Routes></MemoryRouter>);
+  const link = await screen.findByRole('link', { name: linkText });
+  expect(link).toHaveAttribute('href', href);
+  expect(link.parentElement).toHaveTextContent(`${sentence} ${linkText}`);
+  expect(link.parentElement?.textContent).not.toMatch(/ zu\s*$| durch\s*$/);
+});
+
 it('shows no unit for a payment that names none', async () => {
   const payment = { id: 'plain', property_id: 'property', bank_account_id: 'bank', payment_type: 'HAUSGELD_VORSCHUSS',
     amount: '40.00', direction: 'IN', value_date: '2026-03-02', status: 'booked', owner_profile_id: 'owner', unit_id: null };

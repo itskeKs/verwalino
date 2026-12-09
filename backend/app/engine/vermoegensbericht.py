@@ -56,7 +56,7 @@ def build_vermoegensbericht(inp: VermoegensberichtInput) -> AssetReportResult:
     lines.append(
         AssetReportLine(
             line_type="RESERVE_OPENING",
-            label="Erhaltungsruecklage Anfangsbestand",
+            label="Erhaltungsrücklage Anfangsbestand",
             amount=opening,
             sort_order=sort_order,
             is_manual=False,
@@ -76,18 +76,18 @@ def build_vermoegensbericht(inp: VermoegensberichtInput) -> AssetReportResult:
     lines.append(
         AssetReportLine(
             line_type="RESERVE_CONTRIBUTION",
-            label="Zufuehrung Erhaltungsruecklage",
+            label="Zuführung Erhaltungsrücklage",
             amount=contributions,
             sort_order=sort_order,
             is_manual=False,
-            note="Summe der Zufuehrungen im Zeitraum",
+            note="Summe der Zuführungen im Zeitraum",
         )
     )
     sort_order += 1
     lines.append(
         AssetReportLine(
             line_type="RESERVE_WITHDRAWAL",
-            label="Entnahme Erhaltungsruecklage",
+            label="Entnahme Erhaltungsrücklage",
             amount=withdrawals,
             sort_order=sort_order,
             is_manual=False,
@@ -98,7 +98,7 @@ def build_vermoegensbericht(inp: VermoegensberichtInput) -> AssetReportResult:
     lines.append(
         AssetReportLine(
             line_type="RESERVE_CLOSING",
-            label="Erhaltungsruecklage Endbestand",
+            label="Erhaltungsrücklage Endbestand",
             amount=closing,
             sort_order=sort_order,
             is_manual=False,

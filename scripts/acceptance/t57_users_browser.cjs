@@ -269,7 +269,7 @@ async function login(state, who, secret, status = 200) {
     assert.equal(user.email, email); assert.equal(user.display_name, displayName);
     assert.deepEqual(sorted(await read('/api/users')), sorted([...existingUsers, user]), 'Only synthetic user added');
     await navigate(admin, '/objekte'); await button(page, '+ Neues Objekt').click();
-    for (const [label, value] of [['Name *', propertyName], ['Strasse', 'Synthetischer Benutzerweg 57'], ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
+    for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Benutzerweg 57'], ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
     await selectId(page, 'Verwaltungsart *', 'MIET');
     await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
     await field(page, 'Begründung der Freigabe').fill(reason);
@@ -282,7 +282,7 @@ async function login(state, who, secret, status = 200) {
     assert.ok(property.id);
     const propertyPath = `/objekte/${property.id}`;
     await navigate(admin, propertyPath); await button(page, '+ Neue Einheit').click();
-    await field(page, 'Nummer *').fill(unitName); await field(page, 'Flaeche (m2)').fill('70.00');
+    await field(page, 'Nummer *').fill(unitName); await field(page, 'Fläche (m²)').fill('70.00');
     const unit = await uiWrite(admin, 'POST', '/api/units', { property_id: property.id, number: unitName,
       location: '', usage_type: 'WOHNUNG', area: '70.00' }, () => button(page, 'Speichern').click(), 201);
     assert.ok(unit.id); assert.equal(unit.area, '70.00', 'Typed decimal must exactly match canonical GET');
@@ -336,7 +336,7 @@ async function login(state, who, secret, status = 200) {
       await row.waitFor();
       await eventually(async () => {
         assert.equal(await row.getByRole('cell', { name: active ? 'Aktiv' : 'Deaktiviert', exact: true }).count(), 1);
-        assert.equal(await row.getByRole('cell', { name: role === 'READ_ONLY' ? 'Lesender Benutzer' : 'Sachbearbeiter', exact: true }).count(), 1);
+        assert.equal(await row.getByRole('cell', { name: role === 'READ_ONLY' ? 'Lesender Benutzer' : 'Sachbearbeiter:in', exact: true }).count(), 1);
       });
       return row;
     }
@@ -377,7 +377,7 @@ async function login(state, who, secret, status = 200) {
       } finally { tab.off('framenavigated', onFrame); tab.off('request', onRequest); }
       assert.equal(session.user_id, user.id); assert.equal(session.role, 'READ_ONLY'); assert.deepEqual(loadedUnit, unit);
       await tab.getByRole('heading', { name: `Einheit ${unitName}`, exact: true }).waitFor();
-      for (const text of ['Keine Eigentumshistorie vorhanden.', 'Keine Mietvertraege vorhanden.']) await tab.getByText(text, { exact: true }).waitFor();
+      for (const text of ['Keine Eigentumshistorie vorhanden.', 'Keine Mietverträge vorhanden.']) await tab.getByText(text, { exact: true }).waitFor();
       await tab.getByRole('heading', { name: 'Zähler', exact: true }).waitFor();
       assert.equal(await tab.getByRole('alert').count(), 0, 'Read succeeded, not a denied/error substitute');
       for (const action of ['+ Mietvertrag', '+ Eigentum', 'Einheit löschen', 'Zähler anlegen']) {

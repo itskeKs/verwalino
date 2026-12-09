@@ -98,7 +98,7 @@ it.each([['/objekte/property', 'Objekt löschen', 'Objektübersicht', '/api/prop
 it("deletes the explicitly identified ended lease and reloads history", async () => {
   leases = [lease]; fetchMock.mockImplementation(async () => { leases = []; return new Response(null, { status: 204 }); });
   show(); const dialog = await open("Mietvertrag löschen"); expect(dialog).toHaveTextContent("lease"); expect(dialog).toHaveTextContent("01.01.2025");
-  confirm(); expect(await screen.findByText("Keine Mietvertraege vorhanden.")).toBeVisible(); expect(fetchMock.mock.calls[0][0]).toBe("/api/leases/lease");
+  confirm(); expect(await screen.findByText("Keine Mietverträge vorhanden.")).toBeVisible(); expect(fetchMock.mock.calls[0][0]).toBe("/api/leases/lease");
 });
 it.each(['/objekte/property', '/objekte/property/einheiten/unit', '/personen/person'])("hides new deletion controls for READ_ONLY at %s", async path => {
   leases = [lease]; show(path, "READ_ONLY"); await screen.findByRole("heading", { level: 1 });

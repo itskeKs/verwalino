@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centsFromDecimal, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatIban, formatMoney, formatPercent, shown } from "./format";
+import { centsFromDecimal, countOf, formatDate, formatDateTime, formatDecimalMoney, formatElapsed, formatIban, formatMoney, formatPercent, shown } from "./format";
 
 describe("formatMoney", () => {
   it("groups thousands with a dot and suffixes the euro sign", () => {
@@ -142,5 +142,11 @@ describe("formatElapsed", () => {
   it("never shows a negative or fractional time", () => {
     expect(formatElapsed(-4)).toBe("0 s");
     expect(formatElapsed(59.9)).toBe("59 s");
+  });
+});
+
+describe("countOf", () => {
+  it.each([[0, "0 Kontakte"], [1, "1 Kontakt"], [2, "2 Kontakte"]])("writes %i with its noun in the right number", (count, shown) => {
+    expect(countOf(count, "Kontakt", "Kontakte")).toBe(shown);
   });
 });

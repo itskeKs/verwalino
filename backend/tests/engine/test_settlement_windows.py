@@ -524,6 +524,8 @@ def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
     cent and three remainders tie exactly at 1/3 of a cent. ADR-0005 gives the cent to the larger exact share, then the
     earlier cell: the first tenant 1,024.44 (was 1,024.43), the second tenant of the next unit 595.01 (was 595.02),
     where rounding noise in the time factor had decided the tie. The sum is the same.
+    Since #637 the note of a credit balance reads „Guthaben (Mieter erhält zurück)“: 7 of the 963 records carry it, and
+    with the former ASCII note the engine reproduces the digest of #1265 (497e1222...), so that spelling is the only difference.
     """
     import hashlib
     import json
@@ -533,7 +535,7 @@ def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
     assert len(records) == 963
     assert (
         hashlib.sha256(json.dumps(records).encode()).hexdigest()
-        == "497e122268665caea1efff73bbafc8b69b4269a5cd776bd4118cfc7cf6177220"
+        == "37fd34502e75c10acc68ca5bc91631c71c7bfabcd0e97f816e48b4dcd85ef10e"
     )
 
 

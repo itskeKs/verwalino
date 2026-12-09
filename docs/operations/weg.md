@@ -6,10 +6,10 @@ Special levies and PDF invitations to owners' meetings.
 
 The Wirtschaftsplan and the annual settlement need an owner of every unit with a MEA on the first day of
 the plan; without one „Berechnen“ stops. The assignment is a row of the unit's ownership history
-(„Eigentuemer-Historie“, „+ Eigentum“ on the unit page, with „Gültig ab“ and „MEA-Anteil“). Three entries
+(„Eigentümer-Historie“, „+ Eigentum“ on the unit page, with „Gültig ab“ and „MEA-Anteil“). Three entries
 lead to that one form; none of them writes anything itself:
 
-- **Person page.** A person marked with „Als Eigentuemer kennzeichnen“ gets the card „Eigentümer von
+- **Person page.** A person marked with „Als Eigentümer kennzeichnen“ gets the card „Eigentümer von
   Einheiten“. It lists the units the person owns (ownership rows of the person's owner profiles, corrected
   ones left out) with „Von“, „Bis“ and „MEA-Anteil“, or says „Für Sie ist keine Einheit sichtbar, die dieser
   Person als Eigentümer zugeordnet ist.“ (only rows the viewer may read are listed, so this is not a statement
@@ -428,7 +428,7 @@ to correct the shares with „Korrigieren“ in the unit's Eigentümer-Historie;
 again from the current history, so shares changed after the last „Berechnen“ are caught there too.
 A plan that was finalized earlier stays as it is.
 
-A share or start date typed wrongly is corrected in the unit's „Eigentuemer-Historie“: „Korrigieren“
+A share or start date typed wrongly is corrected in the unit's „Eigentümer-Historie“: „Korrigieren“
 on the row opens „Eintrag korrigieren“ with the start date and the „MEA-Anteil“; saving marks the old
 entry „Korrigiert“ (with who corrected it and when) and adds the corrected entry in its place.
 The old entry stays visible but no calculation reads it any more; settlements and plans that are

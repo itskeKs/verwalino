@@ -158,7 +158,7 @@ let browser;
     await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
     await page.goto(`${base}/objekte`); await button(page, '+ Neues Objekt').click();
     await field(page, 'Name *').fill(propertyName); await selectId(page, 'Verwaltungsart *', 'WEG');
-    for (const [label, value] of [['Strasse', 'Synthetischer Planweg 54'], ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
+    for (const [label, value] of [['Straße', 'Synthetischer Planweg 54'], ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
     await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
     await field(page, 'Begründung der Freigabe').fill('T54 ausdrücklicher synthetischer Quelldatenzugriff');
     const property = await uiWrite('POST', '/api/properties', () => button(page, 'Speichern').click(), 201, request => {
@@ -250,7 +250,7 @@ let browser;
         source_document_id: document.id };
       const draft = await uiWrite('POST', '/api/cost-entries', () => button(page, 'Entwurf erstellen').click(), 201, bodyIs(costBody));
       await page.waitForURL(`${base}/kosten/${draft.id}`);
-      const confirmed = await uiWrite('POST', `/api/cost-entries/${draft.id}/confirm`, () => button(page, 'Bestaetigen').click(), 200,
+      const confirmed = await uiWrite('POST', `/api/cost-entries/${draft.id}/confirm`, () => button(page, 'Bestätigen').click(), 200,
         request => assert.ok(!request.postData(), 'Confirm has no body'));
       assert.equal(confirmed.status, 'confirmed'); assert.equal(confirmed.cost_category_id, cat.id);
       assert.equal(confirmed.property_id, property.id); // CostEntryOut intentionally omits accounting_scope_id.
