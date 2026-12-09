@@ -1581,9 +1581,9 @@ def plan_advances_of_the_co_owners(world, co_owned):
                         co_owned['owners']['Carla']: '250.00'}
 
 
-@then('the plan records the plan engine version m4.2.0')
+@then('the plan records the plan engine version m4.3.0')
 def plan_engine_version(co_owned):
-    assert co_owned['planned']['engine_version'] == 'm4.2.0'
+    assert co_owned['planned']['engine_version'] == 'm4.3.0'
 
 
 @then('the Wirtschaftsplan shows no amounts, also when it is opened again')

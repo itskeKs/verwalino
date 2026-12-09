@@ -759,7 +759,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   refuses nothing. A late split row (dated the end of an earlier period) is attributed to the late payments of that owner and
   period its ledger listed; it is part of the `out` of a unit when its statement itself counted a half of the unit whose
   target is its own period (a transition year, which booked it for what it took back), and is not read otherwise (the reserve
-  ledger books its counter-entry, below). A Storno that an older statement took back in cash only, floored by its cover (the
+  ledger books its counter-entry, below). Only a statement whose record holds entries that all carry an `out` froze its parts and
+  is read by its record alone; a record without entries froze nothing and is read like an older statement, through its ledger
+  (its late rows, its split). A Storno that an older statement took back in cash only, floored by its cover (the
   pair nets in cash and not in `paid`; both halves held by older statements, the take-back the owner's only share in its
   statement), gets a `taken_back` entry with `cash` 0 and the negated parts in the first period from the Storno's booking day
   whose root does not exist yet or froze its parts (so a further correction of that statement takes it back again): 2025
@@ -1156,6 +1158,26 @@ of the selected one.
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
 `draft → finalize → finalized` (immutable, ADR-0003). Correction = new `WEG_JAHRESABRECHNUNG` run (`superseded_by_id`). `finalize` is **a single atomic transaction** (final engine calculation → freeze expected advance payments → `snapshot_payload` → `snapshot_sha256` → (re)write `settlement_line` → `status='finalized'`/`finalized_at/by` → `audit_event`). This is the **same** `SettlementService.finalize` structure as in M3, only with the WEG compute. Determinism/hash stability as in M3 (ADR-0005).
+
+
+**A correction plan starts as the plan it corrects (#1076).** `POST /api/economic-plans/{id}/correction`
+(`EconomicPlanService.create_correction_run`) creates the draft with the header of the finalized plan (property,
+mandate, period, due day, reserve) and, in the same transaction, a copy of every `economic_plan_line` of it: all
+columns but the id, the plan and the creation time, in the same `sort_order`. The draft therefore shows the same
+positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails leaves no draft and no
+`superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan was calculated from:
+the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses already), the
+`planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
+(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
+A plan that was frozen without such a data basis gets the lines and no inputs. The data basis is not copied: the draft
+needs its own „Datengrundlage bestätigen“, and „Berechnen“ and „Finalisieren“ calculate the lines again from the inputs,
+so a changed ownership history shows in the corrected plan, not in the advances that the draft carried over. The plan it
+corrects changes in one column, `superseded_by_id` (ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay,
+also after the correction is finalized. A draft charges no Soll whatever lines it holds: only a finalized plan has one
+(`PaymentService.unit_account`). Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner:
+4 × 208,34 € and 8 × 208,33 € a month); the correction draft shows the same three; the first changed to 1.250,00 € and
+finalized gives 2.550,00 € (12 × 212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“.
+No migration, no new column or field; the response of the route lists the copied lines.
 
 ---
 
@@ -1658,8 +1680,10 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
 - „Finalisieren“ does not rely on the stored result: it loads the current ownership history and runs
   the same engine (`EconomicPlanService.finalize` -> `_compute_engine`), so shares that were
   changed or corrected after the last „Berechnen“ are refused there, and nothing is frozen.
-- The plan engine version is `m4.2.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
-  draft recomputed under `m4.2.0` can be refused where `m4.1.0` normalised the shares.
+- The plan engine version is `m4.3.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
+  draft recomputed under `m4.2.0` or later can be refused where `m4.1.0` normalised the shares. `m4.3.0`
+  changes no figure: it only marks the plans whose PDF sentence under the owner table names an uneven
+  installment split (§5.3a, #978).
 
 ### 5.2 Outputs (SDD §10)
 
@@ -1737,8 +1761,28 @@ from the plan's first calendar month, where a run of equal installments is one e
 Nothing stored changes: the lines, `monthly_amount`, the frozen snapshot and its SHA-256 stay as they
 are. The PDF is rendered on demand from the stored lines (it is not stored as a file), so a finalized
 plan downloaded again shows the installments; a PDF that was handed out earlier is not touched. The
-sentence under the table ("… gleiche Monatsraten …") is unchanged except for the advance it names
-(next paragraph).
+sentence under the table is described next; the advance it names follows the next paragraph.
+
+**The sentence under the owner table names an uneven split (#978).** It used to say "… gleiche
+Monatsraten umgelegt …" whatever the installments were. It still says that when every installment of
+every owner in the copy is equal (1.200,00 € is 12 × 100,00 €; so is a plan with nothing to pay). When
+an owner's installments are not equal it says that the plan is split into `n` installments
+(`n = plan_instalment_count`, the number of the column) and that, where the advance does not divide
+without a remainder of cents, the installments differ by one cent and the first months carry the extra
+cent, followed by one entry per owner with an uneven split, in table order, with the figures of that
+owner's table cell and an „ / “ between the runs: „Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR
+(Mai–Dez)“. The installments are those of the column (`_installment_runs` in
+`services/wirtschaftsplan_pdf.py`, the split the ledger charges), never a second computation. A credit
+carries its spare cents last (-83,33 € for eight months, -83,34 € for four); then the sentence names
+the months of the larger amount instead of „die ersten Monate“. A copy addressed to one owner lists
+only that owner.
+
+The new sentence applies to plans whose snapshot froze plan engine `m4.3.0` or later
+(`snapshot_payload.engine_version`, set when the plan is finalized, not the column of the draft). A plan
+finalized under an earlier engine renders its old sentence byte for byte, also with uneven installments:
+`test_a_plan_finalized_before_the_change_renders_its_old_html_byte_for_byte` pins the digest of its HTML.
+The PDF is rendered from the stored plan on every download (`GET /api/economic-plans/{id}/pdf`), so
+no stored document changes.
 
 **Headings of a plan shorter than a year (#751).** „Jahr“ names the amounts of a twelve-month plan
 only. Page (advance column) and PDF (plan-amount and advance columns, and the sentence under the
@@ -1885,7 +1929,7 @@ files are never rewritten for this wording change.
 Formal WEG requirements (SDD §11): property + settlement period; owner + unit(s); **total costs per cost category** (property-wide); **applied key** per item; owner's **MEA share** per cost category; **separate subtotals** allocable/non-allocable/reserve; **expected advance payments** (plan); **settlement balance** (additional payment/credit, resolution-relevant, highlighted); **reserve development**; snapshot checksum/engine version (as in M3). Note that the subject of the resolution is the settlement balance (WEMoG).
 
 ### 8.2 Economic Plan
-Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10). The plan-amount and advance headings follow the plan period (§5.3a).
+Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a, which the sentence under the table names as well, #978); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10). The plan-amount and advance headings follow the plan period (§5.3a).
 
 ### 8.3 Asset Report
 Status of the maintenance reserve (with development); bank account balances (key date); receivables/liabilities (manual, with origin note, §6.4); key date = `period_end`. **Clearly marked note** on which values are manual administrator statements (no automatic derivation from bookings) — transparency instead of feigned correctness.

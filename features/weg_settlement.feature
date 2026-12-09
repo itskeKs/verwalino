@@ -269,7 +269,7 @@ Feature: WEG settlement and the owner's Hausgeld balance
     When I correct Carla's share of unit 2 to 50
     And I compute the Wirtschaftsplan of the co-owned units
     Then Anna's yearly Hausgeld is 500 euros and Bernd's and Carla's are 250 euros each
-    And the plan records the plan engine version m4.2.0
+    And the plan records the plan engine version m4.3.0
 
   Scenario: A calculated Wirtschaftsplan is not finalized once the co-owner shares were changed after the calculation
     Given Anna owns unit 1 alone and Bernd and Carla own unit 2 with shares of 50 and 50, both units of 500 MEA with a draft Wirtschaftsplan of 1000 euros

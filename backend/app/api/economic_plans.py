@@ -367,7 +367,8 @@ async def create_plan_correction(
 ):
     svc = EconomicPlanService(db, auth.organization_id, auth.user_id, session_version=auth.session_version)
     plan = await svc.create_correction_run(plan_id)
-    return _plan_out(plan, [])
+    lines = await EconomicPlanLineRepository(db, auth.organization_id).list_for_plan(plan.id)
+    return _plan_out(plan, list(lines))
 
 
 @router.get("/{plan_id}/hausgeld-booking", response_model=list[HausgeldRowOut])
