@@ -20,14 +20,14 @@ DESKTOP, PHONE = {"width": 1280, "height": 900}, {"width": 360, "height": 800}
 HEADING = "Neue Version hochladen"
 
 
-async def _capture(browser_world, name: str, *, card: bool):
+async def _capture(browser_world, name: str | None, *, card: bool):
     """With ``VERWALINO_CAPTURE_DESIGN=1``: the receipt page at both widths for the PR and DESIGN.md.
 
     The files are ``docs/assets/design/receipt-version/<name>-<state>-<width>.png``; ``VERWALINO_CAPTURE_STATE`` names the
     state (``after`` unless a run on the previous frontend says ``before``). ``card`` limits the picture to the card
     „Neue Version hochladen“; otherwise it is the whole page. A previous frontend is captured as well.
     """
-    if os.environ.get("VERWALINO_CAPTURE_DESIGN") != "1":
+    if name is None or os.environ.get("VERWALINO_CAPTURE_DESIGN") != "1":
         return
     page = browser_world.page
     directory = ROOT / "docs/assets/design/receipt-version"
@@ -44,8 +44,10 @@ async def _capture(browser_world, name: str, *, card: bool):
     await page.set_viewport_size(DESKTOP)
 
 
-def _shot(world, name: str) -> str:
-    """The picture name: the scenario with a confirmed first correction has pictures of its own."""
+def _shot(world, name: str) -> str | None:
+    """The picture name: the scenario with a confirmed first correction has pictures of its own; a scenario that only sets up has none."""
+    if "quiet" in world.data:
+        return None
     return f"two-corrections-{name}" if "last_correction" in world.data else name
 
 
@@ -84,6 +86,7 @@ def confirmed_cost_with_receipt(world, seed_data, amount):
 
 
 @when("the manager opens the receipt")
+@when("the manager opens the first version of the receipt")
 @browser_step
 async def open_receipt(browser_world):
     await _open_receipt(browser_world)
@@ -129,6 +132,103 @@ async def another_correction_first(browser_world):
     await expect(button(card, "Version erstellen")).to_have_count(0)
 
 
+@when("the manager rejects the correction of the cost item")
+def reject_correction(world):
+    answer = world.act("POST", f"/api/cost-entries/{world.data['correction']['id']}/reject")
+    assert answer.status_code == 200, world.describe_response()
+    world.data["quiet"] = True
+
+
+@then("the page says in German that the last correction was rejected and a new one is needed first")
+@browser_step
+async def rejected_correction_first(browser_world):
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "last-rejected", card=True)
+    await expect(card).to_contain_text("Die letzte Korrektur der Kostenposition dieses Belegs wurde verworfen")
+    await expect(card).to_contain_text("Zuerst muss eine neue Korrektur erstellt werden")
+    await expect(card.get_by_role("link", name="Neue Korrektur der Kostenposition erstellen")).to_have_attribute(
+        "href", f"/kosten/{browser_world.world.data['correction']['id']}")
+    await expect(button(card, "Version erstellen")).to_have_count(0)
+    await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(0)
+
+
+@when("a receipt of its own is attached to that correction")
+def attach_own_receipt(world):
+    # An open correction takes a receipt of its own at upload (a draft needs one to be confirmed); the first receipt stays on the original.
+    answer = world.act("POST", "/api/invoice-documents/upload", data={"cost_entry_id": world.data["correction"]["id"]},
+                       files={"file": ("anderer-beleg.pdf", make_text_pdf("Anderer Beleg"), "application/pdf")})
+    assert answer.status_code == 201, world.describe_response()
+    world.data["other_receipt"] = answer.json()
+
+
+@then("the page says in German that the correction has a receipt of its own and offers no upload")
+@browser_step
+async def correction_has_receipt(browser_world):
+    world = browser_world.world
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "own-receipt", card=True)
+    await expect(card).to_contain_text("An der Korrektur der Kostenposition hängt bereits ein anderer Beleg")
+    await expect(card.get_by_role("link", name="Zum anderen Beleg")).to_have_attribute("href", f"/belege/{world.data['other_receipt']['id']}")
+    await expect(button(card, "Version erstellen")).to_have_count(0)
+    await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(0)
+
+
+@when("the manager follows the link to the other receipt")
+@browser_step
+async def follow_other_receipt(browser_world):
+    page = browser_world.page
+    await _version_card(page).get_by_role("link", name="Zum anderen Beleg").click()
+    await expect(page.get_by_role("heading", name="Beleg: anderer-beleg.pdf")).to_be_visible()
+
+
+@then("the page of the other receipt offers the upload of a new version")
+@browser_step
+async def other_receipt_takes_upload(browser_world):
+    card = _version_card(browser_world.page)
+    await expect(card).to_contain_text("Die bestehende Version bleibt erhalten")
+    await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(1)
+    await expect(button(card, "Version erstellen")).to_have_count(1)
+
+
+@then("the correction lists only its own receipt")
+@browser_step
+async def correction_lists_own_receipt(browser_world):
+    assert await _linked_receipts(browser_world, browser_world.world.data["correction"]["id"]) == [["anderer-beleg.pdf", "v1", "active"]]
+
+
+@then("the confirmed cost item still lists its receipt as the active first version")
+@browser_step
+async def original_keeps_active_receipt(browser_world):
+    assert await _linked_receipts(browser_world, browser_world.world.data["cost"]["id"]) == [["rechnung-v1.pdf", "v1", "active"]]
+
+
+@then("the page says in German that this version was replaced and links the current version")
+@browser_step
+async def replaced_version(browser_world):
+    world = browser_world.world
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "replaced", card=True)
+    await expect(card).to_contain_text("Diese Version des Belegs wurde ersetzt")
+    await expect(card.get_by_role("link", name="Zur aktuellen Version")).to_have_attribute("href", f"/belege/{world.data['new_version']['id']}")
+    await expect(button(card, "Version erstellen")).to_have_count(0)
+    await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(0)
+
+
+@when("the manager presses the upload button without choosing a file")
+@browser_step
+async def press_upload_without_file(browser_world):
+    await button(_version_card(browser_world.page), "Version erstellen").click()
+
+
+@then("the card asks in German for the file of the new version")
+@browser_step
+async def asks_for_file(browser_world):
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "no-file", card=True)
+    await expect(card.get_by_role("alert")).to_have_text("Bitte zuerst die Datei der neuen Version auswählen.")
+    await expect(button(card, "Version erstellen")).to_be_enabled()
+
+
 @when(parsers.parse("the manager creates a correction of the last correction over {amount:d} euro"))
 def create_correction_of_correction(world, amount):
     answer = world.act("POST", f"/api/cost-entries/{world.data['open_correction']['id']}/correction", json={"gross_amount": f"{amount}.00"})
@@ -139,6 +239,18 @@ def create_correction_of_correction(world, amount):
 @when("the manager uploads a new version on the receipt page")
 @browser_step
 async def upload_new_version(browser_world):
+    await _upload_new_version(browser_world)
+
+
+@when("the manager replaces the first version by uploading a new one")
+@browser_step
+async def replace_first_version(browser_world):
+    # Set-up of a scenario about the replaced version: the pictures of the upload are those of the scenarios above.
+    browser_world.world.data["quiet"] = True
+    await _upload_new_version(browser_world)
+
+
+async def _upload_new_version(browser_world):
     world, page = browser_world.world, browser_world.page
     await _open_receipt(browser_world)
     card = _version_card(page)
@@ -180,6 +292,8 @@ async def correction_lists_new_version(browser_world):
 
 
 @then("the confirmed correction lists no receipt")
+@then("the rejected correction lists no receipt")
+@then("the correction lists no receipt")
 def confirmed_correction_lists_none(world):
     answer = world.look(world.actor, f"/api/invoice-documents?cost_entry_id={world.data['correction']['id']}")
     assert (answer.status_code, answer.json()) == (200, []), answer.text

@@ -3,7 +3,9 @@ Feature: A new receipt version for a confirmed cost item goes to its correction
   A confirmed cost item and its receipt are never changed in place. On the receipt the manager is told that a
   correction of the cost item is needed first. Once the correction exists, a new version of the receipt is attached
   to it, and the confirmed cost item keeps the first version. A correction can be confirmed while the receipt still
-  hangs on the original; the new version then goes past it to the open correction after it.
+  hangs on the original; the new version then goes past it to the open correction after it. Where no upload can
+  succeed, the page says why and what to do instead: after a rejected last correction, when the open correction
+  has a receipt of its own, and on a version that was replaced. A click without a chosen file asks for the file.
 
   Background:
     Given an administrator of "Verwaltung Alpha" is signed in
@@ -29,3 +31,38 @@ Feature: A new receipt version for a confirmed cost item goes to its correction
     And the confirmed correction lists no receipt
     And the confirmed cost item lists only the first version of the receipt
     And the confirmed cost item and its first version are unchanged
+
+  Scenario: The new version goes to the correction that follows a rejected one
+    When the manager creates a correction of the cost item over 283 euro
+    And the manager rejects the correction of the cost item
+    And the manager opens the receipt
+    Then the page says in German that the last correction was rejected and a new one is needed first
+    When the manager creates a correction of the last correction over 292 euro
+    And the manager uploads a new version on the receipt page
+    Then the open correction lists the new version of the receipt
+    And the rejected correction lists no receipt
+    And the confirmed cost item lists only the first version of the receipt
+    And the confirmed cost item and its first version are unchanged
+
+  Scenario: A correction with a receipt of its own cannot take the new version
+    When the manager creates a correction of the cost item over 283 euro
+    And a receipt of its own is attached to that correction
+    And the manager opens the receipt
+    Then the page says in German that the correction has a receipt of its own and offers no upload
+    When the manager follows the link to the other receipt
+    Then the page of the other receipt offers the upload of a new version
+    And the correction lists only its own receipt
+    And the confirmed cost item still lists its receipt as the active first version
+
+  Scenario: The replaced first version of the receipt offers no upload
+    When the manager creates a correction of the cost item over 283 euro
+    And the manager replaces the first version by uploading a new one
+    And the manager opens the first version of the receipt
+    Then the page says in German that this version was replaced and links the current version
+
+  Scenario: A click on the upload button without a chosen file asks for the file
+    When the manager creates a correction of the cost item over 283 euro
+    And the manager opens the receipt
+    And the manager presses the upload button without choosing a file
+    Then the card asks in German for the file of the new version
+    And the correction lists no receipt

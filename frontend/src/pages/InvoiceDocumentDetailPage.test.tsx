@@ -400,15 +400,18 @@ const refusal = { detail: { code: "cost_correction_required", message: "Die Kost
 
 /**
  * The receipt page of `doc-1`; `cost` is what the API answers for its cost item (null: the item cannot be read), `corrections`
- * the items after it in the chain (an item that is not listed cannot be read); the uploads and the requests are recorded.
+ * the items after it in the chain (an item that is not listed cannot be read), `receipts` the receipt versions that hang on
+ * a cost item by its id (an item that is not listed has none); the uploads and the requests are recorded.
  */
-function openReceipt(document: InvoiceDocument, cost: object | null, answer: () => Response = () => json(receiptOf("cost-2", { id: "doc-2", version: 2 }), 201), corrections: object[] = []) {
+function openReceipt(document: InvoiceDocument, cost: object | null, answer: () => Response = () => json(receiptOf("cost-2", { id: "doc-2", version: 2 }), 201), corrections: object[] = [],
+  receipts: Record<string, InvoiceDocument[]> = {}) {
   const uploads: FormData[] = [];
   const requested: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     requested.push(url);
     if (url === "/api/invoice-documents/doc-1/version") { uploads.push(init!.body as FormData); return answer(); }
     if (url === "/api/invoice-documents/doc-1") return json(document);
+    if (url.startsWith("/api/invoice-documents?cost_entry_id=")) return json(receipts[url.slice(url.indexOf("=") + 1)] ?? []);
     if (url.endsWith("/model-usage")) return json({ stages: [], total: null });
     if (url === "/api/cost-categories" || url === "/api/properties") return json([]);
     if (url.startsWith("/api/cost-entries/")) {
@@ -515,4 +518,97 @@ it("keeps the plain form when a correction of the chain cannot be read", async (
   fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
   await screen.findByText("Zweite Version geöffnet");
   expect(uploads[0].has("cost_entry_id")).toBe(false);
+});
+
+// ---- the card says what is true in every state of the chain, and a version that was replaced takes no upload (issue #947) ----
+
+const otherReceipt = (costId: string, over: object = {}) => receiptOf(costId, { id: "doc-9", chain_root_id: "doc-9", original_filename: "anderer-beleg.pdf", ...over });
+
+it.each([
+  ["a rejected correction", ["confirmed", "rejected"], "cost-2"],
+  ["a confirmed and a rejected correction", ["confirmed", "confirmed", "rejected"], "cost-3"],
+])("says that the last correction was rejected and a new one is needed first, and offers no upload, for %s", async (_name, states, last) => {
+  const [first, ...later] = chain(...states);
+  const { uploads } = openReceipt(receiptOf("cost-1"), first, undefined, later);
+  const card = await versionCard();
+  expect(await within(card).findByText(/Die letzte Korrektur der Kostenposition dieses Belegs wurde verworfen.*neue Korrektur erstellt werden/s)).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Neue Korrektur der Kostenposition erstellen" })).toHaveAttribute("href", `/kosten/${last}`);
+  expect(within(card).queryByText(/wird an die/)).not.toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Version erstellen" })).not.toBeInTheDocument();
+  expect(within(card).queryByLabelText("Datei der neuen Version")).not.toBeInTheDocument();
+  expect(uploads).toHaveLength(0);
+});
+
+it("uploads the new version to the correction that follows a rejected one", async () => {
+  const [first, ...later] = chain("confirmed", "rejected", "needs_review");
+  const { uploads } = openReceipt(receiptOf("cost-1"), first, undefined, later);
+  const card = await versionCard();
+  expect(await within(card).findByText(/an die letzte Korrektur der Kostenposition angehängt/)).toBeVisible();
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await screen.findByText("Zweite Version geöffnet");
+  expect(uploads[0].get("cost_entry_id")).toBe("cost-3");
+});
+
+it.each([
+  ["one correction", ["confirmed", "needs_review"], "cost-2", /An der Korrektur der Kostenposition hängt bereits ein anderer Beleg/],
+  ["two corrections", ["confirmed", "confirmed", "needs_review"], "cost-3", /An der letzten Korrektur der Kostenposition hängt bereits ein anderer Beleg/],
+])("says that the open correction has a receipt of its own and offers no upload, for %s", async (_name, states, last, sentence) => {
+  const [first, ...later] = chain(...states);
+  const { uploads } = openReceipt(receiptOf("cost-1"), first, undefined, later, { [last]: [otherReceipt(last)] });
+  const card = await versionCard();
+  expect(await within(card).findByText(sentence)).toBeVisible();
+  expect(within(card).getByRole("link", { name: "Zum anderen Beleg" })).toHaveAttribute("href", "/belege/doc-9");
+  expect(within(card).queryByText(/wird an die/)).not.toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Version erstellen" })).not.toBeInTheDocument();
+  expect(within(card).queryByLabelText("Datei der neuen Version")).not.toBeInTheDocument();
+  expect(uploads).toHaveLength(0);
+});
+
+it("keeps the upload for an open correction whose only receipts are replaced versions", async () => {
+  const [first, ...later] = chain("confirmed", "needs_review");
+  const { uploads } = openReceipt(receiptOf("cost-1"), first, undefined, later, { "cost-2": [otherReceipt("cost-2", { status: "superseded" })] });
+  const card = await versionCard();
+  expect(await within(card).findByText(/an die Korrektur der Kostenposition angehängt/)).toBeVisible();
+  chooseVersion();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await screen.findByText("Zweite Version geöffnet");
+  expect(uploads[0].get("cost_entry_id")).toBe("cost-2");
+});
+
+it("offers no upload on a version that was replaced and links the current version, wherever it hangs", async () => {
+  const [first, ...later] = chain("confirmed", "needs_review");
+  const replaced = receiptOf("cost-1", { status: "superseded", superseded_at: "2026-04-01T10:00:00Z" });
+  const { uploads, requested } = openReceipt(replaced, first, undefined, later, { "cost-1": [replaced], "cost-2": [receiptOf("cost-2", { id: "doc-2", version: 2, chain_root_id: "doc-1" }), otherReceipt("cost-2", { status: "superseded" })] });
+  const card = await versionCard();
+  expect(await within(card).findByText(/Diese Version des Belegs wurde ersetzt/)).toBeVisible();
+  expect(await within(card).findByRole("link", { name: "Zur aktuellen Version" })).toHaveAttribute("href", "/belege/doc-2");
+  expect(within(card).queryByText(/wird an die|bestätigt und unveränderbar/)).not.toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Version erstellen" })).not.toBeInTheDocument();
+  expect(within(card).queryByLabelText("Datei der neuen Version")).not.toBeInTheDocument();
+  expect(requested.filter((url) => url.startsWith("/api/invoice-documents?"))).toEqual(["/api/invoice-documents?cost_entry_id=cost-1", "/api/invoice-documents?cost_entry_id=cost-2"]);
+  expect(uploads).toHaveLength(0);
+});
+
+it("offers no upload on a replaced version whose current version cannot be found, and names no link", async () => {
+  openReceipt(receiptOf("cost-1", { status: "superseded" }), null);
+  const card = await versionCard();
+  expect(await within(card).findByText(/Diese Version des Belegs wurde ersetzt/)).toBeVisible();
+  expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: "Version erstellen" })).not.toBeInTheDocument();
+  expect(within(card).queryByLabelText("Datei der neuen Version")).not.toBeInTheDocument();
+});
+
+it("asks for a file when none is chosen, sends nothing, and drops the request once a file is chosen", async () => {
+  const { uploads } = openReceipt(receiptOf(null), null);
+  const card = await versionCard();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  expect(await within(card).findByRole("alert")).toHaveTextContent("Bitte zuerst die Datei der neuen Version auswählen.");
+  expect(within(card).getByRole("button", { name: "Version erstellen" })).toBeEnabled();
+  expect(uploads).toHaveLength(0);
+  chooseVersion();
+  expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(within(card).getByRole("button", { name: "Version erstellen" }));
+  await screen.findByText("Zweite Version geöffnet");
+  expect(uploads).toHaveLength(1);
 });
