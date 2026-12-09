@@ -1429,6 +1429,10 @@ export interface DunningNotice {
   organization_id: string;
   tenant_profile_id: string | null;
   owner_profile_id: string | null;
+  /** The unit an owner notice is made for (#1127); null for a tenant notice and an owner notice made before it. */
+  unit_id: string | null;
+  /** The owners of the unit as the letter names them, „Bernd Brandt und Carla Brandt“ (frozen once issued); null unless the notice is for a unit. */
+  addressee: string | null;
   level: number;
   issue_date: string;
   due_date: string;
@@ -1514,7 +1518,8 @@ export interface DunningCreateTenant {
 
 export interface DunningCreateOwner {
   accounting_scope_id?: string | null;
-  owner_profile_id: string;
+  /** The unit the notice demands: all its owners are one party (#1127). */
+  unit_id: string;
   period_start: string;
   period_end: string;
   economic_plan_id?: string | null;

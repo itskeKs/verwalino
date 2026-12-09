@@ -47,7 +47,7 @@ async def add_lease_and_plan(db, ids):
 
 async def unscoped_reads(api, ids):
     """Every unscoped read of an organization-wide overview or of the levy's own property, as (status, body) pairs."""
-    owner = str(ids['owners'][0])
+    unit = str(ids['units'][0])
     answers = {
         'context': await api.get('/api/fristen/context'),
         'fristen': await api.get('/api/fristen', params={'reference_date': '2025-12-31'}),
@@ -58,7 +58,7 @@ async def unscoped_reads(api, ids):
         'mietkonto_unit_plan': await api.get(f"/api/payments/mietkonto/unit/{ids['units'][0]}",
                                              params={**PERIOD, 'economic_plan_id': str(ids['plan'])}),
         'dunning_owner': await api.post('/api/dunning/owner', json={
-            'owner_profile_id': owner, **PERIOD, 'reference_date': '2025-12-31'}),
+            'unit_id': unit, **PERIOD, 'reference_date': '2025-12-31'}),
         'dunning_tenant': await api.post('/api/dunning/tenant', json={
             'tenant_profile_id': str(ids['tenant']), 'lease_agreement_id': str(ids['lease']),
             'period_start': '2025-06-01', 'period_end': '2025-06-30', 'reference_date': '2025-07-15'}),
@@ -118,9 +118,10 @@ async def test_enforced_sources_keep_refusing_an_unscoped_read_with_the_plain_40
         answers = await unscoped_reads(api, ids)
         # An economic plan on another property is itself hidden from this caller, which is a different refusal; the unit
         # is hidden by the enforcement like any row of the property, so it is not found.
-        for name in set(READS) - {'mietkonto_unit', 'mietkonto_unit_plan'}:
+        for name in set(READS) - {'mietkonto_unit', 'mietkonto_unit_plan', 'dunning_owner'}:
             assert answers[name] == (404, {'detail': 'Complete report sources not accessible'}), name
         assert answers['mietkonto_unit'] == (404, {'detail': 'Unit not found'})
+        assert answers['dunning_owner'] == (404, {'detail': 'Unit not found'})
 
 
 async def add_property_without_scope(db, ids):
@@ -147,18 +148,18 @@ async def add_property_without_scope(db, ids):
 
 async def reads_without_scope(api, ids):
     """The unscoped reads that concern one lease, one unit or one owner of the property without a scope, as (status, body) pairs."""
-    both = str(ids['owners'][1])
+    on_the_levy_property = str(ids['units'][1])
     answers = {
         'mietkonto_lease': await api.get(f"/api/payments/mietkonto/lease/{ids['b_lease']}", params=PERIOD),
         'open_items_lease': await api.get(f"/api/payments/open-items/lease/{ids['b_lease']}", params=PERIOD),
         'mietkonto_unit': await api.get(f"/api/payments/mietkonto/unit/{ids['b_units'][1]}", params=PERIOD),
         'dunning_owner': await api.post('/api/dunning/owner', json={
-            'owner_profile_id': str(ids['b_owner']), **PERIOD, 'reference_date': '2025-12-31'}),
+            'unit_id': str(ids['b_units'][1]), **PERIOD, 'reference_date': '2025-12-31'}),
         # A unit concerns exactly its own property: the unit of the levy's property is refused, the one of the property
         # without a scope is not, although Berta holds both.
         'mietkonto_unit_on_the_levy_property': await api.get(f"/api/payments/mietkonto/unit/{ids['units'][1]}", params=PERIOD),
         'dunning_owner_on_both': await api.post('/api/dunning/owner', json={
-            'owner_profile_id': both, **PERIOD, 'reference_date': '2025-12-31'}),
+            'unit_id': on_the_levy_property, **PERIOD, 'reference_date': '2025-12-31'}),
     }
     return {name: (answer.status_code, answer.json()) for name, answer in answers.items()}
 

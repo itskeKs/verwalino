@@ -66,7 +66,8 @@ class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         index=True,
     )
 
-    # Counterparty: exactly one of tenant_profile_id / owner_profile_id set.
+    # Counterparty: exactly one of tenant_profile_id / owner_profile_id / unit_id set (`ck_dunning_notice_one_counterparty`,
+    # revision 0230). A notice made before the unit decision of #1051 names one owner; a new owner notice names its unit.
     tenant_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("tenant_profile.id", ondelete="RESTRICT"),
@@ -78,6 +79,14 @@ class DunningNotice(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("owner_profile.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
+    )
+
+    # The unit an owner notice is made for (#1127): its debtors are the owners of the unit on the due days of its items, frozen
+    # into `frozen_display_names` at issue (`owner_profile_ids`). The composite foreign key and the index live in revision 0230.
+    unit_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("unit.id", ondelete="RESTRICT"),
+        nullable=True,
     )
 
     # Dunning level: 1 = Zahlungserinnerung, 2 = Mahnung, 3 = letzte Mahnung.

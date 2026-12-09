@@ -345,11 +345,19 @@ async def test_erasure_keeps_the_text_of_imported_bank_lines_that_retained_vouch
 BANK_IBAN = 'DE02120300000000202051'
 
 
-@pytest.mark.parametrize('run_day,text_kept', [(date(2034, 12, 31), True), (date(2035, 1, 1), False)],
-                         ids=['on-the-last-day-of-retention', 'the-day-after'])
+# The retention end is a German calendar day (#749): the run of 2035-01-01 00:30 Europe/Berlin (CET, +01:00) is at
+# 2034-12-31 23:30 UTC, and the line is then past its end, though the UTC date is still the last day.
+@pytest.mark.parametrize('run,text_kept', [
+    (datetime(2034, 12, 31, 12, tzinfo=timezone.utc), True),
+    (datetime(2034, 12, 31, 22, 59, 59, tzinfo=timezone.utc), True),
+    (datetime(2034, 12, 31, 23, 0, tzinfo=timezone.utc), False),
+    (datetime(2034, 12, 31, 23, 30, tzinfo=timezone.utc), False),
+    (datetime(2035, 1, 1, 12, tzinfo=timezone.utc), False)],
+    ids=['on-the-last-day-of-retention', 'last-second-of-the-last-day-in-berlin',
+         'first-second-of-the-day-after-in-berlin', 'half-past-midnight-in-berlin', 'the-day-after'])
 async def test_erasure_keeps_bank_text_to_the_latest_dependent_end_and_scrubs_it_after(
-        rent_world, reserve_erasure_db, payment_clock, run_day, text_kept):
-    """#1056: whether a retained bank line still shows its text is decided by its retention end on the day of the run."""
+        rent_world, reserve_erasure_db, payment_clock, run, text_kept):
+    """#1056: whether a retained bank line still shows its text is decided by its retention end on the Berlin day of the run."""
     from app.services.organization_deletion_service import retained_hash, run_deletion
     db, w = reserve_erasure_db, rent_world
     statement = ('Buchungstag;Wertstellung;Betrag;Name;IBAN;Verwendungszweck;Währung\n'
@@ -404,7 +412,6 @@ async def test_erasure_keeps_bank_text_to_the_latest_dependent_end_and_scrubs_it
         await db.rollback()
         assert (await api.post('/api/organizations/deletion')).status_code == 200
         assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
-    run = datetime(run_day.year, run_day.month, run_day.day, 12, tzinfo=timezone.utc)
     async with db.begin():
         assert await run_deletion(db, w['org'], now=run)
     after = {row['id']: row for row in (await db.execute(text('SELECT to_jsonb(t) FROM bank_transaction t WHERE organization_id=:org'), w)).scalars()}
@@ -428,6 +435,30 @@ async def test_erasure_keeps_bank_text_to_the_latest_dependent_end_and_scrubs_it
         row = after[transactions[amount]]
         recorded = state['record_hashes']['bank_transaction:' + json.dumps({'id': row['id']}, separators=(',', ':'))]
         assert recorded == retained_hash('bank_transaction', row, keep_text=text_kept and amount != '500.00'), amount
+    await db.rollback()
+
+
+@pytest.mark.parametrize('run,until', [
+    (datetime(2040, 12, 31, 22, 30, tzinfo=timezone.utc), '2048-12-31'),
+    (datetime(2040, 12, 31, 23, 30, tzinfo=timezone.utc), '2049-12-31')],
+    ids=['half-past-eleven-on-new-years-eve-in-berlin', 'half-past-midnight-on-new-year-in-berlin'])
+async def test_the_erasure_audit_evidence_is_retained_from_the_berlin_year_of_the_run(
+        rent_world, reserve_erasure_db, run, until):
+    """#749: the evidence of the erasure itself ends eight years after the end of the year the run happened in, in German time.
+
+    By hand: 2040-12-31 22:30 UTC is 23:30 on 31.12.2040 in Berlin (CET): year 2040, end 2048-12-31. One hour later,
+    2040-12-31 23:30 UTC is 00:30 on 01.01.2041 in Berlin: year 2041, end 2049-12-31."""
+    from app.services.organization_deletion_service import run_deletion
+    db, w = reserve_erasure_db, rent_world
+    async with api_client(w) as api:
+        assert (await api.post('/api/organizations/deletion')).status_code == 200
+        assert (await api.post('/api/organizations/deletion/confirm', json={'organization_name': 'T23 synthetic'})).status_code == 200
+    await db.rollback()
+    async with db.begin():
+        assert await run_deletion(db, w['org'], now=run)
+    state = await db.scalar(text('SELECT retention FROM organization_deletion WHERE organization_id=:org'), w)
+    evidence = [item for item in state['retained']['audit_event'] if item['basis'] == 'GoBD / ADR-0012: erasure audit evidence']
+    assert [item['until'] for item in evidence] == [until]
     await db.rollback()
 
 

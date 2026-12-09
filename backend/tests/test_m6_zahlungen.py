@@ -145,7 +145,7 @@ def m6_seed(seed_data):
         cur.execute(
             "INSERT INTO ownership_history (id, organization_id, unit_id, owner_profile_id, valid_from, mea_share) "
             "VALUES (%s,%s,%s,%s,%s,%s)",
-            (str(uuid.uuid4()), org_a, str(ids["unit_a"]), str(ids["owner"]), date(2000, 1, 1), 1000),
+            (str(uuid.uuid4()), org_a, str(ids["unit_a"]), str(ids["owner"]), date(2000, 1, 1), None),
         )
         cur.execute(
             "INSERT INTO person (id, organization_id, first_name, last_name) VALUES (%s,%s,%s,%s)",
@@ -2185,8 +2185,16 @@ class TestPaymentAPI:
         [
             pytest.param("2026-05-01", "2026-11-08T09:00:00", "2034-12-31", "2034-12-31", id="same-year"),
             pytest.param("2028-02-01", "2026-11-08T09:00:00", "2036-12-31", "2036-12-31", id="future-value-date"),
-            pytest.param("2016-03-15", "2026-12-31T23:59:59", "2024-12-31", "2034-12-31", id="last-second-of-year"),
-            pytest.param("2016-03-15", "2027-01-01T00:00:00", "2024-12-31", "2035-12-31", id="first-second-of-next-year"),
+            # The booking year is the year of the booking day in Europe/Berlin (#749): +01:00 is German winter time, so
+            # 2027-01-01 00:30+01:00 is 2026-12-31 23:30 UTC and already counts in 2027.
+            pytest.param("2016-03-15", "2026-12-31T23:59:59+01:00", "2024-12-31", "2034-12-31", id="last-second-of-year-berlin"),
+            pytest.param("2016-03-15", "2026-12-31T23:30:00+01:00", "2024-12-31", "2034-12-31", id="half-past-eleven-on-new-years-eve-berlin"),
+            pytest.param("2016-03-15", "2027-01-01T00:00:00+01:00", "2024-12-31", "2035-12-31", id="first-second-of-next-year-berlin"),
+            pytest.param("2016-03-15", "2027-01-01T00:30:00+01:00", "2024-12-31", "2035-12-31", id="half-past-midnight-on-new-year-berlin"),
+            pytest.param("2016-03-15", "2026-12-31T23:30:00", "2024-12-31", "2035-12-31", id="half-past-eleven-utc-is-half-past-midnight-berlin"),
+            pytest.param("2016-03-15", "2026-12-31T23:59:59", "2024-12-31", "2035-12-31", id="last-second-of-year-utc"),
+            pytest.param("2016-03-15", "2026-12-31T22:59:59", "2024-12-31", "2034-12-31", id="last-second-of-year-in-berlin-as-utc"),
+            pytest.param("2016-03-15", "2027-01-01T00:00:00", "2024-12-31", "2035-12-31", id="first-second-of-next-year-utc"),
             pytest.param("2026-12-31", "2027-01-01T00:00:00", "2034-12-31", "2035-12-31", id="value-date-in-the-year-before"),
         ],
     )
@@ -2272,9 +2280,7 @@ class TestPaymentAPI:
 # ===========================================================================
 class TestMietkontoAPI:
     @pytest.mark.asyncio
-    async def test_cutoff_keeps_full_year_and_defaults_to_today(self, client_a_clerk, m6_seed):
-        from unittest.mock import patch
-
+    async def test_cutoff_keeps_full_year_and_defaults_to_today(self, client_a_clerk, m6_seed, payment_clock):
         for month in range(1, 11):
             for kind, amount in [('KALTMIETE', '600.00' if month == 4 else '700.00'),
                                  ('NK_VORAUSZAHLUNG', '150.00')]:
@@ -2306,11 +2312,16 @@ class TestMietkontoAPI:
             if original_items is None:
                 original_items = amounts
             assert amounts == original_items
-        with patch('app.services.payment_service.date') as clock:
-            clock.today.return_value = date(2026, 11, 1)
+        # Without a cutoff it is today in German time (#749): the November positions fall due on 04.11.2026, which begins at
+        # 2026-11-03 23:00 UTC (CET, UTC+1).
+        for instant, due, future in [('2026-11-01T12:00:00+01:00', '100.00', '1700.00'),
+                                     ('2026-11-03T22:59:59', '100.00', '1700.00'),
+                                     ('2026-11-03T23:59:59+01:00', '100.00', '1700.00'),
+                                     ('2026-11-04T00:00:00+01:00', '950.00', '850.00'),
+                                     ('2026-11-03T23:30:00', '950.00', '850.00')]:
+            payment_clock(instant)
             response = await client_a_clerk.get(url, params=params)
-        assert response.json()['due_balance'] == '100.00'
-        assert response.json()['not_yet_due_balance'] == '1700.00'
+            assert (response.json()['due_balance'], response.json()['not_yet_due_balance']) == (due, future), instant
         invalid = await client_a_clerk.get(url, params={**params, 'as_of': 'invalid'})
         assert invalid.status_code == 422
 

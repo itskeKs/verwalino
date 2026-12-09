@@ -447,7 +447,9 @@ class TestI4H_Determinism:
 # ===========================================================================
 # I4-J: the owners of a unit on the key date always bear exactly the unit's share (#404, #899).
 #   Co-owner shares are ratios of any positive scale; a sole owner weighs 1. The costs of a unit
-#   belong to its owners on the key date, the last day of the settlement period.
+#   belong to its owners on the key date, the last day of the settlement period. An owner may hold
+#   several rows of a unit (a seat changes hands and returns, the share changes its scale), and the
+#   unit's amount is split once among the owners of the key date, never row by row (#747).
 # ===========================================================================
 def _share_values():
     """Any positive share with the six decimals the column stores, from 0.000001 to 1000."""
@@ -460,7 +462,8 @@ def _owner_timelines(draw):
     over random stretches, each with its own positive share on any scale."""
     unit = _U(11)
     co_owners = draw(st.integers(min_value=0, max_value=4))
-    # Without a co-owner the base owner is a sole owner and may carry any value, or none.
+    # Without a co-owner the base owner is a sole owner; the span helpers below accept any value, or
+    # none (the statement itself refuses one on the key date, Golden 16).
     base_share = draw(_share_values() if co_owners else st.one_of(st.none(), _share_values()))
     owners = [OwnerPeriodInput(unit_id=unit, owner_profile_id=_U(100), valid_from=date(2000, 1, 1),
                                valid_to=None, mea_share=base_share)]
@@ -499,52 +502,74 @@ class TestI4J_UnitOwnersBearTheUnitShare:
             total = sum((Fraction(o.mea_share) for o in active), Fraction(0))
             assert recipients == {o.owner_profile_id: Fraction(o.mea_share) / total for o in active}
 
-    @settings(max_examples=150)
+    @settings(max_examples=250)
     @given(
         seat_weights=st.lists(st.integers(min_value=1, max_value=40), min_size=2, max_size=4),
-        scale=st.sampled_from([1, 100]),
-        changes=st.lists(st.lists(st.integers(min_value=1, max_value=364), max_size=2), min_size=4, max_size=4),
+        scales=st.tuples(st.sampled_from([1, 100]), st.sampled_from([1, 100])),
+        scale_day=st.one_of(st.none(), st.integers(min_value=1, max_value=364)),
+        changes=st.lists(st.lists(st.integers(min_value=1, max_value=364), max_size=3), min_size=4, max_size=4),
         meas=st.lists(mea_values(), min_size=2, max_size=3),
+        shared_owner=st.booleans(),
         cost=money_amounts(min_eur=1, max_eur=50000),
+        credit=st.booleans(),
     )
-    def test_accepted_scales_charge_every_owner_on_the_key_date_its_exact_share_within_one_cent(
-        self, seat_weights, scale, changes, meas, cost
+    def test_owners_with_several_rows_bear_the_key_date_share_within_the_two_step_rounding(
+        self, seat_weights, scales, scale_day, changes, meas, shared_owner, cost, credit
     ):
-        """Unit 0 has one co-owner per seat; a seat may change hands during the year. The seat
-        shares add up to 1 (or 100) as stored (six decimals), so every day is accepted. The owner
-        of each seat on the key date is charged within a cent of cost * unit key share * seat
-        fraction (an earlier holder of the seat is charged nothing), and everything is charged
-        exactly once."""
+        """Unit 0 has one co-owner seat per weight; a seat is held by one of two owners that take turns
+        (so every owner has several rows, never two at once) and every row starts again at `scale_day`
+        with the other scale (0.7 / 0.3 until the day, 30 / 70 from it). The seat shares add up to 1
+        (or 100) as stored in six decimals on every day, so every day is accepted. Optionally the
+        sole owner of unit 1 also holds the seat that is open on 31.12. (an owner of two units), and
+        the position may be a credit.
+
+        The unit's amount goes to the owners of the key date and is split once (ADR-0005), so:
+        - the owners' amounts add up to the position and, unit by unit, to the unit's amount to the cent;
+        - the owners of the key date, and only they, are charged;
+        - the unit's amount is within one cent of its exact share (largest remainder), an owner's amount
+          within one cent of its exact share per unit plus its fraction of the unit's one cent (the
+          unit's cent and the cent of the split), never the drift of rows rounded one by one."""
         from fractions import Fraction
 
-        shares = [(Decimal(w) / Decimal(sum(seat_weights)) * scale).quantize(Decimal("0.000001"))
-                  for w in seat_weights]
-        units = tuple(UnitInput(id=_U(10 + i), number=str(i), usage_type="WOHNUNG", mea=m)
-                      for i, m in enumerate(meas))
+        sign = -1 if credit else 1
+        amount = sign * cost
+        unit_ids = [_U(10 + i) for i in range(len(meas))]
+        key_scale = scales[1] if scale_day is not None else scales[0]
         owners = []
-        exact = {}  # owner -> exact share of the whole cost, as a Fraction
-        mea_total = sum((Fraction(m) for m in meas), Fraction(0))
-        share_total = sum((Fraction(s) for s in shares), Fraction(0))
-        next_id = 100
-        for seat, share in enumerate(shares):
-            starts = [date(2000, 1, 1)] + [YEAR_START + timedelta(days=d) for d in sorted(set(changes[seat]))]
+        holder_on_key_date = {}  # seat -> owner
+        seat_share_on_key_date = {}
+        total_weight = sum(seat_weights)
+        for seat, weight in enumerate(seat_weights):
+            def share_at(scale, weight=weight):
+                return (Decimal(weight) / Decimal(total_weight) * scale).quantize(Decimal("0.000001"))
+
+            days = sorted(set(changes[seat]))
+            bounds = sorted(set(days) | ({scale_day} if scale_day is not None else set()))
+            starts = [date(2000, 1, 1)] + [YEAR_START + timedelta(days=d) for d in bounds]
             ends = [s - timedelta(days=1) for s in starts[1:]] + [None]
-            for start, end in zip(starts, ends):
-                owner, next_id = _U(next_id), next_id + 1
-                owners.append(OwnerPeriodInput(unit_id=_U(10), owner_profile_id=owner, valid_from=start,
-                                               valid_to=end, mea_share=share))
-                if end is None:  # the holder of the seat on 31.12.
-                    exact[owner] = (Fraction(cost) * Fraction(meas[0]) / mea_total
-                                    * Fraction(share) / share_total)
+            turn = 0
+            for index, (start, end) in enumerate(zip(starts, ends)):
+                if index and bounds[index - 1] in days:
+                    turn += 1  # the seat changes hands
+                holder = _U(100 + 2 * seat + turn % 2)
+                scale = scales[1] if scale_day is not None and index and bounds[index - 1] >= scale_day else scales[0]
+                owners.append(OwnerPeriodInput(unit_id=unit_ids[0], owner_profile_id=holder, valid_from=start,
+                                               valid_to=end, mea_share=share_at(scale)))
+                if end is None:
+                    holder_on_key_date[seat] = holder
+                    seat_share_on_key_date[seat] = share_at(key_scale)
+        sole = {}
         for i in range(1, len(meas)):
-            owner, next_id = _U(next_id), next_id + 1
-            owners.append(OwnerPeriodInput(unit_id=_U(10 + i), owner_profile_id=owner,
+            owner = holder_on_key_date[0] if shared_owner and i == 1 else _U(300 + i)
+            sole[i] = owner
+            owners.append(OwnerPeriodInput(unit_id=unit_ids[i], owner_profile_id=owner,
                                            valid_from=date(2000, 1, 1), valid_to=None))
-            exact[owner] = Fraction(cost) * Fraction(meas[i]) / mea_total
+        units = tuple(UnitInput(id=unit_ids[i], number=str(i), usage_type="WOHNUNG", mea=m)
+                      for i, m in enumerate(meas))
         pos = (
             WegCostPositionInput(
                 cost_entry_id=_U(50), category_id=_U(99), category_code="GRUNDSTEUER", label="x",
-                gross_amount=cost, service_period_from=YEAR_START, service_period_to=YEAR_END,
+                gross_amount=amount, service_period_from=YEAR_START, service_period_to=YEAR_END,
                 owner_distribution_key="MEA", cost_group="UMLAGEFAEHIG",
             ),
         )
@@ -553,8 +578,26 @@ class TestI4J_UnitOwnersBearTheUnitShare:
             property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
             units=units, owner_periods=tuple(owners), cost_positions=pos, plan_advances=(),
         ))
-        assert sum((o.owner_cost_total for o in r.owners), Decimal("0.00")) == cost
-        assert sum(exact.values(), Fraction(0)) == Fraction(cost)
-        assert {o.owner_profile_id for o in r.owners} == set(exact)
-        for o in r.owners:
-            assert abs(Fraction(o.owner_cost_total) - exact[o.owner_profile_id]) < Fraction(1, 100)
+
+        mea_total = sum((Fraction(m) for m in meas), Fraction(0))
+        exact_unit = [Fraction(amount) * Fraction(m) / mea_total for m in meas]
+        share_total = sum((Fraction(s) for s in seat_share_on_key_date.values()), Fraction(0))
+        # fractions[owner] = [(unit index, fraction of that unit)] on the key date
+        fractions: dict = {}
+        for seat, owner in holder_on_key_date.items():
+            fractions.setdefault(owner, []).append((0, Fraction(seat_share_on_key_date[seat]) / share_total))
+        for i, owner in sole.items():
+            fractions.setdefault(owner, []).append((i, Fraction(1)))
+
+        charged = {o.owner_profile_id: o.owner_cost_total for o in r.owners}
+        assert set(charged) == set(fractions)  # the owners of the key date, and only they
+        assert sum(charged.values(), Decimal("0.00")) == amount == r.cost_total
+        for index, unit in enumerate(sorted(r.units, key=lambda u: int(u.unit_number))):
+            # the unit's amount is its exact share to the cent, and its owners' amounts add up to it
+            assert abs(Fraction(unit.cost_total) - exact_unit[index]) < Fraction(1, 100)
+            assert sum((x.amount for x in unit.recipients), Decimal("0.00")) == unit.cost_total
+        for owner, parts in fractions.items():
+            exact = sum((exact_unit[i] * f for i, f in parts), Fraction(0))
+            # a sole owner of a unit carries only the unit's own rounding, a co-owner also the split's
+            bound = sum((Fraction(1, 100) * (f + (f < 1)) for _, f in parts), Fraction(0))
+            assert abs(Fraction(charged[owner]) - exact) < bound
