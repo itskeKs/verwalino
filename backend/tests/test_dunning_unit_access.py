@@ -432,10 +432,9 @@ async def test_the_export_of_a_unit_notice_needs_the_export_access_of_both_owner
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
-# The frozen owners of an issued unit notice (issue #1210): the database refuses a list that is not the owners of the unit.
+# The frozen owners of an issued unit notice (issue #1210): the database refuses, at the issue, a list that is not the owners of the unit.
 # ---------------------------------------------------------------------------------------------------------------------------
 SALE_DAY = "2026-03-01"
-HOWS = ("insert", "issue")  # a notice inserted as issued, and a draft that the one UPDATE of the service issues
 
 
 def block(*owners):
@@ -477,7 +476,8 @@ async def issue_notice(w, notice, frozen):
 
 
 async def freeze(w, how, owners, *, unit=None, items=None):
-    """A notice of `unit` (unit 1 of the world by default) issued and frozen to `owners`, as the runtime role."""
+    """A notice of `unit` (unit 1 of the world by default) frozen to `owners`, as the runtime role: inserted already issued
+    (`how` is "insert", what the organization import does) or a draft that the one UPDATE of the service issues ("issue")."""
     unit = unit or w["unit"]
     if how == "insert":
         return await add_notice(w, unit=unit, status="issued", frozen=block(*owners), items=items)
@@ -493,8 +493,7 @@ async def refused(w, how, owners, **where):
     assert (caught.value.orig.sqlstate, caught.value.orig.__cause__.constraint_name) == ("23514", "dunning_unit_frozen_owners"), (how, owners)
 
 
-@pytest.mark.parametrize("how", HOWS)
-async def test_an_issued_unit_notice_must_freeze_exactly_the_owners_of_its_unit(ownership_world, how):
+async def test_the_issue_of_a_unit_notice_must_freeze_exactly_the_owners_of_its_unit(ownership_world):
     """Bernd and Carla Brandt own unit 1 from 1 January 2025, the item is due on 2 January 2026: the list is exactly the two."""
     w = ownership_world
     ids = await world(w)
@@ -506,10 +505,29 @@ async def test_an_issued_unit_notice_must_freeze_exactly_the_owners_of_its_unit(
                    [seller], [bernd, carla, seller],  # an owner of another unit
                    [foreign], [bernd, carla, foreign],  # an owner profile of another organization
                    [bernd, bernd, carla], [bernd, carla, carla]):  # an owner twice
-        await refused(w, how, owners)
+        await refused(w, "issue", owners)
     # Both owners are accepted, in either order: the list is the set of the owners, each once.
-    await freeze(w, how, [bernd, carla])
-    await freeze(w, how, [carla, bernd])
+    await freeze(w, "issue", [bernd, carla])
+    await freeze(w, "issue", [carla, bernd])
+
+
+async def test_a_unit_notice_inserted_already_issued_is_a_restored_original_that_names_each_owner_once(ownership_world):
+    """The organization import inserts the issued notices of an archive; the service never inserts one. Such a row is not judged
+    against the ownership history of today: Carla's start is corrected to 1 June 2026 after the issue, so that on the due day,
+    2 January 2026, only Bernd owned the unit now, and the original that froze both of them was right when it was issued."""
+    w = ownership_world
+    ids = await world(w)
+    bernd, carla = ids["bernd"], ids["carla"]
+    async with ownership_client(w) as api:
+        rows = (await api.get("/api/ownership", params={"unit_id": w["unit"]})).json()
+        row = next(row for row in rows if row["owner_profile_id"] == carla)
+        corrected = await api.post(f"/api/ownership/{row['id']}/correction", json={"valid_from": "2026-06-01", "mea_share": row["mea_share"]})
+        assert corrected.status_code == 201, corrected.text
+    await freeze(w, "insert", [bernd, carla])
+    await refused(w, "insert", [bernd, bernd, carla])  # whatever the history says, a list names each owner once
+    # The issue of a draft is judged against the history as it stands: only Bernd owned the unit on 2 January 2026.
+    await refused(w, "issue", [bernd, carla])
+    await freeze(w, "issue", [bernd])
 
 
 async def test_the_frozen_owners_are_those_of_the_due_days_of_the_items(ownership_world):
@@ -530,12 +548,11 @@ async def test_the_frozen_owners_are_those_of_the_due_days_of_the_items(ownershi
         ([due("2024-12-31")], [], [[seller], [buyer], [seller, buyer]]),  # nobody held the unit that day
         ([], [], [[seller], [buyer], [seller, buyer]]),  # no item, no day
     )
-    for how in HOWS:
-        for items, accepted, refusals in cases:
-            for owners in accepted:
-                await freeze(w, how, owners, unit=unit, items=items)
-            for owners in refusals:
-                await refused(w, how, owners, unit=unit, items=items)
+    for items, accepted, refusals in cases:
+        for owners in accepted:
+            await freeze(w, "issue", owners, unit=unit, items=items)
+        for owners in refusals:
+            await refused(w, "issue", owners, unit=unit, items=items)
 
 
 async def test_a_corrected_ownership_row_does_not_count_for_the_frozen_owners(ownership_world):
@@ -547,9 +564,8 @@ async def test_a_corrected_ownership_row_does_not_count_for_the_frozen_owners(ow
         carla = next(row for row in rows if row["owner_profile_id"] == ids["carla"])
         corrected = await api.post(f"/api/ownership/{carla['id']}/correction", json={"valid_from": "2026-06-01", "mea_share": carla["mea_share"]})
         assert corrected.status_code == 201, corrected.text
-    for how in HOWS:
-        await refused(w, how, [ids["bernd"], ids["carla"]])
-        await freeze(w, how, [ids["bernd"]])
+    await refused(w, "issue", [ids["bernd"], ids["carla"]])
+    await freeze(w, "issue", [ids["bernd"]])
 
 
 async def test_the_rule_for_the_frozen_owners_leaves_drafts_and_notices_of_one_party_alone(ownership_world):

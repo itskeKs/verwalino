@@ -27,19 +27,54 @@ class Rehearsal0231(Rehearsal):
     module = "migrations.versions.0231_dunning_unit_frozen_owners"
 
 
+def block(owners):
+    """The block an issue freezes, naming `owners` as often as given."""
+    return json.dumps({"schema_version": 1, "values": {"person_name": "x", "owner_profile_ids": [str(owner) for owner in owners]}})
+
+
 def issue(connection, w, owners):
-    """An issued notice of unit 1 frozen to `owners` (as often as given), written as the migrator under the session's setting."""
+    """An issued notice of unit 1 frozen to `owners`, inserted as the migrator under the session's setting: a restored original."""
     notice = uuid.uuid4()
-    frozen = {"schema_version": 1, "values": {"person_name": "x", "owner_profile_ids": [str(owner) for owner in owners]}}
     connection.execute(text(
         "INSERT INTO dunning_notice(id,organization_id,unit_id,level,issue_date,due_date,principal_amount,fee_amount,total_amount,"
         "included_items,status,issued_at,issued_by,frozen_display_names) VALUES (:id,:org,:unit,1,'2026-02-01','2026-02-15',40,0,40,"
         "CAST(:items AS jsonb),'issued',now(),:actor,CAST(:frozen AS jsonb))"),
         {"id": notice, "org": w["org_a_id"], "unit": w["unit"], "items": json.dumps([ITEM]), "actor": w["user_a_admin_id"],
-         "frozen": json.dumps(frozen)})
+         "frozen": block(owners)})
     # The deferred context guard of the insert has nothing to check without a scope, and may not stay pending over DDL.
     connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
     return notice
+
+
+def draft(connection, w):
+    """A draft of unit 1, the notice that the one UPDATE of the service issues."""
+    notice = uuid.uuid4()
+    connection.execute(text(
+        "INSERT INTO dunning_notice(id,organization_id,unit_id,level,issue_date,due_date,principal_amount,fee_amount,total_amount,"
+        "included_items,status) VALUES (:id,:org,:unit,1,'2026-02-01','2026-02-15',40,0,40,CAST(:items AS jsonb),'draft')"),
+        {"id": notice, "org": w["org_a_id"], "unit": w["unit"], "items": json.dumps([ITEM])})
+    connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+    return notice
+
+
+def become_issued(connection, w, notice, owners):
+    """The issue: one UPDATE that sets status, who and when, and the frozen block."""
+    connection.execute(text("UPDATE dunning_notice SET status='issued',issued_at=now(),issued_by=:actor,"
+                            "frozen_display_names=CAST(:frozen AS jsonb) WHERE id=:id"),
+                       {"id": notice, "actor": w["user_a_admin_id"], "frozen": block(owners)})
+    connection.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+
+def refused(connection, attempt):
+    """`attempt()` is refused with SQLSTATE 23514 and the constraint name of the rule, and leaves nothing behind."""
+    point = connection.begin_nested()
+    try:
+        with pytest.raises(IntegrityError) as caught:
+            attempt()
+        assert caught.value.orig.pgcode == "23514"
+        assert caught.value.orig.diag.constraint_name == TRIGGER
+    finally:
+        point.rollback()
 
 
 def hold(connection, w):
@@ -48,6 +83,7 @@ def hold(connection, w):
     connection.execute(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from) "
                             "VALUES (:org,:unit,:owner,'2025-01-01')"), {"org": w["org_a_id"], "unit": w["unit"], "owner": w["seller"]})
     connection.execute(text("SELECT set_config('app.current_org_id',:org,true)"), {"org": str(w["org_a_id"])})
+    connection.execute(text("SELECT set_config('app.current_user_id',:user,true)"), {"user": str(w["user_a_admin_id"])})
 
 
 def revision_state(connection):
@@ -88,19 +124,19 @@ async def test_the_rule_applies_with_an_organization_setting_and_not_without_one
     with Rehearsal0231() as rehearsal:
         connection = rehearsal.connection
         hold(connection, w)
-        issue(connection, w, [w["seller"]])
+        # The issue of a draft is judged against the owners of the unit: the seller alone holds it on 2 January 2026.
         for owners in ([w["buyer"]], [w["seller"], w["buyer"]], [w["seller"], w["seller"]], [uuid.uuid4()]):
-            point = connection.begin_nested()
-            try:
-                with pytest.raises(IntegrityError) as refused:
-                    issue(connection, w, owners)
-                assert refused.value.orig.pgcode == "23514"
-                assert refused.value.orig.diag.constraint_name == TRIGGER
-            finally:
-                point.rollback()
+            notice = draft(connection, w)
+            refused(connection, lambda: become_issued(connection, w, notice, owners))
+        become_issued(connection, w, draft(connection, w), [w["seller"]])
+        # A row inserted already issued is a restored original: the buyer never held the unit, and it is accepted; it names each
+        # owner once.
+        issue(connection, w, [w["buyer"]])
+        refused(connection, lambda: issue(connection, w, [w["seller"], w["seller"]]))
         # Without an organization setting the session is one of a role outside row security, as for `authorize_dunning_write`.
         connection.execute(text("SELECT set_config('app.current_org_id','',true)"))
-        issue(connection, w, [w["buyer"]])
+        issue(connection, w, [w["seller"], w["seller"]])
+        become_issued(connection, w, draft(connection, w), [w["buyer"]])
 
 
 async def test_the_upgrade_leaves_an_issued_unit_notice_that_exists_as_it_is(ownership_world):
@@ -118,10 +154,6 @@ async def test_the_upgrade_leaves_an_issued_unit_notice_that_exists_as_it_is(own
         migration.upgrade()
         assert connection.execute(rows, {"ids": existing}).all() == before
         # From here on the rule holds.
-        point = connection.begin_nested()
-        try:
-            with pytest.raises(IntegrityError, match=TRIGGER):
-                issue(connection, w, [w["buyer"]])
-        finally:
-            point.rollback()
-        issue(connection, w, [w["seller"]])
+        notice = draft(connection, w)
+        refused(connection, lambda: become_issued(connection, w, notice, [w["buyer"]]))
+        become_issued(connection, w, notice, [w["seller"]])
