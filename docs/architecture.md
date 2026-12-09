@@ -891,9 +891,17 @@ is not part of the sign-out's transaction (the lifecycle guard trigger fires onc
 per deleted row: 3.3 s for 100,000 expired rows). After the sign-out has committed
 and the answer is sent, a background task of its own deletes one bounded batch of
 the organization's finished rows in a second transaction (`purge_expired_revocations`
-in `core/auth_db.py`; `lock_timeout` 100 ms, `statement_timeout` 1 s, a failure is
-logged and never touches the sign-out): at most `REVOCATION_PURGE_BATCH` (500) rows,
-oldest first by the expiry index, a few tens of milliseconds at the trigger's cost.
+in `core/auth_db.py`; `lock_timeout` 100 ms, `statement_timeout` 1 s): at most
+`REVOCATION_PURGE_BATCH` (500) rows, oldest first by the expiry index, a few tens of
+milliseconds at the trigger's cost. The task survives three failures: a refused
+statement (`DBAPIError`), the pool's `sqlalchemy.exc.TimeoutError` (no connection free
+in time) and an `OSError` (the connection cannot be made). Each ends it with one warning
+line, `Session revocation cleanup failed organization_id=<id> error=<module.Type>` (the
+type with its module, for example `sqlalchemy.exc.TimeoutError`), and never touches the
+sign-out or leaves an ASGI exception behind; the next sign-out of the organization tries
+again. Any other exception is not swallowed: a defect, and also the server's refusal of
+a new connection (`asyncpg` `TooManyConnectionsError`, `CannotConnectNowError`), which
+the driver raises as none of the three types.
 A row is finished when its own `expires_at` has passed (the delete policy lets the
 runtime role remove expired rows only, so no request path can sign a revoked token
 back in) and a full retention has passed since it was recorded (`created_at`; a

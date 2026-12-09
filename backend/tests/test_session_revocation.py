@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import importlib
 import json
+import logging
 import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import psycopg2
@@ -26,6 +28,7 @@ import pytest
 import pytest_asyncio
 from itsdangerous import TimestampSigner, URLSafeTimedSerializer
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -501,22 +504,80 @@ async def test_the_cleanup_removes_only_its_own_organizations_rows(people):
     assert count_revocations(other) == 5
 
 
-@pytest.mark.asyncio
-async def test_a_failing_cleanup_does_not_undo_or_fail_the_sign_out(people, sign_in, holder, monkeypatch, caplog):
-    """The cleanup is a separate transaction after the revocation was committed; its failure is logged, not raised."""
+@pytest_asyncio.fixture(params=["pool timeout", "connect error", "database error"])
+async def failing_cleanup(request):
+    """Make the cleanup's own transaction fail the way it fails in operation, with the real exception of each cause:
+    the pool has no connection left within its timeout, the database cannot be reached, the statement is refused.
+    `named` is what an operator must read in the log line; `repair()` lets the next cleanup run normally again."""
     from app.core import auth_db
 
-    client = await sign_in(people[0])
+    patches = pytest.MonkeyPatch()
+    engine = held = None
+    if request.param == "database error":
+        patches.setattr(auth_db, "_PURGE_EXPIRED_REVOCATIONS", text("SELECT 1/0"))
+        named = "sqlalchemy.exc.DBAPIError"
+    else:
+        if request.param == "pool timeout":
+            engine = create_async_engine(APP_RW_URL, pool_size=1, max_overflow=0, pool_timeout=0.2)
+            held = await engine.connect()  # the only connection of the pool is in use
+            named = "sqlalchemy.exc.TimeoutError"
+        else:
+            engine = create_async_engine(make_url(APP_RW_URL).set(port=1))  # nothing listens there
+            named = "builtins.ConnectionRefusedError"
+        patches.setattr(auth_db, "get_session_factory", lambda: async_sessionmaker(engine, expire_on_commit=False))
+
+    try:
+        yield SimpleNamespace(named=named, repair=patches.undo)
+    finally:
+        patches.undo()
+        if held is not None:
+            await held.close()
+        if engine is not None:
+            await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_failing_cleanup_does_not_undo_or_fail_the_sign_out_and_the_next_sign_out_retries(
+    people, sign_in, holder, failing_cleanup, caplog
+):
+    """The cleanup is a separate transaction after the revocation was committed; whatever makes it fail (issue #1233),
+    nothing escapes the background task, one structured warning is written and the backlog waits for the next one."""
+    person = people[0]
+    insert_revocations(person, 3)  # finished rows the cleanup would remove
+    client, next_client = await sign_in(person), await sign_in(person)
     token = client.cookies[COOKIE]
-    monkeypatch.setattr(auth_db, "_PURGE_EXPIRED_REVOCATIONS", text("SELECT 1/0"))
 
     with caplog.at_level("WARNING", logger="app.core.auth_db"):
         answer = await client.post("/api/auth/logout")
 
     assert answer.status_code == 204
-    assert len(revocations(people[0])) == 1
-    assert any("cleanup failed" in record.getMessage() for record in caplog.records)
+    lines = [record for record in caplog.records if record.name == "app.core.auth_db"]
+    assert len(lines) == 1 and lines[0].levelno == logging.WARNING and lines[0].exc_info is None
+    assert lines[0].getMessage() == (
+        f"Session revocation cleanup failed organization_id={person['organization_id']} error={failing_cleanup.named}"
+    )
+    assert count_revocations(person) == 3 + 1  # the sign-out's row stands, the backlog is untouched
     await refused_everywhere(holder(token))
+
+    failing_cleanup.repair()
+    assert (await next_client.post("/api/auth/logout")).status_code == 204
+    assert count_revocations(person) == 2  # the finished rows are gone, the two sign-outs' rows stay
+
+
+@pytest.mark.asyncio
+async def test_a_programming_error_in_the_cleanup_is_not_swallowed(people, monkeypatch, caplog):
+    """Only the failures a background purge can meet in operation are tolerated; a defect still surfaces."""
+    from app.core import auth_db
+
+    async def broken(session, organization_id):
+        raise TypeError("a defect in the cleanup")
+
+    monkeypatch.setattr(auth_db, "delete_expired_revocations", broken)
+
+    with caplog.at_level("WARNING", logger="app.core.auth_db"), pytest.raises(TypeError):
+        await auth_db.purge_expired_revocations(people[0]["organization_id"])
+
+    assert [record for record in caplog.records if record.name == "app.core.auth_db"] == []
 
 
 @pytest.mark.asyncio
