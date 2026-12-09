@@ -3051,6 +3051,24 @@ Vermögensbericht {P} bleibt unverändert.“), `{P}` = „01.01.2025 bis 31.12.
 [DESIGN.md](../DESIGN.md#weg-correction-draft-deleting-it-1116).
 
 
+## The Kontostand of a Vermögensbericht draft after a reload (#1155)
+
+The Kontostand a manager types for each bank account is kept before the first calculation only in the `values` of the draft's
+`coverage_declaration` (one revision per „Datengrundlage speichern“): no column and no table hold it, so none was
+added. `GET /api/weg-settlements/{id}` of a Vermögensbericht draft answers `saved_bank_balances`, one `{bank_account_id, balance}` per
+account of the last declaration of that run (`CoverageDeclarationRepository.latest(run_id, "settlement")`: the run's own key, never a
+sibling's of another year or Abrechnungskreis; row-level security reads it like the draft's lines). `balance` is the stored decimal
+string, exact and without a number round trip, in the form the declaration keeps it (`normalize_values`: `-250` for a typed -250,00,
+`0` for 0,00); a draft without a declaration, a finalized report, a Jahresabrechnung and every list answer `[]`. An action answer
+(compute, finalize) does not carry the field; the page reads it once, when it loads the draft.
+
+The page fills „Kontostand · <Konto>“ from it with `amountInputValue` (`12.345,67`, `0,00`, `-250,00`), so a reload shows what was
+saved, and leaves an account that has no entry empty (placeholder „Unbekannt“): an empty field means nothing was entered, never 0,00.
+Because the API takes no unknown balance (`BankBalanceIn.balance` is a required decimal), „Berechnen“, „Finalisieren“ and
+„Datengrundlage speichern“ refuse an empty Kontostand in the page and name the account at its field instead of sending `""`, which
+the API answered with „Invalid decimal for balance:“ (the English text itself is #643). The other typed values of the form are not
+returned and are entered again after a reload (#606).
+
 ## Special-levy resolution authority (#203)
 
 New special levies require a recorded `ANGENOMMEN` resolution from the same
