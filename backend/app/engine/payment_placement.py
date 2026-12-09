@@ -493,8 +493,9 @@ class Placement:
     def late_root(self, movement) -> Statement | None:
         """The root of the statement of the value-date period that the late step passed for a payment that lands after it (#1122):
         the first finalized statement of that period, which closed the year without the payment (booked after its finalization, or
-        left to a later period by its engine). The root, not a correction of it: a correction of the closed year never counts the
-        payment, and the page names the statement that was closed, whichever member of its chain stands now. None where there is
+        left to a later period by its engine, or held by it only in part: the rest is carried). The root, not a correction of it: a
+        correction of the closed year never counts what the root left out, and the page names the statement that was closed, whichever
+        member of its chain stands now. None where there is
         nothing to name: no statement of that period, or one that closes the payment; and for a Storno, which lands by its booking day."""
         if movement.reverses_id is not None:
             return None

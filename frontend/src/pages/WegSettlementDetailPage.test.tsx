@@ -275,10 +275,11 @@ it.each([[undefined], [[]]])('names no credit taken back where the statement has
   expect(within(section).queryByRole('list')).toBeNull();
 });
 
-// One sentence that is true for every line: it says what the closed statement lacks, not when the payment was booked (a prepayment
-// that an older statement left to a later year was booked before that statement was finalized, rows L12 and T1 of #1122).
-const LATE_SENTENCE = 'Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, '
-  + 'zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.';
+// One sentence that is true for every line: it states only that what the closed statement does not contain counts once in this one. It says
+// nothing of when the payment was booked (a prepayment that an older statement left to a later year was booked before that statement was
+// finalized, rows L12 and T1 of #1122) and nothing of how much of it the closed statement holds (row H1: half of it).
+const LATE_SENTENCE = 'Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, '
+  + 'zählt sie einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.';
 const lateBookingStatement = (lateBookings?: WegOwnerLateBooking[], takebacks?: WegOwnerTakeBack[]): WegRun => ({ ...takeBackStatement(takebacks),
   owner_results: [{ ...takeBackStatement(takebacks).owner_results![0], ...(lateBookings ? { late_bookings: lateBookings } : {}) }] });
 
@@ -298,6 +299,19 @@ it.each([
   expect(section).toHaveTextContent(LATE_SENTENCE);
   expect(within(section).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
   expect(section.textContent).not.toContain('Zurückgenommene Gutschriften');
+});
+
+it('names a payment that the closed statement holds in part with the part this statement counts, and says nothing else of its amount (row H1, #1122)', async () => {
+  // a payment of 1.200,00 assigned to the whole short year 2025 (01.01. to 30.06.2025) is held by that statement for 600,00; this statement
+  // carries the other 600,00, which is the only amount the line shows, under the sentence that says "soweit"
+  install([lateBookingStatement([{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-06-15', closed: { start: '2025-01-01', end: '2025-06-30' }, amount: '600.00' }])]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section).toHaveTextContent(LATE_SENTENCE);
+  expect(within(section).getAllByRole('listitem').map(item => item.textContent))
+    .toEqual(['Hausgeld, Zahlung vom 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €']);
+  expect(section.textContent).not.toContain('1.200,00');
+  expect(section.textContent).not.toContain('Eine Zahlung, die in der abgeschlossenen Abrechnung');
 });
 
 it('names the credits taken back first and the late payments after them, each in its own list (#1121, #1122)', async () => {

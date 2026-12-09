@@ -25,12 +25,16 @@ counter-entry of an older late split row of the unit of that payment and `kept:<
 that credited it, each as (year, n-th member of its chain, 0 = the root), in period order, and the amount of its line on page, API and
 PDF; `{}` says the statement shows no line. `late` (#1122) maps the name of a payment the statement carries after its year was closed
 to the statement that closed that year, as (year, n-th member of its chain, 0 = the root: the root, never a correction of it), and the
-amount of its line on page, API and PDF (the cash the statement counts of the payment); `{}` says the statement shows no such line.
-`later` keeps the text of the table; a row with `c=False` has no column of #1118.
+amount of its line on page, API and PDF (the cash the statement counts of the payment: all of it, or for a payment that the closed
+statement holds in part, the part that statement lacks); `{}` says the statement shows no such line. `periods` (#1122) names the
+statements whose period is not the calendar year of their number, a short fiscal year: the number is a label and the world keeps the
+period (in memory only; the API rows keep calendar years). `later` keeps the text of the table; a row with `c=False` has no column of
+#1118.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 H, R, S = "H", "R", "S"
 R1_CODE, R6_CODE, R7_CODE = ("weg_older_statement_correction_required", "weg_previous_year_payments_mismatch",
@@ -79,6 +83,8 @@ class Row:
     former: tuple = ()              # owners that hold no unit and have no Soll, whose reserve shares are credited in full (#917)
     soll_cor: int | None = None     # the Soll of a correction of the year the row names (the plan was corrected afterwards;
                                     # in memory only: the API rows keep the plan)
+    periods: tuple = ()             # (year, start, end) of the statements whose period is not the calendar year of that number
+                                    # (#1122; in memory only: the API rows keep calendar years)
 
 
 # ---------------------------------------------------------------------------------------------------------------- events
@@ -920,3 +926,44 @@ add("K1", "K1: #917 catch-up row: a payer credited in full whose share the year 
      Show(2027, live=True, lands={"q": ("taken_back", "-400.00")}, paid="-400.00", parts={"q": ("-400.00", Z, "-400.00")},
           ledger={"q": "-400.00", "pinned:q": "400.00"}, closing=Z)),
     older=True, former=("o",), later="2027 taken_back -400; Anna paid 2026 400, 2027 -400; ledger 2027 Storno -400, pinned +400; Σ 0 = bank")
+
+
+# ------------------------------------------------------------------------ a payment the closed statement holds in part (#1122)
+# A short fiscal year: 2025 is 01.01. to 30.06.2025, 2026 the twelve months after it (01.07.2025 to 30.06.2026), 2027 the next twelve.
+# A statement of an assigned-month engine (`m4.10.0`) counts of a payment that is assigned to the whole year 2025 the months that lie in
+# its period: 6/12 of it. It leaves the rest to the next period without closing the payment, so the next statement carries what is left
+# and names the root as the statement that closed the year, though the root holds half of the payment. Hausgeld Soll 7.200,00 €.
+SHORT = ((2025, date(2025, 1, 1), date(2025, 6, 30)), (2026, date(2025, 7, 1), date(2026, 6, 30)),
+         (2027, date(2026, 7, 1), date(2027, 6, 30)))
+add("H1", "#1122 review round 2: a payment of 1.200,00 € assigned to the whole short year 2025 is counted in part by its statement; "
+          "the next statement carries the other 600,00 € once and names the root; a correction of 2025 counts what the root counted",
+    (pay("hg", H, 1200, "2025-06-15", assigned=(2025, None)), fin(2025, "2025-07-20", "m4.10.0"), fin(2026, "2026-07-20"),
+     cor(2025, "2026-08-01"), fin(2025, "2026-08-02")),
+    (Show(2025, idx=0, paid="600.00", late={}), Show(2025, idx=1, lands={"hg": ("received", "600.00")}, paid="600.00", late={}),
+     Show(2026, lands={"hg": ("carried", "600.00")}, paid="600.00", late={"hg": (R25, "600.00")})),
+    periods=SHORT, later="2025 600, 2025' 600; 2026 600; Σ 1.200 = the payment once; the line of 2026 is 600,00 for the payment of "
+                         "15.06.2025 and names 2025")
+
+add("H1k", "H1k: the payments of H1 on the first and the last day of 2025, reversed after 2026: the correction of 2025 keeps its half "
+           "and names no year (the value date lies in its period), the correction of 2026 keeps the other half and names the root",
+    (pay("first", H, 1200, "2025-01-01", assigned=(2025, None)), pay("last", H, 1200, "2025-06-30", assigned=(2025, None)),
+     fin(2025, "2025-07-20", "m4.10.0"), fin(2026, "2026-07-20"), storno("first", "2026-09-01T13:00", "qf"),
+     storno("last", "2026-09-01T13:01", "ql"), fin(2027, "2026-12-01"), cor(2025, "2026-12-02"), fin(2025, "2026-12-03"),
+     cor(2026, "2026-12-04"), fin(2026, "2026-12-05")),
+    (Show(2025, idx=0, paid="1200.00", late={}),
+     Show(2025, idx=1, lands={"first": ("kept", "600.00"), "last": ("kept", "600.00")}, paid="1200.00", late={}),
+     Show(2026, idx=0, lands={"first": ("carried", "600.00"), "last": ("carried", "600.00")}, paid="1200.00",
+          late={"first": (R25, "600.00"), "last": (R25, "600.00")}),
+     Show(2026, idx=1, lands={"first": ("kept", "600.00"), "last": ("kept", "600.00")}, paid="1200.00",
+          late={"first": (R25, "600.00"), "last": (R25, "600.00")}),
+     Show(2027, lands={"qf": ("taken_back", "-1200.00"), "ql": ("taken_back", "-1200.00")}, paid="-2400.00", late={})),
+    periods=SHORT, later="2025 1.200 (root and correction); 2026 1.200 (root and correction); 2027 -2.400; Σ 0 = the bank")
+
+add("H1b", "H1b: payments booked after the short year 2025 was finalized: those dated on its first and last day are named, the one "
+           "dated on the day after its end is 2026's own",
+    (pay("jan", H, 600, "2025-01-10"), fin(2025, "2025-07-20", "m4.10.0"), pay("start", H, 600, "2025-01-01", "2025-08-01"),
+     pay("end", H, 600, "2025-06-30", "2025-08-02"), pay("next", H, 600, "2025-07-01", "2025-08-03"), fin(2026, "2026-07-20")),
+    (Show(2025, paid="600.00", late={}),
+     Show(2026, lands={"start": ("carried", "600.00"), "end": ("carried", "600.00"), "next": ("received", "600.00")}, paid="1800.00",
+          late={"start": (R25, "600.00"), "end": (R25, "600.00")})),
+    periods=SHORT, later="2025 600; 2026 1.800; Σ 2.400 = four payments of 600 once")

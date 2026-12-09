@@ -175,13 +175,15 @@ def test_the_pdf_names_the_late_payment_once_with_the_text_of_the_issue():
     assert "zurückgenommen" not in html and "Zurückgenommene Gutschriften" not in html
 
 
-def test_the_pdf_paragraph_is_one_sentence_that_holds_for_every_line_and_does_not_say_when_the_payment_was_booked():
-    # rows L12 and T1: a prepayment of 20.12.2025 for January was booked on 20.12.2025, before 2025 was finalized, and the statement of
-    # 2025 (counted by the assigned month) did not contain it; the paragraph must be true of it as of a payment booked after the year
+def test_the_pdf_paragraph_states_only_what_the_frozen_key_means_so_it_holds_for_every_line():
+    # rows L12, T1 and H1: a prepayment of 20.12.2025 for January was booked on 20.12.2025, before 2025 was finalized, and the statement
+    # of 2025 (counted by the assigned month) did not contain it; a payment of 1.200,00 assigned to the whole short year 2025 is counted
+    # by that statement in part. The paragraph says only that what the closed statement does not contain counts once in this one: it is
+    # true of a payment booked after the year, of one left to a later year, and of one held in part
     html = html_of(payload_of(), late_bookings={OWNER: [{**LINE, "value_date": "2025-12-20"}]})
-    assert ("<p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, "
-            "zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>") in html
-    assert "gebucht wurde" not in html
+    assert ("<p>Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, "
+            "zählt sie einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>") in html
+    assert "gebucht wurde" not in html and "zählt deshalb" not in html and "Eine Zahlung, die in der abgeschlossenen" not in html
 
 
 def test_the_pdf_names_every_type_and_a_line_whose_statement_cannot_be_read_names_none():

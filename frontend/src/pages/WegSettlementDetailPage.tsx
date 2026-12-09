@@ -100,11 +100,12 @@ function TakeBacks({ takebacks }: { takebacks: WegOwnerTakeBack[] }) {
   );
 }
 
-/** The payments this statement credits for a year that was already closed, each with the statement that closed it (#1122). */
+/** The payments this statement credits for a year that was already closed, each with the statement that closed it (#1122). The amount is
+ * what this statement counts of the payment: all of it, or the part that the closed statement does not hold. */
 function LateBookings({ lateBookings }: { lateBookings: WegOwnerLateBooking[] }) {
   return (
     <>
-      <p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>
+      <p>Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>
       <ul>
         {lateBookings.map((b, i) => (
           <li key={i}>{PAYMENT_TYPE_NAMES[b.payment_type]}, Zahlung vom {formatDate(b.value_date)}{b.closed ? ` (Abrechnung ${formatDate(b.closed.start)} bis ${formatDate(b.closed.end)} bereits abgeschlossen)` : ""}: {eur(b.amount)}</li>

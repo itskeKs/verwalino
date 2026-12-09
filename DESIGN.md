@@ -2949,18 +2949,23 @@ the line of the December payment.
 
 ### WEG annual statement: the payments credited for a closed year (#1122)
 
-From engine `m4.19.0` the statement that credits a payment that the finalized statement of its year does not contain (booked after that
-statement was finalized, or left to a later year by its engine) says so. The owner's
+From engine `m4.19.0` the statement that credits a payment, or the part of a payment, that the finalized statement of its year does not
+contain (booked after that statement was finalized, left to a later year by its engine, or held by it only in part) says so. The owner's
 „Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and the credits taken back of #1121 (when there are any), and
 before the special levy note, one paragraph and one list of the existing paragraph and list styles: „Nachträglich gebuchte Zahlungen:
-Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt deshalb einmal in dieser Abrechnung;
-die abgeschlossene Abrechnung bleibt unverändert.“ (one sentence that holds for every line: it says what the closed statement lacks and does not
-say when the payment was booked, because an older statement can leave a payment that was booked before its finalization to a later year, such
-as a prepayment of 20.12.2025 for January) and per payment one line: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis
+Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal in dieser Abrechnung;
+die abgeschlossene Abrechnung bleibt unverändert.“ (one sentence that states only what the key means, that what the closed statement does
+not contain counts once in this one, and so holds for every line: it says nothing of when the payment was booked, because an older statement
+can leave a payment that was booked before its finalization to a later year, such as a prepayment of 20.12.2025 for January, and nothing
+of how much of the payment the closed statement holds, because an assigned-month statement counts the months of a payment that lie in its
+period) and per payment one line: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis
 31.12.2025 bereits abgeschlossen): 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of
 the payment; the period in brackets is that of the statement that closed the year, never of one of its corrections, and the brackets
-are left out where that statement cannot be read; the amount is what the statement counts of the payment, always positive: for a
-Rücklagenanteil its whole amount, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts negative
+are left out where that statement cannot be read; the amount is what this statement counts of the payment, always positive, and never
+the amount of the whole payment where the closed statement holds a part of it: a payment of 1.200,00 € assigned to the whole short year
+01.01. to 30.06.2025 is held by that statement for 600,00 € (6 of 12 months), so the next statement shows „Hausgeld, Zahlung vom
+15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“ and the two statements count the payment once; for a
+Rücklagenanteil it is all that the statement counts of it, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts negative
 and has no line, and neither has a payment that is booked late and reversed before the statement is finalized. The paragraph and the
 list are shown only for an owner who has such a payment that names the statement that closed its year, so a statement finalized by
 an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the amount as „600,00 EUR“. No

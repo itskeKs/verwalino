@@ -1,11 +1,12 @@
 """The lines that name the payments a statement credits for a year that was already closed (#1122, part G of #1002, engine m4.19.0).
 
 A `carried` entry of the frozen payment record, or a `kept` one of the correction of the year that carried it, that names the
-statement that closed the year without its payment (`closed_by`) is one line on the page, in the API and on the PDF of the
-statement: the type and the value date of the payment, the period of the statement that was closed and the amount the statement
-counts of it. The record freezes only what cannot be derived later: which statement it was. The rest is read whenever page and PDF
-are drawn, from rows that never change after booking and finalization (the value date of the payment, the period of a finalized
-statement), and never recalculated.
+statement that closed the year without its payment (`closed_by`; an assigned-month statement holds a payment assigned past its end in
+part, and the rest is carried) is one line on the page, in the API and on the PDF of the statement: the type and the value date of the
+payment, the period of the statement that was closed and the amount the statement counts of it, which is the part of the payment
+that the closed statement does not contain. The record freezes only what cannot be derived later: which statement it was. The rest is
+read whenever page and PDF are drawn, from rows that never change after booking and finalization (the value date of the payment, the
+period of a finalized statement), and never recalculated.
 
 A record without `closed_by` (every statement finalized by m4.18.0 or older, the #907 `carried` entries of those included) has no
 line: nothing of it changes.
@@ -38,7 +39,8 @@ def late_booking_lines(
     """The lines per owner, in the order of the record (`entries` are rows of its payload).
 
     `value_dates` gives the value date of each payment, `runs` the period of each statement. The amount is the `cash` of the entry,
-    what the statement counts of the payment: a Hausgeld payment is credited at it, a Sonderzahlung is its levy, and a reserve share
+    what the statement counts of the payment, the whole of it or the rest of a payment that the closed statement holds in part (a
+    line never shows the amount of the whole payment): a Hausgeld payment is credited at it, a Sonderzahlung is its levy, and a reserve share
     goes into the reserve in full, whatever of it the Hausgeld Soll leaves to cover (`paid`; a share at cover 0 shows its cash too).
     Only a credit has a line: the entry of a late refund names no statement (`build_payment_record`), and an entry whose cash is not
     positive has none whatever it names. A statement that cannot be read leaves the period out of its line, a payment that cannot be

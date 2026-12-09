@@ -134,10 +134,12 @@ def _late_booking_html(late_bookings: list[dict] | None) -> str:
         closed = f" (Abrechnung {_date(b['closed']['start'])} bis {_date(b['closed']['end'])} bereits abgeschlossen)" if b['closed'] else ''
         items.append(f"<li>{_PAYMENT_TYPES.get(b['payment_type'], '')}, Zahlung vom {_date(b['value_date'])}{closed}: "
                      f"{_eur(Decimal(b['amount']))}</li>")
-    # One sentence that holds for every line: what the closed statement lacks, not when the payment was booked (an older statement can
-    # leave a payment that was booked before its finalization to a later year). The page says the same (`LateBookings`).
-    return ('<p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, '
-            'zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>'
+    # One sentence that states only what the frozen key means and so holds for every line: what the closed statement does not contain
+    # counts once in this one. It says nothing of when the payment was booked (an older statement can leave a payment that was booked
+    # before its finalization to a later year) nor of how much of it the closed statement holds (an assigned-month statement counts the
+    # months of a payment that lie in its period, and the line shows the rest). The page says the same (`LateBookings`).
+    return ('<p>Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, '
+            'zählt sie einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>'
             f"<ul>{''.join(items)}</ul>")
 
 

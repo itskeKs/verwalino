@@ -30,9 +30,9 @@ pytestmark = pytest.mark.usefixtures('period_data_cleanup')
 scenarios(FEATURE)
 
 LINE = 'Hausgeld, Zahlung vom 20.11.{y} (Abrechnung 01.01.{y} bis 31.12.{y} bereits abgeschlossen): 600,00 {unit}'
-# One sentence that is true of every line, also of a prepayment that an older statement left to a later year: it says what the closed
-# statement lacks and does not say when the payment was booked.
-PARAGRAPH = ('Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt deshalb einmal in dieser '
+# One sentence that is true of every line, also of a prepayment that an older statement left to a later year and of a payment that it
+# holds in part: it states only that what the closed statement does not contain counts once in this one.
+PARAGRAPH = ('Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal in dieser '
              'Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.')
 
 

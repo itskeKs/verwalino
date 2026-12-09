@@ -11,6 +11,7 @@ import pytest
 import json
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import psycopg2
@@ -32,7 +33,7 @@ OLDER = Path(__file__).with_name("weg_older")
 # fixture that the code that froze it generated (`tests/weg_older`).
 API_ROWS = [row for row in CASES if not any(
     event[0] == "pay" and (event[6].get("owner") == "b" or event[2] == "W") for event in row.events)
-    and not row.soll_cor and not row.former and (not row.older or (OLDER / f"{row.id}.json").exists())]
+    and not row.soll_cor and not row.former and not row.periods and (not row.older or (OLDER / f"{row.id}.json").exists())]
 
 
 def play(row, events=None):
@@ -41,7 +42,8 @@ def play(row, events=None):
     world = World(soll={year: {"o": row.soll, "b": row.soll} for year in range(2020, 2031)}, pr1=row.pr1,
                   owns_from={"b": row.buyer} if row.buyer else {},
                   plan={year: Fraction(*row.plan) for year in range(2020, 2031)} if row.plan else None, former=row.former,
-                  soll_cor={year: row.soll_cor for year in range(2020, 2031)} if row.soll_cor else None)
+                  soll_cor={year: row.soll_cor for year in range(2020, 2031)} if row.soll_cor else None,
+                  periods={year: (start, end) for year, start, end in row.periods})
     for event in chronological(row.events if events is None else events):
         replay(world, event)
     return world
@@ -557,10 +559,11 @@ def expected_late_lines(row, show) -> list[dict]:
                    for name, ((year, _), amount) in show.late.items()), key=lambda line: json.dumps(line, sort_keys=True))
 
 
-# One sentence that holds for every line of every row (rows L12 and T1: the payment was booked before its year was finalized and the
-# statement of that year left it to a later one): what the closed statement lacks, not when the payment was booked.
-LATE_PARAGRAPH = ("Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, "
-                  "zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.")
+# One sentence that holds for every line of every row: it states only what the frozen key means, that what the closed statement does not
+# contain counts once in this one. It says nothing of when the payment was booked (rows L12 and T1: booked before its year was finalized,
+# left to a later one) and nothing of how much of it the closed statement holds (row H1: half of it).
+LATE_PARAGRAPH = ("Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, "
+                  "zählt sie einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.")
 
 
 async def check_late_through_the_api(house, show, entries) -> None:
@@ -585,6 +588,53 @@ async def check_late_through_the_api(house, show, entries) -> None:
         kind = {"HAUSGELD_VORSCHUSS": "Hausgeld", "RUECKLAGENANTEIL": "Rücklagenanteil", "SONDERZAHLUNG": "Sonderumlage"}[line["payment_type"]]
         assert (f"{kind}, Zahlung vom {date(line['value_date'])} (Abrechnung {date(line['closed']['start'])} bis "
                 f"{date(line['closed']['end'])} bereits abgeschlossen): {german(line['amount'])} EUR") in text
+
+
+@pytest.mark.no_db
+def test_a_payment_the_closed_statement_holds_in_part_is_one_line_of_the_part_it_lacks_on_the_api_and_the_pdf():
+    """#1122, review round 2 (row H1): the short fiscal year 01.01. to 30.06.2025 is finalized by `m4.10.0`, and a Hausgeld payment of
+    1.200,00 € (value date 15.06.2025) is assigned to the whole year 2025.
+
+    By hand: the statement counts the months of the payment that lie in its period, 6 of 12, so 600,00 € of 1.200,00 €. The statement
+    after it (01.07.2025 to 30.06.2026) carries the other 600,00 € and names the first as the one that closed the year, so the two
+    count 1.200,00 € = the payment, once. Its line is „Hausgeld, Zahlung vom 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits
+    abgeschlossen): 600,00 €“ and no figure of 1.200,00 €; the paragraph above it says „Soweit“ and states nothing of how much of the
+    payment the closed statement holds."""
+    from app.api.weg_settlements import OwnerBalanceOut
+    from app.engine.payment_record import entries_payload
+    from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
+    from app.services.weg_late_bookings import late_booking_entries, late_booking_lines
+    from app.services.weg_owner_balance import owner_balance_results
+    from tests.test_weg_late_booking_lines import LINE_OF_COST, payload_of, run_of
+
+    world = play(next(row for row in ROWS if row.id == "H1"))
+    payment, owner = world.rows["hg"], world.owner_ids["o"]
+    root, carrying = world.chains[2025][0].statement, world.standing(2026).statement      # the root, never its correction
+    assert payment.amount == D("1200.00") and (payment.period_year, payment.period_month) == (2025, None)
+    assert (root.period_start.isoformat(), root.period_end.isoformat()) == ("2025-01-01", "2025-06-30")
+    assert root.paid[owner] == D("600.00") and carrying.paid[owner] == D("600.00")             # 6/12 of 1.200,00 and what is left
+    assert root.paid[owner] + carrying.paid[owner] == payment.amount                           # the payment, once
+    [entry] = [e for e in carrying.entries if e.movement_id == payment.id]
+    assert (entry.role, str(entry.cash), entry.closed_by) == ("carried", "600.00", root.id)
+
+    payload = payload_of(str(owner), record=entries_payload(carrying.entries))
+    lines = late_booking_lines(late_booking_entries(payload), {str(payment.id): payment.value_date},
+                               {str(root.id): (root.period_start, root.period_end)})
+    line = {"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-06-15", "closed": {"start": "2025-01-01", "end": "2025-06-30"},
+            "amount": "600.00"}
+    assert lines == {str(owner): [line]}
+
+    result = owner_balance_results(payload, None, None, None, lines)[0]            # the API answer
+    assert result["late_bookings"] == [line]
+    assert OwnerBalanceOut(**result).model_dump(mode="json")["late_bookings"] == [line]
+    assert "1200.00" not in json.dumps(result["late_bookings"])
+
+    cost = SimpleNamespace(**{**vars(LINE_OF_COST), "addressee_owner_profile_id": owner})     # the owner's cost line
+    pdf = render_weg_jahresabrechnung_pdf(run_of(payload), [cost], late_bookings=lines)       # the PDF
+    text = " ".join(pdf_text(pdf).split())
+    assert text.count(LATE_PARAGRAPH) == 1
+    assert text.count("Hausgeld, Zahlung vom 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 EUR") == 1
+    assert "1.200,00" not in text and "Eine Zahlung, die in der abgeschlossenen" not in text
 
 
 async def check_show(house, show):
@@ -782,6 +832,10 @@ async def test_a_reader_of_one_abrechnungskreis_sees_the_late_line_without_the_p
     shown, text = await read()
     owner = shown.json()["owner_results"][0]
     assert owner["late_bookings"] == [{**line, "closed": None}] and owner["paid"] == "1800.00"
-    assert run_2025 not in shown.text and "2025-01-01" not in json.dumps(owner["late_bookings"])
+    # nothing of the statement of 2025 in the whole answer, not only in the lines: neither its id nor its period (round 2 of the review)
+    answer = json.dumps(shown.json(), sort_keys=True)
+    assert shown.text.count(run_2025) == 0 and answer.count(run_2025) == 0
+    assert "2025-01-01" not in answer and "2025-12-31" not in answer
     assert "Hausgeld, Zahlung vom 20.11.2025: 600,00 EUR" in text
-    assert "bereits abgeschlossen" not in text and "01.01.2025" not in text and run_2025 not in text
+    assert "bereits abgeschlossen" not in text and run_2025 not in text
+    assert "01.01.2025" not in text and "31.12.2025" not in text
