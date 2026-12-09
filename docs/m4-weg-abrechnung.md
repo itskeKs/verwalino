@@ -1563,7 +1563,26 @@ first statement after a year that a finalized statement closed, the bank lines d
 did not charge (`caught_up`, oldest lines first, a declared part is no evidence): insurance 1.200,00 € for calendar 2025, paid
 15.12.2024 while 2024 was finalized without it, gives 7.000,00 € + 1.200,00 € = **8.200,00 €** in 2025, and the line says „gezahlt
 am 15.12.2024“; the 2026 statement then finds it charged. A bank line dated in a year that no finalized statement closed is not
-caught up: the statement of that year charges it. Hand figures: 2024 finalized by an engine before `m4.15.0` at 1.840,00 €,
+caught up: the statement of that year charges it. (3) *A statement keeps what it caught up* (#1039). Every standing statement of the scope counts for the cap, as before
+(`fold_statements`: `paid_in_period + caught_up`, the declared part, the reserve financing deducted), and what a statement
+after the run caught up is not the run's to charge again. `FrozenCharges.evidence` reads the lines the run charges: those
+dated in its period and those of a closed year that the statements before it left uncharged ((2)), then, for each standing
+statement after the run that charged the cost, only what that statement leaves: the cost's lines before its period in the
+closed years (the run's own period included) less what it caught up less what the other statements before it charged as
+evidence is all that the run and the years before that statement may charge; the run keeps the oldest lines up to it. A
+statement after the run that caught nothing up, or froze no position of the cost, holds no line. Case: Gartenpflege
+1.200,00 €, paid 28.12.2023, its bank line assigned after 2023 and 2024 were finalized, 2025 caught it up (7.000,00 € +
+1.200,00 €). The correction of 2024 finds the line held by 2025 and charges 0,00 € (no position; cap 0,00 charged by itself
++ 1.200,00 charged by 2025 against 1.200,00), as does the correction of 2023, the year of the line, and a correction of
+either again; the corrected 2025 takes the line again, 1.200,00 €, as long as no statement before it charges it. In every
+order the statements in force charge 0,00 + 0,00 + 1.200,00 = 1.200,00 € once, and 2025 need not be corrected for it. A
+line assigned after 2025 was finalized is held by none: the correction of 2024 takes it (1.200,00 €, „gezahlt am
+28.12.2023“) and the corrected 2025 finds it charged. Of a cost with two lines the run charges what is not held (the
+year that charged its own 100,00 € keeps them when 2025 caught up a later 50,00 €). The reserve financing counts for
+every standing statement: 2025 deducted the 400,00 € of the 1.200,00 €, so a run that charges another line of the cost
+deducts nothing more, and the financing is deducted once. A declared payment of a later statement stays known to the run
+(`declared`), so it neither asks for it again nor charges it; it is no bank line and holds none. The later statement keeps
+its figures, digest and PDF until it is corrected in turn. Hand figures: 2024 finalized by an engine before `m4.15.0` at 1.840,00 €,
 2025 1.810,00 €, and 2024 corrected afterwards 1.840,00 € again, 3.650,00 € in total.
 
 *Statement.* A payment-year line has no time share (`time_share_days` is empty) and its note names the payment: „gezahlt am

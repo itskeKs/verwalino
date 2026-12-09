@@ -11,6 +11,7 @@ payment of a year that is already finalized and was not charged there is caught 
 """
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -522,6 +523,7 @@ def _evidence(day, amount):
 
 COST = uuid.UUID(int=7)
 YEAR_2023, YEAR_2024 = (date(2023, 1, 1), date(2023, 12, 31)), (date(2024, 1, 1), date(2024, 12, 31))
+YEAR_2025 = (date(2025, 1, 1), date(2025, 12, 31))
 
 
 def _paid_position(paid, *, declared="0.00", caught_up="0.00", deducted="0.00"):
@@ -579,5 +581,514 @@ def test_a_statement_after_the_run_counts_for_the_cap_but_not_for_the_evidence_o
 ])
 def test_a_payment_of_a_closed_year_that_its_statement_did_not_charge_is_caught_up_once(statements, lines, expected):
     charges = _fold(statements)
-    amount, dates = charges.caught_up(COST, [_evidence(date.fromisoformat(day), value) for day, value in lines], date(2025, 1, 1))
-    assert (amount, [day.isoformat() for day in dates]) == (Decimal(expected[0]), expected[1])
+    _, amount, dates = charges.evidence(COST, [_evidence(date.fromisoformat(day), value) for day, value in lines], *YEAR_2025)
+    assert (amount, [day.isoformat() for day in dates if day < YEAR_2025[0]]) == (Decimal(expected[0]), expected[1])
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A statement keeps what it caught up: the years before it stay correctable, and the cost is charged once (#1039)
+# ---------------------------------------------------------------------------------------------------------------
+# A later standing statement holds the lines it caught up (`caught_up`). A run before it takes of the cost's lines only what
+# the other standing statements do not hold, so that the statements in force charge each line once, in any order of corrections.
+LATE_LINE = _evidence(date(2023, 12, 28), "1200.00")  # the cost of 1.200,00 €, its one bank line, dated in 2023
+KEPT_LINE = date(2023, 12, 28).isoformat()
+
+
+def _taken(charges, lines, year):
+    """What a run of `year` charges of the lines: (paid in its period, caught up, the dates of both)."""
+    paid, caught_up, dates = charges.evidence(COST, lines, *year)
+    return paid, caught_up, [day.isoformat() for day in dates]
+
+
+@pytest.mark.no_db
+def test_a_run_takes_nothing_of_a_line_that_a_later_statement_caught_up():
+    """2025 caught up the 1.200,00 € of 28.12.2023 that 2023 and 2024 left out: the correction of 2024 charges 0,00 €.
+
+    By hand: the cap of the run reads 0,00 + the 1.200,00 € of 2025 = the cost of 1.200,00 €, once.
+    """
+    charges = _fold([(*YEAR_2023, []), (*YEAR_2025, [_paid_position("0.00", caught_up="1200.00")])], start=YEAR_2024[0])
+    assert _taken(charges, [LATE_LINE], YEAR_2024) == (Decimal("0.00"), Decimal("0.00"), [])
+    assert charges.of(COST).charged == Decimal("1200.00")  # the cap counts what 2025 charges, as for every standing statement
+
+
+@pytest.mark.no_db
+def test_the_year_of_the_line_takes_nothing_of_it_either_while_the_later_statement_holds_it():
+    charges = _fold([(*YEAR_2024, []), (*YEAR_2025, [_paid_position("0.00", caught_up="1200.00")])], start=YEAR_2023[0])
+    assert _taken(charges, [LATE_LINE], YEAR_2023) == (Decimal("0.00"), Decimal("0.00"), [])
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("later", [
+    [],                                                  # unknown: 2025 froze no position for the cost
+    [_paid_position("0.00")],                            # 2025 froze a position of 0,00: it holds no line
+    [_paid_position("300.00")],                          # 2025 paid 300,00 in its own period: that is another line
+    [_paid_position("400.00", declared="400.00")],       # a declared payment is no bank line: it holds none
+])
+def test_a_run_takes_the_line_when_no_later_statement_caught_it_up(later):
+    """Unknown is not zero in the fold, but a later statement that caught nothing up holds nothing: the run takes 1.200,00 €."""
+    charges = _fold([(*YEAR_2023, []), (*YEAR_2025, later)], start=YEAR_2024[0])
+    assert _taken(charges, [LATE_LINE], YEAR_2024) == (Decimal("0.00"), Decimal("1200.00"), [KEPT_LINE])
+
+
+@pytest.mark.no_db
+def test_a_run_keeps_the_line_that_its_own_statement_charged_whatever_a_later_statement_caught_up_of_another_line():
+    """P = 100,00 (28.12.2023) was charged by 2023 itself; Q = 50,00 (04.03.2024) was assigned after 2024 and 2025 caught it up.
+
+    By hand: the correction of 2023 charges P again, 100,00 € (not 50,00 €: the 50,00 € of 2025 are the line of 2024); the
+    correction of 2024 finds P charged by 2023 and Q held by 2025: 0,00 €; the corrected 2025 takes Q, 50,00 €: 100,00 + 0,00 + 50,00.
+    """
+    p, q = _evidence(date(2023, 12, 28), "100.00"), _evidence(date(2024, 3, 4), "50.00")
+    held = _paid_position("0.00", caught_up="50.00")
+    assert _taken(_fold([(*YEAR_2024, []), (*YEAR_2025, [held])], start=YEAR_2023[0]), [p, q], YEAR_2023) == (
+        Decimal("100.00"), Decimal("0.00"), [KEPT_LINE])
+    assert _taken(_fold([(*YEAR_2023, [_paid_position("100.00")]), (*YEAR_2025, [held])], start=YEAR_2024[0]), [p, q], YEAR_2024) == (
+        Decimal("0.00"), Decimal("0.00"), [])
+    assert _taken(_fold([(*YEAR_2023, [_paid_position("100.00")]), (*YEAR_2024, [])], start=YEAR_2025[0]), [p, q], YEAR_2025) == (
+        Decimal("0.00"), Decimal("50.00"), ["2024-03-04"])
+
+
+@pytest.mark.no_db
+def test_lines_of_two_closed_years_that_a_later_statement_caught_up_are_taken_by_none_of_the_years_before_it():
+    """700,00 (28.12.2023) and 500,00 (04.03.2024), both assigned after 2023 and 2024 were finalized; 2025 caught up 1.200,00."""
+    lines = [_evidence(date(2023, 12, 28), "700.00"), _evidence(date(2024, 3, 4), "500.00")]
+    held = _paid_position("0.00", caught_up="1200.00")
+    nothing = (Decimal("0.00"), Decimal("0.00"), [])
+    assert _taken(_fold([(*YEAR_2023, []), (*YEAR_2025, [held])], start=YEAR_2024[0]), lines, YEAR_2024) == nothing
+    assert _taken(_fold([(*YEAR_2024, []), (*YEAR_2025, [held])], start=YEAR_2023[0]), lines, YEAR_2023) == nothing
+    # Corrected, 2025 catches both up again: nothing before it charged them.
+    assert _taken(_fold([(*YEAR_2023, []), (*YEAR_2024, [])], start=YEAR_2025[0]), lines, YEAR_2025) == (
+        Decimal("0.00"), Decimal("1200.00"), [KEPT_LINE, "2024-03-04"])
+
+
+@pytest.mark.no_db
+def test_a_statement_that_charged_the_lines_before_the_later_year_leaves_nothing_for_it():
+    """The corrected 2024 charged 700,00 caught up and 500,00 paid: the corrected 2025 finds the 1.200,00 € charged."""
+    lines = [_evidence(date(2023, 12, 28), "700.00"), _evidence(date(2024, 3, 4), "500.00")]
+    charges = _fold([(*YEAR_2023, []), (*YEAR_2024, [_paid_position("500.00", caught_up="700.00")])], start=YEAR_2025[0])
+    assert _taken(charges, lines, YEAR_2025) == (Decimal("0.00"), Decimal("0.00"), [])
+
+
+@pytest.mark.no_db
+def test_a_line_assigned_after_the_later_statement_was_finalized_is_taken_by_the_run_beside_the_held_one():
+    """Cost 2.000,00 €: 1.200,00 € (28.12.2023) was caught up by 2025, 300,00 € (30.12.2023) was assigned after 2025.
+
+    By hand: the correction of 2024 takes the 300,00 € that no standing statement charges, not the 1.200,00 € of 2025.
+    """
+    lines = [_evidence(date(2023, 12, 28), "1200.00"), _evidence(date(2023, 12, 30), "300.00")]
+    charges = _fold([(*YEAR_2023, []), (*YEAR_2025, [_paid_position("0.00", caught_up="1200.00")])], start=YEAR_2024[0])
+    paid, caught_up, _ = _taken(charges, lines, YEAR_2024)
+    assert (paid, caught_up) == (Decimal("0.00"), Decimal("300.00"))
+
+
+@pytest.mark.no_db
+def test_several_later_statements_each_hold_what_they_caught_up():
+    """Lines P = 100,00 (2023) caught up by 2025, S = 40,00 (2024) caught up by 2026, T = 70,00 paid in 2025 by 2025 itself.
+
+    By hand: the correction of 2024 finds all 140,00 € of 2023 and 2024 held (2025 holds P, 2026 holds S): 0,00 €.
+    """
+    lines = [_evidence(date(2023, 12, 28), "100.00"), _evidence(date(2024, 3, 4), "40.00"), _evidence(date(2025, 6, 3), "70.00")]
+    charges = _fold([(*YEAR_2023, []), (*YEAR_2025, [_paid_position("70.00", caught_up="100.00")]),
+                     (date(2026, 1, 1), date(2026, 12, 31), [_paid_position("0.00", caught_up="40.00")])], start=YEAR_2024[0])
+    assert _taken(charges, lines, YEAR_2024) == (Decimal("0.00"), Decimal("0.00"), [])
+
+
+YEAR_2022 = (date(2022, 1, 1), date(2022, 12, 31))
+
+
+@pytest.mark.no_db
+def test_the_smallest_room_across_all_later_statements_counts_not_the_one_of_the_last():
+    """Cost 600,00 €: A 50,00 (23.03.2022) was caught up by 2023, D 50,00 (01.08.2024) was assigned after 2024 and 2025 were
+    finalized, 2025 paid C 500,00 (03.06.2025) itself, 2024 charged nothing of the cost.
+
+    By hand: 2023 holds A, so the correction of 2022 charges 0,00 €: its room at 2023 is 50,00 - 50,00 - 0,00 = 0,00 €. The room at 2025
+    alone would be (A + D) 100,00 - 0,00 - 50,00 charged before it = 50,00 €, and A would be charged a second time. The correction of 2024
+    takes D, 50,00 €: 0,00 + 50,00 + 50,00 + 500,00 = 600,00 €, the cost once.
+    """
+    a, d, c = _evidence(date(2022, 3, 23), "50.00"), _evidence(date(2024, 8, 1), "50.00"), _evidence(date(2025, 6, 3), "500.00")
+    holds_a, pays_c = _paid_position("0.00", caught_up="50.00"), _paid_position("500.00")
+    charges = _fold([(*YEAR_2023, [holds_a]), (*YEAR_2024, []), (*YEAR_2025, [pays_c])], start=YEAR_2022[0])
+    assert _taken(charges, [a, d, c], YEAR_2022) == (Decimal("0.00"), Decimal("0.00"), [])
+    charges = _fold([(*YEAR_2022, [_paid_position("0.00")]), (*YEAR_2023, [holds_a]), (*YEAR_2025, [pays_c])], start=YEAR_2024[0])
+    assert _taken(charges, [a, d, c], YEAR_2024) == (Decimal("50.00"), Decimal("0.00"), ["2024-08-01"])
+
+
+@pytest.mark.no_db
+def test_a_line_dated_on_the_first_day_of_the_later_period_is_not_a_line_before_it():
+    """Cost 150,00 €: X 100,00 (10.05.2023) was assigned after 2023 was finalized, 2024 paid Y 50,00 (01.01.2024) and caught X up.
+
+    By hand: 2024 charges 50,00 + 100,00 = 150,00 €, the whole cost. The correction of 2023 finds X held: 0,00 €. Y is dated in 2024 and
+    no line before it: counting it would leave 150,00 - 100,00 = 50,00 € of room, charge X again and exceed the cost (50,00 + 150,00).
+    """
+    x, y = _evidence(date(2023, 5, 10), "100.00"), _evidence(date(2024, 1, 1), "50.00")
+    charges = _fold([(*YEAR_2024, [_paid_position("50.00", caught_up="100.00")])], start=YEAR_2023[0])
+    assert _taken(charges, [x, y], YEAR_2023) == (Decimal("0.00"), Decimal("0.00"), [])
+
+
+@pytest.mark.no_db
+def test_a_line_of_a_year_without_a_statement_leaves_no_room_beside_a_held_line_until_that_year_has_its_own():
+    """Cost 140,00 €: Q 40,00 (15.11.2022) lies in a year with no statement, P 100,00 (10.05.2023) was caught up by 2025.
+
+    By hand: nobody charges Q yet, so it makes no room for P: the correction of 2023 charges 0,00 € (100,00 - 100,00 held - 0,00),
+    P stays with 2025. When 2022 gets its statement it charges Q, 40,00 €: 40,00 + 0,00 + 100,00 = 140,00 €, the cost once.
+    """
+    q, p = _evidence(date(2022, 11, 15), "40.00"), _evidence(date(2023, 5, 10), "100.00")
+    holds_p = _paid_position("0.00", caught_up="100.00")
+    charges = _fold([(*YEAR_2025, [holds_p])], start=YEAR_2023[0])
+    assert _taken(charges, [q, p], YEAR_2023) == (Decimal("0.00"), Decimal("0.00"), [])
+    charges = _fold([(*YEAR_2023, [_paid_position("0.00")]), (*YEAR_2025, [holds_p])], start=YEAR_2022[0])
+    assert _taken(charges, [q, p], YEAR_2022) == (Decimal("40.00"), Decimal("0.00"), ["2022-11-15"])
+
+
+@pytest.mark.no_db
+def test_a_chain_of_cost_corrections_holds_what_any_of_its_versions_caught_up():
+    from app.repositories.weg_cost_payment_repo import fold_statements
+
+    first, second, current = uuid.UUID(int=21), uuid.UUID(int=22), uuid.UUID(int=23)
+
+    def position(version, paid, caught):
+        return {**_paid_position(paid, caught_up=caught), "cost_entry_id": str(version)}
+
+    charges = fold_statements([
+        (*YEAR_2023, [position(first, "300.00", "0.00")]),     # charged the first version
+        (*YEAR_2025, [position(second, "100.00", "600.00")]),  # charged the second one, and caught 600,00 up
+    ], {first: current, second: current, current: current}.get, YEAR_2024[0])
+    lines = [_evidence(date(2023, 5, 1), "300.00"), _evidence(date(2023, 12, 28), "600.00")]
+    assert charges.of(current).charged == Decimal("1000.00") and charges.of(first) == type(charges.of(current))()
+    assert charges.evidence(current, lines, *YEAR_2024) == (Decimal("0.00"), Decimal("0.00"), ())
+
+
+@pytest.mark.no_db
+def test_a_credit_note_declared_in_a_later_statement_holds_no_line_and_keeps_its_sign():
+    # -120,00 declared in 2025 counts for the cap as -120,00 and is no bank line, so the lines of the cost stay the run's own.
+    charges = _fold([(*YEAR_2025, [_paid_position("-120.00", declared="-120.00")])], start=YEAR_2024[0])
+    assert (charges.of(COST).charged, charges.of(COST).declared) == (Decimal("-120.00"), Decimal("-120.00"))
+    assert _taken(charges, [_evidence(date(2024, 5, 1), "50.00")], YEAR_2024) == (Decimal("50.00"), Decimal("0.00"), ["2024-05-01"])
+
+
+@pytest.mark.no_db
+def test_a_day_share_chain_stays_legacy_and_a_position_of_it_holds_no_line():
+    legacy = {"cost_entry_id": str(COST), "category_code": "GEBAEUDEVERSICHERUNG"}
+    charges = _fold([(*YEAR_2025, [legacy]), (date(2026, 1, 1), date(2026, 12, 31), [_paid_position("0.00", caught_up="100.00")])],
+                    start=YEAR_2024[0])
+    assert charges.of(COST).legacy
+
+
+@pytest.mark.no_db
+def test_the_reserve_financing_is_deducted_once_by_the_statement_that_charges_the_line():
+    """Gartenpflege 1.200,00 € of which 400,00 € came from the reserve; 2025 caught the line up and deducted the 400,00 €.
+
+    By hand: 2025 charges 1.200,00 €, deducts 400,00 € and bears 800,00 € (1.200,00, 400,00, 800,00). The correction of 2024 takes no
+    line and so deducts nothing. With a second line of 300,00 € (cost 1.500,00 €) the correction of 2024 charges 300,00 € and finds the 400,00 €
+    deducted by 2025: it deducts 0,00 € and bears 300,00 €, so the reserve is relieved of 400,00 € once, not of 700,00 €.
+    """
+    from app.engine.weg import payment_year_charge
+    from app.engine.types import WegCostPositionInput
+
+    def position(gross, paid, caught_up, funded, deducted_before):
+        return WegCostPositionInput(
+            cost_entry_id=COST, category_id=uuid.UUID(int=99), category_code="GARTENPFLEGE", label="Gartenpflege",
+            gross_amount=Decimal(gross), service_period_from=date(2023, 12, 1), service_period_to=date(2023, 12, 31),
+            owner_distribution_key="MEA", cost_group="UMLAGEFAEHIG", charge_basis="PAYMENT_YEAR",
+            paid_in_period=Decimal(paid), caught_up=Decimal(caught_up), reserve_funded_amount=Decimal(funded),
+            reserve_deducted_before=Decimal(deducted_before))
+
+    assert payment_year_charge(position("1500.00", "0.00", "1200.00", "400.00", "0.00")) == (
+        Decimal("1200.00"), Decimal("400.00"), Decimal("800.00"))
+    charges = _fold([(*YEAR_2023, []), (*YEAR_2025, [_paid_position("0.00", caught_up="1200.00", deducted="400.00")])], start=YEAR_2024[0])
+    assert charges.of(COST).reserve_deducted == Decimal("400.00")
+    lines = [LATE_LINE, _evidence(date(2023, 12, 30), "300.00")]
+    paid, caught_up, _ = _taken(charges, lines, YEAR_2024)
+    assert payment_year_charge(position("1500.00", paid, caught_up, "400.00", charges.of(COST).reserve_deducted)) == (
+        Decimal("300.00"), Decimal("0.00"), Decimal("300.00"))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A year whose payment a later statement caught up stays correctable: the statements in force charge the cost once (#1039)
+# ---------------------------------------------------------------------------------------------------------------
+LATE = date(2023, 12, 28)
+MARCH_2024 = date(2024, 3, 4)
+
+
+async def finalized_year(client, seed, year, declarations=()):
+    run = await draft(client, seed, year=year)
+    response = await compute(client, seed, run, declarations, action="finalize")
+    assert response.status_code == 200, response.text
+    return run, response.json()
+
+
+async def three_years(client, seed, lines=(("1200.00", LATE),), gross="1200.00"):
+    """2023 and 2024 finalized without the cost, its bank lines assigned afterwards, 2025 finalized (it catches them up).
+
+    By hand with the seed's 7.000,00 € paid in 2025: 2023 charges 0,00 €, 2024 charges 0,00 €, 2025 charges 7.000,00 € + the
+    cost's `gross`. Returns the runs by year, the cost and the finalized 2025.
+    """
+    runs = {year: (await finalized_year(client, seed, year))[0] for year in (2023, 2024)}
+    cost = add_cost(seed, gross, invoice="2023-12-01", start="2023-12-01", end="2023-12-31", number="RE-GARTEN-2023", paid=lines)
+    runs[2025], finalized = await finalized_year(client, seed, 2025)
+    return runs, cost, finalized
+
+
+async def correct(client, run):
+    created = await client.post(f"/api/settlements/{run}/correction")
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+async def finalize_correction(client, seed, run, expected_total, declarations=()):
+    """Calculate the correction, check its total, and finalize it."""
+    computed = await compute(client, seed, run, declarations)
+    assert computed.status_code == 200, computed.text
+    assert Decimal(computed.json()["total_cost"]) == Decimal(expected_total)
+    assert (await compute(client, seed, run, declarations, action="finalize")).status_code == 200
+    return computed.json()
+
+
+def charged_by(run, cost):
+    """What the frozen statement charged for the cost: paid in its period plus caught up, 0,00 without a position."""
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT COALESCE(SUM((p->>'paid_in_period')::numeric + (p->>'caught_up')::numeric), 0.00) "
+                       "FROM settlement_run r, jsonb_array_elements(r.snapshot_payload->'inputs'->'cost_positions') p "
+                       "WHERE r.id=%s AND p->>'cost_entry_id'=%s", (run, cost))
+        return cursor.fetchone()[0]
+
+
+def standing_charges(cost, *runs):
+    """What each of the statements in force charges for the cost, oldest year first."""
+    return [charged_by(run, cost) for run in runs]
+
+
+def position_of(run, cost):
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT p::text FROM settlement_run r, jsonb_array_elements(r.snapshot_payload->'inputs'->'cost_positions') p "
+                       "WHERE r.id=%s AND p->>'cost_entry_id'=%s", (run, cost))
+        row = cursor.fetchone()
+    return json.loads(row[0]) if row else None
+
+
+async def frozen_bytes(client, runs):
+    """Digest, payload and total of each statement, and the PDF it renders: what a correction elsewhere must not change."""
+    return {run: (frozen_state(run), (await client.get(f"/api/weg-settlements/{run}/pdf")).content) for run in runs}
+
+
+ONCE = [Decimal("0.00"), Decimal("0.00"), Decimal("1200.00")]  # 2023, 2024, 2025: the statement that caught the line up keeps it
+
+
+@pytest.mark.asyncio
+async def test_a_year_that_a_later_statement_caught_a_payment_up_from_is_corrected_and_charges_nothing_for_it(
+        client_a_admin, m4_seed):
+    """2023 and 2024 finalized, the bank line of 28.12.2023 (1.200,00 €) assigned afterwards, 2025 finalized: it caught the line up.
+
+    By hand: 2025 charges 7.000,00 + 1.200,00 = 8.200,00 €. The correction of 2024 finds the line charged by the statement in force
+    of 2025 and charges 0,00 € for it, no refusal: 0,00 + 0,00 + 1.200,00 = 1.200,00 € for the cost of 1.200,00 €. 2025 is not corrected.
+    """
+    runs, cost, finalized_2025 = await three_years(client_a_admin, m4_seed)
+    assert Decimal(finalized_2025["total_cost"]) == GIRO_PAID + Decimal("1200.00") and charged_by(runs[2025], cost) == Decimal("1200.00")
+    frozen = await frozen_bytes(client_a_admin, runs.values())
+    correction = await correct(client_a_admin, runs[2024])
+    computed = await finalize_correction(client_a_admin, m4_seed, correction, "0.00")
+    assert not [row for row in computed["lines"] if row["note"] and "28.12.2023" in row["note"]]
+    assert position_of(correction, cost) is None
+    assert standing_charges(cost, runs[2023], correction, runs[2025]) == ONCE
+    # The statements that are frozen stay as they are, whatever was corrected beside them.
+    assert await frozen_bytes(client_a_admin, runs.values()) == frozen
+
+
+@pytest.mark.asyncio
+async def test_recomputing_the_later_year_keeps_the_caught_up_amount_while_and_after_the_earlier_year_is_corrected(
+        client_a_admin, m4_seed):
+    runs, cost, _ = await three_years(client_a_admin, m4_seed)
+    correction_2024 = await correct(client_a_admin, runs[2024])
+    assert (await compute(client_a_admin, m4_seed, correction_2024)).status_code == 200
+    # The correction of 2024 is a draft: 2024 as finalized stands, and it left the line out. 2025 recomputed still charges it.
+    correction_2025 = await correct(client_a_admin, runs[2025])
+    open_year = await compute(client_a_admin, m4_seed, correction_2025)
+    assert open_year.status_code == 200, open_year.text
+    assert Decimal(open_year.json()["total_cost"]) == GIRO_PAID + Decimal("1200.00")
+    # Finalizing 2025 waits for the correction of the year before; once 2024 is corrected it charges nothing, and 2025 keeps the line.
+    assert (await compute(client_a_admin, m4_seed, correction_2025, action="finalize")).status_code == 409
+    assert (await compute(client_a_admin, m4_seed, correction_2024, action="finalize")).status_code == 200
+    await finalize_correction(client_a_admin, m4_seed, correction_2025, GIRO_PAID + Decimal("1200.00"))
+    assert standing_charges(cost, runs[2023], correction_2024, correction_2025) == ONCE
+
+
+@pytest.mark.asyncio
+async def test_the_later_year_corrected_first_keeps_its_catch_up_and_the_correction_of_the_year_before_charges_nothing(
+        client_a_admin, m4_seed):
+    runs, cost, _ = await three_years(client_a_admin, m4_seed)
+    correction_2025 = await correct(client_a_admin, runs[2025])
+    await finalize_correction(client_a_admin, m4_seed, correction_2025, GIRO_PAID + Decimal("1200.00"))
+    assert position_of(correction_2025, cost)["caught_up"] == "1200.00"
+    correction_2024 = await correct(client_a_admin, runs[2024])
+    await finalize_correction(client_a_admin, m4_seed, correction_2024, "0.00")
+    assert standing_charges(cost, runs[2023], correction_2024, correction_2025) == ONCE
+
+
+@pytest.mark.asyncio
+async def test_the_year_of_the_line_corrected_charges_nothing_for_it_whether_2025_is_corrected_before_or_after(
+        client_a_admin, m4_seed):
+    """The line is dated 28.12.2023. A correction of 2023 left as a draft while 2025 is corrected, then finalized: 0,00 + 0,00 + 1.200,00."""
+    runs, cost, _ = await three_years(client_a_admin, m4_seed)
+    correction_2023 = await correct(client_a_admin, runs[2023])
+    first = await compute(client_a_admin, m4_seed, correction_2023)
+    assert first.status_code == 200 and Decimal(first.json()["total_cost"]) == Decimal("0.00"), first.text
+    correction_2025 = await correct(client_a_admin, runs[2025])
+    await finalize_correction(client_a_admin, m4_seed, correction_2025, GIRO_PAID + Decimal("1200.00"))
+    await finalize_correction(client_a_admin, m4_seed, correction_2023, "0.00")
+    assert standing_charges(cost, correction_2023, runs[2024], correction_2025) == ONCE
+    # The year of the line corrected once more while the corrected 2025 holds it.
+    again = await correct(client_a_admin, correction_2023)
+    await finalize_correction(client_a_admin, m4_seed, again, "0.00")
+    assert standing_charges(cost, again, runs[2024], correction_2025) == ONCE
+
+
+@pytest.mark.asyncio
+async def test_a_correction_of_a_correction_of_that_year_charges_nothing_for_it_as_well(client_a_admin, m4_seed):
+    runs, cost, _ = await three_years(client_a_admin, m4_seed)
+    first = await correct(client_a_admin, runs[2024])
+    await finalize_correction(client_a_admin, m4_seed, first, "0.00")
+    second = await correct(client_a_admin, first)
+    await finalize_correction(client_a_admin, m4_seed, second, "0.00")
+    assert standing_charges(cost, runs[2023], second, runs[2025]) == ONCE
+
+
+@pytest.mark.asyncio
+async def test_lines_of_2023_and_2024_that_2025_caught_up_are_charged_once_in_every_order_of_corrections(client_a_admin, m4_seed):
+    """700,00 € on 28.12.2023 and 500,00 € on 04.03.2024 of a cost of 1.200,00 €, both assigned after 2023 and 2024 were finalized.
+
+    2025 caught both up (1.200,00 €). The corrections of 2024 and of 2023 charge 0,00 €; the corrected 2025 takes both lines again:
+    0,00 + 0,00 + 1.200,00 = 1.200,00 €, never 2.400,00 €.
+    """
+    runs, cost, finalized = await three_years(client_a_admin, m4_seed, lines=(("700.00", LATE), ("500.00", MARCH_2024)))
+    assert Decimal(finalized["total_cost"]) == GIRO_PAID + Decimal("1200.00")
+    correction_2024 = await correct(client_a_admin, runs[2024])
+    await finalize_correction(client_a_admin, m4_seed, correction_2024, "0.00")
+    correction_2023 = await correct(client_a_admin, runs[2023])
+    await finalize_correction(client_a_admin, m4_seed, correction_2023, "0.00")
+    correction_2025 = await correct(client_a_admin, runs[2025])
+    await finalize_correction(client_a_admin, m4_seed, correction_2025, GIRO_PAID + Decimal("1200.00"))
+    position = position_of(correction_2025, cost)
+    assert (position["paid_in_period"], position["caught_up"], position["evidence_dates"]) == (
+        "0.00", "1200.00", ["2023-12-28", "2024-03-04"])
+    assert standing_charges(cost, correction_2023, correction_2024, correction_2025) == ONCE
+
+
+@pytest.mark.asyncio
+async def test_the_year_that_charged_its_own_line_keeps_it_when_2025_caught_up_only_a_later_line(client_a_admin, m4_seed):
+    """Cost 150,00 €: P = 100,00 € (28.12.2023) was charged by 2023 itself, Q = 50,00 € (04.03.2024) was assigned after 2024 and 2025 caught it up.
+
+    By hand: 100,00 + 0,00 + 50,00 = 150,00 €. The correction of 2023 charges P again, 100,00 € and not 50,00 €; the correction
+    of 2024 finds P charged by 2023 and Q held by 2025: 0,00 €.
+    """
+    cost = add_cost(m4_seed, "150.00", invoice="2023-12-01", start="2023-12-01", end="2023-12-31", number="RE-GARTEN-2023",
+                    paid=[("100.00", LATE)])
+    open_rest = [declaration(cost, None, None)]  # the 50,00 € left of the cost are not paid in 2023 and 2024
+    run_2023, finalized_2023 = await finalized_year(client_a_admin, m4_seed, 2023, open_rest)
+    run_2024, _ = await finalized_year(client_a_admin, m4_seed, 2024, open_rest)
+    assert Decimal(finalized_2023["total_cost"]) == Decimal("100.00")
+    with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
+        pay_cost_sync(cursor, cost, MARCH_2024, Decimal("50.00"))
+    run_2025, finalized_2025 = await finalized_year(client_a_admin, m4_seed, 2025)
+    assert Decimal(finalized_2025["total_cost"]) == GIRO_PAID + Decimal("50.00")
+    correction_2023 = await correct(client_a_admin, run_2023)
+    await finalize_correction(client_a_admin, m4_seed, correction_2023, "100.00")
+    correction_2024 = await correct(client_a_admin, run_2024)
+    await finalize_correction(client_a_admin, m4_seed, correction_2024, "0.00")
+    assert standing_charges(cost, correction_2023, correction_2024, run_2025) == [Decimal("100.00"), Decimal("0.00"), Decimal("50.00")]
+
+
+@pytest.mark.asyncio
+async def test_a_second_cost_of_the_year_that_its_statement_charged_is_not_charged_again_by_the_correction(client_a_admin, m4_seed):
+    """Hausmeister 800,00 € paid 15.11.2023 and charged by 2023, beside the late 1.200,00 €: the corrected 2024 charges neither."""
+    other = add_cost(m4_seed, "800.00", invoice="2023-11-01", start="2023-11-01", end="2023-11-30", number="RE-HM-2023",
+                     paid=[("800.00", date(2023, 11, 15))])
+    run_2023, finalized_2023 = await finalized_year(client_a_admin, m4_seed, 2023)
+    assert Decimal(finalized_2023["total_cost"]) == Decimal("800.00")
+    run_2024, _ = await finalized_year(client_a_admin, m4_seed, 2024)
+    cost = add_cost(m4_seed, "1200.00", invoice="2023-12-01", start="2023-12-01", end="2023-12-31", number="RE-GARTEN-2023",
+                    paid=[("1200.00", LATE)])
+    run_2025, finalized = await finalized_year(client_a_admin, m4_seed, 2025)
+    assert Decimal(finalized["total_cost"]) == GIRO_PAID + Decimal("1200.00")
+    correction = await correct(client_a_admin, run_2024)
+    await finalize_correction(client_a_admin, m4_seed, correction, "0.00")
+    assert (charged_by(correction, other), charged_by(correction, cost)) == (Decimal("0.00"), Decimal("0.00"))
+    assert (charged_by(run_2023, other), charged_by(run_2025, cost)) == (Decimal("800.00"), Decimal("1200.00"))
+
+
+@pytest.mark.asyncio
+async def test_a_line_assigned_after_the_later_year_was_finalized_is_taken_by_the_correction_and_not_again_by_the_corrected_later_year(
+        client_a_admin, m4_seed):
+    """No later statement charged the line (2025 was finalized before it was assigned): the correction of 2024 takes it, 1.200,00 €.
+
+    The corrected 2025 finds it charged by the corrected 2024 and takes nothing: 0,00 + 1.200,00 + 0,00 = 1.200,00 € once.
+    """
+    runs = {year: (await finalized_year(client_a_admin, m4_seed, year))[0] for year in (2023, 2024, 2025)}
+    cost = add_cost(m4_seed, "1200.00", invoice="2023-12-01", start="2023-12-01", end="2023-12-31", number="RE-GARTEN-2023",
+                    paid=[("1200.00", LATE)])
+    correction_2024 = await correct(client_a_admin, runs[2024])
+    computed = await finalize_correction(client_a_admin, m4_seed, correction_2024, "1200.00")
+    assert {row["note"] for row in computed["lines"] if row["line_type"] == "COST" and row["total_amount"] == "1200.00"} == {
+        "gezahlt am 28.12.2023"}
+    position = position_of(correction_2024, cost)
+    assert (position["paid_in_period"], position["caught_up"], position["charged_before"]) == ("0.00", "1200.00", "0.00")
+    correction_2025 = await correct(client_a_admin, runs[2025])
+    await finalize_correction(client_a_admin, m4_seed, correction_2025, GIRO_PAID)
+    assert standing_charges(cost, runs[2023], correction_2024, correction_2025) == [
+        Decimal("0.00"), Decimal("1200.00"), Decimal("0.00")]
+
+
+@pytest.mark.asyncio
+async def test_the_year_of_the_line_corrected_charges_it_as_its_own_payment_when_no_later_statement_caught_it_up(client_a_admin, m4_seed):
+    runs = {year: (await finalized_year(client_a_admin, m4_seed, year))[0] for year in (2023, 2024, 2025)}
+    cost = add_cost(m4_seed, "1200.00", invoice="2023-12-01", start="2023-12-01", end="2023-12-31", number="RE-GARTEN-2023",
+                    paid=[("1200.00", LATE)])
+    correction = await correct(client_a_admin, runs[2023])
+    await finalize_correction(client_a_admin, m4_seed, correction, "1200.00")
+    position = position_of(correction, cost)
+    assert (position["paid_in_period"], position["caught_up"], position["charged_before"]) == ("1200.00", "0.00", "0.00")
+
+
+@pytest.mark.asyncio
+async def test_the_reserve_financing_of_a_caught_up_cost_is_deducted_once_in_every_order(client_a_admin, m4_seed, monkeypatch):
+    """Gartenpflege 1.200,00 € of which 400,00 € came from the reserve; 2025 caught the line up and deducted the 400,00 €.
+
+    The correction of 2024 charges nothing and deducts nothing; the corrected 2025 takes the line again and deducts the 400,00 €.
+    """
+    from app.repositories.reserve_ledger_repo import ReserveLedgerRepository
+
+    financed = {}
+    real = ReserveLedgerRepository.funded_amounts
+
+    async def funded_amounts(self, cost_ids):
+        return {**await real(self, cost_ids), **{cost: amount for cost, amount in financed.items() if cost in cost_ids}}
+
+    monkeypatch.setattr(ReserveLedgerRepository, "funded_amounts", funded_amounts)
+    runs = {year: (await finalized_year(client_a_admin, m4_seed, year))[0] for year in (2023, 2024)}
+    cost = add_cost(m4_seed, "1200.00", invoice="2023-12-01", start="2023-12-01", end="2023-12-31", number="RE-GARTEN-2023",
+                    paid=[("1200.00", LATE)])
+    financed[uuid.UUID(cost)] = Decimal("400.00")
+    runs[2025], finalized = await finalized_year(client_a_admin, m4_seed, 2025)
+    assert Decimal(finalized["total_cost"]) == GIRO_PAID + Decimal("800.00")  # the owners bear 1.200,00 - 400,00
+    position = position_of(runs[2025], cost)
+    assert (position["caught_up"], position["reserve_deducted"], position["reserve_deducted_before"]) == ("1200.00", "400.00", "0.00")
+    correction_2024 = await correct(client_a_admin, runs[2024])
+    await finalize_correction(client_a_admin, m4_seed, correction_2024, "0.00")
+    assert position_of(correction_2024, cost) is None
+    correction_2025 = await correct(client_a_admin, runs[2025])
+    await finalize_correction(client_a_admin, m4_seed, correction_2025, GIRO_PAID + Decimal("800.00"))
+    position = position_of(correction_2025, cost)
+    assert (position["caught_up"], position["reserve_deducted"], position["reserve_deducted_before"]) == ("1200.00", "400.00", "0.00")
+
+
+@pytest.mark.asyncio
+async def test_a_statement_of_another_accounting_scope_holds_nothing_of_this_scopes_lines(client_a_admin, m4_seed, app_rw_session):
+    """2025 caught the line up in the scope of the property; a read for a sibling scope finds no statement and no closed year."""
+    from app.repositories.weg_cost_payment_repo import WegCostPaymentRepository
+
+    runs, cost, _ = await three_years(client_a_admin, m4_seed)
+    await read_as_app(app_rw_session, m4_seed)
+    repo = WegCostPaymentRepository(app_rw_session, m4_seed["org_a_id"])
+    current = await repo.current_cost_of(uuid.UUID(m4_seed["property"]))
+    own = await repo.frozen_charges(uuid.UUID(m4_seed["property"]), None, date(2024, 1, 1), date(2024, 12, 31), current)
+    assert own.of(uuid.UUID(cost)).later == ((date(2025, 1, 1), Decimal("1200.00"), Decimal("1200.00")),)
+    sibling = await repo.frozen_charges(uuid.UUID(m4_seed["property"]), uuid.uuid4(), date(2024, 1, 1), date(2024, 12, 31), current)
+    assert sibling.by_cost == {} and sibling.earlier_periods == () and sibling.later_periods == ()
