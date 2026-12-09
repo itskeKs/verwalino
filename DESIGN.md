@@ -2902,6 +2902,31 @@ the line of the December payment.
 | Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
 | After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
 
+### WEG annual statement: the payments credited for a closed year (#1122)
+
+From engine `m4.19.0` the statement that credits a payment booked after the statement of its year was finalized says so. The owner's
+„Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and the credits taken back of #1121 (when there are any), and
+before the special levy note, one paragraph and one list of the existing paragraph and list styles: „Nachträglich gebuchte Zahlungen:
+Eine Zahlung, die erst nach dem Abschluss der Abrechnung ihres Jahres gebucht wurde, zählt einmal in dieser Abrechnung. Die
+abgeschlossene Abrechnung bleibt unverändert.“ and per payment one line: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis
+31.12.2025 bereits abgeschlossen): 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of
+the payment; the period in brackets is that of the statement that closed the year, never of one of its corrections, and the brackets
+are left out where that statement cannot be read; the amount is what the statement counts of the payment, always positive: for a
+Rücklagenanteil its whole amount, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts negative
+and has no line, and neither has a payment that is booked late and reversed before the statement is finalized. The paragraph and the
+list are shown only for an owner who has such a payment that names the statement that closed its year, so a statement finalized by
+an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the amount as „600,00 EUR“. No
+new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use
+synthetic data on the test database: Anna Berg with a Hausgeld-Soll of 7.200,00 € in both years, eleven payments of 600,00 € for last
+year (November missing, finalized), 1.200,00 € received at the start of this year and the November payment of last year booked after
+that. Before: „Hausgeld gezahlt“ 1.800,00 € and no paragraph (the 600,00 € of November counts and nothing says that it belongs to the
+year that was already closed); after: 1.800,00 €, the paragraph and the line of the November payment.
+
+| WEG: the statement names the payment credited for a closed year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-late-booking/before-1280.png) | [view](docs/assets/design/weg-late-booking/before-360.png) |
+| After | [view](docs/assets/design/weg-late-booking/after-1280.png) | [view](docs/assets/design/weg-late-booking/after-360.png) |
+
 ### WEG annual statement: special levy (#405)
 
 When the frozen result carries levy figures for an owner, the balance block gains three rows of

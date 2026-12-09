@@ -477,7 +477,7 @@ class Placement:
                     standing = self.standing(later, at)
                     if standing is not None and not standing.placed and self.counts(standing, movement):
                         return later
-        if root is not None and not self.closes(root, movement):
+        if self._passed(root, movement):
             home = self.next_period(home)
             while True:
                 root = self.root(home, at)
@@ -485,6 +485,21 @@ class Placement:
                     return home
                 home = self.next_period(home)
         return home
+
+    def _passed(self, root: Statement | None, movement) -> bool:
+        """The late step passes `root`: the statement of the period exists and leaves the movement out, so it lands later."""
+        return root is not None and not self.closes(root, movement)
+
+    def late_root(self, movement) -> Statement | None:
+        """The root of the statement of the value-date period that the late step passed for a payment that lands after it (#1122):
+        the first finalized statement of that period, which closed the year without the payment (booked after its finalization, or
+        left to a later period by its engine). The root, not a correction of it: a correction of the closed year never counts the
+        payment, and the page names the statement that was closed, whichever member of its chain stands now. None where there is
+        nothing to name: no statement of that period, or one that closes the payment; and for a Storno, which lands by its booking day."""
+        if movement.reverses_id is not None:
+            return None
+        root = self.root(self.period_of(movement.value_date))
+        return root if self._passed(root, movement) else None
 
     # ------------------------------------------------------------------ counting
     def counted(self, movement) -> bool:

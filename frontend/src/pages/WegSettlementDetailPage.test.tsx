@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
-import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerTakeBack, WegRun } from "../api/types";
+import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerLateBooking, WegOwnerTakeBack, WegRun } from "../api/types";
 import { WegSettlementDetailPage } from "./WegSettlementDetailPage";
 
 const seller = "00000000-0000-0000-0000-000000000001";
@@ -272,6 +272,47 @@ it.each([[undefined], [[]]])('names no credit taken back where the statement has
   show();
   const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
   expect(section.textContent).not.toContain('Zurückgenommene Gutschriften');
+  expect(within(section).queryByRole('list')).toBeNull();
+});
+
+const LATE_SENTENCE = 'Nachträglich gebuchte Zahlungen: Eine Zahlung, die erst nach dem Abschluss der Abrechnung ihres Jahres gebucht wurde, '
+  + 'zählt einmal in dieser Abrechnung. Die abgeschlossene Abrechnung bleibt unverändert.';
+const lateBookingStatement = (lateBookings?: WegOwnerLateBooking[], takebacks?: WegOwnerTakeBack[]): WegRun => ({ ...takeBackStatement(takebacks),
+  owner_results: [{ ...takeBackStatement(takebacks).owner_results![0], ...(lateBookings ? { late_bookings: lateBookings } : {}) }] });
+
+it.each([
+  [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-11-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '600.00' }],
+    ['Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €']],
+  [[{ payment_type: 'RUECKLAGENANTEIL', value_date: '2025-11-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '1000.00' },
+    { payment_type: 'SONDERZAHLUNG', value_date: '2025-11-15', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '1000.00' },
+    { payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-20', closed: null, amount: '1200.00' }],
+    ['Rücklagenanteil, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 1.000,00 €',
+      'Sonderumlage, Zahlung vom 15.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 1.000,00 €',
+      'Hausgeld, Zahlung vom 20.12.2025: 1.200,00 €']],
+])('names every payment credited for a year that was already closed, with its value date, the closed year and the amount: %#  (#1122)', async (lateBookings, lines) => {
+  install([lateBookingStatement(lateBookings as WegOwnerLateBooking[])]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section).toHaveTextContent(LATE_SENTENCE);
+  expect(within(section).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  expect(section.textContent).not.toContain('Zurückgenommene Gutschriften');
+});
+
+it('names the credits taken back first and the late payments after them, each in its own list (#1121, #1122)', async () => {
+  install([lateBookingStatement(
+    [{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-11-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '600.00' }],
+    [{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-01', reversed_on: '2026-02-10', credited: [{ start: '2025-01-01', end: '2025-12-31' }], amount: '600.00' }])]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(within(section).getAllByRole('list')).toHaveLength(2);
+  expect(section.textContent!.indexOf('Zurückgenommene Gutschriften')).toBeLessThan(section.textContent!.indexOf('Nachträglich gebuchte Zahlungen'));
+});
+
+it.each([[undefined], [[]]])('names no late payment where the statement has none: %j (#1122)', async (lateBookings) => {
+  install([lateBookingStatement(lateBookings as WegOwnerLateBooking[] | undefined)]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section.textContent).not.toContain('Nachträglich gebuchte Zahlungen');
   expect(within(section).queryByRole('list')).toBeNull();
 });
 

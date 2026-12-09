@@ -1,0 +1,70 @@
+"""The lines that name the payments a statement credits for a year that was already closed (#1122, part G of #1002, engine m4.19.0).
+
+A `carried` entry of the frozen payment record that names the statement that closed the year without its payment (`closed_by`) is
+one line on the page, in the API and on the PDF of the statement: the type and the value date of the payment, the period of the
+statement that was closed and the amount the statement counts of it. The record freezes only what cannot be derived later: which
+statement it was. The rest is read whenever page and PDF are drawn, from rows that never change after booking and finalization (the
+value date of the payment, the period of a finalized statement), and never recalculated.
+
+A record without `closed_by` (every statement finalized by m4.18.0 or older, the #907 `carried` entries of those included) has no
+line: nothing of it changes.
+"""
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.engine.payment_record import CARRIED
+from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+
+
+def late_booking_entries(payload: dict | None) -> list[dict]:
+    """The entries of the frozen payment record of a statement that name the statement that closed the year of their payment."""
+    record = (((payload or {}).get("inputs") or {}).get("payment_record")) or []
+    return [entry for entry in record if entry.get("role") == CARRIED and entry.get("closed_by")]
+
+
+def late_booking_lines(
+    entries: Iterable[dict], value_dates: Mapping[str, date], runs: Mapping[str, tuple[date, date]],
+) -> dict[str, list[dict]]:
+    """The lines per owner, in the order of the record (`entries` are rows of its payload).
+
+    `value_dates` gives the value date of each payment, `runs` the period of each statement. The amount is the `cash` of the entry,
+    what the statement counts of the payment: a Hausgeld payment is credited at it, a Sonderzahlung is its levy, and a reserve share
+    goes into the reserve in full, whatever of it the Hausgeld Soll leaves to cover (`paid`; a share at cover 0 shows its cash too).
+    Only a credit has a line: the entry of a late refund names no statement (`build_payment_record`), and an entry whose cash is not
+    positive has none whatever it names. A statement that cannot be read leaves the period out of its line, a payment that cannot be
+    read leaves the line out.
+    """
+    found: dict[str, list[dict]] = {}
+    for entry in entries:
+        value_date, cash = value_dates.get(entry.get("movement_id") or ""), Decimal(entry["cash"])
+        if entry.get("role") != CARRIED or not entry.get("closed_by") or value_date is None or cash <= 0:
+            continue
+        period = runs.get(entry["closed_by"])
+        found.setdefault(entry["owner_profile_id"], []).append({
+            "payment_type": entry["type"],
+            "value_date": value_date.isoformat(),
+            "closed": {"start": period[0].isoformat(), "end": period[1].isoformat()} if period is not None else None,
+            "amount": str(cash),
+        })
+    return found
+
+
+async def late_booking_lines_of(
+    session: AsyncSession, organization_id: uuid.UUID, runs: Sequence,
+) -> dict[uuid.UUID, dict[str, list[dict]]]:
+    """The lines of the late bookings of each statement of `runs` that has any, by run id: one batch of reads for all of them, none
+    for a statement that names no closed year."""
+    entries = {run.id: late_booking_entries(run.snapshot_payload) for run in runs}
+    wanted = [entry for found in entries.values() for entry in found]
+    if not wanted:
+        return {}
+    value_dates, periods = await WegPaymentYearRepository(session, organization_id).late_booking_facts(
+        {uuid.UUID(entry["movement_id"]) for entry in wanted}, {uuid.UUID(entry["closed_by"]) for entry in wanted})
+    lines = {run_id: late_booking_lines(found, value_dates, periods) for run_id, found in entries.items() if found}
+    return {run_id: found for run_id, found in lines.items() if found}
