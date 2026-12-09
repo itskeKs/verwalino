@@ -1,17 +1,23 @@
 """Operator sub-processor notice: dry run, send, audit record and idempotency."""
 import uuid
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg2
 import pytest
 
 from app.core.security import hash_password
+from app.engine.booking_day import booking_date
 from tests.conftest import MIGRATOR_SYNC_URL
 from tests.test_mail_service import FakeSMTP
 
 NOTICE = "test-subprocessor-1"
 SUBPROCESSOR = "Beispiel Cloud GmbH"
 ACTION = "operator.subprocessor_notice.sent"
+
+
+def today():
+    """The day the notice reads as today: the German day (#749), not the UTC date or the host's."""
+    return booking_date(datetime.now(timezone.utc))
 
 
 @pytest.fixture
@@ -47,7 +53,7 @@ async def test_dry_run_lists_recipients_without_sending_or_recording(notice_org)
     from app import operator_notice
     org_id, email = notice_org
     result = await operator_notice.run(notice_id=NOTICE, subprocessor=SUBPROCESSOR,
-                                       effective_date=date.today() + timedelta(days=31), dry_run=True,
+                                       effective_date=today() + timedelta(days=31), dry_run=True,
                                        organization_ids=[org_id])
     assert result.recipients == [(org_id, email)]
     assert (result.sent, result.skipped) == (0, 0)
@@ -59,7 +65,7 @@ async def test_dry_run_lists_recipients_without_sending_or_recording(notice_org)
 async def test_send_delivers_notice_mail_and_records_one_audit_event(notice_org):
     from app import operator_notice
     org_id, email = notice_org
-    effective = date.today() + timedelta(days=31)
+    effective = today() + timedelta(days=31)
     result = await operator_notice.run(notice_id=NOTICE, subprocessor=SUBPROCESSOR,
                                        effective_date=effective, organization_ids=[org_id])
     assert result.recipients == [(org_id, email)]
@@ -69,7 +75,7 @@ async def test_send_delivers_notice_mail_and_records_one_audit_event(notice_org)
     assert email in raw and SUBPROCESSOR in raw
     assert "Reply-To: " in raw
     assert effective.strftime("%d.%m.%Y") in raw
-    assert (date.today() + timedelta(days=21)).strftime("%d.%m.%Y") in raw
+    assert (today() + timedelta(days=21)).strftime("%d.%m.%Y") in raw
     assert "Hosted-Verwaltino" not in raw
     rows = audit_rows(org_id)
     assert len(rows) == 1
@@ -79,7 +85,7 @@ async def test_send_delivers_notice_mail_and_records_one_audit_event(notice_org)
     assert payload["subprocessor"] == SUBPROCESSOR
     assert payload["recipient"] == email
     assert payload["effective_date"] == effective.isoformat()
-    assert payload["objection_deadline"] == (date.today() + timedelta(days=21)).isoformat()
+    assert payload["objection_deadline"] == (today() + timedelta(days=21)).isoformat()
 
 
 @pytest.mark.asyncio
@@ -87,7 +93,7 @@ async def test_second_run_for_the_same_notice_id_sends_nothing(notice_org):
     from app import operator_notice
     org_id, email = notice_org
     args = {"notice_id": NOTICE, "subprocessor": SUBPROCESSOR,
-            "effective_date": date.today() + timedelta(days=31), "organization_ids": [org_id]}
+            "effective_date": today() + timedelta(days=31), "organization_ids": [org_id]}
     assert (await operator_notice.run(**args)).sent == 1
     again = await operator_notice.run(**args)
     assert (again.sent, again.skipped) == (0, 1)
@@ -102,7 +108,7 @@ async def test_effective_date_less_than_thirty_days_after_sending_is_refused(not
     org_id, _ = notice_org
     with pytest.raises(RuntimeError):
         await operator_notice.run(notice_id=NOTICE, subprocessor=SUBPROCESSOR,
-                                  effective_date=date.today() + timedelta(days=29),
+                                  effective_date=today() + timedelta(days=29),
                                   organization_ids=[org_id])
     assert FakeSMTP.messages == []
     assert audit_rows(org_id) == []
@@ -130,7 +136,7 @@ async def test_every_administrator_receives_the_notice_and_a_repeat_sends_nothin
     from app import operator_notice
     org_id, second_email = notice_org_two_admins
     args = {"notice_id": NOTICE, "subprocessor": SUBPROCESSOR,
-            "effective_date": date.today() + timedelta(days=31), "organization_ids": [org_id]}
+            "effective_date": today() + timedelta(days=31), "organization_ids": [org_id]}
     result = await operator_notice.run(**args)
     assert sorted(email for _, email in result.recipients) == sorted(["chef@muster.de", second_email])
     assert (result.sent, result.skipped) == (2, 0)

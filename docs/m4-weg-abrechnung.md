@@ -759,7 +759,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   refuses nothing. A late split row (dated the end of an earlier period) is attributed to the late payments of that owner and
   period its ledger listed; it is part of the `out` of a unit when its statement itself counted a half of the unit whose
   target is its own period (a transition year, which booked it for what it took back), and is not read otherwise (the reserve
-  ledger books its counter-entry, below). A Storno that an older statement took back in cash only, floored by its cover (the
+  ledger books its counter-entry, below). Only a statement whose record holds entries that all carry an `out` froze its parts and
+  is read by its record alone; a record without entries froze nothing and is read like an older statement, through its ledger
+  (its late rows, its split). A Storno that an older statement took back in cash only, floored by its cover (the
   pair nets in cash and not in `paid`; both halves held by older statements, the take-back the owner's only share in its
   statement), gets a `taken_back` entry with `cash` 0 and the negated parts in the first period from the Storno's booking day
   whose root does not exist yet or froze its parts (so a further correction of that statement takes it back again): 2025
