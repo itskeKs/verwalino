@@ -87,18 +87,20 @@ async def grant_access(w, ids):
         await audience(admin, ids["carla_person"], [w["user_a_admin_id"], w["user_a_readonly_id"]])
 
 
-async def add_notice(w, *, owner=None, unit=None, status="draft", frozen=None, user=None):
+async def add_notice(w, *, owner=None, unit=None, tenant=None, status="draft", frozen=None, user=None, items=None):
     notice_id = uuid.uuid4()
     issued = status == "issued"
     async with get_tenant_session(w["org_a_id"]) as db:
         await db.execute(text("SELECT set_config('app.current_user_id',:user,true)"), {"user": str(user or w["user_a_admin_id"])})
         await db.execute(text(
-            "INSERT INTO dunning_notice(id,organization_id,owner_profile_id,unit_id,level,issue_date,due_date,principal_amount,fee_amount,"
-            "total_amount,included_items,status" + (",issued_at,issued_by,frozen_display_names" if issued else "") + ") "
-            "VALUES (:id,:org,:owner,:unit,1,'2026-02-01','2026-02-15',40,0,40,CAST(:items AS jsonb),:status"
+            "INSERT INTO dunning_notice(id,organization_id,owner_profile_id,tenant_profile_id,unit_id,level,issue_date,due_date,"
+            "principal_amount,fee_amount,total_amount,included_items,status"
+            + (",issued_at,issued_by,frozen_display_names" if issued else "") + ") "
+            "VALUES (:id,:org,:owner,:tenant,:unit,1,'2026-02-01','2026-02-15',40,0,40,CAST(:items AS jsonb),:status"
             + (",now(),:user,CAST(:frozen AS jsonb)" if issued else "") + ")"),
             {"id": notice_id, "org": w["org_a_id"], "owner": uuid.UUID(owner) if owner else None, "unit": uuid.UUID(unit) if unit else None,
-             "items": json.dumps([ITEM]), "status": status, "user": user or w["user_a_admin_id"], "frozen": json.dumps(frozen)})
+             "tenant": uuid.UUID(tenant) if tenant else None, "items": json.dumps([ITEM] if items is None else items), "status": status,
+             "user": user or w["user_a_admin_id"], "frozen": json.dumps(frozen)})
     return notice_id
 
 
@@ -214,8 +216,9 @@ async def test_a_unit_notice_needs_the_access_to_both_owners_when_enforced_and_r
                     assert (bernd, carla) == (has[0] and allowed, has[1] and allowed), (mode, who, capability)
 
 
-async def scoped_notices(w, ids):
-    """The three notices once more, each with a scope context of one scope of the property; every user may read the scope.
+async def scoped_notices(w, ids, scope_property=None):
+    """The three notices once more, each with a scope context of one scope of the property (of `scope_property`, a property
+    that holds no ownership history, where given); every user may read the scope.
 
     The scope grants differ from nothing between the users, so that only the person rule and the sources of the property can
     tell them apart. The contexts are written as the owner of the tables with the guards off: a context of a unit notice would
@@ -226,7 +229,7 @@ async def scoped_notices(w, ids):
     with cursor() as cur:
         cur.execute("INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by) "
                     "VALUES (%s,%s,%s,'WEG','Unit notice scope','2025-01-01',true,'REVIEWED',%s)",
-                    (str(scope), str(w["org_a_id"]), w["property"], str(w["user_a_admin_id"])))
+                    (str(scope), str(w["org_a_id"]), scope_property or w["property"], str(w["user_a_admin_id"])))
         cur.execute("ALTER TABLE public.dunning_scope_context DISABLE TRIGGER USER")
         for notice in notices.values():
             cur.execute("INSERT INTO dunning_scope_context(organization_id,dunning_notice_id,scope_id,special_levy_ids,period_start,period_end,"
@@ -240,11 +243,12 @@ async def scoped_notices(w, ids):
     return notices
 
 
-async def property_audience(w, ids):
+async def property_audience(w, ids, property_id=None):
     """One audience of the property with all four users: the sources of the property cannot tell them apart either."""
     async with ownership_client(w) as admin:
         domain = await admin.post("/api/property-data-domains", headers={"Idempotency-Key": str(uuid.uuid4())},
-                                  json={"property_id": w["property"], "label": "Unit notice audience", "reason": "Explicit test audience"})
+                                  json={"property_id": property_id or w["property"], "label": "Unit notice audience",
+                                        "reason": "Explicit test audience"})
         assert domain.status_code == 201, domain.text
         for user in (w["user_a_admin_id"], w["user_a_clerk_id"], w["user_a_readonly_id"], ids["nobody"]):
             granted = await admin.post(f"/api/property-data-domains/{domain.json()['id']}/grants", headers={"Idempotency-Key": str(uuid.uuid4())},
@@ -268,37 +272,53 @@ async def test_a_unit_notice_is_listed_exactly_when_the_notices_of_both_owners_a
     Observed (and asserted) table, the same in both modes: the notices without a scope context are hidden from every user, legacy
     notices included, by `dunning_source_access` (a notice of no scope reads the sources of no scope); the notices of the scope are
     listed only for the user who holds both owners, because the sources of the property name both of them (ownership history) and
-    the unit notice concerns both. A user of another organization sees none."""
+    the unit notice concerns both. A user of another organization sees none.
+
+    That gate of the property hides all three notices from the clerk, so it cannot tell "every owner" from "any owner": a third
+    kind puts the scope on a property without an ownership history. Its sources name nobody, every user passes them, and only the
+    owner rule of the notice is left: the clerk, who holds Bernd alone, lists Bernd's notice and not the unit's, the reader lists
+    Carla's and not the unit's, and only the administrator, who holds both, lists the unit's (#1210)."""
     w = ownership_world
     ids = await world(w)
     unscoped = {"unit": ids["unit_notice"], "bernd": ids["legacy_bernd"], "carla": ids["legacy_carla"]}
     scoped = await scoped_notices(w, ids)
+    nobody_owns = uuid.uuid4()
+    with cursor() as cur:
+        cur.execute("INSERT INTO property(id,organization_id,name,management_type) VALUES (%s,%s,'Property without owners','WEG')",
+                    (str(nobody_owns), str(w["org_a_id"])))
+    elsewhere = await scoped_notices(w, ids, scope_property=str(nobody_owns))
     await property_audience(w, ids)
-    users = {"admin": (w["user_a_admin_id"], {"unit", "bernd", "carla"}), "clerk": (w["user_a_clerk_id"], set()),
-             "readonly": (w["user_a_readonly_id"], set()), "nobody": (ids["nobody"], set())}
+    await property_audience(w, ids, property_id=str(nobody_owns))
+    everyone = {"unit", "bernd", "carla"}
+    # (user, what the sources of the property leave of the scope, what the owner rule alone leaves of it)
+    users = {"admin": (w["user_a_admin_id"], everyone, everyone), "clerk": (w["user_a_clerk_id"], set(), {"bernd"}),
+             "readonly": (w["user_a_readonly_id"], set(), {"carla"}), "nobody": (ids["nobody"], set(), set())}
     observed, expected_table = {}, {}
     async with synthetic_enforcement(w):
         await grant_access(w, ids)
         for mode in ("ENFORCED", "PAUSED"):
             if mode == "PAUSED":
                 await change_mode(w, "PAUSED")
-            for who, (user, seen_in_scope) in users.items():
-                for kind, notices in (("without a scope context", unscoped), ("in a scope", scoped)):
+            for who, (user, seen_in_scope, seen_by_owner_rule) in users.items():
+                for kind, notices, seen in (("without a scope context", unscoped, set()), ("in a scope", scoped, seen_in_scope),
+                                            ("in a scope of a property without owners", elsewhere, seen_by_owner_rule)):
                     got = await listed(w["org_a_id"], user, notices)
                     observed[(mode, who, kind)] = sorted(got)
-                    expected_table[(mode, who, kind)] = sorted(seen_in_scope if kind == "in a scope" else set())
+                    expected_table[(mode, who, kind)] = sorted(seen)
                     # The rule of the amendment: the unit notice is listed exactly when both owners' notices are.
                     assert ("unit" in got) == ({"bernd", "carla"} <= got), (mode, who, kind, got)
-            # Another organization sees none of the six, whatever its user may do there.
+            # Another organization sees none of the nine, whatever its user may do there.
             both = {**{"unscoped " + name: notice for name, notice in unscoped.items()},
-                    **{"scoped " + name: notice for name, notice in scoped.items()}}
+                    **{"scoped " + name: notice for name, notice in scoped.items()},
+                    **{"elsewhere " + name: notice for name, notice in elsewhere.items()}}
             assert await listed(w["org_b_id"], w["user_b_admin_id"], both) == set(), mode
     # The whole table at once, so that a deviation shows every cell.
     assert observed == expected_table
     async with ownership_client({**w, "org_a_id": w["org_b_id"]}, "user_b_admin_id") as foreign:
         assert (await foreign.get(f"/api/dunning/{scoped['unit']}")).status_code == 404
         assert (await foreign.get(f"/api/dunning/{unscoped['unit']}")).status_code == 404
-        assert not {row["id"] for row in (await foreign.get("/api/dunning")).json()} & {str(n) for n in (*scoped.values(), *unscoped.values())}
+        assert not {row["id"] for row in (await foreign.get("/api/dunning")).json()} & {
+            str(n) for n in (*scoped.values(), *unscoped.values(), *elsewhere.values())}
 
 
 async def test_the_projection_of_the_access_coverage_follows_the_same_rule(ownership_world):
@@ -377,9 +397,18 @@ async def test_an_unscoped_notice_of_a_unit_is_created_where_nothing_is_classifi
                        (str(w["org_a_id"]), str(bound_property), str(scope), str(bank), str(w["user_a_admin_id"])))
     with pytest.raises(DBAPIError):
         await add_notice(w, unit=str(bound_unit))
-    # A unit of another organization is no unit of this one: a foreign key refuses it, and its notice is invisible.
-    with pytest.raises(DBAPIError):
-        await add_notice(w, unit=str(uuid.uuid4()))
+    # A unit of another organization is no unit of this one (a random id would prove less: it exists nowhere). The runtime role
+    # is refused by the write guard, for a notice of a unit that the organization does not hold is not legacy-clear; behind the
+    # guard the composite foreign key refuses the migrator, which the guard lets pass.
+    _, foreign_unit = foreign_organization(w)
+    with pytest.raises(DBAPIError) as refused_unit:
+        await add_notice(w, unit=foreign_unit)
+    assert refused_unit.value.orig.sqlstate == "42501"
+    with cursor() as cur:
+        with pytest.raises(psycopg2.errors.ForeignKeyViolation) as keyed:
+            cur.execute("INSERT INTO dunning_notice(organization_id,unit_id,level,issue_date,due_date,principal_amount,fee_amount,"
+                        "total_amount,included_items) VALUES (%s,%s,1,'2026-02-01','2026-02-15',40,0,40,'[]')", (str(w["org_a_id"]), foreign_unit))
+        assert keyed.value.diag.constraint_name == "fk_dunning_notice_unit"
 
 
 async def test_the_export_of_a_unit_notice_needs_the_export_access_of_both_owners(ownership_world):
@@ -400,3 +429,145 @@ async def test_the_export_of_a_unit_notice_needs_the_export_access_of_both_owner
                     {"org": w["org_a_id"], "unit": uuid.UUID(w["unit"]), "frozen": json.dumps(frozen), "items": json.dumps([ITEM])})
             assert allowed is (who == "admin"), who
     assert issued
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# The frozen owners of an issued unit notice (issue #1210): the database refuses a list that is not the owners of the unit.
+# ---------------------------------------------------------------------------------------------------------------------------
+SALE_DAY = "2026-03-01"
+HOWS = ("insert", "issue")  # a notice inserted as issued, and a draft that the one UPDATE of the service issues
+
+
+def block(*owners):
+    """The block an issue freezes (`freeze_block`), naming `owners` in the order given and as often as given."""
+    return {"schema_version": 1, "values": {"person_name": "x", "owner_profile_ids": [str(owner) for owner in owners]}}
+
+
+def second_unit(w):
+    """Unit 2 of the property: the seller held it up to 1 March 2026 (`valid_to` is exclusive), the buyer holds it from that day."""
+    unit = str(uuid.uuid4())
+    with cursor() as cur:
+        cur.execute("INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea) "
+                    "VALUES (%s,%s,%s,'2','WOHNUNG',70,70,1)", (unit, str(w["org_a_id"]), w["property"]))
+        for owner, start, end in (("seller", "2025-01-01", SALE_DAY), ("buyer", SALE_DAY, None)):
+            cur.execute("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,valid_to) "
+                        "VALUES (%s,%s,%s,%s,%s)", (str(w["org_a_id"]), unit, w[owner], start, end))
+    return unit
+
+
+def foreign_organization(w):
+    """An owner profile and a unit of the other organization (the seeded one), written as the migrator: (owner, unit)."""
+    person, owner, prop, unit = (str(uuid.uuid4()) for _ in range(4))
+    with cursor() as cur:
+        cur.execute("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (%s,%s,'Fremd','Brandt')", (person, str(w["org_b_id"])))
+        cur.execute("INSERT INTO owner_profile(id,organization_id,person_id) VALUES (%s,%s,%s)", (owner, str(w["org_b_id"]), person))
+        cur.execute("INSERT INTO property(id,organization_id,name,management_type) VALUES (%s,%s,'Fremd WEG','WEG')", (prop, str(w["org_b_id"])))
+        cur.execute("INSERT INTO unit(id,organization_id,property_id,number,usage_type,area,heated_area,mea) "
+                    "VALUES (%s,%s,%s,'F1','WOHNUNG',70,70,1)", (unit, str(w["org_b_id"]), prop))
+    return owner, unit
+
+
+async def issue_notice(w, notice, frozen):
+    """The issue as the service writes it: one UPDATE of the draft that sets status, who and when, and the frozen block."""
+    async with get_tenant_session(w["org_a_id"]) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:user,true)"), {"user": str(w["user_a_admin_id"])})
+        await db.execute(text("UPDATE dunning_notice SET status='issued',issued_at=now(),issued_by=:user,"
+                              "frozen_display_names=CAST(:frozen AS jsonb) WHERE id=:id"),
+                         {"id": notice, "user": w["user_a_admin_id"], "frozen": json.dumps(frozen)})
+
+
+async def freeze(w, how, owners, *, unit=None, items=None):
+    """A notice of `unit` (unit 1 of the world by default) issued and frozen to `owners`, as the runtime role."""
+    unit = unit or w["unit"]
+    if how == "insert":
+        return await add_notice(w, unit=unit, status="issued", frozen=block(*owners), items=items)
+    draft = await add_notice(w, unit=unit, items=items)
+    await issue_notice(w, draft, block(*owners))
+    return draft
+
+
+async def refused(w, how, owners, **where):
+    """The database refuses `owners`: SQLSTATE 23514 with the constraint name `dunning_unit_frozen_owners`, the structured answer."""
+    with pytest.raises(DBAPIError) as caught:
+        await freeze(w, how, owners, **where)
+    assert (caught.value.orig.sqlstate, caught.value.orig.__cause__.constraint_name) == ("23514", "dunning_unit_frozen_owners"), (how, owners)
+
+
+@pytest.mark.parametrize("how", HOWS)
+async def test_an_issued_unit_notice_must_freeze_exactly_the_owners_of_its_unit(ownership_world, how):
+    """Bernd and Carla Brandt own unit 1 from 1 January 2025, the item is due on 2 January 2026: the list is exactly the two."""
+    w = ownership_world
+    ids = await world(w)
+    second_unit(w)  # the seller owns unit 2
+    foreign, _ = foreign_organization(w)
+    bernd, carla, seller = ids["bernd"], ids["carla"], w["seller"]
+    for owners in ([bernd], [carla],  # one of two owners
+                   [str(uuid.uuid4())], [bernd, carla, str(uuid.uuid4())],  # an unknown id, alone and next to both owners
+                   [seller], [bernd, carla, seller],  # an owner of another unit
+                   [foreign], [bernd, carla, foreign],  # an owner profile of another organization
+                   [bernd, bernd, carla], [bernd, carla, carla]):  # an owner twice
+        await refused(w, how, owners)
+    # Both owners are accepted, in either order: the list is the set of the owners, each once.
+    await freeze(w, how, [bernd, carla])
+    await freeze(w, how, [carla, bernd])
+
+
+async def test_the_frozen_owners_are_those_of_the_due_days_of_the_items(ownership_world):
+    """Unit 2 changes hands on 1 March 2026: the seller owns it up to and including 28 February, the buyer from 1 March.
+
+    The day of an item is its due date, else the first of its month; several days give the owners of all of them (the rule of
+    `dunning_notice_owner_ids`, which the service freezes); a day without an owner, or no day, gives no owner at all."""
+    w = ownership_world
+    await world(w)
+    unit = second_unit(w)
+    seller, buyer = w["seller"], w["buyer"]
+    due = lambda day: {**ITEM, "due_date": day}  # noqa: E731
+    cases = (
+        ([due("2026-02-28")], [[seller]], [[buyer], [seller, buyer]]),  # the last day of the seller
+        ([due(SALE_DAY)], [[buyer]], [[seller], [seller, buyer]]),  # the sale day: the buyer's `valid_from` holds, the seller's `valid_to` does not
+        ([due("2026-02-28"), due(SALE_DAY)], [[seller, buyer], [buyer, seller]], [[seller], [buyer]]),  # the owners of both days
+        ([{**ITEM, "due_date": None, "period_month": 3}], [[buyer]], [[seller], [seller, buyer]]),  # no due date: 1 March
+        ([due("2024-12-31")], [], [[seller], [buyer], [seller, buyer]]),  # nobody held the unit that day
+        ([], [], [[seller], [buyer], [seller, buyer]]),  # no item, no day
+    )
+    for how in HOWS:
+        for items, accepted, refusals in cases:
+            for owners in accepted:
+                await freeze(w, how, owners, unit=unit, items=items)
+            for owners in refusals:
+                await refused(w, how, owners, unit=unit, items=items)
+
+
+async def test_a_corrected_ownership_row_does_not_count_for_the_frozen_owners(ownership_world):
+    """Carla's start is corrected to 1 June 2026: her superseded row still holds the unit on 2 January 2026, but only Bernd owned it."""
+    w = ownership_world
+    ids = await world(w)
+    async with ownership_client(w) as api:
+        rows = (await api.get("/api/ownership", params={"unit_id": w["unit"]})).json()
+        carla = next(row for row in rows if row["owner_profile_id"] == ids["carla"])
+        corrected = await api.post(f"/api/ownership/{carla['id']}/correction", json={"valid_from": "2026-06-01", "mea_share": carla["mea_share"]})
+        assert corrected.status_code == 201, corrected.text
+    for how in HOWS:
+        await refused(w, how, [ids["bernd"], ids["carla"]])
+        await freeze(w, how, [ids["bernd"]])
+
+
+async def test_the_rule_for_the_frozen_owners_leaves_drafts_and_notices_of_one_party_alone(ownership_world):
+    """The rule is for a unit notice at its issue: a draft, an owner notice of one owner and a tenant notice meet none of it."""
+    w = ownership_world
+    ids = await world(w)
+    stray = str(uuid.uuid4())
+    async with get_tenant_session(w["org_a_id"]) as db:
+        await db.execute(text("SELECT set_config('app.current_user_id',:user,true)"), {"user": str(w["user_a_admin_id"])})
+        # A draft of the unit carries whatever frozen block or note it is given until it is issued.
+        draft = await add_notice(w, unit=w["unit"])
+        await db.execute(text("UPDATE dunning_notice SET note='changed',frozen_display_names=CAST(:frozen AS jsonb) WHERE id=:id"),
+                         {"id": draft, "frozen": json.dumps(block(stray))})
+        assert await db.scalar(text("SELECT status FROM dunning_notice WHERE id=:id"), {"id": draft}) == "draft"
+    # An owner notice of one owner (the form before the unit decision) is issued with any block.
+    assert await add_notice(w, owner=ids["bernd"], status="issued", frozen=block(stray))
+    tenant, person = str(uuid.uuid4()), str(uuid.uuid4())
+    with cursor() as cur:
+        cur.execute("INSERT INTO person(id,organization_id,first_name,last_name) VALUES (%s,%s,'Tina','Tenant')", (person, str(w["org_a_id"])))
+        cur.execute("INSERT INTO tenant_profile(id,organization_id,person_id) VALUES (%s,%s,%s)", (tenant, str(w["org_a_id"]), person))
+    assert await add_notice(w, tenant=tenant, status="issued", frozen={"schema_version": 1, "values": {"person_name": "x"}})
