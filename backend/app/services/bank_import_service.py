@@ -16,6 +16,7 @@ from app.engine.bank_import import BankImportError, BankImportRow, parse_camt053
 from app.engine.bank_matching import (
     Identity, MatchTarget, UnitOpenItem, identities_meet, identity_of, matching_period, suggest_matches,
 )
+from app.engine.unit_account import UnitAccount
 from app.core.rbac import ScopeCapability
 from app.core.tenant import AuthContext
 from app.repositories.lease_agreement_repo import LeaseAgreementRepository
@@ -47,13 +48,15 @@ class _PageReads:
 
     `identities` holds the counterparties of the page's incoming receipts per account and month; a lease whose tenant
     meets none of them cannot be proposed for any receipt of the page, so its statement is not read (#982). The
-    statement of a lease covers whole calendar years (#806): `leases` and `open_items` serve every month of one year.
+    statement of a lease covers whole calendar years (#806): `leases` and `open_items` serve every month of one year. The
+    same holds for the unit accounts of a plan: `unit_accounts` serves every month of the plan's year (#1236).
     """
 
     identities: dict[tuple[uuid.UUID, int, int], list[Identity]] = field(default_factory=dict)
     leases: dict[tuple[uuid.UUID | None, uuid.UUID, date, date], list] = field(default_factory=dict)
     targets: dict[tuple[uuid.UUID, int, int], list[MatchTarget]] = field(default_factory=dict)
     open_items: dict[tuple[uuid.UUID | None, uuid.UUID, date, date], tuple] = field(default_factory=dict)
+    unit_accounts: dict[tuple[uuid.UUID, uuid.UUID | None, date, date], dict[uuid.UUID, UnitAccount]] = field(default_factory=dict)
 
 
 class BankImportService:
@@ -216,10 +219,13 @@ class BankImportService:
                     owners = await OwnerProfileRepository(self._session, self._org_id).matching_targets(
                         account.property_id, month_start, month_end)
                     # The account of a unit is one claim whoever pays (#1125): an owner's target holds the open items of the
-                    # units whose debtor he is, each with its unit.
-                    accounts = {unit_id: await payments.unit_account(
-                        unit_id, plan.id, max(start, plan.period_start), min(end, plan.period_end), scope_id)
-                        for unit_id in await payments.plan_unit_ids(plan)}
+                    # units whose debtor he is, each with its unit. The accounts cover the plan's year, so one batch read of
+                    # the plan's units serves every month of the page (#1236).
+                    accounts_key = (plan.id, scope_id, max(start, plan.period_start), min(end, plan.period_end))
+                    if accounts_key not in reads.unit_accounts:
+                        reads.unit_accounts[accounts_key] = await payments.unit_accounts(
+                            await payments.plan_unit_ids(plan), plan.id, accounts_key[2], accounts_key[3], scope_id)
+                    accounts = reads.unit_accounts[accounts_key]
                     for owner, person in owners:
                         merged: dict[tuple, UnitOpenItem] = {}
                         for unit_id, account_of_unit in accounts.items():
