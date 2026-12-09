@@ -1242,6 +1242,17 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
   draft), never for one of them. A unit notice of a property with classified finance needs a scope context like an owner notice of
   a bound property; one of an unclassified property is legacy-clear. Organization export and import carry `unit_id` and apply
   the same rules.
+- **Frozen owners (#1210, revision 0231).** The database holds the service to what it freezes: the trigger
+  `dunning_unit_frozen_owners` refuses an issued unit notice (an `INSERT` as issued, or the `UPDATE` that issues a draft) whose
+  `owner_profile_ids` are not exactly the owners of its unit on the due days of its items, each once, in any order. It asks
+  `dunning_notice_owner_ids` for a draft, so the day rule is the service's: the due day of an item is its due date, else the first of
+  its month; the owners of a day are the uncorrected ownership rows holding it (`valid_from` inclusive, `valid_to` exclusive);
+  several days give the owners of all of them; a day without an owner, or no item, gives no owner and refuses every list. One of two
+  owners, an extra or unknown id, an owner of another unit or of another organization, and an owner named twice are refused with
+  SQLSTATE 23514 and the constraint name `dunning_unit_frozen_owners`. The rule is for the moment of issue: drafts, owner notices of
+  one owner and tenant notices are not touched, and a later correction of the ownership history does not make an issued notice
+  wrong. A session without an organization setting (a role outside row security) is outside it, as it is outside
+  `authorize_dunning_write`. Notices issued before the revision are neither examined nor changed.
 - **Form.** On **Mahnungen** → „+ Neue Mahnung“ with „Empfängertyp *“ „Eigentümer“ the form asks for „WEG-Objekt *“ and then
   „Einheit *“ (formerly „Eigentümer *“): the units of the chosen property as „Einheit 2“ (with „ · <Lage>“ where the unit has a
   location), disabled until a property is chosen. The form offers no way to choose a single owner. The list and the notice page
