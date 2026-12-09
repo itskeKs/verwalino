@@ -1230,11 +1230,10 @@ and empty until a „WEG-Objekt *“ is chosen and is emptied again when the pro
 list column „Empfänger“ and the row „Empfänger“ of the notice page show the addressee, the names of all owners of the unit as
 the letter writes them, „Bernd Brandt und Carla Brandt“ (on the page prefixed „Eigentümer: “), where they showed one owner’s name;
 a tenant notice and a notice made per owner before the change show their one name as before. The PDF names all owners in the
-address block and the salutation. The new refusals use the existing places: the error above the form at creation and the
+address block and the salutation (at different postal addresses one copy per address, see „One letter per postal address“ below). The refusals use the existing places: the error above the form at creation and the
 „Fehler:“ card of the notice page at issue, each with the sentence of the API verbatim: „Im gewählten Zeitraum wechselten die
 Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ (the owners of the period differ), „Für
-03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine
-Mahnung an verschiedene Anschriften ist noch nicht möglich.“ and, at issue of a draft made per owner before the change,
+03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“ and, at issue of a draft made per owner before the change,
 „Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit
 neu an.“ The form keeps its inputs after a refusal.
 
@@ -1253,6 +1252,25 @@ the refusal table above („Eigentümer *“). The „after“ pictures come fro
 | After, list with the issued notice of unit 2 | [View](docs/assets/design/dunning-unit/after-list-1280.png) | [View](docs/assets/design/dunning-unit/after-list-360.png) |
 | Before, PDF to Carla Brandt alone | [View](docs/assets/design/dunning-unit/before-pdf-1280.png) | [View](docs/assets/design/dunning-unit/before-pdf-360.png) |
 | After, PDF to both owners | [View](docs/assets/design/dunning-unit/after-pdf-1280.png) | [View](docs/assets/design/dunning-unit/after-pdf-360.png) |
+
+**One letter per postal address (#1134).** When the owners of a unit live at different postal addresses the one notice is made and
+issued like any other, and its one PDF holds one copy of the letter per distinct address, each copy on a page of its own. The
+header (title, issue date, level), the table of items, the summary rows with principal, fee, interest and total, the interest
+section and the hints are the same on every copy. Only the row „An“ differs: it names the owners who live at the address of the
+copy, with the address below the name in the small grey style of the address line. The salutation on every copy names all owners,
+„Sehr geehrte/r Bernd Brandt und Carla Brandt,“. An owner without a stored address is an address of his own: his copy shows his
+name and no address line. A notice whose owners share one address is one letter as before (the same bytes as a notice of #1127).
+There is no form, list or page change: the refusal of such a notice, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften.
+Eine Mahnung an verschiedene Anschriften ist noch nicht möglich.“, is gone, and the list and the notice page show the owners
+together as before. Carla Brandt lives at „Seeweg 2, 20095 Hamburg“, Bernd Brandt at „Dachweg 1, 10115 Berlin“; the other data are
+those of the table above. The pictures come from `features/dunning_owner_unit.feature` (`VERWALINO_CAPTURE_DESIGN=1`, the
+„before“ one with `VERWALINO_CAPTURE_STATE=before` on the previous code).
+
+| One letter per postal address | 1280 px | 360 px |
+|---|---|---|
+| Before, the form refused (Bernd Brandt and Carla Brandt at different addresses) | [View](docs/assets/design/dunning-unit/before-refusal-1280.png) | [View](docs/assets/design/dunning-unit/before-refusal-360.png) |
+| After, PDF copy to Bernd Brandt (Dachweg 1, 10115 Berlin) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-360.png) |
+| After, PDF copy to Carla Brandt (Seeweg 2, 20095 Hamburg) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-360.png) |
 
 The frozen calculation shows the statutory premium and a separate table of
 **Zinsabschnitte** with the date range, amount, principal, annual and base rates
@@ -2946,6 +2964,39 @@ the line of the December payment.
 | --- | --- | --- |
 | Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
 | After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
+
+### WEG annual statement: the payments credited for a closed year (#1122)
+
+From engine `m4.19.0` the statement that credits a payment, or the part of a payment, that the finalized statement of its year does not
+contain (booked after that statement was finalized, left to a later year by its engine, or held by it only in part) says so. The owner's
+„Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and the credits taken back of #1121 (when there are any), and
+before the special levy note, one paragraph and one list of the existing paragraph and list styles: „Nachträglich gebuchte Zahlungen:
+Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal in dieser Abrechnung;
+die abgeschlossene Abrechnung bleibt unverändert.“ (one sentence that states only what the key means, that what the closed statement does
+not contain counts once in this one, and so holds for every line: it says nothing of when the payment was booked, because an older statement
+can leave a payment that was booked before its finalization to a later year, such as a prepayment of 20.12.2025 for January, and nothing
+of how much of the payment the closed statement holds, because an assigned-month statement counts the months of a payment that lie in its
+period) and per payment one line: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis
+31.12.2025 bereits abgeschlossen): 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of
+the payment; the period in brackets is that of the statement that closed the year, never of one of its corrections, and the brackets
+are left out where that statement cannot be read; the amount is what this statement counts of the payment, always positive, and never
+the amount of the whole payment where the closed statement holds a part of it: a payment of 1.200,00 € assigned to the whole short year
+01.01. to 30.06.2025 is held by that statement for 600,00 € (6 of 12 months), so the next statement shows „Hausgeld, Zahlung vom
+15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“ and the two statements count the payment once; for a
+Rücklagenanteil it is all that the statement counts of it, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts negative
+and has no line, and neither has a payment that is booked late and reversed before the statement is finalized. The paragraph and the
+list are shown only for an owner who has such a payment that names the statement that closed its year, so a statement finalized by
+an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the amount as „600,00 EUR“. No
+new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use
+synthetic data on the test database: Anna Berg with a Hausgeld-Soll of 7.200,00 € in both years, eleven payments of 600,00 € for last
+year (November missing, finalized), 1.200,00 € received at the start of this year and the November payment of last year booked after
+that. Before: „Hausgeld gezahlt“ 1.800,00 € and no paragraph (the 600,00 € of November counts and nothing says that it belongs to the
+year that was already closed); after: 1.800,00 €, the paragraph and the line of the November payment.
+
+| WEG: the statement names the payment credited for a closed year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-late-booking/before-1280.png) | [view](docs/assets/design/weg-late-booking/before-360.png) |
+| After | [view](docs/assets/design/weg-late-booking/after-1280.png) | [view](docs/assets/design/weg-late-booking/after-360.png) |
 
 ### WEG annual statement: special levy (#405)
 

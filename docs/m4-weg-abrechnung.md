@@ -820,6 +820,61 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   no release tag before #1122 (the part that names the payments a statement credits for a closed year), and no WEG statement is
   finalized on staging before that release.
 
+- **The payments a statement credits for a year that was already closed, named on the statement (`m4.19.0`, #1122, #1002, [ADR 0018](adr/0018-frozen-payment-record.md)).**
+  A `carried` entry that the late step placed (a payment booked after the statement of its value-date year was finalized, left
+  to a later period by that statement's engine, above, or held by that statement only in part, the rest being carried: an assigned-month
+  statement counts of a payment assigned past its end the months that lie in its period) also freezes the statement that closed the year as `closed_by`, one bare
+  UUID string (`Placement.late_root`): the root of the period of the payment's value date, the first finalized statement of that
+  period, never a correction of it. So does a `kept` entry of such a payment outside its own period: when a later year holds the
+  Storno of the payment, the correction of the year that carried it keeps the payment (role `kept`, the role of the pair wins over
+  `carried`), and the key comes again from the late step (`late_root`) and not from the record of the root; a `kept` payment of the
+  period itself has none. Of the six roles of an entry only `carried` and `kept` can carry the key: `received` lies in its own
+  period, `netted` credits nothing, `taken_back` is a Storno (its line is `credited_by`) and `rounding` has no payment. A correction of the closed year does not count what its root left out either (of a payment the root holds in part it counts what
+  the root counted, and its entry names no year), and the page names the
+  statement that was closed whichever member of its chain stands now; where the payment passed several statements on the way (a
+  prepayment of 20.12.2025 that neither 2025 nor 2026 counted, carried by 2027) it is the one of the year of its value date, 2025.
+  The key is written only for a credit, an entry with a positive cash: a refund booked late (an outgoing payment, cash −200,00 €)
+  counts negative in the statement that carries it and has no key and no line (the copy for it is an open question of the owner,
+  recorded on #651; a refund of 200,00 € dated 05.12.2025 and booked on 10.02.2026 after 2025 was finalized makes the paid Hausgeld of
+  2026 400,00 €, 600,00 € of January less 200,00 €). A pair that is booked late and reversed before the statement is finalized is
+  `netted`, not `carried`, and has no line (November payment booked on 01.03.2026 and reversed on 10.03.2026: 2026 shows 1.200,00 €
+  and nothing of it). So a record of `m4.18.0` or older (the `carried` entries of #907 included), a `carried` entry of a payment that no
+  statement closed (its year had none) and every other role have the entries they had, and the payload, the digest, the page, the
+  API answer and the PDF of such a statement are what they were (a record of `m4.19.0` finalized before this key exists on
+  staging only, and has no line). The organization import maps the id with every other id of the payload.
+  Whenever the page, the API or the PDF of the statement is drawn, each such entry is one line under „Nachträglich gebuchte Zahlungen“
+  in the owner's „Hausgeld-Abgleich“ block (`owner_results[].late_bookings`; `app.services.weg_late_bookings`), after the take-backs
+  of #1121: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“. The type is
+  „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the payment; the period is that of the statement
+  `closed_by` names (read when the statement is drawn, and left out, with its brackets, where the reader cannot read that statement;
+  the line stays); the amount is what the statement counts of the payment, the `cash` of the entry, always positive: all of the payment,
+  or, where the closed statement holds it in part, the rest that statement lacks, never the amount of the whole payment (the paragraph
+  above the lines is one sentence that says only that what the closed statement does not contain counts once in this one:
+  „Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal
+  in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.“). For Hausgeld
+  and a Sonderumlage that is also what it credits (`paid`, `levy`). A Rücklagenanteil goes into the reserve in full, so its line
+  shows its cash whatever its `paid`, the cover that the Hausgeld Soll leaves, credits: with Soll 12.000,00 € and Hausgeld 12.000,00 €
+  in 2026 a share of 1.000,00 € (value date 20.11.2025, booked 01.03.2026 after 2025 was finalized with Hausgeld 11.000,00 €) is
+  covered by nothing (`paid` 0,00 €) and its line is 1.000,00 €; with Hausgeld 11.500,00 € it covers 500,00 € (`paid` and `out` 500,00 €)
+  and its line is 1.000,00 € all the same, while „Hausgeld gezahlt“ is 11.500,00 € + 500,00 €. A line of 0,00 € never appears. Nothing is
+  recalculated and nothing of the line is frozen but the id; the payment and the finalized statement never change. By hand (Soll
+  7.200,00 € a year): 2025 pays 600,00 € in every month but November (6.600,00 €) and is finalized on 15.02.2026, the November
+  payment (value date 20.11.2025) is booked on 01.03.2026, 2026 has received Hausgeld of 1.200,00 € in January and February: 2026
+  shows „Hausgeld gezahlt“ 1.800,00 € and the one line „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits
+  abgeschlossen): 600,00 €“, 2025 stays 6.600,00 € in its root and in a correction, and the PDF of 2025 is the one it was; if 2026
+  is corrected, 2026' names the same root of 2025, also where the November payment was reversed on 10.02.2027 and 2027 took it back
+  (2026' keeps the payment, „Hausgeld gezahlt“ stays 1.800,00 €, 2027 shows −600,00 €). A payment that the closed statement holds in
+  part, by hand (row H1, a short fiscal year): 2025 is 01.01. to 30.06.2025 and finalized by `m4.10.0`, a Hausgeld payment of 1.200,00 €
+  (value date 15.06.2025) is assigned to the whole year 2025, and the statement counts 6 of the 12 months, 600,00 €; it does not close the
+  payment, so the next statement (01.07.2025 to 30.06.2026) carries the other 600,00 € and names 2025: its line is „Hausgeld, Zahlung vom
+  15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“, the two statements count 1.200,00 €, the payment
+  once, and a correction of 2025 counts the 600,00 € the root counted and names no year. Where a Storno of that payment is held by a later
+  year (row H1k), the corrections keep it, the correction of 2025 names no year (its value date lies in its period, on its first or last
+  day as well) and the correction of the next statement names 2025. Executable acceptance: [weg_late_booking.feature](../features/weg_late_booking.feature),
+  the column `late` of `backend/tests/weg_record_rows.py` (rows 10, 15c, 21, 21c, 21k, 21r, 21s, 21t, 22, 30, 30p, 33, H1, H1b, H1k, L05,
+  L07, L08, T1, T1' and U1), `backend/tests/engine/test_late_booking_closed_by.py` and `backend/tests/test_weg_late_booking_lines.py`. The release
+  rule of #916 holds: #1118 to #1122 go into one release, and no WEG statement is finalized on staging before that release.
+
 - **The reserve ledger from the record (`m4.19.0`, #1120, #916, #1002, [ADR 0018](adr/0018-frozen-payment-record.md)).** The
   Rücklagenbuch of every new statement is computed from its frozen payment record, never from a window of value dates and booking
   times: one pure function (`app.engine.reserve_ledger.record_ledger`) over the record, the standing ledgers of the other periods of
@@ -1232,16 +1287,37 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
   notices made per owner stay as they were issued (immutable) and keep counting for the level as above; no row is migrated.
 - **Addressees.** Issuing freezes the owners' names, their owner ids (`frozen_display_names`, key `owner_profile_ids`, which the
   database reads for access, erasure and retention, never `ownership_history`, whose rows can be corrected after issue), their
-  postal address and the unit label. The PDF names all owners in the address block and the salutation. Owners at different
-  postal addresses (an owner without a stored address counts as a different one) refuse creation and issue with 409
-  `dunning_unit_addresses_differ` („Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine Mahnung an verschiedene
-  Anschriften ist noch nicht möglich.“) until part K of #1051 delivers such a notice. Mailing an issued unit notice offers every
-  frozen owner as a recipient; the one PDF goes to each.
+  postal addresses and the unit label. The PDF names all owners in the salutation.
+- **One letter per postal address (#1134, part K).** Owners at different postal addresses get one notice, not one per owner
+  (owner decision of 2026-12-06 on #1051): its one PDF holds one copy of the letter for each distinct postal address, each on a
+  page of its own. A copy is addressed („An“) to the owners who live at its address and shows only that address, and every copy
+  names all owners in the salutation („Sehr geehrte/r Bernd Brandt und Carla Brandt,“). Every copy states the same level, dates,
+  items, principal, fee, interest and total: the notice is one row, so the level counts once and the fee is held once, never
+  once per copy. Addresses count as equal when they read the same apart from spacing and case. An owner without a stored address
+  is an address of his own: he gets a copy addressed by name alone, never the address of another owner, and two owners
+  without an address get two copies. The copies are frozen at issue with the notice (`frozen_display_names`, key
+  `address_copies`: for each copy the owner ids, the names and the address; a notice whose owners share one address keeps the
+  single `person_address` and has no such key), so a later change of an address never rewrites an issued notice; no column and no
+  revision is needed. The PDF of a notice that has no copies renders as before. Mailing an issued unit notice offers every
+  frozen owner as a recipient; the PDF that goes to an owner holds only the copy of the address he lives at (with the salutation
+  naming all owners), never the address of a co-owner. The download from the notice page holds all copies.
 - **Access.** A user may read, prepare, issue, cancel, export or mail a unit notice only with the access that the owner rule gives
   for **every** owner the notice concerns (the frozen owners once issued, the owners of the unit on the items' due days for a
   draft), never for one of them. A unit notice of a property with classified finance needs a scope context like an owner notice of
   a bound property; one of an unclassified property is legacy-clear. Organization export and import carry `unit_id` and apply
   the same rules.
+- **Frozen owners (#1210, revision 0231).** The database holds the service to what it freezes: the trigger
+  `dunning_unit_frozen_owners` refuses the issue of a unit notice (the `UPDATE` that turns a draft into an issued notice) whose
+  `owner_profile_ids` are not exactly the owners of its unit on the due days of its items, each once, in any order. It asks
+  `dunning_notice_owner_ids` for a draft, so the day rule is the service's: the due day of an item is its due date, else the first of
+  its month; the owners of a day are the uncorrected ownership rows holding it (`valid_from` inclusive, `valid_to` exclusive);
+  several days give the owners of all of them; a day without an owner, or no item, gives no owner and refuses every list. One of two
+  owners, an extra or unknown id, an owner of another unit or of another organization, and an owner named twice are refused with
+  SQLSTATE 23514 and the constraint name `dunning_unit_frozen_owners`. A notice inserted already issued is a restored original
+  (the organization import; the service never does it): a correction of the ownership history after the issue must not make it
+  unrestorable, so it is refused only for an owner named twice. Drafts, owner notices of one owner and tenant notices are not touched,
+  and an issued notice never meets the rule again. A session without an organization setting (a role outside row security) is
+  outside it, as it is outside `authorize_dunning_write`. Notices issued before the revision are neither examined nor changed.
 - **Form.** On **Mahnungen** → „+ Neue Mahnung“ with „Empfängertyp *“ „Eigentümer“ the form asks for „WEG-Objekt *“ and then
   „Einheit *“ (formerly „Eigentümer *“): the units of the chosen property as „Einheit 2“ (with „ · <Lage>“ where the unit has a
   location), disabled until a property is chosen. The form offers no way to choose a single owner. The list and the notice page
@@ -1250,26 +1326,6 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
 `draft → finalize → finalized` (immutable, ADR-0003). Correction = new `WEG_JAHRESABRECHNUNG` run (`superseded_by_id`). `finalize` is **a single atomic transaction** (final engine calculation → freeze expected advance payments → `snapshot_payload` → `snapshot_sha256` → (re)write `settlement_line` → `status='finalized'`/`finalized_at/by` → `audit_event`). This is the **same** `SettlementService.finalize` structure as in M3, only with the WEG compute. Determinism/hash stability as in M3 (ADR-0005).
-
-
-**A correction plan starts as the plan it corrects (#1076).** `POST /api/economic-plans/{id}/correction`
-(`EconomicPlanService.create_correction_run`) creates the draft with the header of the finalized plan (property,
-mandate, period, due day, reserve) and, in the same transaction, a copy of every `economic_plan_line` of it: all
-columns but the id, the plan and the creation time, in the same `sort_order`. The draft therefore shows the same
-positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails leaves no draft and no
-`superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan was calculated from:
-the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses already), the
-`planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
-(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
-A plan that was frozen without such a data basis gets the lines and no inputs. The data basis is not copied: the draft
-needs its own „Datengrundlage bestätigen“, and „Berechnen“ and „Finalisieren“ calculate the lines again from the inputs,
-so a changed ownership history shows in the corrected plan, not in the advances that the draft carried over. The plan it
-corrects changes in one column, `superseded_by_id` (ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay,
-also after the correction is finalized. A draft charges no Soll whatever lines it holds: only a finalized plan has one
-(`PaymentService.unit_account`). Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner:
-4 × 208,34 € and 8 × 208,33 € a month); the correction draft shows the same three; the first changed to 1.250,00 € and
-finalized gives 2.550,00 € (12 × 212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“.
-No migration, no new column or field; the response of the route lists the copied lines.
 
 ---
 
@@ -1965,6 +2021,48 @@ a version and are unchanged.
 ### 5.4 Economic Plan Snapshot
 
 `economic_plan.snapshot_payload` is canonical like the M3 payload: frozen plan inputs (planned costs per category, reserve contribution, keys, MEA basis per unit) + result (per-owner annual/monthly advance). Hashed (`snapshot_sha256`) → a resolved/finalized plan is reproducible and immutable (same mechanics as M3 §1.8).
+
+### 5.5 A correction plan starts as the plan it corrects (#1076, #1225)
+
+`POST /api/economic-plans/{id}/correction` (`EconomicPlanService.create_correction_run`) creates the draft with the
+header of the finalized plan (property, mandate, period, due day, reserve) and, in the same transaction, a copy of every
+`economic_plan_line` of it: all columns but the id, the plan and the creation time, in the same `sort_order`. The draft
+therefore shows the same positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails
+leaves no draft and no `superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan
+was calculated from: the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses
+already), the `planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
+(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
+A plan that was frozen without such a data basis (older data; the product no longer finalizes one) has lines and no
+`financial_input_coverage`: its draft gets the same `draft_inputs`, rebuilt from the lines it copied, so that the
+editor never opens empty over a draft that holds positions. Every `PLANNED_COST` line is one position (category id and
+code, label, key, the amount as `1200.00`, in `sort_order`); a position of 0,00 € is a position and is kept; the cost
+group is `NICHT_UMLAGEFAEHIG` where the line says so (its `cost_group`, or its note „nicht umlagefaehig“, which is all a
+calculated line keeps of it) and `UMLAGEFAEHIG` otherwise; the reserve is the amount of the `RESERVE_CONTRIBUTION`
+line. A plan without any line was never calculated: its positions are unknown, not none, so its draft gets no inputs
+and an empty editor. The data basis is not copied: the draft needs its own „Datengrundlage bestätigen“, and „Berechnen“
+and „Finalisieren“ calculate the lines again from the inputs, so a changed ownership history shows in the corrected
+plan, not in the advances that the draft carried over. The plan it corrects changes in one column, `superseded_by_id`
+(ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay, also after the correction is finalized. A draft
+charges no Soll whatever lines it holds: only a finalized plan has one (`PaymentService.unit_account`).
+
+„Berechnen“ never replaces the positions of a correction draft with none. A correction draft is a draft that a
+finalized plan names in its `superseded_by_id`; `POST /api/economic-plans/{id}/compute` of such a draft that holds
+`PLANNED_COST` lines (copied from the plan it corrects, or calculated since), asked for no position at all, answers 422
+`plan_positions_missing` („Ohne Position kann der Wirtschaftsplan nicht berechnet werden. …“) before anything is
+written: the lines, the inputs and the status stay. A silent result would be wrong there: it would replace every
+position of the plan it corrects with none and show advances of 0,00 €, and an editor that lost its rows cannot be
+told from a manager who means a plan of the reserve alone. Every other draft calculates as asked: a new draft, a plain
+draft that was calculated with positions and is switched to the reserve alone (7.200,00 € of positions calculated, then
+none and a reserve of 1.200,00 €: 100,00 € a month on one unit with 1000/1000 MEA), and a correction draft that holds no
+position line (the plan it corrects had none). `finalize` takes the inputs it is given as before; the page offers
+„Finalisieren“ only for a calculated editor.
+
+Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner: 4 × 208,34 € and 8 × 208,33 € a
+month); the correction draft shows the same three; the first changed to 1.250,00 € and finalized gives 2.550,00 € (12 ×
+212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“. The same holds for a plan frozen
+without a data basis: 1.200,00 € and 6.000,00 € (7.200,00 €, 600,00 € a month) is opened and calculated without an edit
+at 600,00 € a month; the first changed to 2.400,00 € gives 8.400,00 €, 700,00 € a month. No migration, no new column or
+field; the response of the route lists the copied lines.
 
 ---
 

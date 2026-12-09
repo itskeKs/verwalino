@@ -28,6 +28,11 @@ class UnitRepository(TenantRepository[Unit]):
         result = await self._session.execute(stmt)
         return result.scalars().all()
 
+    async def list_by_ids(self, unit_ids: Sequence[uuid.UUID]) -> Sequence[Unit]:
+        """The organization's units among `unit_ids`, in one read; the id of a unit of another organization is not among them."""
+        result = await self._session.execute(self._base_query().where(Unit.id.in_(unit_ids)))
+        return result.scalars().all()
+
     async def list_numbers_by_property(
         self, property_id: uuid.UUID, *, exclude_unit_id: uuid.UUID | None = None
     ) -> Sequence[str]:
