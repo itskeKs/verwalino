@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session_factory, set_tenant_context
@@ -116,12 +117,20 @@ async def delete_expired_revocations(session: AsyncSession, organization_id: uui
 
 async def purge_expired_revocations(organization_id: uuid.UUID) -> None:
     """Bounded cleanup after the sign-out's own transaction has committed: a separate transaction that gives up
-    quickly instead of waiting for locks, and whose failure never touches the sign-out (the next one tries again)."""
+    quickly instead of waiting for locks, and whose failure never touches the sign-out (the next one tries again).
+    What an overloaded or unreachable database does to it is logged, not raised: a refused statement (`DBAPIError`),
+    no free connection in the pool in time (`sqlalchemy.exc.TimeoutError`) and a connection that cannot be made
+    (`OSError`, which the driver raises before any `DBAPIError` exists). Any other exception is a defect and escapes."""
     try:
         async with get_session_factory()() as session, session.begin():
             await session.execute(text("SET LOCAL lock_timeout='100ms'"))
             await session.execute(text("SET LOCAL statement_timeout='1s'"))
             await set_tenant_context(session, organization_id)
             await delete_expired_revocations(session, organization_id)
-    except DBAPIError:
-        logger.warning("Session revocation cleanup failed")
+    except (DBAPIError, PoolTimeoutError, OSError) as error:
+        # The type names the cause and nothing else is written (a driver message can carry data, and a warning is not
+        # scrubbed); the module is part of it because the pool's TimeoutError and the builtin one share a name.
+        logger.warning(
+            "Session revocation cleanup failed organization_id=%s error=%s",
+            organization_id, f"{type(error).__module__}.{type(error).__qualname__}",
+        )
