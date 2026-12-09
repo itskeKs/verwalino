@@ -416,7 +416,8 @@ it('keeps the question of an ordinary draft when nothing is corrected', async ()
 
 it('shows the sentence the server gives for a correction draft with reserve-ledger entries, without a way to delete it', async () => {
   const sentence = 'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. '
-    + 'Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.';
+    + 'Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ auf '
+    + 'und finalisieren Sie danach den Korrekturentwurf.';
   install([{ ...draft(), corrected_run_id: '10000000-0000-0000-0000-0000000000a1',
     delete_restriction: { code: 'SETTLEMENT_DELETE_HAS_LEDGER', message: sentence } }]);
   show();

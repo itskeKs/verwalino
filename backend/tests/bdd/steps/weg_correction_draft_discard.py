@@ -2,7 +2,7 @@
 from pytest_bdd import given, then, when
 
 from tests.financial_coverage_helpers import attest_fixture
-from tests.test_reserve_ledger import CORRECTION_LEDGER_REFUSAL, finalize, paid, payment, reserve_world
+from tests.test_reserve_ledger import CORRECTION_LEDGER_REDUCE, finalize, paid, payment, reserve_world
 from tests.test_weg_correction_draft_deletion import ledger_entry
 
 
@@ -82,7 +82,7 @@ def new_correction(world):
 @then('the manager is told that the reserve ledger entries keep the draft and how to go on')
 def ledger_keeps_it(world):
     assert world.response.status_code == 409, world.describe_response()
-    assert world.response.json()['detail'] == CORRECTION_LEDGER_REFUSAL
+    assert world.response.json()['detail'] == CORRECTION_LEDGER_REDUCE
 
 
 @then('the manager is told that only a draft that no run replaces can be deleted')
