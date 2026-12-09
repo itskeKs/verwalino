@@ -31,7 +31,7 @@ from app.services.weg_settlement_service import AssetReportInputs, WegSettlement
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_financial_scope_boundary import actor, scope_seed as scope_seed, worker_tenant as worker_tenant  # noqa: F401
 from tests.test_m4_weg import _seed_weg
-from tests.test_reserve_ledger import CORRECTION_LEDGER_REFUSAL, finalize, paid, payment
+from tests.test_reserve_ledger import CORRECTION_LEDGER_FINALIZE, finalize, paid, payment
 from tests.conftest import MIGRATOR_URL
 from tests.test_weg_standing_statement import add_chain, add_statement, correction, ledger, reserve_scopes, statement
 
@@ -260,7 +260,7 @@ async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_is_not_
     await opening_entry(seed_data, w, w['draft'])
     refused_deletion = await api.delete(f"/api/weg-settlements/{w['draft']}")
     assert refused_deletion.status_code == 409, refused_deletion.text
-    assert refused_deletion.json()['detail'] == CORRECTION_LEDGER_REFUSAL  # #1137: it names the way on
+    assert refused_deletion.json()['detail'] == CORRECTION_LEDGER_FINALIZE  # #1137: it names the way on; an opening offers no step to take (#1178)
     assert (await read_run(api, w['draft']))['status'] == 'draft'
     # The draft stands, so the next year calculates on 2025 as finalized but is refused naming the draft.
     calculated = await calculate(api, w, w['run_2026'])

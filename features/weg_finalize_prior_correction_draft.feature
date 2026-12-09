@@ -45,6 +45,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     And a correction draft of the 2025 statement is open without a corrected plan
     When the manager records an Entnahmekorrektur of 100 euros, a Sonstige Korrektur of -50 euros and a Sonstige Korrektur of 30 euros on the draft
     Then the reserve of the draft closes with -120 euros
+    And the draft cannot be deleted, and the refusal names the button "Korrektur zurücknehmen" that the reserve ledger offers on each of its three entries
     When the manager takes back the Sonstige Korrektur of -50 euros
     Then the reserve of the draft closes with -70 euros
     When the manager takes back the Entnahmekorrektur
@@ -52,7 +53,7 @@ Feature: A WEG statement waits for the correction draft of the year before
     And the reserve of the draft still closes with -70 euros
     When the manager takes back the Sonstige Korrektur of 30 euros and then the Entnahmekorrektur
     Then the reserve of the draft closes with 0 euros and shows no Entnahmen and no Sonstige Korrekturen
-    And the draft keeps its six entries and cannot be deleted, and the refusal says how to go on
+    And the draft keeps its six entries and cannot be deleted, and the refusal says that only finalizing is left
     When the manager finalizes the correction draft
     Then the correction shows paid 12000 euros and a reserve closing balance of 0 euros
     And the statement it corrects shows the same figures
@@ -76,3 +77,13 @@ Feature: A WEG statement waits for the correction draft of the year before
     Then its reserve opens with 500 euros and closes with 500 euros
     When I finalize the 2026 statement
     Then it is finalized
+
+  @browser
+  Scenario: The manager follows the sentence of a correction draft with the button of the reserve ledger
+    Given a confirmed Kostenbeleg of 1000 euros without a payment and an accepted Beschluss
+    And a correction draft of the 2025 statement is open without a corrected plan
+    When the manager records an Entnahmekorrektur of 100 euros, a Sonstige Korrektur of -50 euros and a Sonstige Korrektur of 30 euros on the draft
+    And the manager opens the correction draft at 1280 and 360 pixels
+    Then the draft says that it cannot be deleted and names the button "Korrektur zurücknehmen", which the Rücklagenbuch shows on its three entries
+    When the manager takes back the three entries on the page with that button
+    Then the draft says that only finalizing is left and the Rücklagenbuch shows no such button

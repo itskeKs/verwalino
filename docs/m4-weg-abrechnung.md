@@ -2803,7 +2803,8 @@ it is finalized afterwards. Owner decisions of 2026-12-03 and 2026-12-06 on #916
   reserve ledger, `SETTLEMENT_DELETE_HAS_LEDGER`; a payment that names it, `SETTLEMENT_DELETE_HAS_BOOKINGS`; an allocation correction
   that names it as affected, `SETTLEMENT_DELETE_HAS_EVIDENCE`) is not deleted, so for it finalizing the correction is the only way out
   and the next year stays refused until then. For the entries of the reserve ledger the refusal says so
-  ([#1137](#deleting-the-correction-draft-of-a-weg-statement-1116)): take the entries back, then finalize.
+  ([#1137](#deleting-the-correction-draft-of-a-weg-statement-1116)): take the entries back with the buttons the Rücklagenbuch offers
+  on them, then finalize (#1178).
 - **The year before is the statement whose closing balance the reserve starts with**: the one `ReserveLedgerService` takes
   as the prior of the reserve history (`source_correction_draft`, the same selection that `read` uses for the opening
   balance, never a second rule), that is the standing statement ([above](#which-statement-stands-for-a-period-of-a-reserve-1067))
@@ -2976,10 +2977,20 @@ zurücknehmen“ ([#1143](#maintenance-reserve-ledger-36)): the counter-entry is
 its entries back is finalized with the figures of the statement it corrects, not deleted. The sentence is the one of the code and of the
 draft (#1137): `WegSettlementService.delete_restriction` asks `corrected_run` (the finalized statement that names the draft as its
 successor, the `corrected_run_id` of the page) only for this code. A correction draft says „Dieser Korrekturentwurf hat eigene Einträge im
-Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“, an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the code, the rule of the
-database function and the 409 of `DELETE` are the same for both. An entry that links a booked payment (`FUNDING`) cannot be taken back
-(„Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.“), so such a draft only finalizes) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
+Rücklagenbuch und kann nicht gelöscht werden.“ and then only what its entries offer (#1178): `ReserveLedgerService.correction_entries`
+reads the entries the draft holds of its own and asks `_mark_take_backs`, the rule that shows or hides the button on the page, so that the
+labels come from the kinds of the entries and never from a message text. An Entnahmekorrektur and a Sonstige Korrektur offer „Korrektur
+zurücknehmen“, a Zuführungskorrektur that is not reduced to zero „Korrektur ändern / löschen“; `correction_draft_ledger_message` writes „Wenn
+die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ [oder „Korrektur ändern / löschen“] auf
+und finalisieren Sie danach den Korrekturentwurf.“, and „Finalisieren Sie den Korrekturentwurf.“ alone once no entry offers a button (every
+one taken back, or an opening of an older draft, which no button handles). An entry that links a booked payment (`FUNDING`, or the assignment of
+a payment without plan) cannot be taken back (`PAYMENT_LINK_STAYS`, „Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen
+werden.“), so such a draft only finalizes: its sentence says „… Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden; der
+Korrekturentwurf kann nur mit ihr finalisiert werden.“, after „Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge im
+Rücklagenbuch mit … auf.“ where other entries still offer a button. The labels are the ones of the panel
+(`TAKE_BACK_LABEL`, `REDUCE_LABEL`); `tests/test_correction_draft_ledger_message.py` pins them in the sentence and in `ReserveLedgerPanel.tsx`,
+whose own test pins them as button names. An ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the
+code, the rule of the database function and the 409 of `DELETE` are the same for both) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
 finalized statement and a statement that a run replaces answer `SETTLEMENT_DELETE_NOT_DRAFT` („Nur nicht ersetzte Entwürfe können
 gelöscht werden.“). An ordinary draft of a first statement keeps today's rule: its confirmation, receipts and Abrechnungskreis
 assignment keep it (`SETTLEMENT_DELETE_HAS_EVIDENCE`, `SETTLEMENT_DELETE_SCOPE_DEPENDENCY`); only the draft of a correction
