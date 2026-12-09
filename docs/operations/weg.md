@@ -544,7 +544,7 @@ The annual settlement counts the levy as an additional Soll of the owner: the le
 within the settlement period (both days inclusive) reduce the Abrechnungsspitze, their booked
 `SONDERZAHLUNG` payments appear as “Sonderumlage gezahlt”, and what is still owed or overpaid joins
 the “Zahlbetrag” ([M4 §2.4](../m4-weg-abrechnung.md#24-origin-of-expected-advances-booked-hausgeld-and-the-payment-amount),
-ADR-0007 amendment of 2026-11-15, subject to confirmation by a WEG specialist). The costs a levy
+ADR-0007 amendment of 2026-11-15, confirmed on 2026-12-09). The costs a levy
 financed are distributed as usual; no cost is linked to a levy.
 The allocation follows the ownership on the due date. Recording a sale after the levy was created
 (`PATCH /api/ownership/{id}` for the seller's end and `POST /api/ownership` for the buyer), moving a
