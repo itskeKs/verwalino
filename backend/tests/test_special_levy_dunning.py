@@ -656,10 +656,10 @@ async def draft_dunning_grants(levy_db, ids):
 
 
 @pytest.mark.asyncio
-async def test_a_draft_is_refused_at_issue_when_the_unit_now_has_owners_at_different_addresses(levy_db, levy_fixture):
-    """The unit's levy of 3000.00 stays whole when a sale makes two owners of it (nobody pays half of it, #1127); but one
-    letter cannot go to two owners without a common address, so the draft is refused with 409 and the unit cannot be
-    dunned anew until the owners share an address."""
+async def test_a_draft_issues_when_a_sale_makes_two_owners_of_the_unit_and_each_gets_a_letter_of_his_own(levy_db, levy_fixture):
+    """The unit's levy of 3000.00 stays whole when a sale makes two owners of it (nobody pays half of it, #1127). The two
+    owners have no stored postal address, so each is an address of his own (#1134): the draft issues, one notice for the whole
+    3000.00 whose letter has a copy for each of them; where they share an address a new notice has one letter for both."""
     from tests.test_special_levy import end, new_owner, start
     ids = levy_fixture
     await draft_dunning_grants(levy_db, ids)
@@ -672,19 +672,20 @@ async def test_a_draft_is_refused_at_issue_when_the_unit_now_has_owners_at_diffe
         await end(api, ids['histories'][0], '2026-05-31')
         await start(api, unit, seller, '2026-06-01', '50')
         await start(api, unit, buyer, '2026-06-01', '50')
-        refused = await api.post(f"/api/dunning/{draft['id']}/issue")
-        assert refused.status_code == 409, refused.text
-        assert refused.json()['detail'] == {'code': 'dunning_unit_addresses_differ', 'message': (
-            'Die Eigentümer der Einheit 1 haben verschiedene Anschriften. Eine Mahnung an verschiedene Anschriften ist noch nicht möglich.')}
-        assert (await api.get(f"/api/dunning/{draft['id']}")).json()['status'] == 'draft'
-        again = await api.post('/api/dunning/owner', json=dunning_body(ids))
-        assert again.status_code == 409 and again.json()['detail']['code'] == 'dunning_unit_addresses_differ', again.text
-        # Both owners at one address: one notice for the whole 3000.00, addressed to both.
+        issued = await api.post(f"/api/dunning/{draft['id']}/issue")
+        assert issued.status_code == 200, issued.text
+        assert (issued.json()['principal_amount'], issued.json()['total_amount']) == ('3000.00', '3000.00')
+        copies = await levy_db.scalar(text("SELECT jsonb_array_length(frozen_display_names->'values'->'address_copies') FROM dunning_notice WHERE id=:id"),
+                                      {'id': uuid.UUID(draft['id'])})
+        assert copies == 2
+        # Both owners at one address: a new notice for the whole 3000.00 is one letter, addressed to both.
         await levy_db.execute(text("UPDATE person SET street='Dachweg 1',zip_code='10115',city='Berlin' WHERE id IN (SELECT person_id FROM owner_profile WHERE id=ANY(:owners))"), {'owners': [seller, buyer]})
         await levy_db.commit()
         fresh = await api.post('/api/dunning/owner', json=dunning_body(ids))
         assert fresh.status_code == 201 and fresh.json()['principal_amount'] == '3000.00'
         assert (await api.post(f"/api/dunning/{fresh.json()['id']}/issue")).status_code == 200
+        assert await levy_db.scalar(text("SELECT frozen_display_names->'values' ? 'address_copies' FROM dunning_notice WHERE id=:id"),
+                                    {'id': uuid.UUID(fresh.json()['id'])}) is False
 
 
 @pytest.mark.asyncio
