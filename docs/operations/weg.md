@@ -55,12 +55,19 @@ is rewritten, and the list of statements shows the year once, finalized, without
 löschen“.
 
 A correction draft stays, and says why, when it has entries of its own in the reserve ledger or a payment names it
-(„Entwürfe mit Buchungen können nicht gelöscht werden.“). With entries of its own it says how to go on: „Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.“ The entries are
-never deleted, and taking one back („Korrektur zurücknehmen“ in the Rücklagenbuch, [#1143](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143))
-appends a counter-entry, which is one more entry of the same draft: the sentence stays and „Entwurf löschen“ stays away also when every entry
-was taken back. The way on is to take the entries back and finalize the correction, which then shows the figures of the statement it corrects
+(„Entwürfe mit Buchungen können nicht gelöscht werden.“). With entries of its own it says how to go on and names only what the Rücklagenbuch offers on them, with the labels of its buttons (#1178):
+„Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. Wenn die Korrektur nicht gewollt ist, heben Sie
+die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ auf und finalisieren Sie danach den Korrekturentwurf.“ („Korrektur zurücknehmen“ is the
+button of an Entnahmekorrektur and of a Sonstige Korrektur, „Korrektur ändern / löschen“ the one of a Zuführungskorrektur; a draft that has both
+says „… mit „Korrektur zurücknehmen“ oder „Korrektur ändern / löschen“ auf …“.) The entries are
+never deleted, and taking one back ([#1143](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143))
+appends a counter-entry, which is one more entry of the same draft: „Entwurf löschen“ stays away also when every entry
+was taken back, and the sentence then names finalizing only („… Finalisieren Sie den Korrekturentwurf.“). The way on is to take the entries back
+and finalize the correction, which then shows the figures of the statement it corrects
 (Hausgeld gezahlt and the reserve as the corrected statement shows them), and the year after finalizes. An entry that links a booked
-payment cannot be taken back; such a draft is finalized with it. An ordinary draft (one that corrects no statement) keeps „Entwürfe mit
+payment cannot be taken back; such a draft is finalized with it, and the sentence says so („Die Verknüpfung einer gebuchten Zahlung kann nicht
+zurückgenommen werden; der Korrekturentwurf kann nur mit ihr finalisiert werden.“), after the buttons of the other entries where they still offer
+one. An ordinary draft (one that corrects no statement) keeps „Entwürfe mit
 Rücklagenbuch-Einträgen können nicht gelöscht werden.“.
 A finalized correction is never deleted („Nur nicht ersetzte Entwürfe können gelöscht werden.“); of a chain of corrections only the
 newest member, a draft, goes, and the finalized correction before it stands again. In an Abrechnungskreis the member who deletes needs

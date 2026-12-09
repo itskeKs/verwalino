@@ -90,7 +90,7 @@ from app.repositories.settlement_repo import (
     SettlementRunRepository,
 )
 
-from app.services.reserve_ledger_service import ReserveLedgerService
+from app.services.reserve_ledger_service import PAYMENT_LINK_STAYS, CorrectionEntries, ReserveLedgerService
 from app.services.settlement_service import WEG_PERIOD_CONFLICT, SettlementPeriodConflict
 from app.services.payment_service import dated_plan_soll, planned_soll_per_unit
 from app.services.special_levy_service import SpecialLevyService
@@ -105,11 +105,26 @@ DELETE_MESSAGES = {
     'SETTLEMENT_DELETE_SCOPE_DEPENDENCY': 'Dieser Entwurf besitzt eine unveränderbare Zuordnung zu einem Abrechnungskreis und kann nicht gelöscht werden.',
     'SETTLEMENT_DELETE_HAS_EVIDENCE': 'Dieser Entwurf wird von aufbewahrungspflichtigen Nachweisen verwendet und kann nicht gelöscht werden.',
 }
-# The sentence of the same code for the draft of a correction (#1137): the draft stays, and the way on is taking its entries back
-# (they are never deleted) and finalizing the correction, which then shows the figures of the statement it corrects.
-CORRECTION_DRAFT_LEDGER_MESSAGE = (
-    'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. '
-    'Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.')
+
+
+def correction_draft_ledger_message(entries: CorrectionEntries) -> str:
+    """The sentence of the same code for the draft of a correction (#1137, #1178).
+
+    The draft stays: its entries are never deleted. The way on is taking back the entries the Rücklagenbuch offers a button on, named by
+    the labels of those buttons, and finalizing the correction, which then shows the figures of the statement it corrects. The link of
+    a booked payment is taken back by no button, so a draft that has one can only be finalized with it. Only what the entries offer now
+    is named: once every one is taken back, finalizing is all that is left.
+    """
+    base = 'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden.'
+    buttons = ' oder '.join(f'„{label}“' for label in entries.labels)
+    if entries.payment_link:
+        # The refusal of taking a link back, in its own words (`PAYMENT_LINK_STAYS`), and what follows from it.
+        stays = PAYMENT_LINK_STAYS['message'].removesuffix('.') + '; der Korrekturentwurf kann nur mit ihr finalisiert werden.'
+        others = f' Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge im Rücklagenbuch mit {buttons} auf.' if buttons else ''
+        return f'{base}{others} {stays}'
+    if buttons:
+        return f'{base} Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit {buttons} auf und finalisieren Sie danach den Korrekturentwurf.'
+    return f'{base} Finalisieren Sie den Korrekturentwurf.'
 
 
 def _share_sum_refusal(exc: WegShareSumError) -> dict:
@@ -316,7 +331,8 @@ class WegSettlementService:
             return None
         message = DELETE_MESSAGES[code]
         if code == 'SETTLEMENT_DELETE_HAS_LEDGER' and await self._runs.corrected_run(run_id) is not None:
-            message = CORRECTION_DRAFT_LEDGER_MESSAGE
+            message = correction_draft_ledger_message(
+                await ReserveLedgerService(self._session, self._org_id, self._user_id).correction_entries(run_id))
         return {'code': code, 'message': message}
 
     async def delete_draft(self, run_id: uuid.UUID, *, asset_report=False) -> None:
