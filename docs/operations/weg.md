@@ -183,8 +183,7 @@ shows the text with „Korrekturentwurf öffnen“, which leads to the draft. Fi
 with its closing balance (a reserve that the correction changed from 0,00 € to 500,00 € opens at 500,00 €); or delete the
 draft („Entwurf löschen“, [#1116](#taking-a-correction-back-deleting-the-correction-draft-1116)), and the next year finalizes
 with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted (it says „Dieser Korrekturentwurf hat eigene Einträge im
-Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“), and neither is a draft that a payment or an allocation correction names; then only finalizing the correction lifts the
+Rücklagenbuch und kann nicht gelöscht werden.“ and names the buttons that the Rücklagenbuch offers on those entries, #1178), and neither is a draft that a payment or an allocation correction names; then only finalizing the correction lifts the
 refusal, also after the entries were taken back („Korrektur zurücknehmen“, [below](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143)). „Berechnen“
 is never refused, so the figures can be looked at meanwhile. The year before is the statement whose closing balance the reserve
 starts with, in whichever Abrechnungskreis of the whole property it lies; a Teil-Abrechnungskreis with its own reserve
@@ -259,8 +258,7 @@ is refused („Die Rücknahme ist nicht möglich: Die positiven Korrekturen des 
 Bitte nehmen Sie zuerst diese Korrekturen zurück.“), because it would leave the receipt with negative withdrawals; take back the 30,00 € (−100,00 €)
 and then the Entnahmekorrektur: 0,00 €, Entnahmen 0,00 €, Sonstige Korrekturen 0,00 €, all six rows listed. A correction draft that has
 entries of its own, also taken back, is not deleted (its page keeps the sentence „Dieser Korrekturentwurf hat eigene Einträge im
-Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“ and offers no „Entwurf löschen“): „Berechnen“, „Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
+Rücklagenbuch und kann nicht gelöscht werden. Finalisieren Sie den Korrekturentwurf.“ and offers no „Entwurf löschen“): „Berechnen“, „Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 
