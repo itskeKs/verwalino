@@ -1043,9 +1043,9 @@ async def levy_notice_source(db, seed):
     return ids
 
 
-def levy_notice_body(ids, owner):
-    """The owner notice form: scope, owner, period and the reference date."""
-    return {'accounting_scope_id': str(ids['scope']), 'owner_profile_id': str(owner),
+def levy_notice_body(ids, unit):
+    """The owner notice form: scope, unit, period and the reference date."""
+    return {'accounting_scope_id': str(ids['scope']), 'unit_id': str(unit),
             'period_start': '2026-03-01', 'period_end': '2026-03-31', 'reference_date': '2026-03-16'}
 
 
@@ -1065,7 +1065,7 @@ async def levy_notice_archive(db, seed):
     Returns the ids, both notices as the API showed them, the owner statements and the archive bytes.
     """
     ids = await levy_notice_source(db, seed)
-    first, _second, third = ids['owners']
+    first, _second, third = ids['units']  # each owner holds one unit alone
     async with levy_client(ids, 'actor') as api:
         # The requests of the UI: the levy form, the owner notice form and the issue button
         # send no Idempotency-Key and no scope header. The levies stay unpaid here; a payment on a
@@ -1131,6 +1131,8 @@ async def test_import_restores_the_issued_owner_notice_of_a_special_levy(
             shown = await api.get(f"/api/dunning/{mapping['dunning_notice'][notice['id']]}")
             assert shown.status_code == 200, shown.text
             assert in_target_ids(notice, mapping) == shown.json(), kind
+            # The archive carries the unit the notice was made for (#1127).
+            assert shown.json()['unit_id'] == mapping['unit'][notice['unit_id']] and shown.json()['owner_profile_id'] is None
         listed = await api.get('/api/dunning')
         assert sorted(row['status'] for row in listed.json()) == ['draft', 'issued']
         # The issued notice stays frozen: it is not issued again, renumbered or deleted.

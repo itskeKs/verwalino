@@ -12,6 +12,12 @@ Feature: Monthly Hausgeld follows the resolved calendar day
     Given a finalized plan with annual Hausgeld of 1000 euros for one owner
     When the manager opens the plan page and its PDF
     Then the PDF shows 83.34 euros for January to April and 83.33 euros for May to December
+    And the sentence under the table names both amounts and does not call the installments equal
+
+  Scenario: The plan PDF keeps calling equal installments equal
+    Given a finalized plan with annual Hausgeld of 1200 euros for one owner
+    When the manager opens the plan page and its PDF
+    Then the PDF shows twelve equal installments of 100 euros and its sentence calls them equal
 
   Scenario: A three-month plan charges its whole planned amount
     Given a finalized plan from 1 July 2026 to 30 September 2026 with planned costs of 3000 euros for one owner
@@ -38,8 +44,10 @@ Feature: Monthly Hausgeld follows the resolved calendar day
     And the installment of July is due on 2026-07-01
     And the installment of August is due on 2026-08-03
     And the ledger names the seller until 15 July 2026 and the buyer from 16 July 2026
-    When the manager creates an owner notice for the buyer as of 2027-01-15
+    When the manager creates an owner notice for the unit from 2026-08-01 to 2026-12-31 as of 2027-01-15
     Then the notice lists August to December and demands 2000 euros
+    When the manager creates an owner notice for the unit from 2026-01-01 to 2026-12-31 as of 2027-01-15
+    Then the notice is refused because the owners changed on 16.07.2026
     When the manager reads the Hausgeld booking offer of the plan
     Then the booking offers the unit once a month with 400 euros, owed by the seller from January to July and by the buyer from August to December
 

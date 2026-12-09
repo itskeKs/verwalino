@@ -16,7 +16,7 @@ def weg(world, name):
     """Property, accounting scope and adopted resolution of one of the two WEGs of the feature."""
     if name == GARTENSTRASSE:
         return {"property": world.data["property"], "scope": world.data["scope"],
-                "resolution": world.data["levy_resolution"]}
+                "resolution": world.data["levy_resolution"], "unit": world.data["levy_units"][0]}
     return world.data["lindenweg"]
 
 
@@ -56,7 +56,7 @@ def second_weg(world, seed_data):
         "wording": "Dachreparatur durch Sonderumlage von 4.000,00 € finanzieren.",
         "votes_yes": 1, "votes_no": 0, "votes_abstain": 0, "result": "ANGENOMMEN"})
     create(world, f"/api/meetings/resolutions/{resolution['id']}/register", {})
-    world.data["lindenweg"] = {"property": prop, "scope": scope, "resolution": resolution}
+    world.data["lindenweg"] = {"property": prop, "scope": scope, "resolution": resolution, "unit": unit}
 
 
 @given(parsers.parse("a roof repair levy of {amount:d} euros falls due on 15 June 2026 in {name}"))
@@ -71,21 +71,21 @@ def june_levy(world, period_data_cleanup, amount, name):
 
 def create_notice(world, name, reference_date):
     response = world.act("POST", "/api/dunning/owner", json={
-        "owner_profile_id": world.data["levy_owners"][0]["id"], "period_start": "2026-06-01",
+        "unit_id": weg(world, name)["unit"]["id"], "period_start": "2026-06-01",
         "period_end": "2026-06-30", "reference_date": reference_date,
         "accounting_scope_id": weg(world, name)["scope"]["id"]})
     assert response.status_code == 201, world.describe_response()
     return response.json()
 
 
-@given(parsers.parse("Anna was reminded about her June levy in {name} on {day:d} June 2026"))
+@given(parsers.parse("Anna's unit in {name} was reminded about its June levy on {day:d} June 2026"))
 def reminded(world, name, day):
     notice = create_notice(world, name, f"2026-06-{day:02d}")
     issued = world.act("POST", f"/api/dunning/{notice['id']}/issue")
     assert issued.status_code == 200, world.describe_response()
 
 
-@when(parsers.parse("the manager creates a notice for Anna's June levy arrears in {name} as of {day:d} June 2026"))
+@when(parsers.parse("the manager creates a notice for Anna's unit in {name} for its June levy arrears as of {day:d} June 2026"))
 def create_june_notice(world, name, day):
     world.data["notice"] = create_notice(world, name, f"2026-06-{day:02d}")
 

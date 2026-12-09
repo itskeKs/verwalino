@@ -225,8 +225,12 @@ The remaining assignment checks still require blind acceptance.
 
 Run the separate owner-draft check with automatic interest off, before enabling it for Anna.
 Use unpaid 2026 Hausgeld of 400.00 € per month, with Karl Weiß owning January–June and
-Lena Roth owning July–December. Create Karl's notice, then Lena's, for the 2026 plan as of
-15.01.2027. Each draft opens immediately with 2400.00 € principal and exactly its six months. With interest off
+Lena Roth owning July–December. On **Mahnungen** → „+ Neue Mahnung“ choose „Empfängertyp *“ „Eigentümer“, then the
+„WEG-Objekt *“ and „Einheit *“ 2 (a unit, not an owner: the form offers no single owner). Create one notice for unit 2
+from 01.01.2026 to 30.06.2026, then one from 01.07.2026 to 31.12.2026, for the 2026 plan as of 15.01.2027. Each draft opens
+immediately with 2400.00 € principal and exactly its six months, addressed to the owners of its months („Karl Weiß“,
+then „Lena Roth“). A period across the change, 01.01.2026 to 31.12.2026, is refused with „Im gewählten Zeitraum wechselten
+die Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ and no draft. With interest off
 the **Beträge** card shows „Verzugszinsen“ as „nicht berechnet“ with the sentence why, not „0,00 €“; enabling the
 setting afterwards changes neither draft.
 
@@ -239,10 +243,10 @@ advances remain 7,200.00 € and 600.00 € at desktop and 360 px.
 **Checked by:** agent
 **Also at 360 px:** the dunning letter
 **Automated:** [readable issued notice](../../features/journeys/dunning_notice.feature)
-checks the first detail response for both owner drafts and an ordinary tenant
-draft, with no reload and no duplicate. The tenant and owner fee checks set the
+checks the first detail response for both drafts of unit 2 (January to June, July to December, addressed to Karl Weiß and
+Lena Roth) and an ordinary tenant draft, with no reload and no duplicate. The tenant and owner fee checks set the
 standard first fee to 2.50 EUR and enter `0,00` in each form at 1280 and 360 px. The
-saved fee is zero; principal and total match with interest off. Owner drafts show their six months at
+saved fee is zero; principal and total match with interest off. Unit drafts show their six months at
 1280 and 360 px. It also checks four-digit principal, interest and open amounts without horizontal
 scrolling at 1280 and 360 px, plus the German issue-time display. Its scope scenario
 explains the missing Abrechnungskreis in German at both widths; with the first scope selected,
@@ -254,6 +258,10 @@ both widths and in the downloaded PDF. The separate
 amounts, both published rates, the issued PDF, and the ledger's separate notice information. For a
 residential and a commercial unit it also checks that the issued detail (at 1280 and 360 px) and the
 PDF name the applied premium (5 or 9 points) and that it follows from the unit's usage.
+The [unit notice scenarios](../../features/dunning_owner_unit.feature) also make the notice of unit 2 of Bernd Brandt and
+Carla Brandt in the form at 1280 and 360 px („Einheit *“ lists the units of the chosen property, no „Eigentümer *“), read
+its draft (January and February, 80,00 €, „Bernd Brandt und Carla Brandt“), the list and the issued PDF, and read a notice
+made per owner before the unit decision under its one owner.
 The [organization settings scenarios](../../features/dunning_settings.feature) also verify
 the second-level fee and the residential and commercial premiums, and that the PDF and the notice
 data state the unit's usage as the rule. The
