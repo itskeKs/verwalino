@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.rbac import ScopeCapability
 from app.core.temporal import db_exclusive_to_engine_inclusive
+from app.engine.booking_day import booking_date
 from app.engine.mietkonto import LeaseChargeInput, RentChangeInput, tenant_expected_charges
 from app.models.bank_account import BankAccount
 from app.models.person import Person
@@ -163,7 +164,8 @@ class SepaService:
         creditor=await self._creditor(bank_id)
         if creditor is None:
             raise HTTPException(422,'Configure the actual creditor first')
-        if body.signed_on>date.today() or (body.last_used_on is not None and body.last_used_on>date.today()):
+        today=booking_date(datetime.now(timezone.utc))
+        if body.signed_on>today or (body.last_used_on is not None and body.last_used_on>today):
             raise HTTPException(422,'Signature and actual previous usage cannot be in the future')
         values=body.model_dump(exclude={'confirmed_iban','mandate_confirmed'})
         row=SepaMandate(organization_id=self.org,bank_account_id=bank_id,
@@ -187,7 +189,7 @@ class SepaService:
         if usage is None:
             row.revoked_at=datetime.now(timezone.utc)
         else:
-            if usage.last_used_on is not None and not row.signed_on<=usage.last_used_on<=date.today():
+            if usage.last_used_on is not None and not row.signed_on<=usage.last_used_on<=booking_date(datetime.now(timezone.utc)):
                 raise HTTPException(422,'Actual prior use must be between signature and today')
             if row.last_used_on is not None and (usage.last_used_on is None or usage.last_used_on<row.last_used_on):
                 raise HTTPException(409,'Recorded prior usage cannot be moved backwards')

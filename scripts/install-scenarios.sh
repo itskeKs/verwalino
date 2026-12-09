@@ -190,6 +190,47 @@ def documents_volume():
             "The named documents volume must still exist after container recreation.")
 
 
+# What install.sh lays out from the release payload, and nothing from a checkout: no backend/, no frontend/.
+SHIPPED = {".env.selfhost", "install.sh", "env.example", "IMAGE_DIGEST", "SHA256SUMS", "SHA256SUMS.sigstore.json",
+           "scripts/self-host.sh", "infra/docker-compose.yml", "infra/Caddyfile", "infra/db/prod-init.sh"}
+LATER_EMAIL = "later@example.org"
+
+
+def release_layout():
+    present = {path.relative_to(installation).as_posix() for path in installation.rglob("*") if path.is_file()}
+    extra = sorted(present - SHIPPED)
+    require(not extra, "The installation holds files a release does not ship: " + ", ".join(extra) + ".")
+    require({"scripts/self-host.sh", "infra/docker-compose.yml"} <= present,
+            "The installation lacks the helper or its Compose file.")
+
+
+def backup():
+    global archive
+    helper("backup")
+    archives = sorted((installation / "backups").glob("*.tar"))
+    require(len(archives) == 1 and re.fullmatch(r"verwalino-backup-\d{8}T\d{6}Z\.tar", archives[0].name)
+            and archives[0].stat().st_size > 0, "Backup must publish one named, non-empty archive in backups/.")
+    archive = archives[0]
+
+
+def later_organization():
+    helper("admin", "--org", "Install matrix organization after the backup", "--email", LATER_EMAIL,
+           "--password-stdin", input=password + "\n")
+    # It exists before the restore; otherwise its absence afterwards would prove nothing.
+    body = json.loads(http("/api/auth/login", data={"email": LATER_EMAIL, "password": password}))
+    require(body.get("organization_id") and body["organization_id"] != principal["organization_id"],
+            "The organization created after the backup must exist before the restore.")
+
+
+def later_organization_gone():
+    result = command("curl", "--silent", "--show-error", "--max-time", "5", "--output", os.devnull,
+                     "--write-out", "%{http_code}", "--header", "Content-Type: application/json",
+                     "--data-binary", "@-", url + "/api/auth/login",
+                     input=json.dumps({"email": LATER_EMAIL, "password": password}), timeout=10)
+    require(result.stdout == "401", "The organization created after the backup must be gone after the restore; "
+            f"its administrator's login answered {result.stdout}.")
+
+
 def artifacts(row):
     if not owned or not (installation / ".env.selfhost").exists():
         return
@@ -232,13 +273,15 @@ installation = None
 listener = None
 owned = False
 principal = None
+archive = None
 password = secrets.token_hex(24)
 run = {"started": now(), "finished": None, "git_sha": os.environ.get("GITHUB_SHA"),
        "mode": "selfhost", "runner": "github-actions:" + os.environ["GITHUB_RUN_ID"]
        if os.environ.get("GITHUB_RUN_ID") else "local"}
 if not run["git_sha"] and shutil.which("git"):
     run["git_sha"] = command("git", "rev-parse", "HEAD", check=False).stdout.strip() or None
-names = ["Fresh install reaches setup", "Second run is harmless", "Busy port is refused", "Restart keeps data"]
+names = ["Fresh install reaches setup", "Second run is harmless", "Busy port is refused", "Restart keeps data",
+         "Restore returns to the backup"]
 rows = [{"feature": "install", "scenario": name, "tags": [], "steps": [], "outcome": "skipped",
          "duration_s": 0.0, "error": None, "artifacts": []} for name in names]
 active = rows[0]
@@ -259,8 +302,8 @@ try:
     # children a deterministic tool PATH without cosign; release tests cover it.
     toolbin = work / "bin"
     toolbin.mkdir()
-    for name in ("awk", "bash", "cat", "chmod", "cp", "df", "dirname", "grep", "ln", "mkdir", "mktemp", "mv",
-                 "openssl", "rm", "rmdir", "sed", "sha256sum", "shasum", "stat", "docker", "curl", "nc"):
+    for name in ("awk", "bash", "cat", "chmod", "cp", "date", "df", "dirname", "grep", "id", "ln", "mkdir", "mktemp",
+                 "mv", "openssl", "rm", "rmdir", "sed", "sha256sum", "shasum", "stat", "tr", "wc", "docker", "curl", "nc"):
         if executable := shutil.which(name):
             (toolbin / name).symlink_to(executable)
     env["PATH"] = str(toolbin)
@@ -282,6 +325,15 @@ try:
          ("Start the instance again", lambda: helper("start")),
          ("Wait for readiness after restart", ready), ("Log in with the same identity after restart", login),
          ("The named documents volume still exists", documents_volume)],
+        [("The installation holds only what a release ships", release_layout),
+         ("Back up the running installation", backup),
+         ("Create a second organization after the backup", later_organization),
+         ("Stop the instance", lambda: helper("stop")),
+         ("Restore the backup", lambda: helper("restore", str(archive), "--yes")),
+         ("Start the instance again", lambda: helper("start")),
+         ("Wait for readiness after the restore", ready),
+         ("The organization created after the backup is gone", later_organization_gone),
+         ("Log in with the first administrator and the same identity", login)],
     ]
     for active, actions in zip(rows, scenarios):
         for name, action in actions:
