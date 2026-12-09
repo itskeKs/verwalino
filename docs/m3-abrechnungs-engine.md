@@ -575,6 +575,29 @@ unit_share_i (exact) = G * wᵢ / Σw          (Decimal, unrounded)
 - **Missing base quantity** (`area`/`mea` is NULL) for a participating unit → **hard error/escalation**, **no** silent 0 (that would redistribute costs unnoticed). The engine validates before calculating (§2.6).
 - **MEA with co-ownership:** If a unit with multiple fractional owners participates (`ownership_history.mea_share`), the **owner** sphere (M4) is split further by `mea_share`. For the **tenant BK** (M3), the addressee is the unit's tenant; the unit's MEA is its weight (fractional ownership is irrelevant here, because the tenant uses the whole unit).
 
+### 2.2a Exact cell weights, never a rounded quotient (#1265)
+
+The cents of a position are cut by **exact** weights. `distribute_position` hands `distribute_amount` one
+`fractions.Fraction` per (unit, time-slice) cell: the unit's weight times the cell's time factor (the days of the slice
+inside the service period over the days of the service period), for `VERBRAUCH` with occupant quantities the quantity
+of the slice over the quantity of the unit, for `PERSONENZAHL` the person-days of the slice, for `MANUELLER_BETRAG` the
+unit's amount times the time factor. The weights are not divided by the weight sum beforehand (`distribute_amount`
+divides by the exact sum itself), and no weight is a quotient rounded to the decimal precision. The unrounded `Decimal`
+factors that the rechenweg and `Cell.exact` show are unchanged. There is no second path and no fallback.
+
+Until engine `m3.7.0` the weight of a cell was such a rounded quotient (1/18 as a 28-digit decimal). For some numbers of
+equal units the floors of the cells then lost a cent each, more cents than the cells that could receive one, and
+„Berechnen“ was refused with „distribute_amount: remainder cents out of range …“: with the keys `MEA`, `WOHNFLAECHE`,
+`BEHEIZTE_FLAECHE`, `EINHEIT` and `VERBRAUCH`, a full-year factor and a total that divides evenly, it happened for 18, 19,
+24, 26, 35, 36, 38, 55, 56, 58, 60, 62, 63, 65 to 67, 69 to 72 and 77 equal units of the numbers 1 to 80. Rounding noise
+also decided exact ties of the remainders. From engine version `m3.8.0` 18 flats of 50,00 m² let for the whole of 2025
+and a cost of 21.600,00 € by `WOHNFLAECHE` give 1.200,00 € to each tenant, and an exact tie follows ADR-0005: the
+largest sub-cent remainder takes the cent, on a tie the larger exact share, then the earlier cell (units in the order of
+the cover, slices by their start). A draft computed again under `m3.8.0` can therefore move **one cent** between two
+parties of an exact tie, with the same sum; no party moves by more than one cent. A finalized statement keeps its frozen
+figures and its engine version and is not recomputed; a correction keeps the version of the statement it corrects until
+it is computed again.
+
 ### 2.3 `PERSONENZAHL` — saved dated household sizes
 
 From `m3.4.0` (#201), `unit_household` is the single source for new tenant
