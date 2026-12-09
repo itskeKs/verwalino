@@ -116,7 +116,7 @@ async def contained_costs(browser_world, tmp_path):
     april = table.get_by_role("row").filter(has=page.get_by_role("cell", name="Aprilhaus", exact=True))
     gardening = april.filter(has=page.get_by_role("cell", name="31.12.2026", exact=True))
     await expect(gardening.get_by_role("cell")).to_have_text([
-        "31.12.2026", "GARTENPFLEGE Gartenpflege", "Aprilhaus", "1.250,00 €", "Bestaetigt", "Manuell", "Details",
+        "31.12.2026", "GARTENPFLEGE Gartenpflege", "Aprilhaus", "1.250,00 €", "Bestätigt", "Manuell", "Details",
     ])
     for amount in ("1.250,00 €", "2.345,67 €", "9.876,54 €"):
         await expect(table.get_by_role("cell", name=amount, exact=True)).to_have_count(2)

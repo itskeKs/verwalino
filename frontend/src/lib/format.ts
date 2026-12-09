@@ -101,6 +101,11 @@ export function formatDecimalMoney(value: string): string {
   return formatMoney(centsFromDecimal(value));
 }
 
+/** A count with its noun in the right number: `1 Kontakt`, `2 Kontakte`, `0 Kontakte`. */
+export function countOf(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
 /** A proposal's stored value in a display format (``shown(value, formatDate)``); null stays null, and a value the format cannot read
  *  (an older proposal, a model's odd answer) is shown as stored. One wrapper for every screen that shows a proposal. */
 export function shown(value: string | null | undefined, format: (value: string) => string): string | null {

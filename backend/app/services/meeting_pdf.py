@@ -54,8 +54,8 @@ def _esc(text: str | None) -> str:
 
 
 _MEETING_TYPE_LABELS = {
-    "ORDENTLICH": "Ordentliche Eigentuemerversammlung",
-    "AUSSERORDENTLICH": "Ausserordentliche Eigentuemerversammlung",
+    "ORDENTLICH": "Ordentliche Eigentümerversammlung",
+    "AUSSERORDENTLICH": "Außerordentliche Eigentümerversammlung",
 }
 
 _RESULT_LABELS = {
@@ -114,7 +114,7 @@ def build_niederschrift_html(
     # Standalone resolutions
     standalone_html = ""
     if standalone_resolutions:
-        standalone_html = "<div class='standalone-resolutions'><h2>Weitere Beschluesse</h2>"
+        standalone_html = "<div class='standalone-resolutions'><h2>Weitere Beschlüsse</h2>"
         for r in standalone_resolutions:
             standalone_html += _render_resolution_block(r)
         standalone_html += "</div>"
@@ -229,7 +229,7 @@ def build_register_html(
             f"</tr>"
         )
 
-    count_text = f"{len(entries)} Eintraege" if entries else "keine Eintraege"
+    count_text = f"{len(entries)} Einträge" if entries else "keine Einträge"
 
     return f"""<!DOCTYPE html>
 <html lang="de">

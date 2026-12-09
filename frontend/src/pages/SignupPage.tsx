@@ -64,7 +64,7 @@ export function SignupPage() {
     }
   }
 
-  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade...</main>;
+  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade…</main>;
   if (deployment.mode !== "hosted") return <Navigate to="/login" replace />;
   const legalDocuments = deployment.legalDocuments;
   return <PublicAuthLayout title="Konto erstellen" description="Registrieren Sie Ihre Organisation. Bestätigen Sie anschließend Ihre E-Mail-Adresse über den Link in der E-Mail.">
@@ -149,7 +149,7 @@ export function SignupConfirmPage({ onComplete = () => window.location.replace("
     }
   }
 
-  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade...</main>;
+  if (deployment.mode === null && !deployment.error) return <main className="p-6" role="status">Lade…</main>;
   if (deployment.mode !== "hosted") return <Navigate to="/login" replace />;
   return <PublicAuthLayout title="E-Mail bestätigen" description="Geben Sie das bei der Registrierung gewählte Passwort ein, um Ihre E-Mail-Adresse zu bestätigen.">
     <form onSubmit={confirm} aria-busy={busy} aria-describedby={error ? "signup-confirm-error" : undefined}>

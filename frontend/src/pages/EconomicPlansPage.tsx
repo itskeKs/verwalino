@@ -173,7 +173,7 @@ export function EconomicPlansPage() {
             </label>
             <AccountingScopeSelector key={form.property_id} propertyId={form.property_id} value={form.accounting_scope_id} onChange={id => setForm({ ...form, accounting_scope_id: id })} kind="WEG" />
             <div className="form-actions">
-              <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen..." : "Anlegen"}</button>
+              <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? "Anlegen…" : "Anlegen"}</button>
               <button type="button" className="btn" onClick={() => setShowForm(false)}>Abbrechen</button>
             </div>
           </form>
@@ -181,7 +181,7 @@ export function EconomicPlansPage() {
       )}
 
       {loading ? (
-        <p>Lade...</p>
+        <p>Lade…</p>
       ) : plans.length === 0 ? (
         <p className="empty-hint">Keine Wirtschaftspläne vorhanden.</p>
       ) : (

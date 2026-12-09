@@ -42,16 +42,16 @@ import {
 const STATUS_OPTIONS: { value: CostEntryStatus | ""; label: string }[] = [
   { value: "", label: "Alle Status" },
   { value: "draft_extracted", label: "Entwurf (extrahiert)" },
-  { value: "needs_review", label: "Pruefung noetig" },
-  { value: "confirmed", label: "Bestaetigt" },
+  { value: "needs_review", label: "Prüfung nötig" },
+  { value: "confirmed", label: "Bestätigt" },
   { value: "rejected", label: "Verworfen" },
   { value: "superseded", label: "Ersetzt" },
 ];
 
 const STATUS_LABELS: Record<string, string> = {
   draft_extracted: "Entwurf",
-  needs_review: "Pruefung",
-  confirmed: "Bestaetigt",
+  needs_review: "Prüfung",
+  confirmed: "Bestätigt",
   rejected: "Verworfen",
   superseded: "Ersetzt",
 };
@@ -365,7 +365,7 @@ export function CostEntriesPage() {
                   setForm({ ...form, accounting_scope_id: null, property_id: e.target.value })
                 }
               >
-                <option value="">-- Objekt waehlen --</option>
+                <option value="">-- Objekt wählen --</option>
                 {properties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -380,7 +380,7 @@ export function CostEntriesPage() {
                 value={form.cost_category_id}
                 onChange={(e) => onCategoryChange(e.target.value)}
               >
-                <option value="">-- Kategorie waehlen --</option>
+                <option value="">-- Kategorie wählen --</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.code} {c.label}
@@ -503,7 +503,7 @@ export function CostEntriesPage() {
               />
             </label>
             <label>
-              Verteilerschl. Eigentuemer
+              Verteilerschl. Eigentümer
               <select
                 value={form.owner_distribution_key ?? ""}
                 onChange={(e) =>
@@ -539,7 +539,7 @@ export function CostEntriesPage() {
               </select>
             </label>
             <label>
-              Umlagefaehigkeit *
+              Umlagefähigkeit *
               <select
                 required
                 value={form.tenant_apportionable}
@@ -555,7 +555,7 @@ export function CostEntriesPage() {
               </select>
             </label>
             <label>
-              Umlagefaehiger Betrag (Mieter)
+              Umlagefähiger Betrag (Mieter)
               <input
                 type="text"
                 inputMode="decimal"
@@ -578,7 +578,7 @@ export function CostEntriesPage() {
                 className="btn btn--primary"
                 disabled={saving}
               >
-                {saving ? "Speichern..." : "Speichern"}
+                {saving ? "Speichern…" : "Speichern"}
               </button>
               <button
                 type="button"
@@ -593,7 +593,7 @@ export function CostEntriesPage() {
       )}
 
       {loading || loaded?.key !== queryKey ? (
-        <p>{error ? "Liste nicht verfügbar." : "Lade..."}</p>
+        <p>{error ? "Liste nicht verfügbar." : "Lade…"}</p>
       ) : entries.length === 0 ? (
         <p className="empty-hint">Keine Kostenpositionen vorhanden.</p>
       ) : (

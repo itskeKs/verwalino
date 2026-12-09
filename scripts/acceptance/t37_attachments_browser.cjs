@@ -209,7 +209,7 @@ let browser;
   await page.getByRole('link', { name: 'Objekte', exact: true }).waitFor();
   await page.goto(`${base}/objekte`);
   await button(page, '+ Neues Objekt').click();
-  for (const [label, value] of [['Name *', propertyName], ['Strasse', 'Synthetischer Dokumentenweg 37'],
+  for (const [label, value] of [['Name *', propertyName], ['Straße', 'Synthetischer Dokumentenweg 37'],
     ['PLZ', '12345'], ['Stadt', 'Teststadt']]) await field(page, label).fill(value);
   await field(page, 'Verwaltungsart *').selectOption('MIET');
   await field(page, 'Datenbereich anlegen und mir Lesen, Bearbeiten, Freigeben und Exportieren erlauben').check();
@@ -227,7 +227,7 @@ let browser;
   const propertyUrl = page.url();
   await button(page, '+ Neue Einheit').click();
   await field(page, 'Nummer *').fill(unitName);
-  await field(page, 'Flaeche (m2)').fill('70');
+  await field(page, 'Fläche (m²)').fill('70');
   const { json: unit } = await uiWrite('/api/units', () => button(page, 'Speichern').click());
   assert.equal(unit.property_id, property.id);
   await page.getByRole('link', { name: unitName, exact: true }).click();

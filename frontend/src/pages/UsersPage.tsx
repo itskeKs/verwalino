@@ -8,15 +8,13 @@ import { createUser, createUserInvitation, listUserInvitations, resetUserPasswor
 import { api, ApiError, getLastErrorRequestId } from "../api/client";
 import { useDeploymentMode } from "../auth/useDeploymentMode";
 import { formatDateTime } from "../lib/format";
+import { ROLE_LABELS } from "../lib/roles";
 import { Button } from "../components/ui/button";
 import type { User, UserInvitation, UserRole } from "../api/types";
 import { OrganizationDataCard } from "../components/OrganizationDataCard";
 
-const roles: { value: UserRole; label: string }[] = [
-  { value: "CLERK", label: "Sachbearbeiter" },
-  { value: "READ_ONLY", label: "Lesender Benutzer" },
-  { value: "OWNER_ADMIN", label: "Inhaber/Admin" },
-];
+const roles: { value: UserRole; label: string }[] = (["CLERK", "READ_ONLY", "OWNER_ADMIN"] as const)
+  .map(value => ({ value, label: ROLE_LABELS[value] }));
 function isUserRole(role: string | null | undefined): role is UserRole {
   return roles.some(option => option.value === role);
 }
@@ -440,8 +438,8 @@ function UserAdministration({ actorId }: { actorId: string }) {
     {page.loading && page.items.length === 0 ? <p>Lade…</p> : <div className="card paged-table">
       <table className="data-table"><thead><tr><th>Name</th><th>E-Mail</th><th>Rolle</th><th>Status</th><th>Aktion</th></tr></thead>
         <tbody>{page.items.map(user => <tr key={user.id}>
-          <td>{user.display_name || "–"}</td><td>{user.email}</td>
-          <td>{roles.find(option => option.value === user.role)?.label ?? user.role ?? "–"}</td>
+          <td>{user.display_name || "—"}</td><td>{user.email}</td>
+          <td>{roles.find(option => option.value === user.role)?.label ?? user.role ?? "—"}</td>
           <td>{user.is_active ? "Aktiv" : "Deaktiviert"}</td>
           <td><button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "edit" }); }}>Benutzer bearbeiten</button>
             <button type="button" disabled={!!action} onClick={() => { setNotice(""); setAction({ user, mode: "reset" }); }}>Passwort zurücksetzen</button>

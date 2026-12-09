@@ -33,6 +33,7 @@ import { AuthCtx } from "../auth/useAuth";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
 import { hausgeldInstallmentRuns } from "../lib/hausgeldInstallments";
+import { formatMeaFraction } from "../lib/mea";
 import { amountInputValue, amountReader, parseGermanAmount, type AmountRefusal } from "../lib/germanAmount";
 import { HAUSGELD_DUE_DATE_RULE, hausgeldDueDayLabel } from "../lib/hausgeldDueDate";
 import { planAdvanceLabel } from "../lib/planPeriod";
@@ -257,7 +258,7 @@ export function EconomicPlanDetailPage() {
     }
   }
 
-  if (loading) return <p>Lade...</p>;
+  if (loading) return <p>Lade…</p>;
   if (!plan) return <p className="error-text">{error ?? "Wirtschaftsplan nicht gefunden."}</p>;
 
   const editor = buildRequest();
@@ -362,7 +363,7 @@ export function EconomicPlanDetailPage() {
           {needsRecompute && <p role="status">Die Berechnung passt nicht zu den aktuellen Eingaben. Bitte vor dem Finalisieren neu berechnen.</p>}
           <div className="form-actions" style={{ marginTop: "1rem" }}>
             <button className="btn btn--primary" disabled={busy} onClick={handleCompute}>
-              {busy ? "Berechnen..." : "Berechnen"}
+              {busy ? "Berechnen…" : "Berechnen"}
             </button>
             <button className="btn btn--primary" style={{ background: "#2e7d32", borderColor: "#2e7d32" }} disabled={busy || needsRecompute} onClick={handleFinalize}>
               Finalisieren
@@ -394,7 +395,7 @@ export function EconomicPlanDetailPage() {
                       <div className="break-words text-sm text-muted-foreground">{unitLabel(l.unit_id)}</div>
                     </td>
                     <td style={{ fontFamily: "var(--mono)" }}>
-                      {l.distribution_base_share != null && l.distribution_base_total != null ? `${l.distribution_base_share} / ${l.distribution_base_total}` : "-"}
+                      {l.distribution_base_share != null && l.distribution_base_total != null ? formatMeaFraction(l.distribution_base_share, l.distribution_base_total) : "—"}
                     </td>
                     <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.planned_amount))}</td>
                     <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right", fontWeight: 600 }}>
@@ -423,7 +424,7 @@ export function EconomicPlanDetailPage() {
                 {costLines.map((l) => (
                   <tr key={l.id}>
                     <td className="whitespace-normal">{l.label}{l.note ? <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontStyle: "italic" }}>{l.note}</div> : null}</td>
-                    <td>{l.distribution_key ?? "-"}</td>
+                    <td>{l.distribution_key ?? "—"}</td>
                     <td className="whitespace-nowrap" style={{ fontFamily: "var(--mono)", textAlign: "right" }}>{formatMoney(centsFromDecimal(l.planned_amount))}</td>
                   </tr>
                 ))}

@@ -59,8 +59,8 @@ OBJECTION_NOTICE = (
 # Distribution-key display labels (German, prueffest).
 _KEY_LABELS = {
     "MEA": "Miteigentumsanteil (MEA)",
-    "WOHNFLAECHE": "Wohnflaeche",
-    "BEHEIZTE_FLAECHE": "beheizte Flaeche",
+    "WOHNFLAECHE": "Wohnfläche",
+    "BEHEIZTE_FLAECHE": "beheizte Fläche",
     "EINHEIT": "je Einheit",
     "PERSONENZAHL": "Personenzahl",
     "VERBRAUCH": "Verbrauch",
@@ -208,7 +208,7 @@ def build_settlement_html(
     summary_rows = []
     summary_rows.append(
         f"<tr class='summary'>"
-        f"<td colspan='5'>Summe umlagefaehige Kosten (Ihr Anteil)</td>"
+        f"<td colspan='5'>Summe umlagefähige Kosten (Ihr Anteil)</td>"
         f"<td class='num'>{_eur(run.total_cost)}</td></tr>"
     )
     for line in ordered:
@@ -225,7 +225,7 @@ def build_settlement_html(
     integrity = ""
     if run.snapshot_sha256:
         integrity = (
-            f"<div class='integrity'>Snapshot-Pruefsumme (SHA-256): "
+            f"<div class='integrity'>Snapshot-Prüfsumme (SHA-256): "
             f"{_esc(run.snapshot_sha256)}<br>Engine-Version: {_esc(run.engine_version)}</div>"
         )
 
@@ -259,7 +259,7 @@ def build_settlement_html(
     <thead>
       <tr>
         <th>Kostenart</th>
-        <th>Umlageschluessel</th>
+        <th>Umlageschlüssel</th>
         <th class="num">Gesamtkosten</th>
         <th>Ihr Anteil (Basis)</th>
         <th>Zeitanteil</th>
@@ -274,12 +274,12 @@ def build_settlement_html(
 
   {_heating_html(run)}
   <div class="hint">
-    Die Gesamtkosten je Kostenart, der jeweils angewandte Umlageschluessel, die
+    Die Gesamtkosten je Kostenart, der jeweils angewandte Umlageschlüssel, die
     Berechnung Ihres Anteils (Anteilsbasis und Zeitanteil), der Abzug der
     geleisteten Vorauszahlungen sowie die sich ergebende Nachzahlung bzw. das
     Guthaben sind vorstehend ausgewiesen. Bei extern abgerechneten Positionen
     (z. B. Heizung/Warmwasser) wurde der Mieteranteil aus der Abrechnung des
-    Messdienstes uebernommen.
+    Messdienstes übernommen.
     {objection_notice}
   </div>
   {integrity}

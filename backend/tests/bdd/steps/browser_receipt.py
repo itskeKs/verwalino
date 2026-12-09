@@ -244,7 +244,7 @@ async def card_is_loading(browser_world):
     await asyncio.wait_for(data["receipts_asked"].wait(), timeout=10)
     try:
         await _capture(browser_world, "loading", card=True, settled=False)
-        await expect(card.get_by_role("status")).to_have_text("Lade...")
+        await expect(card.get_by_role("status")).to_have_text("Lade…")
         # Nothing is promised about the correction before it is known whether another receipt hangs on it.
         await expect(card).not_to_contain_text("wird an die")
         await expect(card).not_to_contain_text("angehängt")
@@ -438,10 +438,10 @@ async def _upload_new_version(browser_world):
 
 
 async def _linked_receipts(browser_world, cost_id: str):
-    """The rows of „Verknuepfte Belege“ on the cost item: file name, version and status of each."""
+    """The rows of „Verknüpfte Belege“ on the cost item: file name, version and status of each."""
     page = browser_world.page
     await browser_world.visit(f"/kosten/{cost_id}")
-    card = page.locator(".card").filter(has=page.get_by_role("heading", name="Verknuepfte Belege", exact=True))
+    card = page.locator(".card").filter(has=page.get_by_role("heading", name="Verknüpfte Belege", exact=True))
     rows = card.locator("tbody tr")
     await rows.first.wait_for()
     return [[(await cell.inner_text()).strip() for cell in await row.locator("td").all()][:3] for row in await rows.all()]

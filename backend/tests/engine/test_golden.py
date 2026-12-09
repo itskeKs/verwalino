@@ -740,7 +740,7 @@ class TestGolden5ExitScenario:
         assert _line(r, "BALANCE").label == "Nachzahlung"
         # CO2 / Hausmeister notes (BGH hint on partial apportionment).
         assert cl["CO2"].note == "nur Mieteranteil (CO2)"
-        assert cl["HAUSMEISTER"].note == "nur umlagefaehiger Anteil"
+        assert cl["HAUSMEISTER"].note == "nur umlagefähiger Anteil"
         assert cl["CO2"].total_amount == Decimal("350.00")  # effective, not gross 500
 
     def test_gewerbe_no_vorwegabzug(self):

@@ -188,7 +188,7 @@ describe("Objekt-Jahresübersicht", () => {
     expect(within(expenses).getByText("Wasser")).toBeVisible();
     expect(within(expenses).getByText("100,00 €")).toBeVisible();
     expect(within(expenses).getByText("25,00 €")).toBeVisible();
-    expect(within(expenses).getByText("Teilweise umlagefaehig")).toBeVisible();
+    expect(within(expenses).getByText("Teilweise umlagefähig")).toBeVisible();
     expect(screen.queryByText("secret-category-id")).toBeNull();
     for (const amount of ["800,00 €", "125,00 €", "675,00 €"]) expect(screen.getByText(amount)).toBeVisible();
     expect(screen.getByText(/Wertstellungsdatum/)).toBeVisible();

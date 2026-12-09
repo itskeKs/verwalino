@@ -324,7 +324,7 @@ def evaluate_weg_obligations(
                 done_detail="Finalisierte WEG-Jahresabrechnung vorhanden.",
                 open_detail=(
                     "[section 18/fachlich] PROVISORISCHE Frist (WEMoG setzt keine "
-                    "harte Kalenderfrist); fachlich zu bestaetigen."
+                    "harte Kalenderfrist); fachlich zu bestätigen."
                 ),
             )
         )
@@ -336,10 +336,10 @@ def evaluate_weg_obligations(
                 reference_date,
                 kind=KIND_WEG_VERMOEGENSBERICHT,
                 done=ob.has_finalized_vermoegensbericht,
-                subject="Vermoegensbericht (section 28 IV WEG)",
-                done_detail="Finalisierter Vermoegensbericht vorhanden.",
+                subject="Vermögensbericht (section 28 IV WEG)",
+                done_detail="Finalisierter Vermögensbericht vorhanden.",
                 open_detail=(
-                    "[section 18/fachlich] PROVISORISCHE Frist; fachlich zu bestaetigen."
+                    "[section 18/fachlich] PROVISORISCHE Frist; fachlich zu bestätigen."
                 ),
             )
         )
@@ -410,8 +410,8 @@ def evaluate_wirtschaftsplan_obligations(
             if status == STATUS_UPCOMING and (deadline - reference_date).days > LOOK_AHEAD_DAYS:
                 continue
             detail = (
-                "[section 18/fachlich] PROVISORISCHE Frist (Plan fuer das kommende "
-                "Jahr); fachlich zu bestaetigen."
+                "[section 18/fachlich] PROVISORISCHE Frist (Plan für das kommende "
+                "Jahr); fachlich zu bestätigen."
             )
         items.append(
             DeadlineItem(
@@ -440,19 +440,19 @@ def evaluate_overdue_items(overdue: OverdueItemsInput) -> list[DeadlineItem]:
         return [
             DeadlineItem(
                 kind=KIND_OFFENE_POSTEN,
-                reference="Ueberfaellige offene Posten",
+                reference="Überfällige offene Posten",
                 due_date=None,
                 status=STATUS_OK,
-                detail="Keine ueberfaelligen offenen Posten.",
+                detail="Keine überfälligen offenen Posten.",
             )
         ]
     return [
         DeadlineItem(
             kind=KIND_OFFENE_POSTEN,
-            reference="Ueberfaellige offene Posten",
+            reference="Überfällige offene Posten",
             due_date=None,
             status=STATUS_DUE,
-            detail=f"{overdue.overdue_item_count} ueberfaellige(r) Posten (Mahnwesen pruefen).",
+            detail=f"{overdue.overdue_item_count} überfällige(r) Posten (Mahnwesen prüfen).",
         )
     ]
 
@@ -476,7 +476,7 @@ def evaluate_retention_anchors(
             detail = f"{a.document_count} Beleg(e); keine anstehende Aufbewahrungsfrist."
         else:
             detail = (
-                f"{a.document_count} Beleg(e); fruehester Aufbewahrungsablauf "
+                f"{a.document_count} Beleg(e); frühester Aufbewahrungsablauf "
                 f"{a.earliest_retention_until.isoformat()}."
             )
         items.append(

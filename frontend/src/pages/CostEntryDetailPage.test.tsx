@@ -41,15 +41,15 @@ it.each(["edit", "correction"])("exposes exact native labels and canonical prese
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed", tenant_distribution_key: "VERBRAUCH" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));
   expect(screen.getByLabelText("Verteilerschl. Mieter", { exact: true })).toHaveValue("CONSUMPTION");
-  expect(screen.getByLabelText("Verteilerschl. Eigentuemer", { exact: true })).toHaveValue("AREA");
-  expect(screen.getByLabelText("Umlagefaehigkeit", { exact: true })).toHaveValue("full");
+  expect(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true })).toHaveValue("AREA");
+  expect(screen.getByLabelText("Umlagefähigkeit", { exact: true })).toHaveValue("full");
 });
 it.each(["edit", "correction"])("sends only canonical database vocabulary through %s", async mode => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: mode === "edit" ? "needs_review" : "confirmed" });
   show(); fireEvent.click(await screen.findByRole("button", { name: mode === "edit" ? "Bearbeiten" : "Korrektur erstellen" }));
   fireEvent.change(screen.getByLabelText("Verteilerschl. Mieter", { exact: true }), { target: { value: "CONSUMPTION" } });
-  fireEvent.change(screen.getByLabelText("Verteilerschl. Eigentuemer", { exact: true }), { target: { value: "AREA" } });
-  fireEvent.change(screen.getByLabelText("Umlagefaehigkeit", { exact: true }), { target: { value: "full" } });
+  fireEvent.change(screen.getByLabelText("Verteilerschl. Eigentümer", { exact: true }), { target: { value: "AREA" } });
+  fireEvent.change(screen.getByLabelText("Umlagefähigkeit", { exact: true }), { target: { value: "full" } });
   const submit = screen.getByRole("button", { name: mode === "edit" ? /^Speichern$/ : /^Korrektur erstellen$/ });
   fireEvent.click(submit);
   const mutate = mode === "edit" ? api.updateCostEntry : api.createCostEntryCorrection;
@@ -99,7 +99,7 @@ it("tells a rejected correction that the confirmed version counts and corrects f
   expect(await screen.findByText(/Diese Korrektur wurde verworfen und wird nicht gezählt\./)).toBeInTheDocument();
   expect(screen.getByText(/Gezählt wird die bestätigte Version über 100,00 €/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Zur bestätigten Version" })).toHaveAttribute("href", "/kosten/confirmed");
-  expect(screen.queryByRole("button", { name: "Bestaetigen" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Bestätigen" })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Neue Korrektur erstellen" }));
   expect(screen.getByText(/geht von der bestätigten Version über 100,00 € aus/)).toBeInTheDocument();
   // The form holds the confirmed content (100,00, R-100), not what was rejected (80,00, R-80).
@@ -152,7 +152,7 @@ it("says that an open correction does not count yet and what counts instead (#99
   showAt("rejected");
   expect(await screen.findByText(/Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt\./)).toBeInTheDocument();
   expect(await screen.findByText(/Gezählt wird die bestätigte Version über 100,00 €/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Bestaetigen" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bestätigen" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Neue Korrektur erstellen" })).not.toBeInTheDocument();
 });
 it("links the correction that followed a rejected one (#991)", async () => {
@@ -161,6 +161,18 @@ it("links the correction that followed a rejected one (#991)", async () => {
   expect(await screen.findByText(/Gezählt wird die bestätigte Version über 130,00 €/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Korrektur" })).toHaveAttribute("href", "/kosten/next");
   expect(screen.queryByRole("button", { name: "Neue Korrektur erstellen" })).not.toBeInTheDocument();
+});
+it("says why a new cost needs the confirmation and offers it only while the cost is open (#637)", async () => {
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: "needs_review", counted_entry_id: null });
+  show();
+  expect(await screen.findByRole("heading", { name: "Details" })).toBeInTheDocument();
+  expect(screen.getByText(/Eine neue Kostenposition zählt erst, wenn Sie sie bestätigen: Abrechnungen, Berichte und der DATEV-Export berücksichtigen nur bestätigte Positionen/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Bestätigen" })).toBeVisible();
+  cleanup();
+  vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: "confirmed", counted_entry_id: entry.id });
+  show();
+  expect(await screen.findByRole("heading", { name: "Details" })).toBeInTheDocument();
+  expect(screen.queryByText(/zählt erst, wenn Sie sie bestätigen/)).not.toBeInTheDocument();
 });
 it("names no chain and offers no correction for an entry that was never confirmed (#991)", async () => {
   vi.mocked(api.getCostEntry).mockResolvedValue({ ...entry, status: "rejected", counted_entry_id: null });

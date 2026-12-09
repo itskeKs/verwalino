@@ -242,7 +242,7 @@ async def test_every_attribute_of_a_line_is_copied(client_a_admin):
         by_type.setdefault(line["line_type"], []).append(line)
     # The fixture says something about every kind of line, so that equality means something.
     assert [line["cost_category_id"] is not None for line in by_type["PLANNED_COST"]] == [True, False, True]
-    assert {line["note"] for line in by_type["PLANNED_COST"]} == {"", "nicht umlagefaehig"}
+    assert {line["note"] for line in by_type["PLANNED_COST"]} == {"", "nicht umlagefähig"}
     assert Decimal(str(by_type["RESERVE_CONTRIBUTION"][0]["planned_amount"])) == 600
     owner = by_type["OWNER_ADVANCE"][0]
     assert owner["owner_profile_id"] == data["owner"]["id"] and owner["unit_id"] == data["unit"]["id"]

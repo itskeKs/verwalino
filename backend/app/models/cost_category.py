@@ -15,6 +15,27 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, UUIDPrimaryKeyMixin
 
 
+# The seed of migration 0005 (a committed migration is never changed) stores nine labels with ASCII transliterations.
+# Every place that shows a label to a user reads it through `category_display_label`, so they read with umlauts
+# without a data migration (#637). Only these stored spellings are mapped; any other label shows as stored.
+_SEEDED_LABEL_SPELLINGS = {
+    "Grundsteuer / oeffentliche Lasten": "Grundsteuer / öffentliche Lasten",
+    "Entwaesserung / Abwasser": "Entwässerung / Abwasser",
+    "Muellbeseitigung": "Müllbeseitigung",
+    "Strassenreinigung": "Straßenreinigung",
+    "Gebaeudereinigung": "Gebäudereinigung",
+    "Gebaeudeversicherung": "Gebäudeversicherung",
+    "Eigentuemerversammlung": "Eigentümerversammlung",
+    "Bankgebuehren WEG-Konto": "Bankgebühren WEG-Konto",
+    "Erhaltungsruecklage / Instandhaltungsruecklage": "Erhaltungsrücklage / Instandhaltungsrücklage",
+}
+
+
+def category_display_label(label: str) -> str:
+    """The label of a cost category as a user reads it."""
+    return _SEEDED_LABEL_SPELLINGS.get(label, label)
+
+
 class CostCategory(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "cost_category"
 
@@ -50,3 +71,7 @@ class CostCategory(Base, UUIDPrimaryKeyMixin):
     created_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), nullable=False
     )
+
+    @property
+    def display_label(self) -> str:
+        return category_display_label(self.label)

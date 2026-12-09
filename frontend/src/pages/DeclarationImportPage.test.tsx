@@ -664,7 +664,7 @@ describe("Teilungserklärung entry points and legal shares", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("95.464 / 1.000.000")).toBeVisible();
+    expect(await screen.findByText("95,464 / 1.000.000")).toBeVisible();
     expect(screen.getByText("Haus A")).toBeVisible();
     expect(screen.getByRole("link", { name: "Nachtrag oder Teilungserklärung einlesen" })).toHaveAttribute(
       "href", "/objekte/property-1/teilungserklaerung/import",

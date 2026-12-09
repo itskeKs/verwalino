@@ -228,7 +228,7 @@ function receiptPdf() {
   await button(page, '+ Neues Objekt').click();
   await field(page, 'Name *').fill(propertyName);
   await field(page, 'Verwaltungsart *').selectOption({ label: 'WEG' });
-  await field(page, 'Strasse').fill('Synthetischer Eigentumsweg 26');
+  await field(page, 'Straße').fill('Synthetischer Eigentumsweg 26');
   await field(page, 'PLZ').fill('12345');
   await field(page, 'Stadt').fill('Teststadt');
   await page.getByLabel('Datenbereich anlegen').check();
@@ -241,7 +241,7 @@ function receiptPdf() {
   await button(page, 'MEA-Skala bestätigen').click();
   await button(page, '+ Neue Einheit').click();
   await field(page, 'Nummer *').fill(unitName);
-  await field(page, 'Flaeche (m2)').fill('70');
+  await field(page, 'Fläche (m²)').fill('70');
   await field(page, 'MEA (Miteigentumsanteil)').fill('1');
   const { json: unit } = await observe('POST', '/api/units', () => button(page, 'Speichern').click(), 201);
   assert.equal(unit.property_id, property.id);
@@ -261,18 +261,18 @@ function receiptPdf() {
     await searchList(page, 'Personen suchen');
     await page.getByRole('link', { name, exact: true }).click();
     const { json: owner } = await observe('POST', '/api/owner-profiles',
-      () => button(page, 'Als Eigentuemer kennzeichnen').click(), 201);
+      () => button(page, 'Als Eigentümer kennzeichnen').click(), 201);
     assert.equal(owner.person_id, person.id);
-    await page.getByText('Eigentuemer', { exact: true }).waitFor();
+    await page.getByText('Eigentümer', { exact: true }).waitFor();
     return { ...owner, name };
   }
   const seller = await createOwner('Seller');
   const buyer = await createOwner('Buyer');
   await page.goto(unitUrl);
   await button(page, '+ Eigentum').click();
-  await selectLabel(page, 'Eigentuemer *', seller.name);
-  await field(page, 'Gueltig ab *').fill('2026-01-01');
-  await field(page, 'Gueltig bis').fill('');
+  await selectLabel(page, 'Eigentümer *', seller.name);
+  await field(page, 'Gültig ab *').fill('2026-01-01');
+  await field(page, 'Gültig bis').fill('');
   await field(page, 'MEA-Anteil').fill('1');
   const { json: original } = await observe('POST', '/api/ownership', () => button(page, 'Speichern').click(), 201);
   assert.equal(original.owner_profile_id, seller.id);
@@ -305,10 +305,10 @@ function receiptPdf() {
   await ownerRow(seller).getByRole('cell', { name: '2026-06-30', exact: true }).waitFor();
   assert.equal(await button(ownerRow(seller), 'Eigentum beenden').count(), 0);
   await page.getByRole('heading', { name: 'Neues Eigentum anlegen', exact: true }).waitFor();
-  assert.equal(await field(page, 'Gueltig ab *').inputValue(), '2026-07-01');
+  assert.equal(await field(page, 'Gültig ab *').inputValue(), '2026-07-01');
   assert.equal(ownershipCount(), 1, 'Ending ownership must not automatically create its successor');
-  await selectLabel(page, 'Eigentuemer *', buyer.name);
-  await field(page, 'Gueltig bis').fill('');
+  await selectLabel(page, 'Eigentümer *', buyer.name);
+  await field(page, 'Gültig bis').fill('');
   await field(page, 'MEA-Anteil').fill('1');
   assert.equal(ownershipCount(), 1, 'Selecting Buyer is not consent to save');
   const { json: successor } = await observe('POST', '/api/ownership', () => button(page, 'Speichern').click(), 201);
@@ -415,7 +415,7 @@ function receiptPdf() {
   await field(page, 'USt-Betrag').fill('0.00');
   await field(page, 'USt-Satz (%)').fill('0');
   await field(page, 'Belegnummer').fill(receiptNumber);
-  await selectLabel(page, 'Umlagefaehigkeit *', 'Nicht umlagefaehig');
+  await selectLabel(page, 'Umlagefähigkeit *', 'Nicht umlagefähig');
   await selectScope(scope.id);
   const { response: costResponse, json: cost } = await observe('POST', '/api/cost-entries', () => button(page, 'Entwurf erstellen').click(), 201);
   assert.equal(costResponse.request().postDataJSON().source_document_id, document.id);
@@ -426,7 +426,7 @@ function receiptPdf() {
   assert.equal(cost.service_period_from, '2026-01-01');
   assert.equal(cost.service_period_to, '2026-12-31');
   await page.waitForURL(base + `/kosten/${cost.id}`);
-  const { json: confirmedCost } = await observe('POST', `/api/cost-entries/${cost.id}/confirm`, () => button(page, 'Bestaetigen').click());
+  const { json: confirmedCost } = await observe('POST', `/api/cost-entries/${cost.id}/confirm`, () => button(page, 'Bestätigen').click());
   assert.equal(confirmedCost.status, 'confirmed');
   assert.equal(confirmedCost.gross_amount, '365.00');
   const { json: released } = await observe('GET', `/api/invoice-documents/${document.id}`,

@@ -71,7 +71,7 @@ def review_rows(browser_world):
         await expect(proven).to_be_visible()
         blocked = page.get_by_role("checkbox", name="Zahlung Legacy QA bank 2024-06-01 auswählen", exact=True)
         assert await blocked.is_disabled(), "a payment outside the scope period must not be selectable"
-        await expect(page.get_by_text("Zeitraum, Mandat oder Zahlungsart passen nicht zum Kreis", exact=True)).to_be_visible()
+        await expect(page.get_by_text("Zeitraum, Mandat oder Zahlungstyp passen nicht zum Kreis", exact=True)).to_be_visible()
     browser_world.run(run())
 
 

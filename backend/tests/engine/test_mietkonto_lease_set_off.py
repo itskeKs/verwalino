@@ -225,7 +225,7 @@ def test_a_period_inside_a_year_lists_positions_that_add_up_to_its_balance():
 def test_a_year_depends_on_no_month_outside_that_year():
     # Rent 500 since 2019, nothing paid before 2025, all of 2025 paid in full except June, which was paid 1000: the 500
     # over find no open rent in 2025 and stay a credit of June, whatever 2019 to 2024 owe. The 2025 view is the same
-    # as that of a lease that starts in 2025: June -500, the other months 0, Saldo and Rueckstand -500.
+    # as that of a lease that starts in 2025: June -500, the other months 0, Saldo and Rückstand -500.
     payments = [paid(m, '1000.00' if m == 6 else '500.00') for m in range(1, 13)]
     old = read(lease('500', start=date(2019, 1, 1)), YEAR_2025, payments)
     new = read(lease('500'), YEAR_2025, payments)

@@ -264,7 +264,7 @@ and `main` (the scroll container; the window itself never scrolls) with centred 
 Klar has a pale 220 px desktop sidebar with grouped disclosures; Warm has petrol
 horizontal desktop navigation with the same grouped links in dropdowns. Topbar right side: role chip (from `sm`), "Meldungen" with
 its count (see [Meldungen](#meldungen-871)), "Einstellungen", "Passwort ändern"
-(opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade...".
+(opens the password dialog; label hidden below `sm`), "Abmelden". Signed out, `LoginPage` uses the shared public-auth layout; while the session is probed `App.tsx` shows a centred "Lade…".
 
 Below 768 px, a shortcut row offers Übersicht, Objekte and Posteingang.
 Below 768 px in Klar and 1024 px in Warm, the hamburger opens a modal navigation drawer over a `bg-black/40`
@@ -287,7 +287,7 @@ First-run setup opens when `GET /api/setup` reports `required: true`; the backen
 owns the deployment decision. Required setup takes precedence over login and
 signup without requesting deployment metadata. In `hosted` mode it reports
 `required: false` and `/setup` redirects to login. While setup status loads, the
-existing "Lade..." state applies; if that check fails, login and signed-in pages stay available and setup
+existing "Lade…" state applies; if that check fails, login and signed-in pages stay available and setup
 requires a later successful app load. This changes route availability without
 adding visual elements.
 
@@ -321,7 +321,7 @@ A mistyped confirmation password shows “Passwort nicht korrekt. Bitte versuche
 and keeps the live token for another attempt (422). Invalid/expired/used links and
 throttling return 403 and clear it; success clears it too.
 Hosted login adds the text link “Konto erstellen”; selfhost login has no signup link.
-Login and signup show "Lade..." while metadata loads; metadata errors leave login available.
+Login and signup show "Lade…" while metadata loads; metadata errors leave login available.
 
 Registration uses the shared public-auth card, a wrapping `h1` “Konto erstellen”,
 labelled kit `Input` controls and one full-width large primary button. Fields are “Organisation”, “Name”,
@@ -526,7 +526,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   kit pages use an `ArrowLeft` icon link), `h1` (kit pages put a `Badge` beside it), action buttons, then
   stacked cards, each with an `h2` or `CardTitle`: key-value `info-table` first, then related lists and
   panels, each with its own "+ Neue ..." action. Loading replaces the page only on its first load
-  (`if (loading && !data) return <p>Lade...</p>`). The property, person and unit detail pages retain
+  (`if (loading && !data) return <p>Lade…</p>`). The property, person and unit detail pages retain
   loaded data and mounted panels during a save refresh. These six save surfaces disable browser
   scroll anchoring so closing an inline form does not pull the view to the top. A route
   change starts a fresh detail state; a confirmed loss of access clears protected data. Refresh
@@ -539,7 +539,7 @@ New screens follow these page structures and use a German noun as their `h1`.
   MIET offers them only when an existing unit has a recorded MEA (including zero). Unset MEA
   is not a recorded share. The confirmation card appears only for writers with an unconfirmed
   scale, labelled “Skala noch nicht bestätigt”. Confirmed scales do not prompt again.
-  The unit page's “Eigentuemer-Historie” lists every ownership row, corrected ones included. A
+  The unit page's “Eigentümer-Historie” lists every ownership row, corrected ones included. A
   corrected row is muted, shows the `badge--superseded` badge “Korrigiert” with “am <Datum Uhrzeit> von
   <Name>” under the owner, and has no actions. “Korrigieren” (beside “Eigentum beenden”, also on an
   ended row) opens the dialog “Eintrag korrigieren” with “Eigentum ab” and “MEA-Anteil”; a refusal
@@ -553,7 +553,7 @@ New screens follow these page structures and use a German noun as their `h1`.
 - **Form.** `.form-grid` (two columns, one below 768 px). A `<label>` wraps its control with the caption
   above it; required fields end in ` *` plus native `required`; `form-full-width` spans both columns.
   `.form-actions` at the end: submit first (`btn btn--primary`), then "Abbrechen". While saving, the form
-  is wrapped in `<fieldset disabled>` and the button label changes ("Speichern..."). Create and edit forms
+  is wrapped in `<fieldset disabled>` and the button label changes ("Speichern…"). Create and edit forms
   open as a card above the list; small edits of master data open `MasterDataEditor` as a dialog.
   Selects, checkboxes and file inputs are the native elements.
 
@@ -678,7 +678,7 @@ unit, so the refusals answer a request that bypasses the page. The same sentence
 In the unit's new tenancy or ownership card, an empty profile list shows a
 muted `.empty-hint` above the form. A normal `.link` to “Personen” explains the
 next step under “Rollen / Profile”: “Als Mieter kennzeichnen” or
-“Als Eigentuemer kennzeichnen” (matching the existing person-page action).
+“Als Eigentümer kennzeichnen” (matching the existing person-page action).
 The German copy starts “Noch keine Person als Mieter gekennzeichnet.” or
 “Noch keine Person als Eigentümer gekennzeichnet.” It wraps within the card at
 360 px. The hint appears only in the existing write forms and disappears when
@@ -713,7 +713,7 @@ small unit number by accident. Neither writes anything; both open the unit page 
   screen reader.
 
 The unit page opens the form with the person of the person page selected and the cursor in “Gültig ab *”,
-or, from the unit list, with the owner still to be chosen and the cursor in “Eigentuemer *”; the form's
+or, from the unit list, with the owner still to be chosen and the cursor in “Eigentümer *”; the form's
 card is scrolled to the top. The address that asks for this (`?eigentum=neu`, with `&eigentuemer=<id>`) is
 removed once the form is open, so a reload does not bring it back.
 
@@ -731,7 +731,7 @@ shared test database at 1280 × 900 and 360 × 900:
 ### A MEA share typed with a thousands dot
 
 A share like “1.000” is one thousand in German writing and 1 as a decimal, so the API refuses it with the
-sentence quoted under the unit page's “Eigentuemer-Historie” instead of storing 1. The refusal is the
+sentence quoted under the unit page's “Eigentümer-Historie” instead of storing 1. The refusal is the
 `.error-text` line above the form (the correction shows it as `role="alert"` in the dialog); the form keeps what
 was typed. The dialog “Eintrag korrigieren” opens a stored 12.125000 as “12,125”.
 
@@ -1581,12 +1581,12 @@ indicator is the running step of the declaration import status page (a lucide ic
 
 | State | Markup | Copy patterns (German text verbatim; `{...}` is a value) |
 |---|---|---|
-| Loading | `<p>`, often `role="status"`; page-level `if (loading) return` | "Lade...", "Lade…" (28 and 6 uses), "Aufgaben werden geladen…", "Mietkennzahlen werden geladen…". Buttons: "Laden..." / "Lade…". |
-| Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern..." (about 15), "Speichern…", "Löschung läuft…" |
+| Loading | `<p>`, often `role="status"`; page-level `if (loading) return` | "Lade…", "Aufgaben werden geladen…", "Mietkennzahlen werden geladen…". Buttons: "Laden…". One ellipsis character `…`, never three dots. |
+| Busy (saving) | button label swaps, form `fieldset disabled` | "Speichern…", "Löschung läuft…" |
 | Empty | `<p class="empty-hint">` or muted `<p>`; kit pages a `Card` with centred text | "Keine Objekte vorhanden.", "Keine Zahlungen vorhanden." (about 27 "Keine X vorhanden."); "Noch keine Mandate angelegt." (16 "Noch keine ..."); "Keine fälligen Aufgaben in diesem Zeitraum." Mostly a bare sentence; a next step only for admins ("Legen Sie oben mit der Schaltfläche Neues Mandat Ihren ersten Verwaltungsauftrag an."). An empty result is reported as empty, never as success. |
 | Error | `<p role="alert" class="error-text">` (116 uses), sometimes a red bordered box; a retry button in the same line | "Die Eingänge konnten nicht geladen werden. Bitte erneut versuchen.", "Klärungsfälle derzeit nicht verfügbar. Bitte erneut laden.", "Nicht authentifiziert. Bitte erneut anmelden." (401), "Keine bestätigte Antwort erhalten. Wiederholen Sie denselben Auftrag; Ihre Angaben bleiben erhalten.", fallback "Eingaben unvollständig oder ungültig. Bitte die angegebenen Felder prüfen." (`api/client.ts`). Server `detail` strings are shown as they arrive. Failed requests keep the user's input ("bleiben erhalten"). |
 | Success | `<p role="status">` below the action (62 files), receipt style | "<Objekt> gespeichert." plus what it does not do: "Prüfvermerk gespeichert · <Zeitpunkt> · Offene Punkte bleiben bestehen."; "Dokument archiviert."; "{n} Mahnentwürfe angelegt."; "Passwort erfolgreich geändert. Sie werden abgemeldet." |
-| Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind im Nur-Lesen-Modus angemeldet.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
+| Permission denied | hidden, not disabled: `{canWrite && ...}` (25 uses) | Role model `OWNER_ADMIN`, `CLERK` (write), `READ_ONLY` (`api/types.ts`); `canWrite` = admin or clerk. Page block: "Zugriff nur für Inhaber/Admin." (`error-text`); notices: "Hinweis: Sie sind als „Lesender Benutzer“ angemeldet und können Daten nur ansehen.", "Nur Lesezugriff. Vorlagen und bereits erstellte Briefe können eingesehen werden."; 403 mapped to "Keine Berechtigung für diese Dokumentaktion."; 401/403/404 on detail pages: "Dieser Fall ist nicht mehr zugänglich."; the declaration-import routes redirect silently to `/objekte` for `READ_ONLY` (`App.tsx`). |
 | Confirm | `ui/dialog.tsx` or `window.confirm` | Question plus consequence: "Dokument wirklich löschen?", "WEG-Jahresabrechnung finalisieren? Danach unveränderbar (GoBD).", "„{Name}“ unwiderruflich löschen? Bestehende Referenzen oder Quellschutz können das Löschen verhindern." |
 
 Principle from [AGENTS.md](AGENTS.md#design-rules): report real outcomes only, no placeholder text and no
@@ -1612,16 +1612,38 @@ the affected file.
   "Speichern", "Abbrechen", "Bearbeiten", "Anlegen" (create: "Mandat anlegen", "Benutzer anlegen"),
   "Hochladen", "Löschen", "Schließen", "Erneut laden". Cancel is always "Abbrechen". "Archivieren" means
   keep-and-hide, "Löschen" means remove; copy says which.
-- Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B." and
-  "z.B." both occur; ellipsis `…` and `...` both occur. Technical labels may stay English-derived codes
-  (MEA, GoBD, SEPA, DATEV).
+- Separators and punctuation: middle dot ` · ` between facts in one line; German quotes „..."; "z. B."
+  with a space; one ellipsis character `…` without a space before it ("Lade…", "Speichern…"), never
+  three dots. Technical labels may stay English-derived codes (MEA, GoBD, SEPA, DATEV).
+- An empty value shows the em dash `—` on every page (a person without a phone, a unit without a
+  location, an amount not yet known); never `-` or `–`. A count agrees with its noun: `countOf` in
+  `lib/format.ts` gives "1 Kontakt", "2 Kontakte", "1 geeigneter Rückstand".
+- A MEA reads in German notation, without the API's six decimals: "600 / 1.000" (`formatLegalMea` in
+  `lib/mea.ts`; the draft Wirtschaftsplan shares read `formatMeaFraction`). Visible text names no
+  developer reference: no id, no ADR number, no bracketed tag such as "[§18]" in a person's GDPR block.
+- Roles have one name each, in `lib/roles.ts`: "Inhaber/Admin", "Sachbearbeiter:in", "Lesender
+  Benutzer". The top bar, the users page and the read-only hint of the dashboard read it.
+- The payment type is called "Zahlungstyp" everywhere (field `payment_type`), never "Zahlungsart".
 - Page titles: each page renders its own `h1`; `document.title` is the static "Hausverwaltung".
 - Spelling: visible copy keeps umlauts and ß ("wählen", "Rücklage", "Eigentümer", "Durchführung");
   enum values such as `UMLAGEFAEHIG`, URL paths and template placeholders stay ASCII.
-  `frontend/src/lib/copyHygiene.test.ts` fails on the transliterated spellings that occurred (a fixed
-  word list; extend it when a new one appears). Deviation: the property, unit, person and cost screens
-  still contain some ("Strasse", "Flaeche", "Eigentuemer"); the test exempts those files until #495
-  replaces them.
+  `frontend/src/lib/copyHygiene.test.ts` fails on the transliterated spellings that occurred (the word
+  list is `frontend/src/lib/transliteratedSpellings.json`; extend it when a new one appears) and on
+  three dots, "z.B.", a hyphen or en dash as the empty value, a role named outside `lib/roles.ts` and
+  "Zahlungsart". The backend source test `backend/tests/test_copy_hygiene.py` reads the same word list
+  for the texts the backend writes: the PDF renderers, the engine and statement labels and the mail
+  templates. Deviation: the WEG annual statement PDF and the WEG engine are exempt there, and the WEG
+  settlement page and the dunning notices page from the punctuation rules, until the open changes that
+  own them have landed; the guard fails on an exemption whose file no longer holds what it is exempt
+  for, so the entry goes with the fix.
+- Cost category labels are stored by migration 0005 partly with ASCII spellings ("Muellbeseitigung",
+  "Entwaesserung / Abwasser"). Every place that shows a label (the cost form, the statement lines and
+  PDF, the reports, the DATEV sources, the previous-plan proposal) reads it through
+  `category_display_label` in `backend/app/models/cost_category.py`, so it shows with umlauts without
+  a data migration. The WEG statement lines still read the stored label.
+- A new cost starts as "Prüfung nötig". Its page says why it needs "Bestätigen": only confirmed
+  positions count in statements, reports and the DATEV export, and a confirmed position can only be
+  corrected.
 - Payment types: `PAYMENT_TYPE_LABELS` in `lib/paymentTypes.ts` names each type once ("Rücklagenanteil",
   "Rücklagenentnahme"); the payment, rent account, open items, dunning and report pages read it; the
   bank assignment list keeps its own map typed by the API's payment type, which also has `NACHZAHLUNG`;
@@ -1731,7 +1753,7 @@ Inputs show and accept what the user types: they are not display call sites; see
 | File size | `1.5 KB` / `1.0 MB` with a dot (`toFixed(1)`); mandates use whole KB (`12 KB`, `toFixed(0)`). Attachments show `1.234 Bytes` (`Intl.NumberFormat("de-DE")`); intake shows `1,5 KiB` (`toLocaleString("de-DE")`) | `formatBytes()` in `InvoiceDocumentsPage.tsx`, `formatSize()` in `MandateDetailPage.tsx`, `AttachmentsPanel.tsx`, `IntakeBatchPage.tsx` |
 | Percentage | `19 %`, `5,5 %`: decimal comma, no trailing zeros, a normal space before the sign; a value that is no plain decimal renders as stored | Shared `formatPercent(value)` in `lib/format.ts`; used by the rate of the invoice proposal |
 | IBAN | grouped in blocks of four (`DE75 5121 0800 1245 1261 99`); SEPA confirmation input removes whitespace and upper-cases it, so pasting grouped or ungrouped is accepted | Shared `formatIban(iban)` in `lib/format.ts` for displays; `normalizedIban` in `components/SepaExport.tsx` for the confirmation input |
-| Empty value | `—` (kit, newer pages), `-` (older tables), `–` (`BankTransactionsPage.tsx`) | `MandatePage.tsx`, `InvoiceDocumentsPage.tsx`, `BankTransactionsPage.tsx`, respectively |
+| Empty value | `—` on every page, never `-` or `–` (also as a returned value: `return "—"`) | Guarded by `lib/copyHygiene.test.ts` |
 | Money input | accept `1234,56`, `1.234,56` and `1234.56`, send `1234.56`; a stored amount pre-fills as `1.234,56` | `parseGermanAmount`, `amountReader` and `amountInputValue` in `lib/germanAmount.ts` (see below) |
 
 ### German amounts in the money forms
@@ -1816,8 +1838,8 @@ for a picture.
 
 ### Unit areas, dunning fees and bank split amounts
 
-- Unit creation and editing accept `75,50` or `75.50` for “Flaeche (m2)” and
-  “Beheizte Flaeche (m2)”. A rejected area shows the German explanation below the
+- Unit creation and editing accept `75,50` or `75.50` for “Fläche (m²)” and
+  “Beheizte Fläche (m²)”. A rejected area shows the German explanation below the
   affected field and associates it with the input. For example: “Fläche: Bitte eine
   Zahl wie 75,50 mit höchstens zwei Nachkommastellen eingeben.” Editing the location
   preserves the stored area values unless a new area is entered.
@@ -2312,7 +2334,7 @@ and [`issue-52-before-dashboard-kpis-360.png`](docs/assets/design/issue-52-befor
 These images use 1x device scale.
 
 The screenshots show the app as it is, including the deviations named above (legacy table, native file
-button, ASCII "Strasse").
+button, ASCII "Strasse"; spelled „Straße“ since #637).
 
 ### Property year mapping aid
 
@@ -3221,7 +3243,7 @@ API (422 with `detail.field: "zip_code"`) is shown under the PLZ field, not abov
 Postleitzahl besteht aus fünf Ziffern, zum Beispiel 10115.“ as a `role="alert"` paragraph (`error-text`) wired to the
 input with `aria-describedby` and `aria-invalid="true"`; it disappears when the PLZ is edited, and every other entry
 stays in the open form. Any other refusal of the save keeps its place above the form. The captures use synthetic data
-on the test database: Name „Sonnenweg 1280“ and „Sonnenweg 360“, Strasse „Sonnenweg 5“, Stadt „Teststadt“ and the
+on the test database: Name „Sonnenweg 1280“ and „Sonnenweg 360“, Straße „Sonnenweg 5“, Stadt „Teststadt“ and the
 PLZ „abc“. Before: the property is saved with the PLZ „abc“ (found in the paged list by its name); after: the form stays open,
 scrolled to its heading, and the refusal sits under „PLZ“. No new component or colour; the message wraps inside the field's grid cell at 360 px.
 
@@ -3617,7 +3639,7 @@ of it only when it is confirmed, „verworfen“ only when it is rejected. The s
   Version lässt sich nur an die aktuelle Version des Belegs hochladen.“ and links „Zur aktuellen Version“ (found among the receipts on the
   items of its cost chain; no link when it cannot be found). No file field and no button, whatever the chain looks like;
 - the cost item and its corrections, or the receipts on the open end, are still being read: the card promises nothing and offers
-  nothing for a state it does not know. It says only „Lade...“ (`role="status"`), with no sentence about a correction, no link, no file
+  nothing for a state it does not know. It says only „Lade…“ (`role="status"`), with no sentence about a correction, no link, no file
   field and no button;
 - one of these two reads failed: the card says, in the error style (`role="alert"`, `.error-text`), „Der Stand der Kostenposition
   dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. Beim Hochladen prüft das System, ob und wo die neue Version
@@ -3650,7 +3672,7 @@ frontend the "before" files):
 | Page after the upload past a confirmed correction (before: not reachable, the upload was refused; after: the new version attached to the last correction) | — | — | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-1280.png) | [view](docs/assets/design/receipt-version/two-corrections-uploaded-after-360.png) |
 | Card when the last correction was rejected (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a new correction is needed first) | [view](docs/assets/design/receipt-version/last-rejected-before-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-before-360.png) | [view](docs/assets/design/receipt-version/last-rejected-after-1280.png) | [view](docs/assets/design/receipt-version/last-rejected-after-360.png) |
 | Card when the open correction has a receipt of its own (#947; before: the form and the sentence „wird an die Korrektur … angehängt“, the upload was refused; after: no form, a link to the other receipt) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-receipt-after-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-after-360.png) |
-| Card while the receipts on the open correction are being read (#947; before: the sentence „wird an die Korrektur … angehängt“ and the form, which the upload refused when another receipt hung there; after: only „Lade...“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/loading-after-1280.png) | [view](docs/assets/design/receipt-version/loading-after-360.png) |
+| Card while the receipts on the open correction are being read (#947; before: the sentence „wird an die Korrektur … angehängt“ and the form, which the upload refused when another receipt hung there; after: only „Lade…“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/loading-after-1280.png) | [view](docs/assets/design/receipt-version/loading-after-360.png) |
 | Card when the receipts on the open correction cannot be read (#947; before: the same promise and form; after: „Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. …“ in the error style, the form stays and the API explains a refusal) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/unreadable-after-1280.png) | [view](docs/assets/design/receipt-version/unreadable-after-360.png) |
 | Card on a cost item that was rejected and never confirmed (#947; before: the form, which the upload refused with „Die letzte Korrektur … wurde verworfen“; after: „Die Kostenposition dieses Belegs wurde verworfen und wird nicht gezählt. …“, a link to „Zu den Belegen“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/rejected-item-after-1280.png) | [view](docs/assets/design/receipt-version/rejected-item-after-360.png) |
 | Card on a receipt that hangs on a rejected correction (#947, round 2; before: the form with the generic sentence „Die bestehende Version bleibt erhalten (GoBD). …“, which the upload refused with `cost_correction_rejected`; after: „Die Kostenposition dieses Belegs ist eine Korrektur und wurde verworfen. …“, a link „Neue Korrektur der Kostenposition erstellen“, no form) | [view](docs/assets/design/receipt-version/own-receipt-before-1280.png) | [view](docs/assets/design/receipt-version/own-receipt-before-360.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-after-1280.png) | [view](docs/assets/design/receipt-version/own-correction-rejected-after-360.png) |
@@ -3668,12 +3690,12 @@ and the reports (the last confirmed one; `counted_entry_id` of `GET /api/cost-en
 - a **rejected** correction: „Diese Korrektur wurde verworfen und wird nicht gezählt. Gezählt wird die bestätigte Version über
   100,00 €: Zur bestätigten Version.“ (the link goes to that version; without its amount, when it cannot be read, the sentence
   names the version and the link only). The actions are „Neue Korrektur erstellen“ (only when nothing follows the rejected
-  correction and a confirmed version exists; no „Bestaetigen“, a rejected item is never confirmed). The form „Korrekturversion
+  correction and a confirmed version exists; no „Bestätigen“, a rejected item is never confirmed). The form „Korrekturversion
   erstellen“ then starts from the confirmed version, not from what was rejected, and says so: „Die neue Korrektur geht von der
   bestätigten Version über 100,00 € aus. Die verworfene Korrektur und die bestätigte Version bleiben unverändert erhalten (GoBD).“
   If a correction followed the rejected one, the card adds „Danach wurde eine neue Korrektur erstellt.“ with a link;
 - an **open** correction (`needs_review`): „Diese Korrektur ist noch nicht bestätigt und wird nicht gezählt. Gezählt wird die
-  bestätigte Version über 100,00 €: Zur bestätigten Version.“ beside „Bestaetigen“ and „Verwerfen“;
+  bestätigte Version über 100,00 €: Zur bestätigten Version.“ beside „Bestätigen“ and „Verwerfen“;
 - the **confirmed** item whose later correction is not confirmed: „Diese Version gilt weiterhin und wird in Abrechnungen, Exporten
   und Berichten gezählt. Die spätere Korrekturversion ist nicht bestätigt.“ with a link to the correction;
 - a **confirmed** item that a confirmed correction replaced: „Diese Position wurde ersetzt. Gezählt wird die bestätigte Version über

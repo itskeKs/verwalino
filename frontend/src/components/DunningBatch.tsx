@@ -6,7 +6,7 @@ import type { DunningBatchCreate, DunningBatchInput, DunningBatchPreview } from 
 import type { DunningNotice } from "../api/types";
 import { useAuth } from "../auth/useAuth";
 import { AccountingScopeSelector } from "./AccountingScopeSelector";
-import { centsFromDecimal, formatDate, formatMoney } from "../lib/format";
+import { centsFromDecimal, countOf, formatDate, formatMoney } from "../lib/format";
 
 interface Props {
   periodStart: string;
@@ -177,7 +177,7 @@ export function DunningBatch({ periodStart, periodEnd, properties }: Props) {
         {pending.session !== sessionKey && <p role="alert">Der ungewisse Auftrag gehört zu einer anderen Sitzung. Bitte zuerst mit der ursprünglichen Sitzung klären.</p>}
       </div>}
       {currentPreview && !pending && <div>
-        <p>{currentPreview.data.candidates.length} geeignete Rückstände oberhalb des Mindestbetrags.</p>
+        <p>{countOf(currentPreview.data.candidates.length, "geeigneter Rückstand", "geeignete Rückstände")} oberhalb des Mindestbetrags.</p>
         <button type="button" onClick={() => setSelected(currentPreview.data.candidates.map(row => row.lease_agreement_id))}>Alle geeigneten Rückstände auswählen</button>
         <button type="button" onClick={() => setSelected([])}>Auswahl aufheben</button>
         <table className="data-table"><thead><tr><th>Auswahl / Mieter</th><th>Objekt / Einheit</th><th>Hauptforderung</th><th>Gebühr</th><th>Zinsen</th><th>Gesamt</th><th>Stufe</th></tr></thead><tbody>

@@ -31,7 +31,7 @@ Feature: The reserve ledger of a WEG statement follows its payment record
     And the owner pays 12000 euros Hausgeld in 2026 and the Jahresabrechnung 2026 is finalized with a reserve closing at 0 euros
     When the Wirtschaftsplan 2025 is corrected to a Hausgeld-Soll of 11500 euros and the corrected Jahresabrechnung 2025 is finalized
     And the owner pays 12000 euros Hausgeld in 2027 and the Vermögensbericht 2027 is calculated
-    Then the line "Erhaltungsruecklage Anfangsbestand" of the Vermögensbericht 2027 shows 500 euros with the note "Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €"
+    Then the line "Erhaltungsrücklage Anfangsbestand" of the Vermögensbericht 2027 shows 500 euros with the note "Anfangsbestand laut Rücklagenbuch; darin Anpassung aus Korrekturen früherer Abrechnungen: 500,00 €"
 
   @browser
   Scenario: The manager reads the adjustment of the opening on the page of a Vermögensbericht
