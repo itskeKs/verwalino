@@ -1048,9 +1048,7 @@ class WegSettlementService:
                     positions.append(WegCostPositionInput(**base))
                 continue
             lines = evidence.get(entry.id, [])
-            in_period = [line for line in lines if start <= line.value_date <= end]
-            paid = sum((line.amount for line in in_period), zero)
-            caught_up, caught_dates = frozen.caught_up(entry.id, lines, start)
+            paid, caught_up, evidence_dates = frozen.evidence(entry.id, lines, start, end)
             remainder = entry.gross_amount - sum((line.amount for line in lines), zero) - charge.declared
             declared_in, declared_on = zero, None
             # Something is open only on the side of the gross amount; a cost already covered above it is not
@@ -1072,7 +1070,7 @@ class WegSettlementService:
             positions.append(WegCostPositionInput(
                 **base, charge_basis=CHARGE_PAYMENT_YEAR, paid_in_period=paid, declared_in_period=declared_in,
                 caught_up=caught_up, declared_date=declared_on,
-                evidence_dates=tuple(sorted({line.value_date for line in in_period} | set(caught_dates))),
+                evidence_dates=evidence_dates,
                 charged_before=charge.charged, reserve_deducted_before=charge.reserve_deducted))
 
         for declaration in extras.cost_payments:

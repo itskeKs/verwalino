@@ -376,17 +376,16 @@ and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charge
 - **A payment of an already finalized year that was not charged there** is charged once by the next statement, with its own
   date in the note: insurance 1.200,00 € for 2025 paid on 15.12.2024 while 2024 was finalized without it adds 1.200,00 € to 2025
   („gezahlt am 15.12.2024“). A bank line of a year that no finalized statement closed is charged by the statement of that year.
-- **A year that a later statement already caught a payment up from stays correctable.** A statement is read against the
-  statements before it: what a statement after the corrected year caught up from earlier years does not count as charged
-  before it, so the corrected year takes that payment itself, once, and the cost cap does not refuse it for a payment that
-  a later statement charged (#1039). What a later statement charged for payments dated after the corrected year, and a
-  payment declared in it, still count against the cost. The later statement stays as it was finalized until it is corrected
-  in turn, then it finds the payment charged by the corrected year and drops it: across the years the cost is charged exactly
-  once. Example: Gartenpflege 1.200,00 € paid on 28.12.2023, its bank line assigned after 2023 and 2024 were finalized
-  without it, so 2025 charged it. The correction of 2024 charges 1.200,00 € („gezahlt am 28.12.2023“) and can be finalized;
-  the correction of 2025 afterwards charges the cost 0,00 €: 0,00 + 1.200,00 + 0,00 = 1.200,00 €. While the correction of
-  2024 is a draft, the standing 2024 left the payment out and a recalculated 2025 still charges it; the correction of 2025
-  is finalized only after the correction of 2024.
+- **The statement that caught a payment up keeps it.** A bank line of a closed year that a later statement charged stays with
+  that statement, whatever is corrected: the correction of a year before it, also of the year of the line, calculates and
+  finalizes and charges 0,00 € for that line, because the statement in force already charges it, so the cost cap does not refuse
+  it (#1039). The corrected later statement takes the line again as long as no statement before it charges it. At every moment
+  the statements in force charge each bank line once and a cost never above its amount, in any order of corrections.
+  Example: Gartenpflege 1.200,00 € paid on 28.12.2023, its bank line assigned after 2023 and 2024 were finalized without it, so
+  2025 charged it („gezahlt am 28.12.2023“). The correction of 2024 charges 0,00 € and can be finalized; 2025 is not corrected for
+  it: 0,00 + 0,00 + 1.200,00 = 1.200,00 €. A line that is assigned after the later statement was finalized is charged by the
+  next correction of a year that closed before it (1.200,00 € by the corrected 2024), and the corrected 2025 then finds it
+  charged. The reserve financing is deducted once, by the statement that charges the line (400,00 € of the 1.200,00 € by 2025).
 
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 

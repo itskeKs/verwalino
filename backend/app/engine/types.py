@@ -362,8 +362,7 @@ class WegCostPositionInput:
     # bank-line dates are part of `evidence_dates`.
     caught_up: Decimal = Decimal("0.00")
     # PAYMENT_YEAR: the gross and the reserve financing that finalized statements already charged for this
-    # cost chain: the statements before the period (what they paid and caught up, what they deducted) and the
-    # payments dated after the period that later statements charged (#1039).
+    # cost chain.
     charged_before: Decimal = Decimal("0.00")
     reserve_deducted_before: Decimal = Decimal("0.00")
 
