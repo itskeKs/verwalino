@@ -1221,6 +1221,39 @@ into view without manual scrolling.
 | Before | [View](docs/assets/design/owner-dunning-no-overdue/before-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/before-360.png) |
 | After | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
 
+**Owner notice per unit (#1127).** An owner notice is made for a unit, not for one owner, because the co-owners of a unit are one
+party with one claim. With „Empfängertyp *“ „Eigentümer“ the form of **Neue Mahnung anlegen** asks for „WEG-Objekt *“ first (it
+moved up from below the period, because the units depend on it) and then „Einheit *“, which replaced „Eigentümer *“, in the
+standard responsive form grid; the form offers no way to choose a single owner. The select lists the units of the chosen property in natural number order (2 before 10) as
+„Einheit 2“, with „ · <Lage>“ where the unit has a location, after the first option „-- Einheit wählen --“. It is disabled
+and empty until a „WEG-Objekt *“ is chosen and is emptied again when the property changes; the other fields are as before. The
+list column „Empfänger“ and the row „Empfänger“ of the notice page show the addressee, the names of all owners of the unit as
+the letter writes them, „Bernd Brandt und Carla Brandt“ (on the page prefixed „Eigentümer: “), where they showed one owner’s name;
+a tenant notice and a notice made per owner before the change show their one name as before. The PDF names all owners in the
+address block and the salutation. The new refusals use the existing places: the error above the form at creation and the
+„Fehler:“ card of the notice page at issue, each with the sentence of the API verbatim: „Im gewählten Zeitraum wechselten die
+Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ (the owners of the period differ), „Für
+03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine
+Mahnung an verschiedene Anschriften ist noch nicht möglich.“ and, at issue of a draft made per owner before the change,
+„Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit
+neu an.“ The form keeps its inputs after a refusal.
+
+Synthetic WEG of the shared test database: unit 2 of Bernd Brandt and Carla Brandt, Hausgeld 40,00 EUR a month, March paid by
+Bernd naming unit 2, January and February unpaid, notice as of 15 April 2026. The „before“ notice names Carla Brandt alone for
+her former share of 20,00 EUR a month (principal 40,00 EUR), a row of the time before the change; the „before“ form is the one of
+the refusal table above („Eigentümer *“). The „after“ pictures come from `features/dunning_owner_unit.feature`
+(`VERWALINO_CAPTURE_DESIGN=1`).
+
+| Owner notice per unit | 1280 px | 360 px |
+|---|---|---|
+| Before, form with „Eigentümer *“ | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
+| After, form with „Einheit *“ filled for unit 2 | [View](docs/assets/design/dunning-unit/after-form-1280.png) | [View](docs/assets/design/dunning-unit/after-form-360.png) |
+| Before, draft of Carla Brandt alone (40,00 EUR) | [View](docs/assets/design/dunning-unit/before-draft-1280.png) | [View](docs/assets/design/dunning-unit/before-draft-360.png) |
+| After, draft of unit 2 (80,00 EUR, Bernd Brandt und Carla Brandt) | [View](docs/assets/design/dunning-unit/after-draft-1280.png) | [View](docs/assets/design/dunning-unit/after-draft-360.png) |
+| After, list with the issued notice of unit 2 | [View](docs/assets/design/dunning-unit/after-list-1280.png) | [View](docs/assets/design/dunning-unit/after-list-360.png) |
+| Before, PDF to Carla Brandt alone | [View](docs/assets/design/dunning-unit/before-pdf-1280.png) | [View](docs/assets/design/dunning-unit/before-pdf-360.png) |
+| After, PDF to both owners | [View](docs/assets/design/dunning-unit/after-pdf-1280.png) | [View](docs/assets/design/dunning-unit/after-pdf-360.png) |
+
 The frozen calculation shows the statutory premium and a separate table of
 **Zinsabschnitte** with the date range, amount, principal, annual and base rates
 and day count. The tenant account shows fees and interest in an **Ausgestellte
@@ -1447,8 +1480,20 @@ imports and on a design token nothing reads.
   plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
 - **Stat cards.** `StatCard` grid `grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4` (`DashboardPage.tsx`);
   "Fristen überfällig" uses `destructive` above 0, while "Überfällige Posten" uses `warning` above 0.
-  Both use `success` at 0 and `default` when their data is unavailable. The three rent figures in
+  Both use `success` at 0 and `default` when their data is unavailable. "Überfällige Posten" reads the
+  `OFFENE_POSTEN` row of `/api/fristen` by its `status`: `DUE` shows its count with the hint "Mahnwesen
+  prüfen", `OK` shows `0` with the hint "keine offenen Posten" without a scope and in a rental scope
+  (type `MIET`, passed by `AccountingScopeSelector`), and in a WEG scope it shows `—` with "Für diesen
+  Bereich nicht ausgewiesen"; without that row the card shows the same `—`, and while the overview is
+  unavailable it shows `—` with "Nicht verfügbar", never `0`. The three rent figures in
   `DashboardKpis.tsx` are bordered boxes, not `StatCard`.
+
+  | "Überfällige Posten" | Before at 1280 px | After at 1280 px | Before at 360 px | After at 360 px |
+  | --- | --- | --- | --- | --- |
+  | Fresh organization, no scope (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-fresh-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-fresh-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-fresh-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-fresh-360.png) |
+  | Rental scope „Gartenhof Miete 2026“ (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-360.png) |
+  | WEG scope „Gartenhof WEG 2026“ (zero, unchanged) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-360.png) |
+  | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
   for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
@@ -2873,6 +2918,34 @@ guard rows of `backend/tests/test_weg_record_rows.py`, not by a capture.
 | Jahresabrechnung 2027, Rücklagenbuch after a correction of 2025 made after 2026 was finalized | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-ledger-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-ledger-360.png) |
 | Jahresabrechnung 2027, „Hausgeld-Abgleich“ with the same source note | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-paid-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-paid-360.png) |
 | Vermögensbericht 2027 without Jahresabrechnung, „Vermögensaufstellung“ after the same correction of 2025 | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-1280.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-1280.png) | [before](docs/assets/design/weg-reserve-ledger-record/before-2027-asset-report-360.png) · [after](docs/assets/design/weg-reserve-ledger-record/after-2027-asset-report-360.png) |
+
+### WEG annual statement: the credits a Storno took back (#1121)
+
+From engine `m4.19.0` the statement of the year in which a Storno was booked says which credit it took back and which statement
+had credited it. The owner's „Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and before the special levy
+note, one paragraph and one list of the existing paragraph and list styles: „Zurückgenommene Gutschriften: Eine Zahlung, die eine
+abgeschlossene Abrechnung gutgeschrieben hat und die danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno
+gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.“ and per credit taken back one line:
+„Hausgeld, Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026,
+zurückgenommen 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the payment
+that was reversed; the periods are those of the statements that credited it (one: „in der Abrechnung A“, several:
+„in den Abrechnungen A und B“ or „A, B und C“, in period order, and no clause where none can be read); „storniert am“ is the
+Berlin day of the Storno; the amount is what the Storno took back (what the credited year took of a Rücklagenanteil, the levy of a
+Sonderumlage), always shown without a minus sign. Only the take-back of a credit has a line: the Storno of a refund gives back what
+the refund charged the owner, so it shows no line and no paragraph (the „Hausgeld gezahlt“ figure includes it as before). The
+figures of the balance block are the ones the existing rows show: the take-back is part of „Hausgeld gezahlt“ (or „Sonderumlage
+gezahlt“). The paragraph and the list are shown only for an owner who has a take-back that names the statement that credited it, so
+a statement finalized by an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the
+amount as „600,00 EUR“. No new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use synthetic data on the test database: Anna Berg with a
+Hausgeld-Soll of 7.200,00 € in both years, twelve payments of 600,00 € for the last year (finalized), 1.200,00 € received at the
+start of this year and the December payment returned by a Storno of this year. Before: „Hausgeld gezahlt“ 600,00 € and no paragraph
+(the credit of 7.200,00 € of the last year stays, and nothing says which payment was taken back); after: 600,00 €, the paragraph and
+the line of the December payment.
+
+| WEG: the statement names the credit a Storno took back | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
+| After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
 
 ### WEG annual statement: special levy (#405)
 

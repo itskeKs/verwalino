@@ -99,7 +99,7 @@ def notice_form(ids):
     if ids['kind'] == 'lease':
         return '/api/dunning/tenant', {'accounting_scope_id': str(ids['scope']), 'tenant_profile_id': str(ids['profile']),
                                        'lease_agreement_id': str(ids['lease']), **WINDOW, 'reference_date': '2026-03-16'}
-    return '/api/dunning/owner', {'accounting_scope_id': str(ids['scope']), 'owner_profile_id': str(ids['profile']),
+    return '/api/dunning/owner', {'accounting_scope_id': str(ids['scope']), 'unit_id': str(ids['unit']),
                                   'economic_plan_id': str(ids['plan']), **WINDOW, 'reference_date': '2026-03-16'}
 
 

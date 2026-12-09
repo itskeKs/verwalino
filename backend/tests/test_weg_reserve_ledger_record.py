@@ -281,7 +281,14 @@ async def test_the_payment_of_a_seller_is_unassigned_until_the_reserve_assignmen
     ledger = await ledger_of(api, run_2027)
     assert listed(ledger, names) == [("q", "LATE_CASH", "-60.00")]
     assert (ledger["unlinked_payment_ids"], balances(ledger)) == ([], ("60.00", "0.00"))
-    assert (await compute_with_roster(api, run_2027)).status_code == 200
+    computed = await compute_with_roster(api, run_2027)
+    assert computed.status_code == 200
+    # the take-back of 2027 is the whole 600,00 EUR that 2026 credited (the assignment of 60,00 EUR only decides the reserve), and
+    # its line names the payment of 10.03.2026, 2026 and the Storno of 10.02.2027 (#1121)
+    anna = next(row for row in computed.json()["owner_results"] if row["owner_profile_id"] == w["anna"])
+    assert anna["takebacks"] == [{
+        "payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2026-03-10", "reversed_on": "2027-02-10",
+        "credited": [{"start": "2026-01-01", "end": "2026-12-31"}], "amount": "600.00"}]
 
 
 # ------------------------------------------------------------------------------------ 6. the organization import round trip
@@ -345,6 +352,9 @@ async def test_import_keeps_the_movement_ids_of_the_ledger_rows_and_a_statement_
         for key, run in (("corrected", corrected), ("2027", run_2027)):
             await _compute_statement(api, ids["settlement_run"][run])
             target[key] = await ledger_of(api, ids["settlement_run"][run])
+        detail = (await api.get(f"/api/weg-settlements/{ids['settlement_run'][run_2026]}")).json()
+        assert len(detail["owner_results"]) == 1        # Anna holds the whole property
+        takebacks_2026 = detail["owner_results"][0]["takebacks"]
     for run, (payload, digest) in frozen.items():
         restored_payload, restored_digest = await frozen_of(rent_db, ids["settlement_run"][run])
         assert canonical_sha256(restored_payload) == restored_digest
@@ -355,6 +365,15 @@ async def test_import_keeps_the_movement_ids_of_the_ledger_rows_and_a_statement_
     pinned = next(row for row in (await frozen_of(rent_db, ids["settlement_run"][run_2026]))[0]["reserve_ledger"]["entries"]
                   if row.get("correction") == "PINNED")
     assert pinned["movement_id"] == ids["payment"][house.payments["q"]]
+    # the take-back of 2026 names the run of 2025 (#1121); the import maps that id with every other id of the payload, keeps the digest,
+    # and the statement of the target says the same line as the source (the payment, its Storno and the run of 2025 are the imported ones)
+    taken = lambda payload: [e for e in payload["inputs"]["payment_record"] if e["role"] == "taken_back"]  # noqa: E731
+    assert [e["credited_by"] for e in taken(frozen[run_2026][0])] == [[run_2025]]
+    restored_2026 = (await frozen_of(rent_db, ids["settlement_run"][run_2026]))[0]
+    assert [e["credited_by"] for e in taken(restored_2026)] == [[ids["settlement_run"][run_2025]]]
+    assert ids["settlement_run"][run_2025] != run_2025
+    assert takebacks_2026 == [{"payment_type": "RUECKLAGENANTEIL", "value_date": "2025-11-20", "reversed_on": "2026-02-10",
+                               "credited": [{"start": "2025-01-01", "end": "2025-12-31"}], "amount": "1000.00"}]
     for key in ("corrected", "2027"):
         assert listed(target[key], target_names) == listed(source[key], names)
         assert balances(target[key]) == balances(source[key])
@@ -494,6 +513,11 @@ async def test_a_teil_abrechnungskreis_books_the_take_back_in_its_own_reserve_an
     frozen_part, frozen_whole = await ledger_of(api, part_2026), await ledger_of(api, whole_2026)
     assert (frozen_part["frozen"], listed(frozen_part, names)) == (True, TAKE_BACK_2026)
     assert (frozen_whole["frozen"], balances(frozen_whole), names_naming(frozen_whole, sh, q)) == (True, ("0.00", "0.00"), [])
+    # the take-back names the 2025 of its own reserve (#1121), never the 2025 of the whole-property scope beside it
+    taken = [e for e in _payload(part_2026)[0]["inputs"]["payment_record"] if e["role"] == "taken_back"]
+    assert [(e["movement_id"], e["credited_by"]) for e in taken] == [(q, [part_2025])]
+    assert whole_2025 != part_2025
+    assert not [e for e in _payload(whole_2026)[0]["inputs"]["payment_record"] if e["role"] == "taken_back"]
 
 
 # --------------------------------------------------------------- 7. a typed opening of v0.1.x (review round 1 of PR #1182, B1)

@@ -65,6 +65,7 @@ from app.engine.mietkonto import (
     owner_expected_charges,
     tenant_expected_charges,
     tenant_refund_buckets,
+    tenant_reversal_buckets,
 )
 from app.models.audit_event import AuditEvent
 from app.models.economic_plan import EconomicPlan
@@ -942,14 +943,15 @@ class PaymentService:
                 f'mit „Korrektur erstellen“ einen Korrektur-Wirtschaftsplan und finalisieren Sie ihn.'),
         }
 
-    async def owner_plan_charges(
-        self, plan: EconomicPlan, owner_profile_id: uuid.UUID,
-        period_start: date, period_end: date,
+    async def unit_plan_charges(
+        self, plan: EconomicPlan, unit_id: uuid.UUID, period_start: date, period_end: date,
     ) -> list[ExpectedCharge]:
-        """Dated advances for an authorized finalized plan, shared with dunning."""
-        advance_lines, history, prop = await self._owner_plan_inputs(plan)
-        return self._owner_charges(plan, prop, advance_lines, history, owner_profile_id,
-            max(period_start, plan.period_start), min(period_end, plan.period_end))
+        """The Hausgeld Soll of one unit from an authorized finalized plan over the period, shared with dunning (#1127)."""
+        advance_lines, _history, prop = await self._owner_plan_inputs(plan)
+        return unit_expected_charges(
+            advance_lines, unit_id, max(period_start, plan.period_start), min(period_end, plan.period_end),
+            plan_start=plan.period_start, plan_end=plan.period_end, monthly_due_day=plan.monthly_due_day,
+            federal_state=prop.federal_state)
 
     async def owner_plan_charge_totals(
         self, plan: EconomicPlan, period_start: date, period_end: date,
@@ -1012,7 +1014,8 @@ class PaymentService:
         period_start: date,
         period_end: date,
         accounting_scope_id: uuid.UUID | None = None,
-        *, as_of: date | None = None,
+        *, as_of: date | None = None, include_payment_dates: bool = False,
+        frozen_charges: list[ExpectedCharge] | None = None,
     ) -> UnitAccount:
         """The Hausgeld account of one unit over a period (#1125; owner decision of 2026-12-01 on #1051).
 
@@ -1021,6 +1024,10 @@ class PaymentService:
         claims independently of a plan). The payments are the booked owner payments of the unit's property with the credits
         `credit_to_units` gives the unit; the claims are grouped by their debtors (`unit_account` of the engine). Nothing is
         written. A unit of another organization, or one outside the selected accounting scope, is not found (404).
+
+        `frozen_charges` replace the Hausgeld Soll of the plan: the re-read of a dunning draft at issue keeps the Soll the draft
+        froze and reads only what was paid, the levies and the owners again (#1065, #1127). The plan is still selected, for the
+        scope and the period it fixes.
         """
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
         if unit is None:
@@ -1033,7 +1040,7 @@ class PaymentService:
             await context.enter(inherited_plan, computation=True)
         sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
         plan = None
-        charges: list[ExpectedCharge] = []
+        charges: list[ExpectedCharge] = list(frozen_charges or ())
         if economic_plan_id is not None:
             # Read after the scope is selected: a plan of another scope is hidden from it and not found.
             plan = await self._plans.get_by_id(economic_plan_id)
@@ -1045,12 +1052,8 @@ class PaymentService:
             sphere = await self._unit_report_scope(context, accounting_scope_id, unit, period_start, period_end)
             if sphere is not None and (period_start < plan.period_start or period_end > plan.period_end):
                 raise HTTPException(422, 'Report period is outside economic plan')
-            if plan.status == "finalized":
-                advance_lines, _history, prop = await self._owner_plan_inputs(plan)
-                charges = unit_expected_charges(
-                    advance_lines, unit.id, max(period_start, plan.period_start), min(period_end, plan.period_end),
-                    plan_start=plan.period_start, plan_end=plan.period_end, monthly_due_day=plan.monthly_due_day,
-                    federal_state=prop.federal_state)
+            if plan.status == "finalized" and frozen_charges is None:
+                charges = await self.unit_plan_charges(plan, unit.id, period_start, period_end)
 
         basis = await self._property_credits(unit.property_id, sphere, plan)
         levies: dict[uuid.UUID, list] = {}
@@ -1078,7 +1081,7 @@ class PaymentService:
                     period_year=year, period_month=month, owner_profile_id=p.owner_profile_id, value_date=p.value_date))
         account = engine_unit_account(
             charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of or booking_date(datetime.now(timezone.utc)),
-            period=(period_start, period_end))
+            period=(period_start, period_end), include_payment_dates=include_payment_dates)
         await self._require_owner_profiles_readable(
             {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
         return account
@@ -1289,7 +1292,10 @@ class PaymentService:
             frozen.extend(AdvanceCredit(row.year, row.month, window.start, window.end, row.amount,
                 row.combined_amount, row.unallocated_amount) for row in window.credits)
 
-        signed_buckets = {(year, month) for year, month in tenant_refund_buckets(inputs, frozen)
+        # A reversed advance and its Storno leave the booked advances, so a statement without a breakdown cannot be
+        # told from the books that its month was credited: a reversed bucket counts like a refunded one.
+        signed_buckets = {(year, month) for year, month in
+                          tenant_refund_buckets(inputs, frozen) | tenant_reversal_buckets(inputs)
                           if period_start.year <= year <= period_end.year}
         for start, end, old_end, old_total in legacy_windows:
             affected_by_refund = any(
@@ -1304,7 +1310,10 @@ class PaymentService:
                 and self._nk_credit_buckets_change(lease, inputs, start, end, old_end, lease_end, payment_type)
             ):
                 raise HTTPException(409, {"code": "advance_credit_history_missing",
-                    "message": "Der eingefrorene Vorauszahlungsnachweis fehlt. Bitte die frühere Abrechnung korrigieren."})
+                    "message": f"Für die Abrechnung vom {start:%d.%m.%Y} bis {end:%d.%m.%Y} fehlt der eingefrorene "
+                               "Vorauszahlungsnachweis, daher lassen sich die Vorauszahlungen nicht mit ihr abgleichen. "
+                               "Bitte erstellen Sie für diese Abrechnung eine Korrekturabrechnung und leiten Sie die "
+                               "Vorauszahlungen danach erneut ab."})
 
         # A recorded breakdown lists the buckets that held an advance at finalization; the others credited zero, and
         # the engine counts them so (a refund, a reversal or a payment booked after the statement froze its month).

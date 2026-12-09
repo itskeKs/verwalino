@@ -1043,9 +1043,9 @@ async def levy_notice_source(db, seed):
     return ids
 
 
-def levy_notice_body(ids, owner):
-    """The owner notice form: scope, owner, period and the reference date."""
-    return {'accounting_scope_id': str(ids['scope']), 'owner_profile_id': str(owner),
+def levy_notice_body(ids, unit):
+    """The owner notice form: scope, unit, period and the reference date."""
+    return {'accounting_scope_id': str(ids['scope']), 'unit_id': str(unit),
             'period_start': '2026-03-01', 'period_end': '2026-03-31', 'reference_date': '2026-03-16'}
 
 
@@ -1065,7 +1065,7 @@ async def levy_notice_archive(db, seed):
     Returns the ids, both notices as the API showed them, the owner statements and the archive bytes.
     """
     ids = await levy_notice_source(db, seed)
-    first, _second, third = ids['owners']
+    first, _second, third = ids['units']  # each owner holds one unit alone
     async with levy_client(ids, 'actor') as api:
         # The requests of the UI: the levy form, the owner notice form and the issue button
         # send no Idempotency-Key and no scope header. The levies stay unpaid here; a payment on a
@@ -1131,6 +1131,8 @@ async def test_import_restores_the_issued_owner_notice_of_a_special_levy(
             shown = await api.get(f"/api/dunning/{mapping['dunning_notice'][notice['id']]}")
             assert shown.status_code == 200, shown.text
             assert in_target_ids(notice, mapping) == shown.json(), kind
+            # The archive carries the unit the notice was made for (#1127).
+            assert shown.json()['unit_id'] == mapping['unit'][notice['unit_id']] and shown.json()['owner_profile_id'] is None
         listed = await api.get('/api/dunning')
         assert sorted(row['status'] for row in listed.json()) == ['draft', 'issued']
         # The issued notice stays frozen: it is not issued again, renumbered or deleted.
@@ -2702,6 +2704,14 @@ async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
 
 
+def restored_entry(entry, ids):
+    """An entry of a frozen payment record with the identities of the target organization: the owner, the movement and, on a `taken_back`
+    entry, the statements that credited it (`credited_by`, #1121); none names a row of the source."""
+    return {**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
+            'movement_id': ids['payment'][entry['movement_id']],
+            **({'credited_by': [ids['settlement_run'][run] for run in entry['credited_by']]} if 'credited_by' in entry else {})}
+
+
 async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_and_a_late_statement_gives_the_source_figures(
     rent_world, import_target, rent_db, export_store, clock,
 ):
@@ -2746,6 +2756,8 @@ async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_a
     # the correction of 2025 keeps the payment, the Storno being held by 2026.
     assert [(e['movement_id'], e['role'], e['cash']) for e in record_2026] == [(storno, 'taken_back', '-600.00')]
     assert [(e['movement_id'], e['role'], e['cash']) for e in record_corrected] == [(december, 'kept', '600.00')]
+    # and 2026 names the statement that credited it, 2025 (#1121), by the id of its run; the correction names none
+    assert [e.get('credited_by') for e in record_2026] == [[run_2025]] and [e.get('credited_by') for e in record_corrected] == [None]
     async with api_client(import_target) as api:
         restored = await api.post('/api/organizations/import', files={'file': ('placement.tar.gz', archive.content)})
         assert restored.status_code == 200, restored.text
@@ -2754,9 +2766,11 @@ async def test_import_remaps_the_movement_ids_of_a_taken_back_and_a_kept_entry_a
     for source, record in ((run_2026, record_2026), (run_2025_corrected, record_corrected)):
         restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][source])})).one()
         await rent_db.rollback()
-        assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
-                                    'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+        assert restored_record == [restored_entry(entry, ids) for entry in record]
         assert canonical_sha256(payload) == digest
+    restored_2026 = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][run_2026])})).one()[0]
+    await rent_db.rollback()
+    assert [e.get('credited_by') for e in restored_2026] == [[ids['settlement_run'][run_2025]]] != [[run_2025]]
     assert figures == {ids['owner_profile'][owner]: paid for owner, paid in source_figures.items()}
 
 
@@ -2817,8 +2831,7 @@ async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after
     for source, record in ((run_2025, record_2025), (run_2026, record_2026)):
         restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][source])})).one()
         await rent_db.rollback()
-        assert restored_record == [{**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
-                                    'movement_id': ids['payment'][entry['movement_id']]} for entry in record]
+        assert restored_record == [restored_entry(entry, ids) for entry in record]
         assert canonical_sha256(payload) == digest
     # the correction drafted before the export, calculated again in the target, reads the imported record of 2026 and gives the
     # parts of the source: the share kept at 1.000,00 / 1.000,00

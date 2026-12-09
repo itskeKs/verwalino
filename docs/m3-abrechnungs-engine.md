@@ -280,7 +280,7 @@ all statements of the lease add up to what was paid. A statement derived before
 the other froze the same days is stale when it is confirmed (the freshness check
 below). A finalized statement of the same days that froze no breakdown (a
 snapshot from before they were recorded) gives 409 `advance_credit_history_missing`,
-as for any window a refund affects. A database guard (0182) refuses overlapping,
+as for any window a refund or a reversed advance affects. A database guard (0182) refuses overlapping,
 non-identical periods across scopes.
 `PATCH /api/leases/{id}` returns German,
 structured HTTP 409 (`lease_end_conflicts_finalized_statement`) if the proposed
@@ -323,7 +323,8 @@ the API exposes it in the notice label.
 Legacy DERIVED snapshots without year/month credit buckets can still be used
 when their covered buckets are unaffected. Derivation returns
 `advance_credit_history_missing` (HTTP 409) when a credit bucket in the legacy
-statement's span changes after a date edit or needs refund reconciliation.
+statement's span changes after a date edit or needs refund or reversal
+reconciliation; the message names that statement by its period.
 Month-assigned advances from January–March remain usable when an end in June is
 entered later; a year-only payment whose covered-month denominator changes still
 requires correction or a confirmed MANUAL total. Create a correction with

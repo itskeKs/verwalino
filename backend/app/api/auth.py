@@ -7,14 +7,19 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import rate_limit
-from app.core.auth_db import lookup_login_principal, revoke_session, validate_session_principal
+from app.core.auth_db import (
+    lookup_login_principal,
+    purge_expired_revocations,
+    revoke_session,
+    validate_session_principal,
+)
 from app.core.deployment_policy import get_deployment_policy
 from app.core.live_principal import get_live_member_db, require_live_principal
 from app.core.config import settings
@@ -373,7 +378,7 @@ async def current_session(request: Request, auth: AuthContext = Depends(get_curr
 
 
 @router.post("/logout", status_code=204)
-async def logout(request: Request, response: Response):
+async def logout(request: Request, response: Response, background: BackgroundTasks):
     """End the presented session on the server, then clear the cookie (issue #741).
 
     Idempotent and public like before: a missing, malformed, foreign-signed or expired cookie names no session and is
@@ -385,6 +390,8 @@ async def logout(request: Request, response: Response):
         async with get_session_factory()() as session:
             async with session.begin():
                 await revoke_session(session, session_token)
+        # Expired revocations of the organization go in a bounded batch of their own, after the answer (issue #976).
+        background.add_task(purge_expired_revocations, session_token.organization_id)
     response.delete_cookie(
         key=settings.session_cookie_name,
         httponly=True,

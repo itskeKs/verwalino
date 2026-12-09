@@ -89,7 +89,7 @@ function makeEmptyTenantForm(): DunningCreateTenant {
 function makeEmptyOwnerForm(): DunningCreateOwner {
   const currentYear = new Date().getFullYear();
   return {
-    owner_profile_id: "",
+    unit_id: "",
     period_start: `${currentYear}-01-01`,
     period_end: `${currentYear}-12-31`,
     economic_plan_id: null,
@@ -241,6 +241,8 @@ export function DunningNoticesPage() {
       const tp = tenantProfiles.find((t) => t.id === notice.tenant_profile_id);
       return tp ? getPersonName(tp.person_id) : "-";
     }
+    // A notice for a unit names all its owners together (#1127); a notice made per owner before it names the one.
+    if (notice.unit_id) return notice.addressee ?? "-";
     if (notice.owner_profile_id) {
       const op = ownerProfiles.find((o) => o.id === notice.owner_profile_id);
       return op ? getPersonName(op.person_id) : "-";
@@ -250,7 +252,7 @@ export function DunningNoticesPage() {
 
   function getRecipientType(notice: DunningNotice): string {
     if (notice.tenant_profile_id) return "Mieter";
-    if (notice.owner_profile_id) return "Eigentümer";
+    if (notice.owner_profile_id || notice.unit_id) return "Eigentümer";
     return "-";
   }
 
@@ -261,9 +263,13 @@ export function DunningNoticesPage() {
 
   const selectedLease = leases.find(item => item.id === tenantForm.lease_agreement_id);
   const selectedPlan = economicPlans.find(item => item.id === ownerForm.economic_plan_id);
+  const ownerProperty = selectedPlan?.property_id || ownerPropertyId;
+  const ownerUnits = units
+    .filter(item => item.property_id === ownerProperty)
+    .sort((a, b) => a.number.localeCompare(b.number, "de", { numeric: true }));
   const creationProperty = recipientType === "tenant"
     ? units.find(item => item.id === selectedLease?.unit_id)?.property_id
-    : selectedPlan?.property_id || ownerPropertyId || undefined;
+    : ownerProperty || undefined;
 
   function openCreate() {
     if (!canWrite || savingRef.current) return;
@@ -527,19 +533,32 @@ export function DunningNoticesPage() {
             ) : (
               <>
                 <label>
-                  Eigentümer *
+                  WEG-Objekt *
+                  <select aria-label="WEG-Objekt *" value={ownerProperty}
+                    onChange={e => {
+                      setOwnerPropertyId(e.target.value);
+                      setOwnerForm({ ...ownerForm, unit_id: "", economic_plan_id: null, accounting_scope_id: null });
+                      setScopeValid(false);
+                    }}>
+                    <option value="">-- WEG-Objekt wählen --</option>
+                    {properties.filter(p => p.management_type === "WEG" || p.management_type === "MISCH").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </label>
+                <label>
+                  Einheit *
                   <select
                     required
-                    aria-label="Eigentümer *"
-                    value={ownerForm.owner_profile_id}
+                    aria-label="Einheit *"
+                    disabled={!ownerProperty}
+                    value={ownerForm.unit_id}
                     onChange={(e) =>
-                      setOwnerForm({ ...ownerForm, owner_profile_id: e.target.value, economic_plan_id: null, accounting_scope_id: null })
+                      setOwnerForm({ ...ownerForm, unit_id: e.target.value, accounting_scope_id: null })
                     }
                   >
-                    <option value="">-- Eigentümer wählen --</option>
-                    {ownerProfiles.map((op) => (
-                      <option key={op.id} value={op.id}>
-                        {getPersonName(op.person_id)}
+                    <option value="">-- Einheit wählen --</option>
+                    {ownerUnits.map((unit) => (
+                      <option key={unit.id} value={unit.id}>
+                        Einheit {unit.number}{unit.location ? ` · ${unit.location}` : ""}
                       </option>
                     ))}
                   </select>
@@ -565,18 +584,6 @@ export function DunningNoticesPage() {
                       setOwnerForm({ ...ownerForm, period_end: e.target.value })
                     }
                   />
-                </label>
-                <label>
-                  WEG-Objekt *
-                  <select aria-label="WEG-Objekt *" value={selectedPlan?.property_id || ownerPropertyId}
-                    onChange={e => {
-                      setOwnerPropertyId(e.target.value);
-                      setOwnerForm({ ...ownerForm, economic_plan_id: null, accounting_scope_id: null });
-                      setScopeValid(false);
-                    }}>
-                    <option value="">-- WEG-Objekt wählen --</option>
-                    {properties.filter(p => p.management_type === "WEG" || p.management_type === "MISCH").map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
                 </label>
                 <label>
                   Wirtschaftsplan
@@ -643,7 +650,7 @@ export function DunningNoticesPage() {
               </>
             )}
 
-            <AccountingScopeSelector key={`${recipientType}-${tenantForm.lease_agreement_id}-${ownerForm.owner_profile_id}-${ownerForm.economic_plan_id}-${ownerPropertyId}`}
+            <AccountingScopeSelector key={`${recipientType}-${tenantForm.lease_agreement_id}-${ownerForm.unit_id}-${ownerForm.economic_plan_id}-${ownerPropertyId}`}
               onValidityChange={setScopeValid} propertyId={creationProperty} kind={recipientType === "tenant" ? "MIET" : "WEG"}
               value={recipientType === "tenant" ? tenantForm.accounting_scope_id : ownerForm.accounting_scope_id}
               onChange={accounting_scope_id => recipientType === "tenant"

@@ -143,6 +143,9 @@ def export_predicate(name, columns):
     elif name == "dunning_notice":
         checks.append("dunning_scope_access(:org,t.id,'export',t.tenant_profile_id,t.owner_profile_id)")
         checks.append("dunning_source_access(:org,t.id,'export')")
+        # A unit notice concerns every owner of its unit: the export access of each of them (#1127).
+        checks.append("dunning_notice_contact_access(:org,t.tenant_profile_id,t.owner_profile_id,t.unit_id,t.status,"
+                      "t.frozen_display_names,t.included_items,'export')")
     elif name == "special_levy":
         checks.append("special_levy_sources(:org,t.property_id,t.id,t.resolution_id,'export')")
     elif name in {"owners_meeting", "agenda_item", "resolution", "resolution_register_entry"}:
