@@ -1770,10 +1770,15 @@ sends the API decimal `1234.56`; the API never sees the text of the field.
   field that does not take a minus); the invalid input is `aria-invalid` and described by the message where the
   field has its own message line.
 - **Empty and zero:** a field the user left empty is “nothing entered” (not sent, or the “Unbekannt” of an
-  account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The new
+  account balance or a paid Hausgeld, or an optional field); a typed `0,00` is the amount `0.00`. The “Kontostand” of
+  an asset report is not optional: while one account is empty, “Berechnen”, “Finalisieren” and “Datengrundlage
+  speichern” send nothing and name the account at its field (`aria-invalid`, described by the message, `role="alert"`):
+  “Kontostand · Girokonto: Bitte den Kontostand zum Stichtag eingeben, bei einem leeren Konto 0,00.” The new
   tenancy's “Heizkosten-Vorauszahlung (EUR) *” starts empty with the placeholder `0,00` instead of assuming zero.
 - **Stored amounts open in the same notation:** a field filled from a stored amount shows `600,00` or
-  `1.250,50` (`amountInputValue`, no euro sign), never `600.00`; saving it unchanged sends the same decimal, and the
+  `1.250,50` (`amountInputValue`, no euro sign), never `600.00`; the “Kontostand” fields of an asset report draft
+  open with what its last saved “Datengrundlage” holds (`12.345,67`, `0,00`, `-250,00`; an account with none stays
+  empty and is never filled with `0,00`); saving it unchanged sends the same decimal, and the
   edit forms of a tenancy send only the amounts the user changed. Money placeholders read `700,00`, not `0.00`.
 - **Where it applies:** the cost item of a receipt (“Kostenposition aus Beleg erstellen”), the economic plan
   (create form, positions, “Rücklagenzuführung (Jahr)”), the asset report (reserve opening balance, account
@@ -1806,6 +1811,12 @@ Synthetic records on the test database, captured by the browser scenarios that r
   `2.400,00` after; the placeholder of “Rücklagen-Anfangsbestand” is `0.00` before and `700,00` after.
 - **Asset report, card “Vermögenswerte erfassen”** (`maintenance_reserve_ledger.feature`, the empty draft): the
   placeholder of “Rücklage Anfangsbestand” is `0.00` before and `700,00` after.
+- **Asset report, card “Vermögenswerte erfassen” after a reload** (`asset_report_kontostand.feature`, #1155): the
+  fields “Kontostand · Girokonto” and “Kontostand · Rücklagenkonto” are empty before although `12.345,67` and `-250,00`
+  were saved with the Datengrundlage, and show `12.345,67` and `-250,00` after. A draft without a saved balance
+  shows both fields empty and, after “Berechnen”, the refusal under “Kontostand · Girokonto” (only the after picture,
+  `asset-report-balances-missing-after-<width>.png`; before, the same click sent an empty value and the page showed
+  “Invalid decimal for balance:” in the error card).
 
 The settlement's external and manual amounts and the new payment have no picture: no browser scenario reaches the
 first, and the one that reaches the payment form (`deposits.feature`) runs at the default desktop width only and types
@@ -1822,6 +1833,8 @@ for a picture.
 | Stored tenancy, edit form | [View](docs/assets/design/german-amount-forms/tenancy-before-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-1280.png) | [View](docs/assets/design/german-amount-forms/tenancy-before-360.png) | [View](docs/assets/design/german-amount-forms/tenancy-after-360.png) |
 | WEG settlement, paid Hausgeld and opening balance | [View](docs/assets/design/german-amount-forms/weg-settlement-before-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-1280.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-before-360.png) | [View](docs/assets/design/german-amount-forms/weg-settlement-after-360.png) |
 | Asset report, opening balance | [View](docs/assets/design/german-amount-forms/asset-report-before-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-before-360.png) | [View](docs/assets/design/german-amount-forms/asset-report-after-360.png) |
+| Asset report, Kontostand after a reload | [View](docs/assets/design/german-amount-forms/asset-report-balances-before-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-balances-after-1280.png) | [View](docs/assets/design/german-amount-forms/asset-report-balances-before-360.png) | [View](docs/assets/design/german-amount-forms/asset-report-balances-after-360.png) |
+| Asset report, Kontostand missing (after only) | | [View](docs/assets/design/german-amount-forms/asset-report-balances-missing-after-1280.png) | | [View](docs/assets/design/german-amount-forms/asset-report-balances-missing-after-360.png) |
 
 ### Unit areas, dunning fees and bank split amounts
 
