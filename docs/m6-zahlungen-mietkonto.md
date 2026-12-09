@@ -638,10 +638,22 @@ finalized February statement still shows 0.00, and the statement derived after
 January credits nothing of February again. A late payment that is reversed
 afterwards nets to nothing; a month no finalized statement covered, a month
 before the lease began or after it ended, and a statement of MANUAL advances
-behave as before. If an
-affected finalized statement lacks its breakdown,
-derivation returns `advance_credit_history_missing`. Finalized snapshots retain
-their amounts.
+behave as before.
+A finalized statement that froze no breakdown (a snapshot from before they were
+recorded) cannot be reconciled this way. When a standalone refund or a reversed
+advance (the payment and its Storno, in either direction; a corrected booking is
+a new payment, so a chain of corrections is one bucket) falls in a month that
+statement covered, derivation returns 409 `advance_credit_history_missing`, in
+whichever Abrechnungskreis the statement was finalized. Its German message names
+the earlier statement by its period („Die Abrechnung vom 01.07.2025 bis
+31.12.2025 …“) and asks for a Korrekturabrechnung; a total cannot tell whether
+the reversal came before or after the statement froze its month, so the refusal
+holds when the month nets as before and when the statement froze 0.00. A
+statement with a breakdown is reconciled and never refused for this. The
+derivation does not see a payment reversed on the account of another
+Abrechnungskreis (the outside-scope reader returns neither the reversed row nor
+its Storno), so there only a statement with a breakdown reconciles it. Finalized
+snapshots retain their amounts.
 Both totals default to unknown; missing totals block computation, coverage and
 finalization. Finalization freezes both totals and sources.
 For a wholly combined period, entering the manual combined total supplies heating
