@@ -6,8 +6,10 @@ Feature: A new receipt version for a confirmed cost item goes to its correction
   hangs on the original; the new version then goes past it to the open correction after it. Where no upload can
   succeed, the page says why and what to do instead: after a rejected last correction, for a cost item that was
   rejected and never confirmed, when the open correction has a receipt of its own, and on a version that was replaced.
-  While the page does not know the state yet, or could not read it, it promises no upload target. A click without
-  a chosen file asks for the file.
+  The page decides from the end of the chain that starts at the receipt's own cost item, as the upload does, whatever
+  that cost item is: a receipt that hangs on a rejected correction is told so and, once a new correction follows it,
+  takes its new version there. While the page does not know the state yet, or could not read it, it promises no upload
+  target. A click without a chosen file asks for the file.
 
   Background:
     Given an administrator of "Verwaltung Alpha" is signed in
@@ -43,6 +45,21 @@ Feature: A new receipt version for a confirmed cost item goes to its correction
     And the manager uploads a new version on the receipt page
     Then the open correction lists the new version of the receipt
     And the rejected correction lists no receipt
+    And the confirmed cost item lists only the first version of the receipt
+    And the confirmed cost item and its first version are unchanged
+
+  Scenario: The receipt of a rejected correction follows the correction that is made after it
+    When the manager creates a correction of the cost item over 283 euro
+    And the manager uploads a new version on the receipt page
+    And the manager rejects the correction of the cost item
+    And the manager opens the current version of the receipt
+    Then the page says in German that the correction of this receipt was rejected and a new one is needed first
+    When the manager creates a correction of the last correction over 292 euro
+    And the manager opens the current version of the receipt
+    Then the page says in German that the new version goes to the correction made after the rejected one
+    When the manager uploads a new version on the page of the current receipt
+    Then the correction made after the rejected one lists the newest version of the receipt
+    And the rejected correction lists its version of the receipt as replaced
     And the confirmed cost item lists only the first version of the receipt
     And the confirmed cost item and its first version are unchanged
 

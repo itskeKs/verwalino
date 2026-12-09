@@ -327,6 +327,73 @@ async def asks_for_file(browser_world):
     await expect(button(card, "Version erstellen")).to_be_enabled()
 
 
+@when("the manager opens the current version of the receipt")
+@browser_step
+async def open_current_version(browser_world):
+    page = browser_world.page
+    await browser_world.visit(f"/belege/{browser_world.world.data['new_version']['id']}")
+    await expect(page.get_by_role("heading", name=HEADING, exact=True)).to_be_visible()
+
+
+@then("the page says in German that the correction of this receipt was rejected and a new one is needed first")
+@browser_step
+async def own_correction_rejected(browser_world):
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "own-correction-rejected", card=True)
+    # The receipt hangs on the rejected correction itself: the sentence is about its cost item, which is no confirmed one.
+    await expect(card).to_contain_text("Die Kostenposition dieses Belegs ist eine Korrektur und wurde verworfen")
+    await expect(card).to_contain_text("Zuerst muss eine neue Korrektur erstellt werden")
+    await expect(card).not_to_contain_text("bestätigt und unveränderbar")
+    await expect(card.get_by_role("link", name="Neue Korrektur der Kostenposition erstellen")).to_have_attribute(
+        "href", f"/kosten/{browser_world.world.data['correction']['id']}")
+    await expect(button(card, "Version erstellen")).to_have_count(0)
+    await expect(card.get_by_label("Datei der neuen Version", exact=True)).to_have_count(0)
+
+
+@then("the page says in German that the new version goes to the correction made after the rejected one")
+@browser_step
+async def goes_past_own_rejected_correction(browser_world):
+    world = browser_world.world
+    card = _version_card(browser_world.page)
+    await _capture(browser_world, "own-correction-rejected-followed", card=True)
+    await expect(card).to_contain_text("Die neue Version wird an die Korrektur der Kostenposition angehängt; die bestehende Version bleibt an der verworfenen Kostenposition erhalten")
+    await expect(card).not_to_contain_text("bestätigt")
+    await expect(card.get_by_role("link", name="Zur Korrektur der Kostenposition")).to_have_attribute(
+        "href", f"/kosten/{world.data['last_correction']['id']}")
+    await expect(button(card, "Version erstellen")).to_be_visible()
+
+
+@when("the manager uploads a new version on the page of the current receipt")
+@browser_step
+async def upload_on_current_version(browser_world):
+    world, page = browser_world.world, browser_world.page
+    await page.get_by_label("Datei der neuen Version", exact=True).set_input_files({
+        "name": "rechnung-v3.pdf", "mimeType": "application/pdf",
+        "buffer": make_text_pdf(f"Rechnung {world.data['open_correction']['gross_amount']} EUR (nochmals korrigiert)"),
+    })
+    async with page.expect_response(lambda response: response.request.method == "POST" and response.url.endswith("/version")) as pending:
+        await button(_version_card(page), "Version erstellen").click()
+    answer = await pending.value
+    assert answer.status == 201, await answer.text()
+    world.data["third_version"] = await answer.json()
+
+
+@then("the correction made after the rejected one lists the newest version of the receipt")
+@browser_step
+async def newest_version_on_last_correction(browser_world):
+    world = browser_world.world
+    last = world.data["last_correction"]
+    assert world.data["third_version"]["cost_entry_id"] == last["id"], world.data["third_version"]
+    assert await _linked_receipts(browser_world, last["id"]) == [["rechnung-v3.pdf", "v3", "active"]]
+
+
+@then("the rejected correction lists its version of the receipt as replaced")
+@browser_step
+async def rejected_correction_lists_replaced(browser_world):
+    # The version that hung on the rejected correction is not moved: it stays there as the replaced second version.
+    assert await _linked_receipts(browser_world, browser_world.world.data["correction"]["id"]) == [["rechnung-v2.pdf", "v2", "superseded"]]
+
+
 @when(parsers.parse("the manager creates a correction of the last correction over {amount:d} euro"))
 def create_correction_of_correction(world, amount):
     answer = world.act("POST", f"/api/cost-entries/{world.data['open_correction']['id']}/correction", json={"gross_amount": f"{amount}.00"})
