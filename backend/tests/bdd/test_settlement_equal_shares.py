@@ -64,6 +64,6 @@ def statements_add_up(building, total):
     assert sum((Decimal(result["total_cost"]) for result in building["results"]), Decimal("0.00")) == Decimal(total)
 
 
-@then("every statement records the settlement engine version m3.8.0")
+@then("every statement records the settlement engine version m3.9.0")
 def statements_record_the_version(building):
-    assert {result["engine_version"] for result in building["results"]} == {"m3.8.0"}
+    assert {result["engine_version"] for result in building["results"]} == {"m3.9.0"}
