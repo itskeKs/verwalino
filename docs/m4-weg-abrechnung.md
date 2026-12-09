@@ -363,7 +363,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   A levy due before the change of ownership stays with the seller, a unit the levy has no row for
   is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
   the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer
-  matches the owner's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
+  matches the unit's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
   due date (the sale is recorded in two steps: end the seller, then add the buyer) or its co-owners
   lack positive shares, nothing moves and the rows stay. A change that would move a levy the actor
   cannot read or prepare (accounting scope capabilities) is refused with 409 `ownership_levy_access`;
@@ -1062,7 +1062,7 @@ the payment came from. „Mietkonto“ → „Einheit (Hausgeld)“ reads that a
 having seen half of the unit's Soll and only his own payments. The Fristenmonitor and the payment suggestions
 on „Umsätze“ read it too. Nothing is written: the account is a read, no payment is changed, and payments booked per owner
 before are credited by the rule below with the per-owner weights they were made for. „Hausgeld buchen“ reads this account
-since #1126 (§2.4a); dunning and the annual settlement still read per owner (parts D and E of #1051).
+since #1126 (§2.4a) and owner dunning since #1127 (§2.4c); the annual settlement still reads per owner (part E of #1051).
 
 - **Soll of the unit.** The installments of the frozen `OWNER_ADVANCE` lines of the unit, summed per due date, whoever owes
   them (`unit_expected_charges`): a line's annual amount is split into largest-remainder installments, one per month of the
@@ -1154,6 +1154,58 @@ The route answers 404 for a unit of another organization and for one outside the
 an accounting scope of a property whose finance is classified into scopes is refused with 409 (the message asks for an Abrechnungskreis), because only a scope says which payments and levies are the unit's. A payment of another WEG never
 counts here (it belongs to another property); in one WEG with two accounting scopes the account reads the plan and the levies
 of the selected one.
+
+### 2.4c Owner dunning per unit (#1127)
+
+Owner decisions of 2026-12-01 and 2026-12-03 on #1051: the co-owners of a unit are one party with one claim, and there
+is no notice per co-owner. An owner notice is therefore made **for a unit**, demands the unit's overdue months in full and
+goes to all its owners together. `POST /api/dunning/owner` takes the `unit_id` of the unit instead of the id of one owner (revision 0230,
+`dunning_notice.unit_id`); `DunningOut` gains `unit_id` and `addressee` („Bernd Brandt und Carla Brandt“: the owners' names as
+the letter writes them, frozen once the notice is issued, read live for a draft; `null` for a tenant notice and for a notice
+made per owner before). `DunningService.create_dunning_for_unit` is the one creation path of an owner notice; nothing else of the
+request body changed. Example (the WEG of #1051): unit 2 of Bernd Brandt and Carla Brandt, Hausgeld 40,00 EUR a month, Bernd paid March
+naming unit 2, nobody paid January and February. The notice for 01.01.–31.03.2026 as of 15.04.2026 demands January and
+February, 40,00 EUR each, principal 80,00 EUR, addressed to „Bernd Brandt und Carla Brandt“; March is not in it. Before, Carla
+alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 40,00 EUR.
+
+- **Principal.** The open amount of each overdue item of the unit, in full, from `PaymentService.unit_account` (§2.4b, with the
+  payment dates that interest needs). A credit of the owners (a negative open amount) is not dunned. The fee is the one the owners
+  of the WEG resolved for the level (#1054), carried **once per notice** however many owners it names; interest runs on the
+  unit's principal.
+- **One group per notice.** A notice covers the overdue items of one group of debtors, the owners of the unit on the items' due
+  days (#788). Items of different groups refuse creation with 422 `dunning_unit_owners_changed` („Im gewählten Zeitraum
+  wechselten die Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“), an item whose
+  owners are unknown (a due day in a gap of the ownership history) with 422 `dunning_unit_owners_unknown` („Für 03/2026 sind die
+  Eigentümer der Einheit 2 nicht bekannt.“). Nothing is left out silently; the user chooses another period (Karl until June and
+  Lena from July: one notice for January to June, one for July to December). At issue the same checks run again and refuse with
+  409 and the same sentences.
+- **Level per unit and item.** The count of an item is the number of issued, not discarded notices of the unit that named it
+  (`item_key`, [escalation levels](m6-zahlungen-mietkonto.md#escalation-levels-m7)), plus the notices made per owner before: for each debtor of the item the number of his issued legacy
+  notices of the property that named the item, and of these numbers the **highest**, never their sum. Bernd and Carla were each
+  reminded once for January: the first unit notice for January is level 2, „1. Mahnung“, with the level-2 fee, not level 3.
+  The level is capped at 3.
+- **Issue.** The unit's account is read again, and a draft whose paid amounts moved is refused with 409
+  `dunning_principal_changed` (#1065): a payment by **any** owner of the group refuses the issue of a draft that it settles.
+  `dunning_hausgeld_moved` and `dunning_levy_moved` compare the unit's Soll. A draft made per owner before this change (it has
+  no unit) is refused at issue with 409 `dunning_owner_draft_per_owner` („Dieser Entwurf mahnt einen Eigentümer statt der
+  Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.“) and can be discarded as before. Issued
+  notices made per owner stay as they were issued (immutable) and keep counting for the level as above; no row is migrated.
+- **Addressees.** Issuing freezes the owners' names, their owner ids (`frozen_display_names`, key `owner_profile_ids`, which the
+  database reads for access, erasure and retention, never `ownership_history`, whose rows can be corrected after issue), their
+  postal address and the unit label. The PDF names all owners in the address block and the salutation. Owners at different
+  postal addresses (an owner without a stored address counts as a different one) refuse creation and issue with 409
+  `dunning_unit_addresses_differ` („Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine Mahnung an verschiedene
+  Anschriften ist noch nicht möglich.“) until part K of #1051 delivers such a notice. Mailing an issued unit notice offers every
+  frozen owner as a recipient; the one PDF goes to each.
+- **Access.** A user may read, prepare, issue, cancel, export or mail a unit notice only with the access that the owner rule gives
+  for **every** owner the notice concerns (the frozen owners once issued, the owners of the unit on the items' due days for a
+  draft), never for one of them. A unit notice of a property with classified finance needs a scope context like an owner notice of
+  a bound property; one of an unclassified property is legacy-clear. Organization export and import carry `unit_id` and apply
+  the same rules.
+- **Form.** On **Mahnungen** → „+ Neue Mahnung“ with „Empfängertyp *“ „Eigentümer“ the form asks for „WEG-Objekt *“ and then
+  „Einheit *“ (formerly „Eigentümer *“): the units of the chosen property as „Einheit 2“ (with „ · <Lage>“ where the unit has a
+  location), disabled until a property is chosen. The form offers no way to choose a single owner. The list and the notice page
+  show the addressee where they showed the owner; tenant notices and notices made per owner before are shown as before.
 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 

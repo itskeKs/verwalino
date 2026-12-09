@@ -1221,6 +1221,39 @@ into view without manual scrolling.
 | Before | [View](docs/assets/design/owner-dunning-no-overdue/before-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/before-360.png) |
 | After | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
 
+**Owner notice per unit (#1127).** An owner notice is made for a unit, not for one owner, because the co-owners of a unit are one
+party with one claim. With „Empfängertyp *“ „Eigentümer“ the form of **Neue Mahnung anlegen** asks for „WEG-Objekt *“ first (it
+moved up from below the period, because the units depend on it) and then „Einheit *“, which replaced „Eigentümer *“, in the
+standard responsive form grid; the form offers no way to choose a single owner. The select lists the units of the chosen property in natural number order (2 before 10) as
+„Einheit 2“, with „ · <Lage>“ where the unit has a location, after the first option „-- Einheit wählen --“. It is disabled
+and empty until a „WEG-Objekt *“ is chosen and is emptied again when the property changes; the other fields are as before. The
+list column „Empfänger“ and the row „Empfänger“ of the notice page show the addressee, the names of all owners of the unit as
+the letter writes them, „Bernd Brandt und Carla Brandt“ (on the page prefixed „Eigentümer: “), where they showed one owner’s name;
+a tenant notice and a notice made per owner before the change show their one name as before. The PDF names all owners in the
+address block and the salutation. The new refusals use the existing places: the error above the form at creation and the
+„Fehler:“ card of the notice page at issue, each with the sentence of the API verbatim: „Im gewählten Zeitraum wechselten die
+Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ (the owners of the period differ), „Für
+03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine
+Mahnung an verschiedene Anschriften ist noch nicht möglich.“ and, at issue of a draft made per owner before the change,
+„Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit
+neu an.“ The form keeps its inputs after a refusal.
+
+Synthetic WEG of the shared test database: unit 2 of Bernd Brandt and Carla Brandt, Hausgeld 40,00 EUR a month, March paid by
+Bernd naming unit 2, January and February unpaid, notice as of 15 April 2026. The „before“ notice names Carla Brandt alone for
+her former share of 20,00 EUR a month (principal 40,00 EUR), a row of the time before the change; the „before“ form is the one of
+the refusal table above („Eigentümer *“). The „after“ pictures come from `features/dunning_owner_unit.feature`
+(`VERWALINO_CAPTURE_DESIGN=1`).
+
+| Owner notice per unit | 1280 px | 360 px |
+|---|---|---|
+| Before, form with „Eigentümer *“ | [View](docs/assets/design/owner-dunning-no-overdue/after-1280.png) | [View](docs/assets/design/owner-dunning-no-overdue/after-360.png) |
+| After, form with „Einheit *“ filled for unit 2 | [View](docs/assets/design/dunning-unit/after-form-1280.png) | [View](docs/assets/design/dunning-unit/after-form-360.png) |
+| Before, draft of Carla Brandt alone (40,00 EUR) | [View](docs/assets/design/dunning-unit/before-draft-1280.png) | [View](docs/assets/design/dunning-unit/before-draft-360.png) |
+| After, draft of unit 2 (80,00 EUR, Bernd Brandt und Carla Brandt) | [View](docs/assets/design/dunning-unit/after-draft-1280.png) | [View](docs/assets/design/dunning-unit/after-draft-360.png) |
+| After, list with the issued notice of unit 2 | [View](docs/assets/design/dunning-unit/after-list-1280.png) | [View](docs/assets/design/dunning-unit/after-list-360.png) |
+| Before, PDF to Carla Brandt alone | [View](docs/assets/design/dunning-unit/before-pdf-1280.png) | [View](docs/assets/design/dunning-unit/before-pdf-360.png) |
+| After, PDF to both owners | [View](docs/assets/design/dunning-unit/after-pdf-1280.png) | [View](docs/assets/design/dunning-unit/after-pdf-360.png) |
+
 The frozen calculation shows the statutory premium and a separate table of
 **Zinsabschnitte** with the date range, amount, principal, annual and base rates
 and day count. The tenant account shows fees and interest in an **Ausgestellte

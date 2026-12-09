@@ -256,6 +256,11 @@ Feature: Organization isolation
     When Verwaltung Beta tries to read and change the reminder fees of that property
     Then the property is reported as missing like an unknown property and Alpha keeps its fee
 
+  Scenario: An owner dunning notice cannot be made for a unit of another organization
+    Given Verwaltung Alpha has a unit of a WEG property
+    When Verwaltung Beta tries to make an owner notice for that unit
+    Then the unit is reported as missing like an unknown unit and Alpha has no notice for it
+
   Scenario: AI settings cannot be read or changed by another organization
     Given Verwaltung Alpha has configured its own AI model
     When Verwaltung Beta tries to read and change Alpha's AI settings

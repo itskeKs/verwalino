@@ -22,7 +22,7 @@ beforeEach(() => {
     if (url === "/api/owner-profiles") return [{ id: "owner", person_id: "person" }];
     if (url === "/api/persons") return [{ id: "person", first_name: "Ada", last_name: "Test" }];
     if (url.startsWith("/api/leases")) return [{ id: "lease", tenant_profile_id: "tenant", unit_id: "unit", valid_from: "2026-01-01" }];
-    if (url.startsWith("/api/units")) return [{ id: "unit", property_id: "property" }];
+    if (url.startsWith("/api/units")) return [{ id: "unit", property_id: "property", number: "2" }];
     if (url.startsWith("/api/properties")) return [{ id: "property", name: "Haus", management_type: "WEG" }];
     if (url.startsWith("/api/economic-plans")) return [];
     throw new Error(`Unexpected GET ${url}`);
@@ -148,14 +148,15 @@ function deferred<T>() {
 it("posts owner scope without a plan or manual interest rate", async () => {
   show(); await ready();
   fireEvent.change(screen.getByLabelText("Empfängertyp *"), { target: { value: "owner" } });
-  fireEvent.change(screen.getByLabelText("Eigentümer *"), { target: { value: "owner" } });
   fireEvent.change(screen.getByLabelText("WEG-Objekt *"), { target: { value: "property" } });
+  fireEvent.change(screen.getByLabelText("Einheit *"), { target: { value: "unit" } });
   fireEvent.click(screen.getByRole("button", { name: "Kreis wählen" }));
   const button = screen.getByRole("button", { name: "Mahnung erstellen" });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.submit(button.closest("form")!);
   await screen.findByText("Verzugszinsen");
-  expect(api.post).toHaveBeenCalledWith("/api/dunning/owner", expect.objectContaining({ owner_profile_id: "owner", economic_plan_id: null, accounting_scope_id: "scope" }));
+  expect(api.post).toHaveBeenCalledWith("/api/dunning/owner", expect.objectContaining({ unit_id: "unit", economic_plan_id: null, accounting_scope_id: "scope" }));
+  expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty("owner_profile_id");
   expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty("base_interest_rate");
 });
 
@@ -222,11 +223,11 @@ it("does not fetch current settings or offer PDF for a frozen draft", async () =
 });
 
 it("names the resolution of the owners in the fee line of an owner notice, and plain Mahngebühr without one", async () => {
-  showNotice({ ...notice, owner_profile_id: "owner", fee_amount: "5.00", total_amount: "713.63", fee_resolved_on: "2026-03-12" });
+  showNotice({ ...notice, unit_id: "unit", addressee: "Ada Test", fee_amount: "5.00", total_amount: "713.63", fee_resolved_on: "2026-03-12" });
   const row = (await screen.findByText("Mahngebühr (Beschluss vom 12.03.2026)")).closest("tr")!;
   expect(within(row).getByText("5,00 €")).toBeVisible();
   cleanup();
-  showNotice({ ...notice, owner_profile_id: "owner", fee_resolved_on: null });
+  showNotice({ ...notice, unit_id: "unit", addressee: "Ada Test", fee_resolved_on: null });
   const plain = (await screen.findByText("Mahngebühr")).closest("tr")!;
   expect(within(plain).getByText("0,00 €")).toBeVisible();
   expect(screen.queryByText(/Beschluss vom/)).toBeNull();
