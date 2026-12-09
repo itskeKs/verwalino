@@ -797,8 +797,12 @@ manually editable. The API validates again (§6.10); the user interface follows 
 limit 50/maximum 100). Even without suggestions,
 the account RLS and current scope grants remain authoritative. Within one page
 request, receipts for the same account and month reuse the authorized matching
-targets. Each receipt is evaluated against those targets with its own amount
-and purpose. Before returning the page, the service rechecks live account, scope
+targets. The leases of the property are read once per year, and the statement of a lease,
+which covers the whole calendar year, once for all months of that year, in the scope the
+account admitted, and only for a lease whose tenant meets the IBAN or the name of a receipt
+of the page (the same decision the matching starts with, `identities_meet`): the work of a
+request is bounded by the page, not by the number of leases. Each receipt is evaluated
+against those targets with its own amount and purpose. Before returning the page, the service rechecks live account, scope
 and source access for every account used in matching. Hausgeld uses the matching
 finalized, non-superseded plan. The owner actual filter additionally restricts to
 the bank property, even if the person owns several properties.
