@@ -12,6 +12,12 @@ Feature: Monthly Hausgeld follows the resolved calendar day
     Given a finalized plan with annual Hausgeld of 1000 euros for one owner
     When the manager opens the plan page and its PDF
     Then the PDF shows 83.34 euros for January to April and 83.33 euros for May to December
+    And the sentence under the table names both amounts and does not call the installments equal
+
+  Scenario: The plan PDF keeps calling equal installments equal
+    Given a finalized plan with annual Hausgeld of 1200 euros for one owner
+    When the manager opens the plan page and its PDF
+    Then the PDF shows twelve equal installments of 100 euros and its sentence calls them equal
 
   Scenario: A three-month plan charges its whole planned amount
     Given a finalized plan from 1 July 2026 to 30 September 2026 with planned costs of 3000 euros for one owner
