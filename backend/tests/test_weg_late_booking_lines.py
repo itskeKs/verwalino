@@ -66,14 +66,31 @@ def test_a_late_share_shows_its_whole_cash_at_cover_nothing_and_at_a_cover_that_
     assert [(line["payment_type"], line["amount"]) for line in found] == [("RUECKLAGENANTEIL", "1000.00")] * 2
 
 
-def test_an_entry_that_is_no_credit_has_no_line_whatever_it_names_so_no_line_of_zero_ever_appears():
-    # a late refund counts negative (cash -200,00) and names no statement in a record; even one that did would have no line, and
-    # a cash of 0,00 is not a line either
+def test_a_late_refund_is_a_line_of_its_negative_cash_and_a_cash_of_nothing_is_none_so_no_line_of_zero_ever_appears():
+    # #1260: a late refund counts negative (cash -200,00) and names the closed year like a credit; the line shows what the statement
+    # counts of it, with its sign. A cash of 0,00 is no line, and an entry that names no statement has none
     stored = {P1: date(2025, 11, 20), P2: date(2025, 12, 5), P3: date(2025, 12, 6)}
-    assert lines_of([row(P1, cash="0.00", paid="0.00"), row(P2, cash="-200.00"), row(P3)], stored) == {OWNER: [{
-        "payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-12-06",
-        "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]}
+    assert lines_of([row(P1, cash="0.00", paid="0.00"), row(P2, cash="-200.00"), row(P3)], stored) == {OWNER: [
+        {"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-12-05",
+         "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "-200.00"},
+        {"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-12-06",
+         "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]}
     assert lines_of([row(P1, cash="0.00"), row(P2, cash="-200.00", closed=None)], stored) == {}
+
+
+def test_a_partial_refund_a_refund_of_every_type_and_a_kept_refund_are_lines_of_their_own_negative_cash():
+    stored = {P1: date(2025, 12, 20), P2: date(2025, 12, 5), P3: date(2025, 11, 15)}
+    found = lines_of([row(P1, cash="-50.00"), row(P2, kind="RUECKLAGENANTEIL", cash="-200.00", paid="0.00"),
+                      row(P3, kind="SONDERZAHLUNG", cash="-1000.00", paid="0.00", levy="-1000.00", role="kept")], stored)[OWNER]
+    assert [(line["payment_type"], line["value_date"], line["amount"]) for line in found] == [
+        ("HAUSGELD_VORSCHUSS", "2025-12-20", "-50.00"), ("RUECKLAGENANTEIL", "2025-12-05", "-200.00"),
+        ("SONDERZAHLUNG", "2025-11-15", "-1000.00")]
+
+
+def test_a_late_refund_and_a_late_credit_of_one_owner_keep_the_order_of_the_record_and_each_owner_has_his_own():
+    stored = {P1: date(2025, 11, 20), P2: date(2025, 12, 5), P3: date(2025, 12, 5)}
+    found = lines_of([row(P1), row(P2, cash="-200.00"), row(P3, cash="-80.00", owner=OTHER)], stored)
+    assert {owner: [line["amount"] for line in lines] for owner, lines in found.items()} == {OWNER: ["600.00", "-200.00"], OTHER: ["-80.00"]}
 
 
 def test_a_statement_that_cannot_be_read_leaves_the_period_out_and_the_line_names_the_payment_only():
@@ -173,6 +190,27 @@ def test_the_pdf_names_the_late_payment_once_with_the_text_of_the_issue():
     assert html.count("Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 EUR") == 1
     assert html.count("Nachträglich gebuchte Zahlungen") == 1
     assert "zurückgenommen" not in html and "Zurückgenommene Gutschriften" not in html
+
+
+def test_the_pdf_names_a_late_refund_with_the_text_of_the_decision_a_negative_line_in_the_same_paragraph():
+    # owner decision of #651: „Hausgeld, Rückzahlung vom {Wertstellung} (Abrechnung {Zeitraum} bereits abgeschlossen): −{Betrag}“, in the
+    # paragraph „Nachträglich gebuchte Zahlungen“ with the late credits; the PDF writes its amounts as „… EUR“ and keeps the minus sign
+    refund = {**LINE, "value_date": "2025-12-05", "amount": "-100.00"}
+    html = html_of(payload_of(), late_bookings={OWNER: [LINE, refund]})
+    assert html.count("Hausgeld, Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u2212100,00 EUR") == 1
+    assert html.count("Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 EUR") == 1
+    assert html.count("Nachträglich gebuchte Zahlungen") == 1 and html.count("<ul>") == 1
+    assert "Zurückgenommene Rückzahlungen" not in html
+
+
+def test_the_pdf_names_a_late_refund_of_every_type_and_one_whose_statement_cannot_be_read_names_none():
+    lines = {OWNER: [
+        {"payment_type": "RUECKLAGENANTEIL", "value_date": "2025-12-05", "closed": {"start": "2025-01-01", "end": "2025-12-31"},
+         "amount": "-1000.00"},
+        {"payment_type": "SONDERZAHLUNG", "value_date": "2025-11-15", "closed": None, "amount": "-1000.00"}]}
+    html = html_of(payload_of(), late_bookings=lines)
+    assert "Rücklagenanteil, Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u22121.000,00 EUR" in html
+    assert "Sonderumlage, Rückzahlung vom 15.11.2025: \u22121.000,00 EUR" in html
 
 
 def test_the_pdf_paragraph_states_only_what_the_frozen_key_means_so_it_holds_for_every_line():

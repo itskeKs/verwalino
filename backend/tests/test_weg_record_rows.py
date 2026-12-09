@@ -146,6 +146,8 @@ def check(world, shows) -> None:
             check_lines_in_memory(world, show, mine)
         if show.late is not None:
             check_late_in_memory(world, show, mine)
+        if show.refunded is not None:
+            check_refunded_in_memory(world, show, mine)
         if show.ledger is not None or show.opening is not None or show.closing is not None or show.corrections is not None:
             rows, opening, closing, corrections = ledger_in_memory(world, show)
             assert rows is not None or show.ledger is None, (show.year, show.idx, "an older ledger has no rows of the new engine")
@@ -172,6 +174,18 @@ def check_late_in_memory(world, show, mine) -> None:
     assert got == show.late, (show.year, show.idx, "the statements that closed the years of the late payments")
     assert all(e.role in ("carried", "kept") for name, e in mine.items() if name in got), (
         show.year, show.idx, "only a carried entry, or a kept one that the late step placed, names one")
+
+
+def check_refunded_in_memory(world, show, mine) -> None:
+    """The Stornos of the owner that give back a refund a finalized statement charged (#1260): by Storno name the statements that
+    charged it as (year, n-th member of its chain) in period order and the amount of the line, the magnitude of the `paid` (of the
+    `levy` of a Sonderzahlung) the entry gives back; every other entry names none, and only a `taken_back` entry does."""
+    members = {m.statement.id: (year, m.index) for year, chain in world.chains.items() for m in chain if m.final}
+    got = {name: (tuple(members[i] for i in e.charged_by), str(abs(e.levy if e.type == "SONDERZAHLUNG" else e.paid)))
+           for name, e in mine.items() if e.charged_by}
+    assert got == show.refunded, (show.year, show.idx, "the statements that charged the refunds a Storno gives back")
+    assert all(e.role == "taken_back" for name, e in mine.items() if name in got), (show.year, show.idx, "only a take-back names any")
+    assert not any(e.charged_by and e.credited_by for e in mine.values()), (show.year, show.idx, "a take-back is of a credit or of a debit")
 
 
 def ledger_tags(rows, names, owner) -> dict:
@@ -586,8 +600,52 @@ async def check_late_through_the_api(house, show, entries) -> None:
     date = lambda iso: ".".join(reversed(iso.split("-")))  # noqa: E731
     for line in expected_late_lines(house.row, show):
         kind = {"HAUSGELD_VORSCHUSS": "Hausgeld", "RUECKLAGENANTEIL": "Rücklagenanteil", "SONDERZAHLUNG": "Sonderumlage"}[line["payment_type"]]
-        assert (f"{kind}, Zahlung vom {date(line['value_date'])} (Abrechnung {date(line['closed']['start'])} bis "
-                f"{date(line['closed']['end'])} bereits abgeschlossen): {german(line['amount'])} EUR") in text
+        refund = line["amount"].startswith("-")          # a late refund (#1260): „Rückzahlung vom …“ and the amount with its minus sign
+        amount = ("\u2212" if refund else "") + german(line["amount"].lstrip("-"))
+        assert (f"{kind}, {'Rückzahlung' if refund else 'Zahlung'} vom {date(line['value_date'])} (Abrechnung "
+                f"{date(line['closed']['start'])} bis {date(line['closed']['end'])} bereits abgeschlossen): {amount} EUR") in text
+
+
+def expected_refund_lines(row, show) -> list[dict]:
+    """The lines of the refunds a show gives back, as the table has them by hand: the type and the value date of the refund, the Berlin
+    day of its Storno, the amount given back."""
+    pays = {event[1]: event for event in row.events if event[0] == "pay"}
+    stornos = {event[3]: event for event in row.events if event[0] == "storno"}
+    found = []
+    for name, (_, amount) in show.refunded.items():
+        _, original, booked, _ = stornos[name]
+        found.append({"payment_type": KINDS[pays[original][2]], "value_date": pays[original][4],
+                      "reversed_on": at(booked).astimezone(ZoneInfo("Europe/Berlin")).date().isoformat(), "amount": amount})
+    return sorted(found, key=lambda line: json.dumps(line, sort_keys=True))
+
+
+REFUND_PARAGRAPH = ("Zurückgenommene Rückzahlungen: Eine Rückzahlung, die eine abgeschlossene Abrechnung belastet hat und die danach storniert "
+                    "wurde, erhöht die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die abgeschlossene "
+                    "Abrechnung bleibt unverändert.")
+
+
+async def check_refunded_through_the_api(house, show, entries) -> None:
+    """The Storno of a refund a finalized year charged freezes the ids of the statements that charged it, and the API and the PDF of the
+    statement say it (#1260): one line per refund given back, a statement without any has no key and no paragraph."""
+    anna = house.w["anna"]
+    expected = {name: [house.finalized[year][index] for year, index in charged] for name, (charged, _) in show.refunded.items()}
+    assert {name: e["charged_by"] for name, e in entries.items() if e.get("charged_by")} == expected, (show.year, show.idx)
+    response = (await house.api.get(f"/api/weg-settlements/{house.shown_run}")).json()
+    owner = next(result for result in response["owner_results"] if result["owner_profile_id"] == anna)
+    text = None if show.live else " ".join(pdf_text((await house.api.get(f"/api/weg-settlements/{house.shown_run}/pdf")).content).split())
+    if not show.refunded:
+        assert "refund_takebacks" not in owner, (show.year, show.idx, owner.get("refund_takebacks"))
+        assert text is None or "Zurückgenommene Rückzahlungen" not in text
+        return
+    assert sorted(owner["refund_takebacks"], key=lambda line: json.dumps(line, sort_keys=True)) == expected_refund_lines(house.row, show)
+    if text is None:
+        return                              # a draft has no PDF
+    assert text.count("Zurückgenommene Rückzahlungen") == 1 and text.count(REFUND_PARAGRAPH) == 1
+    date = lambda iso: ".".join(reversed(iso.split("-")))  # noqa: E731
+    for line in expected_refund_lines(house.row, show):
+        kind = {"HAUSGELD_VORSCHUSS": "Hausgeld", "RUECKLAGENANTEIL": "Rücklagenanteil", "SONDERZAHLUNG": "Sonderumlage"}[line["payment_type"]]
+        assert (f"{kind}, Rückzahlung vom {date(line['value_date'])}, storniert am {date(line['reversed_on'])}, "
+                f"wieder gutgeschrieben {german(line['amount'])} EUR") in text
 
 
 @pytest.mark.no_db
@@ -655,6 +713,8 @@ async def check_show(house, show):
         await check_lines_through_the_api(house, show, entries)
     if show.late is not None:
         await check_late_through_the_api(house, show, entries)
+    if show.refunded is not None:
+        await check_refunded_through_the_api(house, show, entries)
     if show.ledger is not None or show.opening is not None or show.closing is not None or show.corrections is not None:
         ledger = _payload(house.shown_run)[0]["reserve_ledger"]      # what the statement froze, or the draft computed (#1120)
         check_ledger(show, ledger["entries"], house.names, house.w["anna"], ledger["opening_balance"], ledger["closing_balance"],

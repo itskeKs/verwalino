@@ -1,4 +1,5 @@
-"""`credited_by` of a `taken_back` entry: the standing statements that credited the payment it takes back (#1121, part F of #916).
+"""`credited_by` of a `taken_back` entry: the standing statements that credited the payment it takes back (#1121, part F of #916), and
+`charged_by`, the standing statements that charged the refund it gives back (#1260).
 
 Every expected value is worked out by hand from the rule, never read off the code: a `taken_back` entry pins the negated parts
 (`paid`, `levy`, `out`) that the other standing statements of the reserve hold of its unit (the payment and its Storno), and it
@@ -99,10 +100,11 @@ def test_several_crediting_statements_are_named_in_period_order_whatever_the_ord
         assert (str(taken.cash), str(taken.paid), taken.credited_by) == ("-600.00", "-600.00", (y25.id, y26.id))
 
 
-def test_a_reversed_refund_takes_back_a_debit_so_it_names_no_statement_and_its_figures_are_what_they_are():
+def test_a_reversed_refund_gives_a_debit_back_so_it_names_the_charging_statement_and_no_crediting_one():
     # Soll 7.200,00; 2025 paid 7.200,00 and refunded 200,00 on 05.12.2025 (paid 7.000,00, the refund's own paid -200,00); in 2026
     # January's 600,00 is paid and the refund is reversed on 11.02.2026. 2025 charged the owner 200,00, so the Storno gives it back:
-    # the take-back is paid +200,00 and 2026 has paid 600,00 + 200,00 = 800,00. That is no credit taken back: no `credited_by`.
+    # the take-back is paid +200,00 and 2026 has paid 600,00 + 200,00 = 800,00. That is no credit taken back (no `credited_by`); the
+    # entry names the statement that charged the refund as `charged_by` (#1260)
     soll = {OWNER: D("7200.00")}
     refund = pay("2025-12-05", "2025-12-05", amount="200.00", direction="OUT")
     q = storno(refund, "2026-02-11T13:00")
@@ -110,14 +112,16 @@ def test_a_reversed_refund_takes_back_a_debit_so_it_names_no_statement_and_its_f
     y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(refund, RECEIVED, "-200.00", "-200.00"),))
     record = build_payment_record([refund, q, january], *Y26, statements=[y25], plan_soll=soll, unit_owners={OWNER: True})
     taken = take_back_of(record, HV)
-    assert (str(taken.cash), str(taken.paid), taken.credited_by) == ("200.00", "200.00", ())
-    assert str(record.paid(OWNER)) == "800.00"
-    assert all("credited_by" not in row for row in entries_payload(record.entries))
+    assert (str(taken.cash), str(taken.paid), taken.credited_by, taken.charged_by) == ("200.00", "200.00", (), (y25.id,))
+    assert str(record.paid(OWNER)) == "800.00"          # the counting is what it was
+    frozen = next(row for row in entries_payload(record.entries) if row["role"] == TAKEN_BACK)
+    assert frozen["charged_by"] == [str(y25.id)] and "credited_by" not in frozen
+    assert set(frozen) == {"owner_profile_id", "movement_id", "type", "role", "cash", "paid", "levy", "out", "charged_by"}
     reader = placement([y25], [refund, q, january], period=Y26)
-    assert reader.credited_by(reader.unit_of(q)) == ()
+    assert reader.credited_by(reader.unit_of(q)) == () and reader.charged_by(reader.unit_of(q)) == (y25.id,)
 
 
-def test_a_reversed_refund_of_a_sonderzahlung_names_no_statement_either_its_levy_is_given_back():
+def test_a_reversed_refund_of_a_sonderzahlung_names_the_charging_statement_its_levy_is_given_back():
     # Row 15 turned round: 2025 refunded 1.000,00 of the levy (levy -1.000,00) and the refund is reversed in 2026: levy +1.000,00
     soll = {OWNER: D("12000.00")}
     refund = pay("2025-11-15", "2025-11-15", kind=LEVY, amount="1000.00", direction="OUT")
@@ -125,8 +129,71 @@ def test_a_reversed_refund_of_a_sonderzahlung_names_no_statement_either_its_levy
     y25 = statement(Y25, "2026-01-20", "m4.19.0", entries=(entry(refund, RECEIVED, "-1000.00", levy="-1000.00"),))
     record = build_payment_record([refund, q], *Y26, statements=[y25], plan_soll=soll, unit_owners={OWNER: True})
     taken = take_back_of(record, LEVY)
-    assert (str(taken.cash), str(taken.paid), str(taken.levy), taken.credited_by) == ("1000.00", "0.00", "1000.00", ())
+    assert (str(taken.cash), str(taken.paid), str(taken.levy), taken.credited_by, taken.charged_by) == (
+        "1000.00", "0.00", "1000.00", (), (y25.id,))
     assert all("credited_by" not in row for row in entries_payload(record.entries))
+
+
+def test_a_partly_refunded_payment_reversed_gives_back_the_part_that_was_refunded_and_names_the_charging_statement():
+    # 2025 refunded 50,00 of the Hausgeld (paid -50,00); the refund is reversed in 2026: paid +50,00, named 2025
+    soll = {OWNER: D("7200.00")}
+    refund = pay("2025-12-20", "2025-12-20", amount="50.00", direction="OUT")
+    q = storno(refund, "2026-02-11T13:00")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(refund, RECEIVED, "-50.00", "-50.00"),))
+    record = build_payment_record([refund, q], *Y26, statements=[y25], plan_soll=soll, unit_owners={OWNER: True})
+    taken = take_back_of(record, HV)
+    assert (str(taken.cash), str(taken.paid), taken.charged_by) == ("50.00", "50.00", (y25.id,))
+
+
+def test_the_storno_of_a_refund_that_charged_the_owner_nothing_names_none_and_freezes_no_key():
+    # a refund of a share that the cover left at paid 0,00 (row 14r) charged nothing: nothing to name, no key, no line of 0,00
+    refund = pay("2025-12-05", "2025-12-05", kind=RN, amount="200.00", direction="OUT")
+    q = storno(refund, "2026-02-10T13:00")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", entries=(entry(refund, RECEIVED, "-200.00", "0.00"),))
+    reader = placement([y25], [refund, q], period=Y26)
+    assert reader.charged_by(reader.unit_of(q)) == ()
+    frozen = entries_payload([RecordEntry(OWNER, q.id, RN, TAKEN_BACK, D("200.00"), D("0.00"), D("0.00"), D("0.00"))])
+    assert "charged_by" not in frozen[0]
+
+
+def test_several_charging_statements_are_named_in_period_order_whatever_the_order_they_are_given_in():
+    # a refund of 600,00 of which 400,00 were charged by 2025 and 200,00 by 2026 (a #907 carry), reversed in 2027: paid +600,00
+    p = pay("2025-12-10", "2025-12-10", direction="OUT")
+    q = storno(p, "2027-02-10T13:00")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", entries=(entry(p, RECEIVED, "-400.00", "-400.00"),))
+    y26 = statement(Y26, "2026-12-20", "m4.19.0", entries=(entry(p, "carried", "-200.00", "-200.00"),))
+    for given in ([y25, y26], [y26, y25]):
+        record = build_payment_record([p, q], *Y27, statements=given, plan_soll=SOLL, unit_owners={OWNER: True})
+        taken = take_back_of(record, HV)
+        assert (str(taken.cash), str(taken.paid), taken.credited_by, taken.charged_by) == ("600.00", "600.00", (), (y25.id, y26.id))
+
+
+def test_a_statement_that_gave_a_part_of_the_refund_back_is_not_named_as_charging_it():
+    # 2025 charged 600,00; 2026 gave 200,00 of it back by its own Storno entry (paid +200,00): 2027 gives the 400,00 that remain back and
+    # names 2025, not 2026
+    p = pay("2025-12-10", "2025-12-10", direction="OUT")
+    q = storno(p, "2026-02-10T13:00")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", entries=(entry(p, RECEIVED, "-600.00", "-600.00"),))
+    y26 = statement(Y26, "2026-12-20", "m4.19.0", entries=(entry(q, TAKEN_BACK, "200.00", "200.00"),))
+    reader = placement([y25, y26], [p, q], period=Y27)
+    assert reader.charged_by(reader.unit_of(q)) == (y25.id,) and reader.credited_by(reader.unit_of(q)) == ()
+
+
+def test_a_statement_that_holds_both_halves_of_a_refund_pair_and_nets_it_charged_nothing_and_is_not_named():
+    p = pay("2025-12-10", "2025-12-10", direction="OUT")
+    q = storno(p, "2025-12-20")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", entries=(entry(p, "netted", "-600.00"), entry(q, "netted", "600.00")))
+    reader = placement([y25], [p, q], period=Y26)
+    assert reader.charged_by(reader.unit_of(q)) == ()
+
+
+def test_a_refund_and_its_storno_booked_in_the_same_year_net_there_and_name_no_statement():
+    # a refund booked on 05.02.2026 and reversed on 10.03.2026, before 2026 is finalized: the pair nets (`netted`), no take-back
+    refund = pay("2026-02-05", "2026-02-05", amount="200.00", direction="OUT")
+    q = storno(refund, "2026-03-10")
+    record = build_payment_record([refund, q], *Y26, statements=[], plan_soll=SOLL, unit_owners={OWNER: True})
+    assert [e.role for e in record.entries] == ["netted", "netted"]
+    assert all("charged_by" not in row and "credited_by" not in row for row in entries_payload(record.entries))
 
 
 def test_a_statement_that_took_a_part_of_the_credit_back_is_not_named_as_crediting_it():
@@ -188,6 +255,18 @@ def test_an_entry_without_credited_by_has_the_payload_it_always_had():
     row = entries_payload([entry(p, RECEIVED, "600.00", "600.00")])[0]
     assert set(row) == {"owner_profile_id", "movement_id", "type", "role", "cash", "paid", "levy", "out"}
     assert set(entries_payload([RecordEntry(OWNER, p.id, HV, TAKEN_BACK, D("-600.00"), D("-600.00"))])[0]) == set(row)
+
+
+def test_an_entry_without_charged_by_has_the_payload_it_always_had_and_only_a_take_back_freezes_the_key():
+    # the key is the one of a `taken_back` entry; every other role names none whatever it holds, and an entry that names none has none
+    p, charged = pay("2025-12-10", "2025-12-10"), (uuid.uuid4(),)
+    row = entries_payload([entry(p, RECEIVED, "600.00", "600.00")])[0]
+    for role in (RECEIVED, "carried", "kept", "netted", "rounding"):
+        named = RecordEntry(OWNER, p.id, HV, role, D("600.00"), D("600.00"), charged_by=charged)
+        assert set(entries_payload([named])[0]) == set(row), role
+    assert set(entries_payload([RecordEntry(OWNER, p.id, HV, TAKEN_BACK, D("200.00"), D("200.00"), charged_by=charged)])[0]) == set(
+        row) | {"charged_by"}
+    assert set(entries_payload([RecordEntry(OWNER, p.id, HV, TAKEN_BACK, D("200.00"), D("200.00"))])[0]) == set(row)
 
 
 
