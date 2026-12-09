@@ -188,6 +188,11 @@ class ReserveLedgerRepository(TenantRepository[ReserveLedgerEntry]):
         finally:
             await self._session.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"), {'scope': previous or ''})
 
+    async def own_entries(self, run_id):
+        """The entries a draft holds of its own: those written against it, with the counter-entries that take them back (#1178)."""
+        return list((await self._session.scalars(self._base_query().where(ReserveLedgerEntry.settlement_run_id == run_id)
+            .order_by(ReserveLedgerEntry.created_at, ReserveLedgerEntry.id))).all())
+
     async def takeable_entries(self, entry_ids):
         """The entries of `entry_ids` that a draft can take back: the one predicate of a take-back (#1143).
 

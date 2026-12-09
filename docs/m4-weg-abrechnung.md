@@ -280,7 +280,16 @@ that day: the owner, the owner's name and the owner's cent-exact share of the un
 of it; co-owners by their shares of that day as ratios, cents by largest remainder in owner-id order, ADR-0005, the
 rule of #899's key date) in the table `settlement_run_recipient` (migration 0218). A unit without an owner who has a
 name on that day refuses the link (422, „Für Einheit 1 fehlt ein Eigentümer mit Namen am 20.04.2027. …“, nothing is
-frozen, the statement is unchanged), as does one whose co-owner shares add up to neither 1 nor 100. Example: Anna until
+frozen, the statement is unchanged), as does one whose co-owner shares add up to neither 1 nor 100, and one whose ONE
+owner on that day has a `mea_share` that is neither empty, 1 nor 100 (#1219): the key-date rule of #747 (§4.3.3) applied
+to the day of the resolution, because an owner left alone by a buy-out or a gap in the co-owner list with a stale
+share would receive the whole Spitze. The 422 carries the structured detail of §4.3.3 (`code:
+weg_sole_owner_share_mismatch`, `unit_id`, `unit_number`, `owner_profile_id`, `span_start` and `span_end`, both the day
+of the resolution, `mea_share`, `message`) with a message for the link, for example „Laut Eigentümer-Historie ist Anna
+Alt am 15.03.2027 der einzige Eigentümer von Einheit 1, der MEA-Anteil ist aber mit 50 eingetragen statt leer, 1 oder
+100. Damit erhielte Anna Alt die ganze Abrechnungsspitze der Einheit. … Ordnen Sie den Beschluss danach zu.“; only the
+owners of that day are looked at, a stale share of a former owner or of one who owns from the next day is not, and a
+corrected entry replaces its superseded row. Example: Anna until
 30.06.2026, Bernd from 01.07.2026, Clara from 01.03.2027, meeting on 20.04.2027, Spitze 1.500,00 EUR: Clara receives
 +1.500,00 EUR, Bernd and Anna none of it; a sale from 20.04.2027 gives it to Clara, a resolution on 15.02.2027 to Bernd,
 one dated before the period end to the owner of that day; 1.500,01 EUR between two equal co-owners is 750,01 and
@@ -360,6 +369,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   amount for the owners of the due date, in the same transaction with the audit entry
   `special_levy.allocation_moved`. The unit's amount is kept to the cent, co-owners split it by the
   same largest-remainder rule as at creation, so the levy total over the counting rows stays exact.
+  The weight of an owner's cell is exact (#1265): the unit's MEA times the owner's share over the sum of the unit's shares,
+  a `Fraction`, never a quotient rounded to Decimal precision (a levy among co-owners of 33,3333 each was refused for
+  remainder cents when the rounded thirds did not add up); an exact tie of the remainders goes to the larger share, then to
+  the earlier cell (units by id, owners by owner id). The `mea` written on the row and shown in the levy table is the decimal
+  weight as before; frozen rows are never recalculated.
   A levy due before the change of ownership stays with the seller, a unit the levy has no row for
   is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
   the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer
@@ -1650,7 +1664,7 @@ its other calculation refusals; classification uses the code, never the text.
   from 01.08., Carla 50 all year) is accepted by the engine and moves no amount, because only the owners of the
   key date are charged (`m4.14.0`, #899); the product refuses such a history earlier, in the dated Hausgeld Soll
   of the frozen plan (a transfer must replace a previous owner, `hausgeld_ownership_invalid`, §5.3a, M6 §2.2).
-  **The one exception is the key date (#747, owner decision, option B):** a unit
+  **The one exception is the key date (#747, owner decision, option B; also the day of the resolution when it is linked, §2.2, #1219):** a unit
   whose ONE owner on the key date has a `mea_share` that is neither empty, 1 nor 100 refuses the calculation
   with HTTP 422 and the structured detail `code: weg_sole_owner_share_mismatch`, `unit_id`, `unit_number`,
   `owner_profile_id`, `span_start`, `span_end` (the days up to the key date on which the owner is alone),
@@ -1847,10 +1861,36 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
 - „Finalisieren“ does not rely on the stored result: it loads the current ownership history and runs
   the same engine (`EconomicPlanService.finalize` -> `_compute_engine`), so shares that were
   changed or corrected after the last „Berechnen“ are refused there, and nothing is frozen.
-- The plan engine version is `m4.3.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
+- The plan engine version is `m4.4.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
   draft recomputed under `m4.2.0` or later can be refused where `m4.1.0` normalised the shares. `m4.3.0`
   changes no figure: it only marks the plans whose PDF sentence under the owner table names an uneven
-  installment split (§5.3a, #978).
+  installment split (§5.3a, #978). `m4.4.0` weighs the owner cells exactly (§5.1b, #1254): a plan that
+  was refused for remainder cents is calculated, and a draft recomputed under it can move one cent
+  between two owners where remainders tie exactly; a plan finalized under an earlier version is
+  frozen and does not change.
+
+### 5.1b Weights of the owner cells: exact, never a rounded quotient (#1254)
+
+The plan cuts its volume (all planned costs plus the reserve contribution) over the owner cells of the
+property in one `distribute_amount` pass (ADR-0005); a cell is an owner of a unit on the plan start (§5.1a).
+Its weight is an exact fraction (`fractions.Fraction`): the unit's MEA for a sole owner, and for a co-owner
+the unit's MEA times `mea_share / Σ mea_share` of the owners on that day. No weight is a quotient rounded to
+the decimal precision, and the weights are not divided by the property's MEA total beforehand:
+`distribute_amount` divides by the exact sum of the weights. Each cell's exact share is floored to the cent,
+and the spare cents go to the cells with the largest remainder below one cent. Where remainders tie
+exactly, the cell with the larger exact share takes the cent, then the earlier cell: units in the order of
+their number (as text) and id, co-owners by owner id. There is no second path and no fallback.
+
+Equal units therefore divide evenly whenever the total does: 18 units of MEA 100 and a plan of 21.600,00 €
+give 1.200,00 € to each. Until `m4.3.0` the rounded quotient (1/18 as a 28-digit decimal) made the floors of
+the cells lose a cent each, more than the cells that could receive one, and „Berechnen“ and „Finalisieren“
+were refused with „Plan-Berechnung nicht moeglich: distribute_amount: remainder cents out of range …“. Of the
+equal-MEA plans of 1 to 80 units 21 were refused (18, 19, 24, 26, 35, 36, 38, 55, 56, 58, 60, 62, 63, 65 to 67,
+69 to 72 and 77 units). The same noise decided exact ties: MEA 1/1/3/7 and 100,00 € gave 8,34 / 8,33 / 25,00 /
+58,33 under `m4.3.0` and gives 8,33 / 8,33 / 25,00 / 58,34 under `m4.4.0` (the remainders of 1/12 and 7/12 are
+both 1/300 of a euro; the larger exact share, 7/12, takes the cent). A plan without such a tie keeps its
+figures, and the sum of the advances is the plan's volume in both. The monthly rates of an owner are
+unchanged: they split the annual advance over the plan's installments (§5.3a).
 
 ### 5.2 Outputs (SDD §10)
 
@@ -2796,7 +2836,8 @@ it is finalized afterwards. Owner decisions of 2026-12-03 and 2026-12-06 on #916
   reserve ledger, `SETTLEMENT_DELETE_HAS_LEDGER`; a payment that names it, `SETTLEMENT_DELETE_HAS_BOOKINGS`; an allocation correction
   that names it as affected, `SETTLEMENT_DELETE_HAS_EVIDENCE`) is not deleted, so for it finalizing the correction is the only way out
   and the next year stays refused until then. For the entries of the reserve ledger the refusal says so
-  ([#1137](#deleting-the-correction-draft-of-a-weg-statement-1116)): take the entries back, then finalize.
+  ([#1137](#deleting-the-correction-draft-of-a-weg-statement-1116)): take the entries back with the buttons the Rücklagenbuch offers
+  on them, then finalize (#1178).
 - **The year before is the statement whose closing balance the reserve starts with**: the one `ReserveLedgerService` takes
   as the prior of the reserve history (`source_correction_draft`, the same selection that `read` uses for the opening
   balance, never a second rule), that is the standing statement ([above](#which-statement-stands-for-a-period-of-a-reserve-1067))
@@ -2969,10 +3010,20 @@ zurücknehmen“ ([#1143](#maintenance-reserve-ledger-36)): the counter-entry is
 its entries back is finalized with the figures of the statement it corrects, not deleted. The sentence is the one of the code and of the
 draft (#1137): `WegSettlementService.delete_restriction` asks `corrected_run` (the finalized statement that names the draft as its
 successor, the `corrected_run_id` of the page) only for this code. A correction draft says „Dieser Korrekturentwurf hat eigene Einträge im
-Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“, an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the code, the rule of the
-database function and the 409 of `DELETE` are the same for both. An entry that links a booked payment (`FUNDING`) cannot be taken back
-(„Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.“), so such a draft only finalizes) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
+Rücklagenbuch und kann nicht gelöscht werden.“ and then only what its entries offer (#1178): `ReserveLedgerService.correction_entries`
+reads the entries the draft holds of its own and asks `_mark_take_backs`, the rule that shows or hides the button on the page, so that the
+labels come from the kinds of the entries and never from a message text. An Entnahmekorrektur and a Sonstige Korrektur offer „Korrektur
+zurücknehmen“, a Zuführungskorrektur that is not reduced to zero „Korrektur ändern / löschen“; `correction_draft_ledger_message` writes „Wenn
+die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ [oder „Korrektur ändern / löschen“] auf
+und finalisieren Sie danach den Korrekturentwurf.“, and „Finalisieren Sie den Korrekturentwurf.“ alone once no entry offers a button (every
+one taken back, or an opening of an older draft, which no button handles). An entry that links a booked payment (`FUNDING`, or the assignment of
+a payment without plan) cannot be taken back (`PAYMENT_LINK_STAYS`, „Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen
+werden.“), so such a draft only finalizes: its sentence says „… Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden; der
+Korrekturentwurf kann nur mit ihr finalisiert werden.“, after „Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge im
+Rücklagenbuch mit … auf.“ where other entries still offer a button. The labels are the ones of the panel
+(`TAKE_BACK_LABEL`, `REDUCE_LABEL`); `tests/test_correction_draft_ledger_message.py` pins them in the sentence and in `ReserveLedgerPanel.tsx`,
+whose own test pins them as button names. An ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the
+code, the rule of the database function and the 409 of `DELETE` are the same for both) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
 finalized statement and a statement that a run replaces answer `SETTLEMENT_DELETE_NOT_DRAFT` („Nur nicht ersetzte Entwürfe können
 gelöscht werden.“). An ordinary draft of a first statement keeps today's rule: its confirmation, receipts and Abrechnungskreis
 assignment keep it (`SETTLEMENT_DELETE_HAS_EVIDENCE`, `SETTLEMENT_DELETE_SCOPE_DEPENDENCY`); only the draft of a correction

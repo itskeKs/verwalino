@@ -34,6 +34,22 @@ CORRECTION_NOT_YOURS = {'code': 'RESERVE_PERIOD_FINALIZED',
     'message': 'Diese Korrektur gehört zu einer finalisierten Abrechnung und kann hier nicht zurückgenommen werden.'}
 PAYMENT_LINK_STAYS = {'code': 'RESERVE_INPUT_INVALID', 'message': 'Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.'}
 CORRECTION_KIND_INVALID = {'code': 'RESERVE_INPUT_INVALID', 'message': 'Sie können nur eine Zuführungskorrektur mit Einheitenbezug ändern oder löschen.'}
+# The labels of the two buttons the Rücklagenbuch shows on a correction of a draft (`ReserveLedgerPanel.tsx`): an Entnahmekorrektur and a
+# Sonstige Korrektur are taken back, a Zuführungskorrektur is changed or deleted. The sentence of a correction draft that cannot be deleted
+# names them (#1178); `tests/test_correction_draft_ledger_message.py` pins the words here, in that sentence and in the panel.
+TAKE_BACK_LABEL = 'Korrektur zurücknehmen'
+REDUCE_LABEL = 'Korrektur ändern / löschen'
+
+
+class CorrectionEntries(NamedTuple):
+    """What the Rücklagenbuch offers on the entries a correction draft holds of its own, and what it keeps (#1178).
+
+    `labels`: the buttons offered on at least one entry, `TAKE_BACK_LABEL` first. `payment_link`: an entry links a booked payment, which
+    no button takes back (`PAYMENT_LINK_STAYS`).
+    """
+
+    labels: tuple[str, ...]
+    payment_link: bool
 
 
 def frozen_ledger(statement):
@@ -432,6 +448,27 @@ class ReserveLedgerService:
                         and entry.component == 'OPENING' and run.period_start <= entry.entry_date <= run.period_end), ZERO)
         return {'frozen': False, 'opening_balance': format(money(opening), '.2f'),
                 'opening_source_run_id': str(prior.id) if prior else None}
+
+    async def correction_entries(self, run_id):
+        """The buttons the Rücklagenbuch offers on the entries of a draft of its own, and whether one of them links a booked payment (#1178).
+
+        An entry offers a button where `_mark_take_backs` marks it `can_take_back`, the rule that shows or hides the button on the page
+        (an entry of a finalized statement, a correction that a counter-entry took back, a kind no button handles are not marked). A
+        Zuführungskorrektur that is reduced to zero has nothing left to change or delete, so it is not counted either. The words are chosen
+        from these kinds, never from a message text.
+        """
+        own = await self.repo.own_entries(run_id)
+        corrections = [{'id': str(entry.id), 'kind': 'OVERRIDE', 'component': entry.component, 'unit_id': entry.unit_id and str(entry.unit_id),
+                        'reverses_entry_id': entry.reverses_entry_id and str(entry.reverses_entry_id)} for entry in own if not entry.payment_id]
+        takeable = {row['id'] for row in await self._mark_take_backs(corrections) if row['can_take_back']}
+        remaining = {entry.id: entry.amount for entry in own}
+        for entry in own:
+            if entry.reverses_entry_id in remaining:
+                remaining[entry.reverses_entry_id] += entry.amount
+        offered = {REDUCE_LABEL if entry.component == 'CONTRIBUTION' else TAKE_BACK_LABEL
+                   for entry in own if str(entry.id) in takeable and remaining[entry.id] != ZERO}
+        return CorrectionEntries(tuple(label for label in (TAKE_BACK_LABEL, REDUCE_LABEL) if label in offered),
+                                 any(entry.payment_id for entry in own))
 
     async def read_display(self, run):
         ledger = await self.read(run)

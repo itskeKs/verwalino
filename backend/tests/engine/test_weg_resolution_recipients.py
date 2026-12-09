@@ -3,7 +3,8 @@
 Example of the issue: Anna owns unit 1 until 30.06.2026, Bernd from 01.07.2026 until 28.02.2027, Clara from
 01.03.2027; the meeting of 20.04.2027 resolves the statement 2026 with a Spitze of 1,500.00 EUR for the unit.
 Clara receives it. Co-owners share it by their shares of that day, the cent that cannot be split goes to the first
-co-owner by owner id (ADR-0005, like the key date of #899). Pure functions -- no DB.
+co-owner by owner id (ADR-0005, like the key date of #899). A sole owner of that day whose stored MEA-Anteil is neither
+empty, 1 nor 100 is refused like on the key date of the statement (#747, #1219). Pure functions -- no DB.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from decimal import Decimal
 import pytest
 
 from app.engine.types import OwnerPeriodInput, UnitInput
-from app.engine.weg import WegShareSumError, WegValidationError, spitze_recipients_on
+from app.engine.weg import WegShareSumError, WegSoleOwnerShareError, WegValidationError, spitze_recipients_on
 
 pytestmark = pytest.mark.no_db
 
@@ -109,9 +110,65 @@ def test_only_the_co_owners_of_that_day_share_the_spitze():
     assert received(history, "1000.00", date(2027, 3, 31)) == [(BERND, Decimal("500.00")), (CLARA, Decimal("500.00"))]
 
 
-def test_a_sole_owner_bears_the_whole_spitze_whatever_his_share_says():
-    assert received([owned(CLARA, date(2020, 1, 1), share="37.5")], "100.00", date(2027, 4, 20)) == [
-        (CLARA, Decimal("100.00"))]
+@pytest.mark.parametrize("share", [None, "1", "1.000000", "100", "100.000000"])
+@pytest.mark.parametrize("spitze", ["100.00", "-100.00", "0.00"])
+def test_a_sole_owner_with_an_empty_1_or_100_share_bears_the_whole_spitze(share, spitze):
+    # Whole unit = the whole Spitze, a credit as a credit, whichever of the three ways the owner's one share is written.
+    assert received([owned(CLARA, date(2020, 1, 1), share=share)], spitze, date(2027, 4, 20)) == [
+        (CLARA, Decimal(spitze))]
+
+
+@pytest.mark.parametrize("share", ["50", "37.5", "0.5", "99.999999", "100.000001", "0", "-100"])
+@pytest.mark.parametrize("spitze", ["1500.00", "-1200.00", "0.00"])
+def test_a_sole_owner_of_the_day_with_any_other_share_is_refused_whatever_the_spitze(share, spitze):
+    # Clara is alone on 20.04.2027 but the entry says 50: a co-owner list with a gap or a buy-out with a stale share
+    # (#747); the engine cannot tell which, so it stops and names the unit, the owner and the day (#1219).
+    day = date(2027, 4, 20)
+    with pytest.raises(WegSoleOwnerShareError) as refusal:
+        spitze_recipients_on(UNIT, [owned(CLARA, date(2020, 1, 1), share=share)], Decimal(spitze), day)
+    error = refusal.value
+    assert (error.unit_id, error.unit_number, error.owner_profile_id) == (UNIT_ID, "1", CLARA)
+    assert (error.span_start, error.span_end, error.mea_share) == (day, day, Decimal(share))
+    assert isinstance(error, WegValidationError) and not isinstance(error, WegShareSumError)
+
+
+def test_a_co_owner_who_leaves_makes_the_remaining_share_stale_on_the_day_of_the_resolution():
+    # Bernd 50 / Clara 50 until 28.02.2027: 750.00 each on 15.02. On 15.03. Clara is alone with her stored 50.
+    history = [owned(BERND, date(2020, 1, 1), date(2027, 2, 28), share="50"), owned(CLARA, date(2020, 1, 1), share="50")]
+    assert received(history, "1500.00", date(2027, 2, 15)) == [(BERND, Decimal("750.00")), (CLARA, Decimal("750.00"))]
+    with pytest.raises(WegSoleOwnerShareError) as refusal:
+        spitze_recipients_on(UNIT, history, Decimal("1500.00"), date(2027, 3, 15))
+    assert (refusal.value.owner_profile_id, refusal.value.span_start, refusal.value.mea_share) == (
+        CLARA, date(2027, 3, 15), Decimal("50"))
+
+
+def test_co_owners_whose_shares_add_up_to_1_are_no_sole_owner_and_split_the_spitze():
+    history = [owned(BERND, date(2020, 1, 1), share="0.6"), owned(CLARA, date(2020, 1, 1), share="0.4")]
+    assert received(history, "1000.00", date(2027, 4, 20)) == [(BERND, Decimal("600.00")), (CLARA, Decimal("400.00"))]
+
+
+def test_the_stale_share_of_the_buyer_counts_from_the_day_of_the_sale_and_not_a_day_before():
+    # Bernd (no share) until 19.04.2027, Clara with a stale 50 from 20.04.2027: the sale day is Clara's.
+    history = [owned(BERND, date(2026, 7, 1), date(2027, 4, 19)), owned(CLARA, date(2027, 4, 20), share="50")]
+    assert received(history, "1500.00", date(2027, 4, 19)) == [(BERND, Decimal("1500.00"))]
+    with pytest.raises(WegSoleOwnerShareError) as refusal:
+        spitze_recipients_on(UNIT, history, Decimal("1500.00"), date(2027, 4, 20))
+    assert refusal.value.owner_profile_id == CLARA
+
+
+def test_the_stale_share_of_the_seller_counts_up_to_the_day_of_the_sale_and_not_after_it():
+    # Bernd with a stale 50 until 20.04.2027 (inclusive), Clara from 21.04.2027: on 20.04. Bernd is the owner of the day.
+    history = [owned(BERND, date(2026, 7, 1), date(2027, 4, 20), share="50"), owned(CLARA, date(2027, 4, 21))]
+    with pytest.raises(WegSoleOwnerShareError) as refusal:
+        spitze_recipients_on(UNIT, history, Decimal("1500.00"), date(2027, 4, 20))
+    assert refusal.value.owner_profile_id == BERND
+    assert received(history, "1500.00", date(2027, 4, 21)) == [(CLARA, Decimal("1500.00"))]
+
+
+def test_a_stale_share_of_an_owner_before_the_day_is_not_looked_at():
+    # Anna's 50 ended long before 20.04.2027 and Bernd's neither: only the owner of the day counts.
+    history = [owned(ANNA, date(2020, 1, 1), date(2026, 6, 30), share="50"), owned(BERND, date(2026, 7, 1), share="100")]
+    assert received(history, "1500.00", date(2027, 4, 20)) == [(BERND, Decimal("1500.00"))]
 
 
 def test_a_unit_with_shares_that_do_not_add_up_is_refused():
