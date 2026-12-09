@@ -116,7 +116,7 @@ fixtures and Mailpit sit in the pytest process's reach.
 | Where | selfhost | hosted |
 |---|---|---|
 | Developer machine | `make test-bdd`, `make test-browser`, `make test-scenarios-report` | `make test-bdd-hosted` (API scenarios), `HV_DEPLOYMENT_MODE=hosted make test-browser` and `HV_DEPLOYMENT_MODE=hosted make test-scenarios-report` |
-| PR CI (`tests-on-pr.yaml`) | `Backend shard n/6` (`make test-backend`, including the `@selfhost` scenarios) and `Browser` (`make test-browser`) | `Backend hosted scenarios n/4` (`make test-bdd-hosted`: `@hosted` and untagged scenarios, own Postgres and Mailpit) |
+| PR CI (`tests-on-pr.yaml`) | `Backend shard n/8` (`make test-backend`, including the `@selfhost` scenarios) and `Browser` (`make test-browser`) | `Backend hosted scenarios n/4` (`make test-bdd-hosted`: `@hosted` and untagged scenarios, own Postgres and Mailpit) |
 | Nightly (`nightly-scenarios.yaml`) | leg `selfhost`: all API and browser features against the installer's stack; `@hosted` scenarios skip by mode and the ones that need local fixtures skip by target (see [external targets](#external-disposable-targets)) | leg `hosted`: all API and browser features through `make test-scenarios-report` on the local stack in hosted mode, with Postgres and Mailpit |
 
 The `save_lifecycle.feature` browser journey saves units, people, profiles, leases and bank
@@ -333,8 +333,9 @@ The `inbox_review_chain.feature` scenarios are in-process-only: they need the
 in-process invoice worker and direct database fixtures, so the external nightly
 run skips them too. The same applies to `organization_deletion.feature` (direct
 database fixtures and the in-process deletion CLI), `organization_export_import.feature`
-(direct database fixtures and in-process archive storage) and `password_reset.feature`
-(the Mailpit test mailbox). `user_invitation.feature` is in the same class: its emailed link
+(direct database fixtures and in-process archive storage), `password_reset.feature`
+(the Mailpit test mailbox) and `payment_reversal_retention.feature` (the in-process clock of the booking service).
+`user_invitation.feature` is in the same class: its emailed link
 needs the local app's public host, which the installer's configuration never sets (DEPLOY.md),
 and its mail needs the test mailbox; the hosted leg and PR CI run it.
 `sign_in_address_probing.feature` is skipped on external targets as well: it needs a

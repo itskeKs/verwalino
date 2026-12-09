@@ -178,7 +178,7 @@ Pytest includes these stderr diagnostics with the named failure; synthetic conte
 verify the dump, but do not identify the holder from the historical CI hangs.
 Keep targeted runs short (`timeout 1500 make test-backend PYTEST_ARGS="…"`); a legitimately
 longer test needs an explicit `@pytest.mark.timeout(...)` with a reason.
-CI runs six backend shards with a 30-minute limit each, and the hosted API scenarios as four
+CI runs eight backend shards with a 30-minute limit each, and the hosted API scenarios as four
 further jobs; local `make test` still runs the whole backend suite in one process.
 
 Hosted signup acceptance sends real SMTP to the local Mailpit inbox. Start it once with
@@ -276,7 +276,7 @@ green:
 
 | Job | What it proves |
 |---|---|
-| `backend-shards` | six disjoint pytest selections, each against its own Postgres 16 and Mailpit |
+| `backend-shards` | eight disjoint pytest selections, each against its own Postgres 16 and Mailpit |
 | `backend-hosted` | the hosted-mode BDD scenarios (`make test-bdd-hosted`) in four disjoint selections, each against its own Postgres 16 and Mailpit |
 | `backend-checks` | ruff, every `app` module importing from the runtime install (no dev extra, as in the image), installer/Caddy checks and the collection contract, alongside the shards without a database |
 | `backend` (`Backend (ruff, pytest)`) | required summary: fails unless every shard, every hosted scenario job and `backend-checks` succeeded, including cancellation or skipped jobs |
@@ -284,7 +284,7 @@ green:
 | `browser` | locked Chromium, real UI journeys (`make test-browser`) |
 | `docs` | no broken relative links; paired rule parity and Codex hook contracts |
 
-Backend CI uses `pytest-split --splits 6 --group N --splitting-algorithm least_duration`
+Backend CI uses `pytest-split --splits 8 --group N --splitting-algorithm least_duration`
 (the hosted scenario jobs `--splits 4`) with committed timings in `backend/.test_durations`. Each matrix job runs on a separate
 GitHub-hosted VM, so the existing compose project, container name and loopback ports
 remain isolated without changing the disposable-database guard. Every process rehearses
@@ -294,7 +294,7 @@ predecessors. The single full-suite ordered window used to investigate #180 no l
 describes CI; reproduce a shard with its selection and the same committed timings.
 
 The parallel `backend-checks` job collects the full suite once and each shard once with
-`pytest --collect-only -q`. `scripts/backend_test_shards.py check 6` compares node-ID
+`pytest --collect-only -q`. `scripts/backend_test_shards.py check 8` compares node-ID
 multisets: the union must equal the full collection and no node may occur twice. Collection
 loads conftest configuration but does not execute the session migration fixture or connect
 to Postgres. To run the contract locally without a database:
@@ -302,7 +302,7 @@ to Postgres. To run the contract locally without a database:
 ```sh
 source scripts/test-env.sh
 cd backend
-uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 6
+uv run --locked --extra dev --extra ops python ../scripts/backend_test_shards.py check 8
 ```
 
 Every successful CI run, including pushes to `main`, records setup/call/teardown timings
@@ -340,7 +340,7 @@ downloaded `.test_durations` to `backend/.test_durations` before reviewing the d
 | `infra/docker-compose.site.yml`, `infra/Caddyfile.site` | optional hosted site network/hardening and public Caddy import; [runbook](docs/operations/website-hosting.md) |
 | `install.sh` | one-command release installer; checksum/signature checks and digest-pinned portable init/start |
 | `scripts/build-release-bundle.sh` | shared flat release payload/checksum assembly for releases and the install matrix |
-| `scripts/install-scenarios.sh` | four install journeys on disposable VMs; JSON/Markdown reports and failure artifacts |
+| `scripts/install-scenarios.sh` | five install journeys on disposable VMs, the last one a backup and restore; JSON/Markdown reports and failure artifacts |
 | `scripts/test-install.py`, `scripts/test-self-host.py`, `scripts/test-install-scenarios.py` | installer, portable stack and scenario-report contracts; fake downloads/Docker, no database |
 | `scripts/testdb-lock.sh`, `scripts/test-testdb-lock.py`, `backend/tests/testdb_lock.py` | the shared test database lock for make targets and direct pytest runs, and the refusal of a database-bound run that does not hold it; sandbox lock, fake uv, no database |
 | `scripts/acceptance-env.sh`, `scripts/test-acceptance-env.py` | per-PR acceptance instance of a commit on the shared test database (start, organization, erase, stop); fake uv/npm/Alembic/app contracts, no database ([acceptance](docs/acceptance/README.md#where-a-run-happens)) |

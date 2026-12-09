@@ -22,15 +22,22 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 from sqlalchemy import text
+
+from app.engine.booking_day import booking_date
 
 SYNC_URL = os.environ.get(
     "HV_DATABASE_URL_SYNC",
     "postgresql://app_migrator:migrator_secret@localhost:5433/hausverwaltung",
 )
+
+
+def german_today() -> date:
+    """The day the register entry and the invitation notice read as today: the German day (#749)."""
+    return booking_date(datetime.now(timezone.utc))
 
 
 # ===========================================================================
@@ -329,7 +336,7 @@ class TestRegisterEntries:
         )
         assert e1.status_code == 201
         assert e1.json()["resolution_date"] == "2026-09-01"
-        assert e1.json()["entry_date"] == date.today().isoformat()
+        assert e1.json()["entry_date"] == german_today().isoformat()
         # sequence_number is relative to property; may not be 1 if other tests
         # already inserted entries for this property
         seq1 = e1.json()["sequence_number"]
@@ -876,7 +883,7 @@ async def invitation_data(client_a_admin, m8_seed):
                         'street': 'Objektweg 1', 'zip_code': '10115', 'city': 'Berlin'})
     units = [await create('/api/units', {'property_id': prop['id'], 'number': str(i),
                                        'usage_type': 'WOHNUNG'}) for i in (1, 2)]
-    meeting_day = date.today() + timedelta(days=20)
+    meeting_day = german_today() + timedelta(days=20)
     people = [await create('/api/persons', {'first_name': first, 'last_name': last,
               'street': street, 'zip_code': '10115', 'city': 'Berlin'})
               for first, last, street in [('Anna', 'Eigentümer', 'Annaweg 4'),
@@ -919,7 +926,7 @@ async def test_invitation_real_pdf_roster_dates_agenda_and_no_mutation(client_a_
     from datetime import timedelta
     data = invitation_data
     mid = data['meeting']['id']
-    day = date.today() + timedelta(days=days)
+    day = german_today() + timedelta(days=days)
     assert (await client_a_admin.put(f'/api/meetings/{mid}', json={'meeting_date': day.isoformat()})).status_code == 200
     paths = [f'/api/meetings/{mid}', f'/api/meetings/{mid}/agenda', f'/api/meetings/{mid}/resolutions',
              *[f"/api/ownership?unit_id={unit['id']}" for unit in data['units']],

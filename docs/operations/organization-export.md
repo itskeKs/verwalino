@@ -631,7 +631,7 @@ former-owner access path; only the operator can retrieve them during retention.
 | Saved originals (including attachments/issued letters), registry entries | Retain unchanged with original bytes; existing immutable-original guards stay in place |
 | Audit, immutable source/security/allocation/computation evidence, resolution register | Retain unchanged; no privilege or trigger bypass for erasure |
 | Required parent/profile/lease/ownership/property/bank dependencies | Preserve structural rows/FKs through the latest dependent deadline; only voucher ancestry binds a person's readable fields |
-| Imported bank lines that a retained record needs | Keep counterparty name, IBAN and purpose unchanged, readable for the operator only, through the line's retention end; a line whose retention end lies before the day of the run is scrubbed to `Gelöscht` ([details](#retained-imported-bank-dependencies)) |
+| Imported bank lines that a retained record needs | Keep counterparty name, IBAN and purpose unchanged, readable for the operator only, through the line's retention end; a line whose retention end lies before the day of the run (the German calendar day) is scrubbed to `Gelöscht` ([details](#retained-imported-bank-dependencies)) |
 | Persons without a binding or with every known binding expired | Preserve IDs/structural references; neutralize all ADR-0012 contact/address/bank fields and mark anonymized |
 | Users and organization label | Preserve account IDs for audit references; neutralize contacts/credentials, deactivate everyone and neutralize the organization label |
 | Mutable retained configuration text | Replace with `Gelöscht` or empty JSON; keep IDs/FKs, and replace assignment stable keys with `Gelöscht <row UUID>` to preserve uniqueness |
@@ -706,7 +706,7 @@ covers them ([details](#retained-imported-bank-dependencies)).
 
 | Table | Scrubbed columns |
 | --- | --- |
-| `bank_transaction` | `counterparty_name`, `counterparty_iban`, `purpose` (not for a line whose retention end is on or after the day of the run) |
+| `bank_transaction` | `counterparty_name`, `counterparty_iban`, `purpose` (not for a line whose retention end is on or after the day of the run, the calendar day in German time, `Europe/Berlin`) |
 | `tenant_profile`, `lease_agreement`, `owner_profile` | `notes` |
 | `vendor` | `notes`, `tax_id`, `vat_id` |
 | `owners_meeting` | `protocol_text`, `invitation_text` |
