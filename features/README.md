@@ -373,6 +373,9 @@ database connection produces, and the sending scenario of `meeting_invitation_mi
 needs a mail server (the installer takes only STARTTLS or TLS, the app takes plain SMTP only on its own
 loopback, so the installation cannot reach the workflow's Mailpit; #580). `test_scenario_target.py` pins
 these four skips.
+The three scenarios of `economic_plan_correction.feature` about a plan frozen without a data basis skip on their
+own too, in their Given step (`pytest.skip`): such a plan is older data that only a direct database connection
+produces, and its siblings run against either target (#1225).
 The nightly installation holds every earlier scenario's records and cannot delete them, and a list shows
 fifty rows a page, ordered by name. A scenario that looks up a record it just created in the Objekte or
 Personen list therefore loads further pages first, with `list_until_visible` in

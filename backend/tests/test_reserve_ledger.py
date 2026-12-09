@@ -4670,11 +4670,35 @@ INHERITED_SENTENCE = 'Diese Korrektur gehört zu einer finalisierten Abrechnung 
 PAYMENT_LINK_SENTENCE = 'Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.'
 FINALIZED_SENTENCE = 'Die Rücklage dieses Zeitraums ist finalisiert.'
 ALREADY_TAKEN_BACK_SENTENCE = 'Diese Korrektur ist bereits vollständig aufgehoben. Es ist kein Restbetrag mehr vorhanden.'
-# What a correction draft with reserve-ledger entries of its own says when it cannot be deleted (#1137): it names the way on (take the
-# entries back, finalize the correction). The text of the issue, word for word; an ordinary WEG draft keeps its own sentence.
-CORRECTION_LEDGER_REFUSAL = {'code': 'SETTLEMENT_DELETE_HAS_LEDGER',
-                             'message': 'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. '
-                                        'Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.'}
+# What a correction draft with reserve-ledger entries of its own says when it cannot be deleted (#1137, #1178): it names only
+# steps the Rücklagenbuch offers on its entries, with the labels of its buttons, and what it refuses. Written by hand, word for word;
+# an ordinary WEG draft keeps its own sentence.
+CORRECTION_LEDGER_BASE = 'Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden.'
+CORRECTION_LEDGER_LINK = ('Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden; '
+                          'der Korrekturentwurf kann nur mit ihr finalisiert werden.')
+
+
+def correction_ledger_refusal(message):
+    return {'code': 'SETTLEMENT_DELETE_HAS_LEDGER', 'message': message}
+
+
+# An Entnahmekorrektur or a Sonstige Korrektur offers „Korrektur zurücknehmen“, a Zuführungskorrektur „Korrektur ändern / löschen“.
+CORRECTION_LEDGER_TAKE_BACK = correction_ledger_refusal(
+    CORRECTION_LEDGER_BASE + ' Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit '
+    '„Korrektur zurücknehmen“ auf und finalisieren Sie danach den Korrekturentwurf.')
+CORRECTION_LEDGER_REDUCE = correction_ledger_refusal(
+    CORRECTION_LEDGER_BASE + ' Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit '
+    '„Korrektur ändern / löschen“ auf und finalisieren Sie danach den Korrekturentwurf.')
+# Every entry is taken back, or none offers a step (an opening of a legacy draft): only finalizing is left.
+CORRECTION_LEDGER_FINALIZE = correction_ledger_refusal(CORRECTION_LEDGER_BASE + ' Finalisieren Sie den Korrekturentwurf.')
+# A link of a booked payment (FUNDING) stays: the draft can only be finalized with it; the other entries keep their steps.
+CORRECTION_LEDGER_LINK_ONLY = correction_ledger_refusal(CORRECTION_LEDGER_BASE + ' ' + CORRECTION_LEDGER_LINK)
+CORRECTION_LEDGER_LINK_AND_BOTH = correction_ledger_refusal(
+    CORRECTION_LEDGER_BASE + ' Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge im Rücklagenbuch mit '
+    '„Korrektur zurücknehmen“ oder „Korrektur ändern / löschen“ auf. ' + CORRECTION_LEDGER_LINK)
+CORRECTION_LEDGER_LINK_AND_REDUCE = correction_ledger_refusal(
+    CORRECTION_LEDGER_BASE + ' Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge im Rücklagenbuch mit '
+    '„Korrektur ändern / löschen“ auf. ' + CORRECTION_LEDGER_LINK)
 
 
 def exceeds_sentence(excess):
@@ -5254,14 +5278,14 @@ async def test_the_draft_keeps_its_rows_so_it_is_not_deleted_but_finalizes_with_
     pdf_before = (await api.get(f'/api/weg-settlements/{root}/pdf')).content
     entries = [await add_entry(api, w, draft, 'WITHDRAWAL', '100.00'), await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00'),
                await add_entry(api, w, draft, 'ADJUSTMENT', '30.00')]
-    # #1137: the way the sentence names is the way taken here. The sentence is the same with entries and after all of them were taken back.
-    assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
+    # #1137, #1178: the way the sentence names is the way taken here; once every entry is taken back it names finalizing only.
+    assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] == CORRECTION_LEDGER_TAKE_BACK
     for entry in (entries[1], entries[2], entries[0]):
         assert (await take_back(api, draft, entry)).status_code == 201
     shown = (await api.get(f'/api/weg-settlements/{draft}')).json()
-    assert shown['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
+    assert shown['delete_restriction'] == CORRECTION_LEDGER_FINALIZE
     deleted = await api.delete(f'/api/weg-settlements/{draft}')
-    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_REFUSAL)
+    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_FINALIZE)
     finalized = await finalize_declared(api, w, draft)
     assert finalized['status'] == 'finalized'
     assert Decimal(str(await paid_of_anton(api, w, draft))) == Decimal(str(corrected_paid)) == Decimal('12000.00')
@@ -5823,9 +5847,9 @@ async def test_a_teil_abrechnungskreis_finalizes_its_correction_draft_with_the_f
 
     # Row (c): the draft keeps its rows, so it is not deleted; it finalizes with the figures of the statement it corrects.
     shown = (await api.get(f'/api/weg-settlements/{draft}')).json()
-    assert shown['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
+    assert shown['delete_restriction'] == CORRECTION_LEDGER_FINALIZE
     deleted = await api.delete(f'/api/weg-settlements/{draft}')
-    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_REFUSAL)
+    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_FINALIZE)
     assert (await teil_finalize(api, w, draft, cost['id']))['status'] == 'finalized'
     assert await teil_paid(api, w, draft) == await teil_paid(api, w, root) == Decimal('12000.00')
     ledger = await ledger_of(api, draft)

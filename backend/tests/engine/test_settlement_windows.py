@@ -517,7 +517,14 @@ def test_half_year_consumption_invoices_keep_their_own_cost_periods():
 
 
 def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
-    """Guard new computations, with split keys added to the f3869e1 fixture set."""
+    """Guard new computations, with split keys added to the f3869e1 fixture set.
+
+    One cent moved with #1265 (exact cell weights), in seed 35 only: 3,073.30 by EINHEIT over three units, one of them
+    with two tenants, gives the cells 1,024.4333.., 595.0133.., 429.42 and 1,024.4333.. (vacancy); the floors leave one
+    cent and three remainders tie exactly at 1/3 of a cent. ADR-0005 gives the cent to the larger exact share, then the
+    earlier cell: the first tenant 1,024.44 (was 1,024.43), the second tenant of the next unit 595.01 (was 595.02),
+    where rounding noise in the time factor had decided the tie. The sum is the same.
+    """
     import hashlib
     import json
     from tests.engine.settlement_scenarios import in_period_fingerprints
@@ -526,7 +533,7 @@ def test_in_period_snapshot_bytes_match_f3869e1_for_963_runs():
     assert len(records) == 963
     assert (
         hashlib.sha256(json.dumps(records).encode()).hexdigest()
-        == "bdad47674051958a43649c26d5c940f8164c7e7a14cd384e90798087198b2f73"
+        == "497e122268665caea1efff73bbafc8b69b4269a5cd776bd4118cfc7cf6177220"
     )
 
 
