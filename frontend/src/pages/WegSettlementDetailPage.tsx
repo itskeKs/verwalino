@@ -28,7 +28,7 @@ import {
   listAgendaItems,
   listResolutions,
 } from "../api/endpoints";
-import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerUnitSpitze, Property, OwnerProfile, Person, BankAccount, CostPaymentBlocker, CostPaymentIn } from "../api/types";
+import type { WegRun, WegLine, WegComputeRequest, WegOwnerBalance, WegOwnerTakeBack, WegOwnerUnitSpitze, Property, OwnerProfile, Person, BankAccount, CostPaymentBlocker, CostPaymentIn } from "../api/types";
 import { WegCostPayments } from "../components/WegCostPayments";
 import { costPaymentBlockers, type CostPaymentChoice } from "../lib/costPayments";
 import { ApiError } from "../api/client";
@@ -75,6 +75,29 @@ function balanceRows(o: WegOwnerBalance, resolvedOn: string | null | undefined):
     ...levy,
     ["Zahlbetrag", o.payment_amount],
   ];
+}
+
+const TAKEBACK_TYPES: Record<WegOwnerTakeBack["payment_type"], string> = {
+  HAUSGELD_VORSCHUSS: "Hausgeld", RUECKLAGENANTEIL: "Rücklagenanteil", SONDERZAHLUNG: "Sonderumlage",
+};
+
+/** „A“, „A und B“, „A, B und C“. */
+const listed = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} und ${items[items.length - 1]}`;
+
+/** The credits of earlier statements that Stornos booked in this period took back, each with the statements that credited it (#1121). */
+function TakeBacks({ takebacks }: { takebacks: WegOwnerTakeBack[] }) {
+  return (
+    <>
+      <p>Zurückgenommene Gutschriften: Eine Zahlung, die eine abgeschlossene Abrechnung gutgeschrieben hat und die danach storniert wurde, mindert die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.</p>
+      <ul>
+        {takebacks.map((t, i) => {
+          const periods = t.credited.map(c => `${formatDate(c.start)} bis ${formatDate(c.end)}`);
+          const credited = periods.length === 0 ? "" : `: gutgeschrieben in ${periods.length === 1 ? "der Abrechnung" : "den Abrechnungen"} ${listed(periods)}`;
+          return <li key={i}>{TAKEBACK_TYPES[t.payment_type]}, Zahlung vom {formatDate(t.value_date)}{credited}, storniert am {formatDate(t.reversed_on)}, zurückgenommen {eur(t.amount)}</li>;
+        })}
+      </ul>
+    </>
+  );
 }
 
 /** The Abrechnungsspitze of one unit, apart from the owner's Hausgeld block (#899): one amount for the owners on the key date. */
@@ -457,6 +480,7 @@ export function WegSettlementDetailPage() {
                   : <p>Quelle: Soll aus dem verknüpften Wirtschaftsplan; {engineVersionAtLeast(run.engine_version, "m4.19.0")
                     ? <>gezahlt aus gebuchten Hausgeldzahlungen dieses Eigentümers und Objekts mit Wertstellung im Abrechnungszeitraum, einschließlich Erstattungen. Eine Zahlung, die erst nach dem Abschluss ihres Jahres gebucht wurde, zählt einmal in der ersten noch nicht finalisierten Abrechnung; der Storno einer bereits abgerechneten Zahlung zählt in der Abrechnung des Jahres, in dem er gebucht wurde. </>
                     : <>gezahlt aus gebuchten, nicht stornierten Hausgeldzahlungen dieses Eigentümers und Objekts im Abrechnungszeitraum ({byValueDate ? "nach Wertstellung" : "Periodenzuordnung"}, einschließlich Erstattungen). </>}{run.engine_version === "m4.4.0" && <>Gesondert gebuchte Rücklagenzahlungen zählen nur, soweit das Hausgeld-Soll nicht bereits durch Hausgeldzahlungen gedeckt ist; ein Überschuss bleibt in der Rücklage. </>}{run.payment_transition && <>Die Abrechnung für den vorherigen Zeitraum {formatDate(run.payment_transition.previous_period_start)} bis {formatDate(run.payment_transition.previous_period_end)} zählte Zahlungen nach dem zugeordneten Monat: Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden. </>}Offene oder ungebuchte Zahlungen zählen nicht. Bei Eigentümerwechsel bleiben Zahlungen beim zugeordneten Eigentümer.</p>}
+                {o.takebacks?.length ? <TakeBacks takebacks={o.takebacks} /> : null}
                 {o.levy_soll != null && <p>Sonderumlage: Soll aus den beschlossenen Sonderumlagen, die im Abrechnungszeitraum fällig waren, verteilt auf die Eigentümer am Fälligkeitstag. Sie vermindert die Abrechnungsspitze als zusätzliches Soll; ein Überschuss oder Fehlbetrag erscheint als Guthaben oder Nachschuss. Gezahlt aus gebuchten, nicht stornierten Sonderzahlungen dieses Eigentümers und Objekts {byValueDate && "mit Wertstellung "}im Abrechnungszeitraum. Der Zahlbetrag verrechnet zusätzlich den Rückstand oder das Guthaben aus der Sonderumlage.</p>}
                 {o.plan_soll != null && <>
                   <p>Eigentümerzuordnung im Abrechnungszeitraum:</p>

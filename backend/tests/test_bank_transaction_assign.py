@@ -929,7 +929,7 @@ async def test_named_master_data_write_visible_before_response(bank_seed, app_rw
     assert observed == [marker], f'{kind}: saved value not committed at http.response.start'
 
 
-async def test_bank_list_reads_matching_targets_once_per_account_month(bank_seed, bank_db, monkeypatch):
+async def test_bank_list_reads_matching_targets_once_per_account_and_year(bank_seed, bank_db, monkeypatch):
     from collections import Counter
     from app.repositories.lease_agreement_repo import LeaseAgreementRepository
 
@@ -954,10 +954,10 @@ async def test_bank_list_reads_matching_targets_once_per_account_month(bank_seed
     full, partial = (listed[receipt]["suggestions"][0] for receipt in receipts[:2])
     assert full["confidence"] == "HIGH"
     assert partial["confidence"] == "LOW"
+    # The leases of a property are read for the whole year; each month keeps those that are valid in it (#982).
     assert calls == {
-        (ids["property"], date(2025, 6, 1)): 1,
-        (ids["property"], date(2025, 7, 1)): 1,
-        (ids["other_property"], date(2025, 6, 1)): 1,
+        (ids["property"], date(2025, 1, 1)): 1,
+        (ids["other_property"], date(2025, 1, 1)): 1,
     }
 
 
@@ -980,18 +980,18 @@ async def test_bank_list_hides_cached_suggestions_after_grant_expires(
     """), ids)
     await bank_db.commit()
 
-    original = PaymentService.account_statement_for_lease
+    original = PaymentService.tenant_statement_in_current_scope
     read_leases = []
 
-    async def wait_for_expiry(service, lease_id, *args, **kwargs):
-        statement = await original(service, lease_id, *args, **kwargs)
-        read_leases.append(lease_id)
+    async def wait_for_expiry(service, lease, *args, **kwargs):
+        statement = await original(service, lease, *args, **kwargs)
+        read_leases.append(lease.id)
         assert statement.open_items
         # Expiry can happen even while the request holds the scope ACL lock.
         await bank_db.execute(text('SELECT pg_sleep_until(:expiry)'), {'expiry': expires_at})
         return statement
 
-    monkeypatch.setattr(PaymentService, 'account_statement_for_lease', wait_for_expiry)
+    monkeypatch.setattr(PaymentService, 'tenant_statement_in_current_scope', wait_for_expiry)
     async with scope_client(ids) as api:
         response = await listing(api, ids)
     assert read_leases == [ids['lease']]
