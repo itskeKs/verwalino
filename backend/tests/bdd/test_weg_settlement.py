@@ -777,6 +777,26 @@ def clara_buys(world, dated_soll):
     w['clara'] = clara['id']
 
 
+@when('Bernd ends his ownership on 28 February 2027 and Clara Roth owns the unit from 1 March 2027 with a share of 50')
+def clara_buys_with_a_stale_share(world, dated_soll):
+    w = dated_soll
+    bernd_ends_ownership(world, w)
+    person = create_person(world, 'Verwaltung Alpha', 'Clara Roth')
+    clara = create(world, '/api/owner-profiles', {'person_id': person.id})
+    w['clara_row'] = create(world, '/api/ownership', {'unit_id': w['unit'], 'owner_profile_id': clara['id'],
+                                                       'valid_from': '2027-03-01', 'mea_share': '50'})
+    w['clara'] = clara['id']
+
+
+@when("I correct Clara's share of the unit to 100")
+def correct_claras_share(world, dated_soll):
+    w = dated_soll
+    row = w['clara_row']
+    response = world.act('POST', f"/api/ownership/{row['id']}/correction",
+                         json={'valid_from': row['valid_from'], 'mea_share': '100'})
+    assert response.status_code == 201, response.text
+
+
 @when('Bernd ends his ownership on 28 February 2027 and no new owner is entered')
 def nobody_follows(world, dated_soll):
     bernd_ends_ownership(world, dated_soll)
@@ -842,6 +862,21 @@ def link_without_an_owner_refused(world, dated_soll):
     assert (response.status_code, response.json()) == (422, {'detail': 'Für Einheit 1 fehlt ein Eigentümer mit Namen am '
         '20.04.2027. Bitte tragen Sie den Eigentümer in der Eigentümer-Historie der Einheit ein und ordnen Sie den '
         'Beschluss danach zu.'})
+    assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == before
+    assert before['resolution_id'] is None
+
+
+@then('linking the resolution to their statement is refused naming Clara Roth, unit 1 and 20.04.2027 and the statement is unchanged')
+def link_with_a_stale_share_refused(world, dated_soll):
+    w = dated_soll
+    before = world.act('GET', f"/api/weg-settlements/{w['run']}").json()
+    response = world.act('PUT', f"/api/weg-settlements/{w['run']}/resolution", json={'resolution_id': w['accepted']})
+    assert response.status_code == 422, response.text
+    detail = response.json()['detail']
+    assert (detail['code'], detail['unit_number'], detail['owner_profile_id'], detail['span_start'], detail['span_end']) == (
+        'weg_sole_owner_share_mismatch', '1', w['clara'], '2027-04-20', '2027-04-20')
+    for expected in ('Clara Roth', 'Einheit 1', '20.04.2027', 'statt leer, 1 oder 100', 'Ordnen Sie den Beschluss danach zu'):
+        assert expected in detail['message'], expected
     assert world.act('GET', f"/api/weg-settlements/{w['run']}").json() == before
     assert before['resolution_id'] is None
 
