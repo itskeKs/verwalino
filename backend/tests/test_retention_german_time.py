@@ -124,31 +124,41 @@ def test_the_plan_gives_a_retained_row_without_a_business_date_the_german_year(s
         assert plan[str(ids["early"])] == date(2034, 12, 31)
 
 
+LATE = datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc)  # 01.01.2027 00:30 in Berlin
+
+
+async def person_bound_by_a_line(api, rent_db, w, stamp):
+    """A person whose only retention evidence is a settlement line without a business date, stamped `stamp`. The run of the line
+    ended 2017 (retention to 2025-12-31). Returns the person and the run."""
+    response = await api.post("/api/persons", json={"last_name": "Retained by a late line"})
+    assert response.status_code == 201, response.text
+    person = response.json()["id"]
+    tenant = await api.post("/api/tenant-profiles", json={"person_id": person})
+    assert tenant.status_code == 201, tenant.text
+    run = await rent_db.scalar(text("""INSERT INTO settlement_run(organization_id,property_id,run_type,
+        tenant_profile_id,period_start,period_end,status,engine_version)
+        VALUES (:org,:property,'BK_MIETER',:tenant,'2017-01-01','2017-12-31','finalized','legacy') RETURNING id"""),
+        {**w, "tenant": uuid.UUID(tenant.json()["id"])})
+    await rent_db.execute(text("""INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,created_at)
+        VALUES (:org,:run,'SUBTOTAL','Retained total',99,:stamp)"""), {**w, "run": run, "stamp": stamp})
+    await rent_db.commit()
+    return person, run
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stamp,until", [
-    (datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc), "2035-12-31"),
+    (LATE, "2035-12-31"),
     (datetime(2026, 12, 31, 23, 0, tzinfo=timezone.utc), "2035-12-31"),
     (datetime(2026, 12, 31, 22, 59, 59, tzinfo=timezone.utc), "2034-12-31")],
     ids=["half-past-midnight-in-berlin", "midnight-in-berlin", "one-second-before-midnight-in-berlin"])
 async def test_a_person_bound_only_by_a_line_stamped_after_german_midnight_is_kept_to_the_end_of_the_german_year(
         rent_world, rent_db, export_store, stamp, until):
-    """The user check of #1209: the only evidence that binds the person is a settlement line without a business date (its run
-    ended 2017, retention to 2025-12-31). The line is stamped on 01.01.2027 at 00:30 German time, so the person is kept to
-    31.12.2035 and not 31.12.2034: the deletion preview, the status of the person and the privacy command name that day."""
+    """The user check of #1209: the only evidence that binds the person is a settlement line without a business date, stamped on
+    01.01.2027 at 00:30 German time. The person is kept to 31.12.2035 and not 31.12.2034: the plan, the deletion preview, the status
+    of the person and the privacy command name that day."""
     w = rent_world
     async with api_client(w) as api:
-        response = await api.post("/api/persons", json={"last_name": "Retained by a late line"})
-        assert response.status_code == 201, response.text
-        person = response.json()["id"]
-        tenant = await api.post("/api/tenant-profiles", json={"person_id": person})
-        assert tenant.status_code == 201, tenant.text
-        run = await rent_db.scalar(text("""INSERT INTO settlement_run(organization_id,property_id,run_type,
-            tenant_profile_id,period_start,period_end,status,engine_version)
-            VALUES (:org,:property,'BK_MIETER',:tenant,'2017-01-01','2017-12-31','finalized','legacy') RETURNING id"""),
-            {**w, "tenant": uuid.UUID(tenant.json()["id"])})
-        await rent_db.execute(text("""INSERT INTO settlement_line(organization_id,settlement_run_id,line_type,label,amount,created_at)
-            VALUES (:org,:run,'SUBTOTAL','Retained total',99,:stamp)"""), {**w, "run": run, "stamp": stamp})
-        await rent_db.commit()
+        person, run = await person_bound_by_a_line(api, rent_db, w, stamp)
         planned = (await rent_db.execute(text(
             "SELECT retention_until FROM organization_retention_plan(:org) WHERE entity='person' AND identity=CAST(:identity AS jsonb)"),
             {**w, "identity": json.dumps({"id": person})})).scalars().all()
@@ -164,6 +174,30 @@ async def test_a_person_bound_only_by_a_line_stamped_after_german_midnight_is_ke
         erased = await api.post(f"/api/dsgvo/persons/{person}/request-deletion")
         assert erased.status_code == 200, erased.text
         assert erased.json()["applied"] == "RESTRICTED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_at,kept", [
+    (datetime(2035, 12, 31, 22, 59, 59, tzinfo=timezone.utc), True),
+    (datetime(2035, 12, 31, 23, 0, tzinfo=timezone.utc), False)],
+    ids=["last-second-of-the-last-day-in-berlin", "first-second-of-the-day-after-in-berlin"])
+async def test_the_erasure_run_judges_the_end_the_plan_names_on_the_german_day(rent_world, rent_db, export_store, run_at, kept):
+    """The person of the line stamped 2026-12-31 23:30 UTC is kept to 2035-12-31. By hand: 2035-12-31 22:59:59 UTC is 23:59:59 on
+    31.12.2035 in Berlin, the last day of the retention, and the person is kept; one second later it is 01.01.2036 and the person is
+    anonymized. Judged against the UTC year of the stamp (end 2034-12-31) the person would be anonymized at both instants."""
+    from app.services.organization_deletion_service import run_deletion
+    w = rent_world
+    async with api_client(w) as api:
+        person, _ = await person_bound_by_a_line(api, rent_db, w, LATE)
+        assert (await api.post("/api/organizations/deletion")).status_code == 200
+        assert (await api.post("/api/organizations/deletion/confirm", json={"organization_name": "T23 synthetic"})).status_code == 200
+    await rent_db.execute(text("UPDATE organization_deletion SET execute_after=now()-interval '1 day' WHERE organization_id=:org"), w)
+    await rent_db.commit()
+    async with rent_db.begin():
+        assert await run_deletion(rent_db, w["org"], now=run_at)
+    name = await rent_db.scalar(text("SELECT last_name FROM person WHERE id=CAST(:person AS uuid)"), {"person": person})
+    assert name == ("Retained by a late line" if kept else "Anonymisiert")
+    await rent_db.rollback()
 
 
 class Undo(Exception):
