@@ -195,8 +195,11 @@ Signing out ends only the presented session on the server (a copied cookie is re
 afterwards; the user's other sessions stay valid). The database remembers the sign-out
 for the longest a cookie can verify, 30 days after its issue, not for the maximum age
 in force at that moment: raising `session_max_age_seconds` (7200 s by default) later
-revives no signed-out cookie. The setting is therefore refused above 30 days at
-start-up. Finished rows are removed in bounded batches of 500 after a sign-out has
+revives no cookie that was signed out on this build or a later one. A sign-out made on
+an earlier build (v0.5.1 and before) was remembered only for the maximum age of that
+time plus five minutes and its row may already be gone: do not raise the setting within
+30 days of the upgrade, or rotate `session_secret` with the raise, which signs everyone
+out. The setting is refused above 30 days at start-up. Finished rows are removed in bounded batches of 500 after a sign-out has
 answered; a sign-out never waits for the cleanup
 ([architecture 4.3](../architecture.md#43-loginsession-approach-recommendation-decision)).
 The authenticated generation is also retained in later knowledge/plan transactions;
