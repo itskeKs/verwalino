@@ -52,6 +52,12 @@ class DunningDisplayNames:
     writes for it (`organization_name`). Tenant notices, owner notices of a
     rental or single-owner property and owner notices issued before carry
     neither and render without a creditor row.
+
+    A unit notice whose owners live at different postal addresses carries `address_copies` (#1134), frozen at issue: for
+    each distinct address one dict with `owner_profile_ids`, `person_name` (the owners who live there) and `person_address`.
+    The PDF then holds one copy of the letter per entry, each on a page of its own and with the same level, dates, items and
+    amounts; `person_name` of the names stays the salutation of every copy and names all owners. Without copies (every other
+    notice, and a unit notice whose owners share an address) the PDF is the one letter of `person_name` and `person_address`.
     """
     person_name: str = "---"
     person_address: str = ""
@@ -62,6 +68,7 @@ class DunningDisplayNames:
     bank_iban: str | None = None
     bank_bic: str = ""
     bank_name: str = ""
+    address_copies: list[dict] | None = None
 
 
 _CSS = (Path(__file__).resolve().parent.parent / "templates" / "mahnung.css").read_text(
@@ -225,10 +232,15 @@ def build_dunning_html(
         f"</tr>"
     )
 
-    # Addressee block
-    addressee = _esc(dn.person_name)
-    if dn.person_address:
-        addressee += f"<br/><span class='meta-sub'>{_esc(dn.person_address)}</span>"
+    # Addressee block: the one of the notice, or one for each copy of the letter (#1134).
+    def addressee_of(name: str, address: str) -> str:
+        block = _esc(name)
+        if address:
+            block += f"<br/><span class='meta-sub'>{_esc(address)}</span>"
+        return block
+
+    copies = [(copy["person_name"], copy["person_address"]) for copy in dn.address_copies or ()]
+    addressees = [addressee_of(*copy) for copy in copies] or [addressee_of(dn.person_name, dn.person_address)]
 
     # Tenancy/property identity, frozen at issue time (#331). Absent on
     # previously issued notices, which keep their established rendering.
@@ -280,14 +292,8 @@ def build_dunning_html(
         footer = f'<p class="hint">{interest_hint}</p>'
     else:
         footer = ""
-    return f"""<!DOCTYPE html>
-<html lang="de">
-<head>
-<meta charset="utf-8"/>
-<style>{_CSS}</style>
-</head>
-<body>
-  <h1>{_esc(level_label)}</h1>
+    def letter(addressee: str) -> str:
+        return f"""  <h1>{_esc(level_label)}</h1>
   <div class="subtitle">Ausstellungsdatum: {notice.issue_date.strftime('%d.%m.%Y')}</div>
 
   <table class="meta">
@@ -323,7 +329,23 @@ def build_dunning_html(
 
   {interest_section}
 
-  {footer}
+  {footer}"""
+
+    # One letter as it always was; with several copies each is a block that starts a page of its own.
+    if len(addressees) == 1:
+        body = letter(addressees[0])
+    else:
+        new_page = ' style="break-before: page"'
+        body = "\n".join(f'<div class="letter"{new_page if index else ""}>\n{letter(addressee)}\n</div>'
+                         for index, addressee in enumerate(addressees))
+    return f"""<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8"/>
+<style>{_CSS}</style>
+</head>
+<body>
+{body}
 </body>
 </html>"""
 

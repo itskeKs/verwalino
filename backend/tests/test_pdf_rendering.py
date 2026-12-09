@@ -754,6 +754,61 @@ def test_the_recipient_documents_carry_no_transliterated_spelling(document):
     assert re.findall("|".join(words), text) == []
 
 
+def _dunning_pages(names):
+    """The text of every page of the rendered dunning PDF of the plain notice, whitespace collapsed."""
+    from app.services.dunning_pdf import build_dunning_html
+
+    with pdfplumber.open(BytesIO(render_pdf(build_dunning_html(_plain_notice(), names)))) as pdf:
+        return [" ".join((page.extract_text() or "").split()) for page in pdf.pages]
+
+
+def _copy(name, address, *owners):
+    return {"owner_profile_ids": list(owners), "person_name": name, "person_address": address}
+
+
+@pytest.mark.no_db
+def test_a_notice_with_address_copies_repeats_the_letter_once_per_address_on_a_page_of_its_own():
+    from app.services.dunning_pdf import DunningDisplayNames
+
+    bernd, carla = _copy('Bernd Brandt', 'Dachweg 1, 10115 Berlin', 'a'), _copy('Carla Brandt', 'Anderswo 2, 20095 Hamburg', 'b')
+    first, second = _dunning_pages(DunningDisplayNames(
+        person_name='Bernd Brandt und Carla Brandt', unit_label='2', address_copies=[bernd, carla]))
+    assert 'An Bernd Brandt Dachweg 1, 10115 Berlin' in first and 'Anderswo' not in first
+    assert 'An Carla Brandt Anderswo 2, 20095 Hamburg' in second and 'Dachweg' not in second
+    for letter in (first, second):
+        assert 'Sehr geehrte/r Bernd Brandt und Carla Brandt,' in letter
+        assert 'Mahnstufe 1 (Zahlungserinnerung)' in letter and 'Gesamtbetrag 100,00 EUR' in letter and 'Einheit 2' in letter
+    assert first.replace('An Bernd Brandt Dachweg 1, 10115 Berlin', 'An') == second.replace('An Carla Brandt Anderswo 2, 20095 Hamburg', 'An')
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize('copies', [None, [], [_copy('Bernd Brandt und Carla Brandt', 'Dachweg 1, 10115 Berlin', 'a', 'b')]],
+                         ids=['none', 'empty', 'one'])
+def test_a_notice_without_or_with_one_address_copy_renders_as_it_always_did(copies):
+    from app.services.dunning_pdf import build_dunning_html, DunningDisplayNames
+
+    legacy = build_dunning_html(_plain_notice(), DunningDisplayNames(
+        person_name='Bernd Brandt und Carla Brandt', person_address='Dachweg 1, 10115 Berlin'))
+    assert build_dunning_html(_plain_notice(), DunningDisplayNames(
+        person_name='Bernd Brandt und Carla Brandt', person_address='Dachweg 1, 10115 Berlin', address_copies=copies)) == legacy
+    assert legacy.count('<h1>') == 1 and 'break-before' not in legacy
+
+
+@pytest.mark.no_db
+def test_many_address_copies_each_keep_their_own_escaped_name_and_address_on_their_own_page():
+    from app.services.dunning_pdf import build_dunning_html, DunningDisplayNames
+
+    copies = [_copy(f'Eigentümer {number} & Söhne <GbR>', f'Weg {number} <{number}>, 1{number:04d} Stadt', str(number))
+              for number in range(1, 26)]
+    names = DunningDisplayNames(person_name='alle 25 Eigentümer', address_copies=copies)
+    assert '<GbR>' not in build_dunning_html(_plain_notice(), names)
+    pages = _dunning_pages(names)
+    assert len(pages) == 25
+    for number, page in enumerate(pages, 1):
+        assert f'An Eigentümer {number} & Söhne <GbR> Weg {number} <{number}>' in page
+        assert page.count('Sehr geehrte/r alle 25 Eigentümer,') == 1 and 'Gesamtbetrag 100,00 EUR' in page
+
+
 @pytest.mark.no_db
 def test_owner_dunning_pdf_names_the_community_and_its_representative():
     from app.services.dunning_pdf import DunningDisplayNames

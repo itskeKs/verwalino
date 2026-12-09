@@ -56,7 +56,6 @@ const SHOWN_REFUSALS = [
   "dunning_payments_unknown",
   "dunning_unit_owners_changed",
   "dunning_unit_owners_unknown",
-  "dunning_unit_addresses_differ",
   "dunning_owner_draft_per_owner",
   "SCOPE_ACCOUNT_UNCLASSIFIED",
   "SCOPE_INPUTS_UNCLASSIFIED",
