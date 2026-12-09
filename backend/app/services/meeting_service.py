@@ -17,12 +17,13 @@ is the Verwalter's determination.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.booking_day import booking_date
 from app.models.agenda_item import AgendaItem
 from app.models.audit_event import AuditEvent
 from app.models.owners_meeting import OwnersMeeting
@@ -43,7 +44,7 @@ from app.repositories.resolution_repo import ResolutionRepository
 
 def invitation_short_notice(meeting_date: date) -> bool:
     """Calendar days from export/read date, not a claim about legal delivery."""
-    return (meeting_date - date.today()).days < 21
+    return (meeting_date - booking_date(datetime.now(timezone.utc))).days < 21
 
 
 class MeetingService:
@@ -452,7 +453,7 @@ class MeetingService:
             property_id=meeting.property_id,
             sequence_number=seq,
             resolution_date=meeting.meeting_date,
-            entry_date=date.today(),
+            entry_date=booking_date(datetime.now(timezone.utc)),
             location=meeting.location,
             wording=resolution.wording,  # COPY, immutable
             resolution_id=resolution.id,

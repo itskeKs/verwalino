@@ -74,7 +74,7 @@ class DunningCreateOwner(BaseModel):
     model_config = {"extra": "forbid"}
 
     accounting_scope_id: uuid.UUID | None = None
-    owner_profile_id: str
+    unit_id: str
     period_start: date
     period_end: date
     economic_plan_id: str | None = None
@@ -161,6 +161,11 @@ class DunningOut(BaseModel):
     organization_id: str
     tenant_profile_id: str | None
     owner_profile_id: str | None
+    # The unit an owner notice is made for (#1127); None for a tenant notice and for an owner notice made before it.
+    unit_id: str | None = None
+    # The owners of the unit as the letter names them, „Bernd Brandt und Carla Brandt“: frozen once issued, the owners of
+    # the unit on the items' due days for a draft; None for a tenant notice and a notice that names one owner.
+    addressee: str | None = None
     level: int
     issue_date: date
     due_date: date
@@ -188,6 +193,7 @@ def _to_out(n: DunningNotice) -> DunningOut:
         organization_id=str(n.organization_id),
         tenant_profile_id=str(n.tenant_profile_id) if n.tenant_profile_id else None,
         owner_profile_id=str(n.owner_profile_id) if n.owner_profile_id else None,
+        unit_id=str(n.unit_id) if n.unit_id else None,
         level=n.level,
         issue_date=n.issue_date,
         due_date=n.due_date,
@@ -206,6 +212,14 @@ def _to_out(n: DunningNotice) -> DunningOut:
         issued_by=str(n.issued_by) if n.issued_by else None,
         note=n.note,
     )
+
+
+async def _out(n: DunningNotice, db: AsyncSession, auth: AuthContext) -> DunningOut:
+    """`_to_out` with the addressee of a unit notice, which a draft resolves from the database."""
+    out = _to_out(n)
+    if n.unit_id is not None:
+        out.addressee = await DunningService(db, auth.organization_id, auth.user_id).unit_addressee(n)
+    return out
 
 
 def _dec(value: str, field: str) -> Decimal:
@@ -244,7 +258,7 @@ async def list_dunning_notices(
         )
     else:
         items = await repo.list_all_ordered()
-    return [_to_out(n) for n in items]
+    return [await _out(n, db, auth) for n in items]
 
 
 @router.get("/settings", response_model=DunningSettingsOut)
@@ -301,7 +315,7 @@ async def get_dunning_notice(
     notice = await repo.get_by_id(dunning_id)
     if notice is None:
         raise HTTPException(status_code=404, detail="Dunning notice not found")
-    return _to_out(notice)
+    return await _out(notice, db, auth)
 
 
 # ---------------------------------------------------------------------------
@@ -328,15 +342,15 @@ async def create_dunning_for_tenant(
 
 
 @router.post("/owner", response_model=DunningOut, status_code=201)
-async def create_dunning_for_owner(
+async def create_dunning_for_unit(
     body: DunningCreateOwner,
     auth: AuthContext = Depends(require_write_dep),
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     svc = DunningService(db, auth.organization_id, auth.user_id)
-    notice = await svc.create_dunning_for_owner(
+    notice = await svc.create_dunning_for_unit(
         accounting_scope_id=body.accounting_scope_id,
-        owner_profile_id=uuid.UUID(body.owner_profile_id),
+        unit_id=uuid.UUID(body.unit_id),
         period_start=body.period_start,
         period_end=body.period_end,
         economic_plan_id=uuid.UUID(body.economic_plan_id) if body.economic_plan_id else None,
@@ -344,7 +358,7 @@ async def create_dunning_for_owner(
         grace_days=body.grace_days,
         override_fee=_dec(body.override_fee, "override_fee") if body.override_fee else None,
     )
-    return _to_out(notice)
+    return await _out(notice, db, auth)
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +376,7 @@ async def issue_dunning_notice(
         dunning_id,
         bank_account_id=body.bank_account_id if body is not None else None,
     )
-    return _to_out(notice)
+    return await _out(notice, db, auth)
 
 
 # ---------------------------------------------------------------------------

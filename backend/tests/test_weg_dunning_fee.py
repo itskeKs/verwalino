@@ -132,7 +132,7 @@ async def test_the_free_override_fee_of_an_owner_notice_still_wins_and_names_no_
         await with_levies(api, ids, other)
         await hold(api, ids["property"], (1, "5.00", RESOLVED))
         answer = await api.post("/api/dunning/owner", json={
-            "owner_profile_id": str(ids["owners"][0]), "period_start": LEVY_JUNE[0], "period_end": LEVY_JUNE[1],
+            "unit_id": str(ids["units"][0]), "period_start": LEVY_JUNE[0], "period_end": LEVY_JUNE[1],
             "reference_date": "2026-06-16", "accounting_scope_id": str(ids["scope"]), "override_fee": "4.00"})
         assert answer.status_code == 201, answer.text
         notice = answer.json()

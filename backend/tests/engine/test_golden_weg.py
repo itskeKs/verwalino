@@ -1074,7 +1074,8 @@ def test_refund_only_hausgeld_is_a_negative_payment_not_an_unpaid_zero():
 # ===========================================================================
 # Golden 12: co-owner shares are ratios inside their unit (issue #404)
 #   A co-owner is weighted by mea_share / (sum of the mea_share of the owners
-#   active on the same days); a sole owner weighs 1 whatever mea_share says.
+#   active on the same days); a sole owner weighs 1 whatever mea_share says
+#   (the one place where the share is looked at is the key date, Golden 16, #747).
 #   The unit's ownership timeline is split at every ownership boundary, so a
 #   part-year overlap weights each span by its own days. A calculation is
 #   refused (WegShareSumError) when the active shares of a unit sum to neither
@@ -1207,12 +1208,6 @@ class TestGolden12CoOwnerShares:
         ]))
         assert [o.owner_profile_id for o in r.owners] == [ANNA, BERND, DORA]
         assert _owner_costs(r, ANNA, BERND, DORA) == (Decimal("500.00"), Decimal("350.00"), Decimal("150.00"))
-
-    @pytest.mark.parametrize("share", [None, "0.5", "7", "100", "0", "-1"])
-    def test_a_sole_owner_weighs_one_whatever_the_share_says(self, share):
-        r = compute_weg_jahresabrechnung(_co_owner_scenario(
-            [_whole_year(BERND, "50"), _whole_year(CARLA, "50")], unit1_share=share))
-        assert _owner_costs(r, ANNA, BERND, CARLA) == (Decimal("500.00"), Decimal("250.00"), Decimal("250.00"))
 
     @pytest.mark.parametrize("shares,total", [
         (("0.6", "0.3"), "0.9"),
@@ -2148,3 +2143,189 @@ class TestGolden11PaymentYear:
         frozen = payload["inputs"]["cost_positions"][0]
         assert (frozen["paid_in_period"], frozen["caught_up"], frozen["evidence_dates"]) == ("0.00", "1200.00", ["2024-12-15"])
 
+
+
+# ===========================================================================
+# Golden 16 (#747): ownership rows of a unit, the owners of the key date and their cents.
+#   Since #899 a unit's amount goes to the owners of the unit on the key date (31.12.2025), so a gap
+#   or an overlap inside the year moves no amount and several rows of one owner are never rounded one
+#   by one: the unit's amount is split once among the owners of that day, cents by largest remainder
+#   (ADR-0005) in the order of the cover (start, owner id). The owner decision of #747 (option B): the
+#   statement refuses only a unit whose ONE owner on the key date has a stored MEA-Anteil that is
+#   neither empty, 1 nor 100; a sole owner of any other span weighs 1 whatever the share says.
+#   All values by hand, cost 1,000.00 by MEA unless stated.
+# ===========================================================================
+def _rows_scenario(meas, rows, *, cost="1000.00"):
+    """Units 1, 2, ... with the MEA of `meas`; `rows` are (unit number, owner, share, valid from, valid to).
+
+    One cost by MEA over the whole year; every owner of a unit on the key date bears its share of it.
+    """
+    units = tuple(UnitInput(id=_U(10 + i), number=str(i + 1), usage_type="WOHNUNG", mea=Decimal(m))
+                  for i, m in enumerate(meas))
+    owners = tuple(OwnerPeriodInput(unit_id=_U(10 + int(number) - 1), owner_profile_id=owner, valid_from=start,
+                                    valid_to=end, mea_share=None if share is None else Decimal(share))
+                   for number, owner, share, start, end in rows)
+    return WegSettlementInput(
+        period_start=YEAR_START, period_end=YEAR_END,
+        property=PropertyInput(id=_U(1), name="WEG", management_type="WEG"),
+        units=units, owner_periods=owners, plan_advances=(),
+        cost_positions=(WegCostPositionInput(
+            cost_entry_id=_U(50), category_id=_U(99), category_code="GRUNDSTEUER", label="Grundsteuer",
+            gross_amount=Decimal(cost), service_period_from=YEAR_START, service_period_to=YEAR_END,
+            owner_distribution_key="MEA", cost_group="UMLAGEFAEHIG"),),
+    )
+
+
+EVER = date(2000, 1, 1)
+
+
+class TestGolden16OwnershipRows:
+    # ----- a gap in the co-owner list (issue case 1) -----------------------------------------------------
+    def test_a_gap_inside_the_year_changes_no_amount(self):
+        # Unit 2 (500 of 1000 MEA): Bernd 50 until 30.06., Dora 50 from 01.08., Carla 50 all year. In July Carla is
+        # the only owner and weighs 1 (a sole owner is not sum-checked there); on 31.12. Carla and Dora own the unit
+        # 50 / 50: 250.00 each. Anna owns unit 1 alone: 500.00. Bernd left in June and bears nothing.
+        r = compute_weg_jahresabrechnung(_rows_scenario(("500", "500"), [
+            ("1", ANNA, None, EVER, None),
+            ("2", BERND, "50", EVER, date(2025, 6, 30)),
+            ("2", CARLA, "50", EVER, None),
+            ("2", DORA, "50", date(2025, 8, 1), None),
+        ]))
+        assert [o.owner_profile_id for o in r.owners] == [ANNA, CARLA, DORA]
+        assert _owner_costs(r, ANNA, CARLA, DORA) == (Decimal("500.00"), Decimal("250.00"), Decimal("250.00"))
+        assert r.cost_total == Decimal("1000.00")
+
+    def test_a_gap_that_reaches_the_key_date_refuses_naming_unit_owner_and_period(self):
+        # Dora's row ends 30.11., Carla alone keeps her stored 50: from 01.12. to the key date she would bear all of
+        # unit 2, 500.00 instead of the 250.00 of the same unit with Dora. The data is a co-owner list with a gap or a
+        # buy-out with a stale share; either way the amount is not decided by the engine.
+        with pytest.raises(weg_engine.WegSoleOwnerShareError) as caught:
+            compute_weg_jahresabrechnung(_rows_scenario(("500", "500"), [
+                ("1", ANNA, None, EVER, None),
+                ("2", CARLA, "50", EVER, None),
+                ("2", DORA, "50", EVER, date(2025, 11, 30)),
+            ]))
+        exc = caught.value
+        assert isinstance(exc, WegValidationError)
+        assert (exc.unit_id, exc.unit_number, exc.owner_profile_id) == (_U(11), "2", CARLA)
+        assert (exc.span_start, exc.span_end, exc.mea_share) == (date(2025, 12, 1), YEAR_END, Decimal("50"))
+
+    @pytest.mark.parametrize("share", ["0.5", "7", "50", "0", "-1", "99.999999", "100.000001", "1.000001", "1000"])
+    def test_a_sole_owner_on_the_key_date_with_a_share_other_than_empty_one_or_hundred_is_refused(self, share):
+        with pytest.raises(weg_engine.WegSoleOwnerShareError) as caught:
+            compute_weg_jahresabrechnung(_co_owner_scenario(
+                [_whole_year(BERND, "50"), _whole_year(CARLA, "50")], unit1_share=share))
+        exc = caught.value
+        assert (exc.unit_number, exc.owner_profile_id, exc.mea_share) == ("1", ANNA, Decimal(share))
+        assert (exc.span_start, exc.span_end) == (YEAR_START, YEAR_END)
+
+    @pytest.mark.parametrize("share", [None, "1", "100", "1.000000", "100.000000"])
+    def test_a_sole_owner_on_the_key_date_with_an_empty_one_or_hundred_share_bears_the_whole_unit(self, share):
+        r = compute_weg_jahresabrechnung(_co_owner_scenario(
+            [_whole_year(BERND, "50"), _whole_year(CARLA, "50")], unit1_share=share))
+        assert _owner_costs(r, ANNA, BERND, CARLA) == (Decimal("500.00"), Decimal("250.00"), Decimal("250.00"))
+
+    def test_a_sole_owner_with_a_stale_share_before_the_key_date_weighs_one_and_is_not_refused(self):
+        # Anna holds the unit alone with a stored 0.5 until 30.06.; Bernd, sole from 01.07., has no share: the owner
+        # of the key date carries the unit, the earlier span is not checked (owner decision on #747: only the span
+        # that contains the key date).
+        r = compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+            ("1", ANNA, "0.5", EVER, date(2025, 6, 30)),
+            ("1", BERND, None, date(2025, 7, 1), None),
+        ]))
+        assert [o.owner_profile_id for o in r.owners] == [BERND]
+        assert _owner_costs(r, BERND) == (Decimal("1000.00"),)
+
+    def test_a_sole_owner_who_takes_over_on_the_key_date_is_checked_and_the_seller_is_not(self):
+        # Anna (stale 50) until 30.12.; Bernd from 31.12., the key date: his share decides, hers is not looked at.
+        ok = compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+            ("1", ANNA, "50", EVER, date(2025, 12, 30)), ("1", BERND, "100", date(2025, 12, 31), None)]))
+        assert [o.owner_profile_id for o in ok.owners] == [BERND]
+        assert _owner_costs(ok, BERND) == (Decimal("1000.00"),)
+        with pytest.raises(weg_engine.WegSoleOwnerShareError) as caught:
+            compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+                ("1", ANNA, None, EVER, date(2025, 12, 30)), ("1", BERND, "50", date(2025, 12, 31), None)]))
+        exc = caught.value
+        assert (exc.owner_profile_id, exc.span_start, exc.span_end) == (BERND, YEAR_END, YEAR_END)
+
+    def test_a_seller_with_a_stale_share_who_owns_until_the_key_date_is_refused(self):
+        # The row ends on 31.12. itself: Anna is the owner of the key date, and her 50 is stale.
+        with pytest.raises(weg_engine.WegSoleOwnerShareError) as caught:
+            compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+                ("1", ANNA, "50", EVER, YEAR_END), ("1", BERND, None, date(2026, 1, 1), None)]))
+        assert caught.value.owner_profile_id == ANNA
+
+    def test_two_co_owners_on_the_key_date_are_no_sole_owner_whatever_share_a_former_sole_owner_had(self):
+        # Anna alone with a stored 7 until 31.03.; Bernd 0.6 and Carla 0.4 from 01.04.: 600.00 / 400.00.
+        r = compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+            ("1", ANNA, "7", EVER, date(2025, 3, 31)),
+            ("1", BERND, "0.6", date(2025, 4, 1), None), ("1", CARLA, "0.4", date(2025, 4, 1), None)]))
+        assert _owner_costs(r, BERND, CARLA) == (Decimal("600.00"), Decimal("400.00"))
+
+    # ----- two overlapping rows of the same owner (issue case 2) ---------------------------------------
+    @pytest.mark.parametrize("first,second", [(None, None), ("1", "1"), ("0.5", "0.5"), ("100", None)])
+    def test_two_overlapping_rows_of_the_same_owner_are_refused_as_an_overlap_not_as_a_co_ownership(self, first, second):
+        with pytest.raises(weg_engine.WegOwnerOverlapError) as caught:
+            compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+                ("1", ANNA, first, EVER, None), ("1", ANNA, second, date(2025, 3, 1), date(2025, 9, 30))]))
+        exc = caught.value
+        assert isinstance(exc, WegValidationError) and not isinstance(exc, weg_engine.WegShareSumError)
+        assert (exc.unit_id, exc.unit_number, exc.owner_profile_id) == (_U(10), "1", ANNA)
+        assert (exc.period_start, exc.period_end) == (date(2025, 3, 1), date(2025, 9, 30))
+        assert "mea_share" not in str(exc) and "Co-ownership" not in str(exc)
+
+    def test_an_overlap_of_one_owner_is_refused_while_other_co_owners_are_active_too(self):
+        with pytest.raises(weg_engine.WegOwnerOverlapError) as caught:
+            compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+                ("1", ANNA, "0.5", EVER, None), ("1", BERND, "0.5", EVER, None),
+                ("1", BERND, "0.1", date(2025, 6, 1), date(2025, 6, 30))]))
+        exc = caught.value
+        assert (exc.owner_profile_id, exc.period_start, exc.period_end) == (BERND, date(2025, 6, 1), date(2025, 6, 30))
+
+    def test_consecutive_rows_of_the_same_owner_are_no_overlap(self):
+        r = compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+            ("1", ANNA, None, EVER, date(2025, 6, 30)), ("1", ANNA, None, date(2025, 7, 1), None)]))
+        assert _owner_costs(r, ANNA) == (Decimal("1000.00"),)
+
+    # ----- several rows of one owner, rounded once per owner (issue case 3) -------------------------
+    def test_an_owner_with_several_rows_is_charged_the_share_of_the_key_date_not_a_sum_of_rounded_rows(self):
+        # Anna 0.7 / Bernd 0.3 until 30.06., then Anna 30 / Bernd 70 from 01.07. (each owner holds two rows).
+        # By days Anna's exact amount was 1,000.00 * (181 * 0.7 + 184 * 0.3) / 365 = 498.356 and Bernd's 501.644;
+        # since #899 the unit goes to the owners of 31.12.: 30 / 70 of 1,000.00 = 300.00 / 700.00, one split, no
+        # rounding per row.
+        r = compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+            ("1", ANNA, "0.7", EVER, date(2025, 6, 30)), ("1", BERND, "0.3", EVER, date(2025, 6, 30)),
+            ("1", ANNA, "30", date(2025, 7, 1), None), ("1", BERND, "70", date(2025, 7, 1), None)]))
+        assert _owner_costs(r, ANNA, BERND) == (Decimal("300.00"), Decimal("700.00"))
+        assert r.cost_total == Decimal("1000.00")
+        assert [(x.owner_profile_id, x.amount) for x in r.units[0].recipients] == [
+            (ANNA, Decimal("300.00")), (BERND, Decimal("700.00"))]
+
+    def test_the_cent_of_a_split_goes_to_the_larger_remainder_once_per_owner(self):
+        # 1,000.01 by 30 / 70: exact 300.003 and 700.007 -> 300.00 + 700.00, the cent to the larger remainder (Bernd).
+        r = compute_weg_jahresabrechnung(_rows_scenario(("1000",), [
+            ("1", ANNA, "0.7", EVER, date(2025, 6, 30)), ("1", BERND, "0.3", EVER, date(2025, 6, 30)),
+            ("1", ANNA, "30", date(2025, 7, 1), None), ("1", BERND, "70", date(2025, 7, 1), None)],
+            cost="1000.01"))
+        assert _owner_costs(r, ANNA, BERND) == (Decimal("300.00"), Decimal("700.01"))
+        assert r.cost_total == Decimal("1000.01")
+
+    @pytest.mark.parametrize("cost,units,anna,bernd", [
+        # Units 3 / 3 / 4 of 10 MEA: 100.01 -> 30.003 / 30.003 / 40.004 -> 30.00 / 30.00 / 40.01 (the cent to the
+        # larger remainder, unit 3). Unit 3 is owned by Anna and Bernd 50 / 50: 20.005 each -> 20.00 + 20.00 and
+        # the cent to Anna (equal remainders: the first of the cover, Anna 21 before Bernd 22).
+        # Anna: unit 1 30.00 + 20.01 = 50.01; Bernd: unit 2 30.00 + 20.00 = 50.00; together 100.01.
+        ("100.01", ("30.00", "30.00", "40.01"), "50.01", "50.00"),
+        # The credit mirrors it (floor toward minus infinity, ADR-0005): -100.01 -> -30.00 / -30.00 / -40.01;
+        # unit 3: -20.005 each -> -20.01 + -20.01 and the cent back to Anna: -20.00 / -20.01.
+        # Anna -30.00 + -20.00 = -50.00; Bernd -30.00 + -20.01 = -50.01; together -100.01.
+        ("-100.01", ("-30.00", "-30.00", "-40.01"), "-50.00", "-50.01"),
+    ])
+    def test_owners_of_several_units_and_credits_add_up_to_the_position_to_the_cent(self, cost, units, anna, bernd):
+        r = compute_weg_jahresabrechnung(_rows_scenario(("3", "3", "4"), [
+            ("1", ANNA, None, EVER, None), ("2", BERND, None, EVER, None),
+            ("3", ANNA, "50", EVER, None), ("3", BERND, "50", EVER, None)], cost=cost))
+        assert _owner_costs(r, ANNA, BERND) == (Decimal(anna), Decimal(bernd))
+        assert [u.cost_total for u in r.units] == [Decimal(u) for u in units]
+        assert r.cost_total == Decimal(cost)
+        assert sum(_owner_costs(r, ANNA, BERND), Decimal("0.00")) == Decimal(cost)

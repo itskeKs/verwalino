@@ -220,6 +220,7 @@ def pytest_collection_modifyitems(config, items):
                     "advance_credit_history.feature": "needs the in-process app to freeze a statement as older releases did",
                     "organization_deletion.feature": "needs direct database fixtures and the in-process deletion CLI",
                     "organization_export_import.feature": "needs direct database fixtures and in-process archive storage",
+                    "payment_reversal_retention.feature": "sets the in-process clock of the booking service",
                     "bank_cost_correction.feature": "needs local reviewed intake and its document store",
                     "password_reset.feature": "needs the Mailpit test mailbox",
                     "user_invitation.feature": "needs the Mailpit test mailbox and the local app's public host",

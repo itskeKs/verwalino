@@ -30,25 +30,27 @@ async def create_and_open(browser, kind):
     return notice
 
 
-@when("the manager creates Karl's and Lena's notices for the 2026 plan as of 15 January 2027")
+@when("the manager creates one notice of unit 2 for Karl's months and one for Lena's months of the 2026 plan as of 15 January 2027")
 def create_dated_owner_drafts(browser_world, dated_owners):
     b, w = browser_world, dated_owners
 
     async def create_both():
         notices = []
-        for owner, months in [(w['owners'][1], list(range(1, 7))), (w['buyer'], list(range(7, 13)))]:
+        # One notice per group of owners of unit 2: Karl's first half year, Lena's second one (#1127).
+        for months, (start, end) in [(list(range(1, 7)), ('2026-01-01', '2026-06-30')),
+                                     (list(range(7, 13)), ('2026-07-01', '2026-12-31'))]:
             await b.visit('/mahnungen')
             await button(b.page, '+ Neue Mahnung').click()
             await field(b.page, 'Empfängertyp *').select_option('owner')
-            await b.select('Eigentümer *', owner)
             await b.select('WEG-Objekt *', w['property'])
+            await b.select('Einheit *', w['units'][1])
             await b.select('Wirtschaftsplan', w['plan'])
-            for label, value in [('Zeitraum von *', '2026-01-01'), ('Zeitraum bis *', '2026-12-31'), ('Stichtag', '2027-01-15')]:
+            for label, value in [('Zeitraum von *', start), ('Zeitraum bis *', end), ('Stichtag', '2027-01-15')]:
                 await field(b.page, label).fill(value)
             await b.page.get_by_label('Abrechnungskreis suchen', exact=True).fill('WEG Gartenstraße')
             await b.select('Abrechnungskreis', w['scope'])
             notice = await create_and_open(b, 'owner')
-            assert notice['owner_profile_id'] == owner
+            assert notice['unit_id'] == w['units'][1]
             assert notice['principal_amount'] == '2400.00'
             assert [row['period_month'] for row in notice['included_items']] == months
             for width in (1280, 360):
@@ -69,9 +71,12 @@ def create_dated_owner_drafts(browser_world, dated_owners):
 def dated_drafts_without_duplicates(world, dated_owners):
     w = dated_owners
     for notice in w['drafts']:
-        rows = world.act('GET', '/api/dunning', params={'owner_profile_id': notice['owner_profile_id']})
+        rows = world.act('GET', '/api/dunning')
         assert rows.status_code == 200, rows.text
-        assert [row['id'] for row in rows.json()] == [notice['id']]
+        assert [row['id'] for row in rows.json() if row['unit_id'] == notice['unit_id'] and row['id'] == notice['id']] == [notice['id']]
+    assert len({notice['id'] for notice in w['drafts']}) == 2
+    listed = world.act('GET', '/api/dunning').json()
+    assert sorted(row['addressee'] for row in listed if row['unit_id'] == w['units'][1]) == ['Karl Weiß', 'Lena Roth']
 
 
 @given("Anna Berg's 2026 plan charges 600 EUR in July due on 3 July", target_fixture='july_plan')
@@ -83,7 +88,7 @@ def july_plan(world, seed_data):
 def submit_early_owner_notice(browser_world, july_plan, width):
     b, w = browser_world, july_plan
     w['selections'] = {
-        'Eigentümer *': w['owners'][0], 'WEG-Objekt *': w['property'], 'Wirtschaftsplan': w['plan'],
+        'WEG-Objekt *': w['property'], 'Einheit *': w['units'][0], 'Wirtschaftsplan': w['plan'],
         'Zeitraum von *': '2026-07-01', 'Zeitraum bis *': '2026-07-31', 'Stichtag': '2026-07-02',
     }
 
@@ -93,7 +98,7 @@ def submit_early_owner_notice(browser_world, july_plan, width):
         await button(b.page, '+ Neue Mahnung').click()
         await field(b.page, 'Empfängertyp *').select_option('owner')
         for label, value in w['selections'].items():
-            if label in {'Eigentümer *', 'WEG-Objekt *', 'Wirtschaftsplan'}:
+            if label in {'Einheit *', 'WEG-Objekt *', 'Wirtschaftsplan'}:
                 await b.select(label, value)
             else:
                 await field(b.page, label).fill(value)
@@ -118,11 +123,11 @@ def early_owner_notice_is_refused(browser_world, world, july_plan):
         await expect(b.page.get_by_role('combobox', name='Abrechnungskreis', exact=True)).to_have_value(w['scope'])
         for label, value in w['selections'].items():
             control = (b.page.get_by_role('combobox', name=label, exact=True)
-                       if label in {'Eigentümer *', 'WEG-Objekt *', 'Wirtschaftsplan'} else field(b.page, label))
+                       if label in {'Einheit *', 'WEG-Objekt *', 'Wirtschaftsplan'} else field(b.page, label))
             await expect(control).to_have_value(value)
 
-    rows = world.act('GET', '/api/dunning', params={'owner_profile_id': w['owners'][0]})
-    assert rows.status_code == 200 and rows.json() == [], rows.text
+    rows = world.act('GET', '/api/dunning')
+    assert rows.status_code == 200 and [row for row in rows.json() if row['unit_id'] == w['units'][0]] == [], rows.text
     b.run(check_form())
 
 
@@ -141,8 +146,8 @@ def retry_owner_notice(browser_world, july_plan):
 def july_owner_draft_is_correct(browser_world, world, july_plan):
     notice = july_plan['draft']
     browser_world.run(browser_world.row('Hauptforderung (Rückstand)', '600,00 €'))
-    rows = world.act('GET', '/api/dunning', params={'owner_profile_id': july_plan['owners'][0]})
-    assert rows.status_code == 200 and [row['id'] for row in rows.json()] == [notice['id']], rows.text
+    rows = world.act('GET', '/api/dunning')
+    assert rows.status_code == 200 and [row['id'] for row in rows.json() if row['unit_id'] == july_plan['units'][0]] == [notice['id']], rows.text
     draft = world.act('GET', f"/api/dunning/{notice['id']}")
     assert draft.status_code == 200, draft.text
     saved = draft.json()
@@ -315,8 +320,8 @@ async def zero_fee_owner(browser_world, july_plan, fee, width, tmp_path):
     b, w = browser_world, july_plan
     await open_fee_form(b, width)
     await field(b.page, "Empfängertyp *").select_option("owner")
-    await b.select("Eigentümer *", w["owners"][0])
     await b.select("WEG-Objekt *", w["property"])
+    await b.select("Einheit *", w["units"][0])
     await b.select("Wirtschaftsplan", w["plan"])
     for label, value in [("Zeitraum von *", "2026-07-01"), ("Zeitraum bis *", "2026-07-31"), ("Stichtag", "2026-07-04")]:
         await field(b.page, label).fill(value)

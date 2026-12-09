@@ -169,6 +169,20 @@ def test_an_owner_notice_needs_its_context_when_a_classified_property_concerns_i
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize('rows,named', [
+    # The unit's property is classified by a binding or by a special levy: the notice belongs to a scope.
+    ({**BOUND, 'unit': [{'id': UNIT, 'property_id': PROPERTY}]}, True),
+    ({**LEVIED, 'unit': [{'id': UNIT, 'property_id': PROPERTY}]}, True),
+    # Another property is classified, or none is: the notice is legacy-clear, as the database decides it (#1127).
+    ({**BOUND, 'unit': [{'id': UNIT, 'property_id': OTHER}]}, False),
+    ({'unit': [{'id': UNIT, 'property_id': PROPERTY}]}, False),
+])
+def test_a_unit_notice_needs_its_context_when_the_property_of_its_unit_is_classified(rows, named):
+    notice = {'tenant_profile_id': None, 'owner_profile_id': None, 'unit_id': UNIT}
+    assert notices_without_context(archive(notice=notice, **rows)) == ([NOTICE] if named else [])
+
+
+@pytest.mark.no_db
 def test_a_notice_with_its_context_row_is_never_named():
     rows = {**BOUND, **TENANT_HOME, 'dunning_scope_context': [{'dunning_notice_id': NOTICE, 'scope_id': 's'}]}
     assert notices_without_context(archive(**rows)) == []

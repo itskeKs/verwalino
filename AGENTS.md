@@ -190,6 +190,9 @@ Report cleanup in one line in the status/report, never in a repository file.
   finding first fails as a step there, then gets fixed. Expected values come from the domain,
   never from the implementation.
 - Run tests selectively, `make lint` before every push, and `make test` before a merge.
+  A direct pytest run takes `/tmp/verwalino-testdb.lock` with `scripts/testdb-lock.sh` in its own
+  subshell ([CONTRIBUTING.md](CONTRIBUTING.md#running-the-tests)); one that selects any test not marked
+  `no_db` refuses to start without it, before the session set-up migrates and resets the shared database.
 
 ## Gates
 
@@ -269,8 +272,11 @@ gate and the merge itself, and never longer than twice the duration of the whole
 than 30 minutes, is a crash remnant; it is removed atomically (`mv` to a private name, check
 `info`, then `rm -r`). `scripts/merge-pr.sh` takes and releases this lock for its run and removes
 no remnant. An acceptance run on a shared environment holds
-`/tmp/hausverwaltung-acceptance.lock` under the same rules. All sessions of a project run on one
-machine, because these locks and the worktree claims only work there. A maintainer session's
+`/tmp/hausverwaltung-acceptance.lock` and `/tmp/verwalino-testdb.lock` for as long as its instance
+runs, often hours: neither has an age after which it is a crash remnant. Only the session that started
+the instance ends it, with `scripts/acceptance-env.sh stop` (non-zero when there is no lock to act on);
+another session never removes either lock and reports a lock whose app is gone to the owner. All
+sessions of a project run on one machine, because these locks and the worktree claims only work there. A maintainer session's
 review worktree is detached on `origin/<branch>`, because the issue worktree holds the branch.
 
 ## Databases and containers

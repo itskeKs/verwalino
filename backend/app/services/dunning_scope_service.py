@@ -1,4 +1,5 @@
 """Exact provenance and live capabilities for dunning effects."""
+import json
 import uuid
 
 from fastapi import HTTPException
@@ -17,21 +18,27 @@ class DunningScopeService:
         self.financial = FinancialScopeService(session, org_id, user_id)
         self.auth = AuthorizationService(session, AuthContext(user_id, org_id, 'live database role required'))
 
-    async def prepare(self, scope_id, scope_type, period_start, period_end, *, lease_id=None, owner_id=None):
-        """A notice that concerns exactly one lease or one owner names it, like the statement it is built from."""
+    async def prepare(self, scope_id, scope_type, period_start, period_end, *, lease_id=None, owner_id=None, property_id=None):
+        """A notice that concerns exactly one lease, one owner or one unit's property names it, like the statement it is built from."""
         sphere = await self.financial.select_report_scope(scope_id, scope_type=scope_type,
-            period_start=period_start, period_end=period_end, lease_id=lease_id, owner_id=owner_id)
+            period_start=period_start, period_end=period_end, lease_id=lease_id, owner_id=owner_id, property_id=property_id)
         if sphere is not None:
             await self.auth.require(sphere.id, ScopeCapability.PREPARE)
-        if not await self.session.scalar(text("SELECT report_scope_source_access(:org,:scope,'prepare',:lease,:owner)"),
+        if not await self.session.scalar(text("SELECT report_scope_source_access(:org,:scope,'prepare',:lease,:owner,:property)"),
                 {'org': self.org_id, 'scope': sphere.id if sphere is not None else None,
-                 'lease': lease_id, 'owner': owner_id}):
+                 'lease': lease_id, 'owner': owner_id, 'property': property_id}):
             raise HTTPException(404, 'Complete dunning sources not accessible')
         return sphere
 
-    async def history(self, *, tenant_id=None, owner_id=None):
-        if not await self.session.scalar(text('SELECT dunning_history_complete(:org,:tenant,:owner)'),
-                {'org': self.org_id, 'tenant': tenant_id, 'owner': owner_id}):
+    async def history(self, *, tenant_id=None, owner_id=None, unit_id=None, owner_ids=()):
+        """The history a level counts is complete: the notices of the tenant or owner, or of the unit and the owners of its group."""
+        if unit_id is not None:
+            complete = await self.session.scalar(text('SELECT dunning_unit_history_complete(:org,:unit,CAST(:owners AS uuid[]))'),
+                {'org': self.org_id, 'unit': unit_id, 'owners': list(owner_ids)})
+        else:
+            complete = await self.session.scalar(text('SELECT dunning_history_complete(:org,:tenant,:owner)'),
+                {'org': self.org_id, 'tenant': tenant_id, 'owner': owner_id})
+        if not complete:
             raise HTTPException(409, 'Review unclassified dunning history before calculating an escalation level')
 
     async def attach(self, notice, sphere, period_start, period_end, *, lease_id=None, plan_id=None, levy_ids=()):
@@ -53,8 +60,11 @@ class DunningScopeService:
         if not await self.session.scalar(text('SELECT dunning_source_access(:org,:notice,:capability)'),
                 {'org': self.org_id, 'notice': notice.id, 'capability': contact_capability}):
             raise HTTPException(404, 'Dunning property sources not accessible')
-        if not await self.session.scalar(text('SELECT dunning_contact_access(:org,:tenant,:owner,:capability)'),
-                {'org':self.org_id, 'tenant':notice.tenant_profile_id, 'owner':notice.owner_profile_id, 'capability':contact_capability}):
+        if not await self.session.scalar(text(
+                'SELECT dunning_notice_contact_access(:org,:tenant,:owner,:unit,:status,CAST(:frozen AS jsonb),CAST(:items AS jsonb),:capability)'),
+                {'org': self.org_id, 'tenant': notice.tenant_profile_id, 'owner': notice.owner_profile_id, 'unit': notice.unit_id,
+                 'status': notice.status, 'frozen': json.dumps(notice.frozen_display_names),
+                 'items': json.dumps(notice.included_items), 'capability': contact_capability}):
             raise HTTPException(404, 'Dunning recipient source not accessible')
         if not await self.session.scalar(text('SELECT dunning_scope_access(:org,:notice,:capability)'),
                 {'org': self.org_id, 'notice': notice.id, 'capability': capability.value}):

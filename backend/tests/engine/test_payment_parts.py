@@ -428,3 +428,118 @@ def test_a_statement_that_froze_its_parts_is_read_through_its_record_and_not_thr
     reader = placement([y25, y26], rows)
     assert Placement.froze_parts(y26)
     assert reader.unit_parts(OWNER, reader.unit_of(q), [y25, y26]) == (Z, Z, Z)        # 1.000 - 1.000 each of paid and out
+
+
+# ------------------------------------------------------------------------------------- a record without entries froze nothing
+def _of_main(entries, ledger, *, paid=Z):
+    """A statement of 2026 by the engine of `main` (m4.18.0, the record has an `out` only where it was frozen)."""
+    return Statement(*Y26, when("2026-12-20"), "m4.18.0", paid={OWNER: paid}, plan_soll={OWNER: D("12000.00")}, id=uuid.uuid4(),
+                     chain=uuid.uuid4(), entries=entries, unit_owners={OWNER: True}, ledger=ledger)
+
+
+def _held(movement, out, cash="-1000.00", role=TAKEN_BACK):
+    return RecordEntry(OWNER, movement.id, movement.payment_type, role, D(cash), D(cash), Z, None if out is None else D(out))
+
+
+def _records_of_2026(q, other):
+    """The records that 2026 may hold of the Storno `q` and of the late booking `other` (300,00): none at all (an older engine),
+    none yet (no entries), every entry with its `out` frozen (0,00 is a frozen `out`), and one entry that froze none."""
+    taken, rest = _held(q, "-1000.00"), _held(other, None, "300.00", "received")
+    return {"older engine": None, "no entries": (), "all frozen": (taken,), "mixed": (taken, rest)}
+
+
+@pytest.mark.parametrize("kind,froze", [("older engine", False), ("no entries", False), ("all frozen", True), ("mixed", False)])
+def test_a_statement_froze_its_parts_only_where_it_holds_entries_and_each_of_them_carries_its_out(kind, froze):
+    rows, _, y26, q, other = _late_row_world(listed_extra=True)
+    assert Placement.froze_parts(_of_main(_records_of_2026(q, other)[kind], y26.ledger)) is froze
+
+
+def test_an_out_of_zero_is_frozen_and_an_empty_list_is_no_record_of_one():
+    rows, _, y26, q, other = _late_row_world()
+    assert Placement.froze_parts(_of_main([_held(q, "0.00")], y26.ledger)) is True
+    assert Placement.froze_parts(_of_main([], y26.ledger)) is False
+
+
+@pytest.mark.parametrize("kind", ["older engine", "no entries", "mixed"])
+def test_a_late_row_of_several_units_is_read_for_every_statement_that_froze_no_parts_and_refuses_the_pin(kind):
+    # 2025 holds the share (paid 1.000, out 1.000), its Storno q is booked in 2026 and 2026's ledger books one late split row of
+    # -1.000 for q and the late Hausgeld payment `other` together (a row of two units: what it took out of the reserve cannot be
+    # told to either). 2026 holds no part of the unit of q that is frozen, so its row is read, cannot be attributed, and a pin of
+    # the unit refuses naming 2026 (before the fix the row of a record without entries was not read and the pin gave 1.000/1.000)
+    rows, y25, y26, q, other = _late_row_world(listed_extra=True)
+    held = _of_main(_records_of_2026(q, other)[kind], y26.ledger)
+    reader = placement([y25, held], rows)
+    with pytest.raises(Exception) as unknown:
+        reader.unit_parts(OWNER, reader.unit_of(q), [y25, held])
+    assert unknown.value.refusal.reason == ROW and unknown.value.refusal.statement is held
+
+
+def test_a_late_row_of_several_units_is_not_read_for_a_statement_that_froze_the_out_of_every_entry():
+    rows, y25, y26, q, other = _late_row_world(listed_extra=True)
+    held = _of_main(_records_of_2026(q, other)["all frozen"], y26.ledger)
+    reader = placement([y25, held], rows)
+    # the take-back itself carries the out it mirrors: 1.000 - 1.000 each of paid and out, and no row is attributed to anything
+    assert reader.unit_parts(OWNER, reader.unit_of(q), [y25, held]) == (Z, Z, Z)
+
+
+def test_a_late_row_of_exactly_one_unit_moves_no_figure_when_the_record_has_no_entries():
+    # By hand, over three years: 2025 took 1.000 out of the reserve for the share, 2026's late row put 1.000 back (-1.000), and 2027
+    # takes the Storno back (out -1.000) while its counter-entry books the row's 1.000 out again: 1.000 - 1.000 - 1.000 + 1.000 = 0
+    # is what the reserve holds of the share, whether 2026 froze nothing (no entries) or never had a record. The row belongs to
+    # the unit alone and 2026 holds none of it, so it is not part of the unit's out (not anchored) in either reading.
+    rows, y25, y26, q, _ = _late_row_world()
+    for entries in ((), None):
+        held = _of_main(entries, y26.ledger)
+        reader = placement([y25, held], rows)
+        assert reader.unit_parts(OWNER, reader.unit_of(q), [y25, held]) == (D("1000.00"), Z, D("1000.00"))
+        assert [row[:3] for row in reader.late_attribution(held)] == [(OWNER, frozenset({q.id}), D("-1000.00"))]
+        record = build_payment_record(rows + [pay("2027-03-01", "2027-03-01", amount="12000.00")], *Y27, statements=[y25, held],
+                                      plan_soll={OWNER: D("12000.00")}, unit_owners={OWNER: True})
+        assert [(e.role, str(e.cash), str(e.paid), str(e.out)) for e in record.entries if e.type == RN] == [
+            (TAKEN_BACK, "-1000.00", "-1000.00", "-1000.00")]
+        assert [counter[3] for counter in record.counters] == [D("-1000.00")]
+        assert D("1000.00") + D("-1000.00") + D("-1000.00") - record.counters[0][3] == 0
+
+
+def _share_beside_a_record_of_2025(kind):
+    """2025 (m4.18.0) books a split of 1.000,00 for a Rücklagenanteil of 1.000,00 (its ledger lists the share, `lam`) that its
+    record does not hold; the record is `kind`: none at all, no entries, or one Hausgeld payment of 2025 (11.000,00) with its `out`
+    frozen. 2026 holds a Hausgeld payment of 11.000,00 (Soll 12.000,00) and carries the share."""
+    share, hausgeld = pay("2025-11-20", "2025-11-20", kind=RN, amount="1000.00"), pay("2026-03-01", "2026-03-01", amount="11000.00")
+    early = pay("2025-06-01", "2025-06-01", amount="11000.00")
+    entries = {"older engine": None, "no entries": (), "all frozen": (_held(early, "0.00", "11000.00", RECEIVED),)}[kind]
+    older = Statement(*Y25, when("2026-01-20"), "m4.18.0", paid={OWNER: Z}, plan_soll={OWNER: D("12000.00")}, id=uuid.uuid4(),
+                      chain=uuid.uuid4(), entries=entries, unit_owners={OWNER: True},
+                      ledger=Ledger(split={OWNER: D("1000.00")}, lam={share.id: D("1000.00")}))
+    return older, lambda: build_payment_record(
+        [early, share, hausgeld], *Y26, statements=[older], plan_soll={OWNER: D("12000.00")}, unit_owners={OWNER: True},
+        lam={hausgeld.id: D("1100.00")}, planned={OWNER: D("1200.00")})
+
+
+@pytest.mark.parametrize("kind", ["no entries", "older engine"])
+def test_a_share_that_a_statement_without_frozen_parts_booked_a_split_for_is_not_carried_a_second_time(kind):
+    # By hand: the Hausgeld of 11.000,00 leaves 1.000,00 of the Soll, so the carried share is covered in full (paid 1.000,00) and
+    # leaves 1.000,00 + 1.100,00 (the reserve part of the Hausgeld) - 1.200,00 (planned) = 900,00 of the reserve. 2025's ledger took
+    # 1.000,00 out of it for the same share already, so 1.900,00 would leave for a share of 1.000,00 (before the fix, when 2025's
+    # record without entries counted as frozen and its split was not read). 2025's split cannot be read for the owner (its record
+    # holds nothing of the share, the rule gives 0,00 for the 1.000,00 booked), so 2026 refuses naming it.
+    older, record = _share_beside_a_record_of_2025(kind)
+    with pytest.raises(RecordRefusal) as refusal:
+        record()
+    assert (refusal.value.code, refusal.value.statement, refusal.value.reason, refusal.value.owner_id) == (R1, older, PARTS, OWNER)
+
+
+def test_a_share_beside_a_statement_that_froze_every_out_is_read_by_that_record_and_carried_as_before():
+    _, record = _share_beside_a_record_of_2025("all frozen")
+    assert [(e.role, str(e.cash), str(e.paid), str(e.out)) for e in record().entries if e.type == RN] == [
+        ("carried", "1000.00", "1000.00", "900.00")]
+
+
+def test_the_first_period_whose_root_froze_its_parts_skips_a_root_without_entries():
+    # The Storno q is booked on 10.02.2026, so the walk starts at 2026: a root that froze its parts ends it
+    # there, one that froze none (an older engine, no entries, an entry without `out`) hands it on to 2027, which has no root yet.
+    rows, y25, y26, q, other = _late_row_world()
+    records = {"older engine": None, "no entries": (), "no out": (_held(q, None),), "all frozen": (_held(q, "-1000.00"),)}
+    for kind, entries in records.items():
+        held = _of_main(entries, y26.ledger)
+        assert placement([y25, held], rows)._t2(q) == (Y26 if kind == "all frozen" else Y27), kind
