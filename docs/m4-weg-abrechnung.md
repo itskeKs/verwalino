@@ -1828,10 +1828,36 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
 - „Finalisieren“ does not rely on the stored result: it loads the current ownership history and runs
   the same engine (`EconomicPlanService.finalize` -> `_compute_engine`), so shares that were
   changed or corrected after the last „Berechnen“ are refused there, and nothing is frozen.
-- The plan engine version is `m4.3.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
+- The plan engine version is `m4.4.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
   draft recomputed under `m4.2.0` or later can be refused where `m4.1.0` normalised the shares. `m4.3.0`
   changes no figure: it only marks the plans whose PDF sentence under the owner table names an uneven
-  installment split (§5.3a, #978).
+  installment split (§5.3a, #978). `m4.4.0` weighs the owner cells exactly (§5.1b, #1254): a plan that
+  was refused for remainder cents is calculated, and a draft recomputed under it can move one cent
+  between two owners where remainders tie exactly; a plan finalized under an earlier version is
+  frozen and does not change.
+
+### 5.1b Weights of the owner cells: exact, never a rounded quotient (#1254)
+
+The plan cuts its volume (all planned costs plus the reserve contribution) over the owner cells of the
+property in one `distribute_amount` pass (ADR-0005); a cell is an owner of a unit on the plan start (§5.1a).
+Its weight is an exact fraction (`fractions.Fraction`): the unit's MEA for a sole owner, and for a co-owner
+the unit's MEA times `mea_share / Σ mea_share` of the owners on that day. No weight is a quotient rounded to
+the decimal precision, and the weights are not divided by the property's MEA total beforehand:
+`distribute_amount` divides by the exact sum of the weights. Each cell's exact share is floored to the cent,
+and the spare cents go to the cells with the largest remainder below one cent. Where remainders tie
+exactly, the cell with the larger exact share takes the cent, then the earlier cell: units in the order of
+their number (as text) and id, co-owners by owner id. There is no second path and no fallback.
+
+Equal units therefore divide evenly whenever the total does: 18 units of MEA 100 and a plan of 21.600,00 €
+give 1.200,00 € to each. Until `m4.3.0` the rounded quotient (1/18 as a 28-digit decimal) made the floors of
+the cells lose a cent each, more than the cells that could receive one, and „Berechnen“ and „Finalisieren“
+were refused with „Plan-Berechnung nicht moeglich: distribute_amount: remainder cents out of range …“. Of the
+equal-MEA plans of 1 to 80 units 21 were refused (18, 19, 24, 26, 35, 36, 38, 55, 56, 58, 60, 62, 63, 65 to 67,
+69 to 72 and 77 units). The same noise decided exact ties: MEA 1/1/3/7 and 100,00 € gave 8,34 / 8,33 / 25,00 /
+58,33 under `m4.3.0` and gives 8,33 / 8,33 / 25,00 / 58,34 under `m4.4.0` (the remainders of 1/12 and 7/12 are
+both 1/300 of a euro; the larger exact share, 7/12, takes the cent). A plan without such a tie keeps its
+figures, and the sum of the advances is the plan's volume in both. The monthly rates of an owner are
+unchanged: they split the annual advance over the plan's installments (§5.3a).
 
 ### 5.2 Outputs (SDD §10)
 
