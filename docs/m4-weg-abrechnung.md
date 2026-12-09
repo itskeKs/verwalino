@@ -1232,11 +1232,20 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
   notices made per owner stay as they were issued (immutable) and keep counting for the level as above; no row is migrated.
 - **Addressees.** Issuing freezes the owners' names, their owner ids (`frozen_display_names`, key `owner_profile_ids`, which the
   database reads for access, erasure and retention, never `ownership_history`, whose rows can be corrected after issue), their
-  postal address and the unit label. The PDF names all owners in the address block and the salutation. Owners at different
-  postal addresses (an owner without a stored address counts as a different one) refuse creation and issue with 409
-  `dunning_unit_addresses_differ` („Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine Mahnung an verschiedene
-  Anschriften ist noch nicht möglich.“) until part K of #1051 delivers such a notice. Mailing an issued unit notice offers every
-  frozen owner as a recipient; the one PDF goes to each.
+  postal addresses and the unit label. The PDF names all owners in the salutation.
+- **One letter per postal address (#1134, part K).** Owners at different postal addresses get one notice, not one per owner
+  (owner decision of 2026-12-06 on #1051): its one PDF holds one copy of the letter for each distinct postal address, each on a
+  page of its own. A copy is addressed („An“) to the owners who live at its address and shows only that address, and every copy
+  names all owners in the salutation („Sehr geehrte/r Bernd Brandt und Carla Brandt,“). Every copy states the same level, dates,
+  items, principal, fee, interest and total: the notice is one row, so the level counts once and the fee is held once, never
+  once per copy. Addresses count as equal when they read the same apart from spacing and case. An owner without a stored address
+  is an address of his own: he gets a copy addressed by name alone, never the address of another owner, and two owners
+  without an address get two copies. The copies are frozen at issue with the notice (`frozen_display_names`, key
+  `address_copies`: for each copy the owner ids, the names and the address; a notice whose owners share one address keeps the
+  single `person_address` and has no such key), so a later change of an address never rewrites an issued notice; no column and no
+  revision is needed. The PDF of a notice that has no copies renders as before. Mailing an issued unit notice offers every
+  frozen owner as a recipient; the PDF that goes to an owner holds only the copy of the address he lives at (with the salutation
+  naming all owners), never the address of a co-owner. The download from the notice page holds all copies.
 - **Access.** A user may read, prepare, issue, cancel, export or mail a unit notice only with the access that the owner rule gives
   for **every** owner the notice concerns (the frozen owners once issued, the owners of the unit on the items' due days for a
   draft), never for one of them. A unit notice of a property with classified finance needs a scope context like an owner notice of

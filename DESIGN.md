@@ -1230,11 +1230,10 @@ and empty until a „WEG-Objekt *“ is chosen and is emptied again when the pro
 list column „Empfänger“ and the row „Empfänger“ of the notice page show the addressee, the names of all owners of the unit as
 the letter writes them, „Bernd Brandt und Carla Brandt“ (on the page prefixed „Eigentümer: “), where they showed one owner’s name;
 a tenant notice and a notice made per owner before the change show their one name as before. The PDF names all owners in the
-address block and the salutation. The new refusals use the existing places: the error above the form at creation and the
+address block and the salutation (at different postal addresses one copy per address, see „One letter per postal address“ below). The refusals use the existing places: the error above the form at creation and the
 „Fehler:“ card of the notice page at issue, each with the sentence of the API verbatim: „Im gewählten Zeitraum wechselten die
 Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“ (the owners of the period differ), „Für
-03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine
-Mahnung an verschiedene Anschriften ist noch nicht möglich.“ and, at issue of a draft made per owner before the change,
+03/2026 sind die Eigentümer der Einheit 2 nicht bekannt.“ and, at issue of a draft made per owner before the change,
 „Dieser Entwurf mahnt einen Eigentümer statt der Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit
 neu an.“ The form keeps its inputs after a refusal.
 
@@ -1253,6 +1252,25 @@ the refusal table above („Eigentümer *“). The „after“ pictures come fro
 | After, list with the issued notice of unit 2 | [View](docs/assets/design/dunning-unit/after-list-1280.png) | [View](docs/assets/design/dunning-unit/after-list-360.png) |
 | Before, PDF to Carla Brandt alone | [View](docs/assets/design/dunning-unit/before-pdf-1280.png) | [View](docs/assets/design/dunning-unit/before-pdf-360.png) |
 | After, PDF to both owners | [View](docs/assets/design/dunning-unit/after-pdf-1280.png) | [View](docs/assets/design/dunning-unit/after-pdf-360.png) |
+
+**One letter per postal address (#1134).** When the owners of a unit live at different postal addresses the one notice is made and
+issued like any other, and its one PDF holds one copy of the letter per distinct address, each copy on a page of its own. The
+header (title, issue date, level), the table of items, the summary rows with principal, fee, interest and total, the interest
+section and the hints are the same on every copy. Only the row „An“ differs: it names the owners who live at the address of the
+copy, with the address below the name in the small grey style of the address line. The salutation on every copy names all owners,
+„Sehr geehrte/r Bernd Brandt und Carla Brandt,“. An owner without a stored address is an address of his own: his copy shows his
+name and no address line. A notice whose owners share one address is one letter as before (the same bytes as a notice of #1127).
+There is no form, list or page change: the refusal of such a notice, „Die Eigentümer der Einheit 2 haben verschiedene Anschriften.
+Eine Mahnung an verschiedene Anschriften ist noch nicht möglich.“, is gone, and the list and the notice page show the owners
+together as before. Carla Brandt lives at „Seeweg 2, 20095 Hamburg“, Bernd Brandt at „Dachweg 1, 10115 Berlin“; the other data are
+those of the table above. The pictures come from `features/dunning_owner_unit.feature` (`VERWALINO_CAPTURE_DESIGN=1`, the
+„before“ one with `VERWALINO_CAPTURE_STATE=before` on the previous code).
+
+| One letter per postal address | 1280 px | 360 px |
+|---|---|---|
+| Before, the form refused (Bernd Brandt and Carla Brandt at different addresses) | [View](docs/assets/design/dunning-unit/before-refusal-1280.png) | [View](docs/assets/design/dunning-unit/before-refusal-360.png) |
+| After, PDF copy to Bernd Brandt (Dachweg 1, 10115 Berlin) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-1-360.png) |
+| After, PDF copy to Carla Brandt (Seeweg 2, 20095 Hamburg) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-1280.png) | [View](docs/assets/design/dunning-unit/after-addresses-pdf-2-360.png) |
 
 The frozen calculation shows the statutory premium and a separate table of
 **Zinsabschnitte** with the date range, amount, principal, annual and base rates
