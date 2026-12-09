@@ -369,6 +369,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   amount for the owners of the due date, in the same transaction with the audit entry
   `special_levy.allocation_moved`. The unit's amount is kept to the cent, co-owners split it by the
   same largest-remainder rule as at creation, so the levy total over the counting rows stays exact.
+  The weight of an owner's cell is exact (#1265): the unit's MEA times the owner's share over the sum of the unit's shares,
+  a `Fraction`, never a quotient rounded to Decimal precision (a levy among co-owners of 33,3333 each was refused for
+  remainder cents when the rounded thirds did not add up); an exact tie of the remainders goes to the larger share, then to
+  the earlier cell (units by id, owners by owner id). The `mea` written on the row and shown in the levy table is the decimal
+  weight as before; frozen rows are never recalculated.
   A levy due before the change of ownership stays with the seller, a unit the levy has no row for
   is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
   the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer

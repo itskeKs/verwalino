@@ -187,6 +187,59 @@ async def test_due_date_exclusive_ownership_end_and_coowners(levy_db, levy_fixtu
         assert sum(Decimal(a["amount"]) for a in levy["allocations"]) == Decimal("10000.00")
 
 
+async def split_among_thirds(levy_db, ids, unit_index, mea):
+    """Give the unit `mea` and three owners of 33.3333 each (the entry of "a third each") from the start of 2025."""
+    unit = ids["units"][unit_index]
+    await levy_db.execute(text("UPDATE unit SET mea=:mea WHERE id=:unit"), {"unit": unit, "mea": mea})
+    await levy_db.execute(text("UPDATE ownership_history SET valid_to='2025-01-01' WHERE id=:id"), {"id": ids["histories"][unit_index]})
+    owners = []
+    for number in range(3):
+        person, owner = uuid.uuid4(), uuid.uuid4()
+        params = {**ids, "unit": unit, "person": person, "owner": owner, "number": f"{unit_index}-{number}"}
+        await levy_db.execute(text("INSERT INTO person(id,organization_id,first_name,last_name,street,zip_code,city) VALUES (:person,:org,'Levy',:number,'','','')"), params)
+        await levy_db.execute(text("INSERT INTO owner_profile(id,organization_id,person_id,notes) VALUES (:owner,:org,:person,'')"), params)
+        await levy_db.execute(text("INSERT INTO ownership_history(organization_id,unit_id,owner_profile_id,valid_from,mea_share) VALUES (:org,:unit,:owner,'2025-01-01',33.3333)"), params)
+        owners.append(str(owner))
+    return sorted(owners)
+
+
+async def test_a_levy_among_thirds_is_not_refused_for_remainder_cents(levy_db, levy_fixture):
+    # MEA 100 (one owner), 200 and 200 (three owners of a third each): 3,000.00 / 500 MEA = 6.00 per MEA, so 600.00 for the
+    # first unit and 1,200.00 for each of the others, 400.00 per owner. The weights 200 * 33.3333 / 99.9999 rounded to
+    # Decimal precision lost a cent per cell and the levy was refused, whatever the order of the units.
+    ids = levy_fixture
+    thirds = [await split_among_thirds(levy_db, ids, 1, 200), await split_among_thirds(levy_db, ids, 2, 200)]
+    await levy_db.execute(text("UPDATE unit SET mea=100 WHERE id=:unit"), {"unit": ids["units"][0]})
+    await levy_db.commit()
+    async with client(ids) as api:
+        levy = await create(api, ids, amount="3000.00")
+    amounts = {a["owner_profile_id"]: a["amount"] for a in levy["allocations"]}
+    assert amounts == {str(ids["owners"][0]): "600.00", **{owner: "400.00" for unit in thirds for owner in unit}}
+    assert sum(Decimal(a["amount"]) for a in levy["allocations"]) == Decimal("3000.00")
+
+
+async def test_an_exact_tie_of_the_remainders_among_thirds_goes_to_the_larger_share(levy_db, levy_fixture):
+    """MEA 100 (one owner), 200 and 500 (three owners of a third each) and 100.00 give 12.50, 8.33 x 3 and 20.84 / 20.84 / 20.83.
+
+    100.00 / 800 MEA = 0.125 per MEA: 12.50 for the first unit (exact), 8.3333.. for each owner of the 200 and 20.8333..
+    for each owner of the 500. The floors 12.50, 8.33 x 3 and 20.83 x 3 add up to 99.98, so two cents are left, and the six
+    sub-cent remainders are all the same 1/3 of a cent. ADR-0005 breaks the tie by the larger exact share: the owners of the
+    500 take the two cents, the earlier two by owner id. A weight rounded to Decimal precision had given them to the owners
+    of the 200 (8.34 / 8.34 / 8.33).
+    """
+    ids = levy_fixture
+    small, large = await split_among_thirds(levy_db, ids, 1, 200), await split_among_thirds(levy_db, ids, 2, 500)
+    await levy_db.execute(text("UPDATE unit SET mea=100 WHERE id=:unit"), {"unit": ids["units"][0]})
+    await levy_db.commit()
+    async with client(ids) as api:
+        levy = await create(api, ids, amount="100.00")
+    amounts = {a["owner_profile_id"]: a["amount"] for a in levy["allocations"]}
+    assert amounts[str(ids["owners"][0])] == "12.50"
+    assert [amounts[owner] for owner in small] == ["8.33"] * 3
+    assert [amounts[owner] for owner in large] == ["20.84", "20.84", "20.83"]
+    assert sum(Decimal(a["amount"]) for a in levy["allocations"]) == Decimal("100.00")
+
+
 @pytest.mark.parametrize("problem", ["missing_owner", "missing_mea", "missing_coowner_share"])
 async def test_incomplete_basis_fails_without_rows_or_audit(levy_db, levy_fixture, problem):
     ids = levy_fixture
