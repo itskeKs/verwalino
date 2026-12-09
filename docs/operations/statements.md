@@ -285,6 +285,18 @@ decimal places, using a comma or dot as the decimal separator. If the reserve
 is blank or invalid, enter a valid amount (zero is allowed) and retry. The form
 keeps the entered costs.
 
+## Correcting a finalized economic plan
+
+A finalized plan is never edited. Open it under **Wirtschaftspläne** and choose „Korrektur erstellen“: the correction
+is a draft that starts with every position of the plan it corrects, with the same amounts in the same order, and the
+reserve contribution of that plan. Change what was wrong (an amount, a position added or removed), confirm the data
+basis again under „Datengrundlage bestätigen“ (the confirmation of the corrected plan does not carry over), then
+„Berechnen“ and „Finalisieren“. The Hausgeld-Vorschüsse of the draft are those of the plan it corrects until it is
+calculated again; „Berechnen“ and „Finalisieren“ calculate them from the positions and the current owners. The corrected
+plan replaces the old one, which stays as it was, with its figures, its PDF and the Hausgeld Soll it charged, and is
+marked „Ersetzt durch Korrektur“. Example: positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €); the first
+corrected to 1.250,00 € gives a plan of 2.550,00 €, and the old plan still shows 2.500,00 €.
+
 ## Economic plan from prior-year actuals
 
 In calculated and finalized plans, **Hausgeld-Vorschüsse je Eigentümer** identifies

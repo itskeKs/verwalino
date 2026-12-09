@@ -225,10 +225,14 @@ class PaymentRepository(TenantRepository[Payment]):
 
         Keep the full assigned amounts; the engine selects month shares using
         the lease span as well as the statement span (also for year-only rows).
+        Reversed advances and their Storno rows come with their flags (#1036): every sum drops them
+        (`AdvanceFilter.matches`), and a finalized statement that froze no breakdown can only be told
+        from them that one of its months was reversed.
         """
         await self.require_computation_context(lease_id=lease_agreement_id)
         stmt = (
-            self._booked_active()
+            self._base_query()
+            .where(Payment.status == "booked")
             .where(Payment.payment_type == payment_type)
             .where(Payment.lease_agreement_id == lease_agreement_id)
             .where(Payment.period_year.is_not(None))

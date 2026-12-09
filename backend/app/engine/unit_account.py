@@ -19,7 +19,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from app.engine.fristen import FederalState, owner_installment_due_date
@@ -312,6 +312,22 @@ def _holders(holdings: Sequence[OwnerPeriodInput], day: date) -> frozenset[uuid.
                      if h.valid_from <= day and (h.valid_to is None or day <= h.valid_to))
 
 
+def holders_on(holdings: Sequence[OwnerPeriodInput], day: date) -> frozenset[uuid.UUID]:
+    """The owners of the unit on `day` (`valid_to` inclusive)."""
+    return _holders(holdings, day)
+
+
+def owner_change_day(holdings: Sequence[OwnerPeriodInput], day: date) -> date | None:
+    """The last day d <= `day` on which the owners of the unit differ from those of d - 1, None where they never changed up to it.
+
+    The day a notice for one group of debtors stops being possible and another group begins (#1127): the owners change on the
+    first day of an ownership row and on the day after one ends, so only those days are looked at.
+    """
+    candidates = {h.valid_from for h in holdings} | {h.valid_to + timedelta(days=1) for h in holdings if h.valid_to is not None}
+    changes = [d for d in candidates if d <= day and _holders(holdings, d) != _holders(holdings, d - timedelta(days=1))]
+    return max(changes) if changes else None
+
+
 def owes_claim(debtors: Collection[uuid.UUID] | None, payer: uuid.UUID) -> bool:
     """Whether `payer` owes a claim whose debtors are `debtors` (`UnitItem.debtors`); None, the owners being unknown, names
     nobody. The one answer to "does a payment of this payer count for that claim": the account files a credit in the claim's
@@ -340,7 +356,7 @@ def _due(charge: ExpectedCharge) -> date:
 
 def unit_account(
     charges: Sequence[ExpectedCharge], credits: Sequence[PaymentInput], holdings: Sequence[OwnerPeriodInput],
-    *, as_of: date, period: tuple[date, date],
+    *, as_of: date, period: tuple[date, date], include_payment_dates: bool = False,
 ) -> UnitAccount:
     """The account of one unit: `charges` are its claims (due dates set), `credits` what `credit_to_units` credited to it
     (booked payments carrying the payer, the period of each being its `credit_key`), `holdings` its uncorrected ownership rows.
@@ -353,7 +369,8 @@ def unit_account(
 
     The account never chooses which claim a credit settles: that is the key the credit carries (`credit_key`), which is the
     levy claim `credit_to_units` weighed a payment without a period by (owner decision of 2026-12-07) or else the payment's own
-    period; a credit without any period is a position of its own.
+    period; a credit without any period is a position of its own. `include_payment_dates` is the one of `account_statement`: the
+    items then carry the dated payment changes that the interest of a dunning notice is computed from (#1127).
     """
     claims = [(charge, _holders(holdings, _due(charge)) or None) for charge in charges]
     groups: dict[frozenset[uuid.UUID] | None, tuple[list[ExpectedCharge], list[PaymentInput]]] = {}
@@ -372,7 +389,7 @@ def unit_account(
     entries: list[UnitItem] = []
     soll = ist = due_balance = not_yet_due = ZERO
     for group in sorted(groups, key=lambda g: (g is None, sorted(map(str, g or ())))):
-        result = account_statement(groups[group][0], groups[group][1], as_of=as_of)
+        result = account_statement(groups[group][0], groups[group][1], as_of=as_of, include_payment_dates=include_payment_dates)
         entries += [UnitItem(item, group) for item in result.open_items]
         soll += result.soll_total
         ist += result.ist_total

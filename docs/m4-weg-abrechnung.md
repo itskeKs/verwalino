@@ -363,7 +363,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   A levy due before the change of ownership stays with the seller, a unit the levy has no row for
   is not touched, payments already booked stay with the owner who paid (the seller then shows a credit,
   the buyer the Soll), and an issued dunning notice stays as it is (a draft owner notice whose levy item no longer
-  matches the owner's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
+  matches the unit's counting amount for that due date is refused at issue with 409 `dunning_levy_moved`). While the unit has no owner on the
   due date (the sale is recorded in two steps: end the seller, then add the buyer) or its co-owners
   lack positive shares, nothing moves and the rows stay. A change that would move a levy the actor
   cannot read or prepare (accounting scope capabilities) is refused with 409 `ownership_levy_access`;
@@ -759,7 +759,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   refuses nothing. A late split row (dated the end of an earlier period) is attributed to the late payments of that owner and
   period its ledger listed; it is part of the `out` of a unit when its statement itself counted a half of the unit whose
   target is its own period (a transition year, which booked it for what it took back), and is not read otherwise (the reserve
-  ledger books its counter-entry, below). A Storno that an older statement took back in cash only, floored by its cover (the
+  ledger books its counter-entry, below). Only a statement whose record holds entries that all carry an `out` froze its parts and
+  is read by its record alone; a record without entries froze nothing and is read like an older statement, through its ledger
+  (its late rows, its split). A Storno that an older statement took back in cash only, floored by its cover (the
   pair nets in cash and not in `paid`; both halves held by older statements, the take-back the owner's only share in its
   statement), gets a `taken_back` entry with `cash` 0 and the negated parts in the first period from the Storno's booking day
   whose root does not exist yet or froze its parts (so a further correction of that statement takes it back again): 2025
@@ -1060,7 +1062,7 @@ the payment came from. „Mietkonto“ → „Einheit (Hausgeld)“ reads that a
 having seen half of the unit's Soll and only his own payments. The Fristenmonitor and the payment suggestions
 on „Umsätze“ read it too. Nothing is written: the account is a read, no payment is changed, and payments booked per owner
 before are credited by the rule below with the per-owner weights they were made for. „Hausgeld buchen“ reads this account
-since #1126 (§2.4a); dunning and the annual settlement still read per owner (parts D and E of #1051).
+since #1126 (§2.4a) and owner dunning since #1127 (§2.4c); the annual settlement still reads per owner (part E of #1051).
 
 - **Soll of the unit.** The installments of the frozen `OWNER_ADVANCE` lines of the unit, summed per due date, whoever owes
   them (`unit_expected_charges`): a line's annual amount is split into largest-remainder installments, one per month of the
@@ -1153,9 +1155,81 @@ an accounting scope of a property whose finance is classified into scopes is ref
 counts here (it belongs to another property); in one WEG with two accounting scopes the account reads the plan and the levies
 of the selected one.
 
+### 2.4c Owner dunning per unit (#1127)
+
+Owner decisions of 2026-12-01 and 2026-12-03 on #1051: the co-owners of a unit are one party with one claim, and there
+is no notice per co-owner. An owner notice is therefore made **for a unit**, demands the unit's overdue months in full and
+goes to all its owners together. `POST /api/dunning/owner` takes the `unit_id` of the unit instead of the id of one owner (revision 0230,
+`dunning_notice.unit_id`); `DunningOut` gains `unit_id` and `addressee` („Bernd Brandt und Carla Brandt“: the owners' names as
+the letter writes them, frozen once the notice is issued, read live for a draft; `null` for a tenant notice and for a notice
+made per owner before). `DunningService.create_dunning_for_unit` is the one creation path of an owner notice; nothing else of the
+request body changed. Example (the WEG of #1051): unit 2 of Bernd Brandt and Carla Brandt, Hausgeld 40,00 EUR a month, Bernd paid March
+naming unit 2, nobody paid January and February. The notice for 01.01.–31.03.2026 as of 15.04.2026 demands January and
+February, 40,00 EUR each, principal 80,00 EUR, addressed to „Bernd Brandt und Carla Brandt“; March is not in it. Before, Carla
+alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 40,00 EUR.
+
+- **Principal.** The open amount of each overdue item of the unit, in full, from `PaymentService.unit_account` (§2.4b, with the
+  payment dates that interest needs). A credit of the owners (a negative open amount) is not dunned. The fee is the one the owners
+  of the WEG resolved for the level (#1054), carried **once per notice** however many owners it names; interest runs on the
+  unit's principal.
+- **One group per notice.** A notice covers the overdue items of one group of debtors, the owners of the unit on the items' due
+  days (#788). Items of different groups refuse creation with 422 `dunning_unit_owners_changed` („Im gewählten Zeitraum
+  wechselten die Eigentümer der Einheit 2 am 01.07.2026. Bitte wählen Sie einen Zeitraum davor oder danach.“), an item whose
+  owners are unknown (a due day in a gap of the ownership history) with 422 `dunning_unit_owners_unknown` („Für 03/2026 sind die
+  Eigentümer der Einheit 2 nicht bekannt.“). Nothing is left out silently; the user chooses another period (Karl until June and
+  Lena from July: one notice for January to June, one for July to December). At issue the same checks run again and refuse with
+  409 and the same sentences.
+- **Level per unit and item.** The count of an item is the number of issued, not discarded notices of the unit that named it
+  (`item_key`, [escalation levels](m6-zahlungen-mietkonto.md#escalation-levels-m7)), plus the notices made per owner before: for each debtor of the item the number of his issued legacy
+  notices of the property that named the item, and of these numbers the **highest**, never their sum. Bernd and Carla were each
+  reminded once for January: the first unit notice for January is level 2, „1. Mahnung“, with the level-2 fee, not level 3.
+  The level is capped at 3.
+- **Issue.** The unit's account is read again, and a draft whose paid amounts moved is refused with 409
+  `dunning_principal_changed` (#1065): a payment by **any** owner of the group refuses the issue of a draft that it settles.
+  `dunning_hausgeld_moved` and `dunning_levy_moved` compare the unit's Soll. A draft made per owner before this change (it has
+  no unit) is refused at issue with 409 `dunning_owner_draft_per_owner` („Dieser Entwurf mahnt einen Eigentümer statt der
+  Einheit. Bitte verwerfen Sie ihn und legen Sie die Mahnung für die Einheit neu an.“) and can be discarded as before. Issued
+  notices made per owner stay as they were issued (immutable) and keep counting for the level as above; no row is migrated.
+- **Addressees.** Issuing freezes the owners' names, their owner ids (`frozen_display_names`, key `owner_profile_ids`, which the
+  database reads for access, erasure and retention, never `ownership_history`, whose rows can be corrected after issue), their
+  postal address and the unit label. The PDF names all owners in the address block and the salutation. Owners at different
+  postal addresses (an owner without a stored address counts as a different one) refuse creation and issue with 409
+  `dunning_unit_addresses_differ` („Die Eigentümer der Einheit 2 haben verschiedene Anschriften. Eine Mahnung an verschiedene
+  Anschriften ist noch nicht möglich.“) until part K of #1051 delivers such a notice. Mailing an issued unit notice offers every
+  frozen owner as a recipient; the one PDF goes to each.
+- **Access.** A user may read, prepare, issue, cancel, export or mail a unit notice only with the access that the owner rule gives
+  for **every** owner the notice concerns (the frozen owners once issued, the owners of the unit on the items' due days for a
+  draft), never for one of them. A unit notice of a property with classified finance needs a scope context like an owner notice of
+  a bound property; one of an unclassified property is legacy-clear. Organization export and import carry `unit_id` and apply
+  the same rules.
+- **Form.** On **Mahnungen** → „+ Neue Mahnung“ with „Empfängertyp *“ „Eigentümer“ the form asks for „WEG-Objekt *“ and then
+  „Einheit *“ (formerly „Eigentümer *“): the units of the chosen property as „Einheit 2“ (with „ · <Lage>“ where the unit has a
+  location), disabled until a property is chosen. The form offers no way to choose a single owner. The list and the notice page
+  show the addressee where they showed the owner; tenant notices and notices made per owner before are shown as before.
+
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
 `draft → finalize → finalized` (immutable, ADR-0003). Correction = new `WEG_JAHRESABRECHNUNG` run (`superseded_by_id`). `finalize` is **a single atomic transaction** (final engine calculation → freeze expected advance payments → `snapshot_payload` → `snapshot_sha256` → (re)write `settlement_line` → `status='finalized'`/`finalized_at/by` → `audit_event`). This is the **same** `SettlementService.finalize` structure as in M3, only with the WEG compute. Determinism/hash stability as in M3 (ADR-0005).
+
+
+**A correction plan starts as the plan it corrects (#1076).** `POST /api/economic-plans/{id}/correction`
+(`EconomicPlanService.create_correction_run`) creates the draft with the header of the finalized plan (property,
+mandate, period, due day, reserve) and, in the same transaction, a copy of every `economic_plan_line` of it: all
+columns but the id, the plan and the creation time, in the same `sort_order`. The draft therefore shows the same
+positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails leaves no draft and no
+`superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan was calculated from:
+the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses already), the
+`planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
+(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
+A plan that was frozen without such a data basis gets the lines and no inputs. The data basis is not copied: the draft
+needs its own „Datengrundlage bestätigen“, and „Berechnen“ and „Finalisieren“ calculate the lines again from the inputs,
+so a changed ownership history shows in the corrected plan, not in the advances that the draft carried over. The plan it
+corrects changes in one column, `superseded_by_id` (ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay,
+also after the correction is finalized. A draft charges no Soll whatever lines it holds: only a finalized plan has one
+(`PaymentService.unit_account`). Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner:
+4 × 208,34 € and 8 × 208,33 € a month); the correction draft shows the same three; the first changed to 1.250,00 € and
+finalized gives 2.550,00 € (12 × 212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“.
+No migration, no new column or field; the response of the route lists the copied lines.
 
 ---
 
@@ -1456,8 +1530,44 @@ its other calculation refusals; classification uses the code, never the text.
   share is off by at most 0,0000005; `n` shares may deviate from 1 or 100 by `n` times that. Thirds
   stored as 0,333333 / 0,666667 or 3 × 0,333333 (= 0,999999) or 3 × 33,333333 are accepted; 3 × 33,33
   (= 99,99), 0,6 / 0,3 and 60 / 30 are refused.
-- A sole owner is never refused, whatever value `mea_share` carries. A missing or non-positive
-  `mea_share` of a co-owner keeps its own refusal („WEG-Berechnung nicht moeglich: …“), checked first.
+- A sole owner weighs 1 whatever value `mea_share` carries, and in every span but the one that holds the key
+  date that is all that is looked at: a gap in the co-owner list inside the year (Bernd 50 until 30.06., Dora 50
+  from 01.08., Carla 50 all year) is accepted by the engine and moves no amount, because only the owners of the
+  key date are charged (`m4.14.0`, #899); the product refuses such a history earlier, in the dated Hausgeld Soll
+  of the frozen plan (a transfer must replace a previous owner, `hausgeld_ownership_invalid`, §5.3a, M6 §2.2).
+  **The one exception is the key date (#747, owner decision, option B):** a unit
+  whose ONE owner on the key date has a `mea_share` that is neither empty, 1 nor 100 refuses the calculation
+  with HTTP 422 and the structured detail `code: weg_sole_owner_share_mismatch`, `unit_id`, `unit_number`,
+  `owner_profile_id`, `span_start`, `span_end` (the days up to the key date on which the owner is alone),
+  `mea_share` and a German `message`, for example „Laut Eigentümer-Historie ist Carla Clever vom 01.12.2026 bis
+  zum Stichtag 31.12.2026 der einzige Eigentümer von Einheit 2, der MEA-Anteil ist aber mit 50 eingetragen statt
+  leer, 1 oder 100. Damit trüge Carla Clever die ganze Einheit. Bitte prüfen Sie die Eigentümer-Historie der
+  Einheit: Tragen Sie einen fehlenden Miteigentümer ein, oder beenden Sie den Eintrag von Carla Clever am Tag vor
+  dem Wechsel und tragen Sie Carla Clever ab dem Wechsel ohne Anteil oder mit 100 neu ein; war der Anteil von
+  Anfang an falsch, korrigieren Sie ihn mit „Korrigieren“. Berechnen Sie die Abrechnung danach erneut.“. It is
+  the one place where an amount would be wrong: Dora's row ends 30.11., and Carla, alone with her stored 50,
+  would bear all 500,00 € of a unit of which she and Dora bore 250,00 € each a day earlier. The same data is a
+  buy-out whose share was never changed; the engine cannot tell the two apart, so the manager decides. Setting
+  Carla's one entry to 100 with „Korrigieren“ would also change the days before the buy-out, where Dora's 50
+  and Carla's 100 add up to 150 and the calculation is refused by the sum check. An empty share, 1 (also
+  1,000000) and 100 are accepted, 0 and a negative share are not. The Wirtschaftsplan does not check this (§5.1a). A missing or non-positive `mea_share` of a co-owner
+  keeps its own refusal („WEG-Berechnung nicht moeglich: …“), checked first.
+- **One owner twice on the same days (#747).** A unit whose ownership rows hold one owner twice on the same
+  days is refused with `code: weg_owner_rows_overlap`, `unit_id`, `unit_number`, `owner_profile_id`,
+  `period_start`, `period_end` (the days both rows cover) and a German `message` naming the owner, the unit and
+  the days; it is no co-ownership, so it is checked before the co-owner rules and never reports a missing share
+  or a wrong sum. The database already forbids such rows (`excl_ownership_no_overlap`, migration 0190), so this
+  guards input that bypassed it. Consecutive rows of one owner are no overlap.
+- **Several rows of one owner are never rounded one by one.** The unit's amount is divided once among the owners
+  of the key date, in the order of the cover (start, owner id), the cents by largest remainder (ADR 0005); an
+  owner of several units adds up cent-exact cells. Anna 0,7 / Bernd 0,3 until 30.06. and Anna 30 / Bernd 70
+  from 01.07. on a unit that bears 1.000,00 € give 300,00 € / 700,00 € (1.000,01 € gives 300,00 € / 700,01 €,
+  the cent to the larger remainder); the day amounts 498,356 € / 501,644 € that the rows would have given before
+  `m4.14.0` count no more. The guard tests are `TestGolden16OwnershipRows` and `TestI4J_UnitOwnersBearTheUnitShare`
+  (several rows per owner, owner changes on the key date, credits, an owner of two units: the owners' amounts add
+  up to the position and, unit by unit, to the unit's amount to the cent).
+- Neither refusal changes a figure that a calculation produced before, so the engine version stays `m4.19.0`;
+  finalized statements are never recalculated.
 - The check runs per span, over all units of the property and every day of the settlement period,
   independently of the days the costs fall on; shares before or after the period do not count, and
   the message names the first span in which they do not add up.
@@ -1622,8 +1732,10 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
 - „Finalisieren“ does not rely on the stored result: it loads the current ownership history and runs
   the same engine (`EconomicPlanService.finalize` -> `_compute_engine`), so shares that were
   changed or corrected after the last „Berechnen“ are refused there, and nothing is frozen.
-- The plan engine version is `m4.2.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
-  draft recomputed under `m4.2.0` can be refused where `m4.1.0` normalised the shares.
+- The plan engine version is `m4.3.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
+  draft recomputed under `m4.2.0` or later can be refused where `m4.1.0` normalised the shares. `m4.3.0`
+  changes no figure: it only marks the plans whose PDF sentence under the owner table names an uneven
+  installment split (§5.3a, #978).
 
 ### 5.2 Outputs (SDD §10)
 
@@ -1701,8 +1813,28 @@ from the plan's first calendar month, where a run of equal installments is one e
 Nothing stored changes: the lines, `monthly_amount`, the frozen snapshot and its SHA-256 stay as they
 are. The PDF is rendered on demand from the stored lines (it is not stored as a file), so a finalized
 plan downloaded again shows the installments; a PDF that was handed out earlier is not touched. The
-sentence under the table ("… gleiche Monatsraten …") is unchanged except for the advance it names
-(next paragraph).
+sentence under the table is described next; the advance it names follows the next paragraph.
+
+**The sentence under the owner table names an uneven split (#978).** It used to say "… gleiche
+Monatsraten umgelegt …" whatever the installments were. It still says that when every installment of
+every owner in the copy is equal (1.200,00 € is 12 × 100,00 €; so is a plan with nothing to pay). When
+an owner's installments are not equal it says that the plan is split into `n` installments
+(`n = plan_instalment_count`, the number of the column) and that, where the advance does not divide
+without a remainder of cents, the installments differ by one cent and the first months carry the extra
+cent, followed by one entry per owner with an uneven split, in table order, with the figures of that
+owner's table cell and an „ / “ between the runs: „Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR
+(Mai–Dez)“. The installments are those of the column (`_installment_runs` in
+`services/wirtschaftsplan_pdf.py`, the split the ledger charges), never a second computation. A credit
+carries its spare cents last (-83,33 € for eight months, -83,34 € for four); then the sentence names
+the months of the larger amount instead of „die ersten Monate“. A copy addressed to one owner lists
+only that owner.
+
+The new sentence applies to plans whose snapshot froze plan engine `m4.3.0` or later
+(`snapshot_payload.engine_version`, set when the plan is finalized, not the column of the draft). A plan
+finalized under an earlier engine renders its old sentence byte for byte, also with uneven installments:
+`test_a_plan_finalized_before_the_change_renders_its_old_html_byte_for_byte` pins the digest of its HTML.
+The PDF is rendered from the stored plan on every download (`GET /api/economic-plans/{id}/pdf`), so
+no stored document changes.
 
 **Headings of a plan shorter than a year (#751).** „Jahr“ names the amounts of a twelve-month plan
 only. Page (advance column) and PDF (plan-amount and advance columns, and the sentence under the
@@ -1849,7 +1981,7 @@ files are never rewritten for this wording change.
 Formal WEG requirements (SDD §11): property + settlement period; owner + unit(s); **total costs per cost category** (property-wide); **applied key** per item; owner's **MEA share** per cost category; **separate subtotals** allocable/non-allocable/reserve; **expected advance payments** (plan); **settlement balance** (additional payment/credit, resolution-relevant, highlighted); **reserve development**; snapshot checksum/engine version (as in M3). Note that the subject of the resolution is the settlement balance (WEMoG).
 
 ### 8.2 Economic Plan
-Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10). The plan-amount and advance headings follow the plan period (§5.3a).
+Plan amount per category (+ subtotals allocable/non-allocable/reserve); per-owner annual advance + the **monthly Hausgeld installments** (one amount, or the two amounts of a largest-remainder split with their months, §5.3a, which the sentence under the table names as well, #978); reserve contribution separate; note „Vorschlag/Unterlage für die Beschlussfassung, kein Beschluss" (proposal/document for passing a resolution, not a resolution) (SDD §10). The plan-amount and advance headings follow the plan period (§5.3a).
 
 ### 8.3 Asset Report
 Status of the maintenance reserve (with development); bank account balances (key date); receivables/liabilities (manual, with origin note, §6.4); key date = `period_end`. **Clearly marked note** on which values are manual administrator statements (no automatic derivation from bookings) — transparency instead of feigned correctness.
@@ -1876,7 +2008,7 @@ There are **no** real WEG sample settlements. Test cases are **synthetic**, deri
 9. **Snapshot/hash determinism:** scenarios 2 + 7 finalized twice (identical inputs) → identical `snapshot_sha256`. Tests the M3 §1.8 mechanics for M4 payloads.
 10. **Service period crossing the year (#403), engine `m4.6.0` to `m4.14.0`, and since `m4.15.0` for heating, hot water and legacy chains:** building insurance 3.650,00 € for 01.07.2024–30.06.2025, one unit/owner. Expected: 1.840,00 € (184/365) in the 2024 settlement and 1.810,00 € (181/365) in 2025; also 1.200,00 € for 01.07.2025–30.06.2026 → 604,93 €/595,07 €, and two units with an owner change at the year boundary summing exactly per unit across the years (§4.3.2).
 11. **Short plan (#602):** 3.000,00 € for 01.07.–30.09.2025, one unit/owner → 3 × 1.000,00 € on plan, ledger and statement; 1.000,00 € over three months 333,34/333,33/333,33; one month 3.000,00 €; a year end inside the plan; first and last month partly covered; thirteen touched months → twelve; a transfer on 16.08. (Karl 1.483,87 €, Lena 1.516,13 €); co-owner lines 1.500,01 €/1.499,99 € keep their cents (§5.3a).
-12. **Co-owner shares (#404):** two units of 500 MEA, Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 → 500,00 / 250,00 / 250,00 (0,5 / 0,5 and 60 / 40 equal 0,6 / 0,4); a July joiner (Anna 0,5 all year, Bernd 0,5 from 01.07.) → 747,95 / 252,05; 0,7 / 0,3 from July → 848,77 / 151,23; a sole owner weighs 1 for any stored share; 0,6 / 0,3, 60 / 30, 1 / 1, 33,33 × 3 are refused naming the unit and the first wrong span, thirds as stored are accepted (§4.3.3).
+12. **Co-owner shares (#404):** two units of 500 MEA, Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 → 500,00 / 250,00 / 250,00 (0,5 / 0,5 and 60 / 40 equal 0,6 / 0,4); a July joiner (Anna 0,5 all year, Bernd 0,5 from 01.07.) → 747,95 / 252,05; 0,7 / 0,3 from July → 848,77 / 151,23; a sole owner weighs 1 for any stored share in a span before the key date, on the key date only an empty share, 1 and 100 are accepted (#747); 0,6 / 0,3, 60 / 30, 1 / 1, 33,33 × 3 are refused naming the unit and the first wrong span, thirds as stored are accepted (§4.3.3).
 12. **Mid-month plan edges (#662):** 3.000,00 € for 15.07.–10.09.2026 → 3 × 1.000,00 €; sold 10.07. seller 0,00 €/buyer 3.000,00 €; sold 20.07. seller 294,12 €/buyer 2.705,88 €; sold 05.09. seller 2.400,00 €/buyer 600,00 €; sold 20.09. seller 3.000,00 €/buyer 0,00 €; ledger, dunning, Hausgeld offer and settlement Soll agree (§5.3a).
 13. **Costs by payment (#903, engine `m4.15.0`):** `backend/tests/engine/test_golden_weg.py` class `TestGolden11PaymentYear`: insurance 3.650,00 € for 01.07.2024–30.06.2025 paid 15.07.2024 → 3.650,00 € / 0,00 €; Hausmeister 500,00 € / 700,00 €; Gartenpflege 0,00 € / 480,00 €; cap, also with a declared payment and a later bank line (480,00 € + 480,00 € refused); reserve financing 0,00 € / 2.000,00 € and the rest of a financing above the first payment; heating 1.932,00 € / 5.733,00 € with the insurance in the same run (Gesamtkosten 5.582,00 € / 5.733,00 €); two consecutive years add up to the payments; uneven split over units to the cent; legacy chain 1.840,00 € / 1.810,00 €; a payment of a closed year caught up: 7.000,00 € + 1.200,00 € = 8.200,00 € (§4.3.2). The transition across finalized statements: `backend/tests/test_weg_cost_payment.py` (insurance 1.200,00 € paid 15.12.2024 → 8.200,00 € in 2025; insurance 3.650,00 € by days 1.840,00 € / 1.810,00 € and 2024 corrected → 1.840,00 €; a declaration before the year refused; the cap message for 480,00 € and 480,00 €) and its folds without a database.
 

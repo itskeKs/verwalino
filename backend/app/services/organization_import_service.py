@@ -315,8 +315,9 @@ def notices_without_context(entities):
     unreadable (a bound property) or read as unscoped (a property of a special levy). A notice belongs to a scope when a
     property its tenant or owner concerns is classified, as `property_has_classified_finance` (0034, 0127) says: named by
     an accounting scope binding or a special levy. The tenant concerns the properties of its leases, payments and
-    settlement runs, the owner those of its ownership entries, payments, plan lines and levy shares. A consistent export
-    carries every context, because the export leaves out a notice that is not readable.
+    settlement runs, the owner those of its ownership entries, payments, plan lines and levy shares. A notice of a unit
+    concerns the property of its unit (#1127). A consistent export carries every context, because the export leaves out a
+    notice that is not readable.
     """
     contexts = {row.get('dunning_notice_id') for row in entities.get('dunning_scope_context', [])}
     notices = [row for row in entities.get('dunning_notice', []) if row.get('id') not in contexts]
@@ -346,7 +347,8 @@ def notices_without_context(entities):
         concerns(tenants, row.get('tenant_profile_id'), row.get('property_id'))
         concerns(owners, row.get('owner_profile_id'), row.get('property_id'))
     return sorted(row['id'] for row in notices if classified & (
-        tenants.get(row.get('tenant_profile_id'), set()) | owners.get(row.get('owner_profile_id'), set())))
+        tenants.get(row.get('tenant_profile_id'), set()) | owners.get(row.get('owner_profile_id'), set())
+        | {property_of['unit'].get(row.get('unit_id'))} - {None}))
 
 
 def refuse_held_addresses(archived_users, accounts, importer):

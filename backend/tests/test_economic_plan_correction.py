@@ -1,0 +1,326 @@
+"""A correction draft of a finalized Wirtschaftsplan starts with the positions of the plan it corrects (#1076).
+
+Hand figures of the issue: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €); the first one
+corrected to 1.250,00 € gives 2.550,00 €. The property has one unit with the whole MEA and one owner, so the
+owner's annual advance is the plan total: 2.500,00 € = 4 x 208,34 € + 8 x 208,33 €, and 2.550,00 € = 12 x 212,50 €.
+"""
+from decimal import Decimal
+
+import pytest
+
+from tests.financial_coverage_helpers import attest_fixture
+from tests.settlement_period_support import create, period_data_cleanup, period_property  # noqa: F401
+from tests.test_scoped_account_statements import mutate
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("period_data_cleanup")]
+
+POSITIONS = [
+    {"category_code": "GARTENPFLEGE", "label": "Gartenpflege", "planned_amount": "1200.00"},
+    {"category_code": "HAUSMEISTER", "label": "Hausmeister", "planned_amount": "800.00"},
+    {"category_code": "WINTERDIENST", "label": "Winterdienst", "planned_amount": "500.00"},
+]
+# Never copied: ids and the creation time of the copy are new, the plan it belongs to is the draft.
+OWN_TO_THE_ROW = ("id", "economic_plan_id", "created_at")
+
+
+async def finalized_plan(api, data, positions, reserve="0.00"):
+    plan = await create(api, "/api/economic-plans", {"property_id": data["property"]["id"], "plan_year": 2026,
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    inputs = {"planned_costs": positions, "reserve_contribution_total": reserve}
+    await attest_fixture(api, "economic_plan", plan["id"], inputs)
+    answer = await api.post(f"/api/economic-plans/{plan['id']}/finalize", json=inputs)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+async def correction_of(api, plan_id):
+    answer = await api.post(f"/api/economic-plans/{plan_id}/correction")
+    assert answer.status_code == 201, answer.text
+    return answer.json()
+
+
+async def finalized_correction(api, draft, inputs=None):
+    """What the page sends: the inputs the draft shows, with the manager's changes."""
+    inputs = inputs or {"planned_costs": draft["draft_inputs"]["planned_costs"],
+        "reserve_contribution_total": draft["draft_inputs"]["reserve_contribution_total"]}
+    await attest_fixture(api, "economic_plan", draft["id"], inputs)
+    answer = await api.post(f"/api/economic-plans/{draft['id']}/finalize", json=inputs)
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def stored(plan_id):
+    """The plan row and its lines as the database holds them (the lines without what a copy gets anew), by position."""
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT to_jsonb(p) - 'updated_at' FROM economic_plan p WHERE id=%s", (plan_id,))
+        plan = cursor.fetchone()[0]
+        cursor.execute("SELECT to_jsonb(l) " + "".join(f" - '{name}'" for name in OWN_TO_THE_ROW)
+            + " FROM economic_plan_line l WHERE economic_plan_id=%s ORDER BY sort_order", (plan_id,))
+        return plan, [row[0] for row in cursor.fetchall()]
+
+
+def count_lines():
+    import psycopg2
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    with psycopg2.connect(MIGRATOR_SYNC_URL) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT count(*) FROM economic_plan_line")
+        return cursor.fetchone()[0]
+
+
+def unchanged_but_replaced(before, after):
+    """The row of a finalized plan after its correction: the pointer to the correction is the only difference."""
+    assert after["superseded_by_id"] is not None and before["superseded_by_id"] is None
+    assert {**after, "superseded_by_id": None} == before
+
+
+def positions_of(plan):
+    return [(line["cost_category_code"], line["label"], line["planned_amount"])
+            for line in plan["lines"] if line["line_type"] == "PLANNED_COST"]
+
+
+def advance_total(plan):
+    return sum((Decimal(line["planned_amount"]) for line in plan["lines"] if line["line_type"] == "OWNER_ADVANCE"), Decimal("0.00"))
+
+
+def typed(draft):
+    """What the editor of the draft shows: the positions in the order they were typed, and the reserve."""
+    return ([(row["category_code"], Decimal(row["planned_amount"])) for row in draft["draft_inputs"]["planned_costs"]],
+        Decimal(draft["draft_inputs"]["reserve_contribution_total"]))
+
+
+async def test_correction_draft_starts_with_the_three_positions_and_the_corrected_plan_totals_2550(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await finalized_plan(api, data, POSITIONS)
+    assert advance_total(original) == Decimal("2500.00")
+    row_before, lines_before = stored(original["id"])
+    assert [line["line_type"] for line in lines_before].count("PLANNED_COST") == 3
+
+    draft = await correction_of(api, original["id"])
+
+    # The same three positions, the same amounts, the same order: as lines (the result) and as what the manager edits.
+    assert draft["status"] == "draft" and draft["superseded_by_id"] is None
+    assert positions_of(draft) == [("GARTENPFLEGE", "Gartenpflege", "1200.00"),
+        ("HAUSMEISTER", "Hausmeister", "800.00"), ("WINTERDIENST", "Winterdienst", "500.00")]
+    assert typed(draft) == ([("GARTENPFLEGE", Decimal("1200")), ("HAUSMEISTER", Decimal("800")),
+        ("WINTERDIENST", Decimal("500"))], Decimal("0"))
+    assert (await api.get(f"/api/economic-plans/{draft['id']}")).json() == draft
+    # The draft keeps the header of the plan it corrects and starts uncalculated for its own period.
+    for field in ("property_id", "plan_year", "period_start", "period_end", "monthly_due_day", "reserve_contribution_total"):
+        assert draft[field] == original[field]
+    assert draft["snapshot_sha256"] is None and draft["finalized_at"] is None
+    # The plan it corrects is the one it was, lines and snapshot byte for byte; only the pointer to the correction is new.
+    row_after, lines_after = stored(original["id"])
+    unchanged_but_replaced(row_before, row_after)
+    assert lines_after == lines_before
+    assert row_after["superseded_by_id"] == draft["id"]
+    assert (await api.get(f"/api/economic-plans/{original['id']}")).json() == {**original, "superseded_by_id": draft["id"]}
+
+    # The manager changes the first position to 1.250,00 € and finalizes: 2.550,00 €.
+    rows = [{**row, "planned_amount": "1250.00"} if index == 0 else row
+        for index, row in enumerate(draft["draft_inputs"]["planned_costs"])]
+    corrected = await finalized_correction(api, draft, {"planned_costs": rows,
+        "reserve_contribution_total": draft["draft_inputs"]["reserve_contribution_total"]})
+    assert corrected["id"] == draft["id"] and corrected["status"] == "finalized"
+    assert positions_of(corrected) == [("GARTENPFLEGE", "Gartenpflege", "1250.00"),
+        ("HAUSMEISTER", "Hausmeister", "800.00"), ("WINTERDIENST", "Winterdienst", "500.00")]
+    assert advance_total(corrected) == Decimal("2550.00")
+    assert [line["monthly_amount"] for line in corrected["lines"] if line["line_type"] == "OWNER_ADVANCE"] == ["212.50"]
+
+    # The old plan still totals 2.500,00 €, is marked as replaced, and nothing of it moved.
+    old = (await api.get(f"/api/economic-plans/{original['id']}")).json()
+    assert old["status"] == "finalized" and old["superseded_by_id"] == corrected["id"]
+    assert advance_total(old) == Decimal("2500.00") and old["snapshot_sha256"] == original["snapshot_sha256"]
+    row_final, lines_final = stored(original["id"])
+    unchanged_but_replaced(row_before, row_final)
+    assert lines_final == lines_before
+
+
+async def test_a_second_correction_starts_with_the_positions_of_the_first_correction(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await finalized_plan(api, data, POSITIONS)
+    first = await correction_of(api, original["id"])
+    rows = [{**row, "planned_amount": "1250.00"} if index == 0 else row
+        for index, row in enumerate(first["draft_inputs"]["planned_costs"])]
+    corrected = await finalized_correction(api, first, {"planned_costs": rows,
+        "reserve_contribution_total": first["draft_inputs"]["reserve_contribution_total"]})
+    _row, corrected_lines = stored(corrected["id"])
+
+    second = await correction_of(api, corrected["id"])
+
+    assert typed(second) == ([("GARTENPFLEGE", Decimal("1250")), ("HAUSMEISTER", Decimal("800")),
+        ("WINTERDIENST", Decimal("500"))], Decimal("0"))
+    assert positions_of(second)[0] == ("GARTENPFLEGE", "Gartenpflege", "1250.00")
+    assert stored(second["id"])[1] == corrected_lines
+    final = await finalized_correction(api, second)
+    assert advance_total(final) == Decimal("2550.00")
+    # The chain: the first plan stands replaced by the first correction, which stands replaced by the second.
+    assert (await api.get(f"/api/economic-plans/{original['id']}")).json()["superseded_by_id"] == first["id"]
+    assert (await api.get(f"/api/economic-plans/{first['id']}")).json()["superseded_by_id"] == second["id"]
+
+
+async def test_a_plan_without_positions_is_corrected_with_its_reserve_and_advance_lines_and_no_positions(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await finalized_plan(api, data, [])
+    _row, lines_before = stored(original["id"])
+    assert [line["line_type"] for line in lines_before] == ["RESERVE_CONTRIBUTION", "OWNER_ADVANCE"]
+
+    draft = await correction_of(api, original["id"])
+
+    assert positions_of(draft) == []
+    assert typed(draft) == ([], Decimal("0"))
+    assert stored(draft["id"])[1] == lines_before
+    corrected = await finalized_correction(api, draft)
+    assert positions_of(corrected) == [] and advance_total(corrected) == Decimal("0.00")
+
+
+async def test_a_plan_with_no_lines_at_all_is_corrected_to_a_draft_without_lines(client_a_admin):
+    from sqlalchemy import text
+
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    plan = await create(api, "/api/economic-plans", {"property_id": data["property"]["id"], "plan_year": 2026,
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})
+    # Frozen without a calculation, as an early plan: no lines, no attested inputs.
+    await mutate(text("UPDATE economic_plan SET status='finalized',finalized_at=now(),"
+        "snapshot_payload='{}',snapshot_sha256=:sha WHERE id=:id"), {"id": plan["id"], "sha": "c" * 64})
+
+    draft = await correction_of(api, plan["id"])
+
+    assert draft["lines"] == [] and draft["draft_inputs"] is None and draft["status"] == "draft"
+    assert stored(plan["id"])[0]["superseded_by_id"] == draft["id"]
+
+
+async def test_a_plan_with_many_positions_keeps_every_position_and_its_order(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    # Typed from the last to the first; every amount differs, so a swapped or dropped position shows.
+    positions = [{"category_code": f"POS-{number:02d}", "label": f"Position {number:02d}",
+        "planned_amount": f"{100 + number}.{number:02d}"} for number in reversed(range(40))]
+    original = await finalized_plan(api, data, positions, reserve="12.34")
+    row_before, lines_before = stored(original["id"])
+    assert [line["line_type"] for line in lines_before].count("PLANNED_COST") == 40
+    # 40 x 100,00 + (0 + ... + 39) + (0 + ... + 39) / 100 + the reserve of 12,34 = 4.800,14 €
+    assert advance_total(original) == Decimal("4800.14")
+
+    draft = await correction_of(api, original["id"])
+
+    assert positions_of(draft) == positions_of(original) and len(positions_of(draft)) == 40
+    assert [line["sort_order"] for line in draft["lines"]] == [line["sort_order"] for line in original["lines"]]
+    assert stored(draft["id"])[1] == lines_before
+    assert typed(draft) == ([(position["category_code"], Decimal(position["planned_amount"])) for position in positions],
+        Decimal("12.34"))
+    unchanged_but_replaced(row_before, stored(original["id"])[0])
+
+
+async def test_every_attribute_of_a_line_is_copied(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    categories = {row["code"]: row for row in (await api.get("/api/cost-categories")).json()}
+    positions = [
+        {"category_code": "GARTENPFLEGE", "label": "Gartenpflege", "planned_amount": "1200.00",
+         "category_id": categories["GARTENPFLEGE"]["id"], "cost_group": "UMLAGEFAEHIG"},
+        {"category_code": "WEG_VERWALTERKOSTEN", "label": "Verwalter", "planned_amount": "3000.00",
+         "category_id": categories["WEG_VERWALTERKOSTEN"]["id"], "cost_group": "NICHT_UMLAGEFAEHIG"},
+        {"category_code": "SONSTIGE", "label": "Ohne Kategorie", "planned_amount": "50.50", "cost_group": "UMLAGEFAEHIG"},
+    ]
+    original = await finalized_plan(api, data, positions, reserve="600.00")
+    _row, lines_before = stored(original["id"])
+    by_type = {}
+    for line in lines_before:
+        by_type.setdefault(line["line_type"], []).append(line)
+    # The fixture says something about every kind of line, so that equality means something.
+    assert [line["cost_category_id"] is not None for line in by_type["PLANNED_COST"]] == [True, False, True]
+    assert {line["note"] for line in by_type["PLANNED_COST"]} == {"", "nicht umlagefaehig"}
+    assert Decimal(str(by_type["RESERVE_CONTRIBUTION"][0]["planned_amount"])) == 600
+    owner = by_type["OWNER_ADVANCE"][0]
+    assert owner["owner_profile_id"] == data["owner"]["id"] and owner["unit_id"] == data["unit"]["id"]
+    assert owner["monthly_amount"] is not None and owner["distribution_base_share"] is not None
+    assert owner["distribution_base_total"] is not None and owner["distribution_key"] == "MEA"
+
+    draft = await correction_of(api, original["id"])
+
+    lines_after = stored(draft["id"])[1]
+    assert lines_after == lines_before
+    assert [row["category_id"] for row in draft["draft_inputs"]["planned_costs"]] == [
+        categories["GARTENPFLEGE"]["id"], categories["WEG_VERWALTERKOSTEN"]["id"], None]
+    assert [row["cost_group"] for row in draft["draft_inputs"]["planned_costs"]] == [
+        "UMLAGEFAEHIG", "NICHT_UMLAGEFAEHIG", "UMLAGEFAEHIG"]
+    # What the page sends back gives the plan it started from.
+    corrected = await finalized_correction(api, draft)
+    assert stored(corrected["id"])[1] == lines_before
+
+
+async def test_a_foreign_organizations_plan_is_not_found_and_nothing_is_copied(client_a_admin, client_b_admin):
+    data = await period_property(client_a_admin, month=1)
+    original = await finalized_plan(client_a_admin, data, POSITIONS)
+    row_before, lines_before = stored(original["id"])
+    lines_all = count_lines()
+    plans_of_b = (await client_b_admin.get("/api/economic-plans")).json()
+
+    answer = await client_b_admin.post(f"/api/economic-plans/{original['id']}/correction")
+
+    assert answer.status_code == 404
+    assert stored(original["id"]) == (row_before, lines_before)
+    assert count_lines() == lines_all
+    assert (await client_b_admin.get("/api/economic-plans")).json() == plans_of_b
+    assert (await client_a_admin.get(f"/api/economic-plans/{original['id']}")).json() == original
+
+
+async def test_the_hausgeld_soll_of_the_original_is_the_same_before_and_after_the_draft_and_the_correction(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await finalized_plan(api, data, POSITIONS)
+
+    async def ledger(plan_id):
+        answer = await api.get(f"/api/payments/mietkonto/unit/{data['unit']['id']}", params={
+            "economic_plan_id": plan_id, "period_start": "2026-01-01", "period_end": "2026-12-31", "as_of": "2026-12-31"})
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    before = await ledger(original["id"])
+    assert before["soll_total"] == "2500.00"
+    assert [item["soll"] for item in before["open_items"]] == ["208.34"] * 4 + ["208.33"] * 8
+
+    draft = await correction_of(api, original["id"])
+
+    assert await ledger(original["id"]) == before
+    # A draft charges nothing, whatever lines it holds: only a finalized plan has a Soll.
+    assert (await ledger(draft["id"]))["soll_total"] == "0.00"
+    rows = [{**row, "planned_amount": "1250.00"} if index == 0 else row
+        for index, row in enumerate(draft["draft_inputs"]["planned_costs"])]
+    await finalized_correction(api, draft, {"planned_costs": rows,
+        "reserve_contribution_total": draft["draft_inputs"]["reserve_contribution_total"]})
+    assert await ledger(original["id"]) == before
+    corrected = await ledger(draft["id"])
+    assert corrected["soll_total"] == "2550.00" and [item["soll"] for item in corrected["open_items"]] == ["212.50"] * 12
+
+
+async def test_a_copy_that_fails_leaves_no_draft_and_the_plan_unreplaced(client_a_admin, monkeypatch):
+    from app.repositories.economic_plan_repo import EconomicPlanLineRepository
+
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await finalized_plan(api, data, POSITIONS)
+    row_before, lines_before = stored(original["id"])
+    lines_all = count_lines()
+
+    async def refuse(self, economic_plan_id):
+        raise RuntimeError("the lines cannot be read")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(EconomicPlanLineRepository, "list_for_plan", refuse)
+        with pytest.raises(RuntimeError, match="cannot be read"):
+            await api.post(f"/api/economic-plans/{original['id']}/correction")
+
+    plans = (await api.get("/api/economic-plans", params={"property_id": data["property"]["id"]})).json()
+    assert [plan["id"] for plan in plans] == [original["id"]]
+    assert stored(original["id"]) == (row_before, lines_before) and count_lines() == lines_all
+    # The plan can be corrected afterwards: the failed attempt left no pointer behind.
+    assert (await correction_of(api, original["id"]))["status"] == "draft"
