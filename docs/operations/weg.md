@@ -223,6 +223,20 @@ the year before (the sentence of [#1117](#a-year-is-finalized-after-the-correcti
 Abrechnungskreis, of another period or of another property refuses nothing. A Vermögensbericht that was finalized before the
 correction draft existed is neither refused nor changed.
 
+## The Kontostand of a Vermögensbericht draft is shown again after a reload (#1155)
+
+„Vermögenswerte erfassen“ of a Vermögensbericht draft has one field „Kontostand · <Konto>“ per bank account of the property. What
+was saved with „Datengrundlage speichern“ comes back with the draft: after a reload each field shows the balance as saved, in
+German notation (12.345,67 saved reads „12.345,67“, 0,00 reads „0,00“, a negative balance „-250,00“). The draft answers with the
+Kontostand of the last saved Datengrundlage of that draft only (`saved_bank_balances` of `GET /api/weg-settlements/{id}`; a
+draft of another year or Abrechnungskreis keeps its own, a finalized report answers with none). An account with no saved
+balance stays empty (placeholder „Unbekannt“), never 0,00.
+
+Every account needs its Kontostand, also 0,00 for an empty account. „Berechnen“, „Finalisieren“ and „Datengrundlage speichern“
+send nothing while one is empty and name the account at its field: „Kontostand · Girokonto: Bitte den Kontostand zum Stichtag
+eingeben, bei einem leeren Konto 0,00.“ Only the Kontostand is returned with the draft; the other typed values of the form
+(Rücklage Anfangsbestand, Forderungen, Verbindlichkeiten) are still entered again after a reload (#606).
+
 ## The Hausgeld account of a unit: one claim, one account (#1125)
 
 Under the owner decision of 2026-12-01 the co-owners of a unit are one party: the unit owes its Hausgeld once, and
@@ -381,6 +395,16 @@ and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charge
 - **A payment of an already finalized year that was not charged there** is charged once by the next statement, with its own
   date in the note: insurance 1.200,00 € for 2025 paid on 15.12.2024 while 2024 was finalized without it adds 1.200,00 € to 2025
   („gezahlt am 15.12.2024“). A bank line of a year that no finalized statement closed is charged by the statement of that year.
+- **The statement that caught a payment up keeps it.** A bank line of a closed year that a later statement charged stays with
+  that statement, whatever is corrected: the correction of a year before it, also of the year of the line, calculates and
+  finalizes and charges 0,00 € for that line, because the statement in force already charges it, so the cost cap does not refuse
+  it (#1039). The corrected later statement takes the line again as long as no statement before it charges it. At every moment
+  the statements in force charge each bank line once and a cost never above its amount, in any order of corrections.
+  Example: Gartenpflege 1.200,00 € paid on 28.12.2023, its bank line assigned after 2023 and 2024 were finalized without it, so
+  2025 charged it („gezahlt am 28.12.2023“). The correction of 2024 charges 0,00 € and can be finalized; 2025 is not corrected for
+  it: 0,00 + 0,00 + 1.200,00 = 1.200,00 €. A line that is assigned after the later statement was finalized is charged by the
+  next correction of a year that closed before it (1.200,00 € by the corrected 2024), and the corrected 2025 then finds it
+  charged. The reserve financing is deducted once, by the statement that charges the line (400,00 € of the 1.200,00 € by 2025).
 
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 
