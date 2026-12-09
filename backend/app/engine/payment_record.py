@@ -21,7 +21,11 @@ unit (the payment and its Storno), so that the unit nets over the statements of 
 pinned share what the Hausgeld leaves of the Soll unpaid (`covered_reserve` over the paid Hausgeld, the pinned entries
 included), each at most its cash, and their `out` is `reserve_contribution_correction`, each at most its `paid` and any excess
 on the last. A payer credited in full (#917) has `paid = out = cash` on each share. What an older statement holds of a unit is
-read by `Placement.pin` (`app.engine.payment_placement`).
+read by `Placement.pin` (`app.engine.payment_placement`). A pinned `taken_back` entry also freezes which standing statements held
+that credit, their ids in period order, as `credited_by` (#1121; `Placement.credited_by`): the standing statement of a period
+changes with corrections, so page and PDF could not tell later which year credited what a Storno took back. The key exists only
+on such an entry that names one (the Storno of a refund gives a debit back and takes no credit back: it names none), so a record of
+m4.18.0 and every other entry has the payload it always had.
 
 `reproduce_record` is the rule of the engines m4.12.0 to m4.18.0, which counted by value date and after a year counted by
 the assigned month (#907, `previous`) the payments around the year end once; the placement reads the amounts of such
@@ -82,6 +86,7 @@ class RecordEntry:
     paid: Decimal = ZERO
     levy: Decimal = ZERO
     out: Decimal | None = ZERO      # what leaves the reserve for it (#1119); None: a record of m4.18.0 that froze none
+    credited_by: tuple[uuid.UUID, ...] = ()     # the statements that credited what a `taken_back` entry takes back, by period (#1121)
 
 
 @dataclass(frozen=True)
@@ -137,6 +142,7 @@ def entries_payload(entries: Iterable[RecordEntry]) -> list[dict]:
         "movement_id": str(e.movement_id) if e.movement_id is not None else None,
         "type": e.type, "role": e.role, "cash": _text(e.cash), "paid": _text(e.paid), "levy": _text(e.levy),
         "out": _text(e.out if e.out is not None else ZERO),
+        **({"credited_by": [str(statement) for statement in e.credited_by]} if e.role == TAKEN_BACK and e.credited_by else {}),
     } for e in entries]
 
 
@@ -408,6 +414,8 @@ def build_payment_record(
         pins, marks = _pins(placement, [entry for _, entry in keyed], by_id, take_backs)
         pinned |= marks
         mine = _with_split(keyed, pins, marks, soll, in_full, planned.get(owner_id, ZERO), lam, by_id)
+        mine = [replace(e, credited_by=placement.credited_by(placement.unit_of(by_id[e.movement_id])))
+                if e.role == TAKEN_BACK and e.movement_id in pins else e for e in mine]
         entries.extend(mine)
         if previous is None:
             settles = any(entry.role != NETTED for entry in mine)

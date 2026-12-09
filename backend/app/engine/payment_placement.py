@@ -900,6 +900,25 @@ class Placement:
                 return None
             raise unknown.refusal from None
 
+    def credited_by(self, unit: frozenset[uuid.UUID]) -> tuple[uuid.UUID, ...]:
+        """The standing statements of the other chains that credited a unit, in period order (#1121): those whose `paid` or `levy`
+        of its movements, summed, is positive like what all of them hold of it together, which is what the pin of a take-back
+        negates. A `taken_back` entry freezes their ids as `credited_by` beside the parts it pins, so that page and PDF can say
+        which year credited what it takes back; that cannot be derived later, because the standing statement of a period changes
+        with corrections. Only a credit is named: where what the others hold together is negative, the Storno reverses a refund,
+        which charged the owner, and giving that back takes no credit back, so the entry names none and has no line. A statement
+        that holds nothing of the unit in `paid` and `levy` (an older engine's take-back of a share has a `paid` of 0), one that
+        holds both halves of the pair and nets it, and one that took a part of the credit back (the opposite sign) credited
+        nothing of it and are not named. Call it where the pin was read: the parts of the statements are then known
+        (`held_parts`)."""
+        held = []
+        for x in self.others():
+            parts = [part for m in unit if (part := self.held_parts(x).get(m)) is not None]
+            held.append((x, sum((part.paid or ZERO for part in parts), ZERO), sum((part.levy for part in parts), ZERO)))
+        paid, levy = sum((h[1] for h in held), ZERO), sum((h[2] for h in held), ZERO)
+        return tuple(x.id for x, x_paid, x_levy in held
+                     if x.id is not None and ((paid > 0 and x_paid > 0) or (levy > 0 and x_levy > 0)))
+
     def _held_by_others(self, movement) -> bool:
         return self._held_by_others_of(self.others(), movement)
 

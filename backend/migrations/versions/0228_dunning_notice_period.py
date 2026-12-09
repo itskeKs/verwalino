@@ -138,10 +138,18 @@ def upgrade():
 
 
 def downgrade():
-    # The period of a notice that cannot get it back as a key would be lost: refuse, never drop it silently.
-    op.execute(f"""DO $$ BEGIN
-        IF EXISTS(SELECT 1 FROM public.dunning_notice WHERE period_start IS NOT NULL AND NOT ({OPEN_OWNER_DRAFT})) THEN
-            RAISE EXCEPTION 'Cannot downgrade while an issued or cancelled dunning notice, or a tenant draft, holds a stored period';
+    # The period of a notice that cannot get it back as a key would be lost: refuse, never drop it silently. The refusal
+    # names how many notices of each kind block it (no row) and the way out: an issued notice can be neither changed nor
+    # removed, a tenant draft can be deleted; a cancelled draft or another row that holds a period counts as "other".
+    op.execute(f"""DO $$ DECLARE n_issued bigint; n_tenant bigint; n_blocking bigint; BEGIN
+        SELECT count(*) FILTER (WHERE status = 'issued'),
+               count(*) FILTER (WHERE status = 'draft' AND cancelled_at IS NULL AND owner_profile_id IS NULL),
+               count(*)
+          INTO n_issued, n_tenant, n_blocking
+          FROM public.dunning_notice WHERE period_start IS NOT NULL AND NOT ({OPEN_OWNER_DRAFT});
+        IF n_blocking > 0 THEN
+            RAISE EXCEPTION 'Cannot downgrade 0228: stored periods would be lost (issued notices: %, tenant drafts: %, other: %); an issued notice can be neither changed nor removed, so the way below 0228 is a restore of a backup taken before it; tenant drafts alone can be deleted instead',
+                n_issued, n_tenant, n_blocking - n_issued - n_tenant;
         END IF;
     END $$""")
     restore_period_keys(op.get_bind())
