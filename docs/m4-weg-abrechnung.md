@@ -1327,26 +1327,6 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
 
 `draft → finalize → finalized` (immutable, ADR-0003). Correction = new `WEG_JAHRESABRECHNUNG` run (`superseded_by_id`). `finalize` is **a single atomic transaction** (final engine calculation → freeze expected advance payments → `snapshot_payload` → `snapshot_sha256` → (re)write `settlement_line` → `status='finalized'`/`finalized_at/by` → `audit_event`). This is the **same** `SettlementService.finalize` structure as in M3, only with the WEG compute. Determinism/hash stability as in M3 (ADR-0005).
 
-
-**A correction plan starts as the plan it corrects (#1076).** `POST /api/economic-plans/{id}/correction`
-(`EconomicPlanService.create_correction_run`) creates the draft with the header of the finalized plan (property,
-mandate, period, due day, reserve) and, in the same transaction, a copy of every `economic_plan_line` of it: all
-columns but the id, the plan and the creation time, in the same `sort_order`. The draft therefore shows the same
-positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails leaves no draft and no
-`superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan was calculated from:
-the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses already), the
-`planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
-(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
-A plan that was frozen without such a data basis gets the lines and no inputs. The data basis is not copied: the draft
-needs its own „Datengrundlage bestätigen“, and „Berechnen“ and „Finalisieren“ calculate the lines again from the inputs,
-so a changed ownership history shows in the corrected plan, not in the advances that the draft carried over. The plan it
-corrects changes in one column, `superseded_by_id` (ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay,
-also after the correction is finalized. A draft charges no Soll whatever lines it holds: only a finalized plan has one
-(`PaymentService.unit_account`). Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner:
-4 × 208,34 € and 8 × 208,33 € a month); the correction draft shows the same three; the first changed to 1.250,00 € and
-finalized gives 2.550,00 € (12 × 212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“.
-No migration, no new column or field; the response of the route lists the copied lines.
-
 ---
 
 ## 3. Maintenance Reserve — Contribution Is Not a Cost Allocation; Disclose Development
@@ -2015,6 +1995,48 @@ a version and are unchanged.
 ### 5.4 Economic Plan Snapshot
 
 `economic_plan.snapshot_payload` is canonical like the M3 payload: frozen plan inputs (planned costs per category, reserve contribution, keys, MEA basis per unit) + result (per-owner annual/monthly advance). Hashed (`snapshot_sha256`) → a resolved/finalized plan is reproducible and immutable (same mechanics as M3 §1.8).
+
+### 5.5 A correction plan starts as the plan it corrects (#1076, #1225)
+
+`POST /api/economic-plans/{id}/correction` (`EconomicPlanService.create_correction_run`) creates the draft with the
+header of the finalized plan (property, mandate, period, due day, reserve) and, in the same transaction, a copy of every
+`economic_plan_line` of it: all columns but the id, the plan and the creation time, in the same `sort_order`. The draft
+therefore shows the same positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails
+leaves no draft and no `superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan
+was calculated from: the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses
+already), the `planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
+(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
+A plan that was frozen without such a data basis (older data; the product no longer finalizes one) has lines and no
+`financial_input_coverage`: its draft gets the same `draft_inputs`, rebuilt from the lines it copied, so that the
+editor never opens empty over a draft that holds positions. Every `PLANNED_COST` line is one position (category id and
+code, label, key, the amount as `1200.00`, in `sort_order`); a position of 0,00 € is a position and is kept; the cost
+group is `NICHT_UMLAGEFAEHIG` where the line says so (its `cost_group`, or its note „nicht umlagefaehig“, which is all a
+calculated line keeps of it) and `UMLAGEFAEHIG` otherwise; the reserve is the amount of the `RESERVE_CONTRIBUTION`
+line. A plan without any line was never calculated: its positions are unknown, not none, so its draft gets no inputs
+and an empty editor. The data basis is not copied: the draft needs its own „Datengrundlage bestätigen“, and „Berechnen“
+and „Finalisieren“ calculate the lines again from the inputs, so a changed ownership history shows in the corrected
+plan, not in the advances that the draft carried over. The plan it corrects changes in one column, `superseded_by_id`
+(ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay, also after the correction is finalized. A draft
+charges no Soll whatever lines it holds: only a finalized plan has one (`PaymentService.unit_account`).
+
+„Berechnen“ never replaces the positions of a correction draft with none. A correction draft is a draft that a
+finalized plan names in its `superseded_by_id`; `POST /api/economic-plans/{id}/compute` of such a draft that holds
+`PLANNED_COST` lines (copied from the plan it corrects, or calculated since), asked for no position at all, answers 422
+`plan_positions_missing` („Ohne Position kann der Wirtschaftsplan nicht berechnet werden. …“) before anything is
+written: the lines, the inputs and the status stay. A silent result would be wrong there: it would replace every
+position of the plan it corrects with none and show advances of 0,00 €, and an editor that lost its rows cannot be
+told from a manager who means a plan of the reserve alone. Every other draft calculates as asked: a new draft, a plain
+draft that was calculated with positions and is switched to the reserve alone (7.200,00 € of positions calculated, then
+none and a reserve of 1.200,00 €: 100,00 € a month on one unit with 1000/1000 MEA), and a correction draft that holds no
+position line (the plan it corrects had none). `finalize` takes the inputs it is given as before; the page offers
+„Finalisieren“ only for a calculated editor.
+
+Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner: 4 × 208,34 € and 8 × 208,33 € a
+month); the correction draft shows the same three; the first changed to 1.250,00 € and finalized gives 2.550,00 € (12 ×
+212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“. The same holds for a plan frozen
+without a data basis: 1.200,00 € and 6.000,00 € (7.200,00 €, 600,00 € a month) is opened and calculated without an edit
+at 600,00 € a month; the first changed to 2.400,00 € gives 8.400,00 €, 700,00 € a month. No migration, no new column or
+field; the response of the route lists the copied lines.
 
 ---
 
