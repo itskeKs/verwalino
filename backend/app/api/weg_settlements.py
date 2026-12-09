@@ -17,7 +17,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import DBAPIError
@@ -40,6 +40,7 @@ from app.services.render_names import (
 from app.services.vermoegensbericht_pdf import render_vermoegensbericht_pdf
 from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
 from app.services.weg_owner_balance import owner_balance_results
+from app.services.weg_takebacks import takeback_lines_of
 from app.services.weg_statement_resolution import WegStatementResolutionService, resolution_links, resolution_recipients
 from app.services.weg_settlement_service import (
     AssetItemEntry,
@@ -182,6 +183,24 @@ class OwnerUnitSpitzeOut(BaseModel):
     amount: str
 
 
+class OwnerTakeBackPeriodOut(BaseModel):
+    start: date
+    end: date
+
+
+class OwnerTakeBackOut(BaseModel):
+    """A credit of an earlier statement that a Storno took back in this statement (#1121, engine m4.19.0): one per `taken_back`
+    entry of the frozen payment record that names the statements that credited it (`credited_by`)."""
+
+    payment_type: str
+    value_date: date
+    reversed_on: date
+    # The periods of the statements that credited the payment, in period order; empty where none of them can be read.
+    credited: list[OwnerTakeBackPeriodOut]
+    # What the Storno took back (the `paid` of the entry, the `levy` of a Sonderzahlung), never negative.
+    amount: str
+
+
 class OwnerBalanceOut(BaseModel):
     owner_profile_id: str
     owner_cost_total: str
@@ -198,7 +217,17 @@ class OwnerBalanceOut(BaseModel):
     # The units whose Abrechnungsspitze the owner receives as owner on the key date; absent in statements of
     # engines before m4.14.0, whose Spitze is the owner's own.
     units: list[OwnerUnitSpitzeOut] | None = None
+    # The credits of earlier statements that a Storno took back here, named with the year that credited them (#1121); the key is
+    # absent where there is none, so the answer for a statement finalized by an earlier engine is what it always was.
+    takebacks: list[OwnerTakeBackOut] | None = None
     ownership_periods: list[OwnerBalancePeriodOut]
+
+    @model_serializer(mode='wrap')
+    def _without_absent_takebacks(self, handler):
+        found = handler(self)
+        if found.get('takebacks') is None:
+            found.pop('takebacks', None)
+        return found
 
 
 class PaymentTransitionOut(BaseModel):
@@ -327,11 +356,11 @@ def _payment_transition(payload: dict | None) -> PaymentTransitionOut | None:
 
 
 def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
-             recipients=None, corrected_run_id=None) -> WegRunOut:
+             recipients=None, corrected_run_id=None, takebacks=None) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
         owner_results=owner_balance_results(run.snapshot_payload, recipients,
-                                            resolution.resolution_date if resolution else None),
+                                            resolution.resolution_date if resolution else None, takebacks),
         payment_transition=_payment_transition(run.snapshot_payload),
         id=str(run.id),
         organization_id=str(run.organization_id),
@@ -365,7 +394,9 @@ async def _corrected_run_id(db, auth, run):
 
 async def _checked_run_out(db, auth, run, lines):
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
-    return _run_out(run, lines, delete_restriction=restriction, corrected_run_id=await _corrected_run_id(db, auth, run))
+    takebacks = (await takeback_lines_of(db, auth.organization_id, [run])).get(run.id)
+    return _run_out(run, lines, delete_restriction=restriction, corrected_run_id=await _corrected_run_id(db, auth, run),
+                    takebacks=takebacks)
 
 
 # ---------------------------------------------------------------------------
@@ -499,7 +530,8 @@ async def list_weg_runs(
     runs = [r for r in runs if r.run_type == run_type and r.superseded_by_id is None]
     links = await resolution_links(db, auth.organization_id, [r.id for r in runs])
     frozen = await resolution_recipients(db, auth.organization_id, [r.id for r in runs])
-    return [_run_out(r, [], resolution=links.get(r.id), recipients=frozen.get(r.id)) for r in runs]
+    takebacks = await takeback_lines_of(db, auth.organization_id, runs)
+    return [_run_out(r, [], resolution=links.get(r.id), recipients=frozen.get(r.id), takebacks=takebacks.get(r.id)) for r in runs]
 
 
 @router.get("/{run_id}", response_model=WegRunOut)
@@ -518,7 +550,8 @@ async def get_weg_run(
     link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
     return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen,
-                    corrected_run_id=await _corrected_run_id(db, auth, run))
+                    corrected_run_id=await _corrected_run_id(db, auth, run),
+                    takebacks=(await takeback_lines_of(db, auth.organization_id, [run])).get(run.id))
 
 
 @router.delete('/{run_id}', status_code=204)
@@ -638,7 +671,8 @@ async def link_weg_resolution(
     lines = await SettlementLineRepository(db, auth.organization_id).list_for_run(run.id)
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
-    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen)
+    return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen,
+                    takebacks=(await takeback_lines_of(db, auth.organization_id, [run])).get(run.id))
 
 
 # ---------------------------------------------------------------------------
@@ -749,8 +783,10 @@ async def get_weg_pdf(
 
     link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
+    takebacks = (await takeback_lines_of(db, auth.organization_id, [run])).get(run.id)
     pdf_bytes = render_weg_jahresabrechnung_pdf(run, list(lines), dn,
-                                                resolution_date=link.resolution_date if link else None, recipients=frozen)
+                                                resolution_date=link.resolution_date if link else None, recipients=frozen,
+                                                takebacks=takebacks)
     return StreamingResponse(
         iter([pdf_bytes]),
         media_type="application/pdf",
