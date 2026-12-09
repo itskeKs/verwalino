@@ -2904,6 +2904,61 @@ async def test_separately_paid_reserve_settles_the_complete_plan(client_a_admin,
             '0.00', '0.00', '0.00')
 
 
+async def _report_draft(api, w, year):
+    response = await api.post('/api/weg-settlements/asset-reports', json={
+        'property_id': w['property'], 'period_start': f'{year}-01-01', 'period_end': f'{year}-12-31'})
+    assert response.status_code == 201, response.text
+    return response.json()['id']
+
+
+def _kontostaende(w, giro, ruecklage):
+    return {'bank_balances': [
+        {'bank_account_id': w['bank_giro'], 'label': 'Giro', 'account_type': 'LAUFEND', 'balance': giro},
+        {'bank_account_id': w['bank_ruecklage'], 'label': 'Reserve', 'account_type': 'RUECKLAGE', 'balance': ruecklage}],
+        'receivables': [], 'payables': []}
+
+
+async def _saved_kontostaende(api, run_id):
+    """The Kontostand of each account that the draft answers with, keyed by account; each is a decimal string, never a number."""
+    response = await api.get(f'/api/weg-settlements/{run_id}')
+    assert response.status_code == 200, response.text
+    saved = response.json()['saved_bank_balances']
+    assert all(isinstance(item['balance'], str) for item in saved)
+    return {item['bank_account_id']: Decimal(item['balance']) for item in saved}
+
+
+@pytest.mark.asyncio
+async def test_a_report_draft_answers_with_the_saved_kontostand_of_each_account_and_only_its_own(
+        client_a_admin, client_b_admin, m4_seed):
+    api, w = client_a_admin, m4_seed
+    giro, reserve = str(w['bank_giro']), str(w['bank_ruecklage'])
+    run_2025, run_2024, run_2023 = [await _report_draft(api, w, year) for year in (2025, 2024, 2023)]
+    # Nothing saved yet: no value at all, which is not a zero.
+    assert await _saved_kontostaende(api, run_2025) == {}
+    await attest_fixture(api, 'settlement', run_2025, _kontostaende(w, '12345.67', '-250.00'))
+    await attest_fixture(api, 'settlement', run_2024, _kontostaende(w, '0.00', '123456789012.34'))
+    # Hand figures: 12.345,67 and a negative balance of 250,00; a reviewed 0,00 is an entry, not a missing one.
+    assert await _saved_kontostaende(api, run_2025) == {giro: Decimal('12345.67'), reserve: Decimal('-250.00')}
+    assert (await api.get(f'/api/weg-settlements/{run_2025}')).json()['saved_bank_balances'][0]['balance'] == '12345.67'
+    assert await _saved_kontostaende(api, run_2024) == {giro: Decimal('0.00'), reserve: Decimal('123456789012.34')}
+    # A draft of another year that has no saved values keeps none of its siblings'.
+    assert await _saved_kontostaende(api, run_2023) == {}
+    # The last saved Datengrundlage counts.
+    await attest_fixture(api, 'settlement', run_2025, _kontostaende(w, '12000.00', '-250.00'))
+    assert await _saved_kontostaende(api, run_2025) == {giro: Decimal('12000.00'), reserve: Decimal('-250.00')}
+    assert (await client_b_admin.get(f'/api/weg-settlements/{run_2025}')).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_finalized_report_answers_with_no_saved_kontostand(client_a_admin, m4_seed):
+    api, w = client_a_admin, m4_seed
+    run_id = await _report_draft(api, w, 2025)
+    values = _kontostaende(w, '500.00', '0.00')
+    await attest_fixture(api, 'settlement', run_id, values)
+    assert (await api.post(f'/api/weg-settlements/asset-reports/{run_id}/finalize', json=values)).status_code == 200
+    assert await _saved_kontostaende(api, run_id) == {}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('prior_plan_reserve', [None, '6000.00'])
 async def test_settlement_reserve_soll_uses_linked_plan_after_frozen_report(

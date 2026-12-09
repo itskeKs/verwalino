@@ -207,7 +207,9 @@ it("does not save the confirmed values of an amount that is no amount", async ()
   expect(bodies).toHaveLength(0);
 });
 
-it("keeps missing reserve/account values blank and sends an explicitly reviewed zero", async () => {
+const MISSING_GIRO = "Kontostand · Giro: Bitte den Kontostand zum Stichtag eingeben, bei einem leeren Konto 0,00.";
+
+it("names an account without a Kontostand instead of sending it, and sends an explicitly reviewed zero", async () => {
   const bodies: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/reserve-ledger')) return json({ opening_balance: '0.00', contributions_total: '0.00', withdrawals_total: '0.00', overrides_total: '0.00', closing_balance: '0.00', planned_contributions_total: '0.00', entries: [], frozen: false, overdrawn: false, booking_basis: 'CASH' });
@@ -224,9 +226,10 @@ it("keeps missing reserve/account values blank and sends an explicitly reviewed 
   expect(screen.getByLabelText('Begründung der Rücklagenwerte').closest('.form-grid')).not.toBeNull();
   const bank = screen.getByLabelText("Kontostand · Giro");
   expect(opening).toHaveValue(""); expect(bank).toHaveValue("");
+  // An account without a Kontostand is named, not sent as an empty value (#1155).
   fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
-  await waitFor(() => expect(bodies).toHaveLength(1));
-  expect(bodies[0]).toMatchObject({ reserve_opening_balance: null, bank_balances: [{ balance: "" }] });
+  expect(await screen.findByText(MISSING_GIRO)).toBeVisible();
+  expect(bodies).toHaveLength(0);
   for (const input of [opening, bank]) {
     fireEvent.change(input, { target: { value: "0.00" } });
   }
@@ -235,8 +238,8 @@ it("keeps missing reserve/account values blank and sends an explicitly reviewed 
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
   await screen.findByRole("status");
-  expect(bodies[1]).toMatchObject({ values: { reserve_opening_balance: "0.00", bank_balances: [{ balance: "0.00" }], receivables: [], payables: [] }, confirmed_complete: true });
-  expect(bodies[1].values).toEqual({
+  expect(bodies[0]).toMatchObject({ values: { reserve_opening_balance: "0.00", bank_balances: [{ balance: "0.00" }], receivables: [], payables: [] }, confirmed_complete: true });
+  expect(bodies[0].values).toEqual({
     reserve_opening_balance: "0.00", reserve_override_reason: "Geprüfter Nullbestand",
     bank_balances: [{ bank_account_id: "bank-1", label: "Giro", account_type: "LAUFEND", balance: "0.00" }],
     receivables: [], payables: [],
@@ -342,4 +345,81 @@ it('shows the refusal without a link when the correction draft cannot be read (#
   await screen.findByText(REFUSAL_TEXT);
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/weg-settlements/draft-2025')).toBe(true));
   expect(screen.queryByRole('link', { name: 'Korrekturentwurf öffnen' })).not.toBeInTheDocument();
+});
+
+// The Kontostand of a draft comes back with the draft (#1155): stored exactly (no float), shown in German notation, empty when never entered.
+const ACCOUNTS = [
+  { id: "bank-1", label: "Giro", account_type: "LAUFEND" },
+  { id: "bank-2", label: "Rücklage", account_type: "RUECKLAGE" },
+  { id: "bank-3", label: "Festgeld", account_type: "RUECKLAGE" },
+  { id: "bank-4", label: "Tagesgeld", account_type: "RUECKLAGE" },
+];
+
+async function reloadDraft(saved: { bank_account_id: string; balance: string }[] | undefined, accounts = ACCOUNTS) {
+  const bodies: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/reserve-ledger")) return json({ opening_balance: "0.00", contributions_total: "0.00", withdrawals_total: "0.00", overrides_total: "0.00", closing_balance: "0.00", planned_contributions_total: "0.00", entries: [], frozen: false, overdrawn: false, booking_basis: "CASH" });
+    if (url === "/api/properties") return json([{ id: "property-1", name: "Synthetic house" }]);
+    if (url.startsWith("/api/bank-accounts")) return json(accounts);
+    if (init?.method === "POST") { bodies.push({ url, body: JSON.parse(init.body as string) }); return json({ id: "run-1", status: "draft", property_id: "property-1", run_type: "VERMOEGENSBERICHT", period_end: "2025-12-31", engine_version: "test", lines: [] }); }
+    return json({ id: "run-1", status: "draft", property_id: "property-1", run_type: "VERMOEGENSBERICHT", period_end: "2025-12-31", engine_version: "test", lines: [], ...(saved ? { saved_bank_balances: saved } : {}) });
+  }));
+  render(<MemoryRouter initialEntries={["/report/run-1"]}><Routes><Route path="/report/:runId" element={<AssetReportDetailPage />} /></Routes></MemoryRouter>);
+  await screen.findByLabelText("Rücklage Anfangsbestand");
+  return bodies;
+}
+
+const SAVED = [
+  { bank_account_id: "bank-1", balance: "12345.67" },
+  { bank_account_id: "bank-2", balance: "0" },
+  { bank_account_id: "bank-3", balance: "-250" },
+];
+
+it("shows the saved Kontostand of every account after a reload, 0,00 and a negative balance included, and nothing for an account never entered", async () => {
+  await reloadDraft(SAVED);
+  expect(screen.getByLabelText("Kontostand · Giro")).toHaveValue("12.345,67");
+  expect(screen.getByLabelText("Kontostand · Rücklage")).toHaveValue("0,00");
+  expect(screen.getByLabelText("Kontostand · Festgeld")).toHaveValue("-250,00");
+  expect(screen.getByLabelText("Kontostand · Tagesgeld")).toHaveValue("");
+});
+
+it("sends the saved Kontostand unchanged when the reloaded draft is calculated", async () => {
+  const bodies = await reloadDraft(SAVED);
+  fireEvent.change(screen.getByLabelText("Kontostand · Tagesgeld"), { target: { value: "1,50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Berechnen" }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect(bodies[0].url).toBe("/api/weg-settlements/asset-reports/run-1/compute");
+  expect((bodies[0].body.bank_balances as { bank_account_id: string; balance: string }[]).map(b => [b.bank_account_id, b.balance])).toEqual([
+    ["bank-1", "12345.67"], ["bank-2", "0.00"], ["bank-3", "-250.00"], ["bank-4", "1.50"],
+  ]);
+});
+
+it("shows every account empty for a draft that has no saved Kontostand", async () => {
+  await reloadDraft(undefined);
+  for (const account of ACCOUNTS) expect(screen.getByLabelText(`Kontostand · ${account.label}`)).toHaveValue("");
+  expect(screen.getByLabelText("Kontostand · Giro")).toHaveAttribute("placeholder", "Unbekannt");
+});
+
+it.each(["Berechnen", "Finalisieren"])("names the account without a Kontostand at its field when %s is pressed and sends nothing", async (action) => {
+  const bodies = await reloadDraft(SAVED.slice(0, 2));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  const message = "Kontostand · Festgeld: Bitte den Kontostand zum Stichtag eingeben, bei einem leeren Konto 0,00.";
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.getByLabelText("Kontostand · Festgeld")).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByLabelText("Kontostand · Festgeld")).toHaveAccessibleDescription(message);
+  expect(screen.getByLabelText("Kontostand · Giro")).not.toHaveAttribute("aria-invalid", "true");
+  expect(bodies).toHaveLength(0);
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Kontostand · Festgeld"), { target: { value: "0,00" } });
+  expect(screen.queryByText(message)).not.toBeInTheDocument();
+});
+
+it("does not save the Datengrundlage while an account has no Kontostand", async () => {
+  const bodies = await reloadDraft(SAVED.slice(0, 1));
+  fireEvent.change(screen.getByLabelText("Grundlage der Prüfung"), { target: { value: "Kontoauszüge geprüft" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Datengrundlage speichern" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Kontostand · Rücklage: Bitte den Kontostand zum Stichtag eingeben");
+  expect(bodies).toHaveLength(0);
 });

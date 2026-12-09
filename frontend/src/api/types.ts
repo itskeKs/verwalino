@@ -1605,6 +1605,8 @@ export interface WegRun {
   delete_restriction: { code: string; message: string } | null;
   /** The finalized statement this draft corrects; the detail of a correction draft and every action answer for it carry it (#1116). */
   corrected_run_id?: string | null;
+  /** The Kontostand of each bank account in the last saved Datengrundlage of a Vermögensbericht draft; the detail of that draft only (#1155). */
+  saved_bank_balances?: { bank_account_id: string; balance: string }[];
 }
 
 export interface WegRunCreate {

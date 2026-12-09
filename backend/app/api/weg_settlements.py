@@ -208,6 +208,11 @@ class PaymentTransitionOut(BaseModel):
     previous_period_end: date
 
 
+class SavedBankBalanceOut(BaseModel):
+    bank_account_id: str
+    balance: str
+
+
 class WegRunOut(BaseModel):
     addressees: list[DocumentAddressee] = []
     id: str
@@ -233,6 +238,8 @@ class WegRunOut(BaseModel):
     delete_restriction: dict[str, str] | None = None
     # The finalized statement that this draft corrects; the detail of a draft only, which the page needs to ask about and to open it (#1116).
     corrected_run_id: str | None = None
+    # The Kontostand of each bank account in the last saved Datengrundlage of a Vermögensbericht draft; the detail of that draft only (#1155).
+    saved_bank_balances: list[SavedBankBalanceOut] = []
 
 
 class StatementResolutionReference(BaseModel):
@@ -327,7 +334,7 @@ def _payment_transition(payload: dict | None) -> PaymentTransitionOut | None:
 
 
 def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
-             recipients=None, corrected_run_id=None) -> WegRunOut:
+             recipients=None, corrected_run_id=None, saved_bank_balances=()) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
         owner_results=owner_balance_results(run.snapshot_payload, recipients,
@@ -352,7 +359,23 @@ def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restrict
         lines=[_line_out(ln) for ln in lines],
         delete_restriction=delete_restriction,
         corrected_run_id=str(corrected_run_id) if corrected_run_id else None,
+        saved_bank_balances=list(saved_bank_balances),
     )
+
+
+async def _saved_bank_balances(db, auth, run):
+    """What the last saved Datengrundlage of a Vermögensbericht draft holds as the Kontostand of each bank account (#1155).
+
+    The typed balances are kept nowhere else before the first calculation; the page fills its fields from them after a reload.
+    Only this draft's own declaration is read, never a sibling's, and a finalized report shows its lines instead.
+    """
+    if run.run_type != "VERMOEGENSBERICHT" or run.status != "draft":
+        return []
+    declaration = await CoverageDeclarationRepository(db, auth.organization_id).latest(run.id, "settlement")
+    if declaration is None:
+        return []
+    return [SavedBankBalanceOut(bank_account_id=item["bank_account_id"], balance=item["balance"])
+            for item in declaration.values["bank_balances"]]
 
 
 async def _corrected_run_id(db, auth, run):
@@ -518,7 +541,8 @@ async def get_weg_run(
     link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
     return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen,
-                    corrected_run_id=await _corrected_run_id(db, auth, run))
+                    corrected_run_id=await _corrected_run_id(db, auth, run),
+                    saved_bank_balances=await _saved_bank_balances(db, auth, run))
 
 
 @router.delete('/{run_id}', status_code=204)
