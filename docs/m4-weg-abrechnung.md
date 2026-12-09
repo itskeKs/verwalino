@@ -783,9 +783,15 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 - **The credits a Storno took back, named on the statement (`m4.19.0`, #1121, #916, [ADR 0018](adr/0018-frozen-payment-record.md)).**
   A `taken_back` entry that pins the parts of a unit also freezes which standing statements of the reserve credited it: `credited_by`,
   their ids (bare UUID strings, in period order). They are the other standing statements whose `paid` or `levy` of the payment and its
-  Storno, summed, has the sign of the credit the entry takes back (`Placement.credited_by`, which reads the very parts the pin
-  negates): a statement that holds the Storno in cash only with a `paid` of 0,00 (an older engine's take-back of a share), one that
-  holds both halves of the pair and nets it, and one that took a part of the credit back credited nothing of it and are not named.
+  Storno, summed, is positive like what all of them hold of the pair together (`Placement.credited_by`, which reads the very parts
+  the pin negates): a statement that holds the Storno in cash only with a `paid` of 0,00 (an older engine's take-back of a share), one
+  that holds both halves of the pair and nets it, and one that took a part of the credit back credited nothing of it and are not
+  named. Only a credit is named: the Storno of a refund (an outgoing payment) gives back what the statement of the refund charged
+  the owner, a debit, so what the others hold together is negative and the entry names none (the line below is for the take-back of
+  a credit, a reversed incoming payment, Hausgeld, reserve share or levy; a reversed refund has no line and no `credited_by`, and its
+  figures are what they were: Soll 7.200,00 €, 2025 paid 7.200,00 € and refunded 200,00 € on 05.12.2025, so 7.000,00 €, and 2026
+  with 600,00 € received and the refund reversed on 11.02.2026 has paid 800,00 € and no line; 2025 charged the owner 200,00 € and
+  2026 credits it back).
   The standing statement of a period changes with every correction, so the record freezes the statement that was read and the
   page cannot derive it later; a correction of the credited year afterwards changes nothing of what 2026 froze, and a correction of
   2026 names the standing member of 2025 then. The key exists only on a `taken_back` entry that names one: a record of `m4.18.0` or
@@ -798,8 +804,8 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   zurückgenommen 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the
   payment that was reversed; the periods are those of the statements named (two or more: „in den Abrechnungen A und B“, in
   period order; a statement the reader cannot read is left out); „storniert am“ is the Berlin day of the booking of the Storno
-  (`booked_at`); the amount is what the entry takes back, its `paid` (for a Sonderzahlung its `levy`), shown as a magnitude, so
-  never negative. Nothing is recalculated and nothing of the line is frozen but the ids; the payment, its Storno and the finalized
+  (`booked_at`); the amount is what the entry takes back, its `paid` (for a Sonderzahlung its `levy`), a negative figure of the
+  record (the credit taken back) shown as a magnitude, so never with a minus sign. Nothing is recalculated and nothing of the line is frozen but the ids; the payment, its Storno and the finalized
   statements named never change. By hand (Soll 7.200,00 € a year): the Hausgeld of every month of 2025 is paid (7.200,00 €, 2025
   finalized), the payment of 01.12.2025 is reversed on 10.02.2026, and 2026 has received Hausgeld of 1.200,00 €: 2026 shows
   „Hausgeld gezahlt“ 600,00 € and the line above, 2025 shows 7.200,00 € and none. With Soll 12.000,00 €, Hausgeld 11.500,00 € and
@@ -809,7 +815,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   its `levy`. When 2025 credited a share (1.000,00 €) and the transition year 2026 of an older engine took its Storno back in cash
   only (`paid` 0,00), 2027 names 2025 and 1.000,00 € and 2026, which credited nothing of it, shows none. Executable acceptance:
   [weg_storno_takeback.feature](../features/weg_storno_takeback.feature), the column `lines` of `backend/tests/weg_record_rows.py`
-  (rows 1, 13, 15, 16, 24, 28, 29, L01 and C2; the take-back of row 45 in `test_weg_reserve_ledger_record.py`),
+  (rows 1, 13, 14s, 15, 16, 24, 28, 29, L01 and C2; the take-back of row 45 in `test_weg_reserve_ledger_record.py`),
   `backend/tests/engine/test_takeback_credited_by.py` and `backend/tests/test_weg_takeback_lines.py`. The release rule of #916 holds:
   no release tag before #1122 (the part that names the payments a statement credits for a closed year), and no WEG statement is
   finalized on staging before that release.

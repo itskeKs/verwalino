@@ -99,6 +99,36 @@ def test_several_crediting_statements_are_named_in_period_order_whatever_the_ord
         assert (str(taken.cash), str(taken.paid), taken.credited_by) == ("-600.00", "-600.00", (y25.id, y26.id))
 
 
+def test_a_reversed_refund_takes_back_a_debit_so_it_names_no_statement_and_its_figures_are_what_they_are():
+    # Soll 7.200,00; 2025 paid 7.200,00 and refunded 200,00 on 05.12.2025 (paid 7.000,00, the refund's own paid -200,00); in 2026
+    # January's 600,00 is paid and the refund is reversed on 11.02.2026. 2025 charged the owner 200,00, so the Storno gives it back:
+    # the take-back is paid +200,00 and 2026 has paid 600,00 + 200,00 = 800,00. That is no credit taken back: no `credited_by`.
+    soll = {OWNER: D("7200.00")}
+    refund = pay("2025-12-05", "2025-12-05", amount="200.00", direction="OUT")
+    q = storno(refund, "2026-02-11T13:00")
+    january = pay("2026-01-10", "2026-01-10")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(refund, RECEIVED, "-200.00", "-200.00"),))
+    record = build_payment_record([refund, q, january], *Y26, statements=[y25], plan_soll=soll, unit_owners={OWNER: True})
+    taken = take_back_of(record, HV)
+    assert (str(taken.cash), str(taken.paid), taken.credited_by) == ("200.00", "200.00", ())
+    assert str(record.paid(OWNER)) == "800.00"
+    assert all("credited_by" not in row for row in entries_payload(record.entries))
+    reader = placement([y25], [refund, q, january], period=Y26)
+    assert reader.credited_by(reader.unit_of(q)) == ()
+
+
+def test_a_reversed_refund_of_a_sonderzahlung_names_no_statement_either_its_levy_is_given_back():
+    # Row 15 turned round: 2025 refunded 1.000,00 of the levy (levy -1.000,00) and the refund is reversed in 2026: levy +1.000,00
+    soll = {OWNER: D("12000.00")}
+    refund = pay("2025-11-15", "2025-11-15", kind=LEVY, amount="1000.00", direction="OUT")
+    q = storno(refund, "2026-02-10T13:00")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", entries=(entry(refund, RECEIVED, "-1000.00", levy="-1000.00"),))
+    record = build_payment_record([refund, q], *Y26, statements=[y25], plan_soll=soll, unit_owners={OWNER: True})
+    taken = take_back_of(record, LEVY)
+    assert (str(taken.cash), str(taken.paid), str(taken.levy), taken.credited_by) == ("1000.00", "0.00", "1000.00", ())
+    assert all("credited_by" not in row for row in entries_payload(record.entries))
+
+
 def test_a_statement_that_took_a_part_of_the_credit_back_is_not_named_as_crediting_it():
     # 2025 credited 600,00; 2026 took 200,00 of it back by its own Storno entry (paid -200,00): 2027 takes back the 400,00 that
     # remain and names 2025, not 2026

@@ -36,8 +36,10 @@ def takeback_lines(
 
     `stornos` gives, per Storno, the value date of the payment it reverses and its own booking time; `runs` the period of each
     statement. The amount is what the entry takes back, the `paid` of a Hausgeld payment or a reserve share (not its cash: a share is
-    taken back by what its cover credited) and the `levy` of a Sonderzahlung, as a magnitude: a negative amount is never shown. A
-    statement that cannot be read is left out of the years of its line, and an entry whose Storno cannot be read has no line.
+    taken back by what its cover credited) and the `levy` of a Sonderzahlung; the take-back of a credit is negative in the record and
+    the line says how much was taken back, so it shows the magnitude. Only a credit has a line: the Storno of a refund gives a debit
+    back, its entry names no statement (`Placement.credited_by`) and so has none. A statement that cannot be read is left out of the
+    years of its line, and an entry whose Storno cannot be read has no line.
     """
     found: dict[str, list[dict]] = {}
     for entry in entries:

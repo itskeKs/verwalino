@@ -24,7 +24,8 @@ on the last. A payer credited in full (#917) has `paid = out = cash` on each sha
 read by `Placement.pin` (`app.engine.payment_placement`). A pinned `taken_back` entry also freezes which standing statements held
 that credit, their ids in period order, as `credited_by` (#1121; `Placement.credited_by`): the standing statement of a period
 changes with corrections, so page and PDF could not tell later which year credited what a Storno took back. The key exists only
-on such an entry that names one, so a record of m4.18.0 and every other entry has the payload it always had.
+on such an entry that names one (the Storno of a refund gives a debit back and takes no credit back: it names none), so a record of
+m4.18.0 and every other entry has the payload it always had.
 
 `reproduce_record` is the rule of the engines m4.12.0 to m4.18.0, which counted by value date and after a year counted by
 the assigned month (#907, `previous`) the payments around the year end once; the placement reads the amounts of such

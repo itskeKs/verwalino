@@ -42,13 +42,11 @@ def _by_owner(rows, key: str) -> dict[uuid.UUID, Decimal]:
 
 def _entries(rows) -> tuple[RecordEntry, ...]:
     """The entries of a frozen `payment_record` (#1062): ids and amounts are strings; a record of m4.18.0 that froze no `out`
-    (#1119) has None, which the placement reads by the split rule where the ledger of its statement agrees; a take-back of m4.19.0
-    may name the statements that credited it (`credited_by`, #1121)."""
+    (#1119) has None, which the placement reads by the split rule where the ledger of its statement agrees."""
     return tuple(RecordEntry(
         uuid.UUID(row["owner_profile_id"]), uuid.UUID(row["movement_id"]) if row["movement_id"] else None, row["type"],
         row["role"], Decimal(row["cash"]), Decimal(row["paid"]), Decimal(row["levy"]),
-        Decimal(row["out"]) if row.get("out") is not None else None,
-        tuple(uuid.UUID(statement) for statement in row.get("credited_by") or ())) for row in rows or [])
+        Decimal(row["out"]) if row.get("out") is not None else None) for row in rows or [])
 
 
 # The rows of a frozen reserve ledger that the parts of a record read (#1119): the planned contribution, the cash rows of the

@@ -2886,11 +2886,12 @@ zurückgenommen 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil�
 that was reversed; the periods are those of the statements that credited it (one: „in der Abrechnung A“, several:
 „in den Abrechnungen A und B“ or „A, B und C“, in period order, and no clause where none can be read); „storniert am“ is the
 Berlin day of the Storno; the amount is what the Storno took back (what the credited year took of a Rücklagenanteil, the levy of a
-Sonderumlage), always shown without a minus sign. The figures of the balance block are the ones the existing rows show: the take-back
-is part of „Hausgeld gezahlt“ (or „Sonderumlage gezahlt“). The paragraph and the list are shown only for an owner who has a
-take-back that names the statement that credited it, so a statement finalized by an earlier engine looks as it did. The PDF carries
-the same paragraph and list in the same place, with the amount as „600,00 EUR“. No new component, row or colour: the lines wrap
-inside the section and need no horizontal scrolling at 360 px. The captures use synthetic data on the test database: Anna Berg with a
+Sonderumlage), always shown without a minus sign. Only the take-back of a credit has a line: the Storno of a refund gives back what
+the refund charged the owner, so it shows no line and no paragraph (the „Hausgeld gezahlt“ figure includes it as before). The
+figures of the balance block are the ones the existing rows show: the take-back is part of „Hausgeld gezahlt“ (or „Sonderumlage
+gezahlt“). The paragraph and the list are shown only for an owner who has a take-back that names the statement that credited it, so
+a statement finalized by an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the
+amount as „600,00 EUR“. No new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use synthetic data on the test database: Anna Berg with a
 Hausgeld-Soll of 7.200,00 € in both years, twelve payments of 600,00 € for the last year (finalized), 1.200,00 € received at the
 start of this year and the December payment returned by a Storno of this year. Before: „Hausgeld gezahlt“ 600,00 € and no paragraph
 (the credit of 7.200,00 € of the last year stays, and nothing says which payment was taken back); after: 600,00 €, the paragraph and

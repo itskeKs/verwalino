@@ -156,8 +156,10 @@ of the year of the Storno list under „Zurückgenommene Gutschriften“ one lin
 Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026, zurückgenommen 600,00 €“ (the
 value date of the payment, the period of the statement that credited it, the day of the Storno in Europe/Berlin and the amount the
 Storno took back: for a Rücklagenanteil what the cover of the credited year took of it, for a Sonderumlage its levy; two or more
-crediting statements are named in period order). A statement finalized by an older program version names no credit, and its page and
-PDF are as they were. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
+crediting statements are named in period order). Only the take-back of a credit has a line: the Storno of a refund (an outgoing
+payment) gives back what the refund of the earlier year charged the owner, so the statement of the Storno shows no line for it, and
+its figures are what they are (a refund of 200,00 € on 05.12.2025 reversed on 11.02.2026 raises the paid Hausgeld of 2026 by 200,00 €).
+A statement finalized by an older program version names no credit, and its page and PDF are as they were. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
 scope; for a whole-property WEG scope every scope of the property must be readable to the user, else „Rücklagenabrechnung nicht
 gefunden.“ (404). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.

@@ -296,6 +296,14 @@ add("14r", "a refund of a reserve share counts negative and is covered by nothin
           parts={"sh": ("800.00", Z, "800.00"), "ref": (Z, Z, Z)}),),
     later="2026 11.800 = 11.000 + 1.000 - 200 received; the net share of 800 is covered by the 1.000 the Hausgeld leaves", **_SOLL12)
 
+add("14s", "a refund of a finalized year reversed in the next year is given back there, a debit taken back: no line (#1121)",
+    (*year_of(2025), pay("ref", H, 200, "2025-12-05", direction="OUT"), R1200[0], fin(2025, "2026-01-20"),
+     storno("ref", "2026-02-11T13:00"), fin(2026, "2026-03-01")),
+    (Show(2025, paid="7000.00", lands={"ref": ("received", "-200.00")}, lines={}),
+     Show(2026, lands={"q": ("taken_back", "200.00"), "jan": ("received", "600.00")}, paid="800.00", lines={})),
+    later="2025 7.000 (7.200 - 200); 2026 800 = 600 + 200; Σ 7.800 = 7.200 + 600 - 200 refunded + 200 returned; "
+          "2025 charged the owner 200,00 and 2026 credits it back, so the take-back names no statement and has no line")
+
 add("15", "a Sonderumlage payment credited by 2025 and reversed in 2026 is taken back from the levy paid",
     (pay("lv", S, 1000, "2025-11-15"), *year_of(2025), fin(2025, "2026-01-20"), storno("lv", "2026-02-10T13:00"),
      fin(2026, "2026-03-01")),

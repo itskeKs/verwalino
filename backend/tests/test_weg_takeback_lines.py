@@ -63,11 +63,22 @@ def test_the_storno_day_is_the_berlin_day_of_its_booking_not_the_utc_day():
     assert [line["reversed_on"] for line in found] == ["2026-01-01", "2025-12-31"]
 
 
-def test_a_negative_amount_is_never_shown_a_returned_refund_is_a_magnitude_like_a_returned_payment():
-    # the take-back of a Storno of a payment is negative in the record (paid -600,00); that of a refund is positive (+200,00)
+def test_the_amount_of_a_line_is_the_magnitude_of_the_credit_taken_back_never_a_minus_sign():
+    # the take-back of a credit is negative in the record (paid -600,00, -300,00); the line says how much was taken back
     stornos = {Q1: (date(2025, 12, 1), booked("2026-02-10")), Q2: (date(2025, 12, 5), booked("2026-02-11"))}
-    found = lines_of([row(Q1, paid="-600.00"), row(Q2, paid="200.00", cash="200.00")], stornos)[OWNER]
-    assert [line["amount"] for line in found] == ["600.00", "200.00"]
+    found = lines_of([row(Q1, paid="-600.00"), row(Q2, paid="-300.00", cash="-300.00")], stornos)[OWNER]
+    assert [line["amount"] for line in found] == ["600.00", "300.00"]
+
+
+def test_a_reversed_refund_has_no_line_because_the_record_names_no_crediting_statement_for_it():
+    # 2025 charged the owner 200,00 by a refund and 2026 gives it back (paid +200,00): that takes no credit back, so its
+    # entry has no `credited_by` (`Placement.credited_by`) and the lines have nothing to say about it, next to the line of a
+    # reversed payment
+    stornos = {Q1: (date(2025, 12, 1), booked("2026-02-10")), Q2: (date(2025, 12, 5), booked("2026-02-11"))}
+    refund = row(Q2, paid="200.00", cash="200.00", credited=None)
+    assert [line["amount"] for line in lines_of([row(Q1, paid="-600.00"), refund], stornos)[OWNER]] == ["600.00"]
+    assert lines_of([refund], stornos) == {}
+    assert takeback_entries({"inputs": {"payment_record": [refund]}}) == []
 
 
 def test_a_sonderzahlung_line_is_its_levy_not_its_paid():
