@@ -349,6 +349,254 @@ def test_the_plan_pdf_names_exactly_the_amounts_the_owner_ledger_charges(annual,
     assert shown == expected
 
 
+# --- The sentence under the owner table names an uneven installment split (#978) ------------------------
+
+_MONTHS = ("Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez")
+_OLD_RULE = "gleiche Monatsraten"
+
+
+def _split_plan(version, advances, start=date(2026, 1, 1), end=date(2026, 12, 31), addressees=None):
+    """A finalized plan whose snapshot froze `version` (none: a snapshot without one) and one owner advance
+    line per (name, yearly amount); the engine_version column is the one of the draft, older than the snapshot's."""
+    from app.models.economic_plan import EconomicPlan
+    from app.models.economic_plan_line import EconomicPlanLine
+    from app.services.wirtschaftsplan_pdf import WirtschaftsplanDisplayNames
+
+    payload = {"display_names": {"schema_version": 1, "values": {}}}
+    if version:
+        payload["engine_version"] = version
+    if addressees:
+        payload["addressees"] = addressees
+    plan = EconomicPlan(plan_year=start.year, period_start=start, period_end=end, snapshot_payload=payload,
+                        snapshot_sha256="d" * 64, engine_version="m4.2.0")
+    lines = [EconomicPlanLine(line_type="PLANNED_COST", label="Hausmeister", sort_order=0,
+                              planned_amount=Decimal("1000.00"))]
+    names = {}
+    for number, (name, amount) in enumerate(advances, start=1):
+        names[str(UUID(int=number))] = name
+        lines.append(EconomicPlanLine(line_type="OWNER_ADVANCE", owner_profile_id=UUID(int=number),
+                                      unit_id=UUID(int=100 + number), sort_order=number,
+                                      planned_amount=Decimal(amount)))
+    return plan, lines, WirtschaftsplanDisplayNames(owner_names=names)
+
+
+def _plan_html(version, advances, **kwargs):
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html
+
+    plan, lines, names = _split_plan(version, advances, **kwargs)
+    return build_wirtschaftsplan_html(plan, lines, names)
+
+
+def _hints(html):
+    """The sentence block under the owner table of every copy in the document, whitespace collapsed."""
+    import re
+
+    return [" ".join(block.split()) for block in re.findall(r'<div class="hint">(.*?)</div>', html, re.S)]
+
+
+def _euros(text):
+    return Decimal(text.replace(".", "").replace(",", "."))
+
+
+def _printed_installments(figures, start):
+    """(amount, number of months) of every `83,34 EUR (Jan–Apr)` entry of `figures`, counted from the plan start."""
+    import re
+
+    months = "|".join(_MONTHS)
+    position = lambda name: (_MONTHS.index(name) - start.month + 1) % 12
+    return [(_euros(amount), position(last or first) - position(first) + 1)
+            for amount, first, last in re.findall(rf"(-?[\d.]+,\d\d) EUR \(({months})(?:–({months}))?\)", figures)]
+
+
+_UNEVEN_ANNUAL = "Wo der Jahresvorschuss nicht ohne Cent-Rest durch 12 teilbar ist, unterscheiden sich die Raten um einen Cent und"
+_OLD_ANNUAL_HINT = ("Die Hausgeldvorschuesse sind nach Miteigentumsanteilen (MEA) verteilt und in 12 gleiche Monatsraten "
+                    "umgelegt (kaufmaennisch cent-genau; die Summe der 12 Raten ergibt exakt den Jahresvorschuss). "
+                    "Die Zufuehrung zur Erhaltungsruecklage ist Vermoegensbildung und keine Kostenumlage.")
+
+
+@pytest.mark.no_db
+def test_an_uneven_split_of_a_plan_finalized_now_is_named_under_the_table_and_not_called_equal():
+    # 1.000,00 EUR over twelve months: 100000 cents = 12 x 8333 + 4, the four spare cents to the first four months.
+    hint, = _hints(_plan_html("m4.3.0", [("Anna Alt", "1000.00")]))
+    assert hint == (
+        "Die Hausgeldvorschuesse sind nach Miteigentumsanteilen (MEA) verteilt und in 12 Monatsraten umgelegt "
+        "(kaufmännisch cent-genau; die Summe der 12 Raten ergibt exakt den Jahresvorschuss). "
+        f"{_UNEVEN_ANNUAL} die ersten Monate tragen den überschüssigen Cent: "
+        "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez). "
+        "Die Zufuehrung zur Erhaltungsruecklage ist Vermoegensbildung und keine Kostenumlage.")
+    assert "gleiche" not in _plan_html("m4.3.0", [("Anna Alt", "1000.00")])
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("version", ["m4.3.0", "m4.2.0", "m4.1.0", None, "legacy"])
+def test_equal_installments_keep_the_sentence_that_calls_them_equal_under_every_engine_version(version):
+    # 1.200,00 EUR is 12 x 100,00 EUR; a plan with nothing to pay (0,00 EUR) is equal as well.
+    for amount in ("1200.00", "0.00"):
+        hint, = _hints(_plan_html(version, [("Anna Alt", amount)]))
+        assert hint == _OLD_ANNUAL_HINT
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("version", ["m4.2.0", "m4.1.0", None, "legacy", ""])
+def test_a_plan_finalized_before_the_change_renders_its_old_html_byte_for_byte(version):
+    from hashlib import sha256
+
+    # Captured from the renderer before #978 for the 1.000,00 EUR plan below: the installments in the column
+    # were already shown (#461), the sentence still called them equal.
+    html = _plan_html(version, [("Anna Alt", "1000.00"), ("Bernd Bauer", "1200.00")])
+    assert _OLD_RULE in _hints(html)[0]
+    assert sha256(html.encode()).hexdigest() == "3ffc7d09d5b25853facfb677cc2f6a2118734ea1a5ce7186bfdd7c3a7d219827"
+
+
+_CARRY_FIRST = "die ersten Monate tragen den überschüssigen Cent"
+_CARRY_LARGER = "die Monate des betragsmäßig höheren Betrags tragen den überschüssigen Cent"
+
+
+def _uneven_hint(count, advance, carry, figures):
+    """The whole sentence block of a plan that names its uneven split, for `figures` as the hint lists them."""
+    return (
+        f"Die Hausgeldvorschuesse sind nach Miteigentumsanteilen (MEA) verteilt und in {count} Monatsraten umgelegt "
+        f"(kaufmännisch cent-genau; die Summe der {count} Raten ergibt exakt den {advance}). "
+        f"Wo der {advance} nicht ohne Cent-Rest durch {count} teilbar ist, unterscheiden sich die Raten um einen "
+        f"Cent und {carry}: {figures}. "
+        "Die Zufuehrung zur Erhaltungsruecklage ist Vermoegensbildung und keine Kostenumlage.")
+
+
+def _advance_rows(html):
+    """name -> (printed yearly amount, printed monthly cell) of the owner advance table."""
+    import re
+
+    table = html.split("<h2>Hausgeldvorschuesse je Eigentuemer</h2>")[1].split("</table>")[0]
+    return {name: (annual, monthly) for name, annual, monthly in
+            re.findall(r"<tr><td>(.*?)</td><td class='num'>(.*?)</td><td class='num'>(.*?)</td></tr>", table)}
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("annual,start,end,advance,count,carry,figures", [
+    # 100000 cents = 12 x 8333 + 4: four months of 83,34 and eight of 83,33 (ADR-0005, spare cents to the first).
+    ("1000.00", date(2026, 1, 1), date(2026, 12, 31), "Jahresvorschuss", 12, _CARRY_FIRST,
+     "83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)"),
+    # A plan that starts in July counts its months from July.
+    ("1000.00", date(2026, 7, 1), date(2027, 6, 30), "Jahresvorschuss", 12, _CARRY_FIRST,
+     "83,34 EUR (Jul–Okt) / 83,33 EUR (Nov–Jun)"),
+    # 100001 cents = 12 x 8333 + 5.
+    ("1000.01", date(2026, 1, 1), date(2026, 12, 31), "Jahresvorschuss", 12, _CARRY_FIRST,
+     "83,34 EUR (Jan–Mai) / 83,33 EUR (Jun–Dez)"),
+    # A three-month plan: 100000 cents = 3 x 33333 + 1, and it is not a year.
+    ("1000.00", date(2025, 7, 1), date(2025, 9, 30), "Vorschuss im Zeitraum", 3, _CARRY_FIRST,
+     "333,34 EUR (Jul) / 333,33 EUR (Aug–Sep)"),
+    # Twelve calendar months touched but not a year (15.03.2026 to 28.02.2027): twelve installments from March.
+    ("1000.00", date(2026, 3, 15), date(2027, 2, 28), "Vorschuss im Zeitraum", 12, _CARRY_FIRST,
+     "83,34 EUR (Mär–Jun) / 83,33 EUR (Jul–Feb)"),
+    # A credit: -100000 cents = 12 x -8333 - 4, the four spare cents come last.
+    ("-1000.00", date(2026, 1, 1), date(2026, 12, 31), "Jahresvorschuss", 12, _CARRY_LARGER,
+     "-83,33 EUR (Jan–Aug) / -83,34 EUR (Sep–Dez)"),
+])
+def test_the_plan_pdf_names_the_split_it_charges_and_its_installments_add_up_to_the_yearly_amount(
+        annual, start, end, advance, count, carry, figures):
+    html = _plan_html("m4.3.0", [("Anna Alt", annual)], start=start, end=end)
+    hint, = _hints(html)
+    assert hint == _uneven_hint(count, advance, carry, f"Anna Alt: {figures}")
+    assert _OLD_RULE not in hint
+    printed_annual, printed_monthly = _advance_rows(html)["Anna Alt"]
+    # The sentence prints the figures of the table cell, and they add up to the printed yearly amount to the cent.
+    assert printed_monthly.replace("<br/>", " / ") == figures
+    installments = _printed_installments(printed_monthly, start)
+    assert sum(months for _, months in installments) == count
+    assert sum(amount * months for amount, months in installments) == Decimal(annual) == _euros(printed_annual.removesuffix(" EUR"))
+
+
+@pytest.mark.no_db
+def test_a_plan_of_several_units_lists_only_the_uneven_ones_in_table_order():
+    # Bernd's 1.200,00 EUR is 12 x 100,00 EUR and needs no figure; Anna's and Carla's do not divide by twelve.
+    html = _plan_html("m4.3.0", [("Anna Alt", "1000.00"), ("Bernd Bauer", "1200.00"), ("Carla Conrad", "1000.01")])
+    hint, = _hints(html)
+    assert hint == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST,
+        "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez); Carla Conrad: 83,34 EUR (Jan–Mai) / 83,33 EUR (Jun–Dez)")
+    assert "Bernd" not in hint
+    assert _advance_rows(html)["Bernd Bauer"][1] == "100,00 EUR"
+
+
+@pytest.mark.no_db
+def test_credits_and_charges_in_one_plan_name_the_months_of_the_higher_amount_not_the_first_ones():
+    # A credit carries its spare cents last, a charge first: no position holds for both.
+    hint, = _hints(_plan_html("m4.3.0", [("Anna Alt", "1000.00"), ("Bernd Bauer", "-1000.00")]))
+    assert hint == _uneven_hint(12, "Jahresvorschuss", _CARRY_LARGER,
+        "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez); Bernd Bauer: -83,33 EUR (Jan–Aug) / -83,34 EUR (Sep–Dez)")
+
+
+@pytest.mark.no_db
+def test_a_correction_plan_finalized_now_names_its_split_while_the_plan_it_supersedes_keeps_its_sentence():
+    original, original_lines, names = _split_plan("m4.2.0", [("Anna Alt", "1000.00")])
+    original.superseded_by_id = UUID(int=9)
+    correction, correction_lines, _ = _split_plan("m4.3.0", [("Anna Alt", "1100.00")])
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html
+
+    old_hint, = _hints(build_wirtschaftsplan_html(original, original_lines, names))
+    new_hint, = _hints(build_wirtschaftsplan_html(correction, correction_lines, names))
+    assert old_hint == _OLD_ANNUAL_HINT
+    # 110000 cents = 12 x 9166 + 8: eight months of 91,67 and four of 91,66.
+    assert new_hint == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST,
+                                    "Anna Alt: 91,67 EUR (Jan–Aug) / 91,66 EUR (Sep–Dez)")
+
+
+@pytest.mark.no_db
+def test_a_plan_of_many_owners_names_every_uneven_split_once_and_each_adds_up_to_its_yearly_amount():
+    # 40 owners; a yearly amount divides evenly exactly when its cents are a multiple of twelve.
+    advances = [(f"Eigentuemer {n:02d}", f"{1000 + 13 * n}.{(7 * n) % 100:02d}") for n in range(1, 41)]
+    uneven = [(name, amount) for name, amount in advances if int(amount.replace(".", "")) % 12]
+    assert 0 < len(uneven) < len(advances)
+    html = _plan_html("m4.3.0", advances)
+    hint, = _hints(html)
+    rows = _advance_rows(html)
+    listed = hint.split(f"{_CARRY_FIRST}: ")[1].split(". Die Zufuehrung")[0].split("; ")
+    assert [entry.split(": ")[0] for entry in listed] == [name for name, _ in uneven]
+    for entry, (name, amount) in zip(listed, uneven):
+        figures = entry.split(": ")[1]
+        assert rows[name][1].replace("<br/>", " / ") == figures
+        installments = _printed_installments(figures, date(2026, 1, 1))
+        assert sum(months for _, months in installments) == 12
+        assert sum(value * months for value, months in installments) == Decimal(amount)
+    for name, amount in advances:
+        if (name, amount) not in uneven:
+            assert name not in hint and "<br/>" not in rows[name][1]
+
+
+@pytest.mark.no_db
+def test_every_addressed_copy_names_only_its_own_owners_split():
+    recipients = [{"unit_id": str(UUID(int=100 + n)), "owner_profile_id": str(UUID(int=n)), "owner_name": name,
+                   "unit_number": str(n), "key_date": "2026-01-01"}
+                  for n, name in ((1, "Anna Alt"), (2, "Bernd Bauer"), (3, "Carla Conrad"))]
+    html = _plan_html("m4.3.0", [("Anna Alt", "1000.00"), ("Bernd Bauer", "1200.00"), ("Carla Conrad", "1000.01")],
+                      addressees=recipients)
+    anna, bernd, carla = _hints(html)
+    assert anna == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST, "Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)")
+    assert bernd == _OLD_ANNUAL_HINT
+    assert carla == _uneven_hint(12, "Jahresvorschuss", _CARRY_FIRST, "Carla Conrad: 83,34 EUR (Jan–Mai) / 83,33 EUR (Jun–Dez)")
+
+
+@pytest.mark.no_db
+def test_a_plan_finalized_by_the_current_engine_names_an_uneven_split():
+    from app.services.economic_plan_service import ENGINE_VERSION
+
+    hint, = _hints(_plan_html(ENGINE_VERSION, [("Anna Alt", "1000.00")]))
+    assert _OLD_RULE not in hint and "83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)" in hint
+
+
+@pytest.mark.no_db
+def test_the_pdf_of_an_uneven_split_shows_both_amounts_and_no_equal_installments():
+    import re
+    from app.services.wirtschaftsplan_pdf import build_wirtschaftsplan_html
+
+    plan, lines, names = _split_plan("m4.3.0", [("Anna Alt", "1000.00")])
+    with pdfplumber.open(BytesIO(render_pdf(build_wirtschaftsplan_html(plan, lines, names)))) as pdf:
+        text = " ".join(" ".join(page.extract_text() or "" for page in pdf.pages).split())
+    text = re.sub(r"(?<=[–-]) ", "", text)  # a line break after a hyphen or dash (`cent-` `genau`)
+    assert "12 Monatsraten umgelegt (kaufmännisch cent-genau; die Summe der 12 Raten ergibt exakt den Jahresvorschuss)" in text
+    assert ("die ersten Monate tragen den überschüssigen Cent: Anna Alt: 83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)") in text
+    assert "gleiche" not in text
+
+
 @pytest.mark.parametrize('kind,expected', [
     ('dunning', '5bb62e2b96ff3f23f04f5e103e8c465dc50cd6a239f1d8ea7023c973e90550c4'),
     ('dunning_interest', 'f274d3a14ba4bb516552c2fbbd171e78d970a9b802af96bb5869ceaba6beed43'),

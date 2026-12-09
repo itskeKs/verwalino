@@ -2,6 +2,7 @@
 from calendar import monthrange
 from datetime import date, timedelta
 import os
+import re
 from pathlib import Path
 
 from playwright.async_api import expect
@@ -63,6 +64,29 @@ def annual_hausgeld_installments(world):
 @then('the PDF shows 83.34 euros for January to April and 83.33 euros for May to December')
 def annual_plan_pdf_installments(world):
     assert '83,34 EUR (Jan–Apr) 83,33 EUR (Mai–Dez)' in ' '.join(world.data['short_plan']['pdf'].split())
+
+
+def pdf_sentences(world):
+    """The PDF text on one line, a line break after a hyphen or dash taken back (`cent-` `genau`)."""
+    return re.sub(r'(?<=[–-]) ', '', ' '.join(world.data['short_plan']['pdf'].split()))
+
+
+@then('the sentence under the table names both amounts and does not call the installments equal')
+def annual_plan_pdf_sentence(world):
+    text = pdf_sentences(world)
+    sentence = text[text.index('verteilt und in'):text.index('Die Zufuehrung zur')]
+    assert 'unterscheiden sich die Raten um einen Cent und die ersten Monate tragen den überschüssigen Cent' in sentence
+    assert '83,34 EUR (Jan–Apr) / 83,33 EUR (Mai–Dez)' in sentence
+    assert 'gleiche' not in text
+
+
+@then('the PDF shows twelve equal installments of 100 euros and its sentence calls them equal')
+def equal_plan_pdf_sentence(world):
+    text = pdf_sentences(world)
+    assert '1.200,00 EUR 100,00 EUR' in text
+    assert ('12 gleiche Monatsraten umgelegt (kaufmaennisch cent-genau; die Summe der 12 Raten ergibt exakt '
+            'den Jahresvorschuss)') in text
+    assert 'unterscheiden sich' not in text
 
 
 def finalize_short_plan(world, start, end):

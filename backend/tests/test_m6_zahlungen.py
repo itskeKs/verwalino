@@ -145,7 +145,7 @@ def m6_seed(seed_data):
         cur.execute(
             "INSERT INTO ownership_history (id, organization_id, unit_id, owner_profile_id, valid_from, mea_share) "
             "VALUES (%s,%s,%s,%s,%s,%s)",
-            (str(uuid.uuid4()), org_a, str(ids["unit_a"]), str(ids["owner"]), date(2000, 1, 1), 1000),
+            (str(uuid.uuid4()), org_a, str(ids["unit_a"]), str(ids["owner"]), date(2000, 1, 1), None),
         )
         cur.execute(
             "INSERT INTO person (id, organization_id, first_name, last_name) VALUES (%s,%s,%s,%s)",
