@@ -8,7 +8,7 @@ not change anything). Tenant-scoped via the session as everywhere else.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.live_principal import require_live_principal
 from app.core.tenant import AuthContext, get_current_user, get_db
+from app.engine.booking_day import booking_date
 from app.services.fristen_service import FristenService
 
 router = APIRouter(prefix="/api/fristen", tags=["fristen"])
@@ -65,7 +66,7 @@ async def list_fristen(
     auth: AuthContext = Depends(get_current_user),
     db: AsyncSession = Depends(fristen_reader_db),
 ):
-    ref = reference_date or date.today()
+    ref = reference_date or booking_date(datetime.now(timezone.utc))
     svc = FristenService(db, auth.organization_id, auth.user_id)
     items = await svc.build_monitor(ref, accounting_scope_id)
     return [

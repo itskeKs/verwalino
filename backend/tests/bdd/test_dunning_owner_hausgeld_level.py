@@ -1,4 +1,4 @@
-"""Bind features/dunning_owner_hausgeld_level.feature: one owner, two WEGs, no accounting scope."""
+"""Bind features/dunning_owner_hausgeld_level.feature: one owner with a unit in each of two WEGs, no accounting scope."""
 from pathlib import Path
 
 from pytest_bdd import given, parsers, scenarios, then, when
@@ -51,7 +51,7 @@ def two_wegs(world, period_data_cleanup, first, second):
 def create_notice(world, name, day):
     data = world.data["hausgeld_wegs"]
     response = world.act("POST", "/api/dunning/owner", json={
-        "owner_profile_id": data["owner"]["id"], "economic_plan_id": data["plans"][name],
+        "unit_id": data["units"][name], "economic_plan_id": data["plans"][name],
         "period_start": "2026-03-01", "period_end": "2026-03-31", "reference_date": f"2026-03-{day:02d}"})
     assert response.status_code == 201, world.describe_response()
     return response.json()
@@ -66,7 +66,7 @@ def resolved_fee(world, name, amount, level, resolved):
     assert answer.status_code == 200, world.describe_response()
 
 
-@given(parsers.parse("Anna was reminded about the Hausgeld of March 2026 in {name} as of {day:d} March 2026"))
+@given(parsers.parse("Anna's unit in {name} was reminded about the Hausgeld of March 2026 as of {day:d} March 2026"))
 def reminded(world, name, day):
     notice = create_notice(world, name, day)
     issued = world.act("POST", f"/api/dunning/{notice['id']}/issue")
@@ -86,7 +86,7 @@ def paid(world, name, amount):
     assert booked.status_code == 200, world.describe_response()
 
 
-@when(parsers.parse("the manager creates a notice for Anna's Hausgeld of March 2026 in {name} as of {day:d} March 2026"))
+@when(parsers.parse("the manager creates a notice for Anna's unit in {name} for the Hausgeld of March 2026 as of {day:d} March 2026"))
 def create_march_notice(world, name, day):
     world.data["notice"] = create_notice(world, name, day)
 

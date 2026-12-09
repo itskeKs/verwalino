@@ -548,17 +548,22 @@ async def test_year_only_nk_advance_cannot_be_omitted_from_derived_finalization(
     assert final.json()["detail"]["blockers"][0]["code"] == "derived_total_stale"
 
 
-@pytest.mark.parametrize("today,expected_year", [("2026-10-31", 2024), ("2026-11-01", 2025)])
-async def test_default_november_offers_end_before_today(client_a_admin, monkeypatch, today, expected_year):
-    from datetime import date
+# "Today" is the German day (#749): 2026-10-31 23:00 UTC is 00:00 on 01.11.2026 in Berlin (CET, UTC+1).
+@pytest.mark.parametrize("instant,today,expected_year", [
+    ("2026-10-31T12:00:00+00:00", "2026-10-31", 2024),
+    ("2026-10-31T22:59:59+00:00", "2026-10-31", 2024),
+    ("2026-10-31T23:00:00+00:00", "2026-11-01", 2025),
+    ("2026-11-01T12:00:00+00:00", "2026-11-01", 2025)])
+async def test_default_november_offers_end_before_today(client_a_admin, monkeypatch, instant, today, expected_year):
+    from datetime import datetime
     from app.api import properties
 
-    class Today(date):
+    class Clock(datetime):
         @classmethod
-        def today(cls):
-            return date.fromisoformat(today)
+        def now(cls, tz=None):
+            return datetime.fromisoformat(instant)
 
-    monkeypatch.setattr(properties, "date", Today)
+    monkeypatch.setattr(properties, "datetime", Clock)
     data = await period_property(client_a_admin, month=11)
     response = await client_a_admin.get(f"/api/properties/{data['property']['id']}/settlement-periods")
     assert response.status_code == 200, response.text

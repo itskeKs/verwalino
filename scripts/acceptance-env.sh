@@ -17,6 +17,8 @@
 # from a scratch directory that is gone or half removed, in the order app, scratch directory, test database
 # lock, acceptance lock, so that an interrupted `stop` can be repeated. It signals the app only when the live
 # process still matches the record, and deletes only a directory that passes the checks in `valid_scratch`.
+# The locks of a running instance have no age limit (a run takes hours); only `stop` of the session that started the
+# instance ends them. `stop` without an acceptance lock exits non-zero: it found no record to act on.
 set -euo pipefail
 
 # Fixed locations; the contract test rewrites exactly these four lines to run in a sandbox.
@@ -569,8 +571,17 @@ PY
 stop() {
   [ $# -eq 0 ] || usage_error
   if [ ! -d "$ACCEPTANCE_LOCK" ]; then
-    echo "No acceptance instance is running."
-    return 0
+    # Not "nothing to do": a lock that was removed by hand leaves the app, the scratch directory and the test
+    # database lock behind, and without the record this script cannot tell which of them are the run's.
+    echo "acceptance-env: no acceptance instance is running ($ACCEPTANCE_LOCK does not exist); nothing was stopped." >&2
+    if port_open; then
+      echo "acceptance-env: port $PORT is in use: the app of a run whose lock was removed may still be running." >&2
+    fi
+    if [ "$(lock_field "$TESTDB_LOCK" 3)" = acceptance-env ]; then
+      echo "acceptance-env: $TESTDB_LOCK names acceptance-env: the test database lock was left behind." >&2
+    fi
+    echo "acceptance-env: nothing without its record is signalled or removed; report such leftovers to the owner." >&2
+    return 1
   fi
   load_instance
   local status=0 outcome=0 running=0 removal=0

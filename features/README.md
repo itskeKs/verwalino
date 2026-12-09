@@ -39,11 +39,9 @@ Leave Mailpit running for other worktrees. `scripts/test-env.sh` exports
 the inbox UI and API require no authentication. The Make targets source this file.
 
 ```sh
-# One shell owns the shared test database for this run.
-until mkdir /tmp/verwalino-testdb.lock 2>/dev/null; do sleep 10; done
-trap 'rmdir /tmp/verwalino-testdb.lock' EXIT
-source scripts/test-env.sh
-cd backend && uv run --locked --extra dev --extra ops pytest tests/bdd -q
+# One subshell owns the shared test database for this run (a direct pytest run refuses without the lock).
+( . scripts/testdb-lock.sh bdd-run && . scripts/test-env.sh \
+  && cd backend && uv run --locked --extra dev --extra ops pytest tests/bdd -q )
 # Add -k "same_statement" to select one API scenario.
 ```
 
@@ -335,8 +333,9 @@ The `inbox_review_chain.feature` scenarios are in-process-only: they need the
 in-process invoice worker and direct database fixtures, so the external nightly
 run skips them too. The same applies to `organization_deletion.feature` (direct
 database fixtures and the in-process deletion CLI), `organization_export_import.feature`
-(direct database fixtures and in-process archive storage) and `password_reset.feature`
-(the Mailpit test mailbox). `user_invitation.feature` is in the same class: its emailed link
+(direct database fixtures and in-process archive storage), `password_reset.feature`
+(the Mailpit test mailbox) and `payment_reversal_retention.feature` (the in-process clock of the booking service).
+`user_invitation.feature` is in the same class: its emailed link
 needs the local app's public host, which the installer's configuration never sets (DEPLOY.md),
 and its mail needs the test mailbox; the hosted leg and PR CI run it.
 `sign_in_address_probing.feature` is skipped on external targets as well: it needs a

@@ -876,12 +876,36 @@ memory. A revoked token is answered 401 exactly like an unknown one, on every ro
 The user's `session_version` is deliberately not used: advancing it would end every
 session of the user (a second browser stays signed in after one signs out) and would
 reset what password change, deactivation and the cooling-off rules read it for.
-A revocation only matters until its token would expire anyway, so `expires_at` is
-the token's own expiry plus a fixed five-minute clock margin, and the sign-out of an
-organization deletes that organization's expired rows in the same transaction (the
-delete policy lets the runtime role remove expired rows only, so no request path can
-sign a revoked token back in; a dormant organization keeps at most the sign-outs of
-its last session window until its erasure; no worker or timer is added). Tokens
+A revocation matters until its token could verify, and that is not the token's
+age under today's `session_max_age_seconds` (7200 s by default): the token carries
+no expiry of its own, it verifies while its age is within the maximum age in force
+*at the request*, so an operator who raises the maximum age (7200 to 86400) would
+revive every revoked token whose row was already gone. Issue #976 therefore fixes a
+ceiling, `SESSION_MAX_AGE_CEILING_SECONDS` (30 days, `core/config.py`): the setting
+is refused above it at start-up, and `expires_at` is the token's issue plus the
+ceiling plus a fixed five-minute clock margin (`REVOCATION_RETENTION`,
+`core/security.py`), whatever maximum age was in force at the sign-out. The
+database keeps a sign-out for that long: one row of about 100 bytes, so an
+organization with a thousand sign-outs a day holds about 30,000 rows. The cleanup
+is not part of the sign-out's transaction (the lifecycle guard trigger fires once
+per deleted row: 3.3 s for 100,000 expired rows). After the sign-out has committed
+and the answer is sent, a background task of its own deletes one bounded batch of
+the organization's finished rows in a second transaction (`purge_expired_revocations`
+in `core/auth_db.py`; `lock_timeout` 100 ms, `statement_timeout` 1 s, a failure is
+logged and never touches the sign-out): at most `REVOCATION_PURGE_BATCH` (500) rows,
+oldest first by the expiry index, a few tens of milliseconds at the trigger's cost.
+A row is finished when its own `expires_at` has passed (the delete policy lets the
+runtime role remove expired rows only, so no request path can sign a revoked token
+back in) and a full retention has passed since it was recorded (`created_at`; a
+token is issued before it is signed out, and this also covers a row written before
+the retention was prolonged, whose own expiry is the old, shorter one). A sign-out
+adds one row and removes up to 500, so the backlog of an organization that signs out
+at all shrinks; a dormant organization keeps its rows until its next sign-out or its
+erasure. A sign-out with 100,000 expired rows answers within a second
+(`test_a_sign_out_with_one_hundred_thousand_expired_rows_stays_within_its_bound`).
+No worker or timer is added: the `app_worker` role has no grant on this table.
+`downgrade()` of 0215 refuses while any revocation is live, so it refuses for up to
+30 days after a sign-out. Tokens
 issued before the revision carry no token id: nobody is signed out by the upgrade,
 they stay valid until they expire (at most `session_max_age_seconds`, 7200 s by
 default) and are identified by the digest of their signed part (payload and
@@ -1387,6 +1411,7 @@ This section refines the SDD entities (§11/§13) with (a) tenant scoping, (b) t
 | **Monetary amounts (I4)** | **`NUMERIC(14,2)`** for EUR amounts — **never** `float`/`double`/`real`. Sign allowed (back payment/credit). | Exact decimal arithmetic; floating point is ruled out for money (rounding errors, not audit-proof). |
 | **Shares/keys** | MEA (Miteigentumsanteil, co-ownership share) and distribution shares as **`NUMERIC`** with sufficient scale (e.g., `NUMERIC(12,6)` for shares/numerator-denominator) — stored exactly, not rounded; rounding only at the final presentation (rule comes with M3). | Settlement reliability; rounding is a deliberate, documented operation, not a side effect of floating point. |
 | **Timestamps** | `created_at`, `updated_at` as `TIMESTAMPTZ` (UTC). | Traceability, time zone safety. |
+| **Booking calendar** | The booking date and the booking year of an instant are the calendar day and year in German time (`Europe/Berlin`), given by `app.engine.booking_day` (`booking_date(at)`, `booking_year(at)`; the instant is passed in). Every date default, every retention anchor and the day the erasure run compares a retention end with read it; no UTC or server-local date decides a booking year or the end of a retention period. Stored `TIMESTAMPTZ` values and rows already written are not changed (#749). The SQL retention functions of the migrations (`organization_retention_plan`, `retention_base_until`, `apply_person_privacy`) still read the database session's `CURRENT_DATE` and `::timestamptz::date`, which is UTC, until a migration moves them (recorded on the findings inbox #651). `backend/tests/test_booking_day_guard.py` fails for a `date.today()`, a `.date()`/`.year` of the UTC clock or a `CURRENT_DATE` in the application code. | The statutory retention counts from the end of the booking year in Germany; a UTC year would end it a year early for a booking in the first hour of 1 January. |
 | **Temporal validity** | History tables: `valid_from DATE NOT NULL`, `valid_to DATE NULL` (NULL = open). | I3 (chronological integrity); pro rata periods. |
 | **Soft/append semantics** | No hard deletes on history- or voucher-bearing tables; status fields instead of deletion. | I2/I3 and GDPR blocking concept (Section 3.3). |
 | **Money precision note** | Consistently `Decimal`/decimal type on the application side; no implicit float conversions (see stack, Section 6). | I4 throughout from storage to computation. |

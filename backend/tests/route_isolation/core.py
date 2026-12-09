@@ -222,7 +222,7 @@ PROBES: dict[str, Probe] = {
     "POST /api/dunning/batch": Probe(row("lease_agreement", lease_agreement_id="id"), body=BATCH_APPLY),
     "POST /api/dunning/batch/preview": Probe(
         row("accounting_scope", accounting_scope_id="id"), body={**BATCH, "accounting_scope_id": "{accounting_scope_id}"}),
-    "POST /api/dunning/owner": Probe(row("owner_profile", owner_profile_id="id")),
+    "POST /api/dunning/owner": Probe(row("unit", unit_id="id")),
     "POST /api/dunning/tenant": Probe(TENANT_AND_LEASE),
     "POST /api/dunning/{dunning_id}/issue": Probe(row("dunning_notice", dunning_id="id")),
     # app/api/dunning_quarantine.py
