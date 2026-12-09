@@ -1478,8 +1478,44 @@ its other calculation refusals; classification uses the code, never the text.
   share is off by at most 0,0000005; `n` shares may deviate from 1 or 100 by `n` times that. Thirds
   stored as 0,333333 / 0,666667 or 3 × 0,333333 (= 0,999999) or 3 × 33,333333 are accepted; 3 × 33,33
   (= 99,99), 0,6 / 0,3 and 60 / 30 are refused.
-- A sole owner is never refused, whatever value `mea_share` carries. A missing or non-positive
-  `mea_share` of a co-owner keeps its own refusal („WEG-Berechnung nicht moeglich: …“), checked first.
+- A sole owner weighs 1 whatever value `mea_share` carries, and in every span but the one that holds the key
+  date that is all that is looked at: a gap in the co-owner list inside the year (Bernd 50 until 30.06., Dora 50
+  from 01.08., Carla 50 all year) is accepted by the engine and moves no amount, because only the owners of the
+  key date are charged (`m4.14.0`, #899); the product refuses such a history earlier, in the dated Hausgeld Soll
+  of the frozen plan (a transfer must replace a previous owner, `hausgeld_ownership_invalid`, §5.3a, M6 §2.2).
+  **The one exception is the key date (#747, owner decision, option B):** a unit
+  whose ONE owner on the key date has a `mea_share` that is neither empty, 1 nor 100 refuses the calculation
+  with HTTP 422 and the structured detail `code: weg_sole_owner_share_mismatch`, `unit_id`, `unit_number`,
+  `owner_profile_id`, `span_start`, `span_end` (the days up to the key date on which the owner is alone),
+  `mea_share` and a German `message`, for example „Laut Eigentümer-Historie ist Carla Clever vom 01.12.2026 bis
+  zum Stichtag 31.12.2026 der einzige Eigentümer von Einheit 2, der MEA-Anteil ist aber mit 50 eingetragen statt
+  leer, 1 oder 100. Damit trüge Carla Clever die ganze Einheit. Bitte prüfen Sie die Eigentümer-Historie der
+  Einheit: Tragen Sie einen fehlenden Miteigentümer ein, oder beenden Sie den Eintrag von Carla Clever am Tag vor
+  dem Wechsel und tragen Sie Carla Clever ab dem Wechsel ohne Anteil oder mit 100 neu ein; war der Anteil von
+  Anfang an falsch, korrigieren Sie ihn mit „Korrigieren“. Berechnen Sie die Abrechnung danach erneut.“. It is
+  the one place where an amount would be wrong: Dora's row ends 30.11., and Carla, alone with her stored 50,
+  would bear all 500,00 € of a unit of which she and Dora bore 250,00 € each a day earlier. The same data is a
+  buy-out whose share was never changed; the engine cannot tell the two apart, so the manager decides. Setting
+  Carla's one entry to 100 with „Korrigieren“ would also change the days before the buy-out, where Dora's 50
+  and Carla's 100 add up to 150 and the calculation is refused by the sum check. An empty share, 1 (also
+  1,000000) and 100 are accepted, 0 and a negative share are not. The Wirtschaftsplan does not check this (§5.1a). A missing or non-positive `mea_share` of a co-owner
+  keeps its own refusal („WEG-Berechnung nicht moeglich: …“), checked first.
+- **One owner twice on the same days (#747).** A unit whose ownership rows hold one owner twice on the same
+  days is refused with `code: weg_owner_rows_overlap`, `unit_id`, `unit_number`, `owner_profile_id`,
+  `period_start`, `period_end` (the days both rows cover) and a German `message` naming the owner, the unit and
+  the days; it is no co-ownership, so it is checked before the co-owner rules and never reports a missing share
+  or a wrong sum. The database already forbids such rows (`excl_ownership_no_overlap`, migration 0190), so this
+  guards input that bypassed it. Consecutive rows of one owner are no overlap.
+- **Several rows of one owner are never rounded one by one.** The unit's amount is divided once among the owners
+  of the key date, in the order of the cover (start, owner id), the cents by largest remainder (ADR 0005); an
+  owner of several units adds up cent-exact cells. Anna 0,7 / Bernd 0,3 until 30.06. and Anna 30 / Bernd 70
+  from 01.07. on a unit that bears 1.000,00 € give 300,00 € / 700,00 € (1.000,01 € gives 300,00 € / 700,01 €,
+  the cent to the larger remainder); the day amounts 498,356 € / 501,644 € that the rows would have given before
+  `m4.14.0` count no more. The guard tests are `TestGolden16OwnershipRows` and `TestI4J_UnitOwnersBearTheUnitShare`
+  (several rows per owner, owner changes on the key date, credits, an owner of two units: the owners' amounts add
+  up to the position and, unit by unit, to the unit's amount to the cent).
+- Neither refusal changes a figure that a calculation produced before, so the engine version stays `m4.19.0`;
+  finalized statements are never recalculated.
 - The check runs per span, over all units of the property and every day of the settlement period,
   independently of the days the costs fall on; shares before or after the period do not count, and
   the message names the first span in which they do not add up.
@@ -1920,7 +1956,7 @@ There are **no** real WEG sample settlements. Test cases are **synthetic**, deri
 9. **Snapshot/hash determinism:** scenarios 2 + 7 finalized twice (identical inputs) → identical `snapshot_sha256`. Tests the M3 §1.8 mechanics for M4 payloads.
 10. **Service period crossing the year (#403), engine `m4.6.0` to `m4.14.0`, and since `m4.15.0` for heating, hot water and legacy chains:** building insurance 3.650,00 € for 01.07.2024–30.06.2025, one unit/owner. Expected: 1.840,00 € (184/365) in the 2024 settlement and 1.810,00 € (181/365) in 2025; also 1.200,00 € for 01.07.2025–30.06.2026 → 604,93 €/595,07 €, and two units with an owner change at the year boundary summing exactly per unit across the years (§4.3.2).
 11. **Short plan (#602):** 3.000,00 € for 01.07.–30.09.2025, one unit/owner → 3 × 1.000,00 € on plan, ledger and statement; 1.000,00 € over three months 333,34/333,33/333,33; one month 3.000,00 €; a year end inside the plan; first and last month partly covered; thirteen touched months → twelve; a transfer on 16.08. (Karl 1.483,87 €, Lena 1.516,13 €); co-owner lines 1.500,01 €/1.499,99 € keep their cents (§5.3a).
-12. **Co-owner shares (#404):** two units of 500 MEA, Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 → 500,00 / 250,00 / 250,00 (0,5 / 0,5 and 60 / 40 equal 0,6 / 0,4); a July joiner (Anna 0,5 all year, Bernd 0,5 from 01.07.) → 747,95 / 252,05; 0,7 / 0,3 from July → 848,77 / 151,23; a sole owner weighs 1 for any stored share; 0,6 / 0,3, 60 / 30, 1 / 1, 33,33 × 3 are refused naming the unit and the first wrong span, thirds as stored are accepted (§4.3.3).
+12. **Co-owner shares (#404):** two units of 500 MEA, Anna alone in unit 1, Bernd 50 / Carla 50 in unit 2 → 500,00 / 250,00 / 250,00 (0,5 / 0,5 and 60 / 40 equal 0,6 / 0,4); a July joiner (Anna 0,5 all year, Bernd 0,5 from 01.07.) → 747,95 / 252,05; 0,7 / 0,3 from July → 848,77 / 151,23; a sole owner weighs 1 for any stored share in a span before the key date, on the key date only an empty share, 1 and 100 are accepted (#747); 0,6 / 0,3, 60 / 30, 1 / 1, 33,33 × 3 are refused naming the unit and the first wrong span, thirds as stored are accepted (§4.3.3).
 12. **Mid-month plan edges (#662):** 3.000,00 € for 15.07.–10.09.2026 → 3 × 1.000,00 €; sold 10.07. seller 0,00 €/buyer 3.000,00 €; sold 20.07. seller 294,12 €/buyer 2.705,88 €; sold 05.09. seller 2.400,00 €/buyer 600,00 €; sold 20.09. seller 3.000,00 €/buyer 0,00 €; ledger, dunning, Hausgeld offer and settlement Soll agree (§5.3a).
 13. **Costs by payment (#903, engine `m4.15.0`):** `backend/tests/engine/test_golden_weg.py` class `TestGolden11PaymentYear`: insurance 3.650,00 € for 01.07.2024–30.06.2025 paid 15.07.2024 → 3.650,00 € / 0,00 €; Hausmeister 500,00 € / 700,00 €; Gartenpflege 0,00 € / 480,00 €; cap, also with a declared payment and a later bank line (480,00 € + 480,00 € refused); reserve financing 0,00 € / 2.000,00 € and the rest of a financing above the first payment; heating 1.932,00 € / 5.733,00 € with the insurance in the same run (Gesamtkosten 5.582,00 € / 5.733,00 €); two consecutive years add up to the payments; uneven split over units to the cent; legacy chain 1.840,00 € / 1.810,00 €; a payment of a closed year caught up: 7.000,00 € + 1.200,00 € = 8.200,00 € (§4.3.2). The transition across finalized statements: `backend/tests/test_weg_cost_payment.py` (insurance 1.200,00 € paid 15.12.2024 → 8.200,00 € in 2025; insurance 3.650,00 € by days 1.840,00 € / 1.810,00 € and 2024 corrected → 1.840,00 €; a declaration before the year refused; the cap message for 480,00 € and 480,00 €) and its folds without a database.
 
