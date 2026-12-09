@@ -21,7 +21,17 @@ unit (the payment and its Storno), so that the unit nets over the statements of 
 pinned share what the Hausgeld leaves of the Soll unpaid (`covered_reserve` over the paid Hausgeld, the pinned entries
 included), each at most its cash, and their `out` is `reserve_contribution_correction`, each at most its `paid` and any excess
 on the last. A payer credited in full (#917) has `paid = out = cash` on each share. What an older statement holds of a unit is
-read by `Placement.pin` (`app.engine.payment_placement`).
+read by `Placement.pin` (`app.engine.payment_placement`). A pinned `taken_back` entry also freezes which standing statements held
+that credit, their ids in period order, as `credited_by` (#1121; `Placement.credited_by`): the standing statement of a period
+changes with corrections, so page and PDF could not tell later which year credited what a Storno took back. The key exists only
+on such an entry that names one (the Storno of a refund gives a debit back and takes no credit back: it names none), so a record of
+m4.18.0 and every other entry has the payload it always had. A `carried` entry placed by the late step (`Placement.late_root`) freezes
+the root of the statement of the value-date period that closed the year without the payment as `closed_by` (#1122), the same way and
+for the same reason: the statement a payment counts for a closed year is named on page and PDF, and which statement that was cannot be
+derived later. It is written only for a credit (a late refund is no credit and has no line), so no other entry changes either. So is a
+`kept` entry that lies outside its period: the correction of the year that carried the payment keeps it when another chain holds its Storno
+(the role of the pair wins over `carried`, `_roles`), and the statement the root named still names it there; the key comes from the same
+predicate (`Placement.late_root`), never from the record of the root. A `kept` payment of the period itself is no late one and has none.
 
 `reproduce_record` is the rule of the engines m4.12.0 to m4.18.0, which counted by value date and after a year counted by
 the assigned month (#907, `previous`) the payments around the year end once; the placement reads the amounts of such
@@ -82,6 +92,8 @@ class RecordEntry:
     paid: Decimal = ZERO
     levy: Decimal = ZERO
     out: Decimal | None = ZERO      # what leaves the reserve for it (#1119); None: a record of m4.18.0 that froze none
+    credited_by: tuple[uuid.UUID, ...] = ()     # the statements that credited what a `taken_back` entry takes back, by period (#1121)
+    closed_by: uuid.UUID | None = None          # the root of the closed year a `carried` or `kept` entry counts a late payment for (#1122)
 
 
 @dataclass(frozen=True)
@@ -137,6 +149,8 @@ def entries_payload(entries: Iterable[RecordEntry]) -> list[dict]:
         "movement_id": str(e.movement_id) if e.movement_id is not None else None,
         "type": e.type, "role": e.role, "cash": _text(e.cash), "paid": _text(e.paid), "levy": _text(e.levy),
         "out": _text(e.out if e.out is not None else ZERO),
+        **({"credited_by": [str(statement) for statement in e.credited_by]} if e.role == TAKEN_BACK and e.credited_by else {}),
+        **({"closed_by": str(e.closed_by)} if e.role in (CARRIED, KEPT) and e.closed_by is not None else {}),
     } for e in entries]
 
 
@@ -408,6 +422,11 @@ def build_payment_record(
         pins, marks = _pins(placement, [entry for _, entry in keyed], by_id, take_backs)
         pinned |= marks
         mine = _with_split(keyed, pins, marks, soll, in_full, planned.get(owner_id, ZERO), lam, by_id)
+        mine = [replace(e, credited_by=placement.credited_by(placement.unit_of(by_id[e.movement_id])))
+                if e.role == TAKEN_BACK and e.movement_id in pins else e for e in mine]
+        mine = [replace(e, closed_by=root.id) if e.role in (CARRIED, KEPT) and e.cash > 0
+                and _lies_outside(by_id[e.movement_id], start, end)
+                and (root := placement.late_root(by_id[e.movement_id])) is not None else e for e in mine]
         entries.extend(mine)
         if previous is None:
             settles = any(entry.role != NETTED for entry in mine)
@@ -426,6 +445,12 @@ def build_payment_record(
     holders = {m: tuple(found) for m in looked_at if (found := placement.older_holders(by_id[m]))}
     return PaymentRecord(tuple(entries), frozenset(payers), frozenset(pinned), tuple(placement.counters(entries, pinned)),
                          tuple(placement.kept()), holders, frozenset(credited_in_full), frozenset(counted))
+
+
+def _lies_outside(movement, start: date, end: date) -> bool:
+    """The value date of the movement is not in [start, end]: the payment was placed here by the late step, not received here. A `kept`
+    entry (below) loses `carried` to the role of its pair but not this fact (`_roles`)."""
+    return not start <= movement.value_date <= end
 
 
 def _pins(placement: Placement, entries: list[RecordEntry], by_id, take_backs) -> tuple[dict, set]:

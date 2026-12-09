@@ -477,7 +477,7 @@ class Placement:
                     standing = self.standing(later, at)
                     if standing is not None and not standing.placed and self.counts(standing, movement):
                         return later
-        if root is not None and not self.closes(root, movement):
+        if self._passed(root, movement):
             home = self.next_period(home)
             while True:
                 root = self.root(home, at)
@@ -485,6 +485,22 @@ class Placement:
                     return home
                 home = self.next_period(home)
         return home
+
+    def _passed(self, root: Statement | None, movement) -> bool:
+        """The late step passes `root`: the statement of the period exists and leaves the movement out, so it lands later."""
+        return root is not None and not self.closes(root, movement)
+
+    def late_root(self, movement) -> Statement | None:
+        """The root of the statement of the value-date period that the late step passed for a payment that lands after it (#1122):
+        the first finalized statement of that period, which closed the year without the payment (booked after its finalization, or
+        left to a later period by its engine, or held by it only in part: the rest is carried). The root, not a correction of it: a
+        correction of the closed year never counts what the root left out, and the page names the statement that was closed, whichever
+        member of its chain stands now. None where there is
+        nothing to name: no statement of that period, or one that closes the payment; and for a Storno, which lands by its booking day."""
+        if movement.reverses_id is not None:
+            return None
+        root = self.root(self.period_of(movement.value_date))
+        return root if self._passed(root, movement) else None
 
     # ------------------------------------------------------------------ counting
     def counted(self, movement) -> bool:
@@ -899,6 +915,25 @@ class Placement:
             if not take_back and self.correction_of_older_chain(None):
                 return None
             raise unknown.refusal from None
+
+    def credited_by(self, unit: frozenset[uuid.UUID]) -> tuple[uuid.UUID, ...]:
+        """The standing statements of the other chains that credited a unit, in period order (#1121): those whose `paid` or `levy`
+        of its movements, summed, is positive like what all of them hold of it together, which is what the pin of a take-back
+        negates. A `taken_back` entry freezes their ids as `credited_by` beside the parts it pins, so that page and PDF can say
+        which year credited what it takes back; that cannot be derived later, because the standing statement of a period changes
+        with corrections. Only a credit is named: where what the others hold together is negative, the Storno reverses a refund,
+        which charged the owner, and giving that back takes no credit back, so the entry names none and has no line. A statement
+        that holds nothing of the unit in `paid` and `levy` (an older engine's take-back of a share has a `paid` of 0), one that
+        holds both halves of the pair and nets it, and one that took a part of the credit back (the opposite sign) credited
+        nothing of it and are not named. Call it where the pin was read: the parts of the statements are then known
+        (`held_parts`)."""
+        held = []
+        for x in self.others():
+            parts = [part for m in unit if (part := self.held_parts(x).get(m)) is not None]
+            held.append((x, sum((part.paid or ZERO for part in parts), ZERO), sum((part.levy for part in parts), ZERO)))
+        paid, levy = sum((h[1] for h in held), ZERO), sum((h[2] for h in held), ZERO)
+        return tuple(x.id for x, x_paid, x_levy in held
+                     if x.id is not None and ((paid > 0 and x_paid > 0) or (levy > 0 and x_levy > 0)))
 
     def _held_by_others(self, movement) -> bool:
         return self._held_by_others_of(self.others(), movement)

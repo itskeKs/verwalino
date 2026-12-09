@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterable
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -205,6 +206,42 @@ class WegPaymentYearRepository:
         except RecordRefusal as refusal:
             draft = await ReserveLedgerRepository(self._session, self._org_id).correction_draft_id(refusal.statement.id)
             raise HTTPException(422, refusal_detail(refusal, draft, refused_type)) from None
+
+    async def takeback_facts(
+        self, stornos: Iterable[uuid.UUID], runs: Iterable[uuid.UUID],
+    ) -> tuple[dict[str, tuple[date, datetime]], dict[str, tuple[date, date]]]:
+        """What the lines of the credits a Storno took back read besides the frozen record (#1121): per Storno the value date of the
+        payment it reverses and its own booking time, per finalized statement its period, both by id as text. A row that the
+        session cannot read is missing; nothing here is derived."""
+        storno_ids = list(stornos)
+        reversed_payments = {} if not storno_ids else {str(row.id): (row.value_date, row.booked_at) for row in (await self._session.execute(text(
+            "SELECT q.id, p.value_date, q.booked_at FROM payment q "
+            "JOIN payment p ON p.organization_id=q.organization_id AND p.id=q.reverses_id "
+            "WHERE q.organization_id=:org AND q.id = ANY(CAST(:ids AS uuid[]))"),
+            {"org": self._org_id, "ids": storno_ids})).all()}
+        return reversed_payments, await self._periods(runs)
+
+    async def late_booking_facts(
+        self, payments: Iterable[uuid.UUID], runs: Iterable[uuid.UUID],
+    ) -> tuple[dict[str, date], dict[str, tuple[date, date]]]:
+        """What the lines of the payments booked after their year was closed read besides the frozen record (#1122): per payment its
+        value date, per finalized statement its period, both by id as text. A row that the session cannot read is missing; nothing
+        here is derived."""
+        payment_ids = list(payments)
+        value_dates = {} if not payment_ids else {str(row.id): row.value_date for row in (await self._session.execute(text(
+            "SELECT p.id, p.value_date FROM payment p "
+            "WHERE p.organization_id=:org AND p.id = ANY(CAST(:ids AS uuid[]))"),
+            {"org": self._org_id, "ids": payment_ids})).all()}
+        return value_dates, await self._periods(runs)
+
+    async def _periods(self, runs: Iterable[uuid.UUID]) -> dict[str, tuple[date, date]]:
+        """The period of each finalized WEG statement among `runs`, by id as text; the ones the session cannot read are missing."""
+        run_ids = list(runs)
+        return {} if not run_ids else {str(row.id): (row.period_start, row.period_end) for row in (await self._session.execute(text(
+            "SELECT r.id, r.period_start, r.period_end FROM settlement_run r "
+            "WHERE r.organization_id=:org AND r.run_type='WEG_JAHRESABRECHNUNG' AND r.status='finalized' "
+            "AND r.id = ANY(CAST(:ids AS uuid[]))"),
+            {"org": self._org_id, "ids": run_ids})).all()}
 
     async def statements(
         self, property_id: uuid.UUID, scope_id: uuid.UUID | None, mandate_id: uuid.UUID | None,

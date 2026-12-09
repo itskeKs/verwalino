@@ -3,7 +3,7 @@
 A `World` holds the booked owner movements of one property and the finalized statements of its reserve as the placement
 reads them (`app.engine.payment_placement.Statement`): the guard rows of `weg_record_rows` replay their events on it, and
 the property test (`test_weg_record_property.py`) drives it with random events. Time is a clock the events advance; a year
-is a calendar year. Nothing here knows an expected figure: it only finalizes statements the way the engines did.
+is a calendar year unless the world is given the `periods` of a short fiscal year (#1122). Nothing here knows an expected figure: it only finalizes statements the way the engines did.
 
 The reserve ledger of an older engine is modelled as `main` books it (`older_ledger`): the cash row of every payment of its window,
 the split correction of its own period and, for a period before it whose payments it lists late, a late split row; what the parts
@@ -64,7 +64,7 @@ class Member:
 class World:
     OWNERS = ("o", "b")
 
-    def __init__(self, *, soll=None, pr1: bool = True, owns_from=None, plan=None, former=(), soll_cor=None):
+    def __init__(self, *, soll=None, pr1: bool = True, owns_from=None, plan=None, former=(), soll_cor=None, periods=None):
         self.rows: dict[str, SimpleNamespace] = {}
         self.chains: dict[int, list[Member]] = {}
         self.soll = soll or {}           # year -> {owner: Soll} (default 12.000, or the `soll` of the world)
@@ -80,6 +80,7 @@ class World:
         self.plan = plan or {}           # year -> the plan reserve part of the Hausgeld (a Fraction; default none)
         self.former = set(former)        # owners that hold no unit and have no Soll, whose shares are credited in full (#917)
         self.soll_cor = soll_cor or {}   # year -> the Soll that a correction of it has (the plan was corrected after the statement)
+        self.periods = periods or {}     # year -> (start, end) of a statement whose period is not the calendar year of its name (#1122)
         self.ledgers: dict = {}          # statement id -> the rows its older ledger booked
         self.ledger_rows: dict = {}      # statement id -> the rows its m4.19.0 ledger booked (`record_ledger`)
         self.corrections: dict = {}      # statement id -> the `opening_corrections` of its m4.19.0 ledger
@@ -132,7 +133,7 @@ class World:
 
     # ------------------------------------------------------------------ statements
     def period(self, year: int) -> tuple[date, date]:
-        return date(year, 1, 1), date(year, 12, 31)
+        return self.periods.get(year) or (date(year, 1, 1), date(year, 12, 31))
 
     def members(self, year: int) -> list[Member]:
         return self.chains.setdefault(year, [])

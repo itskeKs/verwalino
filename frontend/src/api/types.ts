@@ -1576,7 +1576,33 @@ export interface WegOwnerBalance {
   levy_balance?: string | null;
   /** The units whose Spitze this owner receives as owner on the key date; absent before engine m4.14.0, where the Spitze is the owner's own. */
   units?: WegOwnerUnitSpitze[] | null;
+  /** The credits of earlier statements that a Storno took back in this statement, one per `taken_back` entry that names the statements that credited it (#1121, engine m4.19.0); absent where there is none, in every statement finalized by an earlier engine. */
+  takebacks?: WegOwnerTakeBack[] | null;
+  /** The payments this statement credits for a year that was already closed, one per `carried` entry that names the statement that closed it (#1122, engine m4.19.0); absent where there is none, in every statement finalized by an earlier engine. */
+  late_bookings?: WegOwnerLateBooking[] | null;
   ownership_periods: { unit_number: string; valid_from: string; valid_to: string }[];
+}
+
+export interface WegOwnerTakeBack {
+  payment_type: "HAUSGELD_VORSCHUSS" | "RUECKLAGENANTEIL" | "SONDERZAHLUNG";
+  /** The value date of the payment that was reversed. */
+  value_date: string;
+  /** The Berlin day of the Storno's booking. */
+  reversed_on: string;
+  /** The periods of the statements that credited the payment, in period order; empty where none can be read. */
+  credited: { start: string; end: string }[];
+  /** What the Storno took back (`paid`, for a Sonderzahlung `levy`), never negative. */
+  amount: string;
+}
+
+export interface WegOwnerLateBooking {
+  payment_type: "HAUSGELD_VORSCHUSS" | "RUECKLAGENANTEIL" | "SONDERZAHLUNG";
+  /** The value date of the payment, which lies in the closed year. */
+  value_date: string;
+  /** The period of the statement that closed the year without the payment; null where that statement cannot be read. */
+  closed: { start: string; end: string } | null;
+  /** What the statement counts of the payment, always positive. */
+  amount: string;
 }
 
 export interface WegRun {
