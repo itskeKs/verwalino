@@ -11,6 +11,7 @@ import pytest
 import json
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import psycopg2
@@ -32,7 +33,7 @@ OLDER = Path(__file__).with_name("weg_older")
 # fixture that the code that froze it generated (`tests/weg_older`).
 API_ROWS = [row for row in CASES if not any(
     event[0] == "pay" and (event[6].get("owner") == "b" or event[2] == "W") for event in row.events)
-    and not row.soll_cor and not row.former and (not row.older or (OLDER / f"{row.id}.json").exists())]
+    and not row.soll_cor and not row.former and not row.periods and (not row.older or (OLDER / f"{row.id}.json").exists())]
 
 
 def play(row, events=None):
@@ -41,7 +42,8 @@ def play(row, events=None):
     world = World(soll={year: {"o": row.soll, "b": row.soll} for year in range(2020, 2031)}, pr1=row.pr1,
                   owns_from={"b": row.buyer} if row.buyer else {},
                   plan={year: Fraction(*row.plan) for year in range(2020, 2031)} if row.plan else None, former=row.former,
-                  soll_cor={year: row.soll_cor for year in range(2020, 2031)} if row.soll_cor else None)
+                  soll_cor={year: row.soll_cor for year in range(2020, 2031)} if row.soll_cor else None,
+                  periods={year: (start, end) for year, start, end in row.periods})
     for event in chronological(row.events if events is None else events):
         replay(world, event)
     return world
@@ -142,6 +144,8 @@ def check(world, shows) -> None:
             assert expected == got, (show.year, show.idx, name, "paid, levy, out")
         if show.lines is not None:
             check_lines_in_memory(world, show, mine)
+        if show.late is not None:
+            check_late_in_memory(world, show, mine)
         if show.ledger is not None or show.opening is not None or show.closing is not None or show.corrections is not None:
             rows, opening, closing, corrections = ledger_in_memory(world, show)
             assert rows is not None or show.ledger is None, (show.year, show.idx, "an older ledger has no rows of the new engine")
@@ -157,6 +161,17 @@ def check_lines_in_memory(world, show, mine) -> None:
            for name, e in mine.items() if e.credited_by}
     assert got == show.lines, (show.year, show.idx, "the statements that credited the take-backs")
     assert all(e.role == "taken_back" for name, e in mine.items() if name in got), (show.year, show.idx, "only a take-back names any")
+
+
+def check_late_in_memory(world, show, mine) -> None:
+    """The entries of the owner that name the statement that closed the year of a payment carried after it (#1122): by payment name
+    that statement as (year, n-th member of its chain), the root, and the cash of the entry, which is the amount of the line; every
+    other entry names none, and only a `carried` entry, or a `kept` one in the correction of the year that carried it, names one."""
+    members = {m.statement.id: (year, m.index) for year, chain in world.chains.items() for m in chain if m.final}
+    got = {name: (members[e.closed_by], str(e.cash)) for name, e in mine.items() if e.closed_by}
+    assert got == show.late, (show.year, show.idx, "the statements that closed the years of the late payments")
+    assert all(e.role in ("carried", "kept") for name, e in mine.items() if name in got), (
+        show.year, show.idx, "only a carried entry, or a kept one that the late step placed, names one")
 
 
 def ledger_tags(rows, names, owner) -> dict:
@@ -351,7 +366,7 @@ class Property:
         response = (await self.api.get(f"/api/weg-settlements/{run}")).json()
         frozen = {"api": {key: value for key, value in response.items() if key != "superseded_by_id"},
                   "payload": _payload(run)}
-        if self.row.id in ("1", "3", "21"):
+        if self.row.id in ("1", "3", "21", "21c", "21t", "L05", "L07", "T1"):
             frozen["pdf"] = (await self.api.get(f"/api/weg-settlements/{run}/pdf")).content
         return frozen
 
@@ -535,6 +550,93 @@ async def check_lines_through_the_api(house, show, entries) -> None:
                 f"{years}, storniert am {date(line['reversed_on'])}, zurückgenommen {german(line['amount'])} EUR") in text
 
 
+def expected_late_lines(row, show) -> list[dict]:
+    """The lines of the late payments a show names, as the table has them by hand: the type and the value date of the payment, the
+    year that was closed (the whole calendar year of the statement), the amount."""
+    pays = {event[1]: event for event in row.events if event[0] == "pay"}
+    return sorted(({"payment_type": KINDS[pays[name][2]], "value_date": pays[name][4],
+                    "closed": {"start": f"{year}-01-01", "end": f"{year}-12-31"}, "amount": amount}
+                   for name, ((year, _), amount) in show.late.items()), key=lambda line: json.dumps(line, sort_keys=True))
+
+
+# One sentence that holds for every line of every row: it states only what the frozen key means, that what the closed statement does not
+# contain counts once in this one. It says nothing of when the payment was booked (rows L12 and T1: booked before its year was finalized,
+# left to a later one) and nothing of how much of it the closed statement holds (row H1: half of it).
+LATE_PARAGRAPH = ("Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, "
+                  "zählt sie einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.")
+
+
+async def check_late_through_the_api(house, show, entries) -> None:
+    """The entries of the owner that name the year a payment was carried for freeze the id of the statement that closed it, and the
+    API and the PDF of the statement say it (#1122): one line per late payment, a statement without any has no key and no block."""
+    anna = house.w["anna"]
+    expected = {name: house.finalized[year][index] for name, ((year, index), _) in show.late.items()}
+    assert {name: e["closed_by"] for name, e in entries.items() if e.get("closed_by")} == expected, (show.year, show.idx)
+    response = (await house.api.get(f"/api/weg-settlements/{house.shown_run}")).json()
+    owner = next(result for result in response["owner_results"] if result["owner_profile_id"] == anna)
+    text = None if show.live else " ".join(pdf_text((await house.api.get(f"/api/weg-settlements/{house.shown_run}/pdf")).content).split())
+    if not show.late:
+        assert "late_bookings" not in owner, (show.year, show.idx, owner.get("late_bookings"))
+        assert text is None or "Nachträglich gebuchte Zahlungen" not in text
+        return
+    assert sorted(owner["late_bookings"], key=lambda line: json.dumps(line, sort_keys=True)) == expected_late_lines(house.row, show)
+    if text is None:
+        return                              # a draft has no PDF
+    assert text.count("Nachträglich gebuchte Zahlungen") == 1 and text.count(LATE_PARAGRAPH) == 1
+    date = lambda iso: ".".join(reversed(iso.split("-")))  # noqa: E731
+    for line in expected_late_lines(house.row, show):
+        kind = {"HAUSGELD_VORSCHUSS": "Hausgeld", "RUECKLAGENANTEIL": "Rücklagenanteil", "SONDERZAHLUNG": "Sonderumlage"}[line["payment_type"]]
+        assert (f"{kind}, Zahlung vom {date(line['value_date'])} (Abrechnung {date(line['closed']['start'])} bis "
+                f"{date(line['closed']['end'])} bereits abgeschlossen): {german(line['amount'])} EUR") in text
+
+
+@pytest.mark.no_db
+def test_a_payment_the_closed_statement_holds_in_part_is_one_line_of_the_part_it_lacks_on_the_api_and_the_pdf():
+    """#1122, review round 2 (row H1): the short fiscal year 01.01. to 30.06.2025 is finalized by `m4.10.0`, and a Hausgeld payment of
+    1.200,00 € (value date 15.06.2025) is assigned to the whole year 2025.
+
+    By hand: the statement counts the months of the payment that lie in its period, 6 of 12, so 600,00 € of 1.200,00 €. The statement
+    after it (01.07.2025 to 30.06.2026) carries the other 600,00 € and names the first as the one that closed the year, so the two
+    count 1.200,00 € = the payment, once. Its line is „Hausgeld, Zahlung vom 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits
+    abgeschlossen): 600,00 €“ and no figure of 1.200,00 €; the paragraph above it says „Soweit“ and states nothing of how much of the
+    payment the closed statement holds."""
+    from app.api.weg_settlements import OwnerBalanceOut
+    from app.engine.payment_record import entries_payload
+    from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
+    from app.services.weg_late_bookings import late_booking_entries, late_booking_lines
+    from app.services.weg_owner_balance import owner_balance_results
+    from tests.test_weg_late_booking_lines import LINE_OF_COST, payload_of, run_of
+
+    world = play(next(row for row in ROWS if row.id == "H1"))
+    payment, owner = world.rows["hg"], world.owner_ids["o"]
+    root, carrying = world.chains[2025][0].statement, world.standing(2026).statement      # the root, never its correction
+    assert payment.amount == D("1200.00") and (payment.period_year, payment.period_month) == (2025, None)
+    assert (root.period_start.isoformat(), root.period_end.isoformat()) == ("2025-01-01", "2025-06-30")
+    assert root.paid[owner] == D("600.00") and carrying.paid[owner] == D("600.00")             # 6/12 of 1.200,00 and what is left
+    assert root.paid[owner] + carrying.paid[owner] == payment.amount                           # the payment, once
+    [entry] = [e for e in carrying.entries if e.movement_id == payment.id]
+    assert (entry.role, str(entry.cash), entry.closed_by) == ("carried", "600.00", root.id)
+
+    payload = payload_of(str(owner), record=entries_payload(carrying.entries))
+    lines = late_booking_lines(late_booking_entries(payload), {str(payment.id): payment.value_date},
+                               {str(root.id): (root.period_start, root.period_end)})
+    line = {"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-06-15", "closed": {"start": "2025-01-01", "end": "2025-06-30"},
+            "amount": "600.00"}
+    assert lines == {str(owner): [line]}
+
+    result = owner_balance_results(payload, None, None, None, lines)[0]            # the API answer
+    assert result["late_bookings"] == [line]
+    assert OwnerBalanceOut(**result).model_dump(mode="json")["late_bookings"] == [line]
+    assert "1200.00" not in json.dumps(result["late_bookings"])
+
+    cost = SimpleNamespace(**{**vars(LINE_OF_COST), "addressee_owner_profile_id": owner})     # the owner's cost line
+    pdf = render_weg_jahresabrechnung_pdf(run_of(payload), [cost], late_bookings=lines)       # the PDF
+    text = " ".join(pdf_text(pdf).split())
+    assert text.count(LATE_PARAGRAPH) == 1
+    assert text.count("Hausgeld, Zahlung vom 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 EUR") == 1
+    assert "1.200,00" not in text and "Eine Zahlung, die in der abgeschlossenen" not in text
+
+
 async def check_show(house, show):
     entries, paid, levy = await house.shows(show)
     for name, (role, cash) in show.lands.items():
@@ -551,6 +653,8 @@ async def check_show(house, show):
         assert expected == (e["paid"], e["levy"], e.get("out", expected[2])), (show.year, show.idx, name, "paid, levy, out")
     if show.lines is not None:
         await check_lines_through_the_api(house, show, entries)
+    if show.late is not None:
+        await check_late_through_the_api(house, show, entries)
     if show.ledger is not None or show.opening is not None or show.closing is not None or show.corrections is not None:
         ledger = _payload(house.shown_run)[0]["reserve_ledger"]      # what the statement froze, or the draft computed (#1120)
         check_ledger(show, ledger["entries"], house.names, house.w["anna"], ledger["opening_balance"], ledger["closing_balance"],
@@ -600,3 +704,138 @@ async def test_a_statement_of_another_property_is_never_read(client_a_admin, see
     assert all("credited_by" not in e for e in figures["first"]["payment_record"])
     assert [row["paid_total"] for row in figures["first"]["paid_advances"]] == ["600.00"]
     assert [row["paid_total"] for row in figures["second"]["paid_advances"]] == ["-600.00"]
+
+
+@pytest.mark.asyncio
+async def test_a_late_payment_names_the_year_of_its_own_property_never_the_one_beside_it(client_a_admin, seed_data, clock):
+    """Row 17 for #1122: two properties of one organization each finalize 2025 with eleven payments of 600,00 € (no November) on
+    15.02.2026. The November payment (value date 20.11.2025) is booked on 01.03.2026 into the second one only, and each has received
+    600,00 € in January 2026.
+
+    By hand: the statement 2026 of the second carries the 600,00 € once, 1.200,00 € = 600,00 € + 600,00 €, and its entry names the
+    2025 of the second property, never the 2025 of the first, which has the same period; the statement 2026 of the first holds only its
+    own January, 600,00 €, carries nothing and shows no line.
+    """
+    from tests.test_m4_weg import _next_statement_run
+
+    api = client_a_admin
+    first = await _single_unit_weg(api, seed_data, amount="7200.00")
+    second = await _single_unit_weg(api, seed_data, amount="7200.00")
+    finalized_2025 = {}
+    for w in (first, second):
+        for month in (m for m in range(1, 13) if m != 11):
+            clock(at(f"2025-{month:02d}-10"))
+            await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", f"2025-{month:02d}-10", assigned=(2025, month))
+        clock(at("2026-01-10"))
+        await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", "2026-01-10", assigned=(2026, 1))
+        clock(at("2026-02-15"))
+        finalized_2025[w["property"]] = (await _finalize_statement(api, await _draft_run(api, w, w["plan"], 2025)))["id"]
+    clock(at("2026-03-01"))
+    november = await _owner_payment(api, second, second["anna"], "600.00", "HAUSGELD_VORSCHUSS", "2025-11-20", assigned=(2025, 11))
+    figures, runs = {}, {}
+    for key, w in (("first", first), ("second", second)):
+        runs[key] = await _next_statement_run(api, w, amount="7200.00")
+        await _compute_statement(api, runs[key])
+        figures[key] = _inputs(runs[key])
+    assert [(e["role"], e["cash"], e.get("closed_by")) for e in figures["first"]["payment_record"]] == [("received", "600.00", None)]
+    assert sorted((e["movement_id"] == november, e["role"], e["cash"], e.get("closed_by")) for e in figures["second"]["payment_record"]) == [
+        (False, "received", "600.00", None), (True, "carried", "600.00", finalized_2025[second["property"]])]
+    assert finalized_2025[first["property"]] != finalized_2025[second["property"]]
+    assert [row["paid_total"] for row in figures["first"]["paid_advances"]] == ["600.00"]
+    assert [row["paid_total"] for row in figures["second"]["paid_advances"]] == ["1200.00"]
+    shown = {key: (await api.get(f"/api/weg-settlements/{run}")).json()["owner_results"][0] for key, run in runs.items()}
+    assert "late_bookings" not in shown["first"]
+    assert shown["second"]["late_bookings"] == [{"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
+                                                  "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]
+
+
+async def a_circle_apart(seed, w, closed_run) -> None:
+    """Put `closed_run` and its plan into a reviewed WEG circle that no user has a grant for, and everything else the property has (banks, payments,
+    costs, plans and the other statements) into a whole-property circle that the administrator may read, as `classified_circle` of
+    `test_weg_correction_draft_deletion` does for all of it: from then on the administrator reads one Abrechnungskreis, not the other."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from tests.conftest import MIGRATOR_URL
+
+    ids = {"org": seed["org_a_id"], "actor": seed["user_a_admin_id"], "property": uuid.UUID(w["property"]),
+           "unit": uuid.UUID(w["unit"]), "owner": uuid.UUID(w["anna"]), "apart": uuid.uuid4(), "mine": uuid.uuid4(), "run": uuid.UUID(closed_run),
+           "plan": uuid.UUID(w["plan"])}
+    engine = create_async_engine(MIGRATOR_URL)
+    try:
+        async with engine.begin() as db:
+            for scope, whole in (("apart", False), ("mine", True)):
+                await db.execute(text("""INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
+                    VALUES(:scope,:org,:property,'WEG',:label,'1900-01-01',:whole,'REVIEWED',:actor)"""),
+                                 {**ids, "scope": ids[scope], "whole": whole, "label": f"Reviewed WEG circle {scope}"})
+            await db.execute(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id,owner_profile_id)
+                VALUES(:org,:apart,:property,:unit,:owner)"""), ids)
+            for column in ("economic_plan_id", "settlement_run_id"):      # a statement shares the circle of the plan it is linked to
+                await db.execute(text(f"""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,{column},origin,reason,reviewed_by)
+                    VALUES(:org,:property,:apart,:{'plan' if column == 'economic_plan_id' else 'run'},'REVIEWED','Reviewed assignment',:actor)"""), ids)
+            for table in ["bank_account", "payment", "cost_entry", "economic_plan", "settlement_run"]:
+                extra, value = (",payment_bank_account_id", ",r.bank_account_id") if table == "payment" else ("", "")
+                await db.execute(text(f"""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,{table}_id,origin,reason,reviewed_by{extra})
+                    SELECT :org,:property,:mine,r.id,'REVIEWED','Reviewed assignment',:actor{value}
+                    FROM {table} r WHERE r.organization_id=:org AND r.property_id=:property
+                    AND NOT EXISTS(SELECT 1 FROM accounting_scope_binding b WHERE b.organization_id=:org AND b.{table}_id=r.id)"""), ids)
+            await db.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+                VALUES(:org,:mine,:actor,ARRAY['read','prepare','confirm','approve','export'],:actor,'Reviewed WEG access')"""), ids)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_of_one_abrechnungskreis_sees_the_late_line_without_the_period_of_a_statement_of_another(client_a_admin, seed_data, clock):
+    """#1122, review round 1: the line of a late payment names the period of the statement that closed its year, read when the page is
+    drawn, and a reader who has no grant for the Abrechnungskreis of that statement must not learn of it (RLS, `financial_scope_access`).
+
+    By hand (Soll 7.200,00 €): 2025 has eleven payments of 600,00 € (no November) and is finalized on 15.02.2026, the November payment
+    (value date 20.11.2025) is booked on 01.03.2026, 2026 has 1.200,00 € of January and February and is finalized on 20.03.2026: its
+    one line is „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“. Then the 2025
+    statement is put into a circle that the administrator holds no grant for and the 2026 statement into one he holds: API and PDF show
+    the line „Hausgeld, Zahlung vom 20.11.2025: 600,00 €“ without the bracket, 1.800,00 € paid as before, and nothing of the 2025
+    statement, neither its id nor its period."""
+    from tests.test_m4_weg import _next_statement_run
+
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount="7200.00")
+    for month in (m for m in range(1, 13) if m != 11):
+        clock(at(f"2025-{month:02d}-10"))
+        await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", f"2025-{month:02d}-10", assigned=(2025, month))
+    for month in (1, 2):
+        clock(at(f"2026-{month:02d}-10"))
+        await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", f"2026-{month:02d}-10", assigned=(2026, month))
+    clock(at("2026-02-15"))
+    run_2025 = (await _finalize_statement(api, await _draft_run(api, w, w["plan"], 2025)))["id"]
+    clock(at("2026-03-01"))
+    await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", "2025-11-20", assigned=(2025, 11))
+    run_2026 = await _next_statement_run(api, w, amount="7200.00")
+    clock(at("2026-03-20"))
+    await _finalize_statement(api, run_2026)
+
+    async def read():
+        shown = await api.get(f"/api/weg-settlements/{run_2026}")
+        assert shown.status_code == 200, shown.text
+        pdf = await api.get(f"/api/weg-settlements/{run_2026}/pdf")
+        assert pdf.status_code == 200, pdf.text[:300]
+        return shown, " ".join(pdf_text(pdf.content).split())
+
+    line = {"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20", "amount": "600.00"}
+    shown, text = await read()
+    assert shown.json()["owner_results"][0]["late_bookings"] == [{**line, "closed": {"start": "2025-01-01", "end": "2025-12-31"}}]
+    assert "Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 EUR" in text
+
+    await a_circle_apart(seed_data, w, run_2025)
+    shown, text = await read()
+    owner = shown.json()["owner_results"][0]
+    assert owner["late_bookings"] == [{**line, "closed": None}] and owner["paid"] == "1800.00"
+    # nothing of the statement of 2025 in the whole answer, not only in the lines: neither its id nor its period (round 2 of the review)
+    answer = json.dumps(shown.json(), sort_keys=True)
+    assert shown.text.count(run_2025) == 0 and answer.count(run_2025) == 0
+    assert "2025-01-01" not in answer and "2025-12-31" not in answer
+    assert "Hausgeld, Zahlung vom 20.11.2025: 600,00 EUR" in text
+    assert "bereits abgeschlossen" not in text and run_2025 not in text
+    assert "01.01.2025" not in text and "31.12.2025" not in text

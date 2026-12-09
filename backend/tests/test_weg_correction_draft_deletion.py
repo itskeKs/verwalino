@@ -19,7 +19,9 @@ from app.repositories.weg_statement_chain import standing_sql
 from tests.conftest import MIGRATOR_URL
 from tests.financial_coverage_helpers import attest_fixture
 from tests.test_m4_weg import _seed_weg
-from tests.test_reserve_ledger import CORRECTION_LEDGER_REFUSAL, finalize, paid, payment, reserve_world
+from tests.test_reserve_ledger import (
+    CORRECTION_LEDGER_LINK_AND_BOTH, CORRECTION_LEDGER_LINK_AND_REDUCE, CORRECTION_LEDGER_LINK_ONLY, CORRECTION_LEDGER_REDUCE,
+    PAYMENT_LINK_SENTENCE, add_entry, finalize, ledger_of, own_rows, paid, payment, reserve_world, take_back, take_back_world)
 from tests.test_scoped_account_statements import mutate
 from tests.test_weg_draft_deletion import asset_draft
 from tests.test_weg_standing_statement import correction
@@ -222,11 +224,56 @@ async def test_a_correction_draft_with_reserve_ledger_entries_of_its_own_stays_a
     await calculate(api, w, kind, draft)
     await ledger_entry(seed_data, w, draft)
     before = await working_data(migrator_session, draft)
-    assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] == CORRECTION_LEDGER_REFUSAL
+    assert (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction'] == CORRECTION_LEDGER_REDUCE
     answer = await api.delete(f'/api/weg-settlements/{draft}')
-    assert (answer.status_code, answer.json()['detail']) == (409, CORRECTION_LEDGER_REFUSAL)
+    assert (answer.status_code, answer.json()['detail']) == (409, CORRECTION_LEDGER_REDUCE)
     assert await working_data(migrator_session, draft) == before
     assert await pointer(migrator_session, original) == uuid.UUID(draft)
+
+
+async def test_the_sentence_of_a_correction_draft_names_each_step_the_ledger_offers_and_each_of_them_works(client_a_admin, seed_data):
+    """#1178: a draft with an Entnahmekorrektur, a Sonstige Korrektur, a Zuführungskorrektur and a link of a booked payment (FUNDING).
+
+    The sentence names „Korrektur zurücknehmen“ (the first two) and „Korrektur ändern / löschen“ (the third) while an entry offers
+    them, and that the link stays and the draft can only be finalized with it. Each step it names is taken here and works; the link
+    is refused as the sentence says; what an entry no longer offers is no longer named.
+    """
+    api = client_a_admin
+    w = await take_back_world(api, seed_data)
+    draft = w['draft']
+    withdrawal = await add_entry(api, w, draft, 'WITHDRAWAL', '100.00')
+    adjustment = await add_entry(api, w, draft, 'ADJUSTMENT', '-50.00')
+    await ledger_entry(seed_data, w, draft)
+    evidence = {'reserve_cost_entry_id': w['cost'], 'reserve_register_entry_id': w['register']}
+    cash = await payment(api, w, '300.00', kind='RUECKLAGENENTNAHME', direction='OUT', evidence=evidence)
+    link = await api.post(f'/api/weg-settlements/{draft}/reserve-ledger/overrides', json={
+        'component': 'FUNDING', 'amount': '0.00', 'reason': 'Ausgeführte Reparatur', 'payment_id': cash,
+        'cost_entry_id': w['cost'], 'register_entry_id': w['register']})
+    assert link.status_code == 201, link.text
+
+    async def restriction():
+        return (await api.get(f'/api/weg-settlements/{draft}')).json()['delete_restriction']
+
+    # Every own correction carries a button; the link of the payment carries none.
+    own = own_rows(await ledger_of(api, draft))
+    assert sorted((row['component'], row['can_take_back']) for row in own) == [
+        ('ADJUSTMENT', True), ('CONTRIBUTION', True), ('WITHDRAWAL', True)]
+    contribution = next(row['id'] for row in own if row['component'] == 'CONTRIBUTION')
+    assert await restriction() == CORRECTION_LEDGER_LINK_AND_BOTH
+    deleted = await api.delete(f'/api/weg-settlements/{draft}')
+    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_LINK_AND_BOTH)
+
+    for entry in (adjustment, withdrawal):
+        assert (await take_back(api, draft, entry)).status_code == 201
+    assert await restriction() == CORRECTION_LEDGER_LINK_AND_REDUCE
+    assert (await take_back(api, draft, contribution)).status_code == 201
+    assert await restriction() == CORRECTION_LEDGER_LINK_ONLY
+
+    # What is left is the link, and the page refuses it with the words of the sentence.
+    refused = await api.post(f'/api/weg-settlements/{draft}/reserve-ledger/overrides/{link.json()["id"]}/delete', json={'reason': 'Versehentlich'})
+    assert (refused.status_code, refused.json()['detail']['message']) == (422, PAYMENT_LINK_SENTENCE)
+    deleted = await api.delete(f'/api/weg-settlements/{draft}')
+    assert (deleted.status_code, deleted.json()['detail']) == (409, CORRECTION_LEDGER_LINK_ONLY)
 
 
 @pytest.mark.parametrize('kind', [WEG, REPORT])

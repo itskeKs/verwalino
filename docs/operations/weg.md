@@ -55,12 +55,19 @@ is rewritten, and the list of statements shows the year once, finalized, without
 löschen“.
 
 A correction draft stays, and says why, when it has entries of its own in the reserve ledger or a payment names it
-(„Entwürfe mit Buchungen können nicht gelöscht werden.“). With entries of its own it says how to go on: „Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den Korrekturentwurf.“ The entries are
-never deleted, and taking one back („Korrektur zurücknehmen“ in the Rücklagenbuch, [#1143](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143))
-appends a counter-entry, which is one more entry of the same draft: the sentence stays and „Entwurf löschen“ stays away also when every entry
-was taken back. The way on is to take the entries back and finalize the correction, which then shows the figures of the statement it corrects
+(„Entwürfe mit Buchungen können nicht gelöscht werden.“). With entries of its own it says how to go on and names only what the Rücklagenbuch offers on them, with the labels of its buttons (#1178):
+„Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht werden. Wenn die Korrektur nicht gewollt ist, heben Sie
+die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ auf und finalisieren Sie danach den Korrekturentwurf.“ („Korrektur zurücknehmen“ is the
+button of an Entnahmekorrektur and of a Sonstige Korrektur, „Korrektur ändern / löschen“ the one of a Zuführungskorrektur; a draft that has both
+says „… mit „Korrektur zurücknehmen“ oder „Korrektur ändern / löschen“ auf …“.) The entries are
+never deleted, and taking one back ([#1143](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143))
+appends a counter-entry, which is one more entry of the same draft: „Entwurf löschen“ stays away also when every entry
+was taken back, and the sentence then names finalizing only („… Finalisieren Sie den Korrekturentwurf.“). The way on is to take the entries back
+and finalize the correction, which then shows the figures of the statement it corrects
 (Hausgeld gezahlt and the reserve as the corrected statement shows them), and the year after finalizes. An entry that links a booked
-payment cannot be taken back; such a draft is finalized with it. An ordinary draft (one that corrects no statement) keeps „Entwürfe mit
+payment cannot be taken back; such a draft is finalized with it, and the sentence says so („Die Verknüpfung einer gebuchten Zahlung kann nicht
+zurückgenommen werden; der Korrekturentwurf kann nur mit ihr finalisiert werden.“), after the buttons of the other entries where they still offer
+one. An ordinary draft (one that corrects no statement) keeps „Entwürfe mit
 Rücklagenbuch-Einträgen können nicht gelöscht werden.“.
 A finalized correction is never deleted („Nur nicht ersetzte Entwürfe können gelöscht werden.“); of a chain of corrections only the
 newest member, a draft, goes, and the finalized correction before it stands again. In an Abrechnungskreis the member who deletes needs
@@ -159,7 +166,23 @@ Storno took back: for a Rücklagenanteil what the cover of the credited year too
 crediting statements are named in period order). Only the take-back of a credit has a line: the Storno of a refund (an outgoing
 payment) gives back what the refund of the earlier year charged the owner, so the statement of the Storno shows no line for it, and
 its figures are what they are (a refund of 200,00 € on 05.12.2025 reversed on 11.02.2026 raises the paid Hausgeld of 2026 by 200,00 €).
-A statement finalized by an older program version names no credit, and its page and PDF are as they were. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
+A statement finalized by an older program version names no credit, and its page and PDF are as they were. The statement that credits a
+payment, or the part of a payment, that the finalized statement of its year does not contain (booked after it was finalized, left to a
+later year by its engine, or held by it only in part) says so too (#1122, from engine `m4.19.0`): the page and the PDF of the
+Jahresabrechnung that carries it list under „Nachträglich gebuchte Zahlungen“ one line for each such payment, for example „Hausgeld,
+Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“ (the value date of the payment, the period of
+the statement that was already closed, always the statement that closed the year and never one of its corrections, and the amount this
+statement counts of the payment: for a Rücklagenanteil all that it counts of it, also where the Hausgeld Soll leaves nothing for it to
+cover, for a Sonderumlage its levy). Where the closed statement holds the payment in part, the line shows only the rest, never the amount
+of the whole payment: a Hausgeld payment of 1.200,00 € dated 15.06.2025 and assigned to the whole year, in a fiscal year that ended on
+30.06.2025 and was finalized by an engine that counts by the assigned month, is held by that statement for 600,00 € (6 of 12 months), and
+the next statement shows „Hausgeld, Zahlung vom 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“. The
+closed statement does not change, and a correction of the year that carried the payment names the
+same closed year, also where a later year has taken the payment back by a Storno (the correction keeps the payment, and its figure and
+its line stay as they were); a correction of the closed year counts of the payment what that statement counted of it and no more (600,00 €
+in the example), and names no year. A refund booked late counts negative in the statement that carries
+it and has no line, and a payment that is booked late and reversed before the statement is finalized nets and has none. A statement
+finalized by an older program version has no such line, a `carried` payment of the #907 transition included. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
 scope; for a whole-property WEG scope every scope of the property must be readable to the user, else „Rücklagenabrechnung nicht
 gefunden.“ (404). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.
@@ -176,8 +199,7 @@ shows the text with „Korrekturentwurf öffnen“, which leads to the draft. Fi
 with its closing balance (a reserve that the correction changed from 0,00 € to 500,00 € opens at 500,00 €); or delete the
 draft („Entwurf löschen“, [#1116](#taking-a-correction-back-deleting-the-correction-draft-1116)), and the next year finalizes
 with the closing balance of the year as it was. A draft with entries of its own in the reserve ledger is not deleted (it says „Dieser Korrekturentwurf hat eigene Einträge im
-Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“), and neither is a draft that a payment or an allocation correction names; then only finalizing the correction lifts the
+Rücklagenbuch und kann nicht gelöscht werden.“ and names the buttons that the Rücklagenbuch offers on those entries, #1178), and neither is a draft that a payment or an allocation correction names; then only finalizing the correction lifts the
 refusal, also after the entries were taken back („Korrektur zurücknehmen“, [below](#taking-back-a-correction-of-a-draft-in-the-reserve-ledger-1143)). „Berechnen“
 is never refused, so the figures can be looked at meanwhile. The year before is the statement whose closing balance the reserve
 starts with, in whichever Abrechnungskreis of the whole property it lies; a Teil-Abrechnungskreis with its own reserve
@@ -252,8 +274,7 @@ is refused („Die Rücknahme ist nicht möglich: Die positiven Korrekturen des 
 Bitte nehmen Sie zuerst diese Korrekturen zurück.“), because it would leave the receipt with negative withdrawals; take back the 30,00 € (−100,00 €)
 and then the Entnahmekorrektur: 0,00 €, Entnahmen 0,00 €, Sonstige Korrekturen 0,00 €, all six rows listed. A correction draft that has
 entries of its own, also taken back, is not deleted (its page keeps the sentence „Dieser Korrekturentwurf hat eigene Einträge im
-Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“ and offers no „Entwurf löschen“): „Berechnen“, „Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
+Rücklagenbuch und kann nicht gelöscht werden. Finalisieren Sie den Korrekturentwurf.“ and offers no „Entwurf löschen“): „Berechnen“, „Finalisieren“, and the correction shows the figures of the statement it corrects, its Rücklagenbuch listing each entry with its take-back; the
 year after opens from it. The right is the one that „Korrektur erfassen“ asks for. The technical rule is in the
 [reserve ledger rules](../m4-weg-abrechnung.md#maintenance-reserve-ledger-36).
 

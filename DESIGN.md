@@ -2826,10 +2826,16 @@ or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturent
 notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
 list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
 keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a correction
-draft with entries of its own in the reserve ledger says how to go on („Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch
-und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“, #1137) where an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“, the
-page shows whichever sentence the server sends; a finalized statement shows neither button nor sentence. No new component, colour or token.
+draft with entries of its own in the reserve ledger says how to go on (#1137) and names only what the Rücklagenbuch offers on those
+entries, with the labels of its buttons (#1178): „Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht
+werden. Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ auf und finalisieren
+Sie danach den Korrekturentwurf.“ (an Entnahmekorrektur or a Sonstige Korrektur; „Korrektur ändern / löschen“ for a Zuführungskorrektur,
+„… mit „Korrektur zurücknehmen“ oder „Korrektur ändern / löschen“ auf …“ for both); once every entry is taken back „… Finalisieren Sie
+den Korrekturentwurf.“; with the link of a booked payment „… Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden;
+der Korrekturentwurf kann nur mit ihr finalisiert werden.“, after „Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge
+im Rücklagenbuch mit … auf.“ where other entries still offer a button. An ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen
+können nicht gelöscht werden.“; the page shows whichever sentence the server sends; a finalized statement shows neither button nor
+sentence. No new component, colour or token.
 
 Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
 is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app
@@ -2840,6 +2846,18 @@ shell, so the captures show its top.
 | Before, correction draft (calculated): the refusal sentence | [View](docs/assets/design/weg-correction-draft-delete/before-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/before-draft-360.png) |
 | After, the same draft: „Entwurf löschen“ | [View](docs/assets/design/weg-correction-draft-delete/after-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-draft-360.png) |
 | After the deletion: the corrected statement with the notice | [View](docs/assets/design/weg-correction-draft-delete/after-original-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-original-360.png) |
+
+The sentence of a correction draft with entries of its own (#1178): synthetic correction draft of a Jahresabrechnung 2025 with an
+Entnahmekorrektur of 100,00 €, a Sonstige Korrektur of -50,00 € and one of 30,00 € on the Kostenbeleg „Dachrinne“; „Before“ is the
+sentence of `main`, „After“ this change, taken on the test database by the `@browser` scenario of
+`features/weg_finalize_prior_correction_draft.feature` (`VERWALINO_CAPTURE_DESIGN=1`), which also takes the three entries back with the
+button the sentence names.
+
+| View | 1280 px | 360 px |
+|---|---|---|
+| Before: the sentence names „Stornieren“ | [View](docs/assets/design/weg-correction-draft-sentence/before-sentence-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/before-sentence-360.png) |
+| After: the sentence names „Korrektur zurücknehmen“ | [View](docs/assets/design/weg-correction-draft-sentence/after-sentence-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/after-sentence-360.png) |
+| After: the Rücklagenbuch of that draft, the button on each of the three entries | [View](docs/assets/design/weg-correction-draft-sentence/after-ledger-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/after-ledger-360.png) |
 
 ### WEG annual statement and Vermögensbericht: finalizing waits for the correction draft of the year before (#1117)
 
@@ -2964,6 +2982,39 @@ the line of the December payment.
 | --- | --- | --- |
 | Before | [view](docs/assets/design/weg-storno-takeback/before-1280.png) | [view](docs/assets/design/weg-storno-takeback/before-360.png) |
 | After | [view](docs/assets/design/weg-storno-takeback/after-1280.png) | [view](docs/assets/design/weg-storno-takeback/after-360.png) |
+
+### WEG annual statement: the payments credited for a closed year (#1122)
+
+From engine `m4.19.0` the statement that credits a payment, or the part of a payment, that the finalized statement of its year does not
+contain (booked after that statement was finalized, left to a later year by its engine, or held by it only in part) says so. The owner's
+„Hausgeld-Abgleich“ section shows, after the source note („Quelle: …“) and the credits taken back of #1121 (when there are any), and
+before the special levy note, one paragraph and one list of the existing paragraph and list styles: „Nachträglich gebuchte Zahlungen:
+Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal in dieser Abrechnung;
+die abgeschlossene Abrechnung bleibt unverändert.“ (one sentence that states only what the key means, that what the closed statement does
+not contain counts once in this one, and so holds for every line: it says nothing of when the payment was booked, because an older statement
+can leave a payment that was booked before its finalization to a later year, such as a prepayment of 20.12.2025 for January, and nothing
+of how much of the payment the closed statement holds, because an assigned-month statement counts the months of a payment that lie in its
+period) and per payment one line: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis
+31.12.2025 bereits abgeschlossen): 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of
+the payment; the period in brackets is that of the statement that closed the year, never of one of its corrections, and the brackets
+are left out where that statement cannot be read; the amount is what this statement counts of the payment, always positive, and never
+the amount of the whole payment where the closed statement holds a part of it: a payment of 1.200,00 € assigned to the whole short year
+01.01. to 30.06.2025 is held by that statement for 600,00 € (6 of 12 months), so the next statement shows „Hausgeld, Zahlung vom
+15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“ and the two statements count the payment once; for a
+Rücklagenanteil it is all that the statement counts of it, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts negative
+and has no line, and neither has a payment that is booked late and reversed before the statement is finalized. The paragraph and the
+list are shown only for an owner who has such a payment that names the statement that closed its year, so a statement finalized by
+an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the amount as „600,00 EUR“. No
+new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use
+synthetic data on the test database: Anna Berg with a Hausgeld-Soll of 7.200,00 € in both years, eleven payments of 600,00 € for last
+year (November missing, finalized), 1.200,00 € received at the start of this year and the November payment of last year booked after
+that. Before: „Hausgeld gezahlt“ 1.800,00 € and no paragraph (the 600,00 € of November counts and nothing says that it belongs to the
+year that was already closed); after: 1.800,00 €, the paragraph and the line of the November payment.
+
+| WEG: the statement names the payment credited for a closed year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-late-booking/before-1280.png) | [view](docs/assets/design/weg-late-booking/before-360.png) |
+| After | [view](docs/assets/design/weg-late-booking/after-1280.png) | [view](docs/assets/design/weg-late-booking/after-360.png) |
 
 ### WEG annual statement: special levy (#405)
 

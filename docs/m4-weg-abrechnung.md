@@ -825,6 +825,61 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   no release tag before #1122 (the part that names the payments a statement credits for a closed year), and no WEG statement is
   finalized on staging before that release.
 
+- **The payments a statement credits for a year that was already closed, named on the statement (`m4.19.0`, #1122, #1002, [ADR 0018](adr/0018-frozen-payment-record.md)).**
+  A `carried` entry that the late step placed (a payment booked after the statement of its value-date year was finalized, left
+  to a later period by that statement's engine, above, or held by that statement only in part, the rest being carried: an assigned-month
+  statement counts of a payment assigned past its end the months that lie in its period) also freezes the statement that closed the year as `closed_by`, one bare
+  UUID string (`Placement.late_root`): the root of the period of the payment's value date, the first finalized statement of that
+  period, never a correction of it. So does a `kept` entry of such a payment outside its own period: when a later year holds the
+  Storno of the payment, the correction of the year that carried it keeps the payment (role `kept`, the role of the pair wins over
+  `carried`), and the key comes again from the late step (`late_root`) and not from the record of the root; a `kept` payment of the
+  period itself has none. Of the six roles of an entry only `carried` and `kept` can carry the key: `received` lies in its own
+  period, `netted` credits nothing, `taken_back` is a Storno (its line is `credited_by`) and `rounding` has no payment. A correction of the closed year does not count what its root left out either (of a payment the root holds in part it counts what
+  the root counted, and its entry names no year), and the page names the
+  statement that was closed whichever member of its chain stands now; where the payment passed several statements on the way (a
+  prepayment of 20.12.2025 that neither 2025 nor 2026 counted, carried by 2027) it is the one of the year of its value date, 2025.
+  The key is written only for a credit, an entry with a positive cash: a refund booked late (an outgoing payment, cash −200,00 €)
+  counts negative in the statement that carries it and has no key and no line (the copy for it is an open question of the owner,
+  recorded on #651; a refund of 200,00 € dated 05.12.2025 and booked on 10.02.2026 after 2025 was finalized makes the paid Hausgeld of
+  2026 400,00 €, 600,00 € of January less 200,00 €). A pair that is booked late and reversed before the statement is finalized is
+  `netted`, not `carried`, and has no line (November payment booked on 01.03.2026 and reversed on 10.03.2026: 2026 shows 1.200,00 €
+  and nothing of it). So a record of `m4.18.0` or older (the `carried` entries of #907 included), a `carried` entry of a payment that no
+  statement closed (its year had none) and every other role have the entries they had, and the payload, the digest, the page, the
+  API answer and the PDF of such a statement are what they were (a record of `m4.19.0` finalized before this key exists on
+  staging only, and has no line). The organization import maps the id with every other id of the payload.
+  Whenever the page, the API or the PDF of the statement is drawn, each such entry is one line under „Nachträglich gebuchte Zahlungen“
+  in the owner's „Hausgeld-Abgleich“ block (`owner_results[].late_bookings`; `app.services.weg_late_bookings`), after the take-backs
+  of #1121: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“. The type is
+  „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the payment; the period is that of the statement
+  `closed_by` names (read when the statement is drawn, and left out, with its brackets, where the reader cannot read that statement;
+  the line stays); the amount is what the statement counts of the payment, the `cash` of the entry, always positive: all of the payment,
+  or, where the closed statement holds it in part, the rest that statement lacks, never the amount of the whole payment (the paragraph
+  above the lines is one sentence that says only that what the closed statement does not contain counts once in this one:
+  „Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal
+  in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.“). For Hausgeld
+  and a Sonderumlage that is also what it credits (`paid`, `levy`). A Rücklagenanteil goes into the reserve in full, so its line
+  shows its cash whatever its `paid`, the cover that the Hausgeld Soll leaves, credits: with Soll 12.000,00 € and Hausgeld 12.000,00 €
+  in 2026 a share of 1.000,00 € (value date 20.11.2025, booked 01.03.2026 after 2025 was finalized with Hausgeld 11.000,00 €) is
+  covered by nothing (`paid` 0,00 €) and its line is 1.000,00 €; with Hausgeld 11.500,00 € it covers 500,00 € (`paid` and `out` 500,00 €)
+  and its line is 1.000,00 € all the same, while „Hausgeld gezahlt“ is 11.500,00 € + 500,00 €. A line of 0,00 € never appears. Nothing is
+  recalculated and nothing of the line is frozen but the id; the payment and the finalized statement never change. By hand (Soll
+  7.200,00 € a year): 2025 pays 600,00 € in every month but November (6.600,00 €) and is finalized on 15.02.2026, the November
+  payment (value date 20.11.2025) is booked on 01.03.2026, 2026 has received Hausgeld of 1.200,00 € in January and February: 2026
+  shows „Hausgeld gezahlt“ 1.800,00 € and the one line „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits
+  abgeschlossen): 600,00 €“, 2025 stays 6.600,00 € in its root and in a correction, and the PDF of 2025 is the one it was; if 2026
+  is corrected, 2026' names the same root of 2025, also where the November payment was reversed on 10.02.2027 and 2027 took it back
+  (2026' keeps the payment, „Hausgeld gezahlt“ stays 1.800,00 €, 2027 shows −600,00 €). A payment that the closed statement holds in
+  part, by hand (row H1, a short fiscal year): 2025 is 01.01. to 30.06.2025 and finalized by `m4.10.0`, a Hausgeld payment of 1.200,00 €
+  (value date 15.06.2025) is assigned to the whole year 2025, and the statement counts 6 of the 12 months, 600,00 €; it does not close the
+  payment, so the next statement (01.07.2025 to 30.06.2026) carries the other 600,00 € and names 2025: its line is „Hausgeld, Zahlung vom
+  15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“, the two statements count 1.200,00 €, the payment
+  once, and a correction of 2025 counts the 600,00 € the root counted and names no year. Where a Storno of that payment is held by a later
+  year (row H1k), the corrections keep it, the correction of 2025 names no year (its value date lies in its period, on its first or last
+  day as well) and the correction of the next statement names 2025. Executable acceptance: [weg_late_booking.feature](../features/weg_late_booking.feature),
+  the column `late` of `backend/tests/weg_record_rows.py` (rows 10, 15c, 21, 21c, 21k, 21r, 21s, 21t, 22, 30, 30p, 33, H1, H1b, H1k, L05,
+  L07, L08, T1, T1' and U1), `backend/tests/engine/test_late_booking_closed_by.py` and `backend/tests/test_weg_late_booking_lines.py`. The release
+  rule of #916 holds: #1118 to #1122 go into one release, and no WEG statement is finalized on staging before that release.
+
 - **The reserve ledger from the record (`m4.19.0`, #1120, #916, #1002, [ADR 0018](adr/0018-frozen-payment-record.md)).** The
   Rücklagenbuch of every new statement is computed from its frozen payment record, never from a window of value dates and booking
   times: one pure function (`app.engine.reserve_ledger.record_ledger`) over the record, the standing ledgers of the other periods of
@@ -1276,26 +1331,6 @@ alone could be dunned 20,00 EUR a month although Bernd had paid the unit's full 
 ### 2.5 Lifecycle, Snapshot, Correction — Identical to M3
 
 `draft → finalize → finalized` (immutable, ADR-0003). Correction = new `WEG_JAHRESABRECHNUNG` run (`superseded_by_id`). `finalize` is **a single atomic transaction** (final engine calculation → freeze expected advance payments → `snapshot_payload` → `snapshot_sha256` → (re)write `settlement_line` → `status='finalized'`/`finalized_at/by` → `audit_event`). This is the **same** `SettlementService.finalize` structure as in M3, only with the WEG compute. Determinism/hash stability as in M3 (ADR-0005).
-
-
-**A correction plan starts as the plan it corrects (#1076).** `POST /api/economic-plans/{id}/correction`
-(`EconomicPlanService.create_correction_run`) creates the draft with the header of the finalized plan (property,
-mandate, period, due day, reserve) and, in the same transaction, a copy of every `economic_plan_line` of it: all
-columns but the id, the plan and the creation time, in the same `sort_order`. The draft therefore shows the same
-positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails leaves no draft and no
-`superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan was calculated from:
-the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses already), the
-`planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
-(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
-A plan that was frozen without such a data basis gets the lines and no inputs. The data basis is not copied: the draft
-needs its own „Datengrundlage bestätigen“, and „Berechnen“ and „Finalisieren“ calculate the lines again from the inputs,
-so a changed ownership history shows in the corrected plan, not in the advances that the draft carried over. The plan it
-corrects changes in one column, `superseded_by_id` (ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay,
-also after the correction is finalized. A draft charges no Soll whatever lines it holds: only a finalized plan has one
-(`PaymentService.unit_account`). Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner:
-4 × 208,34 € and 8 × 208,33 € a month); the correction draft shows the same three; the first changed to 1.250,00 € and
-finalized gives 2.550,00 € (12 × 212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“.
-No migration, no new column or field; the response of the route lists the copied lines.
 
 ---
 
@@ -1798,10 +1833,36 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
 - „Finalisieren“ does not rely on the stored result: it loads the current ownership history and runs
   the same engine (`EconomicPlanService.finalize` -> `_compute_engine`), so shares that were
   changed or corrected after the last „Berechnen“ are refused there, and nothing is frozen.
-- The plan engine version is `m4.3.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
+- The plan engine version is `m4.4.0`. Plans finalized under `m4.1.0` stay frozen as they are; a
   draft recomputed under `m4.2.0` or later can be refused where `m4.1.0` normalised the shares. `m4.3.0`
   changes no figure: it only marks the plans whose PDF sentence under the owner table names an uneven
-  installment split (§5.3a, #978).
+  installment split (§5.3a, #978). `m4.4.0` weighs the owner cells exactly (§5.1b, #1254): a plan that
+  was refused for remainder cents is calculated, and a draft recomputed under it can move one cent
+  between two owners where remainders tie exactly; a plan finalized under an earlier version is
+  frozen and does not change.
+
+### 5.1b Weights of the owner cells: exact, never a rounded quotient (#1254)
+
+The plan cuts its volume (all planned costs plus the reserve contribution) over the owner cells of the
+property in one `distribute_amount` pass (ADR-0005); a cell is an owner of a unit on the plan start (§5.1a).
+Its weight is an exact fraction (`fractions.Fraction`): the unit's MEA for a sole owner, and for a co-owner
+the unit's MEA times `mea_share / Σ mea_share` of the owners on that day. No weight is a quotient rounded to
+the decimal precision, and the weights are not divided by the property's MEA total beforehand:
+`distribute_amount` divides by the exact sum of the weights. Each cell's exact share is floored to the cent,
+and the spare cents go to the cells with the largest remainder below one cent. Where remainders tie
+exactly, the cell with the larger exact share takes the cent, then the earlier cell: units in the order of
+their number (as text) and id, co-owners by owner id. There is no second path and no fallback.
+
+Equal units therefore divide evenly whenever the total does: 18 units of MEA 100 and a plan of 21.600,00 €
+give 1.200,00 € to each. Until `m4.3.0` the rounded quotient (1/18 as a 28-digit decimal) made the floors of
+the cells lose a cent each, more than the cells that could receive one, and „Berechnen“ and „Finalisieren“
+were refused with „Plan-Berechnung nicht moeglich: distribute_amount: remainder cents out of range …“. Of the
+equal-MEA plans of 1 to 80 units 21 were refused (18, 19, 24, 26, 35, 36, 38, 55, 56, 58, 60, 62, 63, 65 to 67,
+69 to 72 and 77 units). The same noise decided exact ties: MEA 1/1/3/7 and 100,00 € gave 8,34 / 8,33 / 25,00 /
+58,33 under `m4.3.0` and gives 8,33 / 8,33 / 25,00 / 58,34 under `m4.4.0` (the remainders of 1/12 and 7/12 are
+both 1/300 of a euro; the larger exact share, 7/12, takes the cent). A plan without such a tie keeps its
+figures, and the sum of the advances is the plan's volume in both. The monthly rates of an owner are
+unchanged: they split the annual advance over the plan's installments (§5.3a).
 
 ### 5.2 Outputs (SDD §10)
 
@@ -1965,6 +2026,48 @@ a version and are unchanged.
 ### 5.4 Economic Plan Snapshot
 
 `economic_plan.snapshot_payload` is canonical like the M3 payload: frozen plan inputs (planned costs per category, reserve contribution, keys, MEA basis per unit) + result (per-owner annual/monthly advance). Hashed (`snapshot_sha256`) → a resolved/finalized plan is reproducible and immutable (same mechanics as M3 §1.8).
+
+### 5.5 A correction plan starts as the plan it corrects (#1076, #1225)
+
+`POST /api/economic-plans/{id}/correction` (`EconomicPlanService.create_correction_run`) creates the draft with the
+header of the finalized plan (property, mandate, period, due day, reserve) and, in the same transaction, a copy of every
+`economic_plan_line` of it: all columns but the id, the plan and the creation time, in the same `sort_order`. The draft
+therefore shows the same positions, keys, amounts and owner advances as the plan it corrects, and a copy that fails
+leaves no draft and no `superseded_by_id`. What the editor of the page shows is not the lines but the inputs the plan
+was calculated from: the draft starts with `snapshot_payload.draft_inputs` (the key the prior-year adoption uses
+already), the `planned_costs` and `reserve_contribution_total` of the attested data basis of the finalized plan
+(`financial_input_coverage.values`: category ids, cost groups and amounts as confirmed, in the order they were typed).
+A plan that was frozen without such a data basis (older data; the product no longer finalizes one) has lines and no
+`financial_input_coverage`: its draft gets the same `draft_inputs`, rebuilt from the lines it copied, so that the
+editor never opens empty over a draft that holds positions. Every `PLANNED_COST` line is one position (category id and
+code, label, key, the amount as `1200.00`, in `sort_order`); a position of 0,00 € is a position and is kept; the cost
+group is `NICHT_UMLAGEFAEHIG` where the line says so (its `cost_group`, or its note „nicht umlagefaehig“, which is all a
+calculated line keeps of it) and `UMLAGEFAEHIG` otherwise; the reserve is the amount of the `RESERVE_CONTRIBUTION`
+line. A plan without any line was never calculated: its positions are unknown, not none, so its draft gets no inputs
+and an empty editor. The data basis is not copied: the draft needs its own „Datengrundlage bestätigen“, and „Berechnen“
+and „Finalisieren“ calculate the lines again from the inputs, so a changed ownership history shows in the corrected
+plan, not in the advances that the draft carried over. The plan it corrects changes in one column, `superseded_by_id`
+(ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay, also after the correction is finalized. A draft
+charges no Soll whatever lines it holds: only a finalized plan has one (`PaymentService.unit_account`).
+
+„Berechnen“ never replaces the positions of a correction draft with none. A correction draft is a draft that a
+finalized plan names in its `superseded_by_id`; `POST /api/economic-plans/{id}/compute` of such a draft that holds
+`PLANNED_COST` lines (copied from the plan it corrects, or calculated since), asked for no position at all, answers 422
+`plan_positions_missing` („Ohne Position kann der Wirtschaftsplan nicht berechnet werden. …“) before anything is
+written: the lines, the inputs and the status stay. A silent result would be wrong there: it would replace every
+position of the plan it corrects with none and show advances of 0,00 €, and an editor that lost its rows cannot be
+told from a manager who means a plan of the reserve alone. Every other draft calculates as asked: a new draft, a plain
+draft that was calculated with positions and is switched to the reserve alone (7.200,00 € of positions calculated, then
+none and a reserve of 1.200,00 €: 100,00 € a month on one unit with 1000/1000 MEA), and a correction draft that holds no
+position line (the plan it corrects had none). `finalize` takes the inputs it is given as before; the page offers
+„Finalisieren“ only for a calculated editor.
+
+Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner: 4 × 208,34 € and 8 × 208,33 € a
+month); the correction draft shows the same three; the first changed to 1.250,00 € and finalized gives 2.550,00 € (12 ×
+212,50 €), and the first plan still totals 2.500,00 € and is „Ersetzt durch Korrektur“. The same holds for a plan frozen
+without a data basis: 1.200,00 € and 6.000,00 € (7.200,00 €, 600,00 € a month) is opened and calculated without an edit
+at 600,00 € a month; the first changed to 2.400,00 € gives 8.400,00 €, 700,00 € a month. No migration, no new column or
+field; the response of the route lists the copied lines.
 
 ---
 
@@ -2705,7 +2808,8 @@ it is finalized afterwards. Owner decisions of 2026-12-03 and 2026-12-06 on #916
   reserve ledger, `SETTLEMENT_DELETE_HAS_LEDGER`; a payment that names it, `SETTLEMENT_DELETE_HAS_BOOKINGS`; an allocation correction
   that names it as affected, `SETTLEMENT_DELETE_HAS_EVIDENCE`) is not deleted, so for it finalizing the correction is the only way out
   and the next year stays refused until then. For the entries of the reserve ledger the refusal says so
-  ([#1137](#deleting-the-correction-draft-of-a-weg-statement-1116)): take the entries back, then finalize.
+  ([#1137](#deleting-the-correction-draft-of-a-weg-statement-1116)): take the entries back with the buttons the Rücklagenbuch offers
+  on them, then finalize (#1178).
 - **The year before is the statement whose closing balance the reserve starts with**: the one `ReserveLedgerService` takes
   as the prior of the reserve history (`source_correction_draft`, the same selection that `read` uses for the opening
   balance, never a second rule), that is the standing statement ([above](#which-statement-stands-for-a-period-of-a-reserve-1067))
@@ -2878,10 +2982,20 @@ zurücknehmen“ ([#1143](#maintenance-reserve-ledger-36)): the counter-entry is
 its entries back is finalized with the figures of the statement it corrects, not deleted. The sentence is the one of the code and of the
 draft (#1137): `WegSettlementService.delete_restriction` asks `corrected_run` (the finalized statement that names the draft as its
 successor, the `corrected_run_id` of the page) only for this code. A correction draft says „Dieser Korrekturentwurf hat eigene Einträge im
-Rücklagenbuch und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“, an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the code, the rule of the
-database function and the 409 of `DELETE` are the same for both. An entry that links a booked payment (`FUNDING`) cannot be taken back
-(„Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden.“), so such a draft only finalizes) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
+Rücklagenbuch und kann nicht gelöscht werden.“ and then only what its entries offer (#1178): `ReserveLedgerService.correction_entries`
+reads the entries the draft holds of its own and asks `_mark_take_backs`, the rule that shows or hides the button on the page, so that the
+labels come from the kinds of the entries and never from a message text. An Entnahmekorrektur and a Sonstige Korrektur offer „Korrektur
+zurücknehmen“, a Zuführungskorrektur that is not reduced to zero „Korrektur ändern / löschen“; `correction_draft_ledger_message` writes „Wenn
+die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ [oder „Korrektur ändern / löschen“] auf
+und finalisieren Sie danach den Korrekturentwurf.“, and „Finalisieren Sie den Korrekturentwurf.“ alone once no entry offers a button (every
+one taken back, or an opening of an older draft, which no button handles). An entry that links a booked payment (`FUNDING`, or the assignment of
+a payment without plan) cannot be taken back (`PAYMENT_LINK_STAYS`, „Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen
+werden.“), so such a draft only finalizes: its sentence says „… Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden; der
+Korrekturentwurf kann nur mit ihr finalisiert werden.“, after „Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge im
+Rücklagenbuch mit … auf.“ where other entries still offer a button. The labels are the ones of the panel
+(`TAKE_BACK_LABEL`, `REDUCE_LABEL`); `tests/test_correction_draft_ledger_message.py` pins them in the sentence and in `ReserveLedgerPanel.tsx`,
+whose own test pins them as button names. An ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“; the
+code, the rule of the database function and the 409 of `DELETE` are the same for both) and an allocation correction that names it as affected (`SETTLEMENT_DELETE_HAS_EVIDENCE`). A finalized correction, a
 finalized statement and a statement that a run replaces answer `SETTLEMENT_DELETE_NOT_DRAFT` („Nur nicht ersetzte Entwürfe können
 gelöscht werden.“). An ordinary draft of a first statement keeps today's rule: its confirmation, receipts and Abrechnungskreis
 assignment keep it (`SETTLEMENT_DELETE_HAS_EVIDENCE`, `SETTLEMENT_DELETE_SCOPE_DEPENDENCY`); only the draft of a correction

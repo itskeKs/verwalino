@@ -8,7 +8,9 @@ reads every module of ``app/`` and fails, naming file:line, for
   default (``default=date.today``);
 * ``.date()``, ``.year``, ``.month`` and ``.day`` of ``datetime.now(...)``, and of a variable named ``now`` or ``instant``
   (the instant of a service call), which read the day or year of the UTC clock;
-* ``CURRENT_DATE`` and ``now()::date`` in SQL text, which read the day of the database session's time zone.
+* ``CURRENT_DATE``, ``LOCALTIMESTAMP``, ``now()::date``, ``current_timestamp::date``, ``CAST(now() AS date)`` and
+  ``extract(year FROM now())`` (also with ``current_timestamp``) in SQL text, and ``func.current_date()``, which read the day
+  of the database session's time zone. The German day in SQL is ``(now() AT TIME ZONE 'Europe/Berlin')::date``.
 
 A timestamp column or a UTC instant itself is fine; only the calendar day or year taken from it is the booking calendar.
 The place that needs the day calls ``booking_date(at)`` or ``booking_year(at)`` with the instant it already has.
@@ -26,7 +28,13 @@ pytestmark = pytest.mark.no_db
 
 APP = Path(__file__).resolve().parents[1] / "app"
 INSTANT_NAMES = {"now", "instant"}
-SQL_DAY = re.compile(r"\bCURRENT_DATE\b|\bnow\(\)\s*::\s*date\b|\bLOCALTIMESTAMP\b", re.IGNORECASE)
+_SQL_NOW = r"(?:now\(\)|current_timestamp)"
+SQL_DAY = re.compile(
+    r"\bCURRENT_DATE\b|\bLOCALTIMESTAMP\b"
+    rf"|\b{_SQL_NOW}\s*::\s*date\b"
+    rf"|\bCAST\s*\(\s*{_SQL_NOW}\s+AS\s+date\s*\)"
+    rf"|\bextract\s*\(\s*(?:year|month|day)\s+FROM\s+{_SQL_NOW}\s*\)",
+    re.IGNORECASE)
 
 # A file that still holds a violation and may not be changed by this work. Each entry says why and when it ends; the test
 # fails when the file no longer holds one, so an entry never outlives its cause.
@@ -49,6 +57,11 @@ def _is_clock_call(node: ast.AST) -> bool:
             and _owner(node.func) in {"datetime", "date"} and node.func.attr in {"now", "utcnow", "today"})
 
 
+def _is_sqlalchemy_func(node: ast.AST) -> bool:
+    """`func`, `sa.func` and `sqlalchemy.func`: the namespace of the SQL functions that SQLAlchemy renders."""
+    return (isinstance(node, ast.Name) and node.id == "func") or (isinstance(node, ast.Attribute) and node.attr == "func")
+
+
 def violations(source: str) -> list[tuple[int, str]]:
     """The places in `source` that read a calendar day or year from the UTC or server clock, as (line, what)."""
     found: list[tuple[int, str]] = []
@@ -65,6 +78,9 @@ def violations(source: str) -> list[tuple[int, str]]:
                 found.append((node.lineno, ".date() of the UTC clock"))
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and SQL_DAY.search(node.value):
             found.append((node.lineno, "a database session day in SQL text"))
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "current_date"
+                and _is_sqlalchemy_func(node.func.value)):
+            found.append((node.lineno, "func.current_date(), a database session day"))
     return sorted(set(found))
 
 
@@ -106,6 +122,16 @@ class TestTheScanSeesTheShapesItGuards:
             "def f(instant):\n    return instant.month\n",
             "SQL = 'SELECT 1 WHERE valid_to > CURRENT_DATE'\n",
             "SQL = 'SELECT now()::date'\n",
+            "SQL = 'SELECT current_timestamp::date'\n",
+            "SQL = 'SELECT CAST(now() AS date)'\n",
+            "SQL = 'SELECT cast ( current_timestamp AS DATE )'\n",
+            "SQL = 'SELECT extract(year FROM now())'\n",
+            "SQL = 'SELECT EXTRACT ( YEAR FROM current_timestamp )'\n",
+            "SQL = 'SELECT make_date(extract(year FROM now())::int + 8, 12, 31)'\n",
+            "SQL = 'SELECT 1 WHERE valid_to > CAST(now()\\n      AS date)'\n",
+            "from sqlalchemy import func\nx = func.current_date()\n",
+            "import sqlalchemy as sa\nx = sa.func.current_date()\n",
+            "import sqlalchemy\nx = select(sqlalchemy.func.current_date())\n",
         ],
     )
     def test_a_day_or_year_taken_from_the_utc_or_server_clock_is_found(self, source):
@@ -122,6 +148,12 @@ class TestTheScanSeesTheShapesItGuards:
             "x = value_date.year\n",
             "def utcnow():\n    return 1\nx = utcnow()\n",
             "SQL = 'SELECT valid_to FROM lease WHERE valid_to > :day'\n",
+            "SQL = 'SELECT now()'\n",
+            "SQL = 'SELECT extract(year FROM valid_from)'\n",
+            "SQL = 'SELECT CAST(created_at AS date)'\n",
+            "SQL = \"SELECT (now() AT TIME ZONE 'Europe/Berlin')::date\"\n",
+            "from sqlalchemy import func\nx = func.count()\ny = func.now()\n",
+            "x = other.current_date()\n",
         ],
     )
     def test_the_day_of_a_stored_date_and_the_helper_itself_pass(self, source):
