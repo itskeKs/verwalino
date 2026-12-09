@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-02
-- Issues: [#1062](https://github.com/itskeKs/verwalino/issues/1062) (the record, engine `m4.18.0`), [#916](https://github.com/itskeKs/verwalino/issues/916) and [#1002](https://github.com/itskeKs/verwalino/issues/1002) (the take-backs and late bookings that build on it), [#1120](https://github.com/itskeKs/verwalino/issues/1120) (the reserve ledger from the record, engine `m4.19.0`); the design is the comment „Design for way A“ on #916; builds on [ADR 0003](0003-gobd-immutability-mechanism.md)
+- Issues: [#1062](https://github.com/itskeKs/verwalino/issues/1062) (the record, engine `m4.18.0`), [#916](https://github.com/itskeKs/verwalino/issues/916) and [#1002](https://github.com/itskeKs/verwalino/issues/1002) (the take-backs and late bookings that build on it), [#1120](https://github.com/itskeKs/verwalino/issues/1120) (the reserve ledger from the record, engine `m4.19.0`), [#1121](https://github.com/itskeKs/verwalino/issues/1121) (the statements that credited a take-back, named on the statement); the design is the comment „Design for way A“ on #916; builds on [ADR 0003](0003-gobd-immutability-mechanism.md)
 
 ## Context
 
@@ -362,3 +362,29 @@ its page and its PDF say what its opening holds, as the statement does.
   earliest older year first (R1, R4, R6 and R7 as before; R2 and R3 are two more reasons of the R1 refusal, with the same status
   and the same way out).
 - Every finalized payload, digest, PDF and API response of an older statement is unchanged.
+
+## Amendment 2026-12-09: which statements credited a take-back (#1121; #916)
+
+A `taken_back` entry freezes which standing statements credited what it takes back, so that the page, the API and the PDF of the
+statement of the Storno can name the year that credited the payment. The standing statement of a period changes with every
+correction, so the answer cannot be derived later. No migration, no table: `credited_by` is one more key of such an entry in
+`inputs.payment_record`, inside the digest, and the organization import remaps its ids with every other id of a payload. The engine
+version stays `m4.19.0`.
+
+- **What it holds.** The ids of the other standing statements of the reserve (bare UUID strings, in period order) whose `paid` or
+  `levy` of the payment and its Storno, summed, is positive like what all of them hold of the pair together (`Placement.credited_by`,
+  which reads the very parts the pin of the entry negates), the standing member as it stood when the statement was read: a later
+  correction of the credited year changes nothing of it. Not named: a statement that holds the Storno in cash only with a `paid` of
+  0,00 (an older engine's take-back of a share), one that holds both halves of the pair and nets it, and one that took a part of the
+  credit back.
+- **When it is written.** Only on a `taken_back` entry that pins parts and names at least one statement, and only for a credit:
+  the Storno of a refund (an outgoing payment) gives back what the refund of the earlier statement charged the owner, what the other
+  statements hold together is negative, so the entry names none and its statement shows no line; its `paid`, `levy` and `out` are what
+  the rule gives them (a refund of 200,00 € inside a finalized year, reversed in the next, raises that year's paid Hausgeld by
+  200,00 €). A record without a `credited_by` on any entry keeps the payload it had: every statement of `m4.18.0` or older, every
+  other role, a take-back whose pinned `paid` and `levy` are 0,00. A finalized payload is never given the key afterwards (ADR 0003).
+- **Who reads it.** Not the placement: `RecordEntry.credited_by` is written into the payload by `entries_payload` and not read back
+  from an older statement (`_entries`), because nothing that reads an older statement uses it. The lines of a statement are built
+  whenever page, API and PDF are drawn, from the frozen payload and from facts that never change after booking and finalization
+  (the value date of the reversed payment, the booking time of its Storno, the period of each statement named;
+  `app.services.weg_takebacks`); nothing is recalculated and a statement that cannot be read is left out of the line.
