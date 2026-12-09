@@ -300,8 +300,8 @@ The fee and the date are frozen with the draft (the date as an internal key of t
 next to the property). A draft made before revision 0229 keeps the fee it stored, and so does a draft
 whose held fee is changed afterwards: issuing recomputes nothing of fee and interest, as before. The
 tenant path and `DunningSettings` are unchanged (a tenant's level 2 notice still carries 2,50 EUR by
-default). The decision is a product rule, subject to confirmation by a specialist (what an owner may
-be charged is outside this change, see ADR-0007).
+default). The decision is a product rule (question 8 of #785), confirmed on 2026-12-09, see
+ADR-0007.
 
 Hand figures (Gartenstraße 5, Anna's March Hausgeld of 400,00 EUR, reminded once): without a held
 fee the level 2 notice demands 400,00 EUR principal and a fee of 0,00 EUR, total 400,00 EUR (until
@@ -553,14 +553,14 @@ If the person pays more than the expected amount (e.g. expected 850.00 €, paym
 
 ## 4. Segregation of funds — DB hardening (constraint) now [DECISION]
 
-> **[DECISION E6-4]: DB constraint hardening of the segregation-of-funds coherence now (composite FK), NO second RLS axis.** *(Recommendation; full rationale + rejected options in ADR-0010.)*
+> **[DECISION E6-4]: DB constraint hardening of the segregation-of-funds coherence now (composite FK), NO second RLS axis.** *(Decided, confirmed 2026-12-09; full rationale + rejected options in ADR-0010.)*
 
 M0 explicitly **deferred this decision to M6** (architecture.md A-4, ADR-0001 §Abgrenzung (delimitation): "DB hardening of the segregation of funds at the earliest with M6"). M6 decides it:
 
 - **The risk is concrete and trust-relevant:** Money of WEG A must never end up on the account/in the sphere of WEG B — **even within the same organization**. RLS does **not** catch this (both WEGs are the same org). Pure app-layer discipline is too weak here (the same weakness that ADR-0001 explicitly did not accept for organization isolation).
 - **Mechanism (strict, without a second RLS axis):** Every `payment` runs against exactly one `bank_account` (`bank_account_id NOT NULL`). Property/mandate of the payment **follow from the account** and are bound to the account by **composite FK** `payment(organization_id, bank_account_id, property_id) → bank_account(organization_id, id, property_id)`. "Payment on account X claims property Y although account X belongs to property Z" is thereby **impossible at DB level** — not merely a convention. Prerequisite: UNIQUE index `(organization_id, id, property_id)` on `bank_account` (§1.1, §8).
 - **Why not the full second RLS axis (option C):** It would be the strongest isolation, but is overshooting for an MVP and would stand in the way of the **cross-mandate management views** (deadline monitor across all WEGs, total open items) that ADR-0001 names as an intended advantage of the shared DB. The composite-FK coherence secures the concretely endangered scenario (cross-posting of money) **strictly** and leaves the later upgrade to C open.
-- **Account type ↔ payment type consistency (plausibility):** Security deposit to the deposit account, reserve share to the reserve account — in the MVP as a **warning/plausibility check**, not as a hard CHECK (real-world data is messy). **[§18/domain F6-2]**, requires domain sign-off. The property↔account coherence remains **strict**.
+- **Account type ↔ payment type consistency (plausibility):** Security deposit to the deposit account, reserve share to the reserve account — in the MVP as a **warning/plausibility check**, not as a hard CHECK (real-world data is messy). **[F6-2, decided]**, confirmed with ADR-0010 on 2026-12-09. The property↔account coherence remains **strict**.
 
 ---
 
@@ -1268,7 +1268,7 @@ Golden test 5 + invariant I6-E together are the objective proof of the M6 exit: 
 | **E6-7** | Offer asset report account balance as DERIVED | [DECISION] | **yes**, DERIVED as an option, MANUAL fallback (ADR-0008 line) | during impl. |
 | **E6-8** | Time of the DERIVED derivation | [DECISION] | **fresh on every `compute`**; `finalize` freezes | during impl. |
 | **F6-1** | Dunning persistence (open-item status) | [§18/domain] | **not M6** — M7's concern | M7 |
-| **F6-2** | Account type ↔ payment type: hard CHECK vs. warning | [§18/domain] | **warning** in the MVP; property↔account strict | before production |
+| **F6-2** | Account type ↔ payment type: hard CHECK vs. warning | [DECIDED 2026-12-09] | **warning** in the MVP; property↔account strict | done (ADR-0010) |
 | **F6-3** | Scope of payment types (security deposit? further types?) | [§18/domain] | provisional vocabulary; `KAUTION` optional/settlement-neutral | before production |
 | **F6-4** | Partial month day-accurate vs. flat | [§18/domain] | provisionally **day-accurate** (consistent with M3) | before production |
 | **F6-5** | Owner expected amount without a finalized plan | [§18/domain] | provisional: no expected amount without a finalized plan (analogous to M4 F4-1) | before production |
