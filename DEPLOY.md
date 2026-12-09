@@ -382,6 +382,29 @@ bots without effects on both signup and resend; confirmation has no honeypot.
 `downgrade()` of 0142 refuses while rows exist; operators must
 delete the `auth_throttle` rows first.
 
+## Session lifetime
+
+A session cookie verifies for a fixed time after its issue; then the user signs in again.
+This optional key is read from the API process environment:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `HV_SESSION_MAX_AGE_SECONDS` | `7200` (2 hours) | Seconds a session cookie stays valid, counted from its issue. Start-up refuses a value above `2592000` (30 days), the ceiling. |
+
+It is not a `.env.selfhost` key, and neither `docker-compose.prod.yml` nor `infra/docker-compose.yml`
+forwards it: a custom deployment passes it to the API container itself, like `HV_DIAGNOSTICS_DIR`.
+
+Signing out ends only the presented session. The database remembers a sign-out for the
+ceiling after the cookie's issue, 30 days, not for the maximum age in force at that moment,
+so raising `HV_SESSION_MAX_AGE_SECONDS` later revives no cookie that was signed out on this
+build or a later one, and the retention does not change with the value (one row of about
+100 bytes per sign-out). A sign-out made on an earlier build (v0.5.1 and before) was
+remembered only for the maximum age of that time plus five minutes, and its row may already be
+gone: do not raise the value within 30 days of the upgrade, or rotate `SESSION_SECRET` with the
+raise, which signs everyone out. See
+[architecture 4.3](docs/architecture.md#43-loginsession-approach-recommendation-decision) and
+[users and access](docs/operations/users-and-access.md).
+
 ## Second-factor reset by the operator
 
 A sole `OWNER_ADMIN` who lost the authenticator **and** the recovery codes cannot
