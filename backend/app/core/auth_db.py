@@ -118,9 +118,10 @@ async def delete_expired_revocations(session: AsyncSession, organization_id: uui
 async def purge_expired_revocations(organization_id: uuid.UUID) -> None:
     """Bounded cleanup after the sign-out's own transaction has committed: a separate transaction that gives up
     quickly instead of waiting for locks, and whose failure never touches the sign-out (the next one tries again).
-    What an overloaded or unreachable database does to it is logged, not raised: a refused statement (`DBAPIError`),
-    no free connection in the pool in time (`sqlalchemy.exc.TimeoutError`) and a connection that cannot be made
-    (`OSError`, which the driver raises before any `DBAPIError` exists). Any other exception is a defect and escapes."""
+    Three failures are logged, not raised: a refused statement (`DBAPIError`), no free connection in the pool in
+    time (`sqlalchemy.exc.TimeoutError`) and a connection that cannot be made (`OSError`, which the driver raises
+    before any `DBAPIError` exists). Any other exception escapes: a defect, and also the server's refusal of a new
+    connection (asyncpg `TooManyConnectionsError`, `CannotConnectNowError`), which is none of the three types."""
     try:
         async with get_session_factory()() as session, session.begin():
             await session.execute(text("SET LOCAL lock_timeout='100ms'"))
