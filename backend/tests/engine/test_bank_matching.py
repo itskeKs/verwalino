@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from app.engine.bank_import import BankImportRow
-from app.engine.bank_matching import BankMatchingError, MatchTarget, suggest_matches
+from app.engine.bank_matching import BankMatchingError, MatchTarget, identities_meet, identity_of, suggest_matches
 from app.engine.mietkonto import (
     LeaseChargeInput, OwnerAdvanceChargeInput, PaymentInput, account_statement,
     owner_expected_charges, tenant_expected_charges,
@@ -255,3 +255,28 @@ def test_the_same_period_and_type_of_two_units_is_no_duplicate_but_one_unit_twic
         UnitOpenItem(UNIT_2, hausgeld_item("40.00")), UnitOpenItem(UNIT_2, hausgeld_item("40.00"))))
     with pytest.raises(BankMatchingError):
         suggest_matches(row("40.00", "Hausgeld März 2026", counterparty_name="Bernd Brandt", counterparty_iban=IBAN), [twice])
+
+
+@pytest.mark.parametrize('receipt, target, expected', [
+    ((IBAN, 'Max Müller'), (IBAN, 'Müller, Max'), (True, True)),
+    (('de02 1203 0000 0000 2020 51', 'Anderer Name'), (IBAN, 'Max Müller'), (True, False)),
+    ((None, 'Max Müller'), (IBAN, 'Max Müller'), (False, True)),
+    ((IBAN, 'Max Müller'), (None, 'Max Müller'), (False, True)),
+    (('DE12500105170648489890', 'Max Müller'), (IBAN, 'Max Müller'), None),
+    ((None, 'Andere Person'), (IBAN, 'Max Müller'), None),
+    ((None, ''), (None, ''), None),
+])
+def test_identities_meet_by_iban_or_name_unless_a_known_iban_differs(receipt, target, expected):
+    assert identities_meet(identity_of(receipt[1], receipt[0]), identity_of(target[1], target[0])) == expected
+
+
+@pytest.mark.parametrize('name', ['Max Müller', 'MÜLLER, MAX', 'Andere Person', ''])
+@pytest.mark.parametrize('iban', [IBAN, 'de02 1203 0000 0000 2020 51', 'DE12500105170648489890', None, ''])
+@pytest.mark.parametrize('target_name', ['Max Müller', 'Andere Person'])
+@pytest.mark.parametrize('target_iban', [IBAN, 'DE12500105170648489890', None])
+def test_a_target_that_meets_no_receipt_is_never_proposed(name, iban, target_name, target_iban):
+    # The read edge loads the open items of the targets that meet a receipt of its page only (#982): a target left
+    # out must be one that `suggest_matches` would not have proposed either, with open items that fit the receipt.
+    receipt, target = row(counterparty_name=name, counterparty_iban=iban), tenant(name=target_name, iban=target_iban)
+    meets = identities_meet(identity_of(name, iban), identity_of(target_name, target_iban)) is not None
+    assert bool(suggest_matches(receipt, [target])) == meets
