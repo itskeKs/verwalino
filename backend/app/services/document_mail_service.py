@@ -157,7 +157,7 @@ class DocumentMailService:
     async def render(self, kind, document, person):
         source = document.source
         if kind == "dunning":
-            names = await DunningService(self.db, self.org, self.auth.user_id).render_display_names(source)
+            names = await DunningService(self.db, self.org, self.auth.user_id).render_display_names(source, person.id)
             return render_dunning_pdf(source, names)
         if kind == "settlement":
             lines = await SettlementLineRepository(self.db, self.org).list_for_run(source.id)

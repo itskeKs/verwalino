@@ -823,8 +823,14 @@ lease, which covers the whole calendar year, once for all months of that year, i
 account admitted, and only for a lease whose tenant meets the IBAN or the name of a receipt
 of the page (the same decision the matching starts with, `identities_meet`): the number of
 statement reads is bounded by the page, not by the number of leases. The lease list of the
-property is still read in full and filtered for each month, and a Hausgeld target reads its
-unit account per unit and month. Each receipt is evaluated
+property is still read in full and filtered for each month. A Hausgeld target reads the unit
+accounts of the plan's units once per plan and year of the page, in one batch
+(`PaymentService.unit_accounts`, the same accounts `unit_account` gives each unit alone): the plan, the
+accounting scope, the frozen lines with the ownership history, the credits of the property's
+booked payments and the readability of the owners are read once, and only the pure account of
+each unit is computed per unit. The number of statements of those reads does not grow with the
+units of the plan or the months of the page. A Hausgeld target is built only for an owner whose
+IBAN or name meets a receipt of the month (`identities_meet`), as a lease target is. Each receipt is evaluated
 against those targets with its own amount and purpose. Before returning the page, the service rechecks live account, scope
 and source access for every account used in matching. Hausgeld uses the matching
 finalized, non-superseded plan. The owner actual filter additionally restricts to
