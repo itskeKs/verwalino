@@ -165,7 +165,7 @@ export function DunningNoticeDetailPage() {
       return tp ? `Mieter: ${getPersonName(tp.person_id)}` : "—";
     }
     // A notice for a unit names all its owners together (#1127); a notice made per owner before it names the one.
-    if (notice.unit_id) return notice.addressee ? `Eigentümer: ${notice.addressee}` : "-";
+    if (notice.unit_id) return notice.addressee ? `Eigentümer: ${notice.addressee}` : "—";
     if (notice.owner_profile_id) {
       const op = ownerProfiles.find((o) => o.id === notice.owner_profile_id);
       return op ? `Eigentümer: ${getPersonName(op.person_id)}` : "—";
