@@ -21,12 +21,18 @@ up to neither 1 nor 100 are refused like the annual settlement refuses them, #67
 
 EVERY cent split -- the MEA distribution AND the monthly rates -- runs through
 the single central distribute_amount (ADR-0005). No second rounding place.
+
+The MEA split weighs every owner cell EXACTLY: the unit's MEA, times the co-owner's mea_share over
+the sum of the unit's shares, as Fractions -- never a quotient rounded to Decimal precision. A rounded
+quotient (1/18, say) makes the floors of the cells lose a cent each, so a plan of equal units was
+refused for remainder cents (#1254), and rounding noise decided exact ties of the remainders.
 """
 
 from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from fractions import Fraction
 
 from app.engine.periods import owner_at, plan_instalment_count
 from app.engine.rounding import DistributionError, distribute_amount, round_money as _money
@@ -111,12 +117,12 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
 
     # Build the per-unit -> per-owner cell list (co-owner split at period_start),
     # then ONE distribute_amount pass over all owner cells so Σ == total_volume.
-    # Cell weight = unit_MEA_share * co_owner_mea_share.
-    cell_specs: list[tuple[uuid.UUID, uuid.UUID, Decimal, Decimal, Decimal]] = []
+    # Cell weight = unit_MEA * (co_owner_mea_share / Σ co_owner_mea_share), exact (#1254);
+    # distribute_amount divides by the sum of the weights itself.
+    cell_specs: list[tuple[uuid.UUID, uuid.UUID, Fraction, Decimal, Decimal]] = []
     # (unit_id, owner_id, exact_weight, unit_mea, co_owner_mea_or_full)
     for unit in participating:
         unit_mea = weights[unit.id]
-        unit_share = unit_mea / weight_sum
         owners_here = owner_at(owner_periods, unit.id, inp.period_start)
         if not owners_here:
             raise WegValidationError(
@@ -125,7 +131,7 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
             )
         if len(owners_here) == 1:
             o = owners_here[0]
-            cell_specs.append((unit.id, o.owner_profile_id, unit_share, unit_mea, unit_mea))
+            cell_specs.append((unit.id, o.owner_profile_id, Fraction(unit_mea), unit_mea, unit_mea))
         else:
             # Co-ownership at plan start: split the unit share by mea_share.
             co_sum = sum(
@@ -143,9 +149,10 @@ def compute_wirtschaftsplan(inp: WirtschaftsplanInput) -> PlanResult:
                         f"Co-owner {o.owner_profile_id} of unit {unit.id} has "
                         f"non-positive mea_share at plan start (escalate)."
                     )
-                frac = o.mea_share / co_sum
                 cell_specs.append(
-                    (unit.id, o.owner_profile_id, unit_share * frac, unit_mea, o.mea_share)
+                    (unit.id, o.owner_profile_id,
+                     Fraction(unit_mea) * Fraction(o.mea_share) / Fraction(co_sum),
+                     unit_mea, o.mea_share)
                 )
             # Every share is positive here. A sum that is neither 1 nor 100 is an incomplete
             # co-owner list; dividing by it would hide that (#678, the settlement's #404 rule).

@@ -948,6 +948,11 @@ class PaymentService:
     ) -> list[ExpectedCharge]:
         """The Hausgeld Soll of one unit from an authorized finalized plan over the period, shared with dunning (#1127)."""
         advance_lines, _history, prop = await self._owner_plan_inputs(plan)
+        return self._unit_charges_of(plan, advance_lines, prop, unit_id, period_start, period_end)
+
+    @staticmethod
+    def _unit_charges_of(plan: EconomicPlan, advance_lines, prop, unit_id: uuid.UUID, period_start: date, period_end: date):
+        """The Soll of one unit from the frozen lines of a plan that `_owner_plan_inputs` read (the one rule of both readers)."""
         return unit_expected_charges(
             advance_lines, unit_id, max(period_start, plan.period_start), min(period_end, plan.period_end),
             plan_start=plan.period_start, plan_end=plan.period_end, monthly_due_day=plan.monthly_due_day,
@@ -1056,12 +1061,76 @@ class PaymentService:
                 charges = await self.unit_plan_charges(plan, unit.id, period_start, period_end)
 
         basis = await self._property_credits(unit.property_id, sphere, plan)
+        account, credits = self._unit_account_of(
+            unit, basis, charges, period_start, period_end, as_of or booking_date(datetime.now(timezone.utc)), include_payment_dates)
+        await self._require_owner_profiles_readable(
+            {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
+        return account
+
+    async def unit_accounts(
+        self,
+        unit_ids: list[uuid.UUID],
+        economic_plan_id: uuid.UUID,
+        period_start: date,
+        period_end: date,
+        accounting_scope_id: uuid.UUID | None = None,
+    ) -> dict[uuid.UUID, UnitAccount]:
+        """The accounts of several units of one plan, each as `unit_account` gives it alone, read in one batch (#1236).
+
+        What the units of a plan share is read once, not once per unit: the units, the plan and the selected accounting scope
+        with its source checks, the frozen lines with the ownership history and the property, the credits of the property's
+        booked payments and the readability of the owners that the accounts show. Only the pure account of each unit is
+        computed per unit, so the number of statements does not grow with the units. The refusals are those of `unit_account`:
+        a unit of another organization (or one that the selected scope does not hold) is not found (404), a unit of another
+        property than the plan's is refused (422), and no unit is read at all for an empty list.
+        """
+        wanted = list(dict.fromkeys(unit_ids))
+        if not wanted:
+            return {}
+        units = {unit.id: unit for unit in await UnitRepository(self._session, self._org_id).list_by_ids(wanted)}
+        if len(units) != len(wanted):
+            raise HTTPException(404, 'Unit not found')
+        first = units[wanted[0]]
+        context = FinancialScopeService(self._session, self._org_id, self._user_id)
+        if accounting_scope_id is None:
+            inherited_plan = await self._plans.get_by_id(economic_plan_id)
+            if inherited_plan is None:
+                raise HTTPException(404, 'Economic plan not found')
+            await context.enter(inherited_plan, computation=True)
+        sphere = await self._unit_report_scope(context, accounting_scope_id, first, period_start, period_end)
+        plan = await self._plans.get_by_id(economic_plan_id)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Economic plan not found")
+        if any(unit.property_id != plan.property_id for unit in units.values()):
+            raise HTTPException(422, 'Property differs from economic plan')
+        await context.enter(plan, computation=True)
+        sphere = await self._unit_report_scope(context, accounting_scope_id, first, period_start, period_end)
+        if sphere is not None:
+            await self._require_units_in_scope(wanted[1:])
+            if period_start < plan.period_start or period_end > plan.period_end:
+                raise HTTPException(422, 'Report period is outside economic plan')
+        charges: dict[uuid.UUID, list[ExpectedCharge]] = {unit_id: [] for unit_id in wanted}
+        if plan.status == "finalized":
+            advance_lines, _history, prop = await self._owner_plan_inputs(plan)
+            charges = {unit_id: self._unit_charges_of(plan, advance_lines, prop, unit_id, period_start, period_end) for unit_id in wanted}
+        basis = await self._property_credits(plan.property_id, sphere, plan)
+        as_of = booking_date(datetime.now(timezone.utc))
+        accounts, owners = {}, set()
+        for unit_id in wanted:
+            accounts[unit_id], credits = self._unit_account_of(units[unit_id], basis, charges[unit_id], period_start, period_end, as_of, False)
+            owners |= {h.owner_profile_id for h in accounts[unit_id].owners} | {c.owner_profile_id for c in credits}
+        await self._require_owner_profiles_readable(owners)
+        return accounts
+
+    def _unit_account_of(self, unit, basis: PropertyCredits, charges, period_start: date, period_end: date, as_of: date,
+                         include_payment_dates: bool):
+        """The account of one unit from the credits its property's accounts share, and the credits it counts (#1125)."""
         levies: dict[uuid.UUID, list] = {}
         for allocation, due in basis.levies:
             if allocation.unit_id == unit.id and period_start <= due <= period_end:
                 levies.setdefault(allocation.special_levy_id, [due, Decimal('0.00')])[1] += allocation.amount
-        charges += [ExpectedCharge(period_year=due.year, period_month=due.month, payment_type="SONDERZAHLUNG",
-                                   amount=amount, due_date=due) for due, amount in sorted(levies.values())]
+        charges = [*charges, *(ExpectedCharge(period_year=due.year, period_month=due.month, payment_type="SONDERZAHLUNG",
+                                              amount=amount, due_date=due) for due, amount in sorted(levies.values()))]
 
         credited = []
         for payment_id, shares in basis.credits.items():
@@ -1080,11 +1149,16 @@ class PaymentService:
                     payment_id=p.id, payment_type=p.payment_type, direction='IN' if amount > 0 else 'OUT', amount=abs(amount),
                     period_year=year, period_month=month, owner_profile_id=p.owner_profile_id, value_date=p.value_date))
         account = engine_unit_account(
-            charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of or booking_date(datetime.now(timezone.utc)),
+            charges, credits, [h for h in basis.history if h.unit_id == unit.id], as_of=as_of,
             period=(period_start, period_end), include_payment_dates=include_payment_dates)
-        await self._require_owner_profiles_readable(
-            {h.owner_profile_id for h in account.owners} | {c.owner_profile_id for c in credits})
-        return account
+        return account, credits
+
+    async def _require_units_in_scope(self, unit_ids: list[uuid.UUID]) -> None:
+        """404 unless the selected accounting scope holds every one of the units, asked in one read (`_unit_report_scope`)."""
+        if unit_ids and await self._session.scalar(text(
+                'SELECT EXISTS(SELECT 1 FROM unnest(CAST(:units AS uuid[])) AS u(id) '
+                'WHERE unit_in_financial_context(:org, u.id) IS NOT TRUE)'), {'org': self._org_id, 'units': unit_ids}):
+            raise HTTPException(404, 'Unit not found')
 
     async def _unit_report_scope(self, context, scope_id, unit, period_start: date, period_end: date):
         """The read context of a unit account; a unit that the selected accounting scope does not hold is not found."""
@@ -1101,12 +1175,12 @@ class PaymentService:
         return sphere
 
     async def _require_owner_profiles_readable(self, owner_ids) -> None:
-        """The profiles whose payments or ownership an account shows must be readable (source access, #33)."""
-        for owner in sorted(owner_ids, key=str):
-            if not await self._session.scalar(text(
-                    "SELECT property_source_security_mode(:org)='PREPARATION' OR profile_source_access(:org,'owner_profile',:profile,'read')"),
-                    {'org': self._org_id, 'profile': owner}):
-                raise HTTPException(404, 'Owner profile not accessible')
+        """The profiles whose payments or ownership an account shows must be readable (source access, #33), asked in one read."""
+        if owner_ids and not await self._session.scalar(text(
+                "SELECT property_source_security_mode(:org)='PREPARATION' OR NOT EXISTS (SELECT 1 FROM unnest(CAST(:profiles AS uuid[])) AS p(id) "
+                "WHERE profile_source_access(:org,'owner_profile',p.id,'read') IS NOT TRUE)"),
+                {'org': self._org_id, 'profiles': sorted(owner_ids, key=str)}):
+            raise HTTPException(404, 'Owner profile not accessible')
 
     async def _property_credits(self, property_id: uuid.UUID, sphere, plan=None) -> PropertyCredits:
         """The credits of every booked owner payment of the property, read once per property, accounting scope and plan (#1125).

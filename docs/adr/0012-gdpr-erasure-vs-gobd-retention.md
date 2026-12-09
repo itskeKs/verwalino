@@ -59,7 +59,7 @@ The `retention_until` relevant for the person is the **maximum** of the `retenti
 
 with relevant date = `period_end` (settlement) or `issue_date` (dunning notice), `invoice_date` (cost_entry, if no voucher is linked).
 
-A relevant date that is an instant, such as the booking of a Storno or the run of an organization erasure, counts as its calendar day in German time (`Europe/Berlin`), never as its UTC date: an instant in the first hour of 1 January belongs to the new year (owner decision of 2026-12-01, #749; `app.engine.booking_day`).
+A relevant date that is an instant, such as the booking of a Storno or the run of an organization erasure, counts as its calendar day in German time (`Europe/Berlin`), never as its UTC date: an instant in the first hour of 1 January belongs to the new year (owner decision of 2026-12-01, #749; `app.engine.booking_day`). The SQL that works out and compares a retention end takes the year of a stamp and the day of today in German time as well (revision 0232, #1209): a retained row without a business date that is stamped 2026-12-31 23:30 UTC, which is 01.01.2027 00:30 in Berlin, is kept to 2035-12-31. Stored retention dates are not rewritten.
 
 > **[§18/domain]** This is **the same provisional assumption** as in `m2-gobd-belegfluss.md` §7.3 (period starts at the end of the calendar year, + 8 years). **Which start date applies per voucher type** (invoice date vs. calendar-year end vs. posting-lock date vs. fiscal-year end) is open in SDD §18 and is **not decided unilaterally**. The function is testable and transparent; its legal bindingness must be signed off.
 
