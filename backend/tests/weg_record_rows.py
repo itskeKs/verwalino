@@ -21,7 +21,9 @@ a statement of the new engine that concerns the owner, or a withdrawal, to its e
 row, `split` for the owner's split row, `pinned:<name>` for what leaves the reserve for a pinned entry, `counter:<name>` for a
 counter-entry of an older late split row of the unit of that payment and `kept:<name>` for such a row a correction keeps; rows of
 0,00 are left out, and every other row of the owner fails the check. `opening`, `closing` and `corrections`
-(`opening_corrections`) are its balances. `later` keeps the text of the table; a row with `c=False` has no column of #1118.
+(`opening_corrections`) are its balances. `lines` (#1121) maps the name of a Storno that the statement takes back to the statements
+that credited it, each as (year, n-th member of its chain, 0 = the root), in period order, and the amount of its line on page, API and
+PDF; `{}` says the statement shows no line. `later` keeps the text of the table; a row with `c=False` has no column of #1118.
 """
 from __future__ import annotations
 
@@ -47,6 +49,7 @@ class Show:
     opening: str | None = None      # its opening balance, closing balance and `opening_corrections` (#1120)
     closing: str | None = None
     corrections: str | None = None
+    lines: dict | None = None       # the lines that name the credits taken back (#1121); see the module text; None = not asserted
 
 
 @dataclass(frozen=True)
@@ -114,6 +117,7 @@ R1200 = [pay("jan", H, 600, "2026-01-10"), pay("feb", H, 600, "2026-02-10")]    
 TAKEN = ("taken_back", "-600.00")
 TAKEN_1000 = ("taken_back", "-1000.00")
 Z = "0.00"
+Y25, Y26 = ((2025, 0),), ((2026, 0),)       # the statements that credited a payment (#1121): the root of 2025, of 2026
 
 
 def _row1_events(extra=()):
@@ -131,9 +135,10 @@ def add(*args, **kw):
 # ------------------------------------------------------------------------------------------------------ rows 1 to 15
 add("1", "#916 user check: a returned payment of a finalized year is taken back in the year of its booking",
     _row1_events(),
-    (Show(2025, paid="7200.00"),
-     Show(2026, live=True, lands={"q": TAKEN, "jan": ("received", "600.00"), "feb": ("received", "600.00")}, paid="600.00")),
-    later="2025 7.200; 2026 600; Σ 7.800 = 8.400 received - 600 returned")
+    (Show(2025, paid="7200.00", lines={}),
+     Show(2026, live=True, lands={"q": TAKEN, "jan": ("received", "600.00"), "feb": ("received", "600.00")}, paid="600.00",
+          lines={"q": (Y25, "600.00")})),
+    later="2025 7.200; 2026 600; Σ 7.800 = 8.400 received - 600 returned; the line of 2026 names 2025 and 600,00")
 
 add("2", "a Storno is taken back in the year of its own booking, year after year",
     (*year_of(2024, dec="p1"), pay("j25", H, 600, "2025-01-10"), fin(2024, "2025-01-20"),
@@ -147,9 +152,9 @@ add("2", "a Storno is taken back in the year of its own booking, year after year
 
 add("3", "a correction of the year keeps the payment, the take-back stays in the later year",
     _row1_events((fin(2026, "2026-02-20"), cor(2025, "2026-03-01"), fin(2025, "2026-03-02"))),
-    (Show(2025, idx=1, lands={"p": ("kept", "600.00")}, paid="7200.00"),
-     Show(2026, lands={"q": TAKEN}, paid="600.00")),
-    later="2025' 7.200; 2026 600")
+    (Show(2025, idx=1, lands={"p": ("kept", "600.00")}, paid="7200.00", lines={}),
+     Show(2026, lands={"q": TAKEN}, paid="600.00", lines={"q": (Y25, "600.00")})),      # 2026 froze the root it read, not 2025'
+    later="2025' 7.200; 2026 600; the line of 2026 names the root of 2025 that stood when it was finalized")
 
 add("4", "a buyer's payment returned in the next year: the correction of the year before keeps it",
     (pay("p", H, 600, "2025-12-20", owner="b"), fin(2025, "2026-01-20"), storno("p", "2026-02-10T13:00"),
@@ -275,7 +280,8 @@ add("13", "a replacement booked and reversed in the new year nets there",
     (*year_of(2025, dec="p"), R1200[0], fin(2025, "2026-01-20"), R1200[1], storno("p", "2026-02-10T13:00"),
      pay("p2", H, 600, "2026-02-15"), storno("p2", "2026-03-10", "q2"), fin(2026, "2026-03-20")),
     (Show(2025, paid="7200.00"),
-     Show(2026, lands={"q": TAKEN, "p2": ("netted", "600.00"), "q2": ("netted", "-600.00")}, paid="600.00")),
+     Show(2026, lands={"q": TAKEN, "p2": ("netted", "600.00"), "q2": ("netted", "-600.00")}, paid="600.00",
+          lines={"q": (Y25, "600.00")})),      # the netted pair has no line
     later="2025 7.200; 2026 600")
 
 add("14", "a refund booked as an outgoing payment counts negative, with no take-back line",
@@ -290,11 +296,20 @@ add("14r", "a refund of a reserve share counts negative and is covered by nothin
           parts={"sh": ("800.00", Z, "800.00"), "ref": (Z, Z, Z)}),),
     later="2026 11.800 = 11.000 + 1.000 - 200 received; the net share of 800 is covered by the 1.000 the Hausgeld leaves", **_SOLL12)
 
+add("14s", "a refund of a finalized year reversed in the next year is given back there, a debit taken back: no line (#1121)",
+    (*year_of(2025), pay("ref", H, 200, "2025-12-05", direction="OUT"), R1200[0], fin(2025, "2026-01-20"),
+     storno("ref", "2026-02-11T13:00"), fin(2026, "2026-03-01")),
+    (Show(2025, paid="7000.00", lands={"ref": ("received", "-200.00")}, lines={}),
+     Show(2026, lands={"q": ("taken_back", "200.00"), "jan": ("received", "600.00")}, paid="800.00", lines={})),
+    later="2025 7.000 (7.200 - 200); 2026 800 = 600 + 200; Σ 7.800 = 7.200 + 600 - 200 refunded + 200 returned; "
+          "2025 charged the owner 200,00 and 2026 credits it back, so the take-back names no statement and has no line")
+
 add("15", "a Sonderumlage payment credited by 2025 and reversed in 2026 is taken back from the levy paid",
     (pay("lv", S, 1000, "2025-11-15"), *year_of(2025), fin(2025, "2026-01-20"), storno("lv", "2026-02-10T13:00"),
      fin(2026, "2026-03-01")),
-    (Show(2025, paid="7200.00", levy="1000.00"), Show(2026, lands={"q": ("taken_back", "-1000.00")}, levy="-1000.00")),
-    later="levy 2025 1.000, 2026 -1.000")
+    (Show(2025, paid="7200.00", levy="1000.00"),
+     Show(2026, lands={"q": ("taken_back", "-1000.00")}, levy="-1000.00", lines={"q": (Y25, "1000.00")})),
+    later="levy 2025 1.000, 2026 -1.000; the line is the levy, 1.000,00")
 
 add("15b", "a Sonderumlage payment booked late, carried, then reversed in the new year nets there (C5b)",
     (*year_of(2025), fin(2025, "2026-01-20"), pay("lv", S, 1000, "2025-11-15", "2026-02-01"),
@@ -317,7 +332,7 @@ add("16", "a reserve share credited by 2025 and reversed in 2026 is taken back i
           ledger={"sh": "1000.00", "split": "-1000.00"}, opening=Z, closing=Z),
      Show(2026, lands={"q": ("taken_back", "-1000.00"), "hg26": ("received", "12000.00")}, paid="11000.00",
           parts={"q": ("-1000.00", Z, "-1000.00")}, ledger={"q": "-1000.00", "pinned:q": "1000.00"}, opening=Z, closing=Z,
-          corrections=Z)),
+          corrections=Z, lines={"q": (Y25, "1000.00")})),
     later="paid 12.000 / 11.000; ledger 2025 +1.000, split -1.000; 2026 -1.000, pinned +1.000; Σ 23.000", **_SOLL12)
 
 add("17", "another property or another scope with its own account is never read", (), (), c=False,
@@ -361,15 +376,15 @@ add("23", "a Storno booked after 2026 was finalized is taken back in 2027, the c
     (*year_of(2025, dec="p"), fin(2025, "2026-01-20"), *year_of(2026), fin(2026, "2026-12-15"),
      storno("p", "2026-12-20T10:00"), cor(2025, "2026-12-21"), fin(2025, "2026-12-22")),
     (Show(2025, idx=1, lands={"p": ("received", "600.00")}, paid="7200.00"),
-     Show(2027, live=True, lands={"q": TAKEN}, paid="-600.00")),
-    later="2025' 7.200; 2027 -600")
+     Show(2027, live=True, lands={"q": TAKEN}, paid="-600.00", lines={"q": (((2025, 1),), "600.00")})),
+    later="2025' 7.200; 2027 -600; the line of 2027 names the correction 2025', the member that stands")
 
 add("24", "L04: a year of `main` finalized without the take-back: 2027 takes it back (decided repair (a))",
     (*year_of(2025, dec="p"), fin(2025, "2026-01-20"), *R1200[:1], R1200[1], storno("p", "2026-02-10T13:00"),
      *year_of(2026, months=range(3, 13)), fin(2026, "2026-12-20", "m4.17.0"), *year_of(2027), ),
-    (Show(2025, paid="7200.00"), Show(2026, paid="7200.00"),
-     Show(2027, live=True, lands={"q": TAKEN}, paid="6600.00")),
-    older=True, later="2025 7.200; 2026 7.200; 2027 6.600")
+    (Show(2025, paid="7200.00"), Show(2026, paid="7200.00", lines={}),
+     Show(2027, live=True, lands={"q": TAKEN}, paid="6600.00", lines={"q": (Y25, "600.00")})),
+    older=True, later="2025 7.200; 2026 7.200; 2027 6.600; the line of 2027 names 2025 (2026 of `main` took nothing back)")
 
 add("25", "row 23 with a share: the Storno of the share is taken back in 2027",
     (pay("p", R, 1000, "2025-12-10"), pay("hg", H, 11000, "2025-06-01"), fin(2025, "2026-01-20"),
@@ -404,16 +419,17 @@ add("28", "a share reversed after the year: the whole cash of the share is taken
           parts={"s1": ("500.00", Z, "500.00"), "s2": (Z, Z, Z)},
           ledger={"s1": "600.00", "s2": "400.00", "split": "-500.00"}, closing="500.00"),
      Show(2026, lands={"q": ("taken_back", "-600.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")},
-          ledger={"q": "-600.00", "pinned:q": "500.00"}, closing="400.00")),
-    later="2026 taken_back cash -600, paid and out -500; ledger 2026 -600, pinned +500; reserve 400; Σ 23.900", **_SOLL12)
+          ledger={"q": "-600.00", "pinned:q": "500.00"}, closing="400.00", lines={"q": (Y25, "500.00")})),
+    later="2026 taken_back cash -600, paid and out -500; ledger 2026 -600, pinned +500; reserve 400; Σ 23.900; the line is 500,00, "
+          "what 2025 credited of the share, not its cash", **_SOLL12)
 
 add("29", "#917: the share of a payer credited in full is taken back in the year of the Storno",
     (pay("sh", R, 400, "2026-01-15"), fin(2026, "2026-12-20"), storno("sh", "2027-02-10T13:00")),
     (Show(2026, lands={"sh": ("received", "400.00")}, paid="400.00", parts={"sh": ("400.00", Z, "400.00")},
           ledger={"sh": "400.00", "split": "-400.00"}, closing=Z),
      Show(2027, live=True, lands={"q": ("taken_back", "-400.00")}, paid="-400.00", parts={"q": ("-400.00", Z, "-400.00")},
-          ledger={"q": "-400.00", "pinned:q": "400.00"}, closing=Z)),
-    later="ledger 2026 +400, split -400; 2027 -400, pinned +400; Σ 0",
+          ledger={"q": "-400.00", "pinned:q": "400.00"}, closing=Z, lines={"q": (Y26, "400.00")})),
+    later="ledger 2026 +400, split -400; 2027 -400, pinned +400; Σ 0; the line of 2027 names 2026 and 400,00",
     **_SOLL12)
 
 add("30", "a late share is carried by 2026 with its whole cash; the correction of 2025 does not count it",
@@ -487,9 +503,11 @@ add("L01", "L01: a share credited by 2025 (AM), reversed in 2026 (A transition):
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.10.0"),
      storno("sh", "2026-02-10T13:00"), pay("hg26", H, 12000, "2026-03-01"), fin(2026, "2026-12-20", "m4.17.0"),
      pay("hg27", H, 12000, "2027-03-01")),
-    (Show(2027, live=True, lands={"hg27": ("received", "12000.00"), "q": ("taken_back", "0.00")}, paid="11000.00",
-          parts={"q": ("-1000.00", Z, Z)}, ledger={}, closing=Z),),
-    older=True, later="2027 taken_back cash 0, paid -1.000, out 0; paid 12.000 / 12.000 / 11.000; reserve 0; Σ 35.000", **_SOLL12)
+    (Show(2026, paid="12000.00", lines={}),
+     Show(2027, live=True, lands={"hg27": ("received", "12000.00"), "q": ("taken_back", "0.00")}, paid="11000.00",
+          parts={"q": ("-1000.00", Z, Z)}, ledger={}, closing=Z, lines={"q": (Y25, "1000.00")})),
+    older=True, later="2027 taken_back cash 0, paid -1.000, out 0; paid 12.000 / 12.000 / 11.000; reserve 0; Σ 35.000; the line of 2027 "
+                      "names 2025 and 1.000,00 and 2026 stays without one", **_SOLL12)
 
 add("L02", "L02: the transition year corrected by the new engine takes the Storno back itself",
     (pay("hg", H, 11000, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.10.0"),
@@ -545,8 +563,9 @@ add("C2", "C2: a share credited by 2025, reversed in 2026, not taken back by `ma
      pay("hg27", H, 12000, "2027-03-01")),
     (Show(2025, paid="12000.00", closing="500.00"), Show(2026, paid="12000.00", closing=Z),
      Show(2027, live=True, lands={"q": ("taken_back", "-1000.00")}, paid="11500.00", parts={"q": ("-500.00", Z, "-500.00")},
-          ledger={"pinned:q": "500.00", "counter:sh": "-500.00"}, opening=Z, closing=Z),),
-    older=True, later="2027 taken_back paid -500, pinned +500, counter-entry -500; 2026' keeps +500; 2027 11.500", soll=12000)
+          ledger={"pinned:q": "500.00", "counter:sh": "-500.00"}, opening=Z, closing=Z, lines={"q": (Y25, "500.00")}),),
+    older=True, later="2027 taken_back paid -500, pinned +500, counter-entry -500; 2026' keeps +500; 2027 11.500; the line names 2025 "
+                      "and 500,00", soll=12000)
 
 add("C2c", "C2 and the corrections of 2026 and 2027: the take-back keeps its parts in every member of its chain",
     (pay("hg", H, 11500, "2025-06-01"), pay("sh", R, 1000, "2025-11-20"), fin(2025, "2026-01-20", "m4.17.0"),

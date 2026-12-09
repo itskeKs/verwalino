@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
-import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegRun } from "../api/types";
+import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerTakeBack, WegRun } from "../api/types";
 import { WegSettlementDetailPage } from "./WegSettlementDetailPage";
 
 const seller = "00000000-0000-0000-0000-000000000001";
@@ -240,6 +240,40 @@ it.each([[{ previous_period_start: '2025-01-01', previous_period_end: '2025-12-3
       + 'Was sie bereits berücksichtigt hat, zählt hier nicht erneut; in ihrem Zeitraum eingegangene Zahlungen für spätere Monate werden hier einmalig nachgeholt, soweit sie nicht schon berücksichtigt wurden.';
     if (shown) expect(section).toHaveTextContent(sentence); else expect(section.textContent).not.toContain('zugeordneten Monat');
   });
+
+const TAKEBACK_SENTENCE = 'Zurückgenommene Gutschriften: Eine Zahlung, die eine abgeschlossene Abrechnung gutgeschrieben hat und die danach storniert wurde, '
+  + 'mindert die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.';
+const takeBackStatement = (takebacks?: WegOwnerTakeBack[]): WegRun => ({ ...draft(), status: 'finalized' as const, engine_version: 'm4.19.0',
+  lines: [frozenLine('seller', seller, '7200.00')],
+  owner_results: [{ owner_profile_id: seller, owner_cost_total: '7200.00', plan_soll: '7200.00', paid: '600.00',
+    abrechnungsspitze: '0.00', account_balance: '6600.00', payment_amount: '6600.00', ownership_periods: [], ...(takebacks ? { takebacks } : {}) }] });
+
+it.each([
+  [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-01', reversed_on: '2026-02-10', credited: [{ start: '2025-01-01', end: '2025-12-31' }], amount: '600.00' }],
+    ['Hausgeld, Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.2025, storniert am 10.02.2026, zurückgenommen 600,00 €']],
+  [[{ payment_type: 'RUECKLAGENANTEIL', value_date: '2025-07-05', reversed_on: '2027-02-10', credited: [{ start: '2025-01-01', end: '2025-12-31' }, { start: '2026-01-01', end: '2026-12-31' }], amount: '500.00' },
+    { payment_type: 'SONDERZAHLUNG', value_date: '2025-03-15', reversed_on: '2027-03-01', credited: [{ start: '2024-01-01', end: '2024-12-31' }, { start: '2025-01-01', end: '2025-12-31' }, { start: '2026-01-01', end: '2026-12-31' }], amount: '1000.00' },
+    { payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-04-05', reversed_on: '2027-03-02', credited: [], amount: '1200.00' }],
+    ['Rücklagenanteil, Zahlung vom 05.07.2025: gutgeschrieben in den Abrechnungen 01.01.2025 bis 31.12.2025 und 01.01.2026 bis 31.12.2026, storniert am 10.02.2027, zurückgenommen 500,00 €',
+      'Sonderumlage, Zahlung vom 15.03.2025: gutgeschrieben in den Abrechnungen 01.01.2024 bis 31.12.2024, 01.01.2025 bis 31.12.2025 und 01.01.2026 bis 31.12.2026, storniert am 01.03.2027, zurückgenommen 1.000,00 €',
+      'Hausgeld, Zahlung vom 05.04.2025, storniert am 02.03.2027, zurückgenommen 1.200,00 €']],
+])('names every credit a Storno took back, the statements that credited it, the Storno day and the amount: %#  (#1121)', async (takebacks, lines) => {
+  install([takeBackStatement(takebacks as WegOwnerTakeBack[])]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section).toHaveTextContent(TAKEBACK_SENTENCE);
+  const items = within(section).getAllByRole('listitem').map(item => item.textContent);
+  expect(items).toEqual(lines);
+  expect(section.textContent).not.toMatch(/zurückgenommen -/);
+});
+
+it.each([[undefined], [[]]])('names no credit taken back where the statement has none: %j (#1121)', async (takebacks) => {
+  install([takeBackStatement(takebacks as WegOwnerTakeBack[] | undefined)]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section.textContent).not.toContain('Zurückgenommene Gutschriften');
+  expect(within(section).queryByRole('list')).toBeNull();
+});
 
 it('shows the current opening beside the corrected balance input and reason', async () => {
   install(); show();
