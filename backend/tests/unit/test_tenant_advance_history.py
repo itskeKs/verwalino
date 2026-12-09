@@ -13,6 +13,9 @@ from app.engine.mietkonto import PaymentInput, PT_HK_VORAUSZAHLUNG, PT_NK_VORAUS
 from app.repositories.settlement_repo import FrozenAdvanceBucket, FrozenAdvanceWindow, SettlementRunRepository
 from app.services.payment_service import PaymentService
 
+# Scoped repository results and no session: the file needs no database (and so no lock, #782).
+pytestmark = pytest.mark.no_db
+
 LEASE_ID = UUID(int=1)
 YEAR_START = date(2025, 1, 1)
 YEAR_END = date(2025, 12, 31)

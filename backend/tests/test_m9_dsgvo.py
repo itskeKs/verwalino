@@ -117,6 +117,48 @@ async def test_historical_payment_dates_agree_with_organization_preview(rent_wor
         assert result.json()['applied'] == ('RESTRICTED' if retained else 'ANONYMIZED')
 
 
+@pytest.fixture
+def dsgvo_clock(monkeypatch):
+    """The instant DsgvoService reads as "now" (ISO text: UTC, or with an offset such as +01:00)."""
+    from datetime import datetime as real_datetime, timezone
+    from app.services import dsgvo_service
+
+    now = {'at': real_datetime.now(timezone.utc)}
+
+    class Clock(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now['at']
+
+    monkeypatch.setattr(dsgvo_service, 'datetime', Clock)
+
+    def set_clock(iso):
+        now['at'] = real_datetime.fromisoformat(iso).astimezone(timezone.utc)
+
+    return set_clock
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('now,decision,purgeable', [
+    ('2024-12-31T12:00:00+01:00', 'RESTRICT', False),
+    ('2024-12-31T23:59:59+01:00', 'RESTRICT', False),
+    ('2025-01-01T00:00:00+01:00', 'ANONYMIZE_NOW', True),
+    ('2025-01-01T00:30:00+01:00', 'ANONYMIZE_NOW', True)],
+    ids=['noon-on-the-last-day', 'last-second-of-the-last-day-in-berlin', 'first-second-after-it-in-berlin',
+         'half-past-midnight-in-berlin'])
+async def test_retention_expires_with_the_berlin_day_not_the_utc_date(
+        rent_world, rent_db, export_store, dsgvo_clock, now, decision, purgeable):
+    """#749: a booking of 15.03.2016 is retained to 2024-12-31 (end of its year + 8). The person is released on 2025-01-01
+    in Germany, which begins at 2024-12-31 23:00 UTC; the UTC date of that first hour is still the last day of retention."""
+    async with api_client(rent_world) as api:
+        person, _ = await repayment_recipient(api, rent_world['property'], value_date='2016-03-15')
+        dsgvo_clock(now)
+        state = await api.get(f"/api/dsgvo/persons/{person['id']}/status")
+        assert state.status_code == 200, state.text
+        assert state.json()['governing_retention_until'] == '2024-12-31'
+        assert (state.json()['decision'], state.json()['purgeable_now']) == (decision, purgeable)
+
+
 @pytest.mark.asyncio
 async def test_draft_payment_and_unbound_person_are_erasable(rent_world, export_store):
     async with api_client(rent_world) as api:

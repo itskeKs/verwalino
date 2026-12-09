@@ -53,3 +53,17 @@ it("dashboard recovers with a scoped result and does not invent a WEG tenant-deb
   expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
   expect(screen.queryByText("keine offenen Posten")).toBeNull();
 });
+
+it("dashboard takes the scope type from the real selector: zero is not reported for WEG and is 0 for rental", async () => {
+  const noOverdueItems: DeadlineItem = { kind: "OFFENE_POSTEN", reference: "Ueberfaellige offene Posten", due_date: null, status: "OK", is_statutory: false, is_provisional: false, property_id: null, detail: "Keine ueberfaelligen offenen Posten." };
+  vi.mocked(listFristen).mockResolvedValue([noOverdueItems]);
+  render(<MemoryRouter><DashboardPage /></MemoryRouter>);
+  const selector = await screen.findByRole("combobox", { name: "Abrechnungskreis" });
+  await screen.findByRole("option", { name: /WEG-Kreis/ });
+  fireEvent.change(selector, { target: { value: "weg" } });
+  await screen.findByText("Für diesen Bereich nicht ausgewiesen");
+  expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("—")).toBeInTheDocument();
+  fireEvent.change(selector, { target: { value: "rental" } });
+  await screen.findByText("keine offenen Posten");
+  expect(within(screen.getByRole("link", { name: /^Überfällige Posten/ })).getByText("0")).toBeInTheDocument();
+});
