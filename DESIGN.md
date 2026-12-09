@@ -1447,8 +1447,20 @@ imports and on a design token nothing reads.
   plain `role="status"` text/pills, not `Badge`. Management types are still shown as raw codes (MIET, WEG).
 - **Stat cards.** `StatCard` grid `grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4` (`DashboardPage.tsx`);
   "Fristen überfällig" uses `destructive` above 0, while "Überfällige Posten" uses `warning` above 0.
-  Both use `success` at 0 and `default` when their data is unavailable. The three rent figures in
+  Both use `success` at 0 and `default` when their data is unavailable. "Überfällige Posten" reads the
+  `OFFENE_POSTEN` row of `/api/fristen` by its `status`: `DUE` shows its count with the hint "Mahnwesen
+  prüfen", `OK` shows `0` with the hint "keine offenen Posten" without a scope and in a rental scope
+  (type `MIET`, passed by `AccountingScopeSelector`), and in a WEG scope it shows `—` with "Für diesen
+  Bereich nicht ausgewiesen"; without that row the card shows the same `—`, and while the overview is
+  unavailable it shows `—` with "Nicht verfügbar", never `0`. The three rent figures in
   `DashboardKpis.tsx` are bordered boxes, not `StatCard`.
+
+  | "Überfällige Posten" | Before at 1280 px | After at 1280 px | Before at 360 px | After at 360 px |
+  | --- | --- | --- | --- | --- |
+  | Fresh organization, no scope (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-fresh-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-fresh-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-fresh-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-fresh-360.png) |
+  | Rental scope „Gartenhof Miete 2026“ (zero) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-rental-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-rental-360.png) |
+  | WEG scope „Gartenhof WEG 2026“ (zero, unchanged) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-weg-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-weg-360.png) |
+  | Tenancy from 2026-01-01 without payment (24) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-1280.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-1280.png) | [Before](docs/assets/design/overdue-items-zero-state/before-arrears-360.png) | [After](docs/assets/design/overdue-items-zero-state/after-arrears-360.png) |
 - **Panels.** `<section class="card" aria-labelledby>` with an `h2`, a sentence saying what the action does
   and what it does not do, the form, then outcome lines: `role="status"` for the receipt, `role="alert"`
   for errors, `<details>` for history. A precondition that is not a failure (a meeting invitation whose
