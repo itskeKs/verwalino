@@ -2839,10 +2839,16 @@ or `/vermoegensberichte/{id}`) and shows `<p role="status">` „Der Korrekturent
 notice; the message travels in the router state and is dropped from the history entry at once (the pattern of the tenant statement
 list), so a reload shows none, and the card „Korrektur“ below offers „Korrekturentwurf anlegen“ again. A draft that cannot be deleted
 keeps the muted server sentence in the same card (a payment that names it, entries of its own in the reserve ledger); a correction
-draft with entries of its own in the reserve ledger says how to go on („Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch
-und kann nicht gelöscht werden. Stornieren Sie die Einträge, wenn die Korrektur nicht gewollt ist, und finalisieren Sie den
-Korrekturentwurf.“, #1137) where an ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen können nicht gelöscht werden.“, the
-page shows whichever sentence the server sends; a finalized statement shows neither button nor sentence. No new component, colour or token.
+draft with entries of its own in the reserve ledger says how to go on (#1137) and names only what the Rücklagenbuch offers on those
+entries, with the labels of its buttons (#1178): „Dieser Korrekturentwurf hat eigene Einträge im Rücklagenbuch und kann nicht gelöscht
+werden. Wenn die Korrektur nicht gewollt ist, heben Sie die Einträge im Rücklagenbuch mit „Korrektur zurücknehmen“ auf und finalisieren
+Sie danach den Korrekturentwurf.“ (an Entnahmekorrektur or a Sonstige Korrektur; „Korrektur ändern / löschen“ for a Zuführungskorrektur,
+„… mit „Korrektur zurücknehmen“ oder „Korrektur ändern / löschen“ auf …“ for both); once every entry is taken back „… Finalisieren Sie
+den Korrekturentwurf.“; with the link of a booked payment „… Die Verknüpfung einer gebuchten Zahlung kann nicht zurückgenommen werden;
+der Korrekturentwurf kann nur mit ihr finalisiert werden.“, after „Wenn die Korrektur nicht gewollt ist, heben Sie die übrigen Einträge
+im Rücklagenbuch mit … auf.“ where other entries still offer a button. An ordinary draft keeps „Entwürfe mit Rücklagenbuch-Einträgen
+können nicht gelöscht werden.“; the page shows whichever sentence the server sends; a finalized statement shows neither button nor
+sentence. No new component, colour or token.
 
 Synthetic Jahresabrechnung 2025 of a WEG with two owners, twelve Hausgeld payments of 600,00 € booked, finalized and corrected; „Before“
 is the rule of `main` (database at revision 0224), „After“ this change (0225), taken on the test database; the page scrolls inside the app
@@ -2853,6 +2859,18 @@ shell, so the captures show its top.
 | Before, correction draft (calculated): the refusal sentence | [View](docs/assets/design/weg-correction-draft-delete/before-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/before-draft-360.png) |
 | After, the same draft: „Entwurf löschen“ | [View](docs/assets/design/weg-correction-draft-delete/after-draft-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-draft-360.png) |
 | After the deletion: the corrected statement with the notice | [View](docs/assets/design/weg-correction-draft-delete/after-original-1280.png) | [View](docs/assets/design/weg-correction-draft-delete/after-original-360.png) |
+
+The sentence of a correction draft with entries of its own (#1178): synthetic correction draft of a Jahresabrechnung 2025 with an
+Entnahmekorrektur of 100,00 €, a Sonstige Korrektur of -50,00 € and one of 30,00 € on the Kostenbeleg „Dachrinne“; „Before“ is the
+sentence of `main`, „After“ this change, taken on the test database by the `@browser` scenario of
+`features/weg_finalize_prior_correction_draft.feature` (`VERWALINO_CAPTURE_DESIGN=1`), which also takes the three entries back with the
+button the sentence names.
+
+| View | 1280 px | 360 px |
+|---|---|---|
+| Before: the sentence names „Stornieren“ | [View](docs/assets/design/weg-correction-draft-sentence/before-sentence-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/before-sentence-360.png) |
+| After: the sentence names „Korrektur zurücknehmen“ | [View](docs/assets/design/weg-correction-draft-sentence/after-sentence-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/after-sentence-360.png) |
+| After: the Rücklagenbuch of that draft, the button on each of the three entries | [View](docs/assets/design/weg-correction-draft-sentence/after-ledger-1280.png) | [View](docs/assets/design/weg-correction-draft-sentence/after-ledger-360.png) |
 
 ### WEG annual statement and Vermögensbericht: finalizing waits for the correction draft of the year before (#1117)
 

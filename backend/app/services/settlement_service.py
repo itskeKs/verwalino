@@ -86,7 +86,7 @@ from app.repositories.settlement_repo import (
     SettlementRunRepository,
 )
 
-ENGINE_VERSION = "m3.7.0"
+ENGINE_VERSION = "m3.8.0"
 
 # Why a tenant statement draft cannot be deleted (#556): one table for the route and the detail response. The
 # decision itself is the database function tenant_draft_delete_reason, which the delete trigger asks as well.

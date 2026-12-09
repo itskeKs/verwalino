@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from calendar import monthrange
 from decimal import Decimal
+from fractions import Fraction
 
 from app.engine.types import LeasePeriodInput, OwnerPeriodInput, PeriodOverlapError
 
@@ -158,6 +159,19 @@ def time_factor(
     if ov == 0:
         return Decimal(0)
     return Decimal(ov) / Decimal(sp_total)
+
+
+def exact_time_factor(
+    sp_from: date,
+    sp_to: date,
+    p_from: date,
+    p_to: date,
+) -> Fraction:
+    """`time_factor` as the exact fraction of days: the weight of a cell never carries a rounded quotient (#1265)."""
+    sp_total = day_count(sp_from, sp_to)
+    if sp_total == 0:
+        return Fraction(0)
+    return Fraction(overlap_days(sp_from, sp_to, p_from, p_to), sp_total)
 
 
 def _clamp(

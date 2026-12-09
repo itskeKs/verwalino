@@ -11,18 +11,21 @@ funding of K is what its withdrawals add and its adjustments take away: an Entna
 -100,00 €, a Sonstige Korrektur of -50,00 € a further -50,00 €, one of 30,00 € gives 30,00 € back: -120,00 € in all. Taking the
 Entnahmekorrektur back first would leave the receipt with -30,00 € withdrawals, so the positive correction goes first.
 """
+import os
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from playwright.async_api import expect
 from pytest_bdd import given, parsers, scenarios, then, when
 
+from tests.bdd.steps.browser_common import browser_step
 from tests.bdd.steps.browser_setup import create
 from tests.bdd.test_weg_standing_statement import (
     book, coverage, draft_statement, finalize_statement, finalized_plan, one_owner_property, correction_of)
 from tests.financial_coverage_helpers import attest_fixture, reserve_evidence
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup  # noqa: F401
-from tests.test_reserve_ledger import CORRECTION_LEDGER_REFUSAL
+from tests.test_reserve_ledger import CORRECTION_LEDGER_FINALIZE, CORRECTION_LEDGER_TAKE_BACK
 
 pytestmark = pytest.mark.usefixtures('period_data_cleanup')
 scenarios(str(Path(__file__).resolve().parents[3] / 'features/weg_finalize_prior_correction_draft.feature'))
@@ -237,13 +240,24 @@ def draft_nets_to_zero(world, weg):
     assert (ledger['closing_balance'], ledger['withdrawals_total'], ledger['overrides_total']) == ('0.00', '0.00', '0.00')
 
 
-@then('the draft keeps its six entries and cannot be deleted, and the refusal says how to go on')
+@then('the draft cannot be deleted, and the refusal names the button "Korrektur zurücknehmen" that the reserve ledger offers on each of its three entries')
+def refusal_names_the_offered_button(world, weg):
+    # #1178: the step the sentence names is reachable from the state it is shown in: every entry of the draft carries the button.
+    assert world.act('GET', f"/api/weg-settlements/{weg['draft']}").json()['delete_restriction'] == CORRECTION_LEDGER_TAKE_BACK
+    ledger = world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()
+    own = [row for row in ledger['entries'] if row['kind'] == 'OVERRIDE']
+    assert len(own) == 3 and all(row['can_take_back'] for row in own), own
+    refused = world.act('DELETE', f"/api/weg-settlements/{weg['draft']}")
+    assert (refused.status_code, refused.json()['detail']) == (409, CORRECTION_LEDGER_TAKE_BACK)
+
+
+@then('the draft keeps its six entries and cannot be deleted, and the refusal says that only finalizing is left')
 def draft_keeps_entries(world, weg):
     ledger = world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()
     assert len([row for row in ledger['entries'] if row['kind'] == 'OVERRIDE']) == 6
     refused = world.act('DELETE', f"/api/weg-settlements/{weg['draft']}")
     assert refused.status_code == 409, world.describe_response()
-    assert refused.json()['detail'] == CORRECTION_LEDGER_REFUSAL
+    assert refused.json()['detail'] == CORRECTION_LEDGER_FINALIZE
 
 
 @when('the manager finalizes the correction draft')
@@ -271,3 +285,78 @@ def statement_it_corrects(world, weg):
     assert paid_of(world, weg, weg['run_2025']) == paid_of(world, weg, weg['draft'])
     ledger = world.act('GET', f"/api/weg-settlements/{weg['run_2025']}/reserve-ledger").json()
     assert ledger['closing_balance'] == world.act('GET', f"/api/weg-settlements/{weg['draft']}/reserve-ledger").json()['closing_balance']
+
+
+# The page of the correction draft in a real browser (#1178): the sentence names the button, the button is there, and each click on
+# it works. VERWALINO_CAPTURE_DESIGN=1 writes the pictures of DESIGN.md: "before" is the page on the sentence of main.
+CAPTURES = Path(__file__).resolve().parents[3] / 'docs/assets/design/weg-correction-draft-sentence'
+SENTENCE_START = 'Dieser Korrekturentwurf hat eigene Einträge'
+
+
+async def capture(page, element, name, width):
+    if os.environ.get('VERWALINO_CAPTURE_DESIGN') != '1':
+        return
+    CAPTURES.mkdir(parents=True, exist_ok=True)
+    # The page scrolls inside the app shell, so an element taller than the window would be cut off: make the window tall enough.
+    await page.set_viewport_size({'width': width, 'height': int((await element.bounding_box())['height']) + 400})
+    await element.screenshot(path=CAPTURES / f'{name}-{width}.png', animations='disabled')
+    await page.set_viewport_size({'width': width, 'height': 1000})
+
+
+def ledger_of_page(page):
+    return page.get_by_role('region', name='Rücklagenbuch', exact=True)
+
+
+@when('the manager opens the correction draft at 1280 and 360 pixels')
+@browser_step
+async def open_draft_page(browser_world, weg):
+    page = browser_world.page
+    for width in (1280, 360):
+        await page.set_viewport_size({'width': width, 'height': 1000})
+        await browser_world.visit(f"/weg-abrechnungen/{weg['draft']}")
+        sentence = page.get_by_text(SENTENCE_START)
+        await expect(ledger_of_page(page).get_by_text('Endbestand', exact=True)).to_be_visible()
+        await expect(sentence).to_be_visible()
+        assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        state = 'after' if 'Korrektur zurücknehmen' in await sentence.inner_text() else 'before'
+        await capture(page, sentence.locator('..'), f'{state}-sentence', width)
+        if state == 'after':
+            await capture(page, ledger_of_page(page), 'after-ledger', width)
+
+
+@then('the draft says that it cannot be deleted and names the button "Korrektur zurücknehmen", which the Rücklagenbuch shows on its three entries')
+@browser_step
+async def page_names_the_button(browser_world):
+    page = browser_world.page
+    await expect(page.get_by_text(CORRECTION_LEDGER_TAKE_BACK['message'], exact=True)).to_be_visible()
+    await expect(page.get_by_role('button', name='Entwurf löschen', exact=True)).to_have_count(0)
+    await expect(ledger_of_page(page).get_by_role('button', name='Korrektur zurücknehmen', exact=True)).to_have_count(3)
+
+
+@when('the manager takes back the three entries on the page with that button')
+@browser_step
+async def take_back_on_the_page(browser_world):
+    page = browser_world.page
+    # The positive Sonstige Korrektur goes before the Entnahmekorrektur that its receipt relies on, as in the scenario above.
+    for amount in ('-50,00', '30,00', '100,00'):
+        # The counter-entry that the click writes lists the same amount with the other sign: the entry itself is the first row.
+        row = ledger_of_page(page).locator('tbody > tr').filter(has_text=amount).first
+        await row.get_by_role('button', name='Korrektur zurücknehmen', exact=True).click()
+        dialog = page.get_by_role('dialog', name='Korrektur zurücknehmen', exact=True)
+        await dialog.get_by_label('Begründung *', exact=True).fill('Versehentlich erfasst')
+        await dialog.get_by_role('button', name='Zurücknehmen', exact=True).click()
+        await expect(dialog).to_be_hidden()
+        await expect(row).to_contain_text('Zurückgenommen')
+
+
+@then('the draft says that only finalizing is left and the Rücklagenbuch shows no such button')
+@browser_step
+async def page_says_only_finalizing_is_left(browser_world):
+    page = browser_world.page
+    sentence = page.get_by_text(CORRECTION_LEDGER_FINALIZE['message'], exact=True)
+    await expect(sentence).to_be_visible()
+    await expect(ledger_of_page(page).get_by_role('button', name='Korrektur zurücknehmen')).to_have_count(0)
+    for width in (1280, 360):
+        await page.set_viewport_size({'width': width, 'height': 1000})
+        await capture(page, sentence.locator('..'), 'after-nothing-left-sentence', width)
+        assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
