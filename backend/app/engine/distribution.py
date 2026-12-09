@@ -17,6 +17,11 @@ Sources may cross settlement-period boundaries: each run selects only its share.
 Consumption weights always describe the full property period; interim readings
 split only that unit's share, with days used between missing interim boundaries.
 Adjacent windows select cumulative cents, preserving tenant/vacancy reconciliation.
+
+The cents are cut by EXACT weights: every cell hands distribute_amount a Fraction (the unit's weight times its
+time or consumption factor, no quotient rounded to Decimal precision). A rounded quotient (1/18, say) made the
+floors of the cells lose a cent each, so a building of equal units was refused for remainder cents (#1265), and
+rounding noise decided exact ties of the remainders. The Decimal factors stay what Cell.exact shows.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ from app.engine.periods import (
     CoverPeriod,
     KIND_TENANT,
     KIND_VACANCY,
+    exact_time_factor,
     overlap_days,
     time_factor,
 )
@@ -171,8 +177,10 @@ def distribute_position(
         sp_from = max(sp_from, allocation_period[0])
         sp_to = min(sp_to, allocation_period[1])
 
-    # Build (cover, exact-weight, base_share, base_total) per cell.
-    cell_specs: list[tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None]] = []
+    # Build (unit, cover, exact-weight, base_share, base_total, distribution-weight) per cell. The Decimal
+    # exact-weight is the unrounded factor Cell.exact shows; the distribution weight is what distribute_amount
+    # cuts the cents by: an exact Fraction (#1265).
+    cell_specs: list[tuple[uuid.UUID, CoverPeriod, Decimal, Decimal | None, Decimal | None, Fraction]] = []
 
     if key == "EXTERNE_ABRECHNUNG":
         # The external statement (Messdienst) already delivers a per-(unit,
@@ -200,7 +208,8 @@ def distribute_position(
                     f"[{ext.period_from}..{ext.period_to}] matches no occupancy "
                     f"slice -- escalate. section 5.2"
                 )
-            cell_specs.append((ext.unit_id, cover, ext.tenant_amount, ext.tenant_amount, None))
+            cell_specs.append((ext.unit_id, cover, ext.tenant_amount, ext.tenant_amount, None,
+                               Fraction(ext.tenant_amount)))
     elif key == "MANUELLER_BETRAG":
         # A deliberately clerk-set per-unit amount (Sonderfall). Split it by
         # time across that unit's slices (single-tenant unit -> whole amount
@@ -216,7 +225,8 @@ def distribute_position(
                 if f == 0:
                     continue
                 weight = amt * f  # exact contribution of this cell
-                cell_specs.append((unit.id, cover, weight, amt, None))
+                cell_specs.append((unit.id, cover, weight, amt, None,
+                                   Fraction(amt) * exact_time_factor(sp_from, sp_to, cover.start, cover.end)))
     elif key == "PERSONENZAHL":
         # Integrate each actual occupant/vacancy cell before rounding. A dated
         # change never becomes a uniform time split of a unit's annual share.
@@ -227,7 +237,7 @@ def distribute_position(
         weight_sum = sum((w for _, _, w in weighted), Decimal(0))
         if weight_sum == 0:
             raise DistributionError("Summe der Personentage ist null; keine Verteilung möglich.")
-        cell_specs = [(uid, cover, w / weight_sum, w, weight_sum) for uid, cover, w in weighted]
+        cell_specs = [(uid, cover, w / weight_sum, w, weight_sum, Fraction(w)) for uid, cover, w in weighted]
     elif key in WEIGHTED_KEYS:
         participating = [u for u in units if _participates(u, key)]
         weights = {u.id: _unit_weight(u, key) for u in participating}
@@ -246,30 +256,37 @@ def distribute_position(
                               for a, b, quantity in unit.consumption_periods), Decimal(0))
                           for c in unit_covers] if key == "VERBRAUCH" else []
             quantity_total = sum(quantities, Decimal(0))
+            # The same quantities as exact fractions: they alone reach distribute_amount (#1265).
+            exact_quantities = [sum((Fraction(quantity) * exact_time_factor(a, b, max(c.start, sp_from), min(c.end, sp_to))
+                                     for a, b, quantity in unit.consumption_periods), Fraction(0))
+                                for c in unit_covers] if key == "VERBRAUCH" else []
+            exact_quantity_total = sum(exact_quantities, Fraction(0))
             for index, cover in enumerate(unit_covers):
                 f = time_factor(sp_from, sp_to, cover.start, cover.end)
                 if f == 0:
                     continue
+                exact_f = exact_time_factor(sp_from, sp_to, cover.start, cover.end)
                 if key == "VERBRAUCH" and unit.consumption_periods and quantity_total:
                     f = quantities[index] / quantity_total
+                if key == "VERBRAUCH" and unit.consumption_periods and exact_quantity_total:
+                    exact_f = exact_quantities[index] / exact_quantity_total
                 weight = key_share * f  # exact factor of this cell
                 base_share = w * f if key == "VERBRAUCH" and unit.consumption_periods else w
-                cell_specs.append((unit.id, cover, weight, base_share, weight_sum))
+                # The weight sum divides out inside distribute_amount: w * f alone is the cell's exact weight.
+                cell_specs.append((unit.id, cover, weight, base_share, weight_sum, Fraction(w) * exact_f))
     else:
         raise DistributionError(f"Unsupported distribution key: {key}")
 
     if not cell_specs:
         return []
 
-    # Single Largest-Remainder pass over all cells (ADR-0005).
-    # Preserve integer person-day weights through the single rounding pass;
-    # pre-normalized repeating decimals would perturb exact remainder ties.
-    cell_weights = [Fraction(spec[3]) if key == 'PERSONENZAHL' else spec[2] for spec in cell_specs]
-    rounded = distribute_amount(total, cell_weights)
+    # Single Largest-Remainder pass over all cells (ADR-0005), by the exact weights: pre-normalized repeating
+    # decimals would make the floors lose cents and perturb exact remainder ties (#1265).
+    rounded = distribute_amount(total, [spec[5] for spec in cell_specs])
 
     sp_total = _sp_total_days(sp_from, sp_to)
     cells: list[Cell] = []
-    for (unit_id, cover, exact_weight, base_share, base_total), amount in zip(
+    for (unit_id, cover, exact_weight, base_share, base_total, _), amount in zip(
         cell_specs, rounded
     ):
         source_cover = cover
