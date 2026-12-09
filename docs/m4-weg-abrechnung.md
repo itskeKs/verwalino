@@ -1714,7 +1714,7 @@ tolerance are one definition, `SHARE_SUM_SCALES` and `SHARE_ROUNDING_NOISE` in `
 - A sole owner is not checked, whatever `mea_share` carries. Owners whose row ended before
   `period_start` or starts after it are not counted: the plan does not split by them.
 - A missing or non-positive `mea_share` of a co-owner keeps its own refusal („Plan-Berechnung nicht
-  moeglich: …“), checked first; the sum is checked once every share is positive.
+  möglich: …“), checked first; the sum is checked once every share is positive.
 - „Berechnen“ and „Finalisieren“ both refuse with HTTP 422 and the structured detail
   `code: weg_co_owner_shares_mismatch`, `unit_id`, `unit_number`, `date` (the plan start), `share_sum`
   and a German `message` („Die Miteigentumsanteile der Eigentümer von Einheit 2 ergeben zum
