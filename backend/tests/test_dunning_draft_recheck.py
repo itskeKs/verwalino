@@ -204,7 +204,7 @@ async def test_a_second_owner_draft_for_the_same_levy_is_refused_once_the_first_
 
         async def draft(reference_date):
             response = await api.post('/api/dunning/owner', json={
-                'owner_profile_id': str(ids['owners'][0]), 'period_start': '2026-06-01', 'period_end': '2026-06-30',
+                'unit_id': str(ids['units'][0]), 'period_start': '2026-06-01', 'period_end': '2026-06-30',
                 'reference_date': reference_date, 'accounting_scope_id': str(ids['scope'])})
             assert response.status_code == 201, response.text
             return response.json()

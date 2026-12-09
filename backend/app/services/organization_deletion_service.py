@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from app.core.locking import LockTimeoutError, bound_lock_waits
 from app.core.storage import LocalFsDocumentStore, get_store
+from app.engine.booking_day import booking_date, booking_year
 from app.services.organization_archive import json_bytes
 from app.services.organization_export_service import export_store
 
@@ -314,11 +315,13 @@ async def run_deletion(db, org, *, now=None, nowait=False):
         retained.setdefault(item['entity'], []).append({
             'key': item['identity'], 'id': item['identity'].get('id'),
             'until': item['retention_until'].isoformat(), 'basis': item['legal_basis']})
-    person_ids = [item['id'] for item in retained.get('person', []) if date.fromisoformat(item['until']) >= now.date()]
+    # A retention end is a German calendar day (#749): the run decides on its day in Europe/Berlin, not on the UTC date.
+    today = booking_date(now)
+    person_ids = [item['id'] for item in retained.get('person', []) if date.fromisoformat(item['until']) >= today]
     # Owner decision of 2026-11-08 on #419 (ADR-0012): a bank line that retained evidence still needs keeps counterparty
     # name, IBAN and purpose, readable for the operator only, through its retention end; every other line is scrubbed.
     bank_text_ids = {item['id'] for item in retained.get('bank_transaction', [])
-                     if date.fromisoformat(item['until']) >= now.date()}
+                     if date.fromisoformat(item['until']) >= today}
 
     def row_hash(name, row):
         return retained_hash(name, row, keep_text=name == 'bank_transaction' and row['id'] in bank_text_ids)
@@ -412,7 +415,7 @@ async def run_deletion(db, org, *, now=None, nowait=False):
     await db.execute(text("UPDATE organization SET name='Gelöschte Organisation '||id::text WHERE id=:org"), {'org': org})
     completion_id = await audit(db, org, None, 'organization.deletion.completed')
     retained.setdefault('audit_event', []).append({'id': str(completion_id), 'key': {'id': str(completion_id)},
-        'until': f'{now.year + 8}-12-31', 'basis': 'GoBD / ADR-0012: erasure audit evidence'})
+        'until': f'{booking_year(now) + 8}-12-31', 'basis': 'GoBD / ADR-0012: erasure audit evidence'})
     retention = {'retained': retained, 'record_hashes': {f'{n}:{k.decode()}': d for (n, k), d in hashes.items()}}
     await db.execute(text('''UPDATE organization_deletion SET status='deleted_pending_retention',completed_at=:now,
       retention=CAST(:retention AS jsonb) WHERE organization_id=:org'''), {'org': org, 'now': now, 'retention': json.dumps(retention)})

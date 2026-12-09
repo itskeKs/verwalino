@@ -24,7 +24,7 @@ def june_levy(world, period_data_cleanup):
 @when(parsers.parse("the manager issues a notice for Anna's June levy arrears as of {day:d} June 2026"))
 def issue_june_notice(world, day):
     created = world.act("POST", "/api/dunning/owner", json={
-        "owner_profile_id": world.data["levy_owners"][0]["id"], "period_start": "2026-06-01",
+        "unit_id": world.data["levy_units"][0]["id"], "period_start": "2026-06-01",
         "period_end": "2026-06-30", "reference_date": f"2026-06-{day:02d}",
         "accounting_scope_id": world.data["scope"]["id"]})
     assert created.status_code == 201, world.describe_response()

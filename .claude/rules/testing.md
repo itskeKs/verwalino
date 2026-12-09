@@ -35,8 +35,13 @@ paths:
   at once, and not while `scripts/dev-local.sh` uses the same database.
   `make test-backend`, `make test-bdd`, `make test-browser` and
   `make test-scenarios-report` acquire and
-  release `/tmp/verwalino-testdb.lock` themselves. Direct pytest runs and dev stacks
-  must hold that lock in their shell until finished; release between runs.
+  release `/tmp/verwalino-testdb.lock` themselves, through `scripts/testdb-lock.sh`. Direct
+  pytest runs and dev stacks hold the lock the same way in their shell until finished:
+  `( . scripts/testdb-lock.sh <label> && . scripts/test-env.sh && cd backend && uv run --locked --extra dev --extra ops pytest … )`.
+  A direct pytest run that selects any test not marked `no_db` refuses to start without it, before the
+  session set-up (`backend/tests/testdb_lock.py`); mark a test that needs no database `no_db`.
+  Never remove the lock by hand: an acceptance instance (`acceptance-env` in the lock's `info`) holds it
+  for hours and only its session ends it, with `scripts/acceptance-env.sh stop`.
   Use only the test database and compose commands in AGENTS.md.
   A foreign Alembic head, and a known head whose migration scripts differ from this checkout's
   (parallel branches may both own a `0142`) or that has no recorded origin, is reset automatically

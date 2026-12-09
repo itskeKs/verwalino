@@ -485,9 +485,43 @@ class StartStopTests(AcceptanceEnvCase):
         self.assertNotEqual(self.script("stop").returncode, 0)
         self.assertEqual((self.acceptance_lock / "info").read_text(), "someone-else 2026-11-16T10:00:00Z\n")
 
-    def test_stop_without_an_instance_has_nothing_to_do(self):
+    def test_stop_without_an_instance_fails_and_says_what_it_did_not_do(self):
         result = self.script("stop")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no acceptance instance is running", result.stderr)
+        self.assertIn("nothing was stopped", result.stderr)
+        self.assertNothingLeft()
+
+    def test_stop_after_another_session_removed_the_acceptance_lock_reports_what_it_cannot_find(self):
+        # What happened on 2026-12: the lock of a running instance was removed by hand; its app, its scratch directory
+        # and the test database lock stayed, and `stop` printed "No acceptance instance is running" and exited 0.
+        self.start()
+        pid = int(self.instance()["pid"])
+        shutil.rmtree(self.acceptance_lock)
+        result = self.script("stop")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"port {TEST_PORT} is in use", result.stderr)
+        self.assertIn("test database lock was left behind", result.stderr)
+        self.assertIn("report", result.stderr)
+        self.assertTrue(self.alive(pid), "without its record nothing is signalled")
+        self.assertTrue(self.testdb_lock.is_dir() and self.scratch_dirs())
+
+    def test_an_old_lock_of_a_running_instance_is_not_stale(self):
+        # The merge lock is a crash remnant after about 90 minutes; an instance holds its locks for hours.
+        self.start()
+        pid = int(self.instance()["pid"])
+        long_ago = time.time() - 3 * 3600
+        for lock in (self.acceptance_lock, self.testdb_lock):
+            for path in (lock / "info", lock / "instance", lock):
+                if path.exists():
+                    os.utime(path, (long_ago, long_ago))
+        second = self.script("start", self.commit)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn("is held", second.stderr)
+        self.assertTrue(self.acceptance_lock.is_dir() and self.testdb_lock.is_dir())
+        self.assertTrue(self.alive(pid))
+        self.assertEqual(self.health(), 200)
+        self.assertEqual(self.script("stop").returncode, 0)
         self.assertNothingLeft()
 
     def test_stop_finishes_a_run_whose_app_is_already_gone(self):
@@ -552,8 +586,8 @@ class StartStopTests(AcceptanceEnvCase):
                 self.assertNotIn("not the lock of this run", result.stderr)
                 self.assertNothingLeft()
                 again = self.script("stop")
-                self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-                self.assertIn("No acceptance instance is running", again.stdout)
+                self.assertNotEqual(again.returncode, 0, again.stdout + again.stderr)
+                self.assertIn("no acceptance instance is running", again.stderr)
 
     def test_stop_deletes_nothing_that_fails_the_checks_but_still_gives_the_locks_back(self):
         foreign = self.base / "foreign"
@@ -587,7 +621,10 @@ class StartStopTests(AcceptanceEnvCase):
                 self.assertTrue((foreign / "keep").is_dir() and (foreign / ".acceptance-env").is_file())
                 if state is marker_lost:
                     self.assertTrue((scratch / "src/backend/pyproject.toml").is_file())
-                self.assertEqual(self.script("stop").returncode, 0)
+                # The locks are given back, so a repeat has no record to act on and says so.
+                again = self.script("stop")
+                self.assertNotEqual(again.returncode, 0)
+                self.assertIn("no acceptance instance is running", again.stderr)
 
     def test_a_failed_start_that_lost_its_marker_gives_back_both_locks_and_deletes_nothing(self):
         (self.state / "drop_marker").write_text("")
