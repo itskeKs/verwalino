@@ -692,6 +692,53 @@ def test_several_later_statements_each_hold_what_they_caught_up():
     assert _taken(charges, lines, YEAR_2024) == (Decimal("0.00"), Decimal("0.00"), [])
 
 
+YEAR_2022 = (date(2022, 1, 1), date(2022, 12, 31))
+
+
+@pytest.mark.no_db
+def test_the_smallest_room_across_all_later_statements_counts_not_the_one_of_the_last():
+    """Cost 600,00 €: A 50,00 (23.03.2022) was caught up by 2023, D 50,00 (01.08.2024) was assigned after 2024 and 2025 were
+    finalized, 2025 paid C 500,00 (03.06.2025) itself, 2024 charged nothing of the cost.
+
+    By hand: 2023 holds A, so the correction of 2022 charges 0,00 €: its room at 2023 is 50,00 - 50,00 - 0,00 = 0,00 €. The room at 2025
+    alone would be (A + D) 100,00 - 0,00 - 50,00 charged before it = 50,00 €, and A would be charged a second time. The correction of 2024
+    takes D, 50,00 €: 0,00 + 50,00 + 50,00 + 500,00 = 600,00 €, the cost once.
+    """
+    a, d, c = _evidence(date(2022, 3, 23), "50.00"), _evidence(date(2024, 8, 1), "50.00"), _evidence(date(2025, 6, 3), "500.00")
+    holds_a, pays_c = _paid_position("0.00", caught_up="50.00"), _paid_position("500.00")
+    charges = _fold([(*YEAR_2023, [holds_a]), (*YEAR_2024, []), (*YEAR_2025, [pays_c])], start=YEAR_2022[0])
+    assert _taken(charges, [a, d, c], YEAR_2022) == (Decimal("0.00"), Decimal("0.00"), [])
+    charges = _fold([(*YEAR_2022, [_paid_position("0.00")]), (*YEAR_2023, [holds_a]), (*YEAR_2025, [pays_c])], start=YEAR_2024[0])
+    assert _taken(charges, [a, d, c], YEAR_2024) == (Decimal("50.00"), Decimal("0.00"), ["2024-08-01"])
+
+
+@pytest.mark.no_db
+def test_a_line_dated_on_the_first_day_of_the_later_period_is_not_a_line_before_it():
+    """Cost 150,00 €: X 100,00 (10.05.2023) was assigned after 2023 was finalized, 2024 paid Y 50,00 (01.01.2024) and caught X up.
+
+    By hand: 2024 charges 50,00 + 100,00 = 150,00 €, the whole cost. The correction of 2023 finds X held: 0,00 €. Y is dated in 2024 and
+    no line before it: counting it would leave 150,00 - 100,00 = 50,00 € of room, charge X again and exceed the cost (50,00 + 150,00).
+    """
+    x, y = _evidence(date(2023, 5, 10), "100.00"), _evidence(date(2024, 1, 1), "50.00")
+    charges = _fold([(*YEAR_2024, [_paid_position("50.00", caught_up="100.00")])], start=YEAR_2023[0])
+    assert _taken(charges, [x, y], YEAR_2023) == (Decimal("0.00"), Decimal("0.00"), [])
+
+
+@pytest.mark.no_db
+def test_a_line_of_a_year_without_a_statement_leaves_no_room_beside_a_held_line_until_that_year_has_its_own():
+    """Cost 140,00 €: Q 40,00 (15.11.2022) lies in a year with no statement, P 100,00 (10.05.2023) was caught up by 2025.
+
+    By hand: nobody charges Q yet, so it makes no room for P: the correction of 2023 charges 0,00 € (100,00 - 100,00 held - 0,00),
+    P stays with 2025. When 2022 gets its statement it charges Q, 40,00 €: 40,00 + 0,00 + 100,00 = 140,00 €, the cost once.
+    """
+    q, p = _evidence(date(2022, 11, 15), "40.00"), _evidence(date(2023, 5, 10), "100.00")
+    holds_p = _paid_position("0.00", caught_up="100.00")
+    charges = _fold([(*YEAR_2025, [holds_p])], start=YEAR_2023[0])
+    assert _taken(charges, [q, p], YEAR_2023) == (Decimal("0.00"), Decimal("0.00"), [])
+    charges = _fold([(*YEAR_2023, [_paid_position("0.00")]), (*YEAR_2025, [holds_p])], start=YEAR_2022[0])
+    assert _taken(charges, [q, p], YEAR_2022) == (Decimal("40.00"), Decimal("0.00"), ["2022-11-15"])
+
+
 @pytest.mark.no_db
 def test_a_chain_of_cost_corrections_holds_what_any_of_its_versions_caught_up():
     from app.repositories.weg_cost_payment_repo import fold_statements
