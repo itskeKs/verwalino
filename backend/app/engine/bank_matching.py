@@ -169,18 +169,40 @@ def _validate_target(target: MatchTarget) -> None:
         seen.add(key)
 
 
-def _suggestion(
-    transaction: BankImportRow, target: MatchTarget, period: tuple[int, int, bool]
-) -> MatchSuggestion | None:
-    bank_iban, target_iban = _iban(transaction.counterparty_iban), _iban(target.iban)
+Identity = tuple[str, tuple[str, ...]]
+
+
+def identity_of(name: str | None, iban: str | None) -> Identity:
+    """The normalized IBAN and name tokens that a receipt and a target are compared by."""
+    return _iban(iban), _name(name)
+
+
+def identities_meet(bank: Identity, target: Identity) -> tuple[bool, bool] | None:
+    """Whether a receipt can be proposed for a target at all, as (IBAN equal, name equal).
+
+    The one decision that every proposal starts with, shared by `_suggestion` and by the read edge, which loads the open
+    items of only those targets that meet a receipt of its page: a known IBAN that differs excludes the target, else the
+    IBAN or the name must be equal.
+    """
+    (bank_iban, bank_name), (target_iban, target_name) = bank, target
     if bank_iban and target_iban and bank_iban != target_iban:
         return None
     iban_match = bool(bank_iban and bank_iban == target_iban)
-    bank_name, target_name = _name(transaction.counterparty_name), _name(target.name)
     name_match = bool(bank_name and bank_name == target_name)
     if not iban_match and not name_match:
         return None
-    name_conflict = bool(iban_match and bank_name and target_name and not name_match)
+    return iban_match, name_match
+
+
+def _suggestion(
+    transaction: BankImportRow, target: MatchTarget, period: tuple[int, int, bool]
+) -> MatchSuggestion | None:
+    bank, own = identity_of(transaction.counterparty_name, transaction.counterparty_iban), identity_of(target.name, target.iban)
+    met = identities_meet(bank, own)
+    if met is None:
+        return None
+    iban_match, name_match = met
+    name_conflict = bool(iban_match and bank[1] and own[1] and not name_match)
     year, month, explicit = period
     allowed = {PT_KALTMIETE, PT_NK_VORAUSZAHLUNG, PT_HK_VORAUSZAHLUNG} if target.lease_agreement_id else {PT_HAUSGELD_VORSCHUSS}
     hint = _component_hint(transaction.purpose)

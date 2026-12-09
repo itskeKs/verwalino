@@ -320,7 +320,6 @@ class DunningService:
             )
         overdue = [item for item, _ in overdue_entries]
         owners = self._require_one_group(unit, account, overdue_entries, refuse=422)
-        await self._require_common_address(unit, owners)
 
         # The fee of this property and of the level the notice gets; a level without a row holds none and is charged 0,00 EUR.
         held = {row.level: row for row in await WegDunningFeeRepository(self._session, self._org_id).list_for_property(
@@ -465,7 +464,8 @@ class DunningService:
         return " ".join(p for p in (person.first_name, person.last_name) if p).strip() or person.company_name or "---"
 
     async def _owner_persons(self, owner_ids) -> list:
-        """The persons of the given owner profiles, sorted by last name, first name and id (the order the notice names them in)."""
+        """The (owner id, person) pairs of the given owner profiles, sorted by last name, first name and id (the order the notice
+        names them in)."""
         persons = []
         for owner_id in owner_ids:
             profile = await self._owners.get_by_id(uuid.UUID(str(owner_id)))
@@ -473,21 +473,29 @@ class DunningService:
             if person is None:
                 raise HTTPException(404, "Owner profile not found")
             persons.append((person.last_name or "", person.first_name or "", str(owner_id), person))
-        return [person for *_, person in sorted(persons, key=lambda found: found[:3])]
+        return [(owner_id, person) for _, _, owner_id, person in sorted(persons, key=lambda found: found[:3])]
 
-    async def _require_common_address(self, unit, owners) -> str:
-        """The address the one letter goes to: with several owners the same non-empty address of all (#1127, part K).
+    async def _address_copies(self, owner_ids) -> list[dict]:
+        """The copies of the one letter of a unit notice: one for each distinct postal address of its owners (#1134, part K).
 
-        A sole owner without a stored address is addressed by name alone, as an owner notice always was. Owners at different
-        addresses (an owner without a stored address counts as a different one) are refused until the owner has decided how
-        such a notice is delivered.
+        The owners, in the order the notice names them, are grouped by the address their person has; addresses that read the
+        same apart from spacing and case (street, zip code and city each) are one address. An owner without a stored address
+        (`_person_address` gives "") is an address of his own: he is never merged into another owner's address and never
+        given a guessed one, so two owners without an address get two copies, each addressed by name alone. A copy holds the
+        owner ids, the names and the address of its group; the copies follow the order of the first owner of each group.
+        Every copy is the same letter apart from this address block, so the notice is still one: its level counts once and
+        its fee is held once.
         """
-        addresses = {self._person_address(person) for person in await self._owner_persons(owners)}
-        if len(owners) > 1 and (len(addresses) != 1 or "" in addresses):
-            raise HTTPException(409, {"code": "dunning_unit_addresses_differ", "message":
-                f"Die Eigentümer der Einheit {unit.number} haben verschiedene Anschriften. "
-                f"Eine Mahnung an verschiedene Anschriften ist noch nicht möglich."})
-        return addresses.pop()
+        groups: dict = {}
+        for owner_id, person in await self._owner_persons(owner_ids):
+            address = self._person_address(person)
+            # Street, zip code and city each compare without spacing and case; an owner without an address is his own key.
+            key = tuple(" ".join((part or "").split()).casefold() for part in (person.street, person.zip_code, person.city))
+            group = groups.setdefault(key if address else owner_id, {"owner_profile_ids": [], "names": [], "person_address": address})
+            group["owner_profile_ids"].append(owner_id)
+            group["names"].append(self._person_name(person))
+        return [{"owner_profile_ids": group["owner_profile_ids"], "person_name": self._joined(group["names"]),
+                 "person_address": group["person_address"]} for group in groups.values()]
 
     async def _owner_ids_of(self, unit_id, status: str, frozen, items) -> list[uuid.UUID] | None:
         """`dunning_notice_owner_ids`: the owners a unit notice concerns, the frozen ones once issued, else the owners of the
@@ -519,7 +527,7 @@ class DunningService:
             persons = await self._owner_persons(owners)
         except HTTPException:
             return None
-        return self._joined([self._person_name(person) for person in persons])
+        return self._joined([self._person_name(person) for _, person in persons])
 
     # ------------------------------------------------------------------
     # Issue (freeze)
@@ -575,7 +583,7 @@ class DunningService:
                 await self._require_hausgeld_for_unit(notice, scope_context, owned)
             account = await self._unit_account_now(notice, scope_context, owned)
             await self._require_principal_unchanged(notice, scope_context, account)
-            await self._require_unit_group_unchanged(notice, owned, account, owners)
+            self._require_unit_group_unchanged(notice, owned, account, owners)
 
         values = await self._display_values(notice)
         # Owner notices are outside the destination rule (#578): they issue as
@@ -585,6 +593,11 @@ class DunningService:
             await self._freeze_owner_creditor(owned.property_id, values)
             values["owner_profile_ids"] = [str(owner) for owner in owners]
             values["unit_label"] = self._unit_label(owned)
+            # Owners at different postal addresses: one copy of the letter per address, frozen with the notice (#1134).
+            copies = await self._address_copies(owners)
+            values["person_address"] = copies[0]["person_address"] if len(copies) == 1 else ""
+            if len(copies) > 1:
+                values["address_copies"] = copies
         if notice.tenant_profile_id is not None:
             account = await self._select_payment_account(notice, bank_account_id)
             prop, unit = await self._notice_property_unit(notice)
@@ -753,13 +766,13 @@ class DunningService:
                 raise self._unscoped_draft_unreadable() from refusal
             raise self._payments_unknown() from refusal
 
-    async def _require_unit_group_unchanged(self, notice: DunningNotice, unit, account, stored: list[uuid.UUID]) -> None:
-        """Refuse a draft whose items are no longer owed by one group of owners, or whose owners no longer share an address.
+    def _require_unit_group_unchanged(self, notice: DunningNotice, unit, account, stored: list[uuid.UUID]) -> None:
+        """Refuse a draft whose items are no longer owed by one group of owners.
 
         The group rule of the creation (#788) read again: every frozen item is owed by the same owners now, the owners are
         known, and they are the ones the database reads from the items (`stored`, `dunning_notice_owner_ids`). Refusals are
-        409 with the codes and sentences of the creation. The owners are what the issue freezes, so their address is checked
-        last.
+        409 with the codes and sentences of the creation. The owners' postal addresses never refuse: the issue freezes one copy
+        of the letter per address (#1134).
         """
         debtors_of = {open_item_identity(entry.item): entry.debtors for entry in account.items}
         entries = []
@@ -768,7 +781,6 @@ class DunningService:
             entries.append((item, debtors_of.get(item_identity(item))))
         owners = self._require_one_group(unit, account, entries, refuse=409)
         self._require_database_owners(unit, account, entries, owners, stored, refuse=409)
-        await self._require_common_address(unit, owners)
 
     def _unscoped_period(self, notice: DunningNotice, items: list[OverdueItem]) -> tuple[date, date]:
         """The period a draft without an accounting scope was made for: the one it stored (#1065, #1070).
@@ -1108,11 +1120,11 @@ class DunningService:
         return "---"
 
     async def resolve_person_address(self, notice: DunningNotice) -> str:
-        """Resolve the address of the counterparty for the PDF; for a unit notice the address its owners have in common."""
+        """Resolve the address of the counterparty for the PDF; for a unit notice the address its owners have in common, none
+        where they have several (the copies, `_address_copies`, freeze them)."""
         if notice.unit_id:
-            owners = await self._draft_owner_ids(notice)
-            addresses = {self._person_address(person) for person in await self._owner_persons(owners or ())}
-            return addresses.pop() if len(addresses) == 1 else ""
+            copies = await self._address_copies(await self._draft_owner_ids(notice) or ())
+            return copies[0]["person_address"] if len(copies) == 1 else ""
         profile_id = notice.tenant_profile_id or notice.owner_profile_id
         if not profile_id:
             return ""
@@ -1145,12 +1157,15 @@ class DunningService:
             "organization_name": "",
         }
 
-    async def render_display_names(self, notice: DunningNotice):
+    async def render_display_names(self, notice: DunningNotice, person_id: uuid.UUID | None = None):
         """DunningDisplayNames für den Renderer: eingefroren (issued), sonst live.
 
         Ausgestellte Mahnung mit eingefrorenen Namen -> eingefrorene Werte
         (selbsttragend, immun gegen spätere Anonymisierung). Entwurf oder
         Altbestand ohne eingefrorene Namen -> Live-Auflösung wie bisher.
+
+        `person_id` is the one person the PDF goes to (the mail): of the copies of a unit notice at different postal addresses
+        it keeps the copy of the address that person lives at, so a co-owner never receives the address of another (#1134).
         """
         from app.services.dunning_pdf import DunningDisplayNames
 
@@ -1162,9 +1177,21 @@ class DunningService:
         values = frozen if frozen is not None else await self._display_values(notice)
         allowed = {
             "person_name", "person_address", "organization_name", "weg_property",
-            "property_name", "unit_label", "bank_iban", "bank_bic", "bank_name",
+            "property_name", "unit_label", "bank_iban", "bank_bic", "bank_name", "address_copies",
         }
-        return DunningDisplayNames(**{k: v for k, v in values.items() if k in allowed})
+        names = DunningDisplayNames(**{k: v for k, v in values.items() if k in allowed})
+        if person_id is not None and names.address_copies:
+            names.address_copies = [await self._copy_of_person(names.address_copies, person_id)]
+        return names
+
+    async def _copy_of_person(self, copies: list[dict], person_id: uuid.UUID) -> dict:
+        """The copy of the letter that lists an owner profile of the person; a person none of them belongs to gets none."""
+        for copy in copies:
+            for owner_id in copy["owner_profile_ids"]:
+                profile = await self._owners.get_by_id(uuid.UUID(owner_id))
+                if profile is not None and profile.person_id == person_id:
+                    return copy
+        raise HTTPException(404, "Recipient is not an addressee of the dunning notice")
 
     @staticmethod
     def _engine_result(compute, *args, **kwargs):
