@@ -320,7 +320,7 @@ async def test_owners_at_different_addresses_get_one_notice_whose_pdf_holds_a_le
         for letter in (bernd, carla):
             assert "Sehr geehrte/r Bernd Brandt und Carla Brandt," in letter
             assert "Mahnstufe 1 (Zahlungserinnerung)" in letter
-            assert "Hauptforderung (Summe Rueckstaende) 80,00 EUR" in letter
+            assert "Hauptforderung (Summe Rückstände) 80,00 EUR" in letter
             assert "Mahngebühr (Beschluss vom 10.03.2026) 1,00 EUR" in letter
             assert "Gesamtbetrag 81,00 EUR" in letter
         # Apart from its address block every copy is the same letter.
@@ -426,7 +426,7 @@ async def test_every_copy_of_a_notice_after_a_refund_and_down_the_chain_of_level
             label = {1: "1 (Zahlungserinnerung)", 2: "2 (1. Mahnung)", 3: "3 (Letzte Mahnung)"}[level]
             for letter in copies:
                 assert f"Mahnstufe {label}" in letter
-                assert "Hauptforderung (Summe Rueckstaende) 10,00 EUR" in letter
+                assert "Hauptforderung (Summe Rückstände) 10,00 EUR" in letter
                 assert f"Gesamtbetrag {total.replace('.', ',')} EUR" in letter
         # Three notices, three fees of 1,00, 2,50 and 5,00: a copy holds no fee of its own.
         rows = [row for row in (await api.get("/api/dunning")).json() if row["unit_id"] == ids["units"]["2"]]

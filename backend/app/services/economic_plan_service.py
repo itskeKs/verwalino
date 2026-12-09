@@ -563,9 +563,10 @@ class EconomicPlanService:
                 "category_code": line.cost_category_code, "label": line.label,
                 "planned_amount": format(line.planned_amount, ".2f"),
                 "distribution_key": line.distribution_key or "MEA",
-                # A calculated line keeps its group only in its note (the engine's, see engine/wirtschaftsplan.py).
+                # A calculated line keeps its group only in its note (the engine's, see engine/wirtschaftsplan.py). The
+                # engine writes "nicht umlagefähig"; a plan frozen before #637 keeps its ASCII note, so only the stem is read.
                 "cost_group": line.cost_group or (
-                    "NICHT_UMLAGEFAEHIG" if line.note == "nicht umlagefaehig" else "UMLAGEFAEHIG"),
+                    "NICHT_UMLAGEFAEHIG" if (line.note or "").startswith("nicht umlagef") else "UMLAGEFAEHIG"),
             } for line in lines if line.line_type == "PLANNED_COST"],
             "reserve_contribution_total": format(reserve, ".2f")}}
 

@@ -133,6 +133,24 @@ def test_a_label_that_is_not_one_of_the_nine_shows_as_stored():
     assert [category_display_label(stored) for stored in ("Muellbeseitigung", "Strassenreinigung")] == ["Müllbeseitigung", "Straßenreinigung"]
 
 
+@pytest.mark.no_db
+def test_a_plan_line_keeps_its_cost_group_whichever_spelling_its_note_was_frozen_with():
+    """A calculated plan line keeps its group only in its note: the engine's "nicht umlagefähig" and the ASCII note of a plan frozen before #637."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from app.services.economic_plan_service import EconomicPlanService
+
+    def line(note):
+        return SimpleNamespace(line_type="PLANNED_COST", cost_category_id=None, cost_category_code="SONSTIGE", label="Position",
+                               planned_amount=Decimal("100.00"), distribution_key="MEA", cost_group=None, note=note)
+
+    original = SimpleNamespace(snapshot_payload=None, reserve_contribution_total=Decimal("0.00"))
+    draft = EconomicPlanService._correction_inputs(original, [line("nicht umlagefähig"), line("nicht umlagefaehig"), line("")])
+    assert [row["cost_group"] for row in draft["draft_inputs"]["planned_costs"]] == [
+        "NICHT_UMLAGEFAEHIG", "NICHT_UMLAGEFAEHIG", "UMLAGEFAEHIG"]
+
+
 async def test_the_cost_form_offers_the_categories_with_umlauts(client_a_admin):
     labels = {row["code"]: row["label"] for row in (await client_a_admin.get("/api/cost-categories")).json()}
     assert {code: labels[code] for code in SEEDED} == SEEDED

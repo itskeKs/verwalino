@@ -122,7 +122,7 @@ type Card = {
  */
 function versionCard(doc: InvoiceDocument, chain: Read<CostEntry[]> | null, receipts: Read<InvoiceDocument[]> | null): Card {
   const plain: Card = { form: true, target: null, hint: null };
-  const loading: Card = { form: false, target: null, hint: { text: "Lade...", role: "status" } };
+  const loading: Card = { form: false, target: null, hint: { text: "Lade…", role: "status" } };
   const unreadable = (target: string | null): Card => ({ form: true, target, hint: {
     text: "Der Stand der Kostenposition dieses Belegs konnte nicht geladen werden. Bitte die Seite neu laden. Beim Hochladen prüft das System, ob und wo die neue Version angehängt werden kann, und nennt andernfalls den Grund.",
     role: "alert",

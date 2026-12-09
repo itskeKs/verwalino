@@ -646,7 +646,7 @@ it.each([
   await waitFor(() => expect(requested).toContain("chain" in outage ? "/api/cost-entries/cost-1" : "/api/invoice-documents?cost_entry_id=cost-2"));
   noPromise(card);
   noForm(card);
-  expect(await within(card).findByRole("status")).toHaveTextContent("Lade...");
+  expect(await within(card).findByRole("status")).toHaveTextContent("Lade…");
   expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
   expect(uploads).toHaveLength(0);
 });
@@ -771,7 +771,7 @@ it.each(guardCases.map((guard) => [nameOf(guard), guard] as const))("offers a fo
   };
   const { uploads, requested } = openReceipt(receiptOf("cost-1"), first, answer, later, taken ? { [endId]: [otherReceipt(endId)] } : {});
   const card = await versionCard();
-  await waitFor(() => expect(within(card).queryByText("Lade...")).not.toBeInTheDocument());
+  await waitFor(() => expect(within(card).queryByText("Lade…")).not.toBeInTheDocument());
 
   // The table of the API: a form is offered exactly where some target is accepted, and no other card offers one.
   const accepted = [null, ...items.map((item) => item.id)].filter((target) => apiAnswer(shape, taken, target) === "accepted");
@@ -785,7 +785,7 @@ it.each(guardCases.map((guard) => [nameOf(guard), guard] as const))("offers a fo
   // What is said of the receipt's own cost item is true of it: "confirmed and frozen" only for a confirmed one.
   if (shape[0] !== "confirmed") expect(within(card).queryByText(/Die Kostenposition dieses Belegs ist bestätigt|an der bestätigten Kostenposition/)).not.toBeInTheDocument();
   if (shape[0] !== "rejected") expect(within(card).queryByText(/Die Kostenposition dieses Belegs (wurde verworfen|ist eine Korrektur)|an der verworfenen Kostenposition/)).not.toBeInTheDocument();
-  expect(within(card).queryByText("Lade...")).not.toBeInTheDocument();
+  expect(within(card).queryByText("Lade…")).not.toBeInTheDocument();
   expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
 
   if (expected.form) {
