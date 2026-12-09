@@ -50,15 +50,19 @@ _PAYMENT_YEAR = "PAYMENT_YEAR"
 
 @dataclass(frozen=True)
 class FrozenCharge:
-    """What the finalized statements of the scope charged for one current cost (its whole chain).
+    """What the finalized statements of the scope charged for one current cost (its whole chain), as a run reads it.
 
     `legacy`: a finalized statement charged the chain by its service period (a position without the
     payment-year basis: every statement of an engine before `m4.15.0`, and the day-share position of a
     chain that a later statement kept by days), so the chain keeps that rule for its remaining days.
-    `charged`, `declared` and `reserve_deducted` sum the payment-year positions of the statements: the
-    gross charged, the part of it that was a declaration and the reserve financing deducted from it.
-    `earlier_evidence` is the part of `charged` that was bank-line evidence and was charged by statements
-    that end before the run's period.
+    A run is read against the statements before it (#1039). `charged` is what counts against the cost's gross
+    amount, the cap: what a statement that ends before the run charged (paid in its period plus caught up),
+    and of a statement after the run only what it paid in its own period, payments dated after the run. What a
+    later statement caught up from earlier years is left out: the run takes that payment itself, and the later
+    statement drops it when it is corrected in turn. `declared` is the part of the charge that was a declaration,
+    of every statement: a payment declared in a later statement stays known to the run. `reserve_deducted` is the
+    reserve financing that the statements before the run deducted. `earlier_evidence` is the part of `charged`
+    that was bank-line evidence of the statements before the run.
     """
 
     legacy: bool = False
@@ -105,7 +109,8 @@ def fold_statements(statements: Iterable[tuple[date, date, list | None]], curren
 
     A position of the payment-year basis adds what it charged to its chain; any other position was charged
     by days and makes the chain legacy. `start` is the first day of the run, which tells the statements
-    before it from those after it.
+    before it from those after it: a statement after the run counts with what it paid in its own period and
+    not with what it caught up, and its reserve deduction does not count (see `FrozenCharge`, #1039).
     """
     charges: dict[uuid.UUID, FrozenCharge] = {}
     earlier: list[tuple[date, date]] = []
@@ -121,11 +126,12 @@ def fold_statements(statements: Iterable[tuple[date, date, list | None]], curren
             if position.get("charge_basis") != _PAYMENT_YEAR:
                 charges[cost] = replace(before, legacy=True)
                 continue
-            charged = Decimal(position["paid_in_period"]) + Decimal(position["caught_up"])
+            paid = Decimal(position["paid_in_period"])
+            charged = paid + Decimal(position["caught_up"])
             declared = Decimal(position["declared_in_period"])
             charges[cost] = FrozenCharge(
-                before.legacy, before.charged + charged, before.declared + declared,
-                before.reserve_deducted + Decimal(position["reserve_deducted"]),
+                before.legacy, before.charged + (charged if before_run else paid), before.declared + declared,
+                before.reserve_deducted + (Decimal(position["reserve_deducted"]) if before_run else _ZERO),
                 before.earlier_evidence + (charged - declared if before_run else _ZERO))
     return FrozenCharges(charges, tuple(earlier))
 
@@ -223,6 +229,8 @@ class WegCostPaymentRepository:
         standing while its correction is a draft, so what it charged still counts. Of two chains of one period in one scope
         only the one that counts is read (`counting_sql`). Statements whose period overlaps the run's are left out: the same
         period is a statement this run replaces, and the period conflict rule keeps any other overlap out of finalization.
+        Statements after the run are read, but `fold_statements` counts of them only what they paid in their own period
+        (#1039): a year whose payment a later statement caught up stays correctable, the corrected year takes it itself.
         """
         rows = await self._session.execute(text(
             "SELECT r.period_start, r.period_end, r.snapshot_payload->'inputs'->'cost_positions' AS positions "

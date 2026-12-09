@@ -1569,7 +1569,15 @@ first statement after a year that a finalized statement closed, the bank lines d
 did not charge (`caught_up`, oldest lines first, a declared part is no evidence): insurance 1.200,00 € for calendar 2025, paid
 15.12.2024 while 2024 was finalized without it, gives 7.000,00 € + 1.200,00 € = **8.200,00 €** in 2025, and the line says „gezahlt
 am 15.12.2024“; the 2026 statement then finds it charged. A bank line dated in a year that no finalized statement closed is not
-caught up: the statement of that year charges it. Hand figures: 2024 finalized by an engine before `m4.15.0` at 1.840,00 €,
+caught up: the statement of that year charges it. (3) *What counts as charged before a run* is read against the statements before it (#1039): `fold_statements`
+adds `paid_in_period + caught_up` of a statement that ends before the run, but of a statement after the run only `paid_in_period`
+(payments dated after the run, a declared payment among them), and the reserve financing it deducted only of the statements
+before. What a later statement caught up from earlier years is the run's own to take, so a correction of 2024 after 2025 caught
+up a line of closed 2023 charges the line itself (cap: 0,00 charged before + 1.200,00 against a cost of 1.200,00, not 1.200,00 +
+1.200,00), and the corrected 2025 finds it charged by the corrected 2024 and drops it: 0,00 + 1.200,00 + 0,00 over 2023 to 2025.
+The later statement keeps its figures until it is corrected in turn; a recalculation of 2025 while the correction of 2024 is a
+draft reads the standing 2024 and still catches the line up. A cost payment declared in a later statement stays known to the
+run (`declared`), so the run neither asks for it again nor charges it. Hand figures: 2024 finalized by an engine before `m4.15.0` at 1.840,00 €,
 2025 1.810,00 €, and 2024 corrected afterwards 1.840,00 € again, 3.650,00 € in total.
 
 *Statement.* A payment-year line has no time share (`time_share_days` is empty) and its note names the payment: „gezahlt am
