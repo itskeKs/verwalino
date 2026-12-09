@@ -1,9 +1,10 @@
-"""`closed_by` of a `carried` entry: the root of the statement that closed the year of a late payment (#1122, part G of #1002).
+"""`closed_by` of a `carried` or `kept` entry: the root of the statement that closed the year of a late payment (#1122, part G of #1002).
 
 Every expected value is worked out by hand from the rule, never read off the code: a payment booked after the statement of its
 value-date year was finalized lands, `carried`, in the first later period whose root counts it or that has none (the late step,
 #1118), and the entry freezes the root of the statement of the value-date period that closed the year without it as `closed_by`
-(a bare id), so that page and PDF can say which year was already closed. The root, not a correction of it. Only a credit is named:
+(a bare id), so that page and PDF can say which year was already closed. The root, not a correction of it. The correction of the year
+that carried the payment keeps it (`kept`) once a later year holds its Storno, and names the same root. Only a credit is named:
 a late refund counts negative and has no line, a late pair that nets in the statement is `netted`, not `carried`, and a record
 without a late step names nothing.
 """
@@ -14,9 +15,9 @@ from decimal import Decimal
 
 import pytest
 
-from app.engine.payment_placement import Statement
+from app.engine.payment_placement import KEPT, NETTED, Placement, Statement
 from app.engine.payment_record import (
-    CARRIED, RECEIVED, TAKEN_BACK, RecordEntry, build_payment_record, entries_payload,
+    CARRIED, RECEIVED, ROUNDING, TAKEN_BACK, RecordEntry, build_payment_record, entries_payload,
 )
 from tests.engine.test_payment_parts import (
     HV, LEVY, OWNER, RN, Y25, Y26, Y27, entry, pay, placement, statement, storno, when,
@@ -77,6 +78,62 @@ def test_a_correction_of_the_year_that_carried_the_payment_names_the_same_root_a
     again = build_payment_record([december, november], *Y26, statements=[y25, y26], chain=y26.chain, plan_soll=SOLL7200,
                                  unit_owners={OWNER: True})
     assert (entry_of(again, november).role, entry_of(again, november).closed_by) == (CARRIED, y25.id)
+
+
+def _years_of_row_21k(storno_of="november"):
+    """2025 closed without the November payment; 2026 carried it (and named the root of 2025); 2027 took the Storno of `storno_of`
+    back. (the rows, the statements 2025, 2026 and 2027 as they were frozen, the Storno)"""
+    december, november = pay("2025-12-10", "2025-12-10"), pay("2025-11-20", "2026-03-01")
+    q = storno({"november": november, "december": december}[storno_of], "2027-02-10T13:00")
+    y25 = statement(Y25, "2026-02-15", "m4.19.0", soll="7200.00", entries=(entry(december, RECEIVED, "600.00", "600.00"),))
+    first = build_payment_record([december, november], *Y26, statements=[y25], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    y26 = statement(Y26, "2026-12-20", "m4.19.0", soll="7200.00", entries=first.entries)
+    second = build_payment_record([december, november, q], *Y27, statements=[y25, y26], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    y27 = statement(Y27, "2027-03-20", "m4.19.0", soll="7200.00", entries=second.entries)
+    return december, november, q, (y25, y26, y27)
+
+
+def test_the_correction_of_the_year_that_carried_a_payment_keeps_it_and_names_the_same_root_when_a_later_year_took_its_storno_back():
+    # row 21k: 2026 carried the November payment (600,00, value date 20.11.2025, booked 01.03.2026) and named the root of 2025; the
+    # payment is reversed on 10.02.2027 and 2027 takes it back. The correction 2026' keeps the payment (`kept`, its Storno is held by
+    # another chain), counts the 600,00 as before, and names the root of 2025 again: the key comes from the late step, not from 2026
+    december, november, q, (y25, y26, y27) = _years_of_row_21k()
+    assert [e.closed_by for e in y26.entries if e.movement_id == november.id] == [y25.id]       # what 2026 froze
+    for given in ([y25, y26, y27], [y27, y26, y25]):
+        corrected = build_payment_record([december, november, q], *Y26, statements=given, chain=y26.chain, plan_soll=SOLL7200,
+                                         unit_owners={OWNER: True})
+        kept = entry_of(corrected, november)
+        assert (kept.role, str(kept.cash), kept.closed_by) == (KEPT, "600.00", y25.id)
+        assert row_of(corrected, november)["closed_by"] == str(y25.id) and set(row_of(corrected, november)) == KEYS | {"closed_by"}
+        assert str(corrected.paid(OWNER)) == "600.00"       # the kept payment is still counted by 2026' (no January and February here)
+        assert [e.movement_id for e in corrected.entries] == [november.id]
+
+
+def test_a_storno_of_another_payment_leaves_the_late_payment_carried_by_the_correction_and_named_all_the_same():
+    # the Storno of the December payment (not of the late one): 2026' counts the November payment as `carried`, with its key as before
+    december, november, q, (y25, y26, y27) = _years_of_row_21k("december")
+    corrected = build_payment_record([december, november, q], *Y26, statements=[y25, y26, y27], chain=y26.chain,
+                                     plan_soll=SOLL7200, unit_owners={OWNER: True})
+    late = entry_of(corrected, november)
+    assert (late.role, str(late.cash), late.closed_by) == (CARRIED, "600.00", y25.id)
+
+
+def test_a_kept_payment_of_its_own_period_is_no_late_one_and_names_no_year(monkeypatch):
+    # row 3: the December payment, received by 2025 and reversed on 10.02.2026, is kept by the correction 2025' (2026 holds its Storno).
+    # Its value date lies in the period, so the late step placed nothing: no key, though an older engine's root may fail to close a payment
+    # of its own period (a year assigned without a month past a fiscal year end), which `late_root` would then name; the entry does not
+    december = pay("2025-12-10", "2025-12-10")
+    q = storno(december, "2026-02-10T13:00")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(december, RECEIVED, "600.00", "600.00"),))
+    first = build_payment_record([december, q], *Y26, statements=[y25], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    y26 = statement(Y26, "2026-02-20", "m4.19.0", soll="7200.00", entries=first.entries)
+    args = dict(statements=[y25, y26], chain=y25.chain, plan_soll=SOLL7200, unit_owners={OWNER: True})
+    corrected = build_payment_record([december, q], *Y25, **args)
+    assert [(e.role, e.closed_by) for e in corrected.entries] == [(KEPT, None)]
+    assert all("closed_by" not in row for row in entries_payload(corrected.entries))
+    monkeypatch.setattr(Placement, "late_root", lambda self, movement: y25)
+    forced = build_payment_record([december, q], *Y25, **args)
+    assert [(e.role, e.closed_by) for e in forced.entries] == [(KEPT, None)]
 
 
 def test_a_payment_that_two_statements_passed_names_the_root_of_the_year_of_its_value_date():
@@ -197,5 +254,9 @@ def test_an_entry_without_a_closed_year_has_the_payload_it_always_had():
     p = pay("2025-11-20", "2026-03-01")
     row = entries_payload([RecordEntry(OWNER, p.id, HV, CARRIED, D("600.00"), D("600.00"))])[0]
     assert set(row) == KEYS
-    named = RecordEntry(OWNER, p.id, HV, RECEIVED, D("600.00"), D("600.00"), closed_by=uuid.uuid4())
-    assert set(entries_payload([named])[0]) == KEYS          # only a carried entry freezes it
+    for role in (RECEIVED, NETTED, TAKEN_BACK, ROUNDING):
+        named = RecordEntry(OWNER, p.id, HV, role, D("600.00"), D("600.00"), closed_by=uuid.uuid4())
+        assert set(entries_payload([named])[0]) == KEYS, role          # only a carried or a kept entry freezes it
+    kept = RecordEntry(OWNER, p.id, HV, KEPT, D("600.00"), D("600.00"), closed_by=uuid.uuid4())
+    assert set(entries_payload([kept])[0]) == KEYS | {"closed_by"}
+    assert set(entries_payload([RecordEntry(OWNER, p.id, HV, KEPT, D("600.00"), D("600.00"))])[0]) == KEYS

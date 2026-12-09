@@ -30,6 +30,10 @@ pytestmark = pytest.mark.usefixtures('period_data_cleanup')
 scenarios(FEATURE)
 
 LINE = 'Hausgeld, Zahlung vom 20.11.{y} (Abrechnung 01.01.{y} bis 31.12.{y} bereits abgeschlossen): 600,00 {unit}'
+# One sentence that is true of every line, also of a prepayment that an older statement left to a later year: it says what the closed
+# statement lacks and does not say when the payment was booked.
+PARAGRAPH = ('Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt deshalb einmal in dieser '
+             'Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.')
 
 
 @given('Anna owns the only unit of a WEG whose Hausgeld is 600 euros a month', target_fixture='late_weg')
@@ -110,7 +114,7 @@ def statement_names_the_late_payment(world, late_weg):
     assert 'takebacks' not in _anna(w['statement'], w)
     text = ' '.join(pdf_text(world.look(world.actor, f"/api/weg-settlements/{w['this_run']}/pdf").content).split())
     assert text.count(LINE.format(y=last, unit='EUR')) == 1
-    assert text.count('Nachträglich gebuchte Zahlungen') == 1
+    assert text.count('Nachträglich gebuchte Zahlungen') == 1 and text.count(PARAGRAPH) == 1
     assert _frozen(world, w['last_run'])[2] == w['frozen'][2]
     assert 'Nachträglich gebuchte Zahlungen' not in ' '.join(pdf_text(w['frozen'][2]).split())
 
@@ -143,6 +147,7 @@ def statement_page(browser_world, late_weg):
             row = region.locator('dl > div').filter(has=b.page.get_by_text('Hausgeld gezahlt', exact=True))
             await expect(row).to_have_text(re.compile(r'^Hausgeld gezahlt\s*1\.800,00\s*€\s*$'))
             await expect(region).to_contain_text('Nachträglich gebuchte Zahlungen')
+            await expect(region).to_contain_text(PARAGRAPH)
             await expect(region).to_contain_text(LINE.format(y=last, unit='€'))
             assert await b.page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), 'Main content overflows'
     b.run(check())

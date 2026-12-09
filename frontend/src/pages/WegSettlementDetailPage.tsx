@@ -104,7 +104,7 @@ function TakeBacks({ takebacks }: { takebacks: WegOwnerTakeBack[] }) {
 function LateBookings({ lateBookings }: { lateBookings: WegOwnerLateBooking[] }) {
   return (
     <>
-      <p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die erst nach dem Abschluss der Abrechnung ihres Jahres gebucht wurde, zählt einmal in dieser Abrechnung. Die abgeschlossene Abrechnung bleibt unverändert.</p>
+      <p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>
       <ul>
         {lateBookings.map((b, i) => (
           <li key={i}>{PAYMENT_TYPE_NAMES[b.payment_type]}, Zahlung vom {formatDate(b.value_date)}{b.closed ? ` (Abrechnung ${formatDate(b.closed.start)} bis ${formatDate(b.closed.end)} bereits abgeschlossen)` : ""}: {eur(b.amount)}</li>

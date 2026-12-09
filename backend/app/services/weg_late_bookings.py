@@ -1,10 +1,11 @@
 """The lines that name the payments a statement credits for a year that was already closed (#1122, part G of #1002, engine m4.19.0).
 
-A `carried` entry of the frozen payment record that names the statement that closed the year without its payment (`closed_by`) is
-one line on the page, in the API and on the PDF of the statement: the type and the value date of the payment, the period of the
-statement that was closed and the amount the statement counts of it. The record freezes only what cannot be derived later: which
-statement it was. The rest is read whenever page and PDF are drawn, from rows that never change after booking and finalization (the
-value date of the payment, the period of a finalized statement), and never recalculated.
+A `carried` entry of the frozen payment record, or a `kept` one of the correction of the year that carried it, that names the
+statement that closed the year without its payment (`closed_by`) is one line on the page, in the API and on the PDF of the
+statement: the type and the value date of the payment, the period of the statement that was closed and the amount the statement
+counts of it. The record freezes only what cannot be derived later: which statement it was. The rest is read whenever page and PDF
+are drawn, from rows that never change after booking and finalization (the value date of the payment, the period of a finalized
+statement), and never recalculated.
 
 A record without `closed_by` (every statement finalized by m4.18.0 or older, the #907 `carried` entries of those included) has no
 line: nothing of it changes.
@@ -18,14 +19,17 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.engine.payment_record import CARRIED
+from app.engine.payment_record import CARRIED, KEPT
 from app.repositories.weg_payment_year_repo import WegPaymentYearRepository
+
+
+CREDITS = (CARRIED, KEPT)       # the roles whose entry freezes `closed_by` (`entries_payload`)
 
 
 def late_booking_entries(payload: dict | None) -> list[dict]:
     """The entries of the frozen payment record of a statement that name the statement that closed the year of their payment."""
     record = (((payload or {}).get("inputs") or {}).get("payment_record")) or []
-    return [entry for entry in record if entry.get("role") == CARRIED and entry.get("closed_by")]
+    return [entry for entry in record if entry.get("role") in CREDITS and entry.get("closed_by")]
 
 
 def late_booking_lines(
@@ -43,7 +47,7 @@ def late_booking_lines(
     found: dict[str, list[dict]] = {}
     for entry in entries:
         value_date, cash = value_dates.get(entry.get("movement_id") or ""), Decimal(entry["cash"])
-        if entry.get("role") != CARRIED or not entry.get("closed_by") or value_date is None or cash <= 0:
+        if entry.get("role") not in CREDITS or not entry.get("closed_by") or value_date is None or cash <= 0:
             continue
         period = runs.get(entry["closed_by"])
         found.setdefault(entry["owner_profile_id"], []).append({

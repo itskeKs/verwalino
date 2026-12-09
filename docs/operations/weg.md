@@ -160,12 +160,15 @@ crediting statements are named in period order). Only the take-back of a credit 
 payment) gives back what the refund of the earlier year charged the owner, so the statement of the Storno shows no line for it, and
 its figures are what they are (a refund of 200,00 € on 05.12.2025 reversed on 11.02.2026 raises the paid Hausgeld of 2026 by 200,00 €).
 A statement finalized by an older program version names no credit, and its page and PDF are as they were. The statement that credits a
-payment booked after the statement of its year was finalized says so too (#1122, from engine `m4.19.0`): the page and the PDF of the
+payment that the finalized statement of its year does not contain (booked after it was finalized, or left to a later year by its
+engine) says so too (#1122, from engine `m4.19.0`): the page and the PDF of the
 Jahresabrechnung that carries it list under „Nachträglich gebuchte Zahlungen“ one line for each such payment, for example „Hausgeld,
 Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“ (the value date of the payment, the period of
 the statement that was already closed, always the statement that closed the year and never one of its corrections, and the amount the
 statement counts of the payment: for a Rücklagenanteil its whole amount, also where the Hausgeld Soll leaves nothing for it to cover,
-for a Sonderumlage its levy). The closed statement does not change. A refund booked late counts negative in the statement that carries
+for a Sonderumlage its levy). The closed statement does not change, and a correction of the year that carried the payment names the
+same closed year, also where a later year has taken the payment back by a Storno (the correction keeps the payment, and its figure and
+its line stay as they were). A refund booked late counts negative in the statement that carries
 it and has no line, and a payment that is booked late and reversed before the statement is finalized nets and has none. A statement
 finalized by an older program version has no such line, a `carried` payment of the #907 transition included. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
 scope; for a whole-property WEG scope every scope of the property must be readable to the user, else „Rücklagenabrechnung nicht

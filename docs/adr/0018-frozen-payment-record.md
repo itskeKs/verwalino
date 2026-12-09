@@ -392,11 +392,11 @@ version stays `m4.19.0`.
 ## Amendment 2026-12-09: which statement closed the year of a late payment (#1122; #1002)
 
 A `carried` entry that the late step of the placement placed (a payment booked after the statement of its value-date year was
-finalized, or left to a later period by that statement's engine) freezes the statement that closed the year without the payment as
-`closed_by`, so that the page, the API and the PDF of the statement that credits it can name the payment and the year that was
-already closed. As for `credited_by` no migration and no table: `closed_by` is one more key of such an entry in
-`inputs.payment_record`, inside the digest, and the organization import remaps its id with every other id of a payload. The engine
-version stays `m4.19.0`.
+finalized, or left to a later period by that statement's engine), and the `kept` entry of the same payment in the correction of the
+year that carried it, freezes the statement that closed the year without the payment as `closed_by`, so that the page, the API and
+the PDF of the statement that credits it can name the payment and the year that was already closed. As for `credited_by` no
+migration and no table: `closed_by` is one more key of such an entry in `inputs.payment_record`, inside the digest, and the
+organization import remaps its id with every other id of a payload. The engine version stays `m4.19.0`.
 
 - **What it holds.** One bare UUID string: the root, the first finalized statement, of the period of the payment's value date
   (`Placement.late_root`, the statement the late step passed). A correction of the closed year never counts the payment, and the
@@ -404,12 +404,31 @@ version stays `m4.19.0`.
   several statements (a year that closed without it and a later one that left it out as well), it is the one of its value-date year.
   Not named: a payment whose year has no finalized statement (nothing was closed), a Storno (it lands by its booking day and is a
   `taken_back` entry), a payment that nets with its Storno in the statement (`netted`).
-- **When it is written.** Only on a `carried` entry placed by the late step and only for a credit, an entry whose cash is positive:
+- **When it is written.** Only on a `carried` entry placed by the late step (or its `kept` entry, next item) and only for a credit,
+  an entry whose cash is positive:
   a refund booked late (an outgoing payment) counts negative in the statement that carries it, and the key and the line are for what
   the statement gives to the owner for a closed year; the copy for a late refund is not decided and is recorded as a question of the
   owner on #651, so such an entry has the payload it had. A record without a `closed_by` on any entry keeps the payload it had: every
   statement of `m4.18.0` or older (the `carried` entries of the #907 transition included), every other role, and a late payment whose
   year was closed by no statement. A finalized payload is never given the key afterwards (ADR 0003).
+- **The `kept` entry of a late payment.** A `kept` payment is one whose Storno another chain holds. Once a later year has taken the
+  Storno of a late payment back, the correction of the year that carried it keeps the payment: the role of the pair wins over
+  `carried` (`_roles`), the correction still counts the cash (the paid Hausgeld of the year does not change) and still names the
+  closed year. The key is written on that entry too, from the same predicate as for `carried` (`Placement.late_root`) and only
+  where the value date lies outside the period of the entry (a `kept` payment of the period itself was not placed by the late
+  step), never read back from the frozen record of the root: the page of the correction says what the page of the root said.
+- **The roles of an entry** (`RECEIVED`, `CARRIED`, `KEPT`, `NETTED`, `TAKEN_BACK`, `ROUNDING` in `app.engine.payment_record` and
+  `app.engine.payment_placement`), whether a payment placed by the late step can have each in a correction or a successor record, and
+  whether it then needs the key:
+
+  | Role | Can a late-step payment have it? | Key |
+  | --- | --- | --- |
+  | `received` | No. The late step lands a payment in a period after its value-date period, so its value date lies outside the period of the entry. | none |
+  | `carried` | Yes: in the first statement that counts it and in every correction of that statement (it keeps what the root counted). | yes (guard rows 21, 21c, 21s, 30, 30p, T1, L05 and others) |
+  | `kept` | Yes: the correction of the year that carried it, where another chain (a later year) holds its Storno. | yes (guard row 21k; the control: a `kept` payment of its own period has none, engine test) |
+  | `netted` | Yes: carried and reversed before the statement is finalized, both halves here. | none: the pair credits nothing (rows 22, 22b) |
+  | `taken_back` | No. It is the entry of a Storno, which lands by its booking day or follows its payment into the draft (`netted`), and `late_root` is none for a Storno. | none (its line is `credited_by`, #1121; row 21t) |
+  | `rounding` | No. It has no payment. | none |
 - **Who reads it.** Not the placement: `RecordEntry.closed_by` is written into the payload by `entries_payload` and not read back
   from an older statement (`_entries`), because nothing that reads an older statement uses it. The lines of a statement are built
   whenever page, API and PDF are drawn, from the frozen payload and from facts that never change after booking and finalization

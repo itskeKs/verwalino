@@ -101,10 +101,21 @@ def test_the_lines_are_kept_per_owner_in_the_order_of_the_record():
     assert {owner: [line["amount"] for line in lines] for owner, lines in found.items()} == {OWNER: ["600.00", "50.00"], OTHER: ["100.00"]}
 
 
-def test_the_entries_are_read_from_the_frozen_record_of_a_payload_and_only_a_carried_entry_with_closed_by_has_any():
-    named = row(P1)
-    payload = {"inputs": {"payment_record": [row(P2, role="received", closed=None), row(P3, closed=None), named]}}
-    assert late_booking_entries(payload) == [named]
+def test_a_kept_entry_that_names_a_closed_year_is_a_line_like_a_carried_one():
+    # row 21k: the correction of 2026 keeps the November payment (its Storno is taken back by 2027) and names the root of 2025 again
+    stored = {P1: date(2025, 11, 20), P2: date(2025, 11, 20), P3: date(2025, 11, 20)}
+    assert lines_of([row(P1, role="kept")], stored) == lines_of([row(P1)], stored) == {OWNER: [{
+        "payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
+        "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]}
+    # the roles that are no credit have no line whatever they name: a pair that nets, a take-back, a rounding
+    assert lines_of([row(P1, role="netted"), row(P2, role="taken_back", cash="-600.00"), row(P3, role="rounding")], stored) == {}
+
+
+def test_the_entries_are_read_from_the_frozen_record_of_a_payload_and_only_a_carried_or_kept_entry_with_closed_by_has_any():
+    named, kept = row(P1), row(P3, role="kept")
+    payload = {"inputs": {"payment_record": [row(P2, role="received", closed=None), row(P3, closed=None), named, kept,
+                                             row(P2, role="netted")]}}
+    assert late_booking_entries(payload) == [named, kept]
     assert late_booking_entries({"inputs": {}}) == [] and late_booking_entries(None) == [] and late_booking_entries({}) == []
 
 
@@ -162,6 +173,15 @@ def test_the_pdf_names_the_late_payment_once_with_the_text_of_the_issue():
     assert html.count("Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 EUR") == 1
     assert html.count("Nachträglich gebuchte Zahlungen") == 1
     assert "zurückgenommen" not in html and "Zurückgenommene Gutschriften" not in html
+
+
+def test_the_pdf_paragraph_is_one_sentence_that_holds_for_every_line_and_does_not_say_when_the_payment_was_booked():
+    # rows L12 and T1: a prepayment of 20.12.2025 for January was booked on 20.12.2025, before 2025 was finalized, and the statement of
+    # 2025 (counted by the assigned month) did not contain it; the paragraph must be true of it as of a payment booked after the year
+    html = html_of(payload_of(), late_bookings={OWNER: [{**LINE, "value_date": "2025-12-20"}]})
+    assert ("<p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, "
+            "zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>") in html
+    assert "gebucht wurde" not in html
 
 
 def test_the_pdf_names_every_type_and_a_line_whose_statement_cannot_be_read_names_none():

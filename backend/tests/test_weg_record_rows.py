@@ -164,11 +164,12 @@ def check_lines_in_memory(world, show, mine) -> None:
 def check_late_in_memory(world, show, mine) -> None:
     """The entries of the owner that name the statement that closed the year of a payment carried after it (#1122): by payment name
     that statement as (year, n-th member of its chain), the root, and the cash of the entry, which is the amount of the line; every
-    other entry names none, and only a `carried` entry names one."""
+    other entry names none, and only a `carried` entry, or a `kept` one in the correction of the year that carried it, names one."""
     members = {m.statement.id: (year, m.index) for year, chain in world.chains.items() for m in chain if m.final}
     got = {name: (members[e.closed_by], str(e.cash)) for name, e in mine.items() if e.closed_by}
     assert got == show.late, (show.year, show.idx, "the statements that closed the years of the late payments")
-    assert all(e.role == "carried" for name, e in mine.items() if name in got), (show.year, show.idx, "only a carried entry names one")
+    assert all(e.role in ("carried", "kept") for name, e in mine.items() if name in got), (
+        show.year, show.idx, "only a carried entry, or a kept one that the late step placed, names one")
 
 
 def ledger_tags(rows, names, owner) -> dict:
@@ -556,6 +557,12 @@ def expected_late_lines(row, show) -> list[dict]:
                    for name, ((year, _), amount) in show.late.items()), key=lambda line: json.dumps(line, sort_keys=True))
 
 
+# One sentence that holds for every line of every row (rows L12 and T1: the payment was booked before its year was finalized and the
+# statement of that year left it to a later one): what the closed statement lacks, not when the payment was booked.
+LATE_PARAGRAPH = ("Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, "
+                  "zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.")
+
+
 async def check_late_through_the_api(house, show, entries) -> None:
     """The entries of the owner that name the year a payment was carried for freeze the id of the statement that closed it, and the
     API and the PDF of the statement say it (#1122): one line per late payment, a statement without any has no key and no block."""
@@ -572,7 +579,7 @@ async def check_late_through_the_api(house, show, entries) -> None:
     assert sorted(owner["late_bookings"], key=lambda line: json.dumps(line, sort_keys=True)) == expected_late_lines(house.row, show)
     if text is None:
         return                              # a draft has no PDF
-    assert text.count("Nachträglich gebuchte Zahlungen") == 1
+    assert text.count("Nachträglich gebuchte Zahlungen") == 1 and text.count(LATE_PARAGRAPH) == 1
     date = lambda iso: ".".join(reversed(iso.split("-")))  # noqa: E731
     for line in expected_late_lines(house.row, show):
         kind = {"HAUSGELD_VORSCHUSS": "Hausgeld", "RUECKLAGENANTEIL": "Rücklagenanteil", "SONDERZAHLUNG": "Sonderumlage"}[line["payment_type"]]
@@ -690,3 +697,91 @@ async def test_a_late_payment_names_the_year_of_its_own_property_never_the_one_b
     assert "late_bookings" not in shown["first"]
     assert shown["second"]["late_bookings"] == [{"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20",
                                                   "closed": {"start": "2025-01-01", "end": "2025-12-31"}, "amount": "600.00"}]
+
+
+async def a_circle_apart(seed, w, closed_run) -> None:
+    """Put `closed_run` and its plan into a reviewed WEG circle that no user has a grant for, and everything else the property has (banks, payments,
+    costs, plans and the other statements) into a whole-property circle that the administrator may read, as `classified_circle` of
+    `test_weg_correction_draft_deletion` does for all of it: from then on the administrator reads one Abrechnungskreis, not the other."""
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from tests.conftest import MIGRATOR_URL
+
+    ids = {"org": seed["org_a_id"], "actor": seed["user_a_admin_id"], "property": uuid.UUID(w["property"]),
+           "unit": uuid.UUID(w["unit"]), "owner": uuid.UUID(w["anna"]), "apart": uuid.uuid4(), "mine": uuid.uuid4(), "run": uuid.UUID(closed_run),
+           "plan": uuid.UUID(w["plan"])}
+    engine = create_async_engine(MIGRATOR_URL)
+    try:
+        async with engine.begin() as db:
+            for scope, whole in (("apart", False), ("mine", True)):
+                await db.execute(text("""INSERT INTO accounting_scope(id,organization_id,property_id,scope_type,label,valid_from,whole_property,origin,created_by)
+                    VALUES(:scope,:org,:property,'WEG',:label,'1900-01-01',:whole,'REVIEWED',:actor)"""),
+                                 {**ids, "scope": ids[scope], "whole": whole, "label": f"Reviewed WEG circle {scope}"})
+            await db.execute(text("""INSERT INTO accounting_scope_unit(organization_id,scope_id,property_id,unit_id,owner_profile_id)
+                VALUES(:org,:apart,:property,:unit,:owner)"""), ids)
+            for column in ("economic_plan_id", "settlement_run_id"):      # a statement shares the circle of the plan it is linked to
+                await db.execute(text(f"""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,{column},origin,reason,reviewed_by)
+                    VALUES(:org,:property,:apart,:{'plan' if column == 'economic_plan_id' else 'run'},'REVIEWED','Reviewed assignment',:actor)"""), ids)
+            for table in ["bank_account", "payment", "cost_entry", "economic_plan", "settlement_run"]:
+                extra, value = (",payment_bank_account_id", ",r.bank_account_id") if table == "payment" else ("", "")
+                await db.execute(text(f"""INSERT INTO accounting_scope_binding(organization_id,property_id,scope_id,{table}_id,origin,reason,reviewed_by{extra})
+                    SELECT :org,:property,:mine,r.id,'REVIEWED','Reviewed assignment',:actor{value}
+                    FROM {table} r WHERE r.organization_id=:org AND r.property_id=:property
+                    AND NOT EXISTS(SELECT 1 FROM accounting_scope_binding b WHERE b.organization_id=:org AND b.{table}_id=r.id)"""), ids)
+            await db.execute(text("""INSERT INTO scope_grant(organization_id,scope_id,user_id,capabilities,granted_by,reason)
+                VALUES(:org,:mine,:actor,ARRAY['read','prepare','confirm','approve','export'],:actor,'Reviewed WEG access')"""), ids)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_reader_of_one_abrechnungskreis_sees_the_late_line_without_the_period_of_a_statement_of_another(client_a_admin, seed_data, clock):
+    """#1122, review round 1: the line of a late payment names the period of the statement that closed its year, read when the page is
+    drawn, and a reader who has no grant for the Abrechnungskreis of that statement must not learn of it (RLS, `financial_scope_access`).
+
+    By hand (Soll 7.200,00 €): 2025 has eleven payments of 600,00 € (no November) and is finalized on 15.02.2026, the November payment
+    (value date 20.11.2025) is booked on 01.03.2026, 2026 has 1.200,00 € of January and February and is finalized on 20.03.2026: its
+    one line is „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“. Then the 2025
+    statement is put into a circle that the administrator holds no grant for and the 2026 statement into one he holds: API and PDF show
+    the line „Hausgeld, Zahlung vom 20.11.2025: 600,00 €“ without the bracket, 1.800,00 € paid as before, and nothing of the 2025
+    statement, neither its id nor its period."""
+    from tests.test_m4_weg import _next_statement_run
+
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount="7200.00")
+    for month in (m for m in range(1, 13) if m != 11):
+        clock(at(f"2025-{month:02d}-10"))
+        await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", f"2025-{month:02d}-10", assigned=(2025, month))
+    for month in (1, 2):
+        clock(at(f"2026-{month:02d}-10"))
+        await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", f"2026-{month:02d}-10", assigned=(2026, month))
+    clock(at("2026-02-15"))
+    run_2025 = (await _finalize_statement(api, await _draft_run(api, w, w["plan"], 2025)))["id"]
+    clock(at("2026-03-01"))
+    await _owner_payment(api, w, w["anna"], "600.00", "HAUSGELD_VORSCHUSS", "2025-11-20", assigned=(2025, 11))
+    run_2026 = await _next_statement_run(api, w, amount="7200.00")
+    clock(at("2026-03-20"))
+    await _finalize_statement(api, run_2026)
+
+    async def read():
+        shown = await api.get(f"/api/weg-settlements/{run_2026}")
+        assert shown.status_code == 200, shown.text
+        pdf = await api.get(f"/api/weg-settlements/{run_2026}/pdf")
+        assert pdf.status_code == 200, pdf.text[:300]
+        return shown, " ".join(pdf_text(pdf.content).split())
+
+    line = {"payment_type": "HAUSGELD_VORSCHUSS", "value_date": "2025-11-20", "amount": "600.00"}
+    shown, text = await read()
+    assert shown.json()["owner_results"][0]["late_bookings"] == [{**line, "closed": {"start": "2025-01-01", "end": "2025-12-31"}}]
+    assert "Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 EUR" in text
+
+    await a_circle_apart(seed_data, w, run_2025)
+    shown, text = await read()
+    owner = shown.json()["owner_results"][0]
+    assert owner["late_bookings"] == [{**line, "closed": None}] and owner["paid"] == "1800.00"
+    assert run_2025 not in shown.text and "2025-01-01" not in json.dumps(owner["late_bookings"])
+    assert "Hausgeld, Zahlung vom 20.11.2025: 600,00 EUR" in text
+    assert "bereits abgeschlossen" not in text and "01.01.2025" not in text and run_2025 not in text

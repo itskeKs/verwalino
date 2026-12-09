@@ -275,8 +275,10 @@ it.each([[undefined], [[]]])('names no credit taken back where the statement has
   expect(within(section).queryByRole('list')).toBeNull();
 });
 
-const LATE_SENTENCE = 'Nachträglich gebuchte Zahlungen: Eine Zahlung, die erst nach dem Abschluss der Abrechnung ihres Jahres gebucht wurde, '
-  + 'zählt einmal in dieser Abrechnung. Die abgeschlossene Abrechnung bleibt unverändert.';
+// One sentence that is true for every line: it says what the closed statement lacks, not when the payment was booked (a prepayment
+// that an older statement left to a later year was booked before that statement was finalized, rows L12 and T1 of #1122).
+const LATE_SENTENCE = 'Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, '
+  + 'zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.';
 const lateBookingStatement = (lateBookings?: WegOwnerLateBooking[], takebacks?: WegOwnerTakeBack[]): WegRun => ({ ...takeBackStatement(takebacks),
   owner_results: [{ ...takeBackStatement(takebacks).owner_results![0], ...(lateBookings ? { late_bookings: lateBookings } : {}) }] });
 

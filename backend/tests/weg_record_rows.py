@@ -398,6 +398,17 @@ add("21t", "a late payment carried by 2026 and reversed after 2026: 2026 names 2
     later="2025 6.600; 2026 1.800; 2027 -600; Σ 7.800 = 8.400 received - 600 returned; the line of 2026 names 2025, the line of 2027 "
           "names 2026 as the year that credited it and has no line of a closed year")
 
+add("21k", "a late payment carried by 2026 and reversed after 2026 is kept by the correction of 2026, which keeps naming the root of 2025",
+    (*year_of(2025, months=_NO_NOV), *R1200, fin(2025, "2026-02-15"), pay("nov", H, 600, "2025-11-20", "2026-03-01"),
+     fin(2026, "2026-03-20"), storno("nov", "2027-02-10T13:00"), fin(2027, "2027-03-20"), cor(2026, "2027-04-01"),
+     fin(2026, "2027-04-02")),
+    (Show(2025, paid="6600.00", late={}),
+     Show(2026, idx=0, lands={"nov": ("carried", "600.00")}, paid="1800.00", late={"nov": (R25, "600.00")}),
+     Show(2026, idx=1, lands={"nov": ("kept", "600.00")}, paid="1800.00", late={"nov": (R25, "600.00")}),
+     Show(2027, lands={"q": TAKEN}, paid="-600.00", late={}, lines={"q": (Y26, "600.00")})),
+    later="2025 6.600; 2026 and 2026' 1.800; 2027 -600; Σ 7.800 = 8.400 received - 600 returned; 2026 and 2026' name the root of 2025 and "
+          "600,00 (the payment is `kept` in 2026', its Storno is taken back by 2027)")
+
 add("22b", "a late payment reversed during the draft of 2026 and booked again: the pair nets, the new payment is carried and named",
     (*year_of(2025, months=_NO_NOV), *R1200, fin(2025, "2026-02-15"),
      pay("nov", H, 600, "2025-11-20", "2026-03-01"), storno("nov", "2026-03-10"), pay("nov2", H, 600, "2025-11-20", "2026-03-12")),

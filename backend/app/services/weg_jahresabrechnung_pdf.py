@@ -134,8 +134,10 @@ def _late_booking_html(late_bookings: list[dict] | None) -> str:
         closed = f" (Abrechnung {_date(b['closed']['start'])} bis {_date(b['closed']['end'])} bereits abgeschlossen)" if b['closed'] else ''
         items.append(f"<li>{_PAYMENT_TYPES.get(b['payment_type'], '')}, Zahlung vom {_date(b['value_date'])}{closed}: "
                      f"{_eur(Decimal(b['amount']))}</li>")
-    return ('<p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die erst nach dem Abschluss der Abrechnung ihres Jahres gebucht wurde, '
-            'zählt einmal in dieser Abrechnung. Die abgeschlossene Abrechnung bleibt unverändert.</p>'
+    # One sentence that holds for every line: what the closed statement lacks, not when the payment was booked (an older statement can
+    # leave a payment that was booked before its finalization to a later year). The page says the same (`LateBookings`).
+    return ('<p>Nachträglich gebuchte Zahlungen: Eine Zahlung, die in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, '
+            'zählt deshalb einmal in dieser Abrechnung; die abgeschlossene Abrechnung bleibt unverändert.</p>'
             f"<ul>{''.join(items)}</ul>")
 
 

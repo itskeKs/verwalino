@@ -824,7 +824,11 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   A `carried` entry that the late step placed (a payment booked after the statement of its value-date year was finalized, or left
   to a later period by that statement's engine, above) also freezes the statement that closed the year as `closed_by`, one bare
   UUID string (`Placement.late_root`): the root of the period of the payment's value date, the first finalized statement of that
-  period, never a correction of it. A correction of the closed year does not count the payment either, and the page names the
+  period, never a correction of it. So does a `kept` entry of such a payment outside its own period: when a later year holds the
+  Storno of the payment, the correction of the year that carried it keeps the payment (role `kept`, the role of the pair wins over
+  `carried`), and the key comes again from the late step (`late_root`) and not from the record of the root; a `kept` payment of the
+  period itself has none. Of the six roles of an entry only `carried` and `kept` can carry the key: `received` lies in its own
+  period, `netted` credits nothing, `taken_back` is a Storno (its line is `credited_by`) and `rounding` has no payment. A correction of the closed year does not count the payment either, and the page names the
   statement that was closed whichever member of its chain stands now; where the payment passed several statements on the way (a
   prepayment of 20.12.2025 that neither 2025 nor 2026 counted, carried by 2027) it is the one of the year of its value date, 2025.
   The key is written only for a credit, an entry with a positive cash: a refund booked late (an outgoing payment, cash −200,00 €)
@@ -852,8 +856,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   payment (value date 20.11.2025) is booked on 01.03.2026, 2026 has received Hausgeld of 1.200,00 € in January and February: 2026
   shows „Hausgeld gezahlt“ 1.800,00 € and the one line „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits
   abgeschlossen): 600,00 €“, 2025 stays 6.600,00 € in its root and in a correction, and the PDF of 2025 is the one it was; if 2026
-  is corrected, 2026' names the same root of 2025. Executable acceptance: [weg_late_booking.feature](../features/weg_late_booking.feature),
-  the column `late` of `backend/tests/weg_record_rows.py` (rows 10, 15c, 21, 21c, 21r, 21s, 21t, 22, 30, 30p, 33, L05, L07, L08, T1,
+  is corrected, 2026' names the same root of 2025, also where the November payment was reversed on 10.02.2027 and 2027 took it back
+  (2026' keeps the payment, „Hausgeld gezahlt“ stays 1.800,00 €, 2027 shows −600,00 €). Executable acceptance: [weg_late_booking.feature](../features/weg_late_booking.feature),
+  the column `late` of `backend/tests/weg_record_rows.py` (rows 10, 15c, 21, 21c, 21k, 21r, 21s, 21t, 22, 30, 30p, 33, L05, L07, L08, T1,
   T1' and U1), `backend/tests/engine/test_late_booking_closed_by.py` and `backend/tests/test_weg_late_booking_lines.py`. The release
   rule of #916 holds: #1118 to #1122 go into one release, and no WEG statement is finalized on staging before that release.
 
