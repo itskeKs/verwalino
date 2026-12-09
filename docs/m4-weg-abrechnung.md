@@ -1815,11 +1815,17 @@ plan, not in the advances that the draft carried over. The plan it corrects chan
 (ADR-0003): its lines, snapshot, digest, PDF and Hausgeld Soll stay, also after the correction is finalized. A draft
 charges no Soll whatever lines it holds: only a finalized plan has one (`PaymentService.unit_account`).
 
-„Berechnen“ never replaces the positions of a draft with none. `POST /api/economic-plans/{id}/compute` of a draft that
-holds `PLANNED_COST` lines, asked for no position at all, answers 422 `plan_positions_missing` („Ohne Position kann der
-Wirtschaftsplan nicht berechnet werden. …“) before anything is written: the lines, the inputs and the status stay. A draft
-that holds no position line (a new draft, or a plan of the reserve alone) calculates as before. `finalize` takes the inputs
-it is given as before; the page offers „Finalisieren“ only for a calculated editor.
+„Berechnen“ never replaces the positions of a correction draft with none. A correction draft is a draft that a
+finalized plan names in its `superseded_by_id`; `POST /api/economic-plans/{id}/compute` of such a draft that holds
+`PLANNED_COST` lines (copied from the plan it corrects, or calculated since), asked for no position at all, answers 422
+`plan_positions_missing` („Ohne Position kann der Wirtschaftsplan nicht berechnet werden. …“) before anything is
+written: the lines, the inputs and the status stay. A silent result would be wrong there: it would replace every
+position of the plan it corrects with none and show advances of 0,00 €, and an editor that lost its rows cannot be
+told from a manager who means a plan of the reserve alone. Every other draft calculates as asked: a new draft, a plain
+draft that was calculated with positions and is switched to the reserve alone (7.200,00 € of positions calculated, then
+none and a reserve of 1.200,00 €: 100,00 € a month on one unit with 1000/1000 MEA), and a correction draft that holds no
+position line (the plan it corrects had none). `finalize` takes the inputs it is given as before; the page offers
+„Finalisieren“ only for a calculated editor.
 
 Example: three positions of 1.200,00 €, 800,00 € and 500,00 € (2.500,00 €, one owner: 4 × 208,34 € and 8 × 208,33 € a
 month); the correction draft shows the same three; the first changed to 1.250,00 € and finalized gives 2.550,00 € (12 ×

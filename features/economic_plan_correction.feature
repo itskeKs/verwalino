@@ -3,7 +3,7 @@ Feature: A correction of a Wirtschaftsplan starts with the positions of the plan
   its amount, in the same order, so that the manager changes only what was wrong instead of typing every position
   again. The plan it corrects stays as it was, also after the correction is finalized and replaces it. A plan that
   was frozen without a data basis starts its correction the same way, and "Berechnen" never replaces the positions of
-  a draft with none: a calculation without any position is refused and says why.
+  a correction draft with none: a calculation without any position is refused and says why.
 
   Scenario: The correction draft shows the positions of the plan it corrects
     Given a finalized Wirtschaftsplan with the positions Gartenpflege 1200 euros, Hausmeister 800 euros and Winterdienst 500 euros

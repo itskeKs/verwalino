@@ -538,18 +538,84 @@ async def test_a_draft_that_holds_no_position_still_calculates_without_one(clien
     assert positions_of(computed) == [] and advance_total(computed) == Decimal("7200.00") and monthly(computed) == ["600.00"]
 
 
-async def test_a_calculated_draft_refuses_a_second_calculation_without_any_position(client_a_admin):
+async def test_a_plain_draft_calculated_with_positions_is_switched_to_the_reserve_alone_and_calculates(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    new_draft = {"property_id": data["property"]["id"], "plan_year": 2026, "period_start": "2026-01-01", "period_end": "2026-12-31"}
+    plan = await create(api, "/api/economic-plans", new_draft)
+    first = await calculated(api, plan, {"planned_costs": HAND_POSITIONS, "reserve_contribution_total": "0.00"})
+    assert advance_total(first) == Decimal("7200.00") and monthly(first) == ["600.00"]
+    reserve_alone = {"planned_costs": [], "reserve_contribution_total": "1200.00"}
+
+    # Every position removed on purpose and a reserve set: 1.200,00 € a year on one unit with 1000/1000 MEA, 100,00 € a month.
+    second = await calculated(api, plan, reserve_alone)
+
+    assert positions_of(second) == [] and advance_total(second) == Decimal("1200.00") and monthly(second) == ["100.00"]
+    assert (await api.get(f"/api/economic-plans/{plan['id']}")).json()["lines"] == second["lines"]
+    # A new draft with the same inputs gives the same plan.
+    fresh = await calculated(api, await create(api, "/api/economic-plans", new_draft), reserve_alone)
+    assert positions_of(fresh) == [] and advance_total(fresh) == Decimal("1200.00") and monthly(fresh) == ["100.00"]
+
+
+@WITHOUT_AND_WITH
+async def test_a_calculated_correction_draft_refuses_a_calculation_without_any_position_and_keeps_its_result(client_a_admin, without_basis):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    original = await frozen_with(without_basis)(api, data, HAND_POSITIONS)
+    draft = await correction_of(api, original["id"])
+    changed = await calculated(api, draft, as_the_page_sends(draft, first="2400.00"))
+    assert advance_total(changed) == Decimal("8400.00") and monthly(changed) == ["700.00"]
+    empty = {"planned_costs": [], "reserve_contribution_total": "0.00"}
+    await attest_fixture(api, "economic_plan", draft["id"], empty)
+    before = stored(draft["id"])
+
+    answer = await api.post(PAGE_PATH.format(draft["id"], "compute"), json=empty)
+
+    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "plan_positions_missing", answer.text
+    assert stored(draft["id"]) == before
+    assert positions_of((await api.get(f"/api/economic-plans/{draft['id']}")).json()) == [
+        ("GARTENPFLEGE", "Gartenpflege", "2400.00"), ("HAUSMEISTER", "Hausmeister", "6000.00")]
+
+
+async def test_a_correction_draft_of_a_plan_without_any_line_calculates_without_a_position(client_a_admin):
     api = client_a_admin
     data = await period_property(api, month=1)
     plan = await create(api, "/api/economic-plans", {"property_id": data["property"]["id"], "plan_year": 2026,
         "period_start": "2026-01-01", "period_end": "2026-12-31"})
-    first = await calculated(api, plan, {"planned_costs": HAND_POSITIONS, "reserve_contribution_total": "0.00"})
-    assert advance_total(first) == Decimal("7200.00")
-    empty = {"planned_costs": [], "reserve_contribution_total": "0.00"}
-    await attest_fixture(api, "economic_plan", plan["id"], empty)
-    before = stored(plan["id"])
+    await mutate(text("UPDATE economic_plan SET status='finalized',finalized_at=now(),"
+        "snapshot_payload='{}',snapshot_sha256=:sha WHERE id=:id"), {"id": plan["id"], "sha": "c" * 64})
+    draft = await correction_of(api, plan["id"])
+    assert draft["lines"] == []
 
-    answer = await api.post(PAGE_PATH.format(plan["id"], "compute"), json=empty)
+    # No line means no position to replace: 1.200,00 € reserve on one unit, 100,00 € a month.
+    computed = await calculated(api, draft, {"planned_costs": [], "reserve_contribution_total": "1200.00"})
 
-    assert answer.status_code == 422 and answer.json()["detail"]["code"] == "plan_positions_missing"
-    assert stored(plan["id"]) == before
+    assert positions_of(computed) == [] and advance_total(computed) == Decimal("1200.00") and monthly(computed) == ["100.00"]
+
+
+async def test_the_cost_group_of_a_frozen_position_is_not_the_group_its_category_has_now(client_a_admin):
+    api = client_a_admin
+    data = await period_property(api, month=1)
+    live = {row["code"]: row for row in (await api.get("/api/cost-categories")).json()}
+    # The catalog is read-only through the API; a position's group is its own input, so the fixture freezes each
+    # position in the group opposite to the one its category has now (a category moved after the plan was frozen).
+    flipped = {"UMLAGEFAEHIG": "NICHT_UMLAGEFAEHIG", "NICHT_UMLAGEFAEHIG": "UMLAGEFAEHIG"}
+    positions = [{"category_code": code, "label": label, "planned_amount": amount, "category_id": live[code]["id"],
+        "cost_group": flipped[live[code]["cost_group"]]}
+        for code, label, amount in [("GARTENPFLEGE", "Gartenpflege", "1200.00"), ("WEG_VERWALTERKOSTEN", "Verwalter", "3000.00")]]
+    assert {live[code]["cost_group"] for code in ("GARTENPFLEGE", "WEG_VERWALTERKOSTEN")} == {"UMLAGEFAEHIG", "NICHT_UMLAGEFAEHIG"}
+    original = await plan_frozen_without_data_basis(api, data, positions)
+    assert advance_total(original) == Decimal("4200.00")
+
+    draft = await correction_of(api, original["id"])
+
+    # The editor starts with the group the plan was frozen with, never the group of the category today.
+    assert [(row["category_code"], row["cost_group"]) for row in draft["draft_inputs"]["planned_costs"]] == [
+        ("GARTENPFLEGE", positions[0]["cost_group"]), ("WEG_VERWALTERKOSTEN", positions[1]["cost_group"])]
+    assert positions[0]["cost_group"] != live["GARTENPFLEGE"]["cost_group"]
+    assert positions[1]["cost_group"] != live["WEG_VERWALTERKOSTEN"]["cost_group"]
+    # And so does the plan calculated from it: the same notes as the frozen plan, 1.200,00 + 3.000,00 = 4.200,00 €, 350,00 € a month.
+    again = await calculated(api, draft, as_the_page_sends(draft))
+    assert advance_total(again) == Decimal("4200.00") and monthly(again) == ["350.00"]
+    assert [line["note"] for line in again["lines"] if line["line_type"] == "PLANNED_COST"] == [
+        line["note"] for line in original["lines"] if line["line_type"] == "PLANNED_COST"]

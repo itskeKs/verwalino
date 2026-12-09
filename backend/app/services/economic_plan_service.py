@@ -598,13 +598,19 @@ class EconomicPlanService:
         return plan
 
     async def _refuse_dropping_positions(self, plan: EconomicPlan, inputs: PlanInputs) -> None:
-        """„Berechnen“ asked for no position never replaces the positions the draft holds with none (#1225).
+        """„Berechnen“ asked for no position never replaces the positions of a correction draft with none (#1225).
 
-        Nothing is written: the draft keeps its lines and inputs. A draft without a position line (a new draft, or a
-        plan of the reserve alone) is calculated as asked. The page finalizes only a calculated draft, so a finalize
+        The one refused case: a draft that a finalized plan names in its `superseded_by_id` (stored by
+        `create_correction_run`) and that holds `PLANNED_COST` lines, asked for no position. A silent result would
+        replace every position of the plan it corrects with none and show advances of 0,00 €, and an editor that lost its
+        rows cannot be told from a manager who means the reserve alone. Nothing is written: lines and inputs stay.
+        Every other draft is calculated as asked: a new draft, a plain draft switched from positions to the reserve
+        alone, a correction draft without a position line. The page finalizes only a calculated draft, so a finalize
         request carries the positions of the editor; its API takes the inputs it is given, as before.
         """
         if inputs.planned_costs is None or inputs.planned_costs:
+            return
+        if not any(other.superseded_by_id == plan.id for other in await self._plans.list_by_property(plan.property_id)):
             return
         if any(line.line_type == "PLANNED_COST" for line in await self._lines.list_for_plan(plan.id)):
             raise HTTPException(422, {
