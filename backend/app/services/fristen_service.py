@@ -17,11 +17,12 @@ marked provisional (WEG).
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
 from app.services.financial_scope_service import FinancialScopeService, ScopeRequired
 from app.core.temporal import db_exclusive_to_engine_inclusive
+from app.engine.booking_day import booking_year
 from app.engine.periods import period_for_date, period_label
 from app.engine.dunning import find_overdue_items
 from app.engine.fristen import (
@@ -222,7 +223,7 @@ class FristenService:
                 result = await self._payments.tenant_statement_in_current_scope(
                     lease, period_start, period_end, as_of=reference_date)
                 overdue = find_overdue_items(
-                    list(result.open_items), reference_date, grace_days=0, current_year=date.today().year
+                    list(result.open_items), reference_date, grace_days=0, current_year=booking_year(datetime.now(timezone.utc))
                 )
                 total += len(overdue)
             except HTTPException:
@@ -252,7 +253,7 @@ class FristenService:
         # together per unit so a monthly payment is applied oldest due first.
         # A unit is one account whoever owes it (#1125): a co-owned unit's overdue
         # month counts once, not once per co-owner.
-        current_year = date.today().year
+        current_year = booking_year(datetime.now(timezone.utc))
         levy_months = {}
         if sphere is not None:
             end = min(reference_date, sphere.valid_to) if sphere.valid_to else reference_date

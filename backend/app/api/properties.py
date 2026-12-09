@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -23,6 +23,7 @@ from app.core.tenant import (
     require_admin_dep,
     require_write_dep,
 )
+from app.engine.booking_day import booking_date
 from app.repositories.property_repo import PropertyRepository
 from app.repositories.unit_repo import UnitRepository
 from app.repositories.audit_repo import AuditRepository
@@ -161,7 +162,7 @@ async def settlement_periods(
     if prop is None:
         raise HTTPException(404, "Property not found")
     if year is None:
-        current_start, _ = period_for_date(prop.fiscal_year_start_month, date.today())
+        current_start, _ = period_for_date(prop.fiscal_year_start_month, booking_date(datetime.now(timezone.utc)))
         start_years = range(current_start.year - 1, current_start.year - 4, -1)
     else:
         start_years = range(year - 2, year + 2)
