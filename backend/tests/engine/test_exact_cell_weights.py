@@ -226,21 +226,23 @@ def test_a_manual_amount_split_over_nine_equal_slices_is_not_refused():
 
 
 # ===========================================================================
-# An exact tie of the remainders follows ADR-0005, not rounding noise.
+# An exact tie of the remainders resolves as released up to m3.7.0 (#1275), the floors and the count stay exact.
 # ===========================================================================
 @pytest.mark.parametrize("key,base", [("MEA", "mea"), ("WOHNFLAECHE", "area")])
-def test_an_exact_tie_of_the_remainders_goes_to_the_larger_exact_share(key, base):
-    """Weights 1, 1, 3 and 7 and 100.00 give 8.33 / 8.33 / 25.00 / 58.34, worked out by hand from ADR-0005.
+def test_an_exact_tie_of_the_remainders_goes_as_released_up_to_m3_7_0(key, base):
+    """Weights 1, 1, 3 and 7 and 100.00 give 8.34 / 8.33 / 25.00 / 58.33, as released up to engine m3.7.0.
 
     The exact shares are 100.00 * 1/12, 1/12, 3/12 and 7/12 = 8.3333.., 8.3333.., 25.00 and 58.3333..; the floors
     8.33, 8.33, 25.00 and 58.33 add up to 99.99, so one cent is left. The sub-cent remainders are 1/300 of a euro for
-    units 1, 2 and 4 and 0 for unit 3: they tie exactly. ADR-0005 breaks the tie by the larger exact share, then by the
-    cell order: unit 4 (58.33..) takes the cent. A weight rounded to the decimal context made the remainders of 1/12
-    and 7/12 differ in the last digit and gave the cent to unit 1 (8.34 / 8.33 / 25.00 / 58.33).
+    units 1, 2 and 4 and 0 for unit 3: they tie exactly. The floors and the one spare cent are exact (#1265). Who takes
+    it is ranked by the shares of the Decimal cell weights, 1/12 and 7/12 rounded to 28 digits as the engine did since
+    v0.3.0: the remainder of unit 1 is a hair above the others, so unit 1 takes the cent (#1275, ADR-0005 amendment of
+    2026-12-10). The exact order of #1265 (engine m3.8.0, never released) gave it to unit 4, the larger exact share:
+    8.33 / 8.33 / 25.00 / 58.34. Every statement of a cost over several periods must come from the same split.
     """
     units = [replace(u, **{base: Decimal(w)}) for u, w in zip(_units(4), ("1", "1", "3", "7"))]
     cells = _cells(_position(key, "100.00"), units, _whole_year(units))
-    assert _amounts(cells) == [Decimal("8.33"), Decimal("8.33"), Decimal("25.00"), Decimal("58.34")]
+    assert _amounts(cells) == [Decimal("8.34"), Decimal("8.33"), Decimal("25.00"), Decimal("58.33")]
 
 
 # ===========================================================================
@@ -269,18 +271,23 @@ def _largest_remainder(total_cents, weights):
 
     Whole cents as integers: the floor of each exact share, the spare cents to the largest sub-cent remainder, on a
     tie to the larger exact share, then to the earlier cell. Also says whether the last spare cent was decided
-    between exactly equal remainders.
+    between exactly equal remainders, and which cells have a remainder above and which below the last one awarded:
+    the first must take a spare cent and the second must not, however the exact ties are ranked.
     """
     weight_sum = sum(weights)
     exact = [Fraction(total_cents) * weight / weight_sum for weight in weights]
     cents = [math.floor(share) for share in exact]
+    floors = list(cents)
     remainders = [share - whole for share, whole in zip(exact, cents)]
     spare = total_cents - sum(cents)
     ranking = sorted(range(len(weights)), key=lambda i: (remainders[i], exact[i], -i), reverse=True)
     for i in ranking[:spare]:
         cents[i] += 1
     tied = 0 < spare < len(weights) and remainders[ranking[spare - 1]] == remainders[ranking[spare]]
-    return cents, tied
+    cut = remainders[ranking[spare - 1]] if spare else None
+    above = [spare > 0 and r > cut for r in remainders]
+    below = [spare == 0 or r < cut for r in remainders]
+    return cents, tied, floors, above, below
 
 
 _QUANTITIES = ("1", "2", "3", "5", "7", "11", "33.3", "50", "50", "100", "100", "250")
@@ -295,8 +302,11 @@ def test_the_cells_match_a_reference_of_the_largest_remainder_over_exact_fractio
     all year, and totals of either sign.
 
     The reference weighs a cell by the unit's weight times the days of the cell over the days of the service period,
-    as exact fractions, and splits the total in whole cents. Every building is equal to it to the cent and adds up to
-    its total, among them the buildings whose last spare cent is decided between exactly equal remainders.
+    as exact fractions, and splits the total in whole cents. Every building adds up to its total and gives each cell
+    its exact floor plus at most one cent, the number of spare cents exact. A building whose last spare cent is not
+    decided between exactly equal remainders is equal to the reference to the cent. Where it is, the cents go as
+    released up to m3.7.0 (#1275): every cell above the last awarded remainder takes one, every cell below takes none,
+    and the choice among the equal ones is the released ranking, not the exact order of this reference.
     """
     rng = random.Random(1265)
     ties = 0
@@ -328,12 +338,18 @@ def test_the_cells_match_a_reference_of_the_largest_remainder_over_exact_fractio
                 expected_kinds.append(kind)
         total_cents = rng.randint(-3_000_000, 3_000_000)
         total = Decimal(total_cents).scaleb(-2)
-        cents, tied = _largest_remainder(total_cents, expected_weights)
+        cents, tied, floors, above, below = _largest_remainder(total_cents, expected_weights)
         ties += tied
 
         cells = _cells(_position(key, total), units, leases)
+        amounts = [int(c.amount.scaleb(2)) for c in cells]
 
         assert [c.cover.kind for c in cells] == expected_kinds, (key, quantities)
-        assert [c.amount for c in cells] == [Decimal(c).scaleb(-2) for c in cents], (key, quantities, total_cents)
         assert sum((c.amount for c in cells), Decimal("0.00")) == total
+        where = (key, quantities, total_cents)
+        assert all(a - f in (0, 1) for a, f in zip(amounts, floors)), where
+        assert all(a - f == 1 for a, f, up in zip(amounts, floors, above) if up), where
+        assert all(a - f == 0 for a, f, down in zip(amounts, floors, below) if down), where
+        if not tied:
+            assert amounts == cents, where
     assert ties >= 100, ties  # not vacuous: many of these buildings end in such a tie

@@ -94,3 +94,61 @@ def test_rational_weights_keep_exact_remainder_ties_and_stable_cent_totals(total
     result = distribute_amount(Decimal(total), [Fraction(*w) for w in weights])
     assert result == [Decimal(amount) for amount in expected]
     assert sum(result) == Decimal(total)
+
+
+# ===========================================================================
+# rank_weights (#1275): the floors and the number of spare cents are exact, who takes a spare cent is ranked apart.
+# ===========================================================================
+def test_rank_weights_decide_who_takes_the_spare_cents_not_how_many_there_are():
+    from fractions import Fraction
+
+    # 0.02 over four equal exact weights: every exact share is 0.005, the floors are 0.00, so two cents are spare and
+    # every remainder ties. The exact order gives them to the first two cells (the larger exact share, then the order).
+    equal = [Fraction(1, 4)] * 4
+    assert distribute_amount(Decimal("0.02"), equal) == [Decimal("0.01"), Decimal("0.01"), Decimal("0.00"), Decimal("0.00")]
+    # The rank weights name the last cell and then the second as the larger shares (the second and third tie, the
+    # earlier cell takes it): the same two spare cents, other cells. Floors and count are unchanged.
+    ranked = [Decimal("0.2499999"), Decimal("0.25"), Decimal("0.25"), Decimal("0.2500001")]
+    result = distribute_amount(Decimal("0.02"), equal, rank_weights=ranked)
+    assert result == [Decimal("0.00"), Decimal("0.01"), Decimal("0.00"), Decimal("0.01")]
+    assert sum(result) == Decimal("0.02")
+
+
+def test_rank_weights_equal_to_the_weights_change_nothing():
+    weights = [Decimal(w) for w in ("7", "11", "13", "17", "3")]
+    for total in ("1234.56", "-1234.56", "0.03", "1000.00"):
+        assert (distribute_amount(Decimal(total), weights, rank_weights=list(weights))
+                == distribute_amount(Decimal(total), weights))
+
+
+def test_a_rounded_rank_weight_cannot_refuse_a_split_that_the_exact_floors_settle():
+    from fractions import Fraction
+
+    # 18 equal units: the exact floors leave no spare cent. A quotient 1/18 rounded to 28 digits (the rank weight, as
+    # engine m3.7.0 formed it) would have lost one cent per cell and been refused (#1265): it only ever ranks.
+    exact = [Fraction(1, 18)] * 18
+    rounded = [Decimal(1) / Decimal(18)] * 18
+    assert distribute_amount(Decimal("21600.00"), exact, rank_weights=rounded) == [Decimal("1200.00")] * 18
+
+
+def test_a_cell_whose_rounded_share_sits_just_below_its_exact_cent_is_not_given_a_second_cent():
+    from fractions import Fraction
+
+    # Weights 1, 1, 1, 1 and 2 (of 6) and 1.53: the last cell's exact share is exactly 0.51, as the rounded quotient
+    # 2/6 its share is 0.50999.. . The exact floors 0.25 x 4 and 0.51 leave two spare cents, and the four equal
+    # remainders (0.005) tie: the earlier cells take them. The last cell keeps 0.51 and is not ranked first for a cent
+    # that its floor already holds.
+    exact = [Fraction(w, 6) for w in (1, 1, 1, 1, 2)]
+    ranked = [Decimal(w) / Decimal(6) for w in (1, 1, 1, 1, 2)]
+    result = distribute_amount(Decimal("1.53"), exact, rank_weights=ranked)
+    assert result == [Decimal("0.26"), Decimal("0.26"), Decimal("0.25"), Decimal("0.25"), Decimal("0.51")]
+
+
+@pytest.mark.parametrize("rank_weights,message", [
+    ([Decimal(1)] * 2, "2 rank weights for 3 weights"),
+    ([Decimal(1), Decimal(-1), Decimal(1)], "negative weight at index 1"),
+    ([Decimal(0)] * 3, "sum of weights is zero"),
+])
+def test_unusable_rank_weights_are_refused(rank_weights, message):
+    with pytest.raises(DistributionError, match=message):
+        distribute_amount(Decimal("1.00"), [Decimal(1)] * 3, rank_weights=rank_weights)
