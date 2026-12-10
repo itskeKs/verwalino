@@ -119,9 +119,20 @@ restore: only rows without a marker count. The audit entry `special_levy.allocat
 as well. Original files are copied unchanged;
 their uploaded content can itself contain sensitive information.
 
-Metadata rows are currently buffered in memory. Archive output and individual
-documents spill to private temporary files beyond 8 MiB, and downloads stream
-in 64 KiB chunks. Large asynchronous export jobs remain pending; do not infer
+Metadata rows are currently buffered in memory. The archive is written straight
+into its unpublished artifact (`<export UUID>.pending` in the export directory
+above), never into the container's temporary directory: the hosted `/tmp` is a
+128 MiB tmpfs, and an organization with about 310 MB of originals failed every
+export there (#1107). Each original is checked against its checksum through a
+copy that stays in memory up to 8 MiB and spills beyond that into an unnamed
+file in the same export directory. An export therefore holds at most one 8 MiB
+copy in memory besides the metadata rows, writes nothing to `/tmp`, and needs
+room on the document volume for the archive plus its largest original.
+Downloads stream in 64 KiB chunks. A creation that fails anyway answers 500 with
+„Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut.
+Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den
+Betreiber.“ and the request ID; the log line `Organization export failed` under
+that ID keeps the cause. Large asynchronous export jobs remain pending; do not infer
 that the current direct-download path has been validated for arbitrarily large
 self-host databases. The current storage backend is local filesystem only.
 
