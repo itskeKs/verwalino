@@ -2706,11 +2706,12 @@ async def test_import_remaps_the_movement_ids_of_a_statements_payment_record_and
 
 def restored_entry(entry, ids):
     """An entry of a frozen payment record with the identities of the target organization: the owner, the movement and, on a `taken_back`
-    entry, the statements that credited it (`credited_by`, #1121), on a `carried` entry the statement that closed its year
-    (`closed_by`, #1122); none names a row of the source."""
+    entry, the statements that credited it (`credited_by`, #1121) or that charged the refund it gives back (`charged_by`, #1260), on a
+    `carried` entry the statement that closed its year (`closed_by`, #1122); none names a row of the source."""
     return {**entry, 'owner_profile_id': ids['owner_profile'][entry['owner_profile_id']],
             'movement_id': ids['payment'][entry['movement_id']],
             **({'credited_by': [ids['settlement_run'][run] for run in entry['credited_by']]} if 'credited_by' in entry else {}),
+            **({'charged_by': [ids['settlement_run'][run] for run in entry['charged_by']]} if 'charged_by' in entry else {}),
             **({'closed_by': ids['settlement_run'][entry['closed_by']]} if 'closed_by' in entry else {})}
 
 
@@ -2829,6 +2830,69 @@ async def test_import_remaps_the_closed_by_of_a_late_payment_and_the_imported_st
     assert [e.get('closed_by') for e in restored_record] == [ids['settlement_run'][run_2025], None, None] != [run_2025, None, None]
     assert canonical_sha256(payload) == digest
     assert target['late_bookings'] == [line] and target['paid'] == '1800.00'
+
+
+async def test_import_remaps_the_charged_by_and_the_closed_by_of_a_refund_and_the_imported_statement_names_the_imported_year(
+    rent_world, import_target, rent_db, export_store, clock,
+):
+    # Issue #1260: the Storno of a refund that a finalized year charged freezes the statements that charged it as `charged_by` (a list of
+    # bare UUID strings), and a late refund freezes the statement that closed its year as `closed_by`. The import remaps both with the
+    # rows they name, the digest is computed again over the remapped payload, and the statement of the target says the lines of the source.
+    # By hand (Soll 7.200,00, 600,00 a month): 2025 has twelve payments and a refund A of 100,00 (value date 10.11.2025), finalized on
+    # 15.02.2026 with 7.100,00. A refund B of 100,00 (value date 20.12.2025) is booked on 01.03.2026 and A is reversed on 05.03.2026;
+    # 2026 has 1.200,00 received in January and February and finalizes on 20.03.2026 with 1.200,00 = 1.200,00 - 100,00 (B) + 100,00 (A back):
+    # B is `carried` and names the run of 2025, the Storno of A is `taken_back` and names the run of 2025 as the one that charged A.
+    from app.engine.canonical import canonical_sha256
+    from tests.test_m4_weg import (
+        HV, _draft_run, _finalize_statement, _next_statement_run, _owner_payment, _single_unit_weg,
+    )
+    from tests.weg_record_clock import at
+    frozen = 'SELECT snapshot_payload->\'inputs\'->\'payment_record\', snapshot_payload, snapshot_sha256 FROM settlement_run WHERE id=:id'
+    async with api_client(rent_world) as api:
+        w = await _single_unit_weg(api, rent_world)
+        clock(at('2025-12-10'))
+        for month in range(1, 13):
+            await _owner_payment(api, w, w['anna'], '600.00', HV, f'2025-{month:02d}-10', assigned=(2025, month))
+        refund_a = await _owner_payment(api, w, w['anna'], '100.00', HV, '2025-11-10', direction='OUT', assigned=(2025, 11))
+        clock(at('2026-01-10'))
+        await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-01-10', assigned=(2026, 1))
+        clock(at('2026-02-10'))
+        await _owner_payment(api, w, w['anna'], '600.00', HV, '2026-02-10', assigned=(2026, 2))
+        clock(at('2026-02-15'))
+        run_2025 = await _draft_run(api, w, w['plan'], 2025)
+        await _finalize_statement(api, run_2025)
+        clock(at('2026-03-01'))
+        refund_b = await _owner_payment(api, w, w['anna'], '100.00', HV, '2025-12-20', direction='OUT', assigned=(2025, 12))
+        clock(at('2026-03-05'))
+        reversed_a = await api.post(f'/api/payments/{refund_a}/reverse', json={'note': 'Refund paid back'})
+        assert reversed_a.status_code == 201, reversed_a.text
+        run_2026 = await _next_statement_run(api, w, amount='7200.00')
+        clock(at('2026-03-20'))
+        await _finalize_statement(api, run_2026)
+        source = (await api.get(f'/api/weg-settlements/{run_2026}')).json()['owner_results'][0]
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+    record = (await rent_db.execute(text(frozen), {'id': uuid.UUID(run_2026)})).one()[0]
+    await rent_db.rollback()
+    assert sorted((e['role'], e['cash'], e.get('closed_by'), e.get('charged_by')) for e in record if e['movement_id'] in (
+        refund_a, refund_b) or e['role'] == 'taken_back') == sorted([
+        ('carried', '-100.00', run_2025, None), ('taken_back', '100.00', None, [run_2025])])
+    late = {'payment_type': 'HAUSGELD_VORSCHUSS', 'value_date': '2025-12-20', 'closed': {'start': '2025-01-01', 'end': '2025-12-31'},
+            'amount': '-100.00'}
+    given_back = {'payment_type': 'HAUSGELD_VORSCHUSS', 'value_date': '2025-11-10', 'reversed_on': '2026-03-05', 'amount': '100.00'}
+    assert source['late_bookings'] == [late] and source['refund_takebacks'] == [given_back] and source['paid'] == '1200.00'
+    async with api_client(import_target) as api:
+        restored = await api.post('/api/organizations/import', files={'file': ('refund-lines.tar.gz', archive.content)})
+        assert restored.status_code == 200, restored.text
+        ids = restored.json()['id_map']
+        target = (await api.get(f"/api/weg-settlements/{ids['settlement_run'][run_2026]}")).json()['owner_results'][0]
+    restored_record, payload, digest = (await rent_db.execute(text(frozen), {'id': uuid.UUID(ids['settlement_run'][run_2026])})).one()
+    await rent_db.rollback()
+    assert restored_record == [restored_entry(entry, ids) for entry in record]
+    assert {e['charged_by'][0] for e in restored_record if 'charged_by' in e} == {e['closed_by'] for e in restored_record if 'closed_by' in e} \
+        == {ids['settlement_run'][run_2025]} != {run_2025}
+    assert canonical_sha256(payload) == digest
+    assert target['late_bookings'] == [late] and target['refund_takebacks'] == [given_back] and target['paid'] == '1200.00'
 
 
 async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after_it_pins_to_the_source_parts(

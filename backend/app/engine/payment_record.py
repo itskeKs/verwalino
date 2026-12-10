@@ -25,10 +25,14 @@ read by `Placement.pin` (`app.engine.payment_placement`). A pinned `taken_back` 
 that credit, their ids in period order, as `credited_by` (#1121; `Placement.credited_by`): the standing statement of a period
 changes with corrections, so page and PDF could not tell later which year credited what a Storno took back. The key exists only
 on such an entry that names one (the Storno of a refund gives a debit back and takes no credit back: it names none), so a record of
-m4.18.0 and every other entry has the payload it always had. A `carried` entry placed by the late step (`Placement.late_root`) freezes
+m4.18.0 and every other entry has the payload it always had. The Storno of a refund gives a debit back, and its `taken_back` entry freezes
+the statements that charged the refund the same way as `charged_by` (#1260; `Placement.charged_by`, the mirror of `credited_by`: the others
+hold a negative `paid` or `levy` of the unit), so that page and PDF can say that the statement gives a refund back; the key exists only on
+such an entry that names one, so no other entry changes. A `carried` entry placed by the late step (`Placement.late_root`) freezes
 the root of the statement of the value-date period that closed the year without the payment as `closed_by` (#1122), the same way and
 for the same reason: the statement a payment counts for a closed year is named on page and PDF, and which statement that was cannot be
-derived later. It is written only for a credit (a late refund is no credit and has no line), so no other entry changes either. So is a
+derived later. It is written for a credit and for a late refund (#1260: an entry whose cash is negative, which counts negative in the
+statement that carries it), so no other entry changes either. So is a
 `kept` entry that lies outside its period: the correction of the year that carried the payment keeps it when another chain holds its Storno
 (the role of the pair wins over `carried`, `_roles`), and the statement the root named still names it there; the key comes from the same
 predicate (`Placement.late_root`), never from the record of the root. A `kept` payment of the period itself is no late one and has none.
@@ -93,7 +97,8 @@ class RecordEntry:
     levy: Decimal = ZERO
     out: Decimal | None = ZERO      # what leaves the reserve for it (#1119); None: a record of m4.18.0 that froze none
     credited_by: tuple[uuid.UUID, ...] = ()     # the statements that credited what a `taken_back` entry takes back, by period (#1121)
-    closed_by: uuid.UUID | None = None          # the root of the closed year a `carried` or `kept` entry counts a late payment for (#1122)
+    charged_by: tuple[uuid.UUID, ...] = ()      # the statements that charged the refund a `taken_back` entry gives back, by period (#1260)
+    closed_by: uuid.UUID | None = None          # the root of the closed year a `carried` or `kept` entry counts a late payment for (#1122, #1260)
 
 
 @dataclass(frozen=True)
@@ -150,6 +155,7 @@ def entries_payload(entries: Iterable[RecordEntry]) -> list[dict]:
         "type": e.type, "role": e.role, "cash": _text(e.cash), "paid": _text(e.paid), "levy": _text(e.levy),
         "out": _text(e.out if e.out is not None else ZERO),
         **({"credited_by": [str(statement) for statement in e.credited_by]} if e.role == TAKEN_BACK and e.credited_by else {}),
+        **({"charged_by": [str(statement) for statement in e.charged_by]} if e.role == TAKEN_BACK and e.charged_by else {}),
         **({"closed_by": str(e.closed_by)} if e.role in (CARRIED, KEPT) and e.closed_by is not None else {}),
     } for e in entries]
 
@@ -422,9 +428,10 @@ def build_payment_record(
         pins, marks = _pins(placement, [entry for _, entry in keyed], by_id, take_backs)
         pinned |= marks
         mine = _with_split(keyed, pins, marks, soll, in_full, planned.get(owner_id, ZERO), lam, by_id)
-        mine = [replace(e, credited_by=placement.credited_by(placement.unit_of(by_id[e.movement_id])))
-                if e.role == TAKEN_BACK and e.movement_id in pins else e for e in mine]
-        mine = [replace(e, closed_by=root.id) if e.role in (CARRIED, KEPT) and e.cash > 0
+        mine = [replace(e, credited_by=placement.credited_by(unit), charged_by=placement.charged_by(unit))
+                if e.role == TAKEN_BACK and e.movement_id in pins and (unit := placement.unit_of(by_id[e.movement_id])) else e
+                for e in mine]
+        mine = [replace(e, closed_by=root.id) if e.role in (CARRIED, KEPT) and e.cash != 0
                 and _lies_outside(by_id[e.movement_id], start, end)
                 and (root := placement.late_root(by_id[e.movement_id])) is not None else e for e in mine]
         entries.extend(mine)

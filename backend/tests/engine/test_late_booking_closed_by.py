@@ -4,9 +4,9 @@ Every expected value is worked out by hand from the rule, never read off the cod
 value-date year was finalized lands, `carried`, in the first later period whose root counts it or that has none (the late step,
 #1118), and the entry freezes the root of the statement of the value-date period that closed the year without it as `closed_by`
 (a bare id), so that page and PDF can say which year was already closed. The root, not a correction of it. The correction of the year
-that carried the payment keeps it (`kept`) once a later year holds its Storno, and names the same root. Only a credit is named:
-a late refund counts negative and has no line, a late pair that nets in the statement is `netted`, not `carried`, and a record
-without a late step names nothing.
+that carried the payment keeps it (`kept`) once a later year holds its Storno, and names the same root. A late refund (an outgoing
+payment, cash negative) counts negative in the statement that carries it and names the root like a credit does (#1260); a late pair
+that nets in the statement is `netted`, not `carried`, and a record without a late step names nothing.
 """
 from __future__ import annotations
 
@@ -179,17 +179,89 @@ def test_a_late_sonderzahlung_is_carried_by_its_levy_and_names_the_year():
     assert row_of(record, levy)["closed_by"] == str(y25.id)
 
 
-def test_a_late_refund_counts_negative_and_names_no_statement_because_it_is_no_credit():
+def test_a_late_refund_counts_negative_and_names_the_root_that_closed_its_year():
     # a refund of 200,00 (outgoing, value date 05.12.2025) booked on 10.02.2026 after 2025 was finalized: 2026 counts it, cash -200,00,
-    # and the entry has no key: the line is for a credit the statement gives
+    # and the entry names the statement that closed 2025 without it, like the entry of a late credit does (#1260)
     december, refund, january = pay("2025-12-10", "2025-12-10"), pay(
         "2025-12-05", "2026-02-10", amount="200.00", direction="OUT"), pay("2026-01-10", "2026-01-10")
     y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(december, RECEIVED, "600.00", "600.00"),))
     record = build_payment_record([december, refund, january], *Y26, statements=[y25], plan_soll=SOLL7200, unit_owners={OWNER: True})
     late = entry_of(record, refund)
-    assert (late.role, str(late.cash), str(late.paid), late.closed_by) == (CARRIED, "-200.00", "-200.00", None)
-    assert str(record.paid(OWNER)) == "400.00"          # 600,00 of January less the refund of 200,00
-    assert set(row_of(record, refund)) == KEYS and all("closed_by" not in row for row in entries_payload(record.entries))
+    assert (late.role, str(late.cash), str(late.paid), late.closed_by) == (CARRIED, "-200.00", "-200.00", y25.id)
+    assert str(record.paid(OWNER)) == "400.00"          # 600,00 of January less the refund of 200,00: the counting is what it was
+    assert row_of(record, refund)["closed_by"] == str(y25.id) and set(row_of(record, refund)) == KEYS | {"closed_by"}
+    assert set(row_of(record, january)) == KEYS
+
+
+def test_a_partial_refund_names_the_root_with_its_own_negative_cash():
+    # 2025 holds the December payment of 600,00; 50,00 of it are paid back (value date 20.12.2025) and booked on 10.02.2026: cash -50,00
+    december, refund = pay("2025-12-10", "2025-12-10"), pay("2025-12-20", "2026-02-10", amount="50.00", direction="OUT")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(december, RECEIVED, "600.00", "600.00"),))
+    record = build_payment_record([december, refund], *Y26, statements=[y25], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    late = entry_of(record, refund)
+    assert (late.role, str(late.cash), str(late.paid), late.closed_by) == (CARRIED, "-50.00", "-50.00", y25.id)
+    assert str(record.paid(OWNER)) == "-50.00"
+
+
+def test_a_late_refund_and_a_late_credit_of_one_owner_both_name_the_root_in_the_order_of_their_value_dates():
+    # 2025 holds the December payment only; the November payment (20.11.2025) and a refund of 200,00 (05.12.2025) are both booked on
+    # 01.03.2026: 2026 carries both, the credit +600,00 and the refund -200,00, and both name the statement that closed 2025
+    december, november = pay("2025-12-10", "2025-12-10"), pay("2025-11-20", "2026-03-01")
+    refund = pay("2025-12-05", "2026-03-01", amount="200.00", direction="OUT")
+    y25 = statement(Y25, "2026-02-15", "m4.19.0", soll="7200.00", entries=(entry(december, RECEIVED, "600.00", "600.00"),))
+    record = build_payment_record([december, november, refund], *Y26, statements=[y25], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    assert [(e.movement_id, e.role, str(e.cash), e.closed_by) for e in record.entries] == [
+        (november.id, CARRIED, "600.00", y25.id), (refund.id, CARRIED, "-200.00", y25.id)]
+    assert str(record.paid(OWNER)) == "400.00"
+
+
+def test_a_refund_of_its_own_period_names_no_year():
+    # received in its own period: the late step placed nothing, so the entry has the payload it always had
+    inside = pay("2026-01-10", "2026-01-10", amount="200.00", direction="OUT")
+    record = build_payment_record([inside], *Y26, statements=[], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    assert [(e.role, str(e.cash), e.closed_by) for e in record.entries] == [(RECEIVED, "-200.00", None)]
+    assert all("closed_by" not in row for row in entries_payload(record.entries))
+
+
+def test_a_late_refund_and_its_storno_in_the_same_statement_net_and_name_no_year():
+    # a refund of 200,00 booked on 10.02.2026 after 2025 was finalized and reversed on 10.03.2026, before 2026 is finalized: the pair
+    # nets in 2026 (both `netted`), so nothing is named and nothing is counted
+    december, refund = pay("2025-12-10", "2025-12-10"), pay("2025-12-05", "2026-02-10", amount="200.00", direction="OUT")
+    q = storno(refund, "2026-03-10")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(december, RECEIVED, "600.00", "600.00"),))
+    record = build_payment_record([december, refund, q], *Y26, statements=[y25], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    assert [(e.role, str(e.cash), e.closed_by) for e in record.entries] == [("netted", "-200.00", None), ("netted", "200.00", None)]
+    assert str(record.paid(OWNER)) == "0.00"
+    assert all("closed_by" not in row for row in entries_payload(record.entries))
+
+
+def _years_of_a_late_refund():
+    """2025 closed without the refund of 200,00 (value date 05.12.2025); 2026 carried it (and named the root of 2025); 2027 took its
+    Storno of 10.02.2027 back. (the rows, the refund, its Storno, the statements 2025, 2026 and 2027 as they were frozen)"""
+    december, refund = pay("2025-12-10", "2025-12-10"), pay("2025-12-05", "2026-02-10", amount="200.00", direction="OUT")
+    q = storno(refund, "2027-02-10T13:00")
+    y25 = statement(Y25, "2026-01-20", "m4.19.0", soll="7200.00", entries=(entry(december, RECEIVED, "600.00", "600.00"),))
+    first = build_payment_record([december, refund], *Y26, statements=[y25], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    y26 = statement(Y26, "2026-12-20", "m4.19.0", soll="7200.00", entries=first.entries)
+    second = build_payment_record([december, refund, q], *Y27, statements=[y25, y26], plan_soll=SOLL7200, unit_owners={OWNER: True})
+    y27 = statement(Y27, "2027-03-20", "m4.19.0", soll="7200.00", entries=second.entries)
+    return december, refund, q, (y25, y26, y27)
+
+
+def test_the_correction_of_the_year_that_carried_a_late_refund_keeps_it_and_names_the_same_root_when_a_later_year_took_its_storno_back():
+    # the refund of 200,00 is carried by 2026 and reversed on 10.02.2027: 2027 takes the Storno (+200,00), the correction 2026' keeps
+    # the refund (`kept`, its Storno is held by another chain), counts -200,00 as before and names the root of 2025 again
+    december, refund, q, (y25, y26, y27) = _years_of_a_late_refund()
+    assert [e.closed_by for e in y26.entries if e.movement_id == refund.id] == [y25.id]
+    # 2027 gives the refund back (+200,00) and names 2026, the statement that charged it, and no closed year of its own
+    assert [(e.role, str(e.cash), e.charged_by, e.closed_by) for e in y27.entries if e.movement_id == q.id] == [
+        (TAKEN_BACK, "200.00", (y26.id,), None)]
+    corrected = build_payment_record([december, refund, q], *Y26, statements=[y25, y26, y27], chain=y26.chain, plan_soll=SOLL7200,
+                                     unit_owners={OWNER: True})
+    kept = entry_of(corrected, refund)
+    assert (kept.role, str(kept.cash), kept.closed_by) == (KEPT, "-200.00", y25.id)
+    assert row_of(corrected, refund)["closed_by"] == str(y25.id)
+    assert str(corrected.paid(OWNER)) == "-200.00"
 
 
 def test_a_late_payment_and_its_storno_in_the_same_statement_net_and_name_no_year():

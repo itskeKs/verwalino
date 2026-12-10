@@ -164,8 +164,9 @@ Zahlung vom 01.12.2025: gutgeschrieben in der Abrechnung 01.01.2025 bis 31.12.20
 value date of the payment, the period of the statement that credited it, the day of the Storno in Europe/Berlin and the amount the
 Storno took back: for a Rücklagenanteil what the cover of the credited year took of it, for a Sonderumlage its levy; two or more
 crediting statements are named in period order). Only the take-back of a credit has a line: the Storno of a refund (an outgoing
-payment) gives back what the refund of the earlier year charged the owner, so the statement of the Storno shows no line for it, and
-its figures are what they are (a refund of 200,00 € on 05.12.2025 reversed on 11.02.2026 raises the paid Hausgeld of 2026 by 200,00 €).
+payment) gives back what the refund of the earlier year charged the owner, so the statement of the Storno shows no credit line for it
+(its own paragraph is below), and its figures are what they are (a refund of 200,00 € on 05.12.2025 reversed on 11.02.2026 raises the
+paid Hausgeld of 2026 by 200,00 €).
 A statement finalized by an older program version names no credit, and its page and PDF are as they were. The statement that credits a
 payment, or the part of a payment, that the finalized statement of its year does not contain (booked after it was finalized, left to a
 later year by its engine, or held by it only in part) says so too (#1122, from engine `m4.19.0`): the page and the PDF of the
@@ -181,8 +182,15 @@ closed statement does not change, and a correction of the year that carried the 
 same closed year, also where a later year has taken the payment back by a Storno (the correction keeps the payment, and its figure and
 its line stay as they were); a correction of the closed year counts of the payment what that statement counted of it and no more (600,00 €
 in the example), and names no year. A refund booked late counts negative in the statement that carries
-it and has no line, and a payment that is booked late and reversed before the statement is finalized nets and has none. A statement
-finalized by an older program version has no such line, a `carried` payment of the #907 transition included. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
+it and is one more line of the same list, with „Rückzahlung“ for „Zahlung“ and the amount negative with a minus sign, for example
+„Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): −100,00 €“ (#1260; the date is the value
+date of the refund; a refund of 100,00 € dated 20.12.2025 and booked after 2025 was finalized makes „Hausgeld gezahlt“ of the next
+statement 100,00 € lower than without it). A refund that a finalized year charged and that is reversed later is given back by the
+statement of the year of the Storno, which says so under „Zurückgenommene Rückzahlungen“ after the credits taken back, for example
+„Hausgeld, Rückzahlung vom 10.11.2026, storniert am 14.02.2027, wieder gutgeschrieben 100,00 €“ (the value date of the refund, the day of the
+Storno and the amount given back; „Hausgeld gezahlt“ of that statement is 100,00 € higher than without the Storno). A payment that is booked
+late and reversed before the statement is finalized nets and has none. A statement finalized by an older program version has no such
+line, a `carried` payment of the #907 transition included, and neither has a statement finalized before the refund lines existed. A user who may read one scope only reads the statements of that scope alone when it is not a whole-property WEG
 scope; for a whole-property WEG scope every scope of the property must be readable to the user, else „Rücklagenabrechnung nicht
 gefunden.“ (404). Nothing is needed on an installation without a finalized
 statement of those engines (a new installation has none); the following years count by value date alone.

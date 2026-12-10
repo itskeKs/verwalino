@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-02
-- Issues: [#1062](https://github.com/itskeKs/verwalino/issues/1062) (the record, engine `m4.18.0`), [#916](https://github.com/itskeKs/verwalino/issues/916) and [#1002](https://github.com/itskeKs/verwalino/issues/1002) (the take-backs and late bookings that build on it), [#1120](https://github.com/itskeKs/verwalino/issues/1120) (the reserve ledger from the record, engine `m4.19.0`), [#1121](https://github.com/itskeKs/verwalino/issues/1121) (the statements that credited a take-back, named on the statement), [#1122](https://github.com/itskeKs/verwalino/issues/1122) (the statement that closed the year of a late payment, named on the statement); the design is the comment „Design for way A“ on #916; builds on [ADR 0003](0003-gobd-immutability-mechanism.md)
+- Issues: [#1062](https://github.com/itskeKs/verwalino/issues/1062) (the record, engine `m4.18.0`), [#916](https://github.com/itskeKs/verwalino/issues/916) and [#1002](https://github.com/itskeKs/verwalino/issues/1002) (the take-backs and late bookings that build on it), [#1120](https://github.com/itskeKs/verwalino/issues/1120) (the reserve ledger from the record, engine `m4.19.0`), [#1121](https://github.com/itskeKs/verwalino/issues/1121) (the statements that credited a take-back, named on the statement), [#1122](https://github.com/itskeKs/verwalino/issues/1122) (the statement that closed the year of a late payment, named on the statement), [#1260](https://github.com/itskeKs/verwalino/issues/1260) (the refunds that touch a finalized year, named on the statement); the design is the comment „Design for way A“ on #916; builds on [ADR 0003](0003-gobd-immutability-mechanism.md)
 
 ## Context
 
@@ -446,3 +446,34 @@ organization import remaps its id with every other id of a payload. The engine v
   whenever page, API and PDF are drawn, from the frozen payload and from facts that never change after booking and finalization
   (the value date of the payment, the period of the statement named; `app.services.weg_late_bookings`); nothing is recalculated, a
   statement that cannot be read leaves its period out of the line, and the amount of the line is the `cash` of the entry.
+
+## Amendment 2026-12-09: the refunds that touch a finalized year (#1260; owner decision on #651)
+
+A refund (an outgoing payment) that touches a finalized year is named on the statement that counts it, in two cases, and the counting
+stays as it is (a refund counts once, in the first statement that is not finalized). No migration, no table, and the engine version
+stays `m4.19.0` (no release tag carries it yet, the release rule of #916): both facts are keys of an entry in `inputs.payment_record`,
+inside the digest, and the organization import remaps their ids with every other id of a payload.
+
+- **A refund booked after its year was finalized** is a `carried` entry (or `kept`, in the correction of the year that carried it) with a
+  negative cash. It freezes `closed_by` like a late credit does (the amendment above): the key is written for an entry whose cash is
+  not zero, where #1122 wrote it only for a positive one, and the same predicate (`Placement.late_root`) decides it. A credit's cash is
+  in `[0, s]` and a refund's in `[s, 0]`, so the sign of the cash tells which of the two a line is, and the line needs no field of its
+  own. The line is one more of „Nachträglich gebuchte Zahlungen“: „Hausgeld, Rückzahlung vom {Wertstellung} (Abrechnung {Zeitraum}
+  bereits abgeschlossen): −{Betrag}“, the amount the `cash` of the entry with the minus sign (U+2212), „Zahlung“ replaced by „Rückzahlung“.
+  A refund that is reversed before the statement is finalized is `netted` with its Storno and names nothing.
+- **The Storno of a refund** gives a debit back. Its `taken_back` entry pins the negated, positive parts that the other standing statements
+  hold of the pair; where their `paid` or `levy` sum is negative it freezes those statements, in period order, as `charged_by`
+  (`Placement.charged_by`, which shares `credited_by`'s reading of the held parts and mirrors its sign: `credited_by` names the statements
+  of a positive sum, `charged_by` those of a negative one, so a take-back names at most one of the two keys). The key exists only on a
+  `taken_back` entry that names a statement: a refund whose `paid` and `levy` are nothing (a share the cover left at 0,00) names none
+  and has no line, and a line of 0,00 never appears. The line is under its own paragraph „Zurückgenommene Rückzahlungen“, after the
+  credits taken back: „Hausgeld, Rückzahlung vom {Wertstellung}, storniert am {Tag des Stornos}, wieder gutgeschrieben {Betrag}“, the
+  amount the `paid` of the entry (for a Sonderzahlung its `levy`). The decided line names no statement, so no period is read; the ids are
+  frozen because the standing statement of a period changes with corrections and could not be told later.
+- **Nothing before the keys changes.** A line exists only where the frozen entry carries its key, so a statement finalized before this
+  change (every statement of `m4.18.0` or older, and a record of `m4.19.0` frozen on staging before the keys) names neither refund, and
+  its payload, digest, page, API answer and PDF are what they were (ADR 0003): the key is never given to a finalized payload afterwards.
+  The facts the lines read besides the record are the value date of a payment and the booking time of a Storno (rows that never change);
+  nothing is recalculated.
+- **Who reads it.** Not the placement: like `credited_by` and `closed_by`, `charged_by` is written by `entries_payload` and not read back
+  from an older statement (`_entries`).

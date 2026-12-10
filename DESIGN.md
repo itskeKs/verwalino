@@ -3002,8 +3002,9 @@ zurückgenommen 600,00 €“. The type is „Hausgeld“, „Rücklagenanteil�
 that was reversed; the periods are those of the statements that credited it (one: „in der Abrechnung A“, several:
 „in den Abrechnungen A und B“ or „A, B und C“, in period order, and no clause where none can be read); „storniert am“ is the
 Berlin day of the Storno; the amount is what the Storno took back (what the credited year took of a Rücklagenanteil, the levy of a
-Sonderumlage), always shown without a minus sign. Only the take-back of a credit has a line: the Storno of a refund gives back what
-the refund charged the owner, so it shows no line and no paragraph (the „Hausgeld gezahlt“ figure includes it as before). The
+Sonderumlage), always shown without a minus sign. Only the take-back of a credit has a line here: the Storno of a refund gives back what
+the refund charged the owner, so it shows no line of this paragraph (it has its own, see the refunds below; the „Hausgeld gezahlt“ figure
+includes it as before). The
 figures of the balance block are the ones the existing rows show: the take-back is part of „Hausgeld gezahlt“ (or „Sonderumlage
 gezahlt“). The paragraph and the list are shown only for an owner who has a take-back that names the statement that credited it, so
 a statement finalized by an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the
@@ -3036,8 +3037,8 @@ are left out where that statement cannot be read; the amount is what this statem
 the amount of the whole payment where the closed statement holds a part of it: a payment of 1.200,00 € assigned to the whole short year
 01.01. to 30.06.2025 is held by that statement for 600,00 € (6 of 12 months), so the next statement shows „Hausgeld, Zahlung vom
 15.06.2025 (Abrechnung 01.01.2025 bis 30.06.2025 bereits abgeschlossen): 600,00 €“ and the two statements count the payment once; for a
-Rücklagenanteil it is all that the statement counts of it, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts negative
-and has no line, and neither has a payment that is booked late and reversed before the statement is finalized. The paragraph and the
+Rücklagenanteil it is all that the statement counts of it, also where the Hausgeld Soll leaves nothing for it to cover. A refund booked late counts
+negative and is a line of the same list (see the refunds below); a payment that is booked late and reversed before the statement is finalized has none. The paragraph and the
 list are shown only for an owner who has such a payment that names the statement that closed its year, so a statement finalized by
 an earlier engine looks as it did. The PDF carries the same paragraph and list in the same place, with the amount as „600,00 EUR“. No
 new component, row or colour: the lines wrap inside the section and need no horizontal scrolling at 360 px. The captures use
@@ -3050,6 +3051,41 @@ year that was already closed); after: 1.800,00 €, the paragraph and the line o
 | --- | --- | --- |
 | Before | [view](docs/assets/design/weg-late-booking/before-1280.png) | [view](docs/assets/design/weg-late-booking/before-360.png) |
 | After | [view](docs/assets/design/weg-late-booking/after-1280.png) | [view](docs/assets/design/weg-late-booking/after-360.png) |
+
+### WEG annual statement: the refunds that touch a finalized year (#1260)
+
+From engine `m4.19.0` the statement that counts a refund (an outgoing payment) that touches a year that was already finalized names it,
+in two cases, with the texts the owner decided on #651. The counting is the one it was (a refund counts once, in the first statement
+that is not finalized); only the naming is new, and no component, row or colour is: the lines wrap inside the owner's „Hausgeld-Abgleich“
+section and need no horizontal scrolling at 360 px.
+
+1. A refund booked after its year was finalized is one more line of the list under „Nachträglich gebuchte Zahlungen“ (above), in the
+   pattern of a late credit, with „Rückzahlung“ in place of „Zahlung“ and the amount negative, written with the minus sign „−“ (U+2212),
+   not the hyphen of the money format: „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen):
+   −100,00 €“. The type is „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the refund; the amount is
+   what this statement counts of it. The paragraph above the lines is the one of the late credits, unchanged.
+2. A refund that a finalized year charged and that is reversed later is given back by the statement of the year of the Storno, which
+   shows, after the credits taken back („Zurückgenommene Gutschriften“) and before „Nachträglich gebuchte Zahlungen“, its own paragraph
+   and list of the existing paragraph and list styles: „Zurückgenommene Rückzahlungen: Eine Rückzahlung, die eine abgeschlossene
+   Abrechnung belastet hat und die danach storniert wurde, erhöht die Abrechnung des Zeitraums, in dem das Storno gebucht wurde
+   (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.“ and per refund one line: „Hausgeld, Rückzahlung vom 10.11.2026,
+   storniert am 14.02.2027, wieder gutgeschrieben 100,00 €“. The date is the value date of the refund, „storniert am“ the Berlin day of
+   the Storno, the amount what the Storno gives back, shown without a sign (the sentence of the paragraph is the mirror of the one of the
+   credits taken back and was not part of the decision).
+
+Both are shown only for an owner who has such a refund whose entry names it in the frozen record, so a statement finalized before the
+keys, an owner without such a refund and a refund that nets with its Storno in the statement look as they did. The PDF carries the same
+paragraphs and lines in the same places, with the amounts as „−100,00 EUR“ and „100,00 EUR“. The captures use synthetic data on the test
+database: Anna Berg with a Hausgeld-Soll of 7.200,00 € in both years, twelve payments of 600,00 € for last year and a refund of 120,00 €
+(10 November of last year), finalized (7.080,00 €); 1.200,00 € received at the start of this year; the refund of 120,00 € reversed
+this year; and a refund of 100,00 € dated 20 December of last year booked after the finalization. Before: „Hausgeld gezahlt“ 1.220,00 € and
+neither paragraph nor line (the 120,00 € given back and the 100,00 € refunded are in the figure and nothing names them); after:
+1.220,00 €, the paragraph „Zurückgenommene Rückzahlungen“ with its line and the line of the late refund.
+
+| WEG: the statement names the refunds that touch a finalized year | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/weg-refund-lines/before-1280.png) | [view](docs/assets/design/weg-refund-lines/before-360.png) |
+| After | [view](docs/assets/design/weg-refund-lines/after-1280.png) | [view](docs/assets/design/weg-refund-lines/after-360.png) |
 
 ### WEG annual statement: special levy (#405)
 

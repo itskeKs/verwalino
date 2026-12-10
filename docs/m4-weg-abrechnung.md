@@ -801,9 +801,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   the pin negates): a statement that holds the Storno in cash only with a `paid` of 0,00 (an older engine's take-back of a share), one
   that holds both halves of the pair and nets it, and one that took a part of the credit back credited nothing of it and are not
   named. Only a credit is named: the Storno of a refund (an outgoing payment) gives back what the statement of the refund charged
-  the owner, a debit, so what the others hold together is negative and the entry names none (the line below is for the take-back of
-  a credit, a reversed incoming payment, Hausgeld, reserve share or levy; a reversed refund has no line and no `credited_by`, and its
-  figures are what they were: Soll 7.200,00 €, 2025 paid 7.200,00 € and refunded 200,00 € on 05.12.2025, so 7.000,00 €, and 2026
+  the owner, a debit, so what the others hold together is negative and the entry names none as `credited_by` (the line below is for the take-back of
+  a credit, a reversed incoming payment, Hausgeld, reserve share or levy; a reversed refund has no such line and no `credited_by`, its
+  `charged_by` and its own paragraph are the refund lines below (#1260), and its figures are what they were: Soll 7.200,00 €, 2025 paid 7.200,00 € and refunded 200,00 € on 05.12.2025, so 7.000,00 €, and 2026
   with 600,00 € received and the refund reversed on 11.02.2026 has paid 800,00 € and no line; 2025 charged the owner 200,00 € and
   2026 credits it back).
   The standing statement of a period changes with every correction, so the record freezes the statement that was read and the
@@ -847,10 +847,10 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   the root counted, and its entry names no year), and the page names the
   statement that was closed whichever member of its chain stands now; where the payment passed several statements on the way (a
   prepayment of 20.12.2025 that neither 2025 nor 2026 counted, carried by 2027) it is the one of the year of its value date, 2025.
-  The key is written only for a credit, an entry with a positive cash: a refund booked late (an outgoing payment, cash −200,00 €)
-  counts negative in the statement that carries it and has no key and no line (the copy for it is an open question of the owner,
-  recorded on #651; a refund of 200,00 € dated 05.12.2025 and booked on 10.02.2026 after 2025 was finalized makes the paid Hausgeld of
-  2026 400,00 €, 600,00 € of January less 200,00 €). A pair that is booked late and reversed before the statement is finalized is
+  The key is written for a credit (an entry with a positive cash) and for a refund booked late (an outgoing payment, cash −200,00 €,
+  #1260): the refund counts negative in the statement that carries it, and its entry names the closed statement the same way (a refund
+  of 200,00 € dated 05.12.2025 and booked on 10.02.2026 after 2025 was finalized makes the paid Hausgeld of 2026 400,00 €, 600,00 € of
+  January less 200,00 €, which is the counting it always had). A pair that is booked late and reversed before the statement is finalized is
   `netted`, not `carried`, and has no line (November payment booked on 01.03.2026 and reversed on 10.03.2026: 2026 shows 1.200,00 €
   and nothing of it). So a record of `m4.18.0` or older (the `carried` entries of #907 included), a `carried` entry of a payment that no
   statement closed (its year had none) and every other role have the entries they had, and the payload, the digest, the page, the
@@ -861,7 +861,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   of #1121: „Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“. The type is
   „Hausgeld“, „Rücklagenanteil“ or „Sonderumlage“; the date is the value date of the payment; the period is that of the statement
   `closed_by` names (read when the statement is drawn, and left out, with its brackets, where the reader cannot read that statement;
-  the line stays); the amount is what the statement counts of the payment, the `cash` of the entry, always positive: all of the payment,
+  the line stays); the amount is what the statement counts of the payment, the `cash` of the entry, positive for a credit (a refund has its own line, below): all of the payment,
   or, where the closed statement holds it in part, the rest that statement lacks, never the amount of the whole payment (the paragraph
   above the lines is one sentence that says only that what the closed statement does not contain counts once in this one:
   „Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der abgeschlossenen Abrechnung ihres Jahres nicht enthalten ist, zählt sie einmal
@@ -888,6 +888,46 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   the column `late` of `backend/tests/weg_record_rows.py` (rows 10, 15c, 21, 21c, 21k, 21r, 21s, 21t, 22, 30, 30p, 33, H1, H1b, H1k, L05,
   L07, L08, T1, T1' and U1), `backend/tests/engine/test_late_booking_closed_by.py` and `backend/tests/test_weg_late_booking_lines.py`. The release
   rule of #916 holds: #1118 to #1122 go into one release, and no WEG statement is finalized on staging before that release.
+
+- **Refunds that touch a finalized year, named on the statement (`m4.19.0`, #1260, owner decision on #651, [ADR 0018](adr/0018-frozen-payment-record.md)).**
+  A refund is an outgoing payment (Hausgeld, Rücklagenanteil or Sonderumlage) and counts negative, once, in the first statement that is
+  not finalized: this counting is unchanged. Two cases got a line, and nothing else changed:
+  1. *A refund booked after its year was finalized* is a `carried` entry (or `kept`, in the correction of the year that carried it) with a
+     negative cash, and it freezes `closed_by` like a late credit does (above; the key is no longer written only for a positive cash). It is
+     one more line under „Nachträglich gebuchte Zahlungen“, in the pattern of the late credits, with „Rückzahlung“ for „Zahlung“ and the
+     amount negative, written with the minus sign (U+2212): „Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025
+     bereits abgeschlossen): −100,00 €“ (the PDF writes „−100,00 EUR“). The date is the value date of the refund, like the date of a credit,
+     so it lies in the closed year; the amount is the `cash` of the entry (a partial refund of 50,00 € is „−50,00 €“, never the amount of
+     the payment it refunds). The paragraph above the lines is the one of the late credits. By hand (Soll 7.200,00 €, twelve payments of
+     600,00 € in 2025, finalized): a refund of 100,00 € dated 20.12.2025 is booked on 12.03.2026, 2026 has 1.200,00 € received: 2026 shows
+     „Hausgeld gezahlt“ 1.100,00 € and the line above, 2025 stays 7.200,00 € and its PDF is the one it was, and 7.200,00 € + 1.100,00 € =
+     8.300,00 € = 8.400,00 € received less 100,00 € refunded. A late refund and a late credit of one owner are two lines of one list in the
+     order of the record, a refund that is reversed before the statement is finalized nets with its Storno (both `netted`) and has no line.
+  2. *A refund that a finalized year charged and that is reversed afterwards* is given back by the Storno in the statement of the year of
+     the Storno's Berlin booking day: the `taken_back` entry is positive (the debit given back), and where the other standing statements
+     hold a negative `paid` or `levy` of the pair, it freezes their ids, in period order, as `charged_by` (`Placement.charged_by`, the
+     mirror of `credited_by`: the others hold a credit when the sum is positive and a debit when it is negative, and a take-back names
+     only one of the two). It is one line under its own paragraph „Zurückgenommene Rückzahlungen“, after the credits taken back and
+     before the late payments: „Hausgeld, Rückzahlung vom 10.11.2026, storniert am 14.02.2027, wieder gutgeschrieben 100,00 €“ (type,
+     value date of the refund, Berlin day of the Storno, the amount the entry gives back, its `paid` or for a Sonderumlage its `levy`),
+     under the sentence „Zurückgenommene Rückzahlungen: Eine Rückzahlung, die eine abgeschlossene Abrechnung belastet hat und die danach
+     storniert wurde, erhöht die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung
+     bleibt unverändert.“ The decided line names no statement, so no period is read; the ids are frozen because the standing statement of a
+     period changes with corrections and a line may name them later. A refund of a Rücklagenanteil that the cover charged with 0,00 € gives
+     back 0,00 €, charged nobody and has no line, and a line of 0,00 € never appears. By hand (Soll 7.200,00 €): 2026 has twelve payments of
+     600,00 € and a refund of 100,00 € dated 10.11.2026 (paid Hausgeld 7.100,00 €, finalized); the refund is reversed on 14.02.2027 and
+     2027 has received 1.200,00 €: 2027 shows „Hausgeld gezahlt“ 1.300,00 € = 1.200,00 € + 100,00 € and the line above, 2026 stays
+     7.100,00 €, and 7.100,00 € + 1.300,00 € = 8.400,00 € = 8.400,00 € received less 100,00 € refunded plus 100,00 € returned.
+  The keys are one more key of an entry in `inputs.payment_record`, inside the digest, written by the code that finalizes after this
+  change: a record of `m4.19.0` finalized before it (staging only), and every record of `m4.18.0` or older, has a late refund without
+  `closed_by` and the Storno of a refund without `charged_by`, so it names none of them, and its payload, digest, page, API answer and PDF
+  are what they were. The engine version stays `m4.19.0` (the release rule of #916, above: no release tag carries it yet); the
+  organization import maps the ids with every other id of the payload. The lines read the value date of a payment and the booking time of
+  a Storno of the organization, never a statement the reader may not see (no period is named). Executable acceptance:
+  [weg_refund_lines.feature](../features/weg_refund_lines.feature), the rows 14s, 14c, 21r, 21p, 21q, 21n, 21o and 21kr of
+  `backend/tests/weg_record_rows.py` (columns `late` and `refunded`), `backend/tests/engine/test_late_booking_closed_by.py`,
+  `backend/tests/engine/test_takeback_credited_by.py`, `backend/tests/test_weg_refund_lines.py`, `backend/tests/test_weg_late_booking_lines.py`
+  and the import round trip in `backend/tests/test_organization_import.py`.
 
 - **The reserve ledger from the record (`m4.19.0`, #1120, #916, #1002, [ADR 0018](adr/0018-frozen-payment-record.md)).** The
   Rücklagenbuch of every new statement is computed from its frozen payment record, never from a window of value dates and booking
