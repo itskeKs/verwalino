@@ -63,6 +63,16 @@ enforcement; every baseline and safety rule here stays in force.
   plus its evidence rules plus an import) is split into issues of one mechanism each, one PR per
   issue, before the first branch is created. The session that notices the size proposes the cut in
   the issue and waits for the owner's word only if the cut changes the acceptance.
+- Sweep before coding: when an issue fixes a defect that one mechanism can cause at more than one
+  place, the session searches for all places of that mechanism before the first branch and lists
+  them in the issue. Every place is either an acceptance box or named under "Out of scope" with its
+  reason. A blanket exclusion ("other places", "elsewhere", "the rest") is not a valid
+  "Out of scope" entry.
+- Such an issue carries a guard in its acceptance (test, lint rule or check) that covers every
+  place of the class and fails when a new one appears, or says why none is possible.
+- Places that do not fit the PR (another mechanism, a second migration, a risky area) go into one
+  follow-up issue or the open bundle of the class, created with the list before the first branch,
+  not found by the review.
 - Red first: the scenario and the unit tests fail without the change, then the smallest change
   turns them green, then refactor with the tests still green.
 - A finding outside the scope is fixed in the same PR, the only exception to "nothing unasked", when

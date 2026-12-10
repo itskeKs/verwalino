@@ -178,9 +178,19 @@ dependencies cannot be erased or rewritten to make an import/deletion test pass.
 live `OWNER_ADMIN` role. `/api/organizations/me` reports `import_available` for
 administrators and the current deletion state for members. The admission check
 counts every domain table, including rows hidden by source RLS: any domain row
-returns **409**. Existing users, memberships and audit events alone do not make
-a new organization non-empty. The admission function reveals only this boolean
-and collisions of administrator-supplied UUIDs, never foreign row contents.
+returns **409** „Daten können nur in eine leere Organisation importiert werden.“.
+Existing users, memberships and audit events alone do not make a new
+organization non-empty, and neither do the settings an administrator may save
+before importing (revision 0236, #416): the Mahneinstellungen
+(`dunning_settings`) and the organization's AI settings
+(`organization_ai_settings`). An archived dunning policy replaces one saved
+before the import, in the import's transaction, so a refused import leaves the
+saved policy as it was; an archive without a dunning policy (the source never
+saved one) leaves the saved policy unchanged. AI settings are never exported, so
+an import leaves the stored key and the model choices as they are. A property or
+any other record beside saved settings still returns 409. The admission function
+reveals only this boolean and collisions of administrator-supplied UUIDs, never
+foreign row contents.
 
 Legal document assents (`legal_document_assent`: terms and AV-Vertrag version,
 time and administrator recorded at hosted sign-up) are exported with the

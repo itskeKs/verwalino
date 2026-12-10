@@ -4,6 +4,7 @@ import io
 import json
 import tarfile
 import uuid
+from decimal import Decimal
 
 import pytest
 from pytest_bdd import given, parsers, when, then
@@ -759,6 +760,83 @@ def colleague_signs_in(world):
     world.anonymous.cookies.clear()
     answer = world.send(world.anonymous, 'POST', '/api/auth/login', json=world.data['colleague'])
     assert answer.status_code == 200, answer.text
+
+
+def dunning_policy(first, second, third, interest):
+    """Mahneinstellungen as entered: the fees of levels 1, 2 and 3 in euros and whether default interest is charged."""
+    return {'fee_level_1': first, 'fee_level_2': second, 'fee_level_3': third,
+            'default_interest_enabled': {'with': True, 'without': False}[interest]}
+
+
+def as_import_administrator(world, target, method, path, **kwargs):
+    async def call():
+        async with api_client(target) as api:
+            return await api.request(method, path, **kwargs)
+    return world.run(call())
+
+
+@given(parsers.parse('a separate organization has rental records and the Mahneinstellungen {first}, {second} and {third} '
+                     '{interest} default interest for export'))
+def export_organization_with_dunning_policy(world, rent_world, export_client, first, second, third, interest):
+    world.actor = export_client
+    world.data["export_source"] = rent_world
+    answer = world.act("PUT", "/api/dunning/settings", json=dunning_policy(first, second, third, interest))
+    assert answer.status_code == 200, world.describe_response()
+
+
+@when(parsers.parse('the administrator of the empty organization saves the Mahneinstellungen {first}, {second} and {third} '
+                    '{interest} default interest'))
+def empty_organization_saves_dunning_policy(world, empty_import_organization, first, second, third, interest):
+    answer = as_import_administrator(world, empty_import_organization, 'PUT', '/api/dunning/settings',
+                                     json=dunning_policy(first, second, third, interest))
+    assert answer.status_code == 200, answer.text
+
+
+@when('the administrator of the empty organization saves an AI key with the provider confirmation')
+def empty_organization_saves_ai_key(world, empty_import_organization):
+    path = f"/api/organizations/{empty_import_organization['org']}/ai-settings"
+    answer = as_import_administrator(world, empty_import_organization, 'PUT', path, json={
+        'provider': 'openai', 'api_key': 'synthetic-ai-settings-key', 'model': 'gpt-5.6-luna',
+        'import_enabled': True, 'confirmation': True})
+    assert answer.status_code == 200 and answer.json()['key_set'] is True, answer.text
+    world.data['import_target_ai_path'] = path
+
+
+@when(parsers.parse('the administrator of the empty organization creates the property "{name}"'))
+def empty_organization_creates_property(world, empty_import_organization, name):
+    answer = as_import_administrator(world, empty_import_organization, 'POST', '/api/properties',
+                                     json={'name': name, 'management_type': 'WEG'})
+    assert answer.status_code == 201, answer.text
+
+
+@then('the import succeeds')
+def import_succeeds(world):
+    answer = world.data['refused_import']
+    assert answer.status_code == 200, answer.text
+
+
+@then(parsers.parse('the import is refused with "{message}"'))
+def import_refused_with(world, message):
+    answer = world.data['refused_import']
+    assert (answer.status_code, answer.json()['detail']) == (409, message), answer.text
+
+
+@then(parsers.parse('the Mahneinstellungen of the importing organization show {first}, {second} and {third} '
+                    '{interest} default interest'))
+def importing_organization_dunning_policy(world, first, second, third, interest):
+    answer = as_import_administrator(world, world.data['import_target'], 'GET', '/api/dunning/settings')
+    assert answer.status_code == 200, answer.text
+    shown = answer.json()
+    assert {'fee_level_1': f"{Decimal(shown['fee_level_1']):.2f}", 'fee_level_2': f"{Decimal(shown['fee_level_2']):.2f}",
+            'fee_level_3': f"{Decimal(shown['fee_level_3']):.2f}",
+            'default_interest_enabled': shown['default_interest_enabled']} == dunning_policy(first, second, third, interest)
+
+
+@then('the AI settings of the importing organization still say that a key is stored')
+def importing_organization_keeps_ai_key(world):
+    answer = as_import_administrator(world, world.data['import_target'], 'GET', world.data['import_target_ai_path'])
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()['key_set'], answer.json()['model']) == (True, 'gpt-5.6-luna')
 
 
 @when('the administrator inspects the import refusal in the browser')

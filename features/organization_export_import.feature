@@ -142,6 +142,26 @@ Feature: Organization export import
     And the archive is imported into an empty organization
     Then the imported organization lists the Laufendes Konto "Hauskonto" with the IBAN "DE89370400440532013000"
 
+  Scenario: Mahneinstellungen and an AI key saved before an import do not block it
+    Given a separate organization has rental records and the Mahneinstellungen 0.00, 5.00 and 6.00 without default interest for export
+    When its administrator downloads the organization archive
+    And the administrator of the empty organization saves the Mahneinstellungen 0.00, 3.00 and 4.00 with default interest
+    And the administrator of the empty organization saves an AI key with the provider confirmation
+    And the administrator of the empty organization imports the archive
+    Then the import succeeds
+    And the Mahneinstellungen of the importing organization show 0.00, 5.00 and 6.00 without default interest
+    And the AI settings of the importing organization still say that a key is stored
+
+  Scenario: Saved settings beside a property still make an organization non-empty
+    Given a separate organization has rental records and the Mahneinstellungen 0.00, 5.00 and 6.00 without default interest for export
+    When its administrator downloads the organization archive
+    And the administrator of the empty organization saves the Mahneinstellungen 0.00, 3.00 and 4.00 with default interest
+    And the administrator of the empty organization saves an AI key with the provider confirmation
+    And the administrator of the empty organization creates the property "Lindenhof"
+    And the administrator of the empty organization imports the archive
+    Then the import is refused with "Daten können nur in eine leere Organisation importiert werden."
+    And the Mahneinstellungen of the importing organization show 0.00, 3.00 and 4.00 with default interest
+
   @browser
   Scenario: Import refusals keep technical identifiers in a disclosure
     Given a separate organization has rental records and an original for export
