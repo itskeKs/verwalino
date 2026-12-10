@@ -47,6 +47,21 @@ artifacts. Operators must also invoke `python -m app.organization_export cleanup
 regularly, including when no new exports are requested. The command opens no
 database and never removes original documents. Audit events remain append-only.
 
+While an export runs, its archive grows in `<export UUID>.pending` in the same
+directory; the audit commit renames it to `.tar.gz`, and a failed export removes
+it. A process that is killed during the build (out of memory, a deploy's SIGKILL,
+a power cut) cannot, so a partial `.pending` can stay behind. It holds exported
+organization data, including personal data, in the same private permissions as a
+published artifact, and it is never served: only `<export UUID>.tar.gz` is
+downloadable. The 24-hour sweep removes it like an expired artifact, once its last
+write is more than 24 hours old: when any export starts (creation sweeps the
+directories of all organizations) or when the operator runs
+`python -m app.organization_export cleanup`; the erasure of its organization
+removes it as well. Until one of these runs it stays on the document volume. To
+remove it at once, in the app container and while no export is running (an
+export in progress keeps writing its `.pending`):
+`find "$HV_DOCUMENT_STORAGE_ROOT/.organization-exports" -name '*.pending' -mmin +15 -delete`.
+
 ## Version-two format (version one remains importable)
 
 The archive contains only regular files. It preserves no host paths, filesystem
@@ -127,7 +142,9 @@ export there (#1107). Each original is checked against its checksum through a
 copy that stays in memory up to 8 MiB and spills beyond that into an unnamed
 file in the same export directory. An export therefore holds at most one 8 MiB
 copy in memory besides the metadata rows, writes nothing to `/tmp`, and needs
-room on the document volume for the archive plus its largest original.
+room on the document volume for two archives plus its largest original at the
+peak: the previous export, if one from the last 24 hours exists, is removed only
+after the new one is committed.
 Downloads stream in 64 KiB chunks. A creation that fails anyway answers 500 with
 „Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut.
 Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den
