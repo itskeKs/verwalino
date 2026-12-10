@@ -27,23 +27,27 @@
 > walkthrough of every screen and process follows once the open issues are fixed.
 
 Verwalino is a property-management web app for rental management, homeowners'
-associations (WEG), and individual unit management (SEV). It is intended for small
-and mid-size property managers and private landlords in Germany. The UI is German.
-One Docker image supports self-hosting; a free hosted offering with an isolated
-organization per company is [planned](docs/roadmap.md).
+associations (WEG), and individual unit management (SEV). It is intended for property
+managers and landlords in Germany. The UI is German. One Docker image runs two ways:
+self-hosted by anyone ([Quick start](#quick-start)), and as a free hosted service run
+by fogu UG (haftungsbeschränkt), where every property-management company gets its own
+isolated organization. Public registration for the hosted service is not open yet
+([roadmap](docs/roadmap.md)).
 
 | Dashboard | Property list |
 | --- | --- |
-| ![Dashboard with rent figures and due tasks](docs/assets/design/dashboard-desktop.png) | ![Property list](docs/assets/design/list-objekte-desktop.png) |
+| ![Dashboard with due tasks, the property inventory, deadlines and rent figures](docs/assets/design/themes-klar-dashboard-1280.png) | ![Property list with search and import buttons](docs/assets/design/themes-klar-properties-1280.png) |
 
-Screenshots show demo data.
+Screenshots show synthetic demo data in the Klar design.
 
 ## Features
 
-- **Access and organization:** login, user administration, admin/clerk/read-only
-  roles, password changes and session revocation, personal Klar/Warm design
-  settings, management mandates, and a
-  dashboard with deadlines, due tasks, and monthly rent figures.
+- **Access and organization:** login with a second factor (TOTP; optional when
+  self-hosted), user administration with invitations and password recovery by e-mail
+  (both need SMTP), admin/clerk/read-only roles, password changes and session revocation,
+  personal Klar/Warm design settings, management mandates, export, import and deletion
+  of an organization, and a dashboard with deadlines, due tasks, and monthly rent
+  figures.
 - **Properties and units:** rental, WEG, SEV, and mixed properties; unit areas and
   co-ownership shares (MEA); meters and readings; CSV master-data import;
   AI-assisted declaration-of-division import and property knowledge with sources
@@ -51,34 +55,42 @@ Screenshots show demo data.
   configures a provider; browsing and search of approved knowledge need no model; see
   [AI features](#ai-features)).
 - **People and tenancies:** contacts, tenant and owner profiles, vendors, leases,
-  tenant and owner changes, and effective-date rent history with graduated
-  (Staffelmiete) and index-linked rent (Indexmiete).
+  tenant and owner changes, lease contracts and move-in/out protocols, and
+  effective-date rent history with graduated (Staffelmiete) and index-linked rent
+  (Indexmiete).
 - **Tenant ledger, bank and payments:** day-accurate expected charges, tenant
   ledgers and the Hausgeld account of each WEG unit, payment booking and reversal, CSV/CAMT bank-file import with
   previews, match suggestions and split booking, and SEPA monthly rent files.
 - **Vouchers and costs:** cost entry and confirmation, BetrKV categories, voucher
-  upload and cost adoption, e-invoice XML extraction and model-assisted reading of scanned invoices, clarification cases,
-  and GoBD immutability, reversal, and correction.
+  upload and cost adoption, e-invoice XML extraction and model-assisted reading of scanned invoices,
+  an inbox (Posteingang) with a review chain, clarification cases, and GoBD
+  immutability, reversal, and correction.
 - **Operating and heating cost statements:** calculation, finalization, PDF and
   corrections; allocation keys, pro rata and vacancy; property batch drafts,
   advance-payment proposals, and internal heating allocation or external billing.
 - **WEG:** economic plans and prior-year proposals, annual settlements and PDFs,
-  paid owner contributions (Hausgeld), asset reports, special levies, day-accurate
-  owner changes, meetings, minutes, resolution register, and invitation PDFs.
+  paid owner contributions (Hausgeld), the maintenance reserve ledger, asset reports,
+  special levies, day-accurate owner changes, meetings, minutes, resolution register,
+  and invitation PDFs.
 - **Dunning, deadlines, tasks:** three dunning levels, organization-specific fees and optional automatic default interest,
   selected draft batches, a derived deadline monitor, and tasks with follow-ups
   from property and unit pages and on the dashboard.
 - **Documents, communication, reports:** property/unit/person documents, letter
   templates and recipient PDFs, email dispatch when SMTP is configured, CSV and
-  DATEV exports, and GDPR access on screen.
+  DATEV exports, a per-property year overview with an Anlage V mapping aid (tax
+  review required), and GDPR access on screen with anonymization of expired people.
 
-Partial and missing features are listed in [Gaps](docs/feature-status.md#gaps).
-Usage notes and operational limits are linked in the documentation table below.
+Not built yet: a tenant portal, photos of properties and units, VAT on rent for
+VAT-liable units, security deposit installments and interest credits, and automatic
+bank retrieval (PSD2/FinTS). Partial and missing features are listed in
+[Gaps](docs/feature-status.md#gaps). Usage notes and operational limits are linked in
+the documentation table below.
 
 ## AI features
 
-Three features use a language model. All stay off until an organization
-administrator configures a provider in Einstellungen. There is no
+Four features use a language model: the declaration-of-division import, invoice
+reading, inbox documents and the optional property Q&A. All stay off until an
+organization administrator configures a provider in Einstellungen. There is no
 application-owned key and no automatic fallback to another provider.
 
 - **Declaration-of-division import:** upload the Teilungserklärung as PDF. A
@@ -96,6 +108,14 @@ application-owned key and no automatic fallback to another provider.
   provider for invoices; every request counts towards the monthly limit and
   an invoice shows its own usage. Nothing is posted without a person
   ([invoice extraction](docs/operations/invoice-extraction.md)).
+- **Inbox documents:** an unstructured original (a scanned PDF, a PNG or a JPEG) in
+  the Posteingang is read the same way, page by page of each document, by the
+  declaration worker with the organization's two models, and only after a provider
+  confirmation that names inbox documents. A multipage upload waits until a
+  reviewer has divided it. XRechnung and ZUGFeRD originals stay local, and
+  only a reviewer's adoption creates a cost
+  ([inbox review chain](docs/operations/inbox-review-chain.md),
+  [models for inbox documents](DEPLOY.md#inbox-documents-and-the-organizations-models)).
 - **Evidence and review:** every proposed value must quote the page it comes
   from. A quote that is not on the cited page blocks the draft, and conflicting
   readings are kept side by side. A successful run ends in `NEEDS_REVIEW`; only a human
@@ -107,8 +127,9 @@ application-owned key and no automatic fallback to another provider.
   replaced by a fixed "could not be verified" text. With no hits the model is
   not called.
 - **Providers and cost:** OpenAI, OpenAI-compatible endpoints (including
-  self-hosted) and Anthropic, with one model per organization and an encrypted
-  key. Tokens and cost are reserved before each call, with per-run caps and an
+  self-hosted) and Anthropic, with two models per organization (one reads
+  documents, one extracts information) and an encrypted key. Tokens and cost are
+  reserved before each call, with per-run caps and an
   optional monthly limit. For models without a known price the money limit is
   not enforced; token, attempt and time bounds still apply.
 - **Evals:** a deterministic offline suite runs ten synthetic and redacted
@@ -153,29 +174,34 @@ enter the token, your organization, the administrator and a password, and you ar
 signed in. There is no default password; the token expires after 24 hours, and
 `start` issues a new one. The CLI alternative is
 `bash scripts/self-host.sh admin --org "Meine Hausverwaltung" --email admin@example.org`.
-For a new server with a domain, use `bash scripts/self-host.sh init --https <domain>`
-before the first start; DNS and public TCP ports 80/443 must be ready for Caddy.
-These are the two modes today: local HTTP and HTTPS with the bundled Caddy. A mode for an installation
-behind a reverse proxy you already run is planned
-([#882](https://github.com/itskeKs/verwalino/issues/882)).
-An installation made by `install.sh` of a release up to v0.5.0 needs a fixed helper (`scripts/self-host.sh`) or a workaround before `backup`,
-`restore` and `update` work; read
-[Installations made with a release up to v0.5.0](DEPLOY.md#installations-made-with-a-release-up-to-v050)
-first.
-Back up with `bash scripts/self-host.sh backup [--out DIR]` and recover with `stop`, then
-`restore FILE [--yes]`; keep `.env.selfhost` separately
-([backup and restore](DEPLOY.md#portable-backup-and-restore)).
-Use `bash scripts/self-host.sh update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]`
-for a reviewed upgrade with a retained backup and recovery on failure
-([update and recovery](DEPLOY.md#portable-update-and-recovery)).
-If setup or startup fails, run `bash scripts/self-host.sh doctor` first; it prints German next steps and
-exits 1 on blockers ([diagnostics](DEPLOY.md#portable-troubleshooting-start-with-doctor)).
+
+- **Domain and HTTPS:** for a new server with a domain, use
+  `bash scripts/self-host.sh init --https <domain>` before the first start; DNS and
+  public TCP ports 80/443 must be ready for Caddy. These are the two modes today: local
+  HTTP and HTTPS with the bundled Caddy. A mode for an installation behind a reverse
+  proxy you already run is planned ([#882](https://github.com/itskeKs/verwalino/issues/882)).
+- **Older installations:** an installation made by `install.sh` of a release up to
+  v0.5.0 needs a fixed helper (`scripts/self-host.sh`) or a workaround before `backup`,
+  `restore` and `update` work; read
+  [Installations made with a release up to v0.5.0](DEPLOY.md#installations-made-with-a-release-up-to-v050)
+  first.
+- **Backup and restore:** `bash scripts/self-host.sh backup [--out DIR]`, and to recover
+  `stop`, then `restore FILE [--yes]`; keep `.env.selfhost` separately
+  ([backup and restore](DEPLOY.md#portable-backup-and-restore)).
+- **Update:** `bash scripts/self-host.sh update [--image REGISTRY/IMAGE@sha256:DIGEST] [--yes]`
+  is a reviewed upgrade with a retained backup and recovery on failure
+  ([update and recovery](DEPLOY.md#portable-update-and-recovery)).
+- **Trouble:** if setup or startup fails, run `bash scripts/self-host.sh doctor` first; it
+  prints German next steps and exits 1 on blockers
+  ([diagnostics](DEPLOY.md#portable-troubleshooting-start-with-doctor)).
 
 The portable stack includes the declaration worker; AI import and AI Q&A stay off until an
-organization administrator configures a provider (see [AI features](#ai-features)). It ships
-without SMTP. The declaration worker also processes invoices, with the organization's own models and only after its opt-in; manual
-voucher processing always works. An optional inbox worker (compose profile `inbox`)
-processes intake documents locally; see [DEPLOY.md](DEPLOY.md#inbox-worker) and the
+organization administrator configures a provider (see [AI features](#ai-features)). SMTP is
+off by default and optional ([outbound mail](DEPLOY.md#ausgehende-mail)). The declaration worker
+also processes invoices and unstructured inbox documents, with the organization's own models and only
+after its opt-in; manual voucher processing always works. An optional inbox worker
+(compose profile `inbox`) inspects uploaded files with a malware scan and hands them to
+review; it has no provider key. See [DEPLOY.md](DEPLOY.md#inbox-worker) and the
 [inbox review chain](docs/operations/inbox-review-chain.md). Database and documents live in named volumes:
 back up the private configuration, database, and documents together. A signed
 multi-arch image on `ghcr.io/itskeks/verwalino` is published and can be pulled without a login.
@@ -191,7 +217,9 @@ Administrators can download a redacted diagnostics bundle via **Problem melden**
 
 ### Local development
 
-`scripts/dev-local.sh` needs Poppler for the invoice and inbox workers (no Tesseract: documents are read by the organization's models); see [CONTRIBUTING.md](CONTRIBUTING.md#development-environment).
+Prerequisites: uv, Node 22, Docker (for the test database only), and Poppler for the
+workers (no Tesseract: documents are read by the organization's models); see
+[CONTRIBUTING.md](CONTRIBUTING.md#development-environment).
 
 Install both dependency sets:
 
@@ -207,25 +235,30 @@ docker compose -f infra/docker-compose.declaration-test.yml up -d
 scripts/dev-local.sh
 ```
 
-The launcher starts the API, UI, and invoice worker. Stop it before running tests,
-which reset the shared test database:
+The launcher starts the API (`:18000`), the UI (`:13000`), the invoice worker, the
+declaration worker and, when its health check passes, the inbox worker. Stop it before
+running tests, which reset the shared test database. `make help` lists the targets:
 
 ```bash
+make lint
 make test
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md#development-environment) for prerequisites,
-ports, PDF tools, test environment, and contribution checks.
+`make test` is the whole suite before a merge; while iterating, run single files as
+described in [Running the tests](CONTRIBUTING.md#running-the-tests). See
+[CONTRIBUTING.md](CONTRIBUTING.md#development-environment) for prerequisites, ports, PDF
+tools, test environment, and contribution checks.
 
 Request IDs correlate error displays, response headers and logs; optional scrubbed
 error tracking is [off by default](DEPLOY.md#request-ids-and-optional-error-tracking).
 
 ## Status and roadmap
 
-The MVP for in-house use is complete; this release targets migration `0148`.
-The hosted instance is being set up on the hosted server (#6), using the portable
-installer and the [hosted deploy workflow](DEPLOY.md#hosted-server).
-Next: self-hosting ready → scenario evals → hosted offering → domain gaps.
+The MVP for in-house use is complete. The hosted service runs on the hosted server, using the
+portable installer and the [hosted deploy workflow](DEPLOY.md#hosted-server); public
+registration is not open, and the legal obligations for a public launch are tracked in
+[#26](https://github.com/itskeKs/verwalino/issues/26). Open work is picked by tier label:
+`tier:1` launch blockers, `tier:2` before launch, `tier:3` after launch.
 See the [roadmap](docs/roadmap.md), [feature status](docs/feature-status.md), and
 [open domain questions](https://github.com/itskeKs/verwalino/issues?q=is%3Aissue%20is%3Aopen%20label%3Aquestion).
 
@@ -251,11 +284,21 @@ See the [roadmap](docs/roadmap.md), [feature status](docs/feature-status.md), an
 
 The whole map is [docs/README.md](docs/README.md).
 
+## Getting help
+
+- **A self-hosted installation does not start or behave:** run
+  `bash scripts/self-host.sh doctor`, then `bash scripts/self-host.sh diagnose` (or
+  **Problem melden** in **Benutzer**, administrators only) for a redacted diagnostics bundle
+  to attach to an issue by hand ([diagnostics](DEPLOY.md#diagnostics-and-reporting-a-problem)).
+- **A bug, a question or a missing feature:** search the
+  [issues](https://github.com/itskeKs/verwalino/issues), then open one.
+- **A vulnerability:** do not open an issue; use the private route in [SECURITY.md](SECURITY.md).
+
 ## Contributing
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md), then use
-the [issue templates](.github/ISSUE_TEMPLATE/). Report vulnerabilities according to
-[SECURITY.md](SECURITY.md).
+the [issue templates](.github/ISSUE_TEMPLATE/). Work comes from issues written as
+specs; one issue is one pull request.
 
 ## License
 
