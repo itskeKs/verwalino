@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import tarfile
 import tempfile
 import uuid
@@ -39,13 +40,55 @@ def export_store():
     return LocalFsDocumentStore(store._root / ".organization-exports")
 
 
-def cleanup_expired_exports(*, now=None):
-    """Expiry applies to bytes too; only this dedicated artifact root is used."""
-    store = export_store()
-    deadline = ((now or datetime.now(timezone.utc)) - EXPORT_LIFETIME).timestamp()
-    if not store._root.exists():
+def import_store():
+    """The private tree the import extracts an archive into (#1333): on the documents volume beside the export
+    artifacts, never in `/tmp`, so that an original moves into the store by rename. One run directory per import,
+    `<organization UUID>/<run UUID>/`, which the import removes after every outcome."""
+    store = get_store()
+    if not isinstance(store, LocalFsDocumentStore):
+        raise RuntimeError("The organization import extracts its archive on the local document store")
+    return LocalFsDocumentStore(store._root / ".organization-imports")
+
+
+def remove_import_remnants(deadline):
+    """Run directories of imports whose process was killed before its cleanup, last changed before `deadline`.
+
+    They hold extracted organization data, including personal data, and no process owns them any more."""
+    root = import_store()._root
+    if root.is_symlink() or not root.is_dir():
         return 0
     removed = 0
+    for organization in root.iterdir():
+        if organization.is_symlink() or not organization.is_dir() or not is_uuid(organization.name):
+            continue
+        try:
+            # A running import removes its own run directory, and the organization's with its last run, at any moment.
+            runs = [run for run in organization.iterdir() if not run.is_symlink() and run.is_dir() and is_uuid(run.name)
+                    and run.stat().st_mtime <= deadline]
+        except FileNotFoundError:
+            continue
+        for run in runs:
+            shutil.rmtree(run, ignore_errors=True)
+            removed += not run.exists()
+    return removed
+
+
+def is_uuid(name):
+    try:
+        uuid.UUID(name)
+    except ValueError:
+        return False
+    return True
+
+
+def cleanup_expired_exports(*, now=None):
+    """Expiry applies to bytes too; only this dedicated artifact root is used. The run directories of killed imports
+    expire with them (`remove_import_remnants`)."""
+    store = export_store()
+    deadline = ((now or datetime.now(timezone.utc)) - EXPORT_LIFETIME).timestamp()
+    removed = remove_import_remnants(deadline)
+    if not store._root.exists():
+        return removed
     for directory in store._root.iterdir():
         if directory.is_symlink() or not directory.is_dir():
             continue

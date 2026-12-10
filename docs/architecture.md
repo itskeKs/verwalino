@@ -1979,7 +1979,10 @@ compares all old data/security objects and byte-identical issued PDFs.
 archive, separate from PostgreSQL backup/restore. Version 2 adds durable source
 identities; version 1 remains importable. Export remains within administrator
 RLS. Import validates hashes, schema ancestry and dependencies before inserting
-into an empty tenant in one transaction. Admission exposes only emptiness and
+into an empty tenant in one transaction. It extracts the archive into a private run
+directory on the documents volume, never into `/tmp`, moves each original into the
+store by rename, so that no original passes through memory, and orders the rows in
+time linear in their number (#1333). Admission exposes only emptiness and
 supplied-ID collisions; it does not export or restore private provenance.
 Ordinary RLS and native original-registration validation remain authoritative.
 
