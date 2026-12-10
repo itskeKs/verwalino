@@ -38,20 +38,21 @@ MAX_ROWS = 20_000
 MAX_JSON_ROW_BYTES = 2 * 1024**2
 MAX_DECODED_METADATA_BYTES = 64 * 1024**2
 # Entities the archive carries but the import never writes; docs/operations/organization-export.md
-# says why for each. The first two are evidence this installation collected itself. The other two
-# are retry records whose insert policy binds them to the acting user: the archived actor is an
-# inactive placeholder after the import, and the importing administrator did not make the request.
-NOT_RESTORED_ENTITIES = frozenset({
-    'legal_document_assent', 'organization_ai_confirmation', 'property_creation_receipt', 'master_import_batch'})
+# says why: both are evidence this installation collected itself.
+NOT_RESTORED_ENTITIES = frozenset({'legal_document_assent', 'organization_ai_confirmation'})
 # Rows whose insert guard binds an actor column to the signed-in user, although another user made the row. The archived
 # actor stays (ADR 0016): the insert of that one row names the row and its actor in a transaction-local setting, which only
 # the guard of that table reads, and the setting is reset right after the insert. Table: (setting, actor column, (row
-# column, key) naming the row). A test fails when a setting name appears in any other file under `backend/app`.
+# column, key) naming the row). A creation receipt and a CSV import batch have no `id`: their actor and request key are
+# their primary key in the organization, so the request key names the row. A test fails when a setting name appears in any
+# other file under `backend/app`.
 ARCHIVED_ACTOR_MARKERS = {
     'dunning_scope_context': ('app.organization_import_dunning_context', 'created_by', ('dunning_notice_id', 'notice_id')),
     'accounting_scope_binding': ('app.organization_import_scope_binding', 'reviewed_by', ('id', 'binding_id')),
     'person_data_domain': ('app.organization_import_person_data_domain', 'created_by', ('id', 'domain_id')),
     'person_data_grant': ('app.organization_import_person_data_grant', 'granted_by', ('id', 'grant_id')),
+    'property_creation_receipt': ('app.organization_import_property_creation_receipt', 'actor_user_id', ('request_key', 'request_key')),
+    'master_import_batch': ('app.organization_import_master_import_batch', 'actor_user_id', ('request_key', 'request_key')),
 }
 # A grant is restored as the archive has it (ADR 0016): besides its grantor the setting names its grantee, and every grant
 # is named, because a grant by the importing administrator may still be a grant to a placeholder, revoked, or expired.
@@ -587,8 +588,7 @@ async def import_organization(db, auth, source):
                     # Exported for the customer's own portability, but never
                     # imported: an assent or provider confirmation is evidence
                     # this installation collected, and an archive must not be
-                    # able to plant it; a creation receipt or CSV batch is a
-                    # retry record of the archived actor, not of the importer.
+                    # able to plant it.
                     # docs/operations/organization-export.md documents this.
                     continue
                 if name == 'user' and row['id'] in reused_users:
@@ -780,11 +780,12 @@ async def import_organization(db, auth, source):
                         previous_scope = await db.scalar(text("SELECT current_setting('app.current_scope_id',true)"))
                         await db.execute(text("SELECT set_config('app.current_scope_id',:scope,true)"),
                             {'scope': row[scope_column]})
-                    # A context another user prepared, a binding another user reviewed, and a contact data domain or
-                    # grant another user made keep their archived actor (ADR 0016): `protect_dunning_context`,
-                    # `scope_insert` and `protect_person_data_setup` accept it only for an inactive placeholder of this
-                    # organization that the marker names together with this row. A contact data grant also keeps its
-                    # grantee, its revocation and the time it was made, which the marker of that row opens.
+                    # A context another user prepared, a binding another user reviewed, a contact data domain or grant
+                    # another user made, and a creation receipt or CSV import batch of another user's request keep their
+                    # archived actor (ADR 0016): `protect_dunning_context`, `scope_insert`, `protect_person_data_setup`,
+                    # `property_creation_insert` and `master_import_insert` accept it only for an inactive placeholder of
+                    # this organization that the marker names together with this row. A contact data grant also keeps
+                    # its grantee, its revocation and the time it was made, which the marker of that row opens.
                     marker = archived_actor_marker(name, row, auth.user_id)
                     if marker:
                         await db.execute(text('SELECT set_config(:setting,:marker,true)'),

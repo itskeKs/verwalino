@@ -34,7 +34,11 @@ refused with `IMPORT_INTEGRITY_REFUSAL` for entity `task`.
    stays in the archive file and in the source organization while that exists; the import
    receipt maps each new row to its source row.
 4. A row that only records a request (retry records nobody reads) is not written with the
-   importer as actor but left out of the import (`NOT_RESTORED_ENTITIES`, #689).
+   importer as actor but left out of the import (`NOT_RESTORED_ENTITIES`, #689). The two such
+   rows, the property creation receipt and the CSV master-data import batch, also keep the
+   deletion refusal of the records they name, so the export carries them whoever made them and
+   the import restores them with their archived actor since #750
+   ([ADR 0016](0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 
 ## Consequences
 
@@ -53,8 +57,9 @@ decide them.
   about that act; whether the importer may stand there, or another way is needed, is that
   issue's decision. [ADR 0016](0016-import-names-the-restored-dunning-context-for-its-preparer.md)
   decides it for the preparer of a dunning context (#694), the reviewer of a scope binding (#716)
-  and the creator of a contact data domain and the grantor of its grants (#817): the archived
-  preparer, reviewer, creator or grantor stays.
+  and the creator of a contact data domain and the grantor of its grants (#817), and the actor
+  of a property creation receipt and of a CSV master-data import batch (#750): the archived
+  preparer, reviewer, creator, grantor or actor stays.
 - One acting user must satisfy every rule on the row and on its chain. A rule that needs two
   different users (for example a preparer and a separate approver) cannot be met by writing
   the importer into both columns.

@@ -87,6 +87,30 @@ def export_organization_with_form_property(world, rent_world, export_client):
     world.data["form_property"], world.data["form_payment"] = prop, payment.json()["id"]
 
 
+@given("a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export")
+def export_organization_with_creation_receipts(world, rent_world, export_client):
+    receipted_records(world, rent_world, export_client, export_client)
+
+
+@given("a separate organization has a property from the property form and a property, a unit and a contact from the CSV import that its clerk made for export")
+def export_organization_with_clerk_receipts(world, rent_world, export_client):
+    clerk = api_client(rent_world, "clerk")
+    try:
+        receipted_records(world, rent_world, export_client, clerk)
+    finally:
+        world.run(clerk.aclose())
+
+
+def receipted_records(world, rent_world, export_client, creator):
+    from tests.test_creation_receipt_restore import made_in_the_form_and_by_csv
+    world.actor = export_client
+    world.data["export_source"] = rent_world
+    made = world.run(made_in_the_form_and_by_csv(creator, rent_world))
+    # The records a receipt names: the form keeps one per property, the CSV import one batch for all it made.
+    world.data["receipted"] = {label: made[label] for label in (
+        "form property", "CSV property without unit", "CSV unit", "CSV person")}
+
+
 @given("a separate organization has a rent payment that a clerk booked on a scope-classified bank account for export")
 def export_organization_with_clerk_payment(world, rent_world, export_client):
     from tests.bdd.steps.browser_setup import create
@@ -421,6 +445,39 @@ def restored_binding_names_the_clerk(world):
             await engine.dispose()
     row = world.run(reviewer())
     assert tuple(row) == (clerk, False, '!') and clerk != str(world.data['import_target']['admin'])
+
+
+@then(parsers.parse('deleting the form property and the CSV property, unit and contact in the imported organization is refused with "{message}"'))
+def restored_records_refuse_deletion(world, message):
+    from tests.test_creation_receipt_restore import delete_answers
+    async def answers():
+        async with api_client(world.data['import_target']) as target:
+            return await delete_answers(target, world.data['receipted'], world.data['import_result']['id_map'])
+    assert world.run(answers()) == {label: (409, message) for label in world.data['receipted']}
+
+
+@then("the restored receipts name the archived administrator's account, which cannot sign in, as their actor")
+def restored_receipts_name_the_archived_administrator(world):
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from tests.conftest import MIGRATOR_URL
+    archived = world.data['import_result']['id_map']['user'][str(world.data['export_source']['admin'])]
+    async def actors():
+        engine = create_async_engine(MIGRATOR_URL)
+        try:
+            async with engine.connect() as connection:
+                return (await connection.execute(text(
+                    'SELECT r.actor_user_id::text,u.is_active,u.password_hash FROM property_creation_receipt r '
+                    'JOIN "user" u ON u.organization_id=r.organization_id AND u.id=r.actor_user_id WHERE r.organization_id=:org '
+                    'UNION ALL SELECT b.actor_user_id::text,u.is_active,u.password_hash FROM master_import_batch b '
+                    'JOIN "user" u ON u.organization_id=b.organization_id AND u.id=b.actor_user_id WHERE b.organization_id=:org'),
+                    {'org': world.data['import_target']['org']})).all()
+        finally:
+            await engine.dispose()
+    rows = world.run(actors())
+    # The form property, the two CSV properties and the CSV batch.
+    assert [tuple(row) for row in rows] == [(archived, False, '!')] * 4
+    assert archived != str(world.data['import_target']['admin'])
 
 
 @then('the imported property list shows the form property and its payment of 700.00 on 15.03.2026')
