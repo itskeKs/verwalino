@@ -75,8 +75,9 @@ statements of the reserve froze, never from the statements in force at the momen
 `app.engine.payment_record.build_payment_record`). Owner decisions: a Storno counts in the year of its booking day in
 Europe/Berlin (#916, 2026-11-30); a booking after the root of its period was finalized is credited once by the first later
 period without a finalized statement (#1002, option (a)); a statement of an engine before m4.19.0 is closed and read, never
-repaired, except a Storno an older engine did not take back and a late booking no older statement credited, and anything
-m4.19.0 cannot compute exactly refuses and names the older year to correct (2026-12-02, 2026-12-03).
+repaired, except a Storno an older engine did not take back, a late booking no older statement credited and a payment an older
+year counted without crediting its owner (the third, 2026-12-10, below), and anything m4.19.0 cannot compute exactly refuses and
+names the older year to correct (2026-12-02, 2026-12-03).
 
 - **Facts, read without any amount.** A finalized statement counts a movement when its frozen record holds it (m4.18.0 and
   later); older: the movement was booked before its `finalized_at` and its engine dates it in its period: by the value date
@@ -87,17 +88,18 @@ m4.19.0 cannot compute exactly refuses and names the older year to correct (2026
   month past its end, or booked after its finalization). Without the key a statement counts by value date alone, whatever the
   period before holds. A root before m4.10.0 has no levy block: it counts (closes) every Sonderzahlung dated in its period
   whenever booked and credits none. An assigned-month year credits only the owners its roster froze (`paid_advances`): it
-  closes the payment of an owner it does not list without crediting it, so a take-back (target) and the leaving-out of a
-  transition year (it holds that owner's payments whole) ask whether the year *credited* the payment, never only whether it
-  counted it (review round 2 of #1145; the issue's rules 2 and 4 read "counts" there). A transition year carries a Sonderzahlung of the year before as it carries a payment, also
+  closes the payment of an owner it does not list without crediting it, so a take-back (target), the leaving-out of a
+  transition year (it holds that owner's payments whole) and the late step (the next sentence's target rule, #1164) ask whether
+  the year *credited* the payment, never only whether it counted it (review round 2 of #1145; the issue's rules 2 and 4 read
+  "counts" there). A transition year carries a Sonderzahlung of the year before as it carries a payment, also
   after a year without levy block: `payment_transition.net_received_in_period` does not gate what it catches up on the levy
   block, and the facts follow the code that froze the statements (the design text names `payment_record.py:205`, which gates
   only what is left out).
 - **Target.** A payment lands in the period of its value date; the Storno of a payment that a finalized statement credited,
   and whose period's standing statement still credits it, in the period of its Berlin booking day, else where its payment
   lands. If the root of that period is finalized and does not close the movement (an assigned-month year counts a payment
-  assigned to months past its end only in part), it lands in the first later period whose root closes it or that has no
-  finalized statement. A statement counts a movement when its period is the target, when a finalized m4.19.0 member of its
+  assigned to months past its end only in part, and credits nothing of a payment of an owner its roster does not name, #1164),
+  it lands in the first later period whose root closes it or that has no finalized statement. A statement counts a movement when its period is the target, when a finalized m4.19.0 member of its
   chain holds it (a correction never drops a credit), or when an older member counts it by facts and another chain relied on
   that (a standing statement of another period counted the movement in its own period after that member was finalized).
 - **Cash.** `cash = s - Σ` of what the standing statements of the other chains of the reserve hold of the movement; the
@@ -222,9 +224,10 @@ digest, PDF or API response changes, and a record of m4.18.0 that froze no `out`
 The Rücklagenbuch of a statement is computed from its payment record. Engine `m4.19.0`; no migration, no table and no new
 `settlement_line.line_type`. The payload keeps its shape: the rows of `reserve_ledger.entries` gain the key `movement_id` and the
 values `PINNED`, `COUNTER` and `KEPT` of `correction`, and `reserve_ledger` gains `opening_corrections`; the organization import
-remaps `movement_id` with every other id. A statement of an older engine is read and never rewritten (ADR 0003); the only
-repairs are the two the owner decided (2026-12-02, 2026-12-03, 2026-12-06): the take-back of a Storno an older engine did not
-make, and the credit of a late booking no older statement credited, each with the counter-entry of the older statement's row.
+remaps `movement_id` with every other id. A statement of an older engine is read and never rewritten (ADR 0003); the repairs
+of the ledger are the two the owner decided (2026-12-02, 2026-12-03, 2026-12-06): the take-back of a Storno an older engine did not
+make, and the credit of a late booking no older statement credited, each with the counter-entry of the older statement's row (the
+third repair, of 2026-12-10, #1164, is the amendment of that day).
 
 - **One function.** `app.engine.reserve_ledger.record_ledger` takes the record of the statement (`PaymentRecord`: its entries, the
   `pinned` movements, the owners `in_full`, the `counters` and `kept` rows, the `holders` of older statements, the movements it
@@ -477,3 +480,55 @@ inside the digest, and the organization import remaps their ids with every other
   nothing is recalculated.
 - **Who reads it.** Not the placement: like `credited_by` and `closed_by`, `charged_by` is written by `entries_payload` and not read back
   from an older statement (`_entries`).
+
+## Amendment 2026-12-10: a payment of an owner the year before did not list (#1164; #1002, #916)
+
+A statement of an engine before m4.12.0 that froze a roster (`paid_advances`) credits only the owners of that roster
+(`Statement.credits`): m4.4.0 to m4.11.x by the assigned month, and just as m4.3.x and before, whose paid figure could be typed in,
+and a statement of an unknown engine version, which is read as the oldest. It still counts and closes the payment of any other
+owner that was booked before it was finalized, for example a buyer who holds the unit from the next year and paid on 20.12.2025: the
+late step asked only whether the statement *counted* the payment, so the payment landed in 2025, which credited it to nobody, and no
+later statement carried it (Σ 0,00 € over all statements against the bank's 600,00 €).
+`exactly_once` did not see it: it checks the movements an m4.19.0 statement holds, and none held this one. No migration, no table,
+no new refusal code, and the engine version stays `m4.19.0` (no release tag carries it yet, the release rule of #916).
+
+- **Decision: carried, not refused; the third automatic repair of older data.** Owner decision of 2026-12-10 on #1164: carry, not
+  refuse. A payment of an owner whom an older finalized statement (an engine before m4.12.0) counted but did not list is credited
+  once by the first later period without a finalized statement, named with the year that closed it, with no action by the manager.
+  The lean rule of 2026-12-02 repairs older data in two cases (the take-back of a Storno an older engine did not make, #916, and the
+  credit of a late booking no older statement credited, #1002); this is the third, and the older statement stays as it is.
+  `Placement.closes` (the late step) asks the question the take-back test asks (`credited_before`, `Statement.credits`): a statement
+  that counted a movement without crediting its owner holds nothing of it, so it does not close it.
+  The movement lands in the first later period whose root closes it or that has no finalized statement, exactly like a payment booked
+  after its year was finalized (#1002): `carried`, once, and its line names the root of the year it was counted in
+  (`Placement.late_root`, #1122): 2026 shows 600,00 € and „Hausgeld, Zahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025
+  bereits abgeschlossen): 600,00 €“, 2025 and every correction of it hold nothing of the payment (the history below is the exception).
+  Where the next year is finalized already and did not count it (a transition year leaves what the year before closed to that year, a
+  year of this engine finalized before this amendment holds no entry of it), the first period after it without a finalized statement
+  carries it: the cash of an entry is `s` less what the standing statements hold, so a correction that already holds the payment (a
+  record of this engine finalized before this amendment) makes the later statement's cash 0,00 and nothing is counted twice. The same holds for a
+  refund to such an owner (an outgoing payment: negative, named like any late refund, #1260) and for a Rücklagenanteil and a
+  Sonderzahlung of a year with a levy block (m4.10.0 and later), whose cash and parts are the late ones of #1119.
+- **A history finalized before this amendment.** 2025 finalized by an old engine without the owner (m4.10.0, Anna only), and 2026
+  finalized by m4.19.0 under the rule of `main` before this amendment, which held no entry of his payment (a staging instance, for
+  example): no standing statement holds the 600,00 €. After this amendment the draft of the correction of 2025 (it keeps what its
+  root counted where a later statement relied on it, `Placement.relied`: `received`, 600,00 €) and the draft of 2027 (`carried`,
+  naming 2025) *both* show it. Whichever is finalized first keeps
+  it, and the other then shows 0,00 € (its entry is gone), so the standing statements hold the 600,00 € once and `exactly_once` finds
+  nothing in either order; until one of them is finalized a reader sees the amount in both drafts. The unit test
+  `test_a_payment_no_standing_statement_holds_is_shown_by_two_drafts_and_kept_by_the_one_finalized_first` builds this history in both
+  orders; it fails when both keep the amount.
+- **The same question at the other site.** A later period's older assigned-month statement that counts a payment dated in an earlier
+  period with no finalized root (a December prepayment of 20.12.2025 assigned to January 2026, counted by 2026 before 2025 was
+  finalized) holds it ("closed there") only where it credited its owner; where its roster does not name him the payment lands in its
+  own period, 2025 (row 4v-early). Both sites ask `Placement.uncredited`.
+- **Not changed.** An owner the roster names, also with 0,00, and a statement that froze no roster (`paid` unknown) credit what they
+  count, so they close it as before; a statement of m4.12.0 or later names every payer; a year before m4.10.0 has no levy block, credits
+  no Sonderzahlung of anyone and closes them all, also those of an owner off its roster (rows C5 and 4v-nolevy). A refusal where carrying cannot be done exactly stays what it was (R1
+  parts and ledger, #1119, #1120), naming the older year.
+- **The Storno of such a payment** is no take-back (no statement credited it): it lands where the payment does and the pair nets
+  there, 0,00 € for the owner. That is the one visible change of a documented case: rows 4u, 4u-new and 4u-part of the guard table
+  moved the netting from the correction of 2025 to the first later period without a finalized statement; the bank's money
+  (600,00 € in, 600,00 € out) and the owner's figure (0,00 €) are the same.
+- **A finalized statement is never rewritten.** `closes` reads only the frozen facts of older statements (their roster, their record),
+  so no payload, digest, page, API answer or PDF of a finalized statement changes.

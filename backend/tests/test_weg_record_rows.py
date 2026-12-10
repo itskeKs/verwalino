@@ -60,10 +60,11 @@ def chronological(events):
     return [event for _, event in sorted(keyed, key=lambda item: item[0])]
 
 
-def invariants(world) -> list[str]:
+def invariants(world, settled=None) -> list[str]:
     """`exactly_once` over the standing statements of the world, its parts half and the oracle included (#1119): what the new
     engine wrote is held once, a reversed pair nets in paid, levy and out, every share is paid within its amount and the split of
-    every statement of the new engine is what the rule gives over its record."""
+    every statement of the new engine is what the rule gives over its record. `settled` (the ids of movements) checks those
+    movements too, which no statement of the new engine need hold yet: a payment that no statement credits is found only so (#1164)."""
     from app.engine.payment_placement import Placement
     from app.engine.payment_record import exactly_once, reproduce_record, unreproduced_fields
 
@@ -73,7 +74,7 @@ def invariants(world) -> list[str]:
     reader = Placement(rows, members, (standing[0].period_start, standing[0].period_end), None, reproduce=reproduce_record,
                        unreproduced=unreproduced_fields, lam=world.lam_map())
     holdings = lambda x: x.cash_of if x.has_record else reader.holdings(x)[0]  # noqa: E731
-    return exactly_once(rows, standing, holdings=holdings, reader=reader)
+    return exactly_once(rows, standing, settled=settled, holdings=holdings, reader=reader)
 
 
 def replay(world, event) -> None:
@@ -243,6 +244,8 @@ def parts_of(show, name, kind, cash):
 def test_the_guard_row_on_the_in_memory_property(row):
     world = play(row)
     check(world, row.shows)
+    if row.once:
+        assert invariants(world, settled={world.rows[name].id for name in row.once}) == [], row.once
     stages = way_out_stages(row)
     for number, (year, code, named, *reason) in enumerate(row.refuses):
         from app.engine.payment_placement import RecordRefusal
@@ -295,10 +298,12 @@ async def _plan(api, w, year, amount, reserve="0.00"):
     return plan
 
 
-def load_older(run, fixture, anna, payments):
+def load_older(run, fixture, anna, payments, unlisted=()):
     """Write what an older engine froze into the statement finalized now, as older data holds it: its version, its figures, the
     record only where that engine froze one, the reserve ledger that its own tree booked (rows and balances), the key of the
-    transition (the immutability trigger of ADR 0003 is off for the write, as for any frozen run)."""
+    transition (the immutability trigger of ADR 0003 is off for the write, as for any frozen run). `unlisted` are owners the
+    statement of today lists as payers without a unit and that an assigned-month engine did not list (#1164): its roster named the
+    owners of a unit only, so they leave `paid_advances` and the owner results."""
     paid, levy = fixture["payload"]["paid"]["o"], fixture["payload"].get("levy_paid", {}).get("o")
     with psycopg2.connect(SYNC_URL) as connection, connection.cursor() as cursor:
         cursor.execute("ALTER TABLE settlement_run DISABLE TRIGGER USER")
@@ -323,6 +328,8 @@ def load_older(run, fixture, anna, payments):
                 late_cash_total=balances["late_cash_total"])
         inputs.pop("payment_transition", None)
         inputs.pop("levy_paid", None)
+        inputs["paid_advances"] = [row for row in inputs["paid_advances"] if row["owner_profile_id"] not in unlisted]
+        payload["result"]["owners"] = [row for row in payload["result"]["owners"] if row["owner_profile_id"] not in unlisted]
         for row in inputs["paid_advances"]:
             row["paid_total"] = paid
         for row in payload["result"]["owners"]:
@@ -354,6 +361,10 @@ class Property:
 
     def __init__(self, api, world, row):
         self.api, self.w, self.row = api, world, row
+        self.payers = {"o": world["anna"]}         # the owner of the table (`o`, `b`) -> his profile; `b` needs a second owner (#1164)
+        self.owner = world["anna"]                 # whose entries, roster figure and lines a show reads
+        self.unlisted: tuple[str, ...] = ()        # owners an older statement of the row did not list (`load_older`)
+        self.older = row.id                        # the fixture of the older engine: `tests/weg_older/<this>.json`
         self.payments: dict[str, str] = {}
         self.names: dict[str, str] = {}
         self.runs: dict[int, list[str]] = {}       # year -> the runs of its chain, root first
@@ -372,7 +383,7 @@ class Property:
 
     def fixture(self, year, index):
         """What the older engine froze, as the code of its commit generated it (`tests/weg_older/generate.py`)."""
-        statements = json.loads((OLDER / f"{self.row.id}.json").read_text())
+        statements = json.loads((OLDER / f"{self.older}.json").read_text())
         return next(s for s in statements if s["year"] == year and s["index"] == index)
 
     async def freeze(self, run):
@@ -403,7 +414,7 @@ class Property:
             clock(at(booked))
             assigned = extra.get("assigned", ...)
             year, month = (int(value_date[:4]), int(value_date[5:7])) if assigned is ... else assigned
-            payment = await _owner_payment(self.api, self.w, anna, f"{float(amount):.2f}", KINDS[payment_type], value_date,
+            payment = await _owner_payment(self.api, self.w, self.payers[extra.get("owner", "o")], f"{float(amount):.2f}", KINDS[payment_type], value_date,
                                            direction=extra.get("direction", "IN"), assigned=(year, month))
             self.payments[name] = payment
             self.names[payment] = name
@@ -423,7 +434,7 @@ class Property:
             run = await self.draft(event[1])
             await _finalize_statement(self.api, run)
             if event[3] != "m4.19.0":
-                load_older(run, self.fixture(event[1], len(self.finalized.get(event[1], []))), anna, self.payments)
+                load_older(run, self.fixture(event[1], len(self.finalized.get(event[1], []))), anna, self.payments, self.unlisted)
             elif self.row.new_engine:
                 label_new_engine(run)
             self.finalized.setdefault(event[1], []).append(run)
@@ -442,7 +453,7 @@ class Property:
 
     async def shows(self, show):
         """(entries by name, paid, levy) of what the show names, from the frozen payload or a calculation."""
-        anna = self.w["anna"]
+        anna = self.owner
         if show.live:
             run = await self.draft(show.year)
             await _compute_statement(self.api, run)
@@ -519,6 +530,47 @@ async def test_k1_a_payer_credited_in_full_through_the_catch_up_row_of_the_year_
         await check_show(house, show)
 
 
+@pytest.mark.asyncio
+async def test_4v_the_payment_of_a_buyer_that_2025_of_an_older_engine_did_not_credit_is_carried_by_2026_through_the_api(
+        client_a_admin, seed_data, clock):
+    """Row 4v, the user check of #1164, on the real services: Anna holds the unit until 31.12.2025 and pays 600,00 € on the 10th of
+    each month of 2025; Bernd holds it from 01.01.2026 and pays 600,00 € with value date 20.12.2025 (booked the same day). 2025 is
+    finalized on 20.01.2026 by an engine of m4.10.0 whose roster names Anna only (7.200,00 €, the statement row 6 holds: its fixture
+    is what that tree froze over the same twelve payments), then 2026 on 20.02.2026.
+
+    By hand: 2025 shows nothing of Bernd (he is not on its roster, 0,00 €); 2026 shows his 600,00 € as `carried`, lists him with
+    600,00 €, freezes the id of the root of 2025 as `closed_by` and says it in a line, on the API and the PDF: „Hausgeld, Zahlung vom
+    20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 EUR“; 2027 shows 0,00 €. Σ 0,00 + 600,00 + 0,00 =
+    600,00 €, the bank's. The statements are never rewritten: what 2025 and 2026 froze is the same after the later calls."""
+    from dataclasses import replace
+
+    from tests.test_m4_weg import _sell_unit
+
+    row = next(r for r in ROWS if r.id == "4v")
+    api = client_a_admin
+    w = await _single_unit_weg(api, seed_data, amount=plan_amounts(row)[0])
+    bernd = await _sell_unit(api, w["unit"], "2025-12-31", "2026-01-01")
+    house = Property(api, w, row)
+    house.payers["b"], house.owner, house.unlisted, house.older = bernd, bernd, (bernd,), "6"    # row 6: the same 2025 of m4.10.0
+    for event in chronological(row.events):
+        await house.replay(event, clock)
+    root, carrying = house.finalized[2025][0], house.finalized[2026][0]
+    assert {e["owner_profile_id"] for e in _inputs(root)["paid_advances"]} == {w["anna"]}                    # Bernd is not on its roster
+    shows = [replace(show, late=None) if show.year == 2025 else show for show in row.shows]               # 2025 lists him in no result
+    total = D("0.00")
+    for show in shows:
+        await check_show(house, show)
+        total += D((await house.shows(show))[1])
+    assert total == D("600.00")                                                                          # Σ over all years = the bank's
+    roster = {e["owner_profile_id"]: e["paid_total"] for e in _inputs(carrying)["paid_advances"]}
+    assert roster[bernd] == "600.00"                                                                     # the payer is on the roster of 2026
+    [owner] = [o for o in (await api.get(f"/api/weg-settlements/{carrying}")).json()["owner_results"] if o["owner_profile_id"] == bernd]
+    assert [(line["closed"], line["amount"]) for line in owner["late_bookings"]] == [
+        ({"start": "2025-01-01", "end": "2025-12-31"}, "600.00")]
+    for run, frozen in house.frozen.items():     # GoBD: what a statement froze never changes, whatever was booked after it
+        assert await house.freeze(run) == frozen, f"{run} changed after its finalization"
+
+
 def german(amount: str) -> str:
     """1000.00 -> 1.000,00"""
     whole, cents = amount.split(".")
@@ -543,7 +595,7 @@ def expected_lines(row, show) -> list[dict]:
 async def check_lines_through_the_api(house, show, entries) -> None:
     """The take-backs of the owner as the record froze them name the run of the statement that credited them, and the API and the
     PDF of the statement say it (#1121): one line per take-back, a statement without any has no key."""
-    anna = house.w["anna"]
+    anna = house.owner
     expected = {name: [house.finalized[year][index] for year, index in credited] for name, (credited, _) in show.lines.items()}
     assert {name: e["credited_by"] for name, e in entries.items() if e.get("credited_by")} == expected, (show.year, show.idx)
     response = (await house.api.get(f"/api/weg-settlements/{house.shown_run}")).json()
@@ -583,7 +635,7 @@ LATE_PARAGRAPH = ("Nachträglich gebuchte Zahlungen: Soweit eine Zahlung in der 
 async def check_late_through_the_api(house, show, entries) -> None:
     """The entries of the owner that name the year a payment was carried for freeze the id of the statement that closed it, and the
     API and the PDF of the statement say it (#1122): one line per late payment, a statement without any has no key and no block."""
-    anna = house.w["anna"]
+    anna = house.owner
     expected = {name: house.finalized[year][index] for name, ((year, index), _) in show.late.items()}
     assert {name: e["closed_by"] for name, e in entries.items() if e.get("closed_by")} == expected, (show.year, show.idx)
     response = (await house.api.get(f"/api/weg-settlements/{house.shown_run}")).json()
@@ -627,7 +679,7 @@ REFUND_PARAGRAPH = ("Zurückgenommene Rückzahlungen: Eine Rückzahlung, die ein
 async def check_refunded_through_the_api(house, show, entries) -> None:
     """The Storno of a refund a finalized year charged freezes the ids of the statements that charged it, and the API and the PDF of the
     statement say it (#1260): one line per refund given back, a statement without any has no key and no paragraph."""
-    anna = house.w["anna"]
+    anna = house.owner
     expected = {name: [house.finalized[year][index] for year, index in charged] for name, (charged, _) in show.refunded.items()}
     assert {name: e["charged_by"] for name, e in entries.items() if e.get("charged_by")} == expected, (show.year, show.idx)
     response = (await house.api.get(f"/api/weg-settlements/{house.shown_run}")).json()

@@ -716,11 +716,27 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   Europe/Berlin, as `taken_back`, with its whole cash: December payment of 600,00 € credited by 2025 (7.200,00 €), returned on
   10.02.2026 after 2025 was finalized, January and February 2026 paid: the draft 2026 shows 600,00 € (1.200,00 € − 600,00 €),
   the finalized 2025 keeps 7.200,00 €, together 7.800,00 € for 8.400,00 € received and 600,00 € returned. A Storno booked at
-  23:30 UTC on 31.12.2025 is booked on 01.01.2026 in Berlin and counts in 2026. A year counted by the assigned month
-  (m4.4.0 to m4.11.x) credited only the owners its roster froze: a payment of an owner it does not list (a buyer who holds the unit
-  from 2026) it closed without crediting, so the Storno of such a payment is no take-back and counts where the payment does
-  (a correction of 2025 nets the pair, 0,00 € for him, the bank kept 600,00 € − 600,00 €), and the year after it, which holds
-  the payments of that owner whole, is not left out of by a correction. A payment booked after the root of its year
+  23:30 UTC on 31.12.2025 is booked on 01.01.2026 in Berlin and counts in 2026. A statement of an engine before
+  m4.12.0 that froze a roster (m4.4.0 to m4.11.x by the assigned month, just as m4.3.x and before, whose paid figure could be typed in, and
+  one of unknown engine version, read as the oldest) credited only the owners of that roster: a payment of an owner it does not list (a
+  buyer who holds the unit from 2026) it counted but credited to nobody, so it does not close it (#1164): the payment is carried like one booked after the
+  year was finalized, once, by the first later period without a finalized statement, and the year after it, which holds the payments
+  of that owner whole, is not left out of by a correction. By hand: Anna pays 600,00 € a month, Bernd holds the unit from 2026 and
+  pays 600,00 € with value date 20.12.2025, booked before 2025 was finalized by m4.10.0 with Anna only (7.200,00 €): the draft 2026
+  shows 600,00 € for Bernd and the line „Hausgeld, Zahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits
+  abgeschlossen): 600,00 €“, 2025 and its corrections keep 0,00 € for him, and the sum over all statements is the bank's 600,00 €. A
+  history finalized before this rule (2025 by m4.10.0 without him, 2026 by m4.19.0 under the earlier rule, without his payment) is the
+  exception: no standing statement holds the payment, so the draft of the correction of 2025 and the draft of 2027 both show the
+  600,00 €; whichever is finalized first keeps it and the other shows 0,00 €, so the sum over all statements is 600,00 € in either order. A
+  year after it that was finalized without counting the payment (a transition year of m4.12.0 to m4.17.x, a statement finalized before
+  this rule) is passed: the first period after it without a finalized statement carries it, and where a correction of 2025 already
+  holds it the cash of the later statement is 0,00 € and nothing is counted twice. So are a refund to such an owner (an outgoing payment,
+  −100,00 € named like any late refund), a Rücklagenanteil and a Sonderzahlung of a year with a levy block (m4.10.0 and later); a year
+  before m4.10.0 has no levy block and closes every Sonderzahlung of its period, as before. The Storno of such a payment is no
+  take-back: it counts where the payment does and the pair nets there (0,00 € for him; the bank kept 600,00 € − 600,00 €). An owner the
+  roster names, also with 0,00 €, and a statement that froze no roster credit what they count and close it as before. A prepayment of
+  20.12.2025 assigned to January 2026 that 2026 (an assigned-month year whose roster does not name him) counted before 2025 was finalized is
+  credited by nobody there, and 2025 counts it by its value date. A payment booked after the root of its year
   was finalized (November 2025 with value date 20.11.2025, booked 01.03.2026 after 2025 was finalized with 6.600,00 €) is
   credited once by the first later period without a finalized statement, `carried`: January and February 2026 paid, the draft
   2026 shows 1.800,00 € (1.200,00 € + 600,00 €), 2025 keeps 6.600,00 € also in its corrections. The correction of a year keeps
@@ -836,7 +852,8 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
 
 - **The payments a statement credits for a year that was already closed, named on the statement (`m4.19.0`, #1122, #1002, [ADR 0018](adr/0018-frozen-payment-record.md)).**
   A `carried` entry that the late step placed (a payment booked after the statement of its value-date year was finalized, left
-  to a later period by that statement's engine, above, or held by that statement only in part, the rest being carried: an assigned-month
+  to a later period by that statement's engine, above, or credited by it to nobody, the payment of an owner its assigned-month roster
+  does not name (#1164), or held by that statement only in part, the rest being carried: an assigned-month
   statement counts of a payment assigned past its end the months that lie in its period) also freezes the statement that closed the year as `closed_by`, one bare
   UUID string (`Placement.late_root`): the root of the period of the payment's value date, the first finalized statement of that
   period, never a correction of it. So does a `kept` entry of such a payment outside its own period: when a later year holds the
@@ -885,7 +902,7 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   once, and a correction of 2025 counts the 600,00 € the root counted and names no year. Where a Storno of that payment is held by a later
   year (row H1k), the corrections keep it, the correction of 2025 names no year (its value date lies in its period, on its first or last
   day as well) and the correction of the next statement names 2025. Executable acceptance: [weg_late_booking.feature](../features/weg_late_booking.feature),
-  the column `late` of `backend/tests/weg_record_rows.py` (rows 10, 15c, 21, 21c, 21k, 21r, 21s, 21t, 22, 30, 30p, 33, H1, H1b, H1k, L05,
+  the column `late` of `backend/tests/weg_record_rows.py` (rows 4u-part, 4v, 4v-chain, 4v-kinds, 4v-live, 4v-refund, 4v-seller, 10, 15c, 21, 21c, 21k, 21r, 21s, 21t, 22, 30, 30p, 33, H1, H1b, H1k, L05,
   L07, L08, T1, T1' and U1), `backend/tests/engine/test_late_booking_closed_by.py` and `backend/tests/test_weg_late_booking_lines.py`. The release
   rule of #916 holds: #1118 to #1122 go into one release, and no WEG statement is finalized on staging before that release.
 
@@ -1012,9 +1029,9 @@ The engine sums **three subtotals** per owner (`SUBTOTAL` lines): Σ allocable, 
   copy the standing WEG statement of their period; a Vermögensbericht of a period without one computes rules 1 to 4 over the record of
   its period, and its line „Erhaltungsrücklage Anfangsbestand“ names an adjustment of the opening as the statement's does (§3.3). **The history:** the ledger reads the standing statements of every period of its reserve, later ones too
   (a whole-property reserve asks the history guard `reserve_history_access` up to the last period, as the record already did; a user who
-  may not read one of them gets `RESERVE_NOT_FOUND`). **GoBD:** an older statement is read and never rewritten; the only repairs are the
-  two the owner decided, the take-back of a Storno an older engine missed and the credit of a late booking no older statement credited,
-  each with the counter-entry above. The ledger columns of `backend/tests/weg_record_rows.py` and the property test check every
+  may not read one of them gets `RESERVE_NOT_FOUND`). **GoBD:** an older statement is read and never rewritten; the repairs of the ledger are
+  the two the owner decided, the take-back of a Storno an older engine missed and the credit of a late booking no older statement credited,
+  each with the counter-entry above (the third, of 2026-12-10, credits a payment an older year counted without crediting its owner, §2.4, #1164). The ledger columns of `backend/tests/weg_record_rows.py` and the property test check every
   movement is listed once between the standing ledgers (`exactly_once`: Σ ledger cash = `λ` per movement, withdrawals included; per owner
   Σ booked = Σ `out` of his entries, counter-entries and kept rows are not `out`) and that the split row and the pinned rows are the
   `out` of the entries (`oracle`).
