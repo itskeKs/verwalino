@@ -7,7 +7,7 @@ own arguments, and no list said which of them the application calls. The allow-l
 execute, the file of the runtime or the row-level security policy that calls it, and how the function binds the
 caller's organization; the test fails for a definer function a runtime role can execute without an entry.
 
-Twelve definer functions that ``app_rw`` could execute are called by no file of the runtime, no row-level security
+Thirteen definer functions that ``app_rw`` could execute are called by no file of the runtime, no row-level security
 policy, view, constraint, default, index or trigger condition, and no invoker function (all of those run with the
 caller's rights and need its EXECUTE). They are called only by other definer functions, which run with the owner's
 rights, or by nothing:
@@ -23,11 +23,14 @@ rights, or by nothing:
   intake definers (``create_intake_batch``, ``intake_original_access``, ``source_partition_access``, ...);
 * ``organization_deletion_preview(uuid)`` (0147): called by ``organization_request_deletion`` and
   ``organization_confirm_deletion``, which return its answer;
+* ``report_scope_source_access(uuid,uuid,text)`` (0127): the runtime calls its six-argument overload (0199;
+  ``DunningScopeService``, ``FinancialScopeService``), which keeps its grant, and that overload and
+  ``special_levy_list_scopes`` call the three-argument function inside;
 * ``scoped_effects_enabled(uuid)`` (0041): called by ``has_scope_capability_at_mode``;
 * ``financial_property_settlement_start_month(uuid,uuid)`` (0182) and ``property_source_classification_access(uuid,uuid)``
   and ``property_source_classification_content_access(uuid,uuid)`` (0056): called by nothing.
 
-This revision revokes EXECUTE on the twelve from ``app_rw``; afterwards a call as ``app_rw`` (or ``app_worker``) is
+This revision revokes EXECUTE on the thirteen from ``app_rw``; afterwards a call as ``app_rw`` (or ``app_worker``) is
 refused with SQLSTATE 42501 for an organization's real ids and for guesses alike. Their owner, definer rights,
 ``search_path``, ``row_security``, bodies and the definer functions that call them are untouched: nothing is created,
 replaced or dropped, in particular no trigger (so the retention catalog of 0147 sees the same tables), and no row
@@ -56,6 +59,7 @@ REVOKED = (
     "public.organization_deletion_preview(uuid)",
     "public.property_source_classification_access(uuid,uuid)",
     "public.property_source_classification_content_access(uuid,uuid)",
+    "public.report_scope_source_access(uuid,uuid,text)",
     "public.scoped_effects_enabled(uuid)",
 )
 

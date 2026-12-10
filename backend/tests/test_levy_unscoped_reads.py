@@ -449,7 +449,7 @@ async def test_report_scope_source_access_answers_for_one_lease_or_owner(levy_db
         params = {**ids, 'org': org or ids['org'], 'sphere': sphere, 'capability': capability, 'lease': lease, 'owner': owner}
         return await read_value(sql, params, actor_key='clerk')
 
-    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read')", ids, actor_key='clerk')
+    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # One lease or one owner of the property without a scope: as before the levy.
     for capability in ('read', 'prepare'):
         assert await answer(capability=capability, lease=ids['b_lease'])
@@ -469,7 +469,7 @@ async def test_report_scope_source_access_answers_for_one_lease_or_owner(levy_db
     assert not await answer() and not await answer(lease=ids['b_lease'], owner=ids['b_owner'])
     # A scope is answered as before: the subject is not looked at.
     assert await answer(sphere=ids['scope'], lease=ids['lease']) == await read_value(
-        "SELECT report_scope_source_access(:org,:scope,'read')", ids, actor_key='clerk')
+        "SELECT report_scope_source_access(:org,:scope,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # A caller of another organization gets no exemption for the levy organization's lease.
     engine = create_async_engine(APP_RW_URL)
     try:
@@ -514,7 +514,7 @@ async def test_report_scope_source_access_answers_for_one_property(levy_db, levy
     async with client(ids) as api:
         await add_levy_only_property(api, levy_db, ids)
         await create(api, ids)
-    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read')", ids, actor_key='clerk')
+    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # The property without a scope and without classified finance: as before the levy.
     for capability in ('read', 'prepare'):
         assert await property_answer(ids, capability=capability, subject=ids['other_property'])
@@ -530,7 +530,7 @@ async def test_report_scope_source_access_answers_for_one_property(levy_db, levy
     assert not await property_answer(ids, subject=ids['other_property'], owner=ids['b_owner'])
     # A scope is answered as before: the subject is not looked at.
     assert await property_answer(ids, sphere=ids['scope'], subject=ids['other_property']) == await read_value(
-        "SELECT report_scope_source_access(:org,:scope,'read')", ids, actor_key='clerk')
+        "SELECT report_scope_source_access(:org,:scope,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
     # A caller of another organization gets no exemption for the levy organization's property.
     engine = create_async_engine(APP_RW_URL)
     try:
@@ -607,23 +607,25 @@ async def test_report_scope_source_access_answers_a_scoped_call_for_an_unclassif
         # scope keeps the five-argument function from answering the scoped call as the unscoped one.
         async with synthetic_enforcement(seed):
             for capability in ('read', 'prepare'):
-                of_the_scope = await read_value("SELECT report_scope_source_access(:org,:scope,:capability)", {**ids, 'capability': capability}, actor_key='actor')
+                of_the_scope = await read_value("SELECT report_scope_source_access(:org,:scope,:capability,NULL,NULL,NULL)", {**ids, 'capability': capability}, actor_key='actor')
                 assert of_the_scope is True
                 for subject in ({'lease': ids['b_lease']}, {'owner': ids['b_owner']}):
                     assert await function_answer(ids, actor_key='actor', capability=capability, **subject) is False
                     assert await function_answer(ids, actor_key='actor', sphere=ids['scope'], capability=capability, **subject) == of_the_scope
 
 
-async def test_the_property_overload_has_the_attributes_and_acl_of_the_function_it_extends(levy_db):
+async def test_the_property_overload_has_the_attributes_of_the_function_it_extends_and_the_runtime_calls_only_it(levy_db):
     old, new = 'report_scope_source_access(uuid,uuid,text)', 'report_scope_source_access(uuid,uuid,text,uuid,uuid,uuid)'
     metadata = text("""SELECT p.prosecdef, p.provolatile::text, p.proconfig, l.lanname, p.prorettype::regtype::text,
         pg_get_userbyid(p.proowner), (SELECT array_agg(CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END ORDER BY a.grantee)
           FROM aclexplode(p.proacl) a WHERE a.privilege_type='EXECUTE')
         FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.oid=CAST(:signature AS regprocedure)""")
     before, after = [tuple((await levy_db.execute(metadata, {'signature': signature})).one()) for signature in (old, new)]
-    assert after == before
+    assert after[:6] == before[:6]
     assert after[:5] == (True, 'v', ['search_path=pg_catalog, pg_temp', 'row_security=off'], 'plpgsql', 'boolean')
     assert sorted(after[6]) == sorted([after[5], 'app_rw']), after
+    # Revision 0237 took the runtime's EXECUTE from the function it extends: only this overload is called from outside.
+    assert before[6] == [before[5]], before
     assert await levy_db.scalar(text("SELECT has_function_privilege('app_rw',CAST(:signature AS regprocedure),'EXECUTE')"), {'signature': new})
 
 
@@ -812,7 +814,7 @@ async def test_report_scope_source_access_answers_an_export_for_one_property(lev
         await add_levy_only_property(api, levy_db, ids)
         assert await property_answer(ids, capability='export', subject=ids['other_property'])
         await create(api, ids)
-    export = "SELECT report_scope_source_access(:org,NULL,'export')"
+    export = "SELECT report_scope_source_access(:org,NULL,'export',NULL,NULL,NULL)"
     # The export of the whole organization, which names no property, is refused as it was before this change.
     assert not await read_value(export, ids, actor_key='clerk')
     assert not await property_answer(ids, capability='export')
@@ -825,7 +827,7 @@ async def test_report_scope_source_access_answers_an_export_for_one_property(lev
         assert not await property_answer(ids, capability='export', subject=ids[key]), key
     # No single subject, or a scope: answered by the three-argument function, whatever property the call names.
     assert not await property_answer(ids, capability='export', subject=ids['other_property'], lease=ids['b_lease'])
-    scoped = await read_value("SELECT report_scope_source_access(:org,:scope,'export')", ids, actor_key='clerk')
+    scoped = await read_value("SELECT report_scope_source_access(:org,:scope,'export',NULL,NULL,NULL)", ids, actor_key='clerk')
     assert await property_answer(ids, sphere=ids['scope'], capability='export', subject=ids['other_property']) == scoped
     # A caller of another organization gets no exemption for the levy organization's property.
     engine = create_async_engine(APP_RW_URL)
@@ -1072,7 +1074,6 @@ async def test_levy_still_refuses_a_source_check_of_a_sepa_read_that_names_no_pr
     async with client(ids) as api:
         await create(api, ids)
     assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read',NULL,NULL,NULL)", ids, actor_key='clerk')
-    assert not await read_value("SELECT report_scope_source_access(:org,NULL,'read')", ids, actor_key='clerk')
     assert await property_answer(ids, subject=ids['other_property'])
     assert await levy_db.scalar(text("SELECT is_nullable FROM information_schema.columns WHERE table_name='bank_account' AND column_name='property_id'")) == 'NO'
 

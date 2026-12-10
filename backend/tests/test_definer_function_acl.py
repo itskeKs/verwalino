@@ -17,9 +17,11 @@ rests on the function checking its own arguments. `DEFINER_ALLOW_LIST` names eac
 execute, the role that holds EXECUTE by name, the caller (a file under `backend/app/`, or the row-level security policy
 whose expression runs it with the caller's rights) and how it binds the caller's organization. A runtime role executes
 exactly the functions on the list: a revision that grants a new one adds its line here, with its caller and binding,
-and a function no runtime path calls any more is revoked (0237 revoked twelve) instead of staying listed. A definer
+and a function no runtime path calls any more is revoked (0237 revoked thirteen) instead of staying listed. A definer
 function that only other definer functions call needs no runtime grant: the inner call runs with the owner's rights.
 """
+import ast
+import functools
 import importlib
 import re
 import uuid
@@ -134,7 +136,7 @@ DEFINER_ALLOW_LIST = {
     "dunning_notice_owner_ids(uuid,uuid,text,jsonb,jsonb)": ("app_rw", "services/dunning_service.py", "org"),
     "dunning_quarantine_page(uuid,uuid,integer)": ("app_rw", "services/dunning_quarantine_service.py", "org"),
     "dunning_scope_access(uuid,uuid,text,uuid,uuid)": ("app_rw", "services/dunning_scope_service.py", "org"),
-    "dunning_scope_access(uuid,uuid,text,uuid,uuid,uuid)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "dunning_scope_access(uuid,uuid,text,uuid,uuid,uuid)": ("app_rw", "policy dunning_notice.dunning_bound_read", "org"),
     "dunning_source_access(uuid,uuid,text)": ("app_rw", "services/dunning_scope_service.py", "org"),
     "dunning_unit_history_complete(uuid,uuid,uuid[])": ("app_rw", "services/dunning_scope_service.py", "org"),
     "duplicate_candidates(uuid,uuid,uuid,integer)": ("app_rw", "services/duplicate_comparison_service.py", "org"),
@@ -244,7 +246,6 @@ DEFINER_ALLOW_LIST = {
     "renew_intake_extraction(uuid,uuid,uuid,integer)": ("app_worker", "declarations/intake_pipeline.py", "token"),
     "replace_allocation_source(uuid,uuid,uuid,uuid,uuid,text,text,boolean,boolean,boolean,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
     "replay_source_security_transition(uuid,uuid,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
-    "report_scope_source_access(uuid,uuid,text)": ("app_rw", "services/dunning_scope_service.py", "org"),
     "report_scope_source_access(uuid,uuid,text,uuid,uuid,uuid)": ("app_rw", "services/dunning_scope_service.py", "org"),
     "report_sources_before_special_levy(uuid,uuid,text)": ("app_rw", "policy dunning_scope_context.dunning_context_source_read", "org"),
     "request_signup_assented(text,text,text,text,text,text)": ("app_rw", "api/signup.py", "pre-auth"),
@@ -498,21 +499,172 @@ async def test_a_runtime_role_executes_exactly_the_definer_functions_of_the_allo
         "executable without an allow-list line": [], "listed but not executable": []}
 
 
+# What the callers of the allow-list are checked against, overloads told apart. A policy: the exact functions the
+# catalog records for its expression, and what the invoker functions among them call (they run with the caller's
+# rights and need its EXECUTE; a definer function's own calls run with its owner's rights). A file: a call in the
+# file's code, never a comment or a docstring, whose argument count the overload accepts.
+_FUNCTIONS = text("""
+    SELECT p.proname, p.oid::regprocedure::text, p.pronargs - p.pronargdefaults, p.pronargs, p.prosecdef, p.prosrc
+    FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace""")
+_POLICY_CALLS = text("""
+    SELECT c.relname || '.' || pol.polname, d.refobjid::regprocedure::text
+    FROM pg_depend d JOIN pg_policy pol ON d.classid = 'pg_policy'::regclass AND d.objid = pol.oid
+         JOIN pg_class c ON c.oid = pol.polrelid
+    WHERE d.refclassid = 'pg_proc'::regclass AND c.relnamespace = 'public'::regnamespace""")
+
+
+def _argument_count(sql, position):
+    """The number of arguments of the call whose `(` ends just before `position`; None when the text ends first or a
+    placeholder (NUL) stands for arguments the code builds elsewhere."""
+    depth, commas, seen, quote, built = 1, 0, False, None, False
+    while position < len(sql):
+        character = sql[position]
+        if quote:
+            if character == quote and sql[position + 1:position + 2] == quote:
+                position += 1  # a doubled quote stays inside the literal
+            elif character == quote:
+                quote = None
+        elif character in "'\"":
+            quote, seen = character, True
+        elif character in "([{":
+            depth, seen = depth + 1, True
+        elif character in ")]}":
+            depth -= 1
+            if depth == 0:
+                return None if built else commas + 1 if seen else 0
+        elif character == "," and depth == 1:
+            commas += 1
+        elif not character.isspace():
+            seen, built = True, built or character == "\0"
+        position += 1
+    return None
+
+
+def _text_of(node):
+    """The text a string expression spells: literals as they are, a `+` chain and an f-string joined, anything else as
+    one NUL character."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(map(_text_of, node.values))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _text_of(node.left) + _text_of(node.right)
+    return "\0"
+
+
+@functools.lru_cache(maxsize=None)
+def _code_of(path):
+    """What a Python file calls: its string literals that are not docstrings, its f-strings and `+` chains of strings
+    (as `_text_of` spells them), and its `func.name(...)` calls as (name, argument count)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    skipped, strings, func_calls = set(), [], []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                skipped.add(id(first.value))
+        elif isinstance(node, ast.JoinedStr):
+            skipped.update(id(part) for part in node.values)
+    for node in ast.walk(tree):
+        if id(node) in skipped:
+            continue
+        if isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp)) and "\0" != (spelled := _text_of(node)):
+            strings.append(spelled)
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+              and isinstance(node.func.value, ast.Name) and node.func.value.id == "func"):
+            starred = any(isinstance(argument, ast.Starred) for argument in node.args)
+            func_calls.append((node.func.attr, None if starred else len(node.args)))
+    return tuple(strings), tuple(func_calls)
+
+
+def _file_calls(path, name):
+    """The argument counts (None: not visible in the code) of the calls of `name` in a file: `func.name(...)`, an SQL
+    string `name(...)`, a statement that spells the name in a literal and calls it through a placeholder."""
+    strings, func_calls = _code_of(path)
+    counts = [count for called, count in func_calls if called == name]
+    for sql in strings:
+        counts += [_argument_count(sql, call.end()) for call in re.finditer(rf"\b{name}\s*\(", sql)]
+        if name in strings:
+            counts += [_argument_count(sql, call.end()) for call in re.finditer(r"\0\s*\(", sql)]
+    return counts
+
+
+def _reached(counts, overloads):
+    """The overloads (signature, fewest, most arguments) that calls with these argument counts resolve to: the one with
+    exactly that many parameters, else any whose defaults let the call leave the rest out; a count that is not visible
+    (a statement put together from pieces) is attributed only when the name has one overload."""
+    reached = set()
+    for count in counts:
+        if count is None:
+            reached.update(signature for signature, _, _ in overloads if len(overloads) == 1)
+        else:
+            exact = [signature for signature, _, most in overloads if most == count]
+            reached.update(exact or [signature for signature, least, most in overloads if least <= count <= most])
+    return reached
+
+
+def _policy_executes(policy, policy_calls, functions):
+    """The signatures whose EXECUTE evaluating a policy needs."""
+    by_name = {}
+    for signature, (name, least, most, _, _) in functions.items():
+        by_name.setdefault(name, []).append((signature, least, most))
+    names = re.compile(rf"\b({'|'.join(sorted(by_name, key=len, reverse=True))})\s*\(")
+    needed, pending = set(), list(policy_calls.get(policy, ()))
+    while pending:
+        signature = pending.pop()
+        if signature in needed:
+            continue
+        needed.add(signature)
+        definer, body = functions[signature][3:]
+        if not definer:
+            body = re.sub(r"--[^\n]*", "", body)
+            for call in names.finditer(body):
+                pending += _reached([_argument_count(body, call.end())], by_name[call.group(1)])
+    return needed
+
+
 @pytest.mark.asyncio
 async def test_each_allow_list_line_names_its_caller_and_binding(migrator_session):
-    policies = {f"{table}.{name}" for table, name in (await migrator_session.execute(text(
-        "SELECT tablename, policyname FROM pg_policies WHERE schemaname = 'public'"))).all()}
+    functions = {signature: (name, least, most, definer, body) for name, signature, least, most, definer, body in
+                 (await migrator_session.execute(_FUNCTIONS)).all()}
+    policy_calls = {}
+    for policy, signature in (await migrator_session.execute(_POLICY_CALLS)).all():
+        policy_calls.setdefault(policy, []).append(signature)
     wrong = []
     for signature, (roles, caller, binding) in DEFINER_ALLOW_LIST.items():
         name = signature.split("(")[0]
         if not set(roles.split()) <= set(RUNTIME_ROLES) or binding not in BINDINGS:
             wrong.append((signature, roles, binding))
         elif caller.startswith("policy "):
-            if caller.removeprefix("policy ") not in policies:
+            if signature not in _policy_executes(caller.removeprefix("policy "), policy_calls, functions):
                 wrong.append((signature, caller))
-        elif not (APP / caller).is_file() or not re.search(rf"\b{name}\b", (APP / caller).read_text(encoding="utf-8")):
+        elif not (APP / caller).is_file() or signature not in _reached(
+                _file_calls(APP / caller, name),
+                [(sig, least, most) for sig, (other, least, most, _, _) in functions.items() if other == name]):
             wrong.append((signature, caller))
-    assert wrong == []
+    assert not wrong, "allow-list lines whose caller or binding does not hold:\n" + "\n".join(map(str, wrong))
+
+
+@pytest.mark.no_db
+def test_the_caller_check_tells_overloads_apart_and_ignores_comments_and_docstrings(tmp_path):
+    caller = tmp_path / "caller.py"
+    caller.write_text(
+        '"""A docstring that mentions f(a, b, c)."""\n'
+        "# f(a, b, c, d, e, f, g) in a comment\n"
+        "ONE = \"SELECT f(:a, CAST(:b AS uuid[]), 'x,y', (SELECT 1))\"\n"
+        "TWO = 'SELECT f(' + built + ')'\n"
+        "THREE = func.g(1, 2)\n"
+        "NAME = 'f'\n"
+        "FOUR = f'SELECT {NAME}(:a)'\n")
+    assert set(_file_calls(caller, "f")) == {1, 4, None}  # not the docstring's three nor the comment's seven
+    assert _file_calls(caller, "g") == [2]
+    assert _file_calls(caller, "h") == []
+    short, long = ("f(uuid,uuid,text)", 3, 3), ("f(uuid,uuid,text,uuid,uuid,uuid)", 5, 6)
+    assert _reached([3], [short, long]) == {short[0]}
+    assert _reached([5, 6], [short, long]) == {long[0]}
+    assert _reached([4], [short, long]) == set()  # no overload takes four arguments
+    assert _reached([None], [short, long]) == set()  # a count that is not visible decides nothing between overloads
+    assert _reached([None], [short]) == {short[0]}
 
 
 def _revoked():
@@ -536,7 +688,7 @@ def _call(signature, real, m6_seed, email):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("index", range(12))
+@pytest.mark.parametrize("index", range(13))
 async def test_the_runtime_role_cannot_call_a_revoked_definer_function_for_another_organization(
     migrator_session, m6_seed, index,
 ):
@@ -565,10 +717,10 @@ async def test_revision_0237_revokes_execute_and_its_downgrade_restores_the_gran
 
     savepoint = await session.begin_nested()
     try:
-        assert len(migration.REVOKED) == 12
+        assert len(migration.REVOKED) == 13
         assert await executors() == {signature: ["app_migrator"] for signature in migration.REVOKED}
         await session.run_sync(lambda sync: _run(migration.downgrade, sync))
-        # Each one had been granted to app_rw by name (0027, 0039, 0041, 0056, 0093, 0147, 0182, 0230) and to no one else.
+        # Each one had been granted to app_rw by name (0027, 0039, 0041, 0056, 0093, 0127, 0147, 0182, 0230) and to no one else.
         assert await executors() == {signature: ["app_migrator", "app_rw"] for signature in migration.REVOKED}
         await session.run_sync(lambda sync: _run(migration.upgrade, sync))
         assert await executors() == {signature: ["app_migrator"] for signature in migration.REVOKED}
