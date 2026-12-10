@@ -215,8 +215,6 @@ async def update_bank_account(
     db: AsyncSession = Depends(get_live_writer_db),
 ):
     updates = body.model_dump(exclude_unset=True)
-    if updates.get("iban") is not None:
-        updates["iban"] = clean_iban(updates["iban"])
     context = FinancialScopeService(db, auth.organization_id, auth.user_id)
     await context.lock_inputs()
     repo = BankAccountRepository(db, auth.organization_id)
@@ -227,6 +225,10 @@ async def update_bank_account(
     if not await db.scalar(text("SELECT property_source_permitted(:org,'property',:property,'prepare')"),
             {"org": auth.organization_id, "property": account.property_id}):
         raise HTTPException(404, "Bank source preparation access unavailable")
+    # A request that names the IBAN is judged like create, with the type the account has (it cannot be edited); one that
+    # does not name it leaves an account saved before the rule of #618 as it is.
+    if "iban" in updates:
+        updates["iban"] = clean_iban(updates["iban"], account_type=account.account_type)
     for key, value in updates.items():
         setattr(account, key, value)
     try:

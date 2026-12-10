@@ -19,6 +19,17 @@ Feature: Bank account IBAN
     When the manager saves the Rücklage account "Rücklage Mietobjekt" without an IBAN
     Then the property lists the account "Rücklage Mietobjekt" without an IBAN
 
+  Scenario: A Laufendes Konto keeps its IBAN when an edit empties it
+    When the manager saves the Laufendes Konto "Girokonto Mietobjekt" with the IBAN "DE89370400440532013000"
+    And the manager empties the IBAN of the account "Girokonto Mietobjekt"
+    Then the edit is refused and the manager is told that a Laufendes Konto needs an IBAN
+    And the property lists the account "Girokonto Mietobjekt" with the IBAN "DE89370400440532013000"
+
+  Scenario: The IBAN of a Rücklage account can be emptied
+    When the manager saves the Rücklage account "Rücklage Mietobjekt" with the IBAN "DE89370400440532013000"
+    And the manager empties the IBAN of the account "Rücklage Mietobjekt"
+    Then the property lists the account "Rücklage Mietobjekt" without an IBAN
+
   @browser
   Scenario Outline: The form asks for the IBAN of a Laufendes Konto at <width> pixels
     When the manager saves a new Laufendes Konto "Girokonto Sonnenweg <width>" without an IBAN in the browser at <width> pixels

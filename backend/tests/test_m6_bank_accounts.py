@@ -231,16 +231,116 @@ async def test_iban_is_stored_without_surrounding_whitespace(client_a_admin, ba_
     assert (await client_a_admin.get(f"/api/bank-accounts/{response.json()['id']}")).json()["iban"] == "DE89370400440532013000"
 
 
+async def account_with_iban(client, ba_seed, account_type):
+    response = await client.post("/api/bank-accounts", json={
+        "property_id": str(ba_seed["prop_a"]), "account_type": account_type, "label": f"Konto {account_type}",
+        "iban": "DE89370400440532013000",
+    })
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
 @pytest.mark.asyncio
-async def test_update_refuses_a_blank_iban_and_trims_a_given_one(client_a_admin, ba_seed):
-    original = await t55_account(client_a_admin, ba_seed)
+@pytest.mark.parametrize("account_type", ["RUECKLAGE", "KAUTION"])
+async def test_update_refuses_a_blank_iban_of_an_account_that_needs_none(client_a_admin, ba_seed, account_type):
+    original = await account_with_iban(client_a_admin, ba_seed, account_type)
     url = f"/api/bank-accounts/{original['id']}"
     for blank in ("", "   "):
         iban_refusal(await client_a_admin.patch(url, json={"iban": blank}), IBAN_BLANK)
         assert (await client_a_admin.get(url)).json() == original
+
+
+@pytest.mark.asyncio
+async def test_update_trims_a_given_iban(client_a_admin, ba_seed):
+    original = await t55_account(client_a_admin, ba_seed)
+    url = f"/api/bank-accounts/{original['id']}"
     trimmed = await client_a_admin.patch(url, json={"iban": " DE02120300000000202051 "})
     assert trimmed.status_code == 200, trimmed.text
     assert trimmed.json()["iban"] == "DE02120300000000202051"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("emptied", [None, "", "   ", "\t\n "])
+async def test_update_refuses_an_emptied_iban_of_a_laufendes_konto_as_create_does(client_a_admin, ba_seed, emptied):
+    original = await t55_account(client_a_admin, ba_seed)
+    url = f"/api/bank-accounts/{original['id']}"
+    created = await client_a_admin.post("/api/bank-accounts", json={
+        "property_id": str(ba_seed["prop_a"]), "account_type": "LAUFEND", "label": "Ohne IBAN", "iban": emptied,
+    })
+    iban_refusal(created, IBAN_REQUIRED)
+    refused = await client_a_admin.patch(url, json={"iban": emptied})
+    iban_refusal(refused, IBAN_REQUIRED)
+    assert refused.json() == created.json()  # the same code, field and German message
+    assert (await client_a_admin.get(url)).json() == original
+    # nothing else of the request is saved either
+    iban_refusal(await client_a_admin.patch(url, json={"label": "Umbenannt", "iban": emptied}), IBAN_REQUIRED)
+    assert (await client_a_admin.get(url)).json() == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account_type", ["RUECKLAGE", "KAUTION"])
+async def test_update_may_empty_the_iban_of_an_account_that_needs_none(client_a_admin, ba_seed, account_type):
+    original = await account_with_iban(client_a_admin, ba_seed, account_type)
+    emptied = await client_a_admin.patch(f"/api/bank-accounts/{original['id']}", json={"iban": None})
+    assert emptied.status_code == 200, emptied.text
+    assert emptied.json() == {**original, "iban": None}
+
+
+@pytest.mark.asyncio
+async def test_a_laufendes_konto_saved_without_an_iban_can_get_one_but_not_lose_it_again(client_a_admin, ba_seed):
+    legacy = uuid.uuid4()
+    with psycopg2.connect(SYNC_URL) as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO bank_account (id, organization_id, property_id, account_type, label) VALUES (%s,%s,%s,'LAUFEND','Altes Konto ohne IBAN')",
+            (str(legacy), str(ba_seed["org_a"]), str(ba_seed["prop_a"])),
+        )
+    url = f"/api/bank-accounts/{legacy}"
+    given = await client_a_admin.patch(url, json={"iban": "DE89370400440532013000"})
+    assert given.status_code == 200, given.text
+    assert given.json()["iban"] == "DE89370400440532013000"
+    iban_refusal(await client_a_admin.patch(url, json={"iban": None}), IBAN_REQUIRED)
+    assert (await client_a_admin.get(url)).json()["iban"] == "DE89370400440532013000"
+
+
+@pytest.mark.asyncio
+async def test_update_cannot_change_the_account_type(client_a_admin, ba_seed):
+    """The type is not editable, so an account never becomes a Laufendes Konto without an IBAN by an update."""
+    original = await account_with_iban(client_a_admin, ba_seed, "RUECKLAGE")
+    url = f"/api/bank-accounts/{original['id']}"
+    for body in ({"account_type": "LAUFEND"}, {"account_type": "LAUFEND", "iban": None}):
+        response = await client_a_admin.patch(url, json=body)
+        assert response.status_code == 422, response.text
+        assert (await client_a_admin.get(url)).json() == original
+
+
+@pytest.mark.asyncio
+async def test_update_asks_the_one_rule_with_the_type_of_the_account(client_a_admin, ba_seed, monkeypatch):
+    """A rule copied into the update route instead of called would not follow this stand-in."""
+    from app.engine import bank_account_iban
+    from app.engine.bank_account_iban import IbanRefusal
+    laufend = await t55_account(client_a_admin, ba_seed)
+    reserve = await account_with_iban(client_a_admin, ba_seed, "RUECKLAGE")
+    asked = []
+
+    def stand_in(account_type, iban):
+        asked.append(account_type)
+        return IbanRefusal("stand_in_code", "Stand-in sentence.") if account_type == "LAUFEND" else None
+
+    monkeypatch.setattr(bank_account_iban, "iban_refusal", stand_in)
+    refused = await client_a_admin.patch(f"/api/bank-accounts/{laufend['id']}", json={"iban": "DE02120300000000202051"})
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"] == {"code": "stand_in_code", "field": "iban", "message": "Stand-in sentence."}
+    saved = await client_a_admin.patch(f"/api/bank-accounts/{reserve['id']}", json={"iban": "DE02120300000000202051"})
+    assert saved.status_code == 200, saved.text
+    assert asked == ["LAUFEND", "RUECKLAGE"]
+
+
+@pytest.mark.asyncio
+async def test_update_of_a_foreign_account_is_not_found_before_its_iban_is_judged(client_a_admin, ba_seed):
+    """Organization B's Laufendes Konto answers 404 to organization A, with an emptied IBAN as with any other body."""
+    for body in ({"iban": None}, {"iban": "  "}, {"label": "Fremd"}):
+        response = await client_a_admin.patch(f"/api/bank-accounts/{ba_seed['acct_b']}", json=body)
+        assert response.status_code == 404, response.text
 
 
 @pytest.mark.asyncio
@@ -353,6 +453,17 @@ async def test_t55_bank_mutations_require_writer_and_same_org(client_a_admin, cl
     assert (await client_a_readonly.patch(url, json={'label': 'forbidden'})).status_code == 403
     assert (await client_b_admin.patch(url, json={'is_active': False})).status_code == 404
     assert (await client_a_admin.get(url)).json()['label'] == 'T55 Original'
+
+
+@pytest.mark.asyncio
+async def test_emptied_iban_of_a_used_laufendes_konto_is_refused_by_the_rule_and_not_by_the_guard(sepa_world):
+    w = sepa_world
+    url = f"/api/bank-accounts/{w['bank']}"
+    async with api_client(w) as api:
+        await configure(api, w)
+        original = (await api.get(url)).json()
+        iban_refusal(await api.patch(url, json={'iban': None}), IBAN_REQUIRED)
+        assert (await api.get(url)).json() == original
 
 
 @pytest.mark.asyncio
