@@ -611,6 +611,10 @@ async def import_organization(db, auth, source):
                 {'org': auth.organization_id, 'row': json_bytes(organization).decode()})
         except DBAPIError:
             refuse('Die Organisationsdaten im Archiv sind ungültig.', entity='organization', source_ids=[source_org], count=1)
+        if entities.get('dunning_settings'):
+            # Saved settings do not make an organization non-empty (0236); the archived dunning policy replaces one an
+            # administrator saved before the import, in this transaction. Without an archived policy the saved one stays.
+            await db.execute(text('DELETE FROM dunning_settings WHERE organization_id=:org'), {'org': auth.organization_id})
         for name, rows in entities.items():
             if name in {'organization', 'cost_category', 'organization_deletion'}:
                 continue
