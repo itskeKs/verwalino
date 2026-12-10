@@ -2018,7 +2018,10 @@ end of the resolution's year plus eight years and the end of their statement,
 and a computation receipt (`financial_computation_receipt`) to the later of the
 end of its recording year plus eight years and the end of the statement or plan
 it computed; the statement, resolution and meeting the link requires are kept at
-least as long. None of these ends depends on the day the plan is read.
+least as long. The ends of the link, its owners and the receipt do not depend
+on the day the plan is read; a statement, resolution or meeting still does when
+an undated retained row (an allocation correction, a scope payment
+reconciliation, a special levy allocation) depends on it.
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
 parent period; another owner's line never extends that recipient's deadline.
