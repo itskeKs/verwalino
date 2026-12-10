@@ -43,14 +43,16 @@ from app.engine.periods import (
     overlap_days,
     time_factor,
 )
-from app.engine.rounding import DistributionError, distribute_amount, day_share_for_period
+from app.engine.rounding import DistributionError, distribute_amount, day_share_for_period, round_money
 from app.engine.person_days import person_days, person_day_share
 from app.engine.types import (
     APPORTIONABLE_AMOUNT_REQUIRED,
     CostPositionInput,
     DIRECT_KEYS,
+    EXTERNAL_APPORTIONABLE,
     UnitInput,
     WEIGHTED_KEYS,
+    WegCostPositionInput,
 )
 
 
@@ -132,6 +134,68 @@ def effective_total(position: CostPositionInput) -> Decimal:
     return position.gross_amount
 
 
+def _german_amount(amount: Decimal) -> str:
+    """1234.5 -> '1.234,50' (the refusal below is shown to the user as it stands)."""
+    return f"{round_money(amount):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+class DirectAmountsExceedCostError(DistributionError):
+    """The per-unit direct amounts of a position add up to more than the position may pass on (#1344).
+
+    MANUELLER_BETRAG and EXTERNE_ABRECHNUNG charge the amounts a case worker typed; a sum above the cost would
+    charge money that was never spent (§ 556 BGB). Raised by both engines (tenant and WEG). Structured so the
+    service answers with a code and the cost, never by parsing the message: `str(exc)` is the German message,
+    `refusal()` the structured 422 detail.
+    """
+
+    code = "direct_amounts_exceed_cost"
+
+    def __init__(self, position: CostPositionInput | WegCostPositionInput, direct_total: Decimal, cost_total: Decimal) -> None:
+        self.cost_entry_id = position.cost_entry_id
+        self.direct_total = direct_total
+        self.cost_total = cost_total
+        super().__init__(
+            f"Von der Kostenposition „{position.label}“ dürfen höchstens {_german_amount(cost_total)} € umgelegt "
+            f"werden, die eingetragenen Beträge je Einheit ergeben aber zusammen {_german_amount(direct_total)} €. "
+            f"Bitte korrigieren Sie die Beträge je Einheit, damit ihre Summe diesen Betrag nicht übersteigt."
+        )
+
+    def refusal(self) -> dict:
+        return {
+            "code": self.code, "cost_entry_id": str(self.cost_entry_id), "direct_total": str(self.direct_total),
+            "cost_total": str(self.cost_total), "message": str(self),
+        }
+
+
+def require_direct_sum_within_cost(
+    position: CostPositionInput | WegCostPositionInput, direct_total: Decimal, cost_total: Decimal
+) -> None:
+    """Refuse per-unit direct amounts that add up to more than the position may pass on (#1344).
+
+    "More" is beyond the cost in the cost's own direction: above a positive or zero cost, below a credit note's
+    negative one. A lower sum is not refused: a run may describe only a window of the cost (m3 section 5.2), a unit
+    may carry no amount, and the landlord may pass on less than the cost.
+    """
+    beyond = direct_total > cost_total if cost_total >= 0 else direct_total < cost_total
+    if beyond:
+        raise DirectAmountsExceedCostError(position, direct_total, cost_total)
+
+
+def direct_amounts_cap(position: CostPositionInput) -> Decimal:
+    """The amount the per-unit direct amounts of a tenant position may add up to (#1344).
+
+    The explicit apportionable_tenant_amount where the cost has one that counts: for the classes whose umzulegender
+    Betrag it is, and for the external heating statement (m3 section 5.1, "the tenant-relevant part of the external
+    statement"). Otherwise the gross amount, as effective_total reads it for every other key; a stale amount on a
+    fully apportionable cost does not limit.
+    """
+    if position.apportionable_tenant_amount is not None and (
+        position.tenant_apportionable in APPORTIONABLE_AMOUNT_REQUIRED | EXTERNAL_APPORTIONABLE
+    ):
+        return position.apportionable_tenant_amount
+    return position.gross_amount
+
+
 def is_billable_to_tenant(position: CostPositionInput) -> bool:
     """Whether a position is apportioned to the tenant at all (section 6.2).
 
@@ -190,7 +254,7 @@ def distribute_position(
         # occupancy period) tenant share. Assign each value DIRECTLY to the
         # matching cover slice -- NO key distribution and NO time re-split
         # (that is the whole point of EXTERNE_ABRECHNUNG; section 2.5/5.2).
-        _check_direct_sum(position, key, total)
+        _check_direct_sum(position, key)
         for ext in position.external_amounts:
             covers = covers_by_unit.get(ext.unit_id, [])
             if ext.period_from is None or ext.period_to is None:
@@ -217,7 +281,7 @@ def distribute_position(
         # A deliberately clerk-set per-unit amount (Sonderfall). Split it by
         # time across that unit's slices (single-tenant unit -> whole amount
         # to that tenant; a mid-period change splits proportionally by days).
-        _check_direct_sum(position, key, total)
+        _check_direct_sum(position, key)
         per_unit = _direct_per_unit_amounts(position, key)
         for unit in units:
             amt = per_unit.get(unit.id)
@@ -394,16 +458,12 @@ def _direct_per_unit_amounts(
     return per_unit
 
 
-def _check_direct_sum(
-    position: CostPositionInput, key: str, total: Decimal
-) -> None:
-    """Plausibility check for direct-amount keys (section 2.5).
+def _check_direct_sum(position: CostPositionInput, key: str) -> None:
+    """Plausibility check for direct-amount keys (section 2.5, #1344).
 
-    Sum of per-unit/per-slice amounts must equal the position's effective
-    total (== that sum, by effective_total) -- here we re-assert the amounts
-    are present and consistent, and that they are cent-exact, so the single
-    rounding pass is idempotent and the ausgewiesene Gesamtsumme is consistent.
-    Escalates on an empty amount set.
+    Escalates on an empty amount set, and on per-unit/per-slice amounts that add up to more than the position may
+    pass on: the gross amount, or the explicit apportionable_tenant_amount (direct_amounts_cap). The effective total
+    of a direct key is that very sum (effective_total), so comparing the sum with it can fail for nothing.
     """
     items = _direct_items(position, key)
     if not items:
@@ -411,13 +471,9 @@ def _check_direct_sum(
             f"Position {position.category_code} ({position.cost_entry_id}) uses key "
             f"{key} but carries no per-unit amounts -- escalate. section 2.5"
         )
-    s = sum((amt for _, amt in items), Decimal(0))
-    if s != total:
-        raise DistributionError(
-            f"Position {position.category_code} ({position.cost_entry_id}): sum of "
-            f"per-unit {key} amounts ({s}) != position effective total ({total}) "
-            f"-- escalate. section 2.5"
-        )
+    require_direct_sum_within_cost(
+        position, sum((amt for _, amt in items), Decimal(0)), direct_amounts_cap(position)
+    )
 
 
 def _match_slice(

@@ -49,6 +49,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
 
+from app.engine.distribution import require_direct_sum_within_cost
 from app.engine.periods import (
     OwnerCoverPeriod,
     build_owner_cover,
@@ -634,6 +635,9 @@ def _distribute_one_position(
                 f"Position {pos.category_code} ({pos.cost_entry_id}): sum of "
                 f"per-unit {key} amounts ({s}) != effective total ({total})."
             )
+        # The check above holds for any sum of a service-period position (its effective total is that sum less the
+        # reserve financing); the gross amount is what the amounts may not pass (#1344).
+        require_direct_sum_within_cost(pos, s, pos.gross_amount)
         for unit in units:
             amt = per_unit.get(unit.id)
             if amt is None:
