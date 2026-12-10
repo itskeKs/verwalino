@@ -26,7 +26,10 @@ that credited it, each as (year, n-th member of its chain, 0 = the root), in per
 PDF; `{}` says the statement shows no line. `late` (#1122) maps the name of a payment the statement carries after its year was closed
 to the statement that closed that year, as (year, n-th member of its chain, 0 = the root: the root, never a correction of it), and the
 amount of its line on page, API and PDF (the cash the statement counts of the payment: all of it, or for a payment that the closed
-statement holds in part, the part that statement lacks); `{}` says the statement shows no such line. `periods` (#1122) names the
+statement holds in part, the part that statement lacks; negative for a late refund, #1260); `{}` says the statement shows no such line.
+`refunded` (#1260) maps the name of a Storno of a refund that the statement gives back to the statements that charged the refund, as
+`lines` names those that credited, and the amount of its line on page, API and PDF (what the Storno gives back, a magnitude); `{}` says
+the statement shows no such line. `periods` (#1122) names the
 statements whose period is not the calendar year of their number, a short fiscal year: the number is a label and the world keeps the
 period (in memory only; the API rows keep calendar years). `later` keeps the text of the table; a row with `c=False` has no column of
 #1118.
@@ -58,6 +61,7 @@ class Show:
     corrections: str | None = None
     lines: dict | None = None       # the lines that name the credits taken back (#1121); see the module text; None = not asserted
     late: dict | None = None        # the lines that name the payments carried for a closed year (#1122); None = not asserted
+    refunded: dict | None = None    # the lines that name the refunds a Storno gives back (#1260); None = not asserted
 
 
 @dataclass(frozen=True)
@@ -308,13 +312,24 @@ add("14r", "a refund of a reserve share counts negative and is covered by nothin
           parts={"sh": ("800.00", Z, "800.00"), "ref": (Z, Z, Z)}),),
     later="2026 11.800 = 11.000 + 1.000 - 200 received; the net share of 800 is covered by the 1.000 the Hausgeld leaves", **_SOLL12)
 
-add("14s", "a refund of a finalized year reversed in the next year is given back there, a debit taken back: no line (#1121)",
+add("14s", "a refund of a finalized year reversed in the next year is given back there, a debit taken back: no credit line, a refund line (#1121, #1260)",
     (*year_of(2025), pay("ref", H, 200, "2025-12-05", direction="OUT"), R1200[0], fin(2025, "2026-01-20"),
      storno("ref", "2026-02-11T13:00"), fin(2026, "2026-03-01")),
-    (Show(2025, paid="7000.00", lands={"ref": ("received", "-200.00")}, lines={}),
-     Show(2026, lands={"q": ("taken_back", "200.00"), "jan": ("received", "600.00")}, paid="800.00", lines={})),
+    (Show(2025, paid="7000.00", lands={"ref": ("received", "-200.00")}, lines={}, refunded={}),
+     Show(2026, lands={"q": ("taken_back", "200.00"), "jan": ("received", "600.00")}, paid="800.00", lines={},
+          refunded={"q": (Y25, "200.00")})),
     later="2025 7.000 (7.200 - 200); 2026 800 = 600 + 200; Σ 7.800 = 7.200 + 600 - 200 refunded + 200 returned; "
-          "2025 charged the owner 200,00 and 2026 credits it back, so the take-back names no statement and has no line")
+          "2025 charged the owner 200,00 and 2026 credits it back: no credit is taken back (no line of the credits), and the line of "
+          "the refunds says Rückzahlung vom 05.12.2025, storniert am 11.02.2026, wieder gutgeschrieben 200,00")
+
+add("14c", "the correction of the year that gives a refund back keeps naming the statement that charged it (#1260)",
+    (*year_of(2025), pay("ref", H, 200, "2025-12-05", direction="OUT"), R1200[0], fin(2025, "2026-01-20"),
+     storno("ref", "2026-02-11T13:00"), fin(2026, "2026-03-01"), cor(2026, "2026-03-10"), fin(2026, "2026-03-11")),
+    (Show(2026, idx=0, lands={"q": ("taken_back", "200.00"), "jan": ("received", "600.00")}, paid="800.00", lines={},
+          refunded={"q": (Y25, "200.00")}),
+     Show(2026, idx=1, lands={"q": ("taken_back", "200.00"), "jan": ("received", "600.00")}, paid="800.00", lines={},
+          refunded={"q": (Y25, "200.00")})),
+    later="2026 and 2026' 800; both name the root of 2025 as the statement that charged the refund and give back 200,00")
 
 add("15", "a Sonderumlage payment credited by 2025 and reversed in 2026 is taken back from the levy paid",
     (pay("lv", S, 1000, "2025-11-15"), *year_of(2025), fin(2025, "2026-01-20"), storno("lv", "2026-02-10T13:00"),
@@ -422,11 +437,56 @@ add("22b", "a late payment reversed during the draft of 2026 and booked again: t
           paid="1800.00", late={"nov2": (R25, "600.00")}),),
     later="2025 6.600; 2026 R + 600 = 1.800; the first payment and its Storno net, the second is the one line, 600,00")
 
-add("21r", "a refund booked after its year was finalized counts negative in 2026 and has no line: it is no credit",
+add("21r", "a refund booked after its year was finalized counts negative in 2026 and is a line of -200,00 naming 2025 (#1260)",
     (*year_of(2025), *R1200[:1], fin(2025, "2026-01-20"), pay("ref", H, 200, "2025-12-05", "2026-02-12", direction="OUT")),
     (Show(2025, paid="7200.00", late={}),
-     Show(2026, live=True, lands={"ref": ("carried", "-200.00"), "jan": ("received", "600.00")}, paid="400.00", late={})),
-    later="2025 7.200; 2026 400 = 600 - 200; the refund has no line (the owner question is recorded on #651)")
+     Show(2026, live=True, lands={"ref": ("carried", "-200.00"), "jan": ("received", "600.00")}, paid="400.00",
+          late={"ref": (R25, "-200.00")})),
+    later="2025 7.200; 2026 400 = 600 - 200; the line says Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits "
+          "abgeschlossen): −200,00")
+
+add("21p", "a partial refund booked after its year was finalized is a line of its own negative amount (#1260)",
+    (*year_of(2025), *R1200[:1], fin(2025, "2026-01-20"), pay("ref", H, 50, "2025-12-20", "2026-02-12", direction="OUT")),
+    (Show(2025, paid="7200.00", late={}),
+     Show(2026, live=True, lands={"ref": ("carried", "-50.00"), "jan": ("received", "600.00")}, paid="550.00",
+          late={"ref": (R25, "-50.00")})),
+    later="2025 7.200; 2026 550 = 600 - 50; the line is −50,00, not the 600,00 of the payment it refunds")
+
+add("21q", "a late refund and a late credit of one owner are both lines of one statement (#1260)",
+    (*year_of(2025, months=_NO_NOV), *R1200[:1], fin(2025, "2026-02-15"),
+     pay("ref", H, 200, "2025-12-05", "2026-03-01", direction="OUT"), pay("nov", H, 600, "2025-11-20", "2026-03-01")),
+    (Show(2025, paid="6600.00", late={}),
+     Show(2026, live=True, lands={"nov": ("carried", "600.00"), "ref": ("carried", "-200.00"), "jan": ("received", "600.00")},
+          paid="1000.00", late={"nov": (R25, "600.00"), "ref": (R25, "-200.00")})),
+    later="2025 6.600; 2026 1.000 = 600 + 600 - 200; Σ 7.600 = 7.200 received - 200 refunded + 600 January; two lines, +600,00 and −200,00")
+
+add("21n", "a late refund reversed before 2026 is finalized nets there and has no line (#1260)",
+    (*year_of(2025), *R1200[:1], fin(2025, "2026-01-20"), pay("ref", H, 200, "2025-12-05", "2026-02-12", direction="OUT"),
+     storno("ref", "2026-03-10")),
+    (Show(2025, paid="7200.00", late={}),
+     Show(2026, live=True, lands={"ref": ("netted", "-200.00"), "q": ("netted", "200.00"), "jan": ("received", "600.00")},
+          paid="600.00", late={}, refunded={})),
+    later="2025 7.200; 2026 600; the pair nets, no line of a refund and no line of its Storno")
+
+add("21o", "a late refund of one owner and a late credit of another: each line belongs to its owner (#1260)",
+    (*year_of(2025), *year_of(2025, months=_NO_NOV, owner="b", prefix="b25-"), fin(2025, "2026-02-15"),
+     pay("ref", H, 200, "2025-12-05", "2026-03-01", direction="OUT"), pay("nov", H, 600, "2025-11-20", "2026-03-01", owner="b")),
+    (Show(2026, live=True, owner="o", lands={"ref": ("carried", "-200.00")}, absent=("nov",), paid="-200.00",
+          late={"ref": (R25, "-200.00")}),
+     Show(2026, live=True, owner="b", lands={"nov": ("carried", "600.00")}, absent=("ref",), paid="600.00",
+          late={"nov": (R25, "600.00")})),
+    later="Anna 2026 -200 with the line −200,00; Bernd 2026 600 with the line 600,00")
+
+add("21kr", "a late refund carried by 2026 and reversed after 2026: 2026' keeps naming the root of 2025, 2027 gives it back naming 2026 (#1260)",
+    (*year_of(2025), *R1200[:1], fin(2025, "2026-01-20"), pay("ref", H, 200, "2025-12-05", "2026-02-12", direction="OUT"),
+     fin(2026, "2026-03-20"), storno("ref", "2027-02-10T13:00"), fin(2027, "2027-03-20"), cor(2026, "2027-04-01"),
+     fin(2026, "2027-04-02")),
+    (Show(2025, paid="7200.00", late={}),
+     Show(2026, idx=0, lands={"ref": ("carried", "-200.00")}, paid="400.00", late={"ref": (R25, "-200.00")}, refunded={}),
+     Show(2026, idx=1, lands={"ref": ("kept", "-200.00")}, paid="400.00", late={"ref": (R25, "-200.00")}, refunded={}),
+     Show(2027, lands={"q": ("taken_back", "200.00")}, paid="200.00", late={}, lines={}, refunded={"q": (Y26, "200.00")})),
+    later="2025 7.200; 2026 and 2026' 400; 2027 200; Σ 7.800 = 7.200 + 600 January - 200 refunded + 200 returned; 2026 and 2026' name "
+          "the root of 2025 with −200,00, 2027 names 2026 as the year that charged the refund")
 
 add("21s", "a Sonderumlage payment booked after 2025 was finalized is carried by 2026 and the line is its levy",
     (*year_of(2025), fin(2025, "2026-01-20"), pay("lv", S, 1000, "2025-11-15", "2026-02-01")),

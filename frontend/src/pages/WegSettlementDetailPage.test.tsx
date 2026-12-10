@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import * as endpoints from "../api/endpoints";
-import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerLateBooking, WegOwnerTakeBack, WegRun } from "../api/types";
+import type { AgendaItem, EconomicPlan, Meeting, OwnerProfile, Person, Property, RegisterEntry, Resolution, WegLine, WegOwnerBalance, WegOwnerLateBooking, WegOwnerRefundTakeBack, WegOwnerTakeBack, WegRun } from "../api/types";
 import { WegSettlementDetailPage } from "./WegSettlementDetailPage";
 
 const seller = "00000000-0000-0000-0000-000000000001";
@@ -329,6 +329,74 @@ it.each([[undefined], [[]]])('names no late payment where the statement has none
   show();
   const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
   expect(section.textContent).not.toContain('Nachträglich gebuchte Zahlungen');
+  expect(within(section).queryByRole('list')).toBeNull();
+});
+
+// The late refund of #1260: a negative amount is a refund, in the same paragraph and the same list as the late credits; the minus sign is U+2212.
+it.each([
+  [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2026-12-20', closed: { start: '2026-01-01', end: '2026-12-31' }, amount: '-100.00' }],
+    ['Hausgeld, Rückzahlung vom 20.12.2026 (Abrechnung 01.01.2026 bis 31.12.2026 bereits abgeschlossen): \u2212100,00 €']],
+  [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-11-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '600.00' },
+    { payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-20', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '-50.00' },
+    { payment_type: 'RUECKLAGENANTEIL', value_date: '2025-12-05', closed: { start: '2025-01-01', end: '2025-12-31' }, amount: '-1000.00' },
+    { payment_type: 'SONDERZAHLUNG', value_date: '2025-11-15', closed: null, amount: '-1250.50' }],
+    ['Hausgeld, Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €',
+      'Hausgeld, Rückzahlung vom 20.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u221250,00 €',
+      'Rücklagenanteil, Rückzahlung vom 05.12.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): \u22121.000,00 €',
+      'Sonderumlage, Rückzahlung vom 15.11.2025: \u22121.250,50 €']],
+])('names a refund booked after its year was finalized as a negative line beside the late credits: %#  (#1260)', async (lateBookings, lines) => {
+  install([lateBookingStatement(lateBookings as WegOwnerLateBooking[])]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section).toHaveTextContent(LATE_SENTENCE);
+  expect(within(section).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  expect(within(section).getAllByRole('list')).toHaveLength(1);
+  expect(section.textContent).not.toMatch(/: -\d/);          // never the hyphen of formatMoney: the decided text has the minus sign
+  expect(section.textContent).not.toContain('Zurückgenommene Rückzahlungen');
+});
+
+const REFUND_SENTENCE = 'Zurückgenommene Rückzahlungen: Eine Rückzahlung, die eine abgeschlossene Abrechnung belastet hat und die danach storniert wurde, '
+  + 'erhöht die Abrechnung des Zeitraums, in dem das Storno gebucht wurde (Buchungsdatum). Die abgeschlossene Abrechnung bleibt unverändert.';
+const refundStatement = (refunds?: WegOwnerRefundTakeBack[], lateBookings?: WegOwnerLateBooking[], takebacks?: WegOwnerTakeBack[]): WegRun => {
+  const base = lateBookingStatement(lateBookings, takebacks);
+  return { ...base, owner_results: [{ ...base.owner_results![0], ...(refunds ? { refund_takebacks: refunds } : {}) }] };
+};
+
+it.each([
+  [[{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2026-11-10', reversed_on: '2027-02-14', amount: '100.00' }],
+    ['Hausgeld, Rückzahlung vom 10.11.2026, storniert am 14.02.2027, wieder gutgeschrieben 100,00 €']],
+  [[{ payment_type: 'RUECKLAGENANTEIL', value_date: '2026-07-05', reversed_on: '2027-02-10', amount: '1000.00' },
+    { payment_type: 'SONDERZAHLUNG', value_date: '2026-03-15', reversed_on: '2027-03-01', amount: '250.50' }],
+    ['Rücklagenanteil, Rückzahlung vom 05.07.2026, storniert am 10.02.2027, wieder gutgeschrieben 1.000,00 €',
+      'Sonderumlage, Rückzahlung vom 15.03.2026, storniert am 01.03.2027, wieder gutgeschrieben 250,50 €']],
+])('names every refund a Storno gave back, the Storno day and the amount, in a paragraph of its own: %#  (#1260)', async (refunds, lines) => {
+  install([refundStatement(refunds as WegOwnerRefundTakeBack[])]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section).toHaveTextContent(REFUND_SENTENCE);
+  expect(within(section).getAllByRole('listitem').map(item => item.textContent)).toEqual(lines);
+  expect(section.textContent).not.toContain('Zurückgenommene Gutschriften');
+  expect(section.textContent).not.toContain('Nachträglich gebuchte Zahlungen');
+});
+
+it('names the credits taken back, then the refunds given back, then the late payments, each in its own list (#1121, #1260, #1122)', async () => {
+  install([refundStatement(
+    [{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2026-11-10', reversed_on: '2027-02-14', amount: '100.00' }],
+    [{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2026-12-20', closed: { start: '2026-01-01', end: '2026-12-31' }, amount: '-100.00' }],
+    [{ payment_type: 'HAUSGELD_VORSCHUSS', value_date: '2025-12-01', reversed_on: '2026-02-10', credited: [{ start: '2025-01-01', end: '2025-12-31' }], amount: '600.00' }])]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  const text = section.textContent!;
+  expect(within(section).getAllByRole('list')).toHaveLength(3);
+  expect(text.indexOf('Zurückgenommene Gutschriften')).toBeLessThan(text.indexOf('Zurückgenommene Rückzahlungen'));
+  expect(text.indexOf('Zurückgenommene Rückzahlungen')).toBeLessThan(text.indexOf('Nachträglich gebuchte Zahlungen'));
+});
+
+it.each([[undefined], [[]]])('names no refund given back where the statement has none, and no empty paragraph: %j (#1260)', async (refunds) => {
+  install([refundStatement(refunds as WegOwnerRefundTakeBack[] | undefined)]);
+  show();
+  const section = await screen.findByLabelText('Hausgeld-Abgleich · Anna Alt');
+  expect(section.textContent).not.toContain('Zurückgenommene Rückzahlungen');
   expect(within(section).queryByRole('list')).toBeNull();
 });
 

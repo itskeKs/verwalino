@@ -922,15 +922,29 @@ class Placement:
         negates. A `taken_back` entry freezes their ids as `credited_by` beside the parts it pins, so that page and PDF can say
         which year credited what it takes back; that cannot be derived later, because the standing statement of a period changes
         with corrections. Only a credit is named: where what the others hold together is negative, the Storno reverses a refund,
-        which charged the owner, and giving that back takes no credit back, so the entry names none and has no line. A statement
-        that holds nothing of the unit in `paid` and `levy` (an older engine's take-back of a share has a `paid` of 0), one that
-        holds both halves of the pair and nets it, and one that took a part of the credit back (the opposite sign) credited
+        which charged the owner, and giving that back takes no credit back (`charged_by` names those statements). A statement
+        that holds nothing of the unit in `paid` and `levy` (an older engine's take-back of a share has a `paid` of 0), one
+        that holds both halves of the pair and nets it, and one that took a part of the credit back (the opposite sign) credited
         nothing of it and are not named. Call it where the pin was read: the parts of the statements are then known
         (`held_parts`)."""
+        return self._holding(unit, 1)
+
+    def charged_by(self, unit: frozenset[uuid.UUID]) -> tuple[uuid.UUID, ...]:
+        """The standing statements of the other chains that charged a unit, in period order (#1260): the mirror of `credited_by`, those
+        whose `paid` or `levy` of its movements, summed, is negative like what all of them hold of it together. The Storno of a refund
+        (an outgoing payment) gives back what the statements of the refund charged the owner, so the `taken_back` entry pins the
+        negated, positive parts and freezes these ids as `charged_by`, which lets page and PDF say that it gives a refund back; the
+        standing statement of a period changes with corrections, so that cannot be derived later. A refund whose `paid` and `levy`
+        are nothing (a share the cover left at 0,00) charged nobody and names none, so no line of 0,00 appears. Call it where the pin was
+        read, like `credited_by`."""
+        return self._holding(unit, -1)
+
+    def _holding(self, unit: frozenset[uuid.UUID], sign: int) -> tuple[uuid.UUID, ...]:
+        """The standing statements of the other chains whose `paid` or `levy` of the unit has the sign of what all of them hold together."""
         held = []
         for x in self.others():
             parts = [part for m in unit if (part := self.held_parts(x).get(m)) is not None]
-            held.append((x, sum((part.paid or ZERO for part in parts), ZERO), sum((part.levy for part in parts), ZERO)))
+            held.append((x, sum((part.paid or ZERO for part in parts), ZERO) * sign, sum((part.levy for part in parts), ZERO) * sign))
         paid, levy = sum((h[1] for h in held), ZERO), sum((h[2] for h in held), ZERO)
         return tuple(x.id for x, x_paid, x_levy in held
                      if x.id is not None and ((paid > 0 and x_paid > 0) or (levy > 0 and x_levy > 0)))

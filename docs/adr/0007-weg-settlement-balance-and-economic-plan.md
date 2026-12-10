@@ -1,9 +1,25 @@
 # ADR-0007: WEG settlement balance (Abrechnungsspitze, WEMoG) as actual − expected (Ist − Soll) · economic plan (Wirtschaftsplan) advances on a monthly basis
 
-Status: **Proposed** (confirmation by the human pending — no code/commit yet)
+Status: **Accepted** on 2026-12-09 (the owner, a certified property manager, confirmed the recorded answers to the nine questions of [#785](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7547712130) as the specialist confirmation; what is decided but not built is named in "Confirmation of 2026-12-09" below)
 Date: 2026-06-02 · Context: M4 · Reference: [../m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2, §5 · [0004-pro-rata-daily-allocation.md](0004-pro-rata-daily-allocation.md) (resolves the plan basis left open there) · [0005-rounding-largest-remainder.md](0005-rounding-largest-remainder.md) · [../sdd-property-management-mvp.md](../sdd-property-management-mvp.md) §6.9, §10, §17 · SDD §18 (indirectly)
 
-> This ADR decides two correctness-critical M4 questions: (1) **how the settlement balance is defined under WEMoG (§ 28 II WEG)** (subject of the resolution), and (2) **which basis applies to the economic plan advances** — which ADR-0004 explicitly left open for M4. Both are **[DECISION]** items for the human; open domain points are marked **[§18/domain]**.
+> This ADR decides two correctness-critical M4 questions: (1) **how the settlement balance is defined under WEMoG (§ 28 II WEG)** (subject of the resolution), and (2) **which basis applies to the economic plan advances** — which ADR-0004 explicitly left open for M4. Both are decided; the domain points that were marked **[§18/domain]** are answered in "Confirmation of 2026-12-09" below.
+
+## Confirmation of 2026-12-09 (#785)
+
+The rules of this ADR were product decisions of the owner that waited for a specialist's confirmation, collected as nine questions on [#785](https://github.com/itskeKs/verwalino/issues/785). On 2026-12-09 the owner, a certified property manager (zertifizierter Verwalter), [confirmed the recorded answers](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7547712130) to questions 1 to 9 as that confirmation; for each question the latest recorded answer applies. ADR-0007, [ADR-0008](0008-asset-report-mvp-scope.md) and [ADR-0010](0010-segregation-of-funds-payments.md) are accepted. An answer that is decided but not built is the rule, with its open issue; code that still implements an older value is debt with that issue and does not describe the rule.
+
+1. **Costs follow the payment.** The Jahresabrechnung assigns a cost to the year in which it was paid; only heating and hot water (`HEIZUNG_ZENTRAL`, `WARMWASSER_ZENTRAL`) follow their consumption period, by days. The day split of #403 is gone. Decision: [#787, 2026-11-22](https://github.com/itskeKs/verwalino/issues/787#issuecomment-7081224155) and [2026-11-23](https://github.com/itskeKs/verwalino/issues/787#issuecomment-7105591481), recorded on [#785](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7081224693). Built: amendment of 2026-11-30 (#903), engine `m4.15.0`.
+2. **Owner change.** An installment is owed in full by whoever owns the unit on its due date; the Abrechnungsspitze concerns the owner at the time of the resolution (the owner of the last day of the year until a resolution is linked). The split by days is gone. Decision: [#788, 2026-11-22](https://github.com/itskeKs/verwalino/issues/788#issuecomment-7081224420) and [2026-11-23](https://github.com/itskeKs/verwalino/issues/788#issuecomment-7105590838), recorded on [#785](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7081224693). Built: amendments #898, #899, #900, #901.
+3. **Co-owners of one unit are jointly liable.** One claim and one account per unit; every co-owner is addressed for the full amount (statement, Hausgeld, special levy, dunning); nobody pays a share, every payment credits the unit's one claim, and no amount is split by share anywhere; the refusals that the shares of a unit add up to 100 % (#404, #678) stay. Decision: [#785, 2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968) and, for the cut, [#1051](https://github.com/itskeKs/verwalino/issues/1051#issuecomment-7327770644). Built so far: the parts A to D of #1051 (#1124 an owner payment names its unit, #1125 the Hausgeld account per unit, #1126 Hausgeld booked in one step per unit, #1127 one owner notice per unit). Not built: #1128 (one account block per unit in the Jahresabrechnung), #1129 (the PDF prints one block per unit), #1130 (the Spitze of a unit goes to the owners of the resolution day together), #1131 (the headroom of a manual reserve contribution counts per unit), #1132 (a special levy is allocated once per unit), #1133 (the Wirtschaftsplan plans one Hausgeld per unit), #1134 (a unit notice reaches co-owners at different postal addresses). Until they land, the statement, the plan, the Hausgeld Soll and the levy still divide the amount of a unit among its co-owners by their shares, as the amendments below describe (#402, #405, #899, #901); that is the code, not the rule. Once the rule is built the per-owner sums of a unit no longer add up to its claim, and no check may assume they do.
+4. **The plan uses the keys of the settlement.** The per-owner amounts of the Wirtschaftsplan use the same distribution keys as the Jahresabrechnung. Decision: [#789, 2026-12-01](https://github.com/itskeKs/verwalino/issues/789#issuecomment-7327502886). Not built: #789. Until then the plan engine distributes by MEA only and refuses another key (`backend/app/engine/wirtschaftsplan.py`), so the plan formula of decision (2) is the MEA case.
+5. **The Spitze keeps the Soll of special levies and of the reserve.** A special levy is a resolved advance: with a Hausgeld Soll of 3.000,00 €, a levy of 2.500,00 €, both paid, and a cost share of 5.400,00 €, the Spitze is a credit of 100,00 €, not an additional charge of 2.400,00 € that the levy has already paid. Decision: [#785, 2026-12-01 (superseding)](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327854311), which replaces the answer given earlier that day (levy Soll kept apart); nothing was built for the replaced answer (#1052 is closed). Built as is: amendments #401 and #405.
+6. **No resolved plan, no Jahresabrechnung.** Unchanged: without a resolved plan for the year the Jahresabrechnung is refused; the administrator records the plan, or the continuing plan of the year before as this year's plan. There is no substitute Soll such as the payments made. Decision: [#785, 2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968). Built: `economic_plan_id` is required for a `WEG_JAHRESABRECHNUNG` (`WegSettlementService.create_weg_draft`).
+7. **The Vermögensbericht proposes receivables and liabilities from the bookings.** See [ADR-0008](0008-asset-report-mvp-scope.md). Decision: [#785, 2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968). Not built: #1053.
+8. **Reminder fees of owners.** No flat reminder fee to owners by default; a WEG property can hold a fee per dunning level that its owners resolved, with the date of the resolution; the organization-wide fees no longer apply to owners. Decision: [#785, 2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968); the free override fee of an owner notice stays ([#1054](https://github.com/itskeKs/verwalino/issues/1054#issuecomment-7327771461)). Built: amendment of 2026-12-08 (#1054).
+9. **Segregation of funds.** The separation of ADR-0010 is sufficient; a database per community is not built. See [ADR-0010](0010-segregation-of-funds-payments.md). Decision: [#785, 2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968).
+
+A tenth item came from the triage of #651 and was decided with them ([#785, 2026-12-01](https://github.com/itskeKs/verwalino/issues/785#issuecomment-7327296968), [#1055](https://github.com/itskeKs/verwalino/issues/1055#issuecomment-7327856552)): after an owner change the cost table follows the Abrechnungsspitze to the owner at the time of the resolution; the former owner keeps the unit block only, with a notice that the statement of this unit goes to the new owner and no amounts; finalized statements stay unchanged. Not built: #1055; until then amendment #901 moves only the Spitze and the cost table stays with the owners of the key date.
 
 ## Context
 
@@ -31,7 +47,7 @@ Date: 2026-06-02 · Context: M4 · Reference: [../m4-weg-abrechnung.md](../m4-we
 
 ## Decision
 
-**(1) Settlement balance = pro rata actual costs − resolved expected advances (option A).** *(Recommendation, [DECISION E4-3a])*
+**(1) Settlement balance = pro rata actual costs − resolved expected advances (option A).** *(Decided and confirmed 2026-12-09, [DECISION E4-3a])*
 
 ```
 settlement balance (per owner)
@@ -42,11 +58,13 @@ settlement balance (per owner)
    < 0  → adjustment credit/reduction
 ```
 
+The formula is per owner until engine `m4.13.0`; from `m4.14.0` it is one amount per unit (amendment #899). `actual − expected` holds in both.
+
 - The **maintenance reserve contribution** (Rücklagenzuführung) does **not** go into `OWNER_COST_TOTAL` (it is not consumed costs but savings — m4 §3); it is shown separately.
 - The **payments actually made** (payment status) are shown **for information** and **separately** in M4 (manual, `advance_payments_source='MANUAL'`; M6 `DERIVED`), but do **not** flow into the resolution-relevant balance.
 - The balance and its two components are stored **in structured form** in `settlement_line` (`OWNER_COST_TOTAL`, `PLAN_ADVANCE`, `ABRECHNUNGSSPITZE`) and in the hashed `snapshot_payload` — machine-checkable and immutable.
 
-**(2) Economic plan advances on a monthly basis: 12 equal monthly installments (option M).** *(Recommendation, [DECISION E4-3b])*
+**(2) Economic plan advances on a monthly basis: 12 equal monthly installments (option M).** *(Decided and confirmed 2026-12-09, [DECISION E4-3b])*
 
 ```
 annual_advance_owner    = (Σ planned costs + planned reserve contribution) * MEA share
@@ -54,34 +72,36 @@ monthly Hausgeld amount = distribute_amount(annual_advance, [1]*12) -> 12 cent i
                           (largest remainder, ADR-0005 -> Σ installments == annual_advance exactly)
 ```
 
+`* MEA share` is the MEA case. The rule is that the per-owner amounts of the plan use the same distribution keys as the Jahresabrechnung (question 4 of #785, Confirmation above); #789 builds it, and until then the plan engine distributes by MEA only.
+
 *Amendment (#602):* the number of installments is the number of calendar months the plan period touches, at most twelve (`plan_instalment_count`), so a plan shorter than twelve months charges its whole amount; `[1]*12` above is the twelve-month case. The plan engine and the Hausgeld ledger read the count from that one function.
 
-- **Plan = month-based; actual settlement = day-accurate (ADR-0004).** This separation is the core statement: the retrospective actual cost distribution of the annual settlement stays day-accurate (even with a mid-year owner change); the forward-looking plan calculates in 12 equal monthly installments.
+- **Plan = month-based; actual costs = by the year of payment.** This separation is the core statement: the retrospective actual costs of the annual settlement are assigned to the year in which they were paid, only heating and hot water by their consumption period in days (ADR-0004; question 1 of #785, amendment #903), and they are distributed over the units, not split by ownership days at a mid-year owner change (question 2, amendment #899); the forward-looking plan calculates in 12 equal monthly installments.
 - The **12-installment rounding** runs through the same central `distribute_amount` function (ADR-0005), so that `Σ monthly installments == annual advance` holds exactly (no cent drift over the year).
 
-**Rationale.** (1) The WEMoG system makes the **adjustment of the expected amount** the subject of the resolution; only `actual − expected` represents this correctly and cleanly decouples the settlement from payment behavior (which is tracked separately). (2) Hausgeld is in practice a constant monthly installment; the month-based plan is the expected, easily communicated basis, without touching the day-accurate actual precision (ADR-0004). Both decisions adhere to the project-wide rounding discipline (ADR-0005).
+**Rationale.** (1) The WEMoG system makes the **adjustment of the expected amount** the subject of the resolution; only `actual − expected` represents this correctly and cleanly decouples the settlement from payment behavior (which is tracked separately). (2) Hausgeld is in practice a constant monthly installment; the month-based plan is the expected, easily communicated basis, without touching how actual costs are assigned to the year (question 1, amendment #903). Both decisions adhere to the project-wide rounding discipline (ADR-0005).
 
 ## Consequences
 
 **Positive:**
 - The resolution-relevant settlement balance is **one unambiguous, recomputable quantity** (`actual − expected`), machine-checkable (property invariant I4-C: `Σ settlement balances == Σ actual − Σ expected`) and hand-calculable (golden test §9.1 scenario 2).
 - **Clean separation** of adjustment (balance) ↔ payment status (dunning M6/M7) ↔ asset building (reserve).
-- **Method consistency with ADR-0004:** day-accurate for actual, month-based for plan — explicitly separated, not silently mixed (exactly the trap ADR-0004 wanted to avoid).
+- **Method separation:** actual costs follow the year of payment (heating and hot water their consumption days, ADR-0004), the plan is month-based — explicitly separated, not silently mixed (exactly the trap ADR-0004 wanted to avoid).
 - Reuse of the central `distribute_amount` (ADR-0005) for the 12-installment split as well → no second rounding location.
 - The owner account and dunning derive installment `k` from each frozen `OWNER_ADVANCE.planned_amount` with `distribute_amount(annual_amount, [Decimal(1)] * n)[k]`, where `n = plan_instalment_count(period_start, period_end)` is the number of calendar months the plan period touches, at most twelve (#602: a plan shorter than twelve months is charged in full, not by `months / 12`; the plan engine splits with the same `n`). Index zero is the plan's first calendar month, retained across later reporting windows. At most twelve installments exist: a thirteenth calendar month touched by a mid-month plan start gets no installment. Thus 1000.00 EUR over twelve months is charged as four installments of 83.34 EUR and eight of 83.33 EUR, totaling exactly 1000.00 EUR, and 3000.00 EUR over July to September as three of 1000.00 EUR. Finalized plans, their stored `monthly_amount` and finalized snapshots are preserved.
 - Dated ownership transitions are applied in one walk from the plan's beginning to all installments of each line; month `k` charges installment `k`, bounded to twelve calendar months per unit. Continuing co-owners keep their own cents; departed shares pass only to unambiguous successors, and positive MEA weights for concurrent successors. Constant installments retain the existing successor behavior and ambiguous transfers remain refused. *Amendment (#662, replaced by #898):* in the month a plan starts and in the month it ends the walk covered only the days of that month inside the plan period. *Amendment (#898):* an installment is owed in full by the owner on its due date; a transfer month is no longer split by days (amendment of 2026-11-28 below).
 
 **Negative / to note:**
-- The balance presupposes a **stored economic plan** (source of the expected amount). **[§18/domain F4-1]:** What applies if **no** plan was resolved for the settlement year? Provisional assumption: `economic_plan_id` is **required** for `WEG_JAHRESABRECHNUNG`; the expected amount comes from the plan (captured at least as `draft`). It must be domain-reviewed (WEG specialist attorney) whether this suffices or whether a substitute expected amount is needed (e.g., a carried-forward prior-year plan, or expected = payments made).
-- The month-based plan abstracts from a mid-year owner change (who pays in which month is a payment/transition/notary matter for M6). This is intended, but must be domain-reviewed.
+- The balance presupposes a **stored economic plan** (source of the expected amount). **Decided (F4-1, question 6 of #785, unchanged):** without a resolved plan for the settlement year the Jahresabrechnung is refused; `economic_plan_id` is **required** for `WEG_JAHRESABRECHNUNG` and the expected amount comes from the plan. The administrator records the plan, or the continuing plan of the year before as this year's plan; there is no substitute expected amount such as the payments made.
+- The month-based plan abstracts from a mid-year owner change in its amounts; who owes an installment is decided by its due date (question 2 of #785, amendment #898): whoever owns the unit on the due date owes it in full.
 
 **Non-negotiable (consequences of this ADR):**
 1. The resolution-relevant settlement balance is `pro rata actual costs − expected advance`, **never** `− actually paid`; the payment status is a separate quantity shown for information.
 2. The reserve contribution does **not** count as actual costs of the balance (it is asset building).
-3. Plan advances are month-based (12 equal installments), actual cost distribution stays day-accurate (ADR-0004); the two bases are kept separate.
+3. Plan advances are month-based (12 equal installments); actual costs follow the year of payment, heating and hot water their consumption period in days (ADR-0004, question 1 of #785); the two bases are kept separate.
 4. Every cent split (MEA distribution (co-ownership share, Miteigentumsanteil) **and** 12 monthly installments) runs through the central `distribute_amount` (ADR-0005); `Σ == total` exactly.
 
-> **[§18/domain] No self-certification:** The `actual − expected` definition of the balance and the month-based plan basis are the transparent and recomputable choice customary under the prevailing view on the WEMoG. Whether a different treatment is mandatory in a specific case (deviating declaration of division/resolutions, missing plan, special cost bearing under § 16 II WEG) must be domain-reviewed by a **tax advisor/WEG specialist attorney**. This ADR fixes the *technical* definition and its recomputable implementation, not the final legal assessment.
+> **Scope of the confirmation:** The `actual − expected` definition of the balance and the month-based plan basis are the transparent and recomputable choice customary under the prevailing view on the WEMoG, and the owner, a certified property manager, confirmed the product rules (2026-12-09). This ADR fixes the *technical* definition and its recomputable implementation. A deviating declaration of division or resolution, or a special cost bearing under § 16 II WEG, is a case for the administrator's own legal check and is not decided here.
 
 ## Display clarification (#204)
 
@@ -171,10 +191,10 @@ The owner decided how a special levy (Sonderumlage) enters the annual statement.
 **additional Soll of the owner**, a resolved advance (§ 28 Abs. 1 WEG), not a second distribution of
 the cost it financed. Decision (1) and non-negotiable point 2 continue to apply: the costs stay
 distributed as before, `OWNER_COST_TOTAL` excludes reserves, and the Spitze is the amount of
-the resolution. Like this ADR itself the rule is **subject to confirmation by a WEG specialist
-before productive use** (alternatives such as netting levy-financed costs like reserve-financed
+the resolution. The rule is confirmed (question 5 of #785, Confirmation of 2026-12-09: the Spitze keeps the Soll
+of special levies). Alternatives such as netting levy-financed costs like reserve-financed
 ones, ADR-0013, were rejected because they need a link from a cost entry to a levy and a cap
-per cost).
+per cost.
 
 The per-owner formula is now
 `abrechnungsspitze = owner_cost_total + plan_reserve_soll − plan_advance − levy_soll`.
@@ -300,7 +320,7 @@ and call the Spitze provisional. Engine `m4.14.0` carries the rule: the snapshot
 of their shares; the per-owner planned reserve input of #449 is still frozen, but the Spitze no longer depends on who owned
 the unit when the plan began. Finalized statements keep payload, digest and PDF bytes, including their split Spitzen,
 and the page shows them as before; a correction run computes per unit and leaves the superseded run unchanged. The change
-needs no migration. The liability of co-owners for each other's share (#785, question 3) is not decided here.
+needs no migration. The liability of co-owners is decided (question 3 of #785: jointly liable, one claim per unit); the share split of a unit's Spitze that this amendment describes is the code until #1130 lands.
 
 ## Amendment 2026-11-29 (#900)
 
@@ -347,8 +367,9 @@ recipients are frozen, so an ownership correction after the link moves none of t
 database refuses a recipient that another transaction than the link's writes (the deferred check compares the writing
 transaction of every recipient with that of the link), so a later transaction adds none; a correction run links its own
 resolution. The recipient table is retained and its persons are bound like the addressees of a dated document (#207).
-The liability of co-owners for each other's share (#785, question 3) and the transfer of the Spitze to the owner's
-current account (#903) are not decided here.
+The liability of co-owners is decided (question 3 of #785: jointly liable, one claim per unit); the share split of the
+Spitze among the owners of the day that this amendment describes is the code until #1130 lands. The transfer of the Spitze
+to the owner's current account (#903) is not decided here.
 
 ## Amendment 2026-11-30 (#903)
 
@@ -414,8 +435,8 @@ decisions of 2026-12-01 and 2026-12-03 on #1051). Nobody pays a share: the full 
 they settle among themselves is their matter), every payment is credited to the unit's one claim, a credit is returned to the
 account the payment came from, and no amount is split by share anywhere. The refusals that the shares of a unit must add up to
 100 % (#404, #678) stay. The payer decides which debt a payment settles with the purpose of the transfer (§ 366 Abs. 1 BGB), so
-the administrator records that choice when booking the payment or assigning a bank line. Decided as a product rule, subject to
-confirmation by a specialist, like the rest of #1051.
+the administrator records that choice when booking the payment or assigning a bank line. Decided as a product rule (question 3
+of #785) and confirmed on 2026-12-09, like the rest of #1051.
 
 This amendment is the first part (A, #1124) of the cut of #1051 and only captures the choice. `payment.unit_id` (migration
 0226) is nullable and bound to the payment's property and organization by a composite key. An owner payment (`OWNER_TYPES`, and
@@ -446,6 +467,6 @@ of the resolution, in the table `weg_dunning_fee` (migration 0229; one row per p
 the property page, every change audited). A new owner notice charges the fee of its property and level and 0,00 EUR where none is
 held; the fee line of the notice and of its PDF names the date („Mahngebühr (Beschluss vom 12.03.2026)“) exactly when a row was used,
 so a held 0,00 EUR is told apart from no row. Interest is unchanged, the free override fee of an owner notice stays (owner decision
-of 2026-12-01), and issued notices and drafts keep the amounts they were made with. Decided as a product rule on #785 (question 8),
-subject to confirmation by a specialist; what an owner may be charged is outside the change. Details and hand figures:
+of 2026-12-01), and issued notices and drafts keep the amounts they were made with. Decided as a product rule on #785 (question 8)
+and confirmed on 2026-12-09; the basis of an owner's fee is the owners' resolution, which the notice names by its date. Details and hand figures:
 [../m6-zahlungen-mietkonto.md](../m6-zahlungen-mietkonto.md#reminder-fees-of-owner-notices-held-per-weg-property-with-the-resolution-date-1054).

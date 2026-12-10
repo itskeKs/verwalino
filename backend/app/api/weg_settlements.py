@@ -41,7 +41,7 @@ from app.services.vermoegensbericht_pdf import render_vermoegensbericht_pdf
 from app.services.weg_jahresabrechnung_pdf import render_weg_jahresabrechnung_pdf
 from app.services.weg_late_bookings import late_booking_lines_of
 from app.services.weg_owner_balance import owner_balance_results
-from app.services.weg_takebacks import takeback_lines_of
+from app.services.weg_takebacks import refund_takeback_lines_of, takeback_lines_of
 from app.services.weg_statement_resolution import WegStatementResolutionService, resolution_links, resolution_recipients
 from app.services.weg_settlement_service import (
     AssetItemEntry,
@@ -204,15 +204,28 @@ class OwnerTakeBackOut(BaseModel):
     amount: str
 
 
+class OwnerRefundTakeBackOut(BaseModel):
+    """A refund of an earlier statement that a Storno gave back in this statement (#1260, engine m4.19.0): one per `taken_back` entry of
+    the frozen payment record that names the statements that charged it (`charged_by`)."""
+
+    payment_type: str
+    # The value date of the refund that was reversed.
+    value_date: date
+    # The Berlin day of the Storno's booking.
+    reversed_on: date
+    # What the Storno gave back (the `paid` of the entry, the `levy` of a Sonderzahlung), never negative or zero.
+    amount: str
+
+
 class OwnerLateBookingOut(BaseModel):
-    """A payment this statement credits for a year that was already closed (#1122, engine m4.19.0): one per `carried` entry of the
+    """A payment this statement counts for a year that was already closed (#1122, engine m4.19.0): one per `carried` entry of the
     frozen payment record that names the statement that closed the year (`closed_by`)."""
 
     payment_type: str
     value_date: date
     # The period of the statement that closed the year without the payment; None where that statement cannot be read.
     closed: OwnerStatementPeriodOut | None = None
-    # What the statement counts of the payment (the `cash` of the entry), never negative or zero.
+    # What the statement counts of the payment (the `cash` of the entry), never zero: positive for a credit, negative for a refund (#1260).
     amount: str
 
 
@@ -237,12 +250,14 @@ class OwnerBalanceOut(BaseModel):
     takebacks: list[OwnerTakeBackOut] | None = None
     # The payments credited here for a year that was already closed, named with that year (#1122); absent like `takebacks`.
     late_bookings: list[OwnerLateBookingOut] | None = None
+    # The refunds a Storno gave back here, named with the Storno day (#1260); absent like `takebacks`.
+    refund_takebacks: list[OwnerRefundTakeBackOut] | None = None
     ownership_periods: list[OwnerBalancePeriodOut]
 
     @model_serializer(mode='wrap')
     def _without_absent_lines(self, handler):
         found = handler(self)
-        for key in ('takebacks', 'late_bookings'):
+        for key in ('takebacks', 'late_bookings', 'refund_takebacks'):
             if found.get(key) is None:
                 found.pop(key, None)
         return found
@@ -380,18 +395,21 @@ def _payment_transition(payload: dict | None) -> PaymentTransitionOut | None:
     return PaymentTransitionOut(previous_period_start=period["start"], previous_period_end=period["end"])
 
 
-async def _named_payments(db, auth, runs) -> tuple[dict, dict]:
-    """The lines that name payments on the statements of `runs`, each by run id: the credits a Storno took back (#1121) and the
-    payments credited for a year that was already closed (#1122)."""
-    return (await takeback_lines_of(db, auth.organization_id, runs), await late_booking_lines_of(db, auth.organization_id, runs))
+async def _named_payments(db, auth, runs) -> tuple[dict, dict, dict]:
+    """The lines that name payments on the statements of `runs`, each by run id: the credits a Storno took back (#1121), the payments
+    counted for a year that was already closed (#1122, the refunds of #1260 among them) and the refunds a Storno gave back (#1260)."""
+    return (await takeback_lines_of(db, auth.organization_id, runs), await late_booking_lines_of(db, auth.organization_id, runs),
+            await refund_takeback_lines_of(db, auth.organization_id, runs))
 
 
 def _run_out(run: SettlementRun, lines: list[SettlementLine], *, delete_restriction=None, resolution=None,
-             recipients=None, corrected_run_id=None, saved_bank_balances=(), takebacks=None, late_bookings=None) -> WegRunOut:
+             recipients=None, corrected_run_id=None, saved_bank_balances=(), takebacks=None, late_bookings=None,
+             refund_takebacks=None) -> WegRunOut:
     return WegRunOut(
         addressees=(run.snapshot_payload or {}).get("addressees", []),
         owner_results=owner_balance_results(run.snapshot_payload, recipients,
-                                            resolution.resolution_date if resolution else None, takebacks, late_bookings),
+                                            resolution.resolution_date if resolution else None, takebacks, late_bookings,
+                                            refund_takebacks),
         payment_transition=_payment_transition(run.snapshot_payload),
         id=str(run.id),
         organization_id=str(run.organization_id),
@@ -441,9 +459,9 @@ async def _corrected_run_id(db, auth, run):
 
 async def _checked_run_out(db, auth, run, lines):
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
-    takebacks, late = await _named_payments(db, auth, [run])
+    takebacks, late, refunds = await _named_payments(db, auth, [run])
     return _run_out(run, lines, delete_restriction=restriction, corrected_run_id=await _corrected_run_id(db, auth, run),
-                    takebacks=takebacks.get(run.id), late_bookings=late.get(run.id))
+                    takebacks=takebacks.get(run.id), late_bookings=late.get(run.id), refund_takebacks=refunds.get(run.id))
 
 
 # ---------------------------------------------------------------------------
@@ -577,9 +595,9 @@ async def list_weg_runs(
     runs = [r for r in runs if r.run_type == run_type and r.superseded_by_id is None]
     links = await resolution_links(db, auth.organization_id, [r.id for r in runs])
     frozen = await resolution_recipients(db, auth.organization_id, [r.id for r in runs])
-    takebacks, late = await _named_payments(db, auth, runs)
+    takebacks, late, refunds = await _named_payments(db, auth, runs)
     return [_run_out(r, [], resolution=links.get(r.id), recipients=frozen.get(r.id), takebacks=takebacks.get(r.id),
-                     late_bookings=late.get(r.id)) for r in runs]
+                     late_bookings=late.get(r.id), refund_takebacks=refunds.get(r.id)) for r in runs]
 
 
 @router.get("/{run_id}", response_model=WegRunOut)
@@ -597,11 +615,11 @@ async def get_weg_run(
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run_id)
     link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
-    takebacks, late = await _named_payments(db, auth, [run])
+    takebacks, late, refunds = await _named_payments(db, auth, [run])
     return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen,
                     corrected_run_id=await _corrected_run_id(db, auth, run),
                     saved_bank_balances=await _saved_bank_balances(db, auth, run),
-                    takebacks=takebacks.get(run.id), late_bookings=late.get(run.id))
+                    takebacks=takebacks.get(run.id), late_bookings=late.get(run.id), refund_takebacks=refunds.get(run.id))
 
 
 @router.delete('/{run_id}', status_code=204)
@@ -721,9 +739,9 @@ async def link_weg_resolution(
     lines = await SettlementLineRepository(db, auth.organization_id).list_for_run(run.id)
     restriction = await WegSettlementService(db, auth.organization_id, auth.user_id).delete_restriction(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
-    takebacks, late = await _named_payments(db, auth, [run])
+    takebacks, late, refunds = await _named_payments(db, auth, [run])
     return _run_out(run, list(lines), delete_restriction=restriction, resolution=link, recipients=frozen,
-                    takebacks=takebacks.get(run.id), late_bookings=late.get(run.id))
+                    takebacks=takebacks.get(run.id), late_bookings=late.get(run.id), refund_takebacks=refunds.get(run.id))
 
 
 # ---------------------------------------------------------------------------
@@ -834,10 +852,11 @@ async def get_weg_pdf(
 
     link = (await resolution_links(db, auth.organization_id, [run.id])).get(run.id)
     frozen = (await resolution_recipients(db, auth.organization_id, [run.id])).get(run.id)
-    takebacks, late = await _named_payments(db, auth, [run])
+    takebacks, late, refunds = await _named_payments(db, auth, [run])
     pdf_bytes = render_weg_jahresabrechnung_pdf(run, list(lines), dn,
                                                 resolution_date=link.resolution_date if link else None, recipients=frozen,
-                                                takebacks=takebacks.get(run.id), late_bookings=late.get(run.id))
+                                                takebacks=takebacks.get(run.id), late_bookings=late.get(run.id),
+                                                refund_takebacks=refunds.get(run.id))
     return StreamingResponse(
         iter([pdf_bytes]),
         media_type="application/pdf",
