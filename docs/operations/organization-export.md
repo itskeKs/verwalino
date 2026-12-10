@@ -29,6 +29,16 @@ organization exclusively from the authenticated session. Foreign and unknown
 export IDs both return 404. Responses use private, no-store caching and an
 attachment disposition. No public URL or bearer download token is issued.
 
+Both responses also say whether the import of this installation can restore the
+archive: `X-Export-Importable` is `true` or `false`, and when it is `false`,
+`X-Export-Exceeded` lists each limit of the capacity table the archive exceeds as
+JSON, `[{"name": "archive_bytes", "figure": 37748736, "limit": 26214400}]` (names,
+figures and limits: "Import capacity" below). The archive is delivered either way.
+The download measures the stored archive again, so it states what the table says
+now. The Users page shows the statement under „Daten exportieren“ and, after
+„Jetzt frischen Export erstellen“, in the deletion section; an archive the import
+accepts shows nothing.
+
 The audit event commits before an artifact is atomically published or bytes are
 disclosed. Unpublished crash remnants also expire during cleanup.
 One creation per organization per minute is allowed; simultaneous creation is
@@ -266,11 +276,36 @@ from the archived meeting only through a valid resolution/meeting/property relat
 within the exported organization. Missing or inconsistent sources refuse the whole
 import. Existing date snapshots and all other archived register fields remain unchanged.
 Version 1 and 2 are accepted. Hashes provide integrity, not issuer
-provenance. Compressed input is limited to the existing 25 MiB upload limit (26 MiB raw multipart envelope), expanded input to 512 MiB and
-metadata to 32 MiB, decoded metadata to a conservative 64 MiB memory budget,
-individual JSON rows/manifest to 2 MiB, 20,000 rows and 10,000 regular members,
-and each original to 64 MiB. Gzip and PAX/GNU extension headers are refused before their
-payload is read; official v1/v2 exports do not use them. Larger imports need a worker-based transfer increment.
+provenance. Gzip and PAX/GNU extension headers are refused before their
+payload is read; official v1/v2 exports do not use them.
+
+**Import capacity.** The limits of the import are one table, `TransferCapacity` in
+`backend/app/core/transfer_capacity.py`, read by the importer (`read_archive`) and
+by the export, with the deployment fact hosted or self-host (the one `get_quota_plan()`
+reads) as its only branch; both branches return today's values as documented
+constants, not configuration keys. A figure equal to its limit passes.
+
+| Name | Limit today | What the importer counts |
+|---|---|---|
+| `archive_bytes` | 25 MiB, the existing upload limit (26 MiB raw multipart envelope) | the compressed archive |
+| `expanded_bytes` | 512 MiB | every member's 512-byte header, its bytes and padding, and the zero tail after the end blocks |
+| `metadata_bytes` | 32 MiB | the bytes of all members but the originals (entities, CSV companions, README, manifest) |
+| `decoded_metadata_bytes` | 64 MiB | a conservative memory budget: `sys.getsizeof` summed over each decoded row |
+| `document_bytes` | 64 MiB | one original (a `documents/` member) |
+| `members` | 10,000 | regular members of the archive |
+| `rows` | 20,000 | lines of all entity files |
+| `row_bytes` | 2 MiB | one line of an entity file with its newline, and the manifest |
+
+The export measures these figures while it writes (the size of the unpublished
+artifact once the tar is closed, the members the tar holds, each line of an entity
+file) and compares them with the table; the download reads the stored archive back
+to the same figures. A test imports an exported archive at each stated figure and
+one below it, so the export counts exactly what the importer counts, and a second
+test fails when a module of the export or import path defines a limit of its own or
+writes a size into a refusal text. Larger imports need a worker-based transfer
+increment (#1295); until then an archive above any limit is refused by the import and
+stated as such by the export, which still delivers it: it stays valid for an
+installation with higher capacity.
 
 Failed self-hosted imports remove only previously absent destination files,
 before the database rollback releases exclusive import admission. Existing files

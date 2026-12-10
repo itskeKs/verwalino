@@ -18,11 +18,13 @@ from sqlalchemy.orm import Session
 from app.deployment import TARGET
 
 from app.core.storage import LocalFsDocumentStore, get_store, make_storage_key
+from app.core.transfer_capacity import exceeded_limits, get_transfer_capacity
 from app.models.audit_event import AuditEvent
 from app.repositories.audit_repo import AuditRepository
 from app.services.master_import_service import KIND_COUNTS
 from app.services.organization_archive import (
-    ENTITY_ORDER, FORMAT, README, SECRET_COLUMNS, VERSION, add_bytes, add_member, json_bytes, without_credentials,
+    ENTITY_ORDER, FORMAT, README, SECRET_COLUMNS, VERSION, ArchiveMeter, add_bytes, add_member, json_bytes,
+    without_credentials,
 )
 
 EXPORT_LIFETIME = timedelta(hours=24)
@@ -333,6 +335,7 @@ async def create_export(db, auth, *, app_version):
                 "organization": None, "entity_order": [], "row_counts": {}, "sha256": {},
                 "documents": [], "excluded_entities": [], "excluded_columns": {}}
     hashes = manifest["sha256"]
+    meter = ArchiveMeter()
     with unpublished_artifact(store, auth.organization_id) as (export_id, path, output):
         # An empty name keeps the artifact's file name out of the gzip header: the import accepts
         # only a header without flags.
@@ -354,7 +357,10 @@ async def create_export(db, auth, *, app_version):
                         raise HTTPException(404, "Organisation nicht gefunden.")
                     manifest["organization"] = {k: rows[0][k] for k in ("id", "name")}
                 source_ids = source_ids_by_entity.get(name, {})
-                content = b"".join(json_bytes({**row, **({"source_id": source_ids.get(row["id"], row["id"])} if row.get("id") else {})}) + b"\n" for row in rows)
+                lines = [json_bytes({**row, **({"source_id": source_ids.get(row["id"], row["id"])} if row.get("id") else {})}) + b"\n" for row in rows]
+                for line in lines:
+                    meter.row(line, json.loads(line, parse_float=Decimal))
+                content = b"".join(lines)
                 add_bytes(archive, f"entities/{name}.jsonl", content, hashes)
                 for row in rows:
                     if name == "audit_event" and row["action"] == "mail_prepared":
@@ -393,7 +399,6 @@ async def create_export(db, auth, *, app_version):
                     from app.api.cost_entries import _render_cost_entries_csv
                     from app.models import Payment, CostEntry
                     from datetime import date
-                    from decimal import Decimal
                     model, render = (Payment, _render_payments_csv) if name == "payment" else (CostEntry, _render_cost_entries_csv)
                     items = []
                     for row in rows:
@@ -409,6 +414,9 @@ async def create_export(db, auth, *, app_version):
                     add_bytes(archive, f"csv/{name}.csv", render(items), hashes)
             add_bytes(archive, "README.md", README.encode(), hashes)
             add_bytes(archive, "manifest.json", json_bytes(manifest), {})
+        # What the import would count in this archive, against the capacity table it reads: the export is delivered
+        # either way, and a limit it exceeds is stated with the download (#1332).
+        exceeded = exceeded_limits(meter.figures(archive.members, output.tell()), get_transfer_capacity())
         # The response is streamed from disk. The export is separate from originals
         # and never contributes duplicate document bytes to the organization quota.
         published = store._resolve_key(f"{auth.organization_id}/{export_id}.tar.gz")
@@ -421,7 +429,7 @@ async def create_export(db, auth, *, app_version):
             id=export_id, actor_user_id=auth.user_id, entity_type="organization", entity_id=auth.organization_id,
             action="organization.export.created", payload_diff={"expires_at": (now + EXPORT_LIFETIME).isoformat()},
         ))
-    return export_id, path
+    return export_id, path, exceeded
 
 
 async def download_export(db, auth, export_id):
@@ -432,16 +440,21 @@ async def download_export(db, auth, export_id):
     # authority from an archive created by a different administrator.
     specs = await inventory(db)
     snapshot = await visible_snapshot(db, auth.organization_id, specs)
+    meter = ArchiveMeter()
     with tarfile.open(path, "r:gz") as archive:
         manifest = json.load(archive.extractfile("manifest.json"))
         if datetime.fromisoformat(manifest["created"]) + EXPORT_LIFETIME <= datetime.now(timezone.utc):
             raise HTTPException(404, "Export nicht gefunden oder abgelaufen.")
         for name in manifest["entity_order"]:
-            expected = [json.loads(line, parse_float=Decimal) for line in archive.extractfile(f"entities/{name}.jsonl")]
+            expected = []
+            for line in archive.extractfile(f"entities/{name}.jsonl"):
+                expected.append(json.loads(line, parse_float=Decimal))
+                meter.row(line, expected[-1])
             visible = snapshot[name]
             # Full values, not only IDs: a changed/restricted row invalidates the
             # old download. The administrator can request a current export.
             available = {json_bytes(row) for row in visible}
             if any(json_bytes({k: v for k, v in row.items() if k != "source_id"}) not in available for row in expected):
                 raise HTTPException(404, "Export nicht mehr verfügbar. Bitte erstellen Sie einen neuen Export.")
-    return path
+        members = archive.getmembers()
+    return path, exceeded_limits(meter.figures(members, path.stat().st_size), get_transfer_capacity())

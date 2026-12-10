@@ -33,6 +33,16 @@ describe("api client", () => {
     await expect(pending).rejects.toMatchObject({ status: 413, code: "QUOTA_STORAGE_EXCEEDED", message: "Speicherkontingent erschöpft (2 GiB). Sie können keine weiteren Dokumente speichern." });
   });
 
+  it("returns a download with the headers the server sent, and still refuses like any request", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response("archive", { headers: { "X-Export-Importable": "false" } }));
+    const { blob, headers } = await api.getDownload("/api/organizations/export", { method: "POST" });
+    expect(await blob.text()).toBe("archive");
+    expect(headers.get("X-Export-Importable")).toBe("false");
+    expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ method: "POST", credentials: "include" });
+    vi.mocked(fetch).mockResolvedValueOnce(response({ detail: "Bitte warten Sie eine Minute." }, 429));
+    await expect(api.getDownload("/api/organizations/export", { method: "POST" })).rejects.toMatchObject({ status: 429, message: "Bitte warten Sie eine Minute." });
+  });
+
   it("includes credentials for JSON requests", async () => {
     vi.mocked(fetch).mockResolvedValue(response({ ok: true }));
 

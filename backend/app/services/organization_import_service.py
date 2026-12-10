@@ -5,7 +5,6 @@ import hashlib
 import gzip
 import json
 import logging
-import sys
 import tarfile
 import tempfile
 import uuid
@@ -20,24 +19,16 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.storage import LocalFsDocumentStore, get_store, make_storage_key, put_document
+from app.core.document_limits import format_upload_limit
 from app.core.quotas import get_quota_plan
-from app.core.uploads import MAX_UPLOAD_BYTES
+from app.core.transfer_capacity import format_count, get_transfer_capacity
 from app.deployment import TARGET
 from app.engine import bank_account_iban
-from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes
+from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes, metadata_size
 from app.services.organization_export_service import inventory
 from app.services.payment_service import REVERSAL_COPIED_COLUMNS, payment_unit_refusal
 from app.services.quota_service import lock_quota, require_counts
 
-# Bounded synchronous product import; larger transfers need a worker increment.
-MAX_ARCHIVE_BYTES = MAX_UPLOAD_BYTES
-MAX_METADATA_BYTES = 32 * 1024**2
-MAX_DOCUMENT_BYTES = 64 * 1024**2
-MAX_EXPANDED_BYTES = 512 * 1024**2
-MAX_MEMBERS = 10_000
-MAX_ROWS = 20_000
-MAX_JSON_ROW_BYTES = 2 * 1024**2
-MAX_DECODED_METADATA_BYTES = 64 * 1024**2
 # Entities the archive carries but the import never writes; docs/operations/organization-export.md
 # says why: both are evidence this installation collected itself.
 NOT_RESTORED_ENTITIES = frozenset({'legal_document_assent', 'organization_ai_confirmation'})
@@ -84,20 +75,13 @@ def archived_actor_marker(name, row, importer):
     return setting, json.dumps(named)
 
 
-def _metadata_size(value):
-    size = sys.getsizeof(value)
-    if isinstance(value, dict):
-        size += sum(_metadata_size(k) + _metadata_size(v) for k, v in value.items())
-    elif isinstance(value, list):
-        size += sum(_metadata_size(item) for item in value)
-    return size
-
-
 @contextmanager
 def read_archive(source):
+    # Bounded synchronous product import; the limits are the table the export measures its archive against.
+    capacity = get_transfer_capacity()
     source.seek(0, 2)
-    if source.tell() > MAX_ARCHIVE_BYTES:
-        refuse('Das Archiv überschreitet die Importgrenze von 25 MiB.')
+    if source.tell() > capacity.archive_bytes:
+        refuse(f'Das Archiv überschreitet die Importgrenze von {format_upload_limit(capacity.archive_bytes)}.')
     source.seek(0)
     gzip_header = source.read(10)
     if len(gzip_header) != 10 or gzip_header[:3] != b'\x1f\x8b\x08' or gzip_header[3] != 0:
@@ -119,7 +103,7 @@ def read_archive(source):
                             refuse('Das Archivende ist beschädigt.')
                         while tail := compressed.read(64 * 1024):
                             total += len(tail)
-                            if total > MAX_EXPANDED_BYTES or any(tail):
+                            if total > capacity.expanded_bytes or any(tail):
                                 refuse('Das Archiv enthält unzulässige Nachlaufdaten.')
                         break
                     member = tarfile.TarInfo.frombuf(header, encoding='utf-8', errors='strict')
@@ -128,16 +112,16 @@ def read_archive(source):
                         or member.name in members or path.is_absolute()
                         or any(p in {'', '.', '..'} for p in member.name.split('/')) or '\\' in member.name):
                         refuse('Das Archiv enthält unzulässige Dateieinträge.')
-                    if len(members) >= MAX_MEMBERS:
-                        refuse('Das Archiv enthält zu viele Dateien (maximal 10.000).')
+                    if len(members) >= capacity.members:
+                        refuse(f'Das Archiv enthält zu viele Dateien (maximal {format_count(capacity.members)}).')
                     total += member.size + 512
                     document = member.name.startswith('documents/')
-                    if document and member.size > MAX_DOCUMENT_BYTES:
-                        refuse('Ein Original überschreitet die Importgrenze von 64 MiB.')
+                    if document and member.size > capacity.document_bytes:
+                        refuse(f'Ein Original überschreitet die Importgrenze von {format_upload_limit(capacity.document_bytes)}.')
                     metadata += 0 if document else member.size
-                    if total > MAX_EXPANDED_BYTES or metadata > MAX_METADATA_BYTES:
+                    if total > capacity.expanded_bytes or metadata > capacity.metadata_bytes:
                         refuse('Das entpackte Archiv überschreitet die Importgrenze.')
-                    if member.name == 'manifest.json' and member.size > MAX_JSON_ROW_BYTES:
+                    if member.name == 'manifest.json' and member.size > capacity.row_bytes:
                         refuse('Das Inhaltsverzeichnis überschreitet die Importgrenze.')
                     destination = Path(directory) / str(len(members))
                     digest, remaining = hashlib.sha256(), member.size
@@ -175,15 +159,15 @@ def read_archive(source):
                     refuse('Das Archiv enthält doppelte Entitäten.')
                 rows = []
                 with members[f'entities/{name}.jsonl'][0].open('rb') as lines:
-                    while line := lines.readline(MAX_JSON_ROW_BYTES + 1):
-                        if len(line) > MAX_JSON_ROW_BYTES:
-                            refuse('Eine Datenzeile überschreitet die Importgrenze von 2 MiB.')
+                    while line := lines.readline(capacity.row_bytes + 1):
+                        if len(line) > capacity.row_bytes:
+                            refuse(f'Eine Datenzeile überschreitet die Importgrenze von {format_upload_limit(capacity.row_bytes)}.')
                         row_count += 1
-                        if row_count > MAX_ROWS:
-                            refuse('Das Archiv enthält zu viele Datensätze (maximal 20.000).')
+                        if row_count > capacity.rows:
+                            refuse(f'Das Archiv enthält zu viele Datensätze (maximal {format_count(capacity.rows)}).')
                         row = json.loads(line, parse_float=Decimal)
-                        decoded_bytes += _metadata_size(row)
-                        if decoded_bytes > MAX_DECODED_METADATA_BYTES:
+                        decoded_bytes += metadata_size(row)
+                        if decoded_bytes > capacity.decoded_metadata_bytes:
                             refuse('Die eingelesenen Metadaten überschreiten die Arbeitsspeichergrenze.')
                         if not isinstance(row, dict):
                             refuse('Eine Archivzeile enthält keinen Datensatz.')

@@ -4,10 +4,13 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import sys
 import tarfile
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
+
+from app.core.transfer_capacity import TransferFigures
 
 FORMAT = "verwalino-organization-export"
 VERSION = 2
@@ -88,3 +91,52 @@ def add_member(archive, name, source, size):
 def add_bytes(archive, name, content, hashes):
     add_member(archive, name, io.BytesIO(content), len(content))
     hashes[name] = hashlib.sha256(content).hexdigest()
+
+
+def metadata_size(value):
+    """What a decoded row costs in memory, the budget `decoded_metadata_bytes` of the capacity table bounds."""
+    size = sys.getsizeof(value)
+    if isinstance(value, dict):
+        size += sum(metadata_size(k) + metadata_size(v) for k, v in value.items())
+    elif isinstance(value, list):
+        size += sum(metadata_size(item) for item in value)
+    return size
+
+
+class ArchiveMeter:
+    """The figures `read_archive` compares with the capacity table, counted by the writer and by the download.
+
+    `row` takes each line of an entity file as it is written or read back; `figures` takes the members of the closed
+    archive and the size of its file. Each figure is the one the importer checks: a member's header, bytes and
+    padding for the expanded size (checked after every header, and once more at the end when a zero tail follows the
+    two end blocks), the manifest next to the rows for the size of one row, the originals apart from the metadata.
+    """
+
+    def __init__(self):
+        self.rows = self.row_bytes = self.decoded_metadata_bytes = 0
+
+    def row(self, line, decoded):
+        """`line` is one line of an entity file with its newline; `decoded` is `json.loads(line, parse_float=Decimal)`."""
+        self.rows += 1
+        self.row_bytes = max(self.row_bytes, len(line))
+        self.decoded_metadata_bytes += metadata_size(decoded)
+
+    def figures(self, members, archive_bytes):
+        figures = TransferFigures(archive_bytes=archive_bytes, rows=self.rows, row_bytes=self.row_bytes,
+                                  decoded_metadata_bytes=self.decoded_metadata_bytes)
+        total = 0
+        for member in members:
+            figures.members += 1
+            total += member.size + tarfile.BLOCKSIZE
+            figures.expanded_bytes = max(figures.expanded_bytes, total)
+            total += -member.size % tarfile.BLOCKSIZE
+            if member.name.startswith("documents/"):
+                figures.document_bytes = max(figures.document_bytes, member.size)
+            else:
+                figures.metadata_bytes += member.size
+            if member.name == "manifest.json":
+                figures.row_bytes = max(figures.row_bytes, member.size)
+        tail = -(total + 2 * tarfile.BLOCKSIZE) % tarfile.RECORDSIZE
+        if tail:
+            figures.expanded_bytes = max(figures.expanded_bytes, total + tail)
+        return figures
