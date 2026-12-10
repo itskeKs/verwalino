@@ -116,6 +116,20 @@ Feature: Organization export import
     Then the import is refused with a sentence that names that address and writes nothing
     And the colleague signs in with their own password
 
+  Scenario: An archive with a Laufendes Konto without an IBAN is refused and nothing is imported
+    Given a separate organization has the Laufendes Konto "Hauskonto" with the IBAN "DE89370400440532013000" for export
+    When its administrator downloads the organization archive
+    And the archive lists the Konto "Hauskonto" without an IBAN
+    And the administrator of the empty organization imports the archive
+    Then the import is refused with a sentence that names "Hauskonto" and says that a laufendes Konto needs an IBAN
+    And the empty organization holds no property and no bank account
+
+  Scenario: An archive whose Laufendes Konto has an IBAN is imported
+    Given a separate organization has the Laufendes Konto "Hauskonto" with the IBAN "DE89370400440532013000" for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization
+    Then the imported organization lists the Laufendes Konto "Hauskonto" with the IBAN "DE89370400440532013000"
+
   @browser
   Scenario: Import refusals keep technical identifiers in a disclosure
     Given a separate organization has rental records and an original for export
