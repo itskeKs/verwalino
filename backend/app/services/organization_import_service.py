@@ -23,6 +23,7 @@ from app.core.storage import LocalFsDocumentStore, get_store, make_storage_key, 
 from app.core.quotas import get_quota_plan
 from app.core.uploads import MAX_UPLOAD_BYTES
 from app.deployment import TARGET
+from app.engine import bank_account_iban
 from app.services.organization_archive import FORMAT, SECRET_COLUMNS, json_bytes
 from app.services.organization_export_service import inventory
 from app.services.payment_service import REVERSAL_COPIED_COLUMNS, payment_unit_refusal
@@ -307,6 +308,34 @@ def refuse_payment_units(entities):
            code='IMPORT_PAYMENT_UNIT_REFUSED', entity='payment', source_ids=ids, count=len(ids))
 
 
+def refuse_laufend_accounts_without_iban(entities):
+    """Refuse an archive in which a Laufendes Konto has no IBAN, before any row is inserted (#980).
+
+    The rule is the one `POST /api/bank-accounts` applies when an account is created (`bank_account_iban.iban_refusal`);
+    the facts come from the archive: the type and the IBAN of each `bank_account` row. An archive written by this
+    application carries such a row only for an account saved before that rule (#618). Another type without an IBAN is
+    never refused, and no row is changed to make an archive pass. The sentence names the first account by label
+    (alphabetical order) and counts the others; the refused rows are in `source_ids`. A label is cut to the 255
+    characters of its column, so a damaged archive cannot make the answer long.
+    """
+    refused, refusal = {}, None
+    for row in entities.get('bank_account', []):
+        found = bank_account_iban.iban_refusal(row.get('account_type'), row.get('iban'))
+        if found is not None:
+            refused[row['id']], refusal = str(row.get('label') or '')[:255], found
+    if refusal is None:
+        return
+    ids = sorted(refused)
+    label = min(refused.values())
+    named = f'„{label}“' if label.strip() else 'ohne Bezeichnung'
+    if len(ids) == 1:
+        subject = f'Das laufende Konto {named} im Archiv hat keine IBAN.'
+    else:
+        subject = f'Das laufende Konto {named} und {len(ids) - 1} weitere laufende Konten im Archiv haben keine IBAN.'
+    refuse(f'{subject} {refusal.message} Der Import wurde nicht ausgeführt; es wurde nichts geändert.',
+           code='IMPORT_BANK_ACCOUNT_IBAN_REQUIRED', entity='bank_account', source_ids=ids, count=len(ids))
+
+
 def notices_without_context(entities):
     """Archived IDs of the dunning notices that belong to a scope but have no `dunning_scope_context` row.
 
@@ -491,6 +520,7 @@ async def import_organization(db, auth, source):
             logger.warning('organization import missing_dependencies=%s', json.dumps(details))
             refuse('Fehlende Abhängigkeiten: Der Export enthält nicht alle benötigten Datensätze.', missing_dependencies=details)
         refuse_payment_units(entities)
+        refuse_laufend_accounts_without_iban(entities)
         if stripped := notices_without_context(entities):
             refuse('Der Kontext einer Mahnung fehlt im Archiv: Sie gehört zu einem Abrechnungskreis, ihr Kontext ist aber nicht enthalten.',
                    code='IMPORT_DUNNING_CONTEXT_MISSING', entity='dunning_notice', source_ids=stripped, count=len(stripped))

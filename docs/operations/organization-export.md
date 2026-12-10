@@ -440,6 +440,20 @@ payments that share the first reason (the alphabetically first code of `payment_
 not the payments that are sound. A unit that is not in the archive, or that belongs to another property than the payment, is
 still reported first as a missing dependency (the composite key).
 
+**Bank accounts: a Laufendes Konto needs an IBAN.** The bank account form refuses a Laufendes Konto (`LAUFEND`) without an
+IBAN since #618, and the import applies the same rule to the `bank_account` rows of an archive (#980), by the same function
+(`app.engine.bank_account_iban.iban_refusal`) that `POST /api/bank-accounts` calls, before any row is inserted. A `LAUFEND`
+row whose `iban` is `null`, empty or only whitespace refuses the whole import with **422**, code
+`IMPORT_BANK_ACCOUNT_IBAN_REQUIRED`, entity `bank_account`, the source IDs of those rows and a German sentence that names the
+account by its label and says what the form says: „Das laufende Konto „Hauskonto“ im Archiv hat keine IBAN. Ein laufendes
+Konto braucht eine IBAN. Der Import wurde nicht ausgeführt; es wurde nichts geändert.“ With several such accounts the sentence
+names the first one by label and counts the others („… und 2 weitere laufende Konten im Archiv haben keine IBAN.“); nothing
+is written, also not the sound accounts. A row is never rewritten to pass: the archive format has no other type to turn it
+into. A `RUECKLAGE` or `KAUTION` account without an IBAN imports as it is, and so does one with a blank IBAN, as before. An
+export of this application carries a refused row only for a Laufendes Konto saved before the rule; the administrator can add
+the IBAN there and export again, unless a payment, a bank transaction or a SEPA creditor or mandate already uses the account:
+the database then refuses a changed IBAN („Used bank account details cannot be rewritten; create a new account instead“).
+
 **Contact data domains and their grants.** A contact's data domain
 (`person_data_domain`) and a grant of it (`person_data_grant`) are evidence of an
 administrator's act, and the archived actor stays the actor. The restored domain

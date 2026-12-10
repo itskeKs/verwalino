@@ -26,6 +26,8 @@ is empty or only whitespace is refused on create and on update (`PATCH /api/bank
 the same 422 shape. No checksum is checked here. Accounts saved before this rule, with no IBAN or with
 a whitespace-only one, stay readable and editable; the update path is otherwise unchanged, including
 the refusal of a changed IBAN once a payment or a bank transaction uses the account.
+The organization import applies the rule of the Laufendes Konto to the accounts of an archive with the same function and
+refuses an archive that holds one without an IBAN ([organization export](organization-export.md)).
 Features: [bank_account_iban.feature](../../features/bank_account_iban.feature).
 
 ## Bank transactions and file import
