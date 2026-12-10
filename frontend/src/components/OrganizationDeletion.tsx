@@ -27,6 +27,25 @@ const labels: Record<string, string> = {
   owner_profile: "Eigentümerzuordnungen", vendor: "Lieferantenzuordnungen", ownership_history: "Eigentumsnachweise",
 };
 
+const OTHER_RECORDS = "Weitere historische Nachweise";
+
+/** What the preview keeps: one line per labelled entity, the unlabelled ones summed per deadline, so that no two lines read alike. */
+function retentionLines(retained: Preview["retention"]["retained"]): { key: string; label: string; count: number; until: string }[] {
+  const lines: { key: string; label: string; count: number; until: string }[] = [];
+  const others = new Map<string, number>();
+  for (const [entity, row] of Object.entries(retained)) {
+    if (labels[entity]) lines.push({ key: entity, label: labels[entity], count: row.count, until: row.until });
+    else others.set(row.until, (others.get(row.until) ?? 0) + row.count);
+  }
+  for (const [until, count] of [...others].sort(([a], [b]) => a.localeCompare(b))) lines.push({ key: `${OTHER_RECORDS}:${until}`, label: OTHER_RECORDS, count, until });
+  return lines;
+}
+
+function anonymizedPersons(count: number): string {
+  if (count === 0) return "Keine Person wird";
+  return count === 1 ? "1 Person wird" : `${count.toLocaleString("de-DE")} Personen werden`;
+}
+
 export function OrganizationDeletion({ changed, download, exporting }: { changed: () => void; download: () => Promise<void>; exporting: boolean }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [name, setName] = useState("");
@@ -61,9 +80,9 @@ export function OrganizationDeletion({ changed, download, exporting }: { changed
           </div>
           <h3 className="font-semibold">Aufbewahrungspflichtige Unterlagen</h3>
           <ul className="space-y-1 text-sm break-words">
-            {Object.entries(preview.retention.retained).map(([entity, row]) => <li key={entity}>{labels[entity] ?? "Weitere historische Nachweise"}: {row.count.toLocaleString("de-DE")} bis {formatDate(row.until)}</li>)}
+            {retentionLines(preview.retention.retained).map(line => <li key={line.key}>{line.label}: {line.count.toLocaleString("de-DE")} {line.count === 1 ? "Datensatz" : "Datensätze"}, aufzubewahren bis {formatDate(line.until)}</li>)}
           </ul>
-          <p className="text-sm">{preview.retention.erased.person.toLocaleString("de-DE")} Personen werden ohne laufende Aufbewahrungspflicht anonymisiert. Stammdaten mit laufender Frist bleiben unter Verarbeitungseinschränkung erhalten. Nutzerkontakte und Anmeldedaten werden gelöscht.</p>
+          <p className="text-sm">{anonymizedPersons(preview.retention.erased.person)} ohne laufende Aufbewahrungspflicht anonymisiert. Stammdaten mit laufender Frist bleiben unter Verarbeitungseinschränkung erhalten. Nutzerkontakte und Anmeldedaten werden gelöscht.</p>
           <ul className="list-disc pl-5 text-sm">{preview.retention.erased_fields.map(field => <li key={field}>{field}</li>)}</ul>
           <p className="text-sm">Nach der Bestätigung beginnt eine siebentägige Widerrufsfrist. Ihre Organisation ist währenddessen schreibgeschützt. Sie können die Löschung in dieser Frist widerrufen.</p>
           <label className="space-y-2 text-sm">Organisationsname zur Bestätigung<Input value={name} onChange={event => setName(event.target.value)} autoComplete="off" /></label>
