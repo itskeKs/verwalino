@@ -24,6 +24,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.booking_day import booking_date, booking_year
 from app.engine.dunning import (
     COMMERCIAL_PREMIUM,
     DUE_DATE_KEYED_TYPES,
@@ -141,7 +142,7 @@ class DunningService:
 
         Reuses the M6 account_statement derivation -- does NOT duplicate it.
         """
-        ref_date = reference_date or date.today()
+        ref_date = reference_date or booking_date(datetime.now(timezone.utc))
         context = DunningScopeService(self._session, self._org_id, self._user_id)
         sphere = await context.prepare(accounting_scope_id, 'MIET', period_start, period_end, lease_id=lease_agreement_id)
 
@@ -239,7 +240,7 @@ class DunningService:
             as_of=reference_date, include_payment_dates=rates is not None,
         )
         overdue = self._engine_result(find_overdue_items, list(result.open_items),
-            reference_date, grace_days=grace_days, current_year=date.today().year)
+            reference_date, grace_days=grace_days, current_year=booking_year(datetime.now(timezone.utc)))
         if not overdue:
             return lease, tenant, result, None
         await context.history(tenant_id=tenant.id)
@@ -273,7 +274,7 @@ class DunningService:
         notice demands the open amount of each overdue item of the unit's account (`PaymentService.unit_account`) in full,
         counts its level per unit and item, and is addressed to the owners of the unit on the items' due days together.
         """
-        ref_date = reference_date or date.today()
+        ref_date = reference_date or booking_date(datetime.now(timezone.utc))
         unit = await UnitRepository(self._session, self._org_id).get_by_id(unit_id)
         if unit is None:
             raise HTTPException(status_code=404, detail="Unit not found")
@@ -308,7 +309,7 @@ class DunningService:
         overdue_entries = []
         for entry in account.items:
             overdue_entries += [(item, entry.debtors) for item in self._engine_result(
-                find_overdue_items, [entry.item], ref_date, grace_days=grace_days, current_year=date.today().year)]
+                find_overdue_items, [entry.item], ref_date, grace_days=grace_days, current_year=booking_year(datetime.now(timezone.utc)))]
         overdue_entries.sort(key=lambda found: (found[0].period_year, found[0].period_month or 0, found[0].payment_type))
         if not overdue_entries:
             raise HTTPException(
@@ -399,7 +400,7 @@ class DunningService:
     @staticmethod
     def _due_day(item: OverdueItem) -> date:
         """The day the owners of a claim are read on: its due date, else the first of its month (as `unit_account` does)."""
-        return item.due_date or date(item.period_year or date.today().year, item.period_month or 1, 1)
+        return item.due_date or date(item.period_year or booking_year(datetime.now(timezone.utc)), item.period_month or 1, 1)
 
     @staticmethod
     def _month_of(item: OverdueItem) -> str:
