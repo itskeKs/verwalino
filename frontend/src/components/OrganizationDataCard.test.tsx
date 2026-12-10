@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, ApiError, uploadFormData } from "../api/client";
 import { OrganizationDataCard } from "./OrganizationDataCard";
@@ -102,4 +102,27 @@ it("shows retention, strongly suggests a fresh export and requires the exact org
   fireEvent.change(screen.getByLabelText("Organisationsname zur Bestätigung"), { target: { value: "Lange Verwaltung GmbH" } });
   expect(confirm).toBeEnabled();
   expect(screen.getByRole("button", { name: "Jetzt frischen Export erstellen" })).toBeVisible();
+});
+
+it("keeps export and import together and puts the destructive action in a section of its own", async () => {
+  vi.mocked(api.get).mockResolvedValue({ id: "org", name: "Verwaltung", import_available: true, deletion: null });
+  render(<OrganizationDataCard />);
+  const section = await screen.findByRole("region", { name: "Organisation löschen" });
+  const remove = within(section).getByRole("button", { name: "Organisation löschen" });
+  expect(within(section).queryByRole("button", { name: "Daten exportieren" })).not.toBeInTheDocument();
+  expect(within(section).queryByRole("button", { name: "Daten importieren" })).not.toBeInTheDocument();
+  const exportButton = screen.getByRole("button", { name: "Daten exportieren" });
+  const importButton = await screen.findByRole("button", { name: "Daten importieren" });
+  expect(exportButton.compareDocumentPosition(importButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(importButton.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(exportButton.parentElement).not.toContainElement(remove);
+});
+
+it("keeps the deletion section after an export error", async () => {
+  vi.mocked(api.getBlob).mockRejectedValue(new ApiError(500, "Export fehlgeschlagen."));
+  render(<OrganizationDataCard />);
+  fireEvent.click(await screen.findByRole("button", { name: "Daten exportieren" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Export fehlgeschlagen.");
+  const section = screen.getByRole("region", { name: "Organisation löschen" });
+  expect(within(section).getByRole("button", { name: "Organisation löschen" })).toBeEnabled();
 });

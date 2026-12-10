@@ -230,16 +230,36 @@ archive row count.
 Structured import refusal codes are read from `ApiError.code` and appear as
 “Fehlercode: …” in that same disclosure, alongside any entity/source diagnostics.
 The German alert text and selected archive remain available for retry.
-“Organisation löschen” opens a scrollable kit dialog with retained entity
+“Organisation löschen” sits in a section of its own below export and import (a border
+in the destructive tint, the heading “Organisation löschen” and one line saying that the
+preview comes first and the seven-day revocation period starts only after confirmation), so
+the destructive button never sits beside “Daten exportieren”; export and import stay
+together above it. The button opens a scrollable kit dialog with retained entity
 counts/deadlines, erasure categories, the German no-login/operator-retention
 notice and a prominent fresh-export recommendation/button immediately before
 confirmation. Exact typed organization name enables the destructive confirmation.
+Each retention line names what the number counts and until when: “Änderungsnachweise: 6
+Datensätze, aufzubewahren bis 31.12.2034” (“1 Datensatz” for one). Entities without their
+own label are summed into one line per deadline, “Weitere historische Nachweise: 7
+Datensätze, aufzubewahren bis 31.12.2034”, so no two lines read alike. The anonymization
+sentence follows the count: “Keine Person wird …”, “1 Person wird …”, “2 Personen werden …”.
 During the seven-day cooling-off every signed-in page shows a wrapping status
-banner with the earliest execution time (“frühestens ab”); only the owner-admin
-sees “Löschung widerrufen”. Cancellation remains possible until actual execution,
+banner with the earliest execution time (“frühestens ab”). Only the owner-admin sees the
+sentence “Bis zur Durchführung können Sie die Löschung widerrufen.” and “Löschung
+widerrufen”; every other role reads “Nur Inhaber/Admin kann die Löschung widerrufen.” and
+gets no button. “Löschung widerrufen” opens a kit confirm dialog (“Die vorgemerkte Löschung
+wird nicht durchgeführt. Ihre Organisation ist danach wieder bearbeitbar.”, “Abbrechen” and
+“Löschung widerrufen” in the footer); a refusal shows `role="alert"` inside the open dialog.
+After success the banner is replaced by a `role="status"` line “Die Löschung Ihrer
+Organisation wurde widerrufen. Ihre Organisation ist wieder bearbeitbar.” with “Hinweis
+schließen”. Cancellation remains possible until actual execution,
 including when a due operator run has failed.
 Import and new deletion actions are hidden during cooling-off. The export and
-banner cancellation remain available. Dialog/button text wraps at 360 px.
+banner cancellation remain available. On the Objekte list “CSV-Stammdaten importieren”,
+“Teilungserklärung importieren”, “+ Neues Objekt” and every “Bearbeiten” are disabled during
+cooling-off and a muted line under the heading gives the reason (“Ihre Organisation ist während
+der siebentägigen Widerrufsfrist schreibgeschützt.”, the words of the API refusal; the buttons
+carry it as `aria-describedby`). Dialog/button text wraps at 360 px.
 The deletion dialog stays within 90dvh with internal scrolling and a 16 px
 horizontal gutter on phones. It disables CSS transitions so viewport changes
 apply the height/width bounds immediately; resizing cannot temporarily move
@@ -4142,3 +4162,25 @@ Synthetic records on the shared test database, failed save with the save row in 
 | Before (Warm active) | | [view](docs/assets/design/issue-375-save-error/before-warm-360.png) |
 | After (Klar active) | [view](docs/assets/design/issue-375-save-error/after-klar-1280.png) | [view](docs/assets/design/issue-375-save-error/after-klar-360.png) |
 | After (Warm active) | | [view](docs/assets/design/issue-375-save-error/after-warm-360.png) |
+
+### Organization deletion: who can act and what each number counts (#778)
+
+The banner, the deletion dialog and the Objekte list during the seven-day cooling-off say who can act and what a number counts; the
+rules are in the Organization data section above. The captures use synthetic records on the shared test database: the organization
+“Testverwaltung 778” with its administrator, the clerk Clara Klein, the properties „Wohnanlage Am Alten Güterbahnhof, Hinterhaus Süd mit
+Gewerbeeinheiten“, „Sonnenweg 5“ and „Haus Lindenallee“, one attachment and one person without a retention duty. The dialog with many kinds
+of records shows the real preview answer plus eight entities without a label of their own (bank_transaction 12, meeting 1, resolution 2 and
+five more of one record each), added to the answer in the browser because the records that produce them were out of reach on the test stack;
+the “Weitere historische Nachweise” lines are the sum of those eight (20), once per deadline. The export failure is a refused export
+request (HTTP 500) in the browser.
+
+| Screen | Before 1280 px | Before 360 px | After 1280 px | After 360 px |
+| --- | --- | --- | --- | --- |
+| Organisationsdaten after a failed export (before: “Organisation löschen” beside “Daten exportieren”; after: a section of its own below the import) | [view](docs/assets/design/organization-deletion-ui/before-data-card-export-error-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-data-card-export-error-360.png) | [view](docs/assets/design/organization-deletion-ui/after-data-card-export-error-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-data-card-export-error-360.png) |
+| Deletion dialog, retention lines (before: “1 bis 31.12.2034”, “1 Personen”) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-360.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-360.png) |
+| Deletion dialog for an organization with many kinds of records (before: the same “Weitere historische Nachweise” line again and again) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-many-records-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-deletion-dialog-many-records-360.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-many-records-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-deletion-dialog-many-records-360.png) |
+| Banner during the cooling-off week, administrator | [view](docs/assets/design/organization-deletion-ui/before-banner-admin-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-banner-admin-360.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-admin-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-admin-360.png) |
+| Banner during the cooling-off week, clerk (before: the revoke sentence without a way to revoke) | [view](docs/assets/design/organization-deletion-ui/before-banner-clerk-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-banner-clerk-360.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-clerk-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-banner-clerk-360.png) |
+| Objekte during the cooling-off week, administrator (before: every control active) | [view](docs/assets/design/organization-deletion-ui/before-objekte-cooling-off-1280.png) | [view](docs/assets/design/organization-deletion-ui/before-objekte-cooling-off-360.png) | [view](docs/assets/design/organization-deletion-ui/after-objekte-cooling-off-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-objekte-cooling-off-360.png) |
+| “Löschung widerrufen” asks first (before: revokes at once) | none | none | [view](docs/assets/design/organization-deletion-ui/after-revoke-dialog-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-revoke-dialog-360.png) |
+| Outcome after the revocation (before: the banner just disappears) | none | none | [view](docs/assets/design/organization-deletion-ui/after-revoke-outcome-1280.png) | [view](docs/assets/design/organization-deletion-ui/after-revoke-outcome-360.png) |

@@ -122,3 +122,45 @@ it("keeps another refusal of the save above the form, not at the PLZ", async () 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(screen.getByLabelText("PLZ")).toHaveAttribute("aria-invalid", "false");
 });
+
+const PROPERTY = { id: "p1", name: "Sonnenweg 5", management_type: "MIET", street: "Sonnenweg 5", zip_code: "10115", city: "Berlin", fiscal_year_start_month: 1 };
+const READ_ONLY_REASON = "Ihre Organisation ist während der siebentägigen Widerrufsfrist schreibgeschützt.";
+
+function mockLifecycle(deletion: { status: string; execute_after: string | null } | null) {
+  vi.spyOn(api, "get").mockImplementation(async path => {
+    if (path === "/api/organizations/me") return { id: "org", name: "Verwaltung", import_available: false, deletion } as never;
+    if (path.startsWith("/api/properties/page")) return { items: [PROPERTY], next_cursor: null } as never;
+    throw new Error(`Unexpected GET ${path}`);
+  });
+}
+
+it.each(["OWNER_ADMIN", "CLERK"])("disables every change on the Objekte list for %s during the cooling-off period and says why", async role => {
+  auth.role = role;
+  mockLifecycle({ status: "cooling_off", execute_after: "2026-12-17T12:00:00Z" });
+  render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
+  await screen.findAllByText("Sonnenweg 5");
+  const reason = await screen.findByText(READ_ONLY_REASON);
+  for (const name of ["CSV-Stammdaten importieren", "Teilungserklärung importieren", "+ Neues Objekt"]) {
+    const button = screen.getByRole("button", { name });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(READ_ONLY_REASON);
+  }
+  expect(screen.queryByRole("link", { name: "Teilungserklärung importieren" })).not.toBeInTheDocument();
+  const edits = screen.getAllByRole("button", { name: "Bearbeiten" });
+  expect(edits.length).toBeGreaterThan(0);
+  for (const edit of edits) expect(edit).toBeDisabled();
+  expect(reason).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "+ Neues Objekt" }));
+  expect(screen.queryByRole("heading", { name: "Neues Objekt anlegen" })).not.toBeInTheDocument();
+});
+
+it("keeps the Objekte controls active and shows no reason outside the cooling-off period", async () => {
+  mockLifecycle(null);
+  render(<MemoryRouter><PropertiesPage /></MemoryRouter>);
+  await screen.findAllByText("Sonnenweg 5");
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith("/api/organizations/me"));
+  expect(screen.queryByText(READ_ONLY_REASON)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ Neues Objekt" })).toBeEnabled();
+  expect(screen.getByRole("link", { name: "Teilungserklärung importieren" })).toBeVisible();
+  for (const edit of screen.getAllByRole("button", { name: "Bearbeiten" })) expect(edit).toBeEnabled();
+});
