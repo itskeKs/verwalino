@@ -1989,6 +1989,10 @@ receive counts/deadlines; only operator maintenance can retrieve the complete
 retention-key list. [ADR-0012](adr/0012-gdpr-erasure-vs-gobd-retention.md) controls
 restriction versus anonymization. Immutable vouchers, originals and audit
 evidence plus required dependencies are retained, with hashes checked at erasure.
+The plan finds the retained entry of a child row by equality with the object of
+the child's primary key since revision 0233 (#296); up to 0232 it used JSON
+containment, which no index answers, so its time grew with the square of the
+retained rows and a large WEG organization did not finish its erasure or preview.
 Revision 0148 also reconciles expired person bindings in the preview; operator
 erasure anonymizes those personal fields while preserving immutable originals.
 Revision 0159 makes `person_retention_categories()` the private category source
