@@ -512,8 +512,8 @@ async def test_a_batch_is_exported_with_the_records_the_archive_holds(rent_world
     statement = text('INSERT INTO master_import_batch(organization_id,actor_user_id,request_key,request_digest,result)'
                      " VALUES (:org,:actor,:request,repeat('b',64),CAST(:result AS jsonb))")
     mixed = {'rows': [
-        {'line': 2, 'kind': 'property', 'key': 'exported-property-key', 'id': str(w['property'])},
-        {'line': 3, 'kind': 'property', 'key': 'private-property-key', 'id': str(w['hidden_property'])},
+        {'line': 2, 'kind': 'property', 'key': 'private-property-key', 'id': str(w['hidden_property'])},
+        {'line': 3, 'kind': 'property', 'key': 'exported-property-key', 'id': str(w['property'])},
         {'line': 4, 'kind': 'person', 'key': 'private-person-key', 'id': str(w['person'])}],
         'counts': {'properties': 2, 'units': 0, 'persons': 1}}
     hidden = {'rows': [{'line': 2, 'kind': 'person', 'key': 'private-only-key', 'id': str(w['person'])}],
@@ -531,8 +531,9 @@ async def test_a_batch_is_exported_with_the_records_the_archive_holds(rent_world
         assert [row['id'] for row in map(json.loads, files['entities/property.jsonl'].splitlines())] == [str(w['property'])]
         assert files['entities/person.jsonl'] == b''
         batch, = [json.loads(line) for line in files['entities/master_import_batch.jsonl'].splitlines()]
+        # The row of the exported property, without its CSV line: the gap to the next line would count the rows left out.
         assert (batch['actor_user_id'], batch['result']) == (str(w['clerk']), {
-            'rows': [{'line': 2, 'kind': 'property', 'key': 'exported-property-key', 'id': str(w['property'])}],
+            'rows': [{'kind': 'property', 'key': 'exported-property-key', 'id': str(w['property'])}],
             'counts': {'properties': 1, 'units': 0, 'persons': 0}})
         everything = b''.join(files.values())
         assert not any(key in everything for key in (b'private-property-key', b'private-person-key', b'private-only-key'))

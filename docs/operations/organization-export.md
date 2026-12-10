@@ -92,10 +92,10 @@ Foreign-key dependents are omitted when their required parent is not exported;
 this also prevents readable child text from circumventing a parent's export
 restriction. Audit subjects and the source identities in import/dunning receipts
 must also survive filtering. A CSV import batch is the one receipt that is cut
-instead: it keeps the rows of the records the archive holds, and its counts are
-recounted from those rows, so a record outside the export grant shows neither its
-identity, nor its key, nor its count; a batch none of whose records is exported is
-left out. Audit events without an exported typed subject are
+instead: it keeps the rows of the records the archive holds, without their CSV
+line numbers (whose gaps would count the others), and its counts are recounted
+from those rows, so a record outside the export grant shows neither its identity,
+nor its key, nor its count; a batch none of whose records is exported is left out. Audit events without an exported typed subject are
 omitted. Prepared mail originals are included only with their export-authorized
 document and original recipient. Recount-only paths do not grant file access.
 No privileged data connection or definer aggregation exports rows.

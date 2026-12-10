@@ -257,7 +257,8 @@ async def visible_snapshot(db, org, specs):
                 result[name], changed = kept, True
         # A CSV import batch keeps the deletion refusal of every record it names (#750). It is carried with the rows of
         # the records the archive holds and their counts, so a record outside the export grant neither drops the refusal
-        # of the others nor shows its identity, key or count; a batch none of whose records is exported is left out.
+        # of the others nor shows its identity, key or count; a batch none of whose records is exported is left out. The
+        # rows of a cut batch lose their CSV line number, whose gaps would count the rows left out.
         batches = []
         for batch in result.get("master_import_batch", []):
             named = batch["result"]["rows"]
@@ -266,6 +267,7 @@ async def visible_snapshot(db, org, specs):
                 batches.append(batch)
                 continue
             changed = True
+            held = [{key: value for key, value in item.items() if key != "line"} for item in held]
             if held:
                 batches.append({**batch, "result": {**batch["result"], "rows": held, "counts": {
                     plural: sum(item["kind"] == kind for item in held) for kind, plural in KIND_COUNTS.items()}}})

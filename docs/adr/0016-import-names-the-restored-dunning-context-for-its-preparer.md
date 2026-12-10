@@ -122,8 +122,8 @@ the archived address (owner decision of 2026-12-01 on #750: restore them with th
    signed-in user is an active administrator of it. Only the export sets it, around its one snapshot
    statement (a test guards that); every request, screen and route still reads a receipt of its own
    actor only. A batch that names a record the exporting administrator may not export is carried with
-   the rows, and recounted counts, of the records the archive holds, instead of being left out with
-   the refusal of all its records.
+   the rows (without their CSV line numbers) and recounted counts of the records the archive holds,
+   instead of being left out with the refusal of all its records.
 
 ## What a guard must still check
 
