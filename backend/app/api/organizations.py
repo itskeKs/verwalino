@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime
 
@@ -24,6 +25,9 @@ from starlette.background import BackgroundTask
 from app.core.storage import attachment_content_disposition
 
 router = APIRouter(prefix="/api/organizations", tags=["organizations"])
+logger = logging.getLogger(__name__)
+EXPORT_FAILED = ("Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut. "
+                 "Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.")
 
 
 async def get_export_db(auth: AuthContext = Depends(require_admin_dep)):
@@ -65,7 +69,14 @@ async def export_organization(request: Request,
     auth: AuthContext = Depends(require_admin_dep),
     db: AsyncSession = Depends(get_export_db, scope="function"),
 ):
-    export_id, path = await create_export(db, auth, app_version=request.app.version)
+    try:
+        export_id, path = await create_export(db, auth, app_version=request.app.version)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # The request ID of the answer finds this line, which keeps the cause (#1107).
+        logger.exception("Organization export failed")
+        raise HTTPException(500, EXPORT_FAILED) from exc
     return _export_response(db, path, export_id)
 
 
