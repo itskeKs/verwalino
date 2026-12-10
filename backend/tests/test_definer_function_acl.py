@@ -1,22 +1,29 @@
-"""Who may execute the SECURITY DEFINER functions of the `public` schema (issue #719, revision 0211).
+"""Who may execute the SECURITY DEFINER functions of the `public` schema (issues #719 and #972, revisions 0211, 0237).
 
 A definer function runs with its owner's rights and, in this schema, with row security off. A role that may execute a
 definer *trigger* function can attach it to a temporary table of its own (the runtime role has the TEMP privilege) and
 feed it rows that name another organization's ids: the function looks the rows up across organizations and its pass or
 refusal is a yes or no for every guess. A trigger fires without the table's owner or the caller holding EXECUTE, and a
 trigger function cannot be called directly ("trigger functions can only be called as triggers"), so the only thing the
-privilege buys for such a function is that probe. The rules below therefore have no allow-list:
+privilege buys for such a function is that probe. Hence, without exception:
 
 * no definer function in `public` is executable by PUBLIC (the default of `CREATE FUNCTION`, which a revision has to
   revoke explicitly; `CREATE OR REPLACE` keeps the ACL, a `DROP` and `CREATE` resets it);
 * no definer *trigger* function in `public` is executable by a runtime role (`app_rw`, `app_worker` which inherits it,
   `app_review`).
 
-The other definer functions that `app_rw` executes are the runtime's database API, each one granted by name by the
-revision that introduced it; which of them the application actually calls is not decided here.
+Every other definer function can be called by a role that may execute it with any organization's ids, so isolation
+rests on the function checking its own arguments. `DEFINER_ALLOW_LIST` names each definer function a runtime role may
+execute, the role that holds EXECUTE by name, the caller (a file under `backend/app/`, or the row-level security policy
+whose expression runs it with the caller's rights) and how it binds the caller's organization. A runtime role executes
+exactly the functions on the list: a revision that grants a new one adds its line here, with its caller and binding,
+and a function no runtime path calls any more is revoked (0237 revoked twelve) instead of staying listed. A definer
+function that only other definer functions call needs no runtime grant: the inner call runs with the owner's rights.
 """
 import importlib
+import re
 import uuid
+from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -25,6 +32,265 @@ from tests.test_m6_zahlungen import m6_seed as m6_seed  # noqa: F401  (organizat
 
 RUNTIME_ROLES = ("app_rw", "app_worker", "app_review")
 REVISION = "migrations.versions.0211_definer_trigger_functions_closed"
+ALLOW_LIST_REVISION = "migrations.versions.0237_definer_function_allow_list"
+APP = Path(__file__).resolve().parents[1] / "app"
+
+# How a listed function binds the caller's organization (session settings `app.current_org_id`, `app.current_user_id`):
+BINDINGS = {
+    # compares the organization it works on with app.current_org_id (itself, or through scope_actor_role, lock_intake or
+    # an access helper that does) before it reads or writes a row, and looks row ids up only inside that organization;
+    "org",
+    # a worker or import job function: the claimed row's lease or fence token and the current organization;
+    "token",
+    # runs before a session exists (sign-in lookup, session check, signup, invitation, password reset, first setup):
+    # refused while an organization is set, or answers only for a secret token or the exact credentials;
+    "pre-auth",
+    # answers across organizations by design: sign-in addresses are unique across organizations (#134).
+    "global",
+}
+
+# signature: (the runtime roles that hold EXECUTE by name, the caller, the binding). app_worker inherits app_rw.
+DEFINER_ALLOW_LIST = {
+    "accept_access_disposition(uuid,uuid,uuid,text,text,text,boolean,boolean,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "accept_access_grants(uuid,uuid,uuid,text,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "accept_user_invitation(text,text)": ("app_rw", "api/user_invitations.py", "pre-auth"),
+    "access_coverage_audit_access(uuid,uuid)": ("app_rw", "policy audit_event.source_audit_read", "org"),
+    "access_coverage_headers(uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "access_coverage_page(uuid,uuid,text,uuid,integer)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "access_disposition_page(uuid,uuid,text,uuid,integer)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "access_disposition_status(uuid,uuid,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "access_grant_proposal_for_snapshot(uuid,uuid)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "access_preparation_inventory(uuid)": ("app_rw", "api/access_preparation.py", "org"),
+    "activate_context_mapping(uuid,uuid,uuid,uuid,text,text,integer,date,date,text,boolean)": ("app_rw", "api/context_mappings.py", "org"),
+    "admit_intake_upload(uuid,uuid,jsonb)": ("app_review", "services/intake_service.py", "org"),
+    "admit_invoice_upload(uuid,uuid,jsonb)": ("app_review", "services/invoice_document_service.py", "org"),
+    "adopt_allocation(uuid,uuid,uuid,uuid,uuid,text,text,boolean,boolean,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "adopt_visual_allocation(uuid,uuid,uuid,uuid,uuid,text,uuid,text,text,boolean,boolean,uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "allocation_adoption_preview(uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "allocation_adoption_result(uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "allocation_correction_detail(uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "allocation_correction_for_set(uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "allocation_correction_preview(uuid,uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "allocation_proposal_access(uuid,uuid)": ("app_rw", "policy allocation_proposal.allocation_read", "org"),
+    "allocation_replacement_candidates(uuid,uuid,uuid,integer)": ("app_rw", "api/allocation_adoptions.py", "org"),
+    "allocation_replacement_preview(uuid,uuid,uuid)": ("app_rw", "api/allocation_adoptions.py", "org"),
+    "allocation_set_access(uuid,uuid)": ("app_rw", "policy allocation_set.allocation_set_read", "org"),
+    "allocation_treatment_snapshot(uuid,uuid)": ("app_rw", "services/allocation_treatment_service.py", "org"),
+    "app_auth_lookup_versioned(text)": ("app_rw", "core/auth_db.py", "pre-auth"),
+    "app_validate_session_versioned(uuid,uuid,integer)": ("app_rw app_review", "core/auth_db.py", "pre-auth"),
+    "append_exception_event(uuid,uuid,uuid,uuid,text,text,timestamp with time zone)": ("app_rw", "services/exception_service.py", "org"),
+    "apply_declaration_issue_revalidation(uuid,uuid,integer,jsonb)": ("app_review", "repositories/declaration_review_repo.py", "org"),
+    "apply_declaration_review(uuid,uuid,integer,uuid[],text,jsonb,text,boolean)": ("app_review", "repositories/declaration_review_repo.py", "org"),
+    "apply_intake_logical_delivery(uuid,uuid,uuid)": ("app_worker", "workers/outbox.py", "org"),
+    "apply_person_privacy(uuid,uuid,text)": ("app_rw", "services/dsgvo_service.py", "org"),
+    "assignment_candidate_source(uuid,uuid,uuid,uuid)": ("app_rw", "services/context_candidate_service.py", "org"),
+    "assignment_proposal_access(uuid,uuid,uuid)": ("app_rw", "policy assignment_proposal.assignment_proposal_read", "org"),
+    "attest_allocation_integrity(uuid,uuid,uuid,text,integer,text,text,bigint)": ("app_review", "services/allocation_adoption_service.py", "org"),
+    "attest_financial_computation(uuid,text,uuid,text,jsonb,integer,text)": ("app_review", "services/financial_computation_service.py", "org"),
+    "attest_runtime_budget(uuid,integer,xid8,jsonb)": ("app_review", "core/runtime_budget.py", "org"),
+    "attest_visual_disclosure(uuid,uuid,uuid,text,integer,text,text,bigint)": ("app_review", "services/allocation_adoption_service.py", "org"),
+    "attest_visual_extract(uuid,uuid,text,integer,text,jsonb)": ("app_review", "services/visual_extract_service.py", "org"),
+    "bank_cost_open_amount(uuid,uuid)": ("app_rw", "repositories/cost_entry_repo.py", "org"),
+    "begin_financial_computation(uuid,text,uuid,text)": ("app_rw", "services/financial_computation_service.py", "org"),
+    "cancel_declaration_work(uuid,uuid)": ("app_rw", "services/declaration_import_service.py", "org"),
+    "cancel_unauthorized_declaration(uuid,uuid,uuid,bigint,uuid)": ("app_rw", "repositories/declaration_import_repo.py", "org"),
+    "cancel_unauthorized_invoice_attempt(uuid,uuid,uuid)": ("app_rw", "services/invoice_processing_service.py", "org"),
+    "cancel_unauthorized_knowledge(uuid,uuid)": ("app_rw", "services/property_knowledge_service.py", "org"),
+    "capture_access_coverage(uuid,uuid,uuid,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "change_scoped_effect_control(uuid,uuid,text,uuid,text)": ("app_rw", "services/scope_control_service.py", "org"),
+    "claim_declaration_work(uuid,text,integer)": ("app_worker", "repositories/declaration_import_repo.py", "org"),
+    "claim_intake_extraction(uuid)": ("app_worker", "workers/intake_extraction.py", "org"),
+    "claim_intake_inspection(uuid)": ("app_worker", "workers/workflow.py", "org"),
+    "claim_outbox_delivery(uuid)": ("app_worker", "workers/outbox.py", "org"),
+    "cleanup_password_reset_requests()": ("app_rw", "api/password_reset.py", "pre-auth"),
+    "cleanup_signup_requests()": ("app_rw app_worker", "api/signup.py", "pre-auth"),
+    "complete_correction_followup(uuid,uuid,uuid,text,text,boolean,boolean)": ("app_rw", "api/allocation_adoptions.py", "org"),
+    "complete_intake_extraction(uuid,uuid,uuid,jsonb)": ("app_worker", "workers/intake_extraction.py", "org"),
+    "complete_intake_inspection(uuid,uuid,uuid,jsonb)": ("app_worker", "workers/workflow.py", "org"),
+    "complete_visual_extract(uuid,uuid,uuid,uuid,text,uuid)": ("app_rw", "services/visual_extract_service.py", "org"),
+    "context_comparison_access(uuid,uuid,uuid,uuid)": ("app_rw", "policy context_decision.context_decision_read", "org"),
+    "context_comparison_snapshot(uuid,uuid)": ("app_rw", "services/context_decision_service.py", "org"),
+    "context_mapping_candidates(uuid,uuid,uuid,uuid)": ("app_rw", "services/context_candidate_service.py", "org"),
+    "context_mapping_options(uuid,uuid,text,text)": ("app_rw", "api/context_mappings.py", "org"),
+    "context_mapping_status(uuid,uuid)": ("app_rw", "api/context_mappings.py", "org"),
+    "correct_allocation(uuid,uuid,uuid,uuid,uuid,text,text,boolean,boolean,boolean,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "correct_visual_allocation(uuid,uuid,uuid,text,uuid,uuid,text,text,boolean,boolean,boolean,uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "correction_followup_status(uuid,uuid)": ("app_rw", "api/allocation_adoptions.py", "org"),
+    "create_allocation_proposal(uuid,uuid,uuid,uuid,uuid,jsonb,text,boolean)": ("app_rw", "services/document_allocation_service.py", "org"),
+    "create_allocation_treatment(uuid,uuid,uuid,uuid,uuid,text,jsonb,text,boolean)": ("app_rw", "services/allocation_treatment_service.py", "org"),
+    "create_assignment_proposal(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text)": ("app_rw", "services/assignment_service.py", "org"),
+    "create_context_decision(uuid,uuid,uuid,uuid,uuid,uuid,text,uuid,text,integer,text,text,boolean)": ("app_rw", "services/context_decision_service.py", "org"),
+    "create_duplicate_comparison(uuid,uuid,uuid,uuid,uuid,text,text,boolean)": ("app_rw", "services/duplicate_comparison_service.py", "org"),
+    "create_exception_completion(uuid,uuid,uuid,uuid,text,text,boolean)": ("app_rw", "services/exception_service.py", "org"),
+    "create_intake_batch(uuid,uuid,uuid,jsonb)": ("app_rw", "services/intake_service.py", "org"),
+    "create_invoice_review(uuid,uuid,uuid,uuid,uuid,jsonb,text,boolean)": ("app_rw", "services/invoice_review_service.py", "org"),
+    "create_logical_document(uuid,uuid,uuid,integer,integer,text)": ("app_rw", "api/logical_documents.py", "org"),
+    "declaration_queue_actor(uuid,uuid,uuid)": ("app_rw", "repositories/declaration_import_repo.py", "org"),
+    "declaration_review_request(uuid,uuid,text,uuid,text,jsonb)": ("app_review", "repositories/declaration_review_repo.py", "org"),
+    "declaration_worker_effect_access(uuid,uuid,text[])": ("app_rw", "workers/declaration_import.py", "org"),
+    "dunning_contact_access(uuid,uuid,uuid,text)": ("app_rw", "services/dunning_service.py", "org"),
+    "dunning_history_complete(uuid,uuid,uuid)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "dunning_notice_contact_access(uuid,uuid,uuid,uuid,text,jsonb,jsonb,text)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "dunning_notice_owner_ids(uuid,uuid,text,jsonb,jsonb)": ("app_rw", "services/dunning_service.py", "org"),
+    "dunning_quarantine_page(uuid,uuid,integer)": ("app_rw", "services/dunning_quarantine_service.py", "org"),
+    "dunning_scope_access(uuid,uuid,text,uuid,uuid)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "dunning_scope_access(uuid,uuid,text,uuid,uuid,uuid)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "dunning_source_access(uuid,uuid,text)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "dunning_unit_history_complete(uuid,uuid,uuid[])": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "duplicate_candidates(uuid,uuid,uuid,integer)": ("app_rw", "services/duplicate_comparison_service.py", "org"),
+    "duplicate_comparison_access(uuid,uuid)": ("app_rw", "policy duplicate_comparison.duplicate_read", "org"),
+    "exception_case_access(uuid,uuid)": ("app_rw", "policy exception_case.exception_read", "org"),
+    "exception_case_work_access(uuid,uuid)": ("app_rw", "services/exception_service.py", "org"),
+    "exception_completion_preview(uuid,uuid)": ("app_rw", "services/exception_service.py", "org"),
+    "exception_completion_state(uuid,uuid)": ("app_rw", "services/exception_service.py", "org"),
+    "financial_parent_source_access(uuid,text,uuid,uuid)": ("app_rw", "policy settlement_line.financial_source_disclosure", "org"),
+    "financial_property_exists(uuid,uuid)": ("app_rw", "repositories/property_repo.py", "org"),
+    "financial_scope_access(uuid,text,uuid,text)": ("app_rw", "api/cost_entries.py", "org"),
+    "has_person_data_capability(uuid,uuid,text)": ("app_rw", "policy person_data_domain.person_data_read", "org"),
+    "has_property_data_capability(uuid,uuid,text)": ("app_rw", "services/property_source_admission_review_service.py", "org"),
+    "has_scope_capability(uuid,uuid,text)": ("app_rw", "api/accounting_scopes.py", "org"),
+    "hold_intake_extraction(uuid,uuid,uuid)": ("app_worker", "workers/intake_extraction.py", "token"),
+    "import_restores_receipt(text,uuid,uuid,uuid)": ("app_rw", "policy property_creation_receipt.property_creation_insert", "org"),
+    "import_restores_scope_binding(uuid,uuid,uuid)": ("app_rw", "policy accounting_scope_binding.scope_insert", "org"),
+    "intake_batch_headers(uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/intake_service.py", "org"),
+    "intake_batch_progress(uuid,integer)": ("app_rw", "repositories/intake_batch_repo.py", "org"),
+    "intake_batch_status(uuid,uuid,integer,integer)": ("app_rw", "services/intake_service.py", "org"),
+    "intake_export_original(uuid,uuid)": ("app_rw", "api/intake_batches.py", "org"),
+    "intake_extraction_context(uuid,uuid,uuid)": ("app_worker", "declarations/intake_pipeline.py", "token"),
+    "intake_extraction_status(uuid,uuid)": ("app_rw", "api/logical_documents.py", "org"),
+    "intake_model_usage(uuid,uuid)": ("app_rw", "api/logical_documents.py", "org"),
+    "intake_original_access(uuid,uuid,boolean)": ("app_rw", "policy intake_original.intake_original_read", "org"),
+    "intake_original_export_access(uuid,uuid)": ("app_rw", "api/source_partitions.py", "org"),
+    "intake_upload_target(uuid,uuid,text)": ("app_rw", "services/intake_service.py", "org"),
+    "intake_worker_context(uuid,uuid,uuid)": ("app_worker", "workers/workflow.py", "token"),
+    "invoice_attempt_authorized(uuid,uuid)": ("app_rw", "services/invoice_processing_service.py", "org"),
+    "invoice_queue_count(uuid)": ("app_rw", "repositories/invoice_processing_repo.py", "org"),
+    "invoice_queue_metadata(uuid,uuid)": ("app_worker", "repositories/invoice_processing_repo.py", "org"),
+    "invoice_source_access(uuid,uuid,text)": ("app_rw", "services/invoice_document_service.py", "org"),
+    "invoice_source_row_access(invoice_document,text)": ("app_rw", "policy invoice_document.classified_financial_read", "org"),
+    "issue_password_reset(text)": ("app_rw", "api/password_reset.py", "pre-auth"),
+    "knowledge_query_actor(uuid,uuid)": ("app_rw", "services/property_knowledge_service.py", "org"),
+    "knowledge_query_source_access(uuid,uuid)": ("app_rw", "services/property_knowledge_service.py", "org"),
+    "lease_frozen_advance_credits(uuid,uuid[],character varying,date,date)": ("app_rw", "repositories/settlement_repo.py", "org"),
+    "lease_item_demand_count(uuid,uuid,jsonb)": ("app_rw", "repositories/dunning_notice_repo.py", "org"),
+    "lease_payments_outside_scope(uuid,uuid,uuid[])": ("app_rw", "repositories/payment_repo.py", "org"),
+    "legacy_payment_proof(uuid,uuid,uuid)": ("app_rw", "services/scope_payment_reconciliation_service.py", "org"),
+    "letter_recipients_access(uuid,uuid,date)": ("app_rw", "services/letter_service.py", "org"),
+    "letter_request_access(uuid,uuid)": ("app_rw", "services/lease_document_service.py", "org"),
+    "lock_declaration_lease_metadata(uuid,uuid,uuid,bigint,uuid,text[])": ("app_rw", "repositories/declaration_import_repo.py", "token"),
+    "lock_declaration_review_graph(uuid,uuid)": ("app_review", "repositories/declaration_review_repo.py", "org"),
+    "mandate_quarantine_page(uuid,uuid,integer)": ("app_rw", "services/mandate_quarantine_service.py", "org"),
+    "mandate_source_access(uuid,uuid,text)": ("app_rw", "services/mandate_document_service.py", "org"),
+    "mandate_source_audit_access(uuid,uuid)": ("app_rw", "policy audit_event.scoped_mandate_audit_read", "org"),
+    "master_delete_reference_kind(uuid,text,uuid)": ("app_rw", "services/master_delete_service.py", "org"),
+    "next_declaration_queue_metadata(uuid,timestamp with time zone)": ("app_rw", "workers/declaration_import.py", "org"),
+    "organization_ai_monthly_usage(uuid,text[])": ("app_rw", "repositories/organization_ai_settings_repo.py", "org"),
+    "organization_confirm_deletion(uuid,text)": ("app_rw", "services/organization_deletion_service.py", "org"),
+    "organization_document_reference_count(uuid,text)": ("app_rw", "repositories/mandate_document_repo.py", "org"),
+    "organization_import_admission(uuid,jsonb)": ("app_rw", "services/organization_import_service.py", "org"),  # the collisions it reports are global: a primary key is unique across organizations
+    "organization_quota_usage(uuid)": ("app_rw", "services/quota_service.py", "org"),
+    "organization_request_deletion(uuid)": ("app_rw", "services/organization_deletion_service.py", "org"),
+    "payment_computation_context_valid(uuid,uuid,uuid)": ("app_rw", "repositories/payment_repo.py", "org"),
+    "person_data_setup_target_exists(uuid,uuid)": ("app_rw", "services/person_data_domain_service.py", "org"),
+    "person_retention_view(uuid,uuid,text)": ("app_rw", "repositories/dsgvo_repo.py", "org"),
+    "person_source_access(uuid,uuid,text)": ("app_rw", "api/persons.py", "org"),
+    "person_source_row_access(uuid,uuid,uuid,text)": ("app_rw", "policy person.contact_source_read", "org"),
+    "prepare_allocation_adoption(uuid,uuid,uuid,uuid,uuid,text,text,boolean,boolean)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "prepare_allocation_correction(uuid,uuid,uuid,uuid,uuid,text,text,boolean,boolean,boolean)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "prepare_allocation_replacement(uuid,uuid,uuid,uuid,uuid,text,text,boolean,boolean,boolean)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "prepare_financial_computation(uuid,text,uuid,text)": ("app_rw", "services/financial_computation_service.py", "org"),
+    "prepare_visual_allocation(uuid,uuid,uuid,uuid,uuid,text,uuid,text,text,boolean,boolean)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "prepare_visual_allocation_correction(uuid,uuid,uuid,text,uuid,uuid,text,text,boolean,boolean,boolean)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "prepare_visual_disclosure(uuid,uuid,uuid,uuid,uuid,text,uuid,text,boolean)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+    "prepare_visual_extract(uuid,uuid,uuid,uuid,text)": ("app_rw", "services/visual_extract_service.py", "org"),
+    "privacy_financial_context_complete(uuid,uuid,text)": ("app_rw", "repositories/dsgvo_repo.py", "org"),
+    "profile_reference_access(uuid,text,uuid)": ("app_rw", "services/cost_entry_service.py", "org"),
+    "profile_source_access(uuid,text,uuid,text)": ("app_rw", "api/cost_entries.py", "org"),
+    "property_audit_control_access(uuid,text,uuid)": ("app_rw", "policy audit_event.source_audit_read", "org"),
+    "property_data_setup_target_exists(uuid,uuid)": ("app_rw", "services/property_data_domain_service.py", "org"),
+    "property_derived_row_access(uuid,text,jsonb,text)": ("app_rw app_review", "policy declaration_import_document.derived_source_read", "org"),
+    "property_financial_disclosure_access(uuid,uuid,text)": ("app_rw", "api/reports.py", "org"),
+    "property_financial_source_access(uuid,uuid)": ("app_rw", "services/financial_scope_service.py", "org"),
+    "property_has_classified_finance(uuid,uuid)": ("app_rw", "services/financial_scope_service.py", "org"),
+    "property_history_row_access(uuid,text,jsonb,text)": ("app_rw", "api/payments.py", "org"),
+    "property_import_row_access(uuid,jsonb,text,boolean)": ("app_rw app_review", "services/declaration_import_service.py", "org"),
+    "property_import_runtime_access(uuid,uuid,text)": ("app_rw app_review", "repositories/declaration_evaluation_repo.py", "org"),
+    "property_master_access(uuid,uuid,text)": ("app_rw", "repositories/meter_repo.py", "org"),
+    "property_meeting_access(uuid,text,uuid,text)": ("app_rw", "services/meeting_service.py", "org"),
+    "property_meeting_property_access(uuid,uuid,text)": ("app_rw", "services/meeting_service.py", "org"),
+    "property_meeting_row_access(uuid,text,jsonb,text)": ("app_rw", "services/organization_export_service.py", "org"),
+    "property_original_row_access(uuid,uuid,uuid,uuid,text)": ("app_rw", "policy property_document.original_source_read", "org"),
+    "property_source_access(uuid,text,uuid,text)": ("app_rw", "services/declaration_approval_service.py", "org"),
+    "property_source_admission_candidates(uuid,uuid,integer,text)": ("app_rw", "services/property_source_admission_review_service.py", "org"),
+    "property_source_admission_metadata(uuid,uuid)": ("app_rw", "services/property_source_admission_review_service.py", "org"),
+    "property_source_classification_candidates(uuid,uuid,integer,text)": ("app_rw", "services/property_source_classification_service.py", "org"),
+    "property_source_classification_context(uuid,uuid,boolean)": ("app_rw", "services/property_source_classification_service.py", "org"),
+    "property_source_export_access(uuid,uuid,text)": ("app_rw", "services/property_document_service.py", "org"),
+    "property_source_permitted(uuid,text,uuid,text)": ("app_rw", "api/bank_accounts.py", "org"),
+    "property_source_review_access(uuid,uuid)": ("app_rw", "services/property_source_admission_review_service.py", "org"),
+    "property_source_review_context(uuid,uuid,boolean)": ("app_rw", "services/property_source_admission_review_service.py", "org"),
+    "property_source_review_original(uuid,uuid,text)": ("app_rw", "services/property_source_admission_review_service.py", "org"),
+    "property_source_review_pending(uuid,uuid)": ("app_rw", "services/property_source_admission_review_service.py", "org"),
+    "property_source_security_mode(uuid)": ("app_rw", "repositories/property_knowledge_query_repo.py", "org"),
+    "propose_access_grants(uuid,uuid,uuid,text,jsonb,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "provision_organization(text,text)": ("app_rw", "api/signup.py", "pre-auth"),
+    "publish_visual_disclosure(uuid,uuid,uuid,uuid,uuid,text,uuid,text,boolean,uuid)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+    "receive_intake_original(uuid,uuid,text,jsonb)": ("app_rw", "services/intake_service.py", "org"),
+    "reconcile_legacy_payments(uuid,uuid,uuid,jsonb,text)": ("app_rw", "services/scope_payment_reconciliation_service.py", "org"),
+    "record_declaration_queue_request(uuid,uuid,uuid,text)": ("app_rw", "services/declaration_import_service.py", "org"),
+    "record_financial_computation(uuid,uuid)": ("app_rw", "services/financial_computation_service.py", "org"),
+    "record_invoice_extraction_revision(uuid,uuid,uuid,jsonb)": ("app_worker", "services/invoice_processing_service.py", "token"),
+    "renew_declaration_work(uuid,uuid,uuid,bigint,uuid,integer)": ("app_worker", "repositories/declaration_import_repo.py", "token"),
+    "renew_intake_extraction(uuid,uuid,uuid,integer)": ("app_worker", "declarations/intake_pipeline.py", "token"),
+    "replace_allocation_source(uuid,uuid,uuid,uuid,uuid,text,text,boolean,boolean,boolean,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "replay_source_security_transition(uuid,uuid,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "report_scope_source_access(uuid,uuid,text)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "report_scope_source_access(uuid,uuid,text,uuid,uuid,uuid)": ("app_rw", "services/dunning_scope_service.py", "org"),
+    "report_sources_before_special_levy(uuid,uuid,text)": ("app_rw", "policy dunning_scope_context.dunning_context_source_read", "org"),
+    "request_signup_assented(text,text,text,text,text,text)": ("app_rw", "api/signup.py", "pre-auth"),
+    "resend_signup(text)": ("app_rw", "api/signup.py", "pre-auth"),
+    "reserve_history_access(uuid,uuid,date)": ("app_rw", "repositories/reserve_ledger_repo.py", "org"),
+    "reserve_knowledge_query(uuid,uuid,text,text,numeric)": ("app_rw", "repositories/property_knowledge_query_repo.py", "org"),
+    "reserve_knowledge_query_compat(uuid,uuid,text,text,numeric,timestamp with time zone,numeric,timestamp with time zone)": ("app_rw", "repositories/property_knowledge_query_repo.py", "org"),
+    "reset_password_with_token(text,text)": ("app_rw", "api/password_reset.py", "pre-auth"),
+    "reset_second_factor(uuid,uuid)": ("app_rw", "api/users.py", "org"),
+    "retry_intake_extraction(uuid,uuid,uuid,uuid,text)": ("app_rw", "api/logical_documents.py", "org"),
+    "retry_intake_inspection(uuid,uuid,uuid,uuid,text)": ("app_rw", "api/intake_batches.py", "org"),
+    "review_access_coverage(uuid,uuid,uuid,text,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "review_dunning_quarantine(uuid,uuid,uuid,text,text)": ("app_rw", "services/dunning_quarantine_service.py", "org"),
+    "review_mandate_quarantine(uuid,uuid,uuid,text,text)": ("app_rw", "services/mandate_quarantine_service.py", "org"),
+    "review_runtime_budget(uuid,uuid,uuid,text,text)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "review_source_partition(uuid,uuid,uuid,uuid,uuid[],text,boolean)": ("app_rw", "api/source_partitions.py", "org"),
+    "revoke_context_mapping(uuid,uuid,uuid,uuid,text)": ("app_rw", "api/context_mappings.py", "org"),
+    "runtime_budget_status(uuid)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "scope_actor_role(uuid)": ("app_rw app_review", "api/fristen.py", "org"),
+    "scope_financial_inputs_classified(uuid,uuid)": ("app_rw", "services/financial_scope_service.py", "org"),
+    "setup_first_organization(text,text,text,text,text)": ("app_rw", "api/setup.py", "pre-auth"),
+    "signup_confirmation(text)": ("app_rw", "api/signup.py", "pre-auth"),
+    "signup_email_registered(text)": ("app_rw", "api/user_invitations.py", "global"),  # the invitation (throttled, #940) and the import answer the same
+    "source_partition_access(uuid,uuid,boolean)": ("app_rw", "services/allocation_treatment_service.py", "org"),
+    "source_partition_status(uuid,uuid,uuid)": ("app_rw", "api/source_partitions.py", "org"),
+    "source_security_status(uuid)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "special_levy_list_scopes(uuid,uuid)": ("app_rw", "services/special_levy_service.py", "org"),
+    "special_levy_sources(uuid,uuid,uuid,uuid,text)": ("app_rw", "services/organization_export_service.py", "org"),
+    "special_levy_unit_allocations(uuid,uuid)": ("app_rw", "services/special_levy_service.py", "org"),
+    "tenant_draft_delete_reason(uuid,uuid)": ("app_rw", "repositories/settlement_repo.py", "org"),
+    "transition_declaration_work(uuid,uuid,uuid,bigint,uuid,text[],text,jsonb)": ("app_worker", "repositories/declaration_import_repo.py", "token"),
+    "transition_source_security(uuid,uuid,jsonb)": ("app_rw", "services/access_coverage_service.py", "org"),
+    "unit_in_financial_context(uuid,uuid)": ("app_rw", "repositories/settlement_repo.py", "org"),
+    "verify_financial_computation_basis(uuid,text,uuid,text,jsonb)": ("app_rw", "services/financial_computation_service.py", "org"),
+    "visual_allocation_correction_preview(uuid,uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "visual_allocation_preview(uuid,uuid,uuid)": ("app_rw", "services/allocation_adoption_service.py", "org"),
+    "visual_disclosure_content(uuid,uuid)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+    "visual_disclosure_detail(uuid,uuid)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+    "visual_disclosure_list(uuid,uuid,uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+    "visual_disclosure_outgoing(uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+    "visual_disclosure_target(uuid,uuid,uuid)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+    "visual_extract_content(uuid,uuid)": ("app_rw", "services/visual_extract_service.py", "org"),  # looks its artifact up before the organization check (follow-up of #972)
+    "visual_extract_history(uuid,uuid,timestamp with time zone,uuid,integer)": ("app_rw", "services/visual_extract_service.py", "org"),
+    "weg_draft_delete_reason(uuid,uuid)": ("app_rw", "repositories/settlement_repo.py", "org"),
+    "withdraw_visual_disclosure(uuid,uuid,uuid,uuid,text,boolean)": ("app_rw", "services/visual_disclosure_service.py", "org"),
+}
 
 _EXECUTABLE_DEFINER_FUNCTIONS = text("""
     SELECT p.oid::regprocedure::text FROM pg_proc p
@@ -208,5 +474,103 @@ async def test_the_triggers_still_fire_for_the_runtime_role_without_execute(migr
             {"org": str(m6_seed["org_a_id"]), "property": str(m6_seed["prop_a"]), "run": str(uuid.uuid4()),
              "user": str(user)})])
         assert refused == "23514"
+    finally:
+        await savepoint.rollback()
+
+
+# ---------------------------------------------------------------------------
+# The allow-list (issue #972): a runtime role executes exactly the listed definer functions, and each line names a
+# caller that exists and a known binding.
+# ---------------------------------------------------------------------------
+def _allowed(role):
+    holders = {"app_rw", "app_worker"} if role == "app_worker" else {role}
+    return sorted(signature for signature, (roles, _, _) in DEFINER_ALLOW_LIST.items() if holders & set(roles.split()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", RUNTIME_ROLES)
+async def test_a_runtime_role_executes_exactly_the_definer_functions_of_the_allow_list(migrator_session, role):
+    executable = (await migrator_session.execute(
+        _EXECUTABLE_DEFINER_FUNCTIONS, {"role": role, "triggers_only": False})).scalars().all()
+    allowed = _allowed(role)
+    assert {"executable without an allow-list line": sorted(set(executable) - set(allowed)),
+            "listed but not executable": sorted(set(allowed) - set(executable))} == {
+        "executable without an allow-list line": [], "listed but not executable": []}
+
+
+@pytest.mark.asyncio
+async def test_each_allow_list_line_names_its_caller_and_binding(migrator_session):
+    policies = {f"{table}.{name}" for table, name in (await migrator_session.execute(text(
+        "SELECT tablename, policyname FROM pg_policies WHERE schemaname = 'public'"))).all()}
+    wrong = []
+    for signature, (roles, caller, binding) in DEFINER_ALLOW_LIST.items():
+        name = signature.split("(")[0]
+        if not set(roles.split()) <= set(RUNTIME_ROLES) or binding not in BINDINGS:
+            wrong.append((signature, roles, binding))
+        elif caller.startswith("policy "):
+            if caller.removeprefix("policy ") not in policies:
+                wrong.append((signature, caller))
+        elif not (APP / caller).is_file() or not re.search(rf"\b{name}\b", (APP / caller).read_text(encoding="utf-8")):
+            wrong.append((signature, caller))
+    assert wrong == []
+
+
+def _revoked():
+    return importlib.import_module(ALLOW_LIST_REVISION).REVOKED
+
+
+def _call(signature, real, m6_seed, email):
+    """A call of the function with organization A's ids (or with guesses), its arguments cast to their types."""
+    name, arguments = re.fullmatch(r"public\.(\w+)\((.*)\)", signature).groups()
+    values, ids = [], iter([m6_seed["org_a_id"], m6_seed["prop_a"], m6_seed["acct_a"], m6_seed["user_a_admin_id"]])
+    for kind in arguments.split(","):
+        if kind == "uuid":
+            values.append(str(next(ids)) if real else str(uuid.uuid4()))
+        elif kind == "text":
+            values.append(email if real else f"{uuid.uuid4().hex}@example.invalid")
+        else:
+            assert kind == "boolean", signature
+            values.append(False)
+    placeholders = ",".join(f"CAST(:a{i} AS {kind})" for i, kind in enumerate(arguments.split(",")))
+    return [(f"SELECT public.{name}({placeholders})", {f"a{i}": value for i, value in enumerate(values)})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("index", range(12))
+async def test_the_runtime_role_cannot_call_a_revoked_definer_function_for_another_organization(
+    migrator_session, m6_seed, index,
+):
+    """As organization B, a function 0237 revoked answers 42501 for organization A's real ids and for guesses alike."""
+    signature = _revoked()[index]
+    session = migrator_session
+    savepoint = await session.begin_nested()
+    try:
+        email = (await session.execute(text('SELECT email FROM "user" WHERE id = :id'),
+                                       {"id": str(m6_seed["user_a_admin_id"])})).scalar_one()
+        await _become_runtime_role_of(session, m6_seed["org_b_id"], m6_seed["user_b_admin_id"])
+        real, guess = _call(signature, True, m6_seed, email), _call(signature, False, m6_seed, email)
+        assert [await _sqlstate(session, real), await _sqlstate(session, guess)] == ["42501", "42501"]
+    finally:
+        await savepoint.rollback()
+
+
+@pytest.mark.asyncio
+async def test_revision_0237_revokes_execute_and_its_downgrade_restores_the_grants(migrator_session):
+    migration = importlib.import_module(ALLOW_LIST_REVISION)
+    session = migrator_session
+
+    async def executors():
+        return {signature: sorted((await session.execute(text(_EXECUTORS.format(signature=signature)))).scalar_one())
+                for signature in migration.REVOKED}
+
+    savepoint = await session.begin_nested()
+    try:
+        assert len(migration.REVOKED) == 12
+        assert await executors() == {signature: ["app_migrator"] for signature in migration.REVOKED}
+        await session.run_sync(lambda sync: _run(migration.downgrade, sync))
+        # Each one had been granted to app_rw by name (0027, 0039, 0041, 0056, 0093, 0147, 0182, 0230) and to no one else.
+        assert await executors() == {signature: ["app_migrator", "app_rw"] for signature in migration.REVOKED}
+        await session.run_sync(lambda sync: _run(migration.upgrade, sync))
+        assert await executors() == {signature: ["app_migrator"] for signature in migration.REVOKED}
     finally:
         await savepoint.rollback()
