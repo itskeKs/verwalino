@@ -49,10 +49,11 @@ enforcement; every baseline and safety rule here stays in force.
 - A task is a GitHub issue written as a spec: What → Why it happens → Proposed change →
   User check → Acceptance → Out of scope (`.github/ISSUE_TEMPLATE/task.md`). Read it with
   `gh issue view N -R itskeKs/verwalino`. There is no task list file.
-- Scope is the issue's acceptance list: nothing less, nothing unasked. Do not add request or
-  response fields, parameters, configuration keys, endpoints or options the issue does not name,
-  and do not refactor neighbours in passing. One issue, one branch, one PR. `Closes #N` only when
-  every acceptance box is done; otherwise `Refs #N` plus what remains.
+- Scope is the issue's acceptance list: nothing less, nothing unasked; the only exception is a small
+  defect fix under the finding rule below. Do not add features, request or response fields,
+  parameters, configuration keys, endpoints or options the issue does not name, and do not refactor
+  neighbours in passing. One issue, one branch, one PR. `Closes #N` only when every acceptance box
+  is done; otherwise `Refs #N` plus what remains.
 - At the merge the merging session ticks the acceptance boxes of the issue that the PR body
   proves, and reopens the issue when a box has no proof.
 - The merge is a merge commit, never squash; the merging session writes the merge comment:
@@ -64,14 +65,17 @@ enforcement; every baseline and safety rule here stays in force.
   the issue and waits for the owner's word only if the cut changes the acceptance.
 - Red first: the scenario and the unit tests fail without the change, then the smallest change
   turns them green, then refactor with the tests still green.
-- A finding outside the scope is fixed in the same PR when all of these hold: it is in a file
-  the PR already changes; the fix is at most about 20 changed lines including its test; it needs
-  no migration and no new route, field, parameter or configuration key; it changes no money rule,
-  isolation rule, GoBD or GDPR behaviour. The PR body lists it under "Fixed in passing". Every
-  other finding is recorded, never extra code and not an issue of its own by default. A finding is
-  what a review or an acceptance run saw and the session confirmed against
-  code or logs; a class is a kind of defect that one mechanism fixes at many places. Record it in
-  exactly one place and say in the PR description where:
+- A finding outside the scope is fixed in the same PR, the only exception to "nothing unasked", when
+  all of these hold: it is a confirmed defect (a finding, defined below); it is in a file the PR
+  changes for its own acceptance; all fixes in passing of the PR together are at most about 20
+  changed lines including their tests; it needs no migration and no new route, field, parameter or
+  configuration key; it changes no existing route, API contract or visible behaviour beyond the
+  defect; it lies in no area that makes a PR risky (migrations, isolation or RLS, money, GoBD, GDPR,
+  auth, backup and restore, AI pipeline cost). The PR body lists it under "Fixed in passing". When
+  in doubt, and for every other finding, it is recorded, never extra code and not an issue of its
+  own by default. A finding is what a review or an acceptance run saw and the session confirmed
+  against code or logs; a class is a kind of defect that one mechanism fixes at many places. Record
+  it in exactly one place and say in the PR description where:
   - one comment line on the open bundle of its class (label `bundle`: one open issue per class, one
     acceptance box per place plus a guard);
   - one comment line on the open issue that already covers it;

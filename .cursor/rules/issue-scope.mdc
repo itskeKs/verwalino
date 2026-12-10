@@ -9,14 +9,17 @@ alwaysApply: true
   plus its evidence rules plus an import) is split into issues of one mechanism each, one PR per
   issue, before the first branch is created. The session that notices the size proposes the cut in
   the issue and waits for the owner's word only if the cut changes the acceptance.
-- A finding outside the scope is fixed in the same PR when all of these hold: it is in a file
-  the PR already changes; the fix is at most about 20 changed lines including its test; it needs
-  no migration and no new route, field, parameter or configuration key; it changes no money rule,
-  isolation rule, GoBD or GDPR behaviour. The PR body lists it under "Fixed in passing". Every
-  other finding is recorded, never extra code and not an issue of its own by default. A finding is
-  what a review or an acceptance run saw and the session confirmed against
-  code or logs; a class is a kind of defect that one mechanism fixes at many places. Record it in
-  exactly one place and say in the PR description where:
+- A finding outside the scope is fixed in the same PR, the only exception to "nothing unasked", when
+  all of these hold: it is a confirmed defect (a finding, defined below); it is in a file the PR
+  changes for its own acceptance; all fixes in passing of the PR together are at most about 20
+  changed lines including their tests; it needs no migration and no new route, field, parameter or
+  configuration key; it changes no existing route, API contract or visible behaviour beyond the
+  defect; it lies in no area that makes a PR risky (migrations, isolation or RLS, money, GoBD, GDPR,
+  auth, backup and restore, AI pipeline cost). The PR body lists it under "Fixed in passing". When
+  in doubt, and for every other finding, it is recorded, never extra code and not an issue of its
+  own by default. A finding is what a review or an acceptance run saw and the session confirmed
+  against code or logs; a class is a kind of defect that one mechanism fixes at many places. Record
+  it in exactly one place and say in the PR description where:
   - one comment line on the open bundle of its class (label `bundle`: one open issue per class, one
     acceptance box per place plus a guard);
   - one comment line on the open issue that already covers it;
