@@ -25,22 +25,22 @@ from app.services.financial_scope_service import FinancialScopeService
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.bank_transaction_repo import BankTransactionRepository
 from app.core.uploads import read_upload_limited
+from app.engine import bank_account_iban
 from app.engine.bank_import import BankImportError, MAX_IMPORT_BYTES
 from app.services.bank_import_service import BankImportService
 
 router = APIRouter(prefix="/api/bank-accounts", tags=["bank_accounts"])
 
-IBAN_REQUIRED = "Ein laufendes Konto braucht eine IBAN."
 IBAN_BLANK = "Die IBAN darf nicht leer sein. Lassen Sie das Feld frei, wenn das Konto keine IBAN hat."
 
 
-def clean_iban(value: str | None, *, required: bool = False) -> str | None:
-    """The one IBAN rule of this API: stored trimmed, never blank, mandatory where ``required``."""
+def clean_iban(value: str | None, *, account_type: str | None = None) -> str | None:
+    """The IBAN as this API stores it: trimmed, never blank, and present where `bank_account_iban.iban_refusal` says the type needs one."""
+    if (refusal := bank_account_iban.iban_refusal(account_type, value)) is not None:
+        raise HTTPException(422, {"code": refusal.code, "field": "iban", "message": refusal.message})
     cleaned = value.strip() if value is not None else None
     if cleaned:
         return cleaned
-    if required:
-        raise HTTPException(422, {"code": "bank_account_iban_required", "field": "iban", "message": IBAN_REQUIRED})
     if value is None:
         return None
     raise HTTPException(422, {"code": "bank_account_iban_blank", "field": "iban", "message": IBAN_BLANK})
@@ -191,7 +191,7 @@ async def create_bank_account(
             detail=f"account_type must be one of {sorted(valid_types)}",
         )
 
-    iban = clean_iban(body.iban, required=body.account_type == "LAUFEND")
+    iban = clean_iban(body.iban, account_type=body.account_type)
     repo = BankAccountRepository(db, auth.organization_id)
     account = BankAccount(
         organization_id=auth.organization_id,

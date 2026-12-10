@@ -72,13 +72,17 @@ export function OrganizationDataCard() {
       <Button type="button" variant="outline" size="lg" disabled={busy || importing} onClick={() => void download()}>
         {busy ? "Export wird vorbereitet …" : "Daten exportieren"}
       </Button>
-      {organization && organization.deletion?.status !== "cooling_off" && <OrganizationDeletion changed={refresh} download={download} exporting={busy} />}
       </div>
       {organization?.import_available && organization.deletion?.status !== "cooling_off" && <div className="space-y-3 border-t pt-4">
         <p className="text-sm text-muted-foreground">Importieren Sie ein Verwalino-Exportarchiv. Der Import ist nur in eine leere Organisation möglich. Fehlende Abhängigkeiten oder ungültige Prüfsummen verhindern den gesamten Import.</p>
         <label className="block space-y-2 text-sm">Exportarchiv<Input type="file" accept=".tar.gz,application/gzip" onChange={event => setFile(event.target.files?.[0] ?? null)} disabled={importing} /></label>
         <Button type="button" variant="outline" size="lg" disabled={!file || importing || busy} onClick={() => void restore()}>{importing ? "Import wird ausgeführt …" : "Daten importieren"}</Button>
       </div>}
+      {organization && organization.deletion?.status !== "cooling_off" && <section aria-labelledby="organization-deletion-title" className="space-y-3 border-t border-destructive/30 pt-4">
+        <h3 id="organization-deletion-title" className="text-sm font-semibold">Organisation löschen</h3>
+        <p className="text-sm text-muted-foreground">Die Vorschau zeigt zuerst, was aufbewahrt werden muss. Erst nach Ihrer Bestätigung beginnt die siebentägige Widerrufsfrist.</p>
+        <OrganizationDeletion changed={refresh} download={download} exporting={busy} />
+      </section>}
     </CardContent>
   </Card>;
 }

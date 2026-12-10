@@ -682,6 +682,56 @@ def colleague_refusal(world):
     assert world.run(properties()).json() == []
 
 
+@given(parsers.parse('a separate organization has the Laufendes Konto "{label}" with the IBAN "{iban}" for export'))
+def export_organization_with_laufendes_konto(world, rent_world, export_client, label, iban):
+    world.actor = export_client
+    world.data["export_source"] = rent_world
+    answer = world.act("POST", "/api/bank-accounts", json={
+        "property_id": str(rent_world["property"]), "account_type": "LAUFEND", "iban": iban, "label": label})
+    assert answer.status_code == 201, world.describe_response()
+    world.data["konto"] = answer.json()["id"]
+
+
+@when(parsers.parse('the archive lists the Konto "{label}" without an IBAN'))
+def archive_lists_the_konto_without_iban(world, label):
+    files = world.data["export_files"]
+    rows = [json.loads(line) for line in files["entities/bank_account.jsonl"].splitlines()]
+    named = [row for row in rows if row["label"] == label]
+    assert [row["id"] for row in named] == [world.data["konto"]] and named[0]["iban"]
+    named[0]["iban"] = None
+    world.data["export_files"] = {**files, "entities/bank_account.jsonl": b"".join(json.dumps(row).encode() + b"\n" for row in rows)}
+
+
+@then(parsers.parse('the import is refused with a sentence that names "{label}" and says that a laufendes Konto needs an IBAN'))
+def konto_refusal(world, label):
+    answer = world.data['refused_import']
+    assert answer.status_code == 422, answer.text
+    detail = answer.json()['detail']
+    assert f'„{label}“' in detail['message'] and 'Ein laufendes Konto braucht eine IBAN.' in detail['message'], detail
+    assert (detail['entity'], detail['source_ids']) == ('bank_account', [world.data['konto']])
+
+
+@then('the empty organization holds no property and no bank account')
+def nothing_imported(world):
+    async def lists():
+        async with api_client(world.data['import_target']) as target:
+            return await target.get('/api/properties'), await target.get('/api/bank-accounts')
+    properties, accounts = world.run(lists())
+    assert (properties.status_code, properties.json(), accounts.status_code, accounts.json()) == (200, [], 200, [])
+
+
+@then(parsers.parse('the imported organization lists the Laufendes Konto "{label}" with the IBAN "{iban}"'))
+def imported_laufendes_konto(world, label, iban):
+    mapping = world.data['import_result']['id_map']
+    async def lists():
+        async with api_client(world.data['import_target']) as target:
+            return await target.get('/api/bank-accounts')
+    answer = world.run(lists())
+    assert answer.status_code == 200, answer.text
+    assert [(row['id'], row['label'], row['account_type'], row['iban']) for row in answer.json()] == [
+        (mapping['bank_account'][world.data['konto']], label, 'LAUFEND', iban)]
+
+
 @then('the colleague signs in with their own password')
 def colleague_signs_in(world):
     world.anonymous.cookies.clear()
@@ -988,7 +1038,14 @@ def browser_lifecycle(browser_world, browser_deletion_organization, tmp_path, co
         await expect(banner).to_be_visible()
         await page.screenshot(path=screenshots / 'organization-cooling-off-360.png', full_page=True)
         await page.get_by_role('button', name='Löschung widerrufen', exact=True).click()
-        await expect(banner).not_to_be_visible()
+        revoke = page.get_by_role('dialog', name='Löschung widerrufen', exact=True)
+        await expect(revoke).to_be_visible()
+        await revoke.get_by_role('button', name='Löschung widerrufen', exact=True).click()
+        await expect(banner).to_be_hidden()
+        outcome = page.get_by_role('status').filter(has_text='Die Löschung Ihrer Organisation wurde widerrufen.')
+        await expect(outcome).to_be_visible()
+        await outcome.get_by_role('button', name='Hinweis schließen', exact=True).click()
+        await expect(outcome).to_be_hidden()
         await page.screenshot(path=screenshots / 'organization-export-360.png', full_page=True)
     browser_world.run(operate())
 
