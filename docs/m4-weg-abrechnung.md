@@ -1627,7 +1627,17 @@ dated in its period and those of a closed year that the statements before it lef
 statement after the run that charged the cost, only what that statement leaves: the cost's lines before its period in the
 closed years (the run's own period included) less what it caught up less what the other statements before it charged as
 evidence is all that the run and the years before that statement may charge; the run keeps the oldest lines up to it. A
-statement after the run that caught nothing up, or froze no position of the cost, holds no line. Case: Gartenpflege
+statement after the run that caught nothing up, or froze no position of the cost, holds no line. (4) *A statement holds the
+lines it froze* (#1343). A payment-year position freezes the bank lines it charged and the part of each (`evidence_lines`:
+`bank_transaction_id`, `amount`); a run takes of each line only what no standing statement lists, before or after it, and freezes
+its own list, so a line assigned after a statement was finalized is in no list of it and makes no room for a line it holds. The
+room of (3) read from the lines assigned today did: Gartenpflege 200,00 €, A = 60,00 € of 01.05.2023 caught up by 2025, B =
+140,00 € of 14.06.2024 assigned after 2025 was finalized; the correction of 2023 charged A a second time (60,00 €) and the
+correction of 2024 kept 80,00 € of B. With the lists, in either order: 2023 0,00 €, 2024 140,00 € („gezahlt am 14.06.2024
+(Zahlung 140,00 € von 200,00 €)“), 2025 60,00 €, 200,00 € once; a corrected 2025 catches A up again, never a part of B. A
+statement frozen without the list (engines `m4.15.0` to `m4.17.0`, and `m4.19.0` statements finalized before #1343) is read by its
+sums as in (2) and (3), from what the lists of the others leave of the lines, so a line assigned after it can still make room
+for a line it caught up; corrected, it freezes its list. Case of (3): Gartenpflege
 1.200,00 €, paid 28.12.2023, its bank line assigned after 2023 and 2024 were finalized, 2025 caught it up (7.000,00 € +
 1.200,00 €). The correction of 2024 finds the line held by 2025 and charges 0,00 € (no position; cap 0,00 charged by itself
 + 1.200,00 charged by 2025 against 1.200,00), as does the correction of 2023, the year of the line, and a correction of

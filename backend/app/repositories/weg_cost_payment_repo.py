@@ -27,12 +27,13 @@ _MAX_CHAIN = 100
 
 @dataclass(frozen=True)
 class BankEvidence:
-    """One assigned outgoing bank line of a cost chain; `amount` is the positive amount paid."""
+    """One assigned outgoing bank line of a cost chain; `amount` is the positive amount paid, `id` the bank line."""
 
     cost_entry_id: uuid.UUID
     value_date: date
     amount: Decimal
     bank_account_id: uuid.UUID
+    id: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -57,10 +58,13 @@ class FrozenCharge:
     chain that a later statement kept by days), so the chain keeps that rule for its remaining days.
     `charged`, `declared` and `reserve_deducted` sum the payment-year positions of the statements: the
     gross charged, the part of it that was a declaration and the reserve financing deducted from it.
-    `earlier_evidence` is the part of `charged` that was bank-line evidence and was charged by statements
-    that end before the run's period. `later` lists the statements after the run's period that charged the
-    cost, oldest first, as (start of its period, what it caught up, the part of its charge that was bank-line
-    evidence): a statement keeps what it caught up, so the run leaves it those lines (#1039).
+    `lines` lists the bank lines that the standing statements froze as charged, each with the part charged
+    (`evidence_lines` of a position, #1343): a statement holds those lines, whatever was assigned since. A
+    position frozen without that list (before #1343) is read by its sums: `earlier_evidence` is the part of its
+    `charged` that was bank-line evidence of a statement that ends before the run's period, and `later` lists such
+    statements after the run's period that charged the cost, oldest first, as (start of its period, what it caught
+    up, the part of its charge that was bank-line evidence): a statement keeps what it caught up, so the run leaves it
+    those lines (#1039).
     """
 
     legacy: bool = False
@@ -69,6 +73,7 @@ class FrozenCharge:
     reserve_deducted: Decimal = _ZERO
     earlier_evidence: Decimal = _ZERO
     later: tuple[tuple[date, Decimal, Decimal], ...] = ()
+    lines: tuple[tuple[uuid.UUID, Decimal], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -84,58 +89,71 @@ class FrozenCharges:
 
     def evidence(
         self, cost_id: uuid.UUID, lines: Iterable[BankEvidence], start: date, end: date,
-    ) -> tuple[Decimal, Decimal, tuple[date, ...]]:
-        """The bank lines a run of [start, end] charges of the cost: (paid in the period, caught up, the lines' dates).
+    ) -> tuple[Decimal, Decimal, tuple[date, ...], tuple[tuple[uuid.UUID, Decimal], ...]]:
+        """The bank lines a run of [start, end] charges of the cost: (paid in the period, caught up, the lines' dates, and
+        each line with the part charged, which the run freezes as its `evidence_lines`).
+
+        A standing statement that froze the lines it charged holds them (#1343): of each line the run sees only what
+        no such statement holds, before or after the run. A line assigned after a statement was finalized is in no list
+        of it, so it neither belongs to that statement nor makes room for a line that statement holds. The rules below
+        read what is left of the lines; for a statement frozen without that list they are the whole reading.
 
         A line dated in the run's period is its own payment. A line dated in the period of a finalized statement
         before the run belongs to that statement; if that statement did not charge it (the line was assigned after
         its finalization, or the cost was left out because its service period lay elsewhere), nothing else ever
-        would: the run catches it up. What the earlier statements charged as evidence is taken off the oldest lines
-        first. A line in a year that no finalized statement closed is not caught up; its own statement charges it.
+        would: the run catches it up. What the earlier statements without a list charged as evidence is taken off the
+        oldest lines first. A line in a year that no finalized statement closed is not caught up; its own statement
+        charges it.
 
-        A statement after the run keeps what it caught up (#1039). It froze that the statements before it, with the
-        lines of the closed years before its period, charged all of them but `caught_up`; so the run and the other
-        statements before it may charge together at most those lines less `caught_up`, and the run keeps the oldest
-        lines up to what is left of that after the others' evidence. Without a later statement that charged the cost
-        nothing is left out.
+        A statement after the run without a list keeps what it caught up (#1039). It froze that the statements before it,
+        with the lines of the closed years before its period, charged all of them but `caught_up`; so the run and the
+        other statements before it may charge together at most those lines (what is left of them) less `caught_up`, and
+        the run keeps the oldest lines up to what is left of that after the others' evidence. Without a later statement
+        that charged the cost nothing is left out.
         """
         charge = self.of(cost_id)
-        lines = list(lines)
+        listed: dict[uuid.UUID, Decimal] = {}
+        for line_id, part in charge.lines:
+            listed[line_id] = listed.get(line_id, _ZERO) + part
+        rest = [(line, max(_ZERO, line.amount - listed.get(line.id, _ZERO))) for line in lines]
         closed = (*self.earlier_periods, *self.later_periods, (start, end))
         left = charge.earlier_evidence
-        candidates = []  # (value date, what is left of the line, caught up from a closed year), oldest first
-        for line in lines:
+        candidates = []  # (line, what is left of it, caught up from a closed year), oldest first
+        for line, amount in rest:
             caught = line.value_date < start
             if line.value_date > end or (caught and not any(a <= line.value_date <= b for a, b in self.earlier_periods)):
                 continue
-            taken = min(left, line.amount) if caught else _ZERO
+            taken = min(left, amount) if caught else _ZERO
             left -= taken
-            if line.amount > taken:
-                candidates.append((line.value_date, line.amount - taken, caught))
+            if amount > taken:
+                candidates.append((line, amount - taken, caught))
         room, others = None, charge.earlier_evidence  # `others`: what the statements before the later one charged as evidence
         for later_start, held, charged in charge.later:
-            closed_lines = sum((line.amount for line in lines if line.value_date < later_start
+            closed_lines = sum((amount for line, amount in rest if line.value_date < later_start
                                 and any(a <= line.value_date <= b for a, b in closed)), _ZERO)
             room = closed_lines - held - others if room is None else min(room, closed_lines - held - others)
             others += charged
-        paid, caught_up, dates = _ZERO, _ZERO, set()
-        for day, amount, caught in candidates:
+        paid, caught_up, dates, charged_lines = _ZERO, _ZERO, set(), []
+        for line, amount, caught in candidates:
             if room is not None:
                 amount = max(_ZERO, min(amount, room))
                 room -= amount
             if amount:
-                dates.add(day)
+                dates.add(line.value_date)
+                charged_lines.append((line.id, amount))
                 paid, caught_up = (paid, caught_up + amount) if caught else (paid + amount, caught_up)
-        return paid, caught_up, tuple(sorted(dates))
+        return paid, caught_up, tuple(sorted(dates)), tuple(charged_lines)
 
 
 def fold_statements(statements: Iterable[tuple[date, date, list | None]], current_cost_of, start: date) -> FrozenCharges:
     """Fold the cost positions of standing statements (period start, period end, positions), oldest first, into charges.
 
     A position of the payment-year basis adds what it charged to its chain; any other position was charged
-    by days and makes the chain legacy. `start` is the first day of the run, which tells the statements
-    before it from those after it: only the former are the evidence the run catches up against, the latter
-    are listed in `FrozenCharge.later` for `FrozenCharges.evidence`. Every statement counts for the cap.
+    by days and makes the chain legacy. Every statement counts for the cap. A position that froze the bank lines
+    it charged (`evidence_lines`, #1343) adds them to `FrozenCharge.lines`, before or after the run alike. One
+    frozen without them is read by its sums: `start`, the first day of the run, tells the statements before it
+    from those after it; only the former are the evidence the run catches up against, the latter are listed in
+    `FrozenCharge.later` for `FrozenCharges.evidence`.
     """
     charges: dict[uuid.UUID, FrozenCharge] = {}
     earlier: list[tuple[date, date]] = []
@@ -154,11 +172,13 @@ def fold_statements(statements: Iterable[tuple[date, date, list | None]], curren
             caught_up = Decimal(position["caught_up"])
             charged = Decimal(position["paid_in_period"]) + caught_up
             declared = Decimal(position["declared_in_period"])
+            listed = position.get("evidence_lines")
             charges[cost] = FrozenCharge(
                 before.legacy, before.charged + charged, before.declared + declared,
                 before.reserve_deducted + Decimal(position["reserve_deducted"]),
-                before.earlier_evidence + (charged - declared if before_run else _ZERO),
-                before.later if before_run else (*before.later, (period_start, caught_up, charged - declared)))
+                before.earlier_evidence + (charged - declared if before_run and listed is None else _ZERO),
+                before.later if before_run or listed is not None else (*before.later, (period_start, caught_up, charged - declared)),
+                before.lines + tuple((uuid.UUID(line["bank_transaction_id"]), Decimal(line["amount"])) for line in listed or ()))
     return FrozenCharges(charges, tuple(earlier), tuple(later))
 
 
@@ -185,11 +205,11 @@ class WegCostPaymentRepository:
         if not accounts:
             return []
         rows = await self._session.execute(text(
-            "SELECT t.cost_entry_id, t.value_date, -t.amount AS amount, t.bank_account_id FROM bank_transaction t "
+            "SELECT t.id, t.cost_entry_id, t.value_date, -t.amount AS amount, t.bank_account_id FROM bank_transaction t "
             "WHERE t.organization_id=:org AND t.bank_account_id=ANY(CAST(:accounts AS uuid[])) "
             "AND t.cost_entry_id IS NOT NULL AND t.amount<0 ORDER BY t.value_date, t.id"),
             {"org": self._org_id, "accounts": accounts})
-        return [BankEvidence(row.cost_entry_id, row.value_date, row.amount, row.bank_account_id) for row in rows]
+        return [BankEvidence(row.cost_entry_id, row.value_date, row.amount, row.bank_account_id, row.id) for row in rows]
 
     async def unassigned_debits(self, accounts: list[uuid.UUID], start: date, end: date) -> list[UnassignedDebit]:
         """The outgoing bank lines with a value date in the period that are still „Neu“, oldest first."""

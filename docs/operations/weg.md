@@ -421,6 +421,11 @@ and 0,00 € in 2025; heating 7.665,00 € for 01.10.2024–30.09.2025 is charge
   it: 0,00 + 0,00 + 1.200,00 = 1.200,00 €. A line that is assigned after the later statement was finalized is charged by the
   next correction of a year that closed before it (1.200,00 € by the corrected 2024), and the corrected 2025 then finds it
   charged. The reserve financing is deducted once, by the statement that charges the line (400,00 € of the 1.200,00 € by 2025).
+  Each statement keeps the bank lines it charged (#1343), so a line assigned later never takes the place of one of them:
+  Gartenpflege 200,00 €, 60,00 € of 01.05.2023 caught up by 2025, then 140,00 € of 14.06.2024 assigned after 2025 was
+  finalized. The corrections show 2023 0,00 € and 2024 140,00 € („gezahlt am 14.06.2024 (Zahlung 140,00 € von 200,00 €)“), and
+  2025 keeps 60,00 €, in either order. A statement finalized by v0.5.1 or an earlier release does not record its lines; where
+  a line was assigned after it, correct that statement first and the years before it afterwards, so that each line counts once.
 
 ## Co-owner shares in the Wirtschaftsplan and the annual settlement
 

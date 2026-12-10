@@ -361,6 +361,9 @@ class WegCostPositionInput:
     # an earlier engine left out because its service period lay elsewhere). It is charged once, here; its
     # bank-line dates are part of `evidence_dates`.
     caught_up: Decimal = Decimal("0.00")
+    # PAYMENT_YEAR: the bank lines charged in `paid_in_period` and `caught_up`, each (bank line id, the part charged),
+    # oldest first. Frozen so that every later run reads which lines this statement holds, not today's assignments (#1343).
+    evidence_lines: tuple[tuple[uuid.UUID, Decimal], ...] = ()
     # PAYMENT_YEAR: the gross and the reserve financing that finalized statements already charged for this
     # cost chain.
     charged_before: Decimal = Decimal("0.00")
