@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from app.deployment import TARGET
 from app.services import organization_import_service as service
 from app.services.organization_archive import FORMAT
+from tests.transfer_capacity_support import tighten
 
 
 def archive_bytes(*, rows=None, extra=None):
@@ -47,23 +48,23 @@ def test_hashed_entity_omitted_from_entity_order_is_refused():
 
 
 def test_member_limit_refuses_before_extended_spooling(monkeypatch):
-    monkeypatch.setattr(service, 'MAX_MEMBERS', 2)
+    tighten(monkeypatch, members=2)
     with pytest.raises(HTTPException) as error:
         with service.read_archive(archive_bytes(extra={'README.md': b'one'})):
             pytest.fail('Expected refusal')
-    assert 'zu viele Dateien' in error.value.detail['message']
+    assert error.value.detail['message'] == 'Das Archiv enthält zu viele Dateien (maximal 2).'
 
 
 def test_row_limit_is_checked_during_line_decoding(monkeypatch):
-    monkeypatch.setattr(service, 'MAX_ROWS', 2)
+    tighten(monkeypatch, rows=2)
     with pytest.raises(HTTPException) as error:
         with service.read_archive(archive_bytes(rows={'person': [{}, {}]})):
             pytest.fail('Expected refusal')
-    assert 'zu viele Datensätze' in error.value.detail['message']
+    assert error.value.detail['message'] == 'Das Archiv enthält zu viele Datensätze (maximal 2).'
 
 
 def test_decoded_metadata_budget_refuses_object_expansion(monkeypatch):
-    monkeypatch.setattr(service, 'MAX_DECODED_METADATA_BYTES', 1)
+    tighten(monkeypatch, decoded_metadata_bytes=1)
     with pytest.raises(HTTPException) as error:
         with service.read_archive(archive_bytes()):
             pytest.fail('Expected refusal')
@@ -71,11 +72,27 @@ def test_decoded_metadata_budget_refuses_object_expansion(monkeypatch):
 
 
 def test_row_size_is_refused_before_json_decoding(monkeypatch):
-    monkeypatch.setattr(service, 'MAX_JSON_ROW_BYTES', 1024)
+    tighten(monkeypatch, row_bytes=1024)
     with pytest.raises(HTTPException) as error:
         with service.read_archive(archive_bytes(rows={'person': [{'last_name': 'x' * 4096}]})):
             pytest.fail('Expected refusal')
     assert 'Datenzeile' in error.value.detail['message']
+
+
+def test_the_refusal_texts_state_the_limits_of_the_table(monkeypatch):
+    tighten(monkeypatch, archive_bytes=1024**2, document_bytes=3 * 1024**2, row_bytes=2 * 1024**2)
+    with pytest.raises(HTTPException) as error:
+        with service.read_archive(io.BytesIO(bytes(1024**2 + 1))):
+            pytest.fail('Expected refusal')
+    assert error.value.detail['message'] == 'Das Archiv überschreitet die Importgrenze von 1 MiB.'
+    with pytest.raises(HTTPException) as error:
+        with service.read_archive(archive_bytes(extra={'documents/original': bytes(3 * 1024**2 + 1)})):
+            pytest.fail('Expected refusal')
+    assert error.value.detail['message'] == 'Ein Original überschreitet die Importgrenze von 3 MiB.'
+    with pytest.raises(HTTPException) as error:
+        with service.read_archive(archive_bytes(rows={'person': [{'last_name': 'x' * (2 * 1024**2)}]})):
+            pytest.fail('Expected refusal')
+    assert error.value.detail['message'] == 'Eine Datenzeile überschreitet die Importgrenze von 2 MiB.'
 
 
 def test_extended_headers_are_refused_before_their_payload_is_read():
