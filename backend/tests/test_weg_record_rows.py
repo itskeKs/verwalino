@@ -60,10 +60,11 @@ def chronological(events):
     return [event for _, event in sorted(keyed, key=lambda item: item[0])]
 
 
-def invariants(world) -> list[str]:
+def invariants(world, settled=None) -> list[str]:
     """`exactly_once` over the standing statements of the world, its parts half and the oracle included (#1119): what the new
     engine wrote is held once, a reversed pair nets in paid, levy and out, every share is paid within its amount and the split of
-    every statement of the new engine is what the rule gives over its record."""
+    every statement of the new engine is what the rule gives over its record. `settled` (the ids of movements) checks those
+    movements too, which no statement of the new engine need hold yet: a payment that no statement credits is found only so (#1164)."""
     from app.engine.payment_placement import Placement
     from app.engine.payment_record import exactly_once, reproduce_record, unreproduced_fields
 
@@ -73,7 +74,7 @@ def invariants(world) -> list[str]:
     reader = Placement(rows, members, (standing[0].period_start, standing[0].period_end), None, reproduce=reproduce_record,
                        unreproduced=unreproduced_fields, lam=world.lam_map())
     holdings = lambda x: x.cash_of if x.has_record else reader.holdings(x)[0]  # noqa: E731
-    return exactly_once(rows, standing, holdings=holdings, reader=reader)
+    return exactly_once(rows, standing, settled=settled, holdings=holdings, reader=reader)
 
 
 def replay(world, event) -> None:
@@ -243,6 +244,8 @@ def parts_of(show, name, kind, cash):
 def test_the_guard_row_on_the_in_memory_property(row):
     world = play(row)
     check(world, row.shows)
+    if row.once:
+        assert invariants(world, settled={world.rows[name].id for name in row.once}) == [], row.once
     stages = way_out_stages(row)
     for number, (year, code, named, *reason) in enumerate(row.refuses):
         from app.engine.payment_placement import RecordRefusal

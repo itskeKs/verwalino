@@ -10,7 +10,8 @@ clock of its own:
   counted by the assigned month also what that year left out), the assigned month before.
 - *Target*: a payment lands in the period of its value date; the Storno of a credited payment in the period of its Berlin
   booking day, else where the payment lands; a movement booked after the root of its period was finalized, or left to a
-  later period by that root's engine, in the first later period whose root counts it or that has no finalized statement.
+  later period by that root's engine, or counted by an assigned-month root without crediting its owner (his roster does not name
+  him, #1164), in the first later period whose root counts it or that has no finalized statement.
 - *Cash*: `s(m)` minus what the standing statements of the other chains of the reserve hold of it (the Storno takes back
   what they and this statement hold of its payment). A remainder outside `[0, s]` refuses.
 
@@ -406,11 +407,11 @@ class Placement:
         out, and leaves out what that year counts; it carries a Sonderzahlung of that year too whether or not that year had
         a levy block, as `payment_transition.net_received_in_period` does), the assigned month before. A root before m4.10.0 has no levy block: it
         counts every Sonderzahlung dated in its period whenever booked (it closes them) and credits none (`credit`); an assigned-month
-        statement that does not list the payer closes his payment as well and credits it to nobody (`credit`, `Statement.lists`).
+        statement that does not list the payer counts his payment as well and credits it to nobody (`credit`, `Statement.lists`).
 
         `credit` asks whether the statement *credited* the movement, which is what a take-back (`credited_before`) and a transition
         year that leaves out what the year before credited (below, `left_out`) must read; without it the question is whether the
-        statement closed the movement, which is what the late step (`closes`) reads.
+        statement counted the movement, which the late step (`closes`) reads and then asks `Statement.credits` as well (#1164).
         """
         version = statement.version
         if version >= RECORD_FROM:
@@ -432,12 +433,24 @@ class Placement:
 
     def closes(self, statement: Statement, movement) -> bool:
         """The statement counts the movement and leaves nothing of it to a later period (a payment assigned to months
-        past its period is counted in part by an assigned-month statement, and the rest belongs to the next period)."""
-        if not self.counts(statement, movement):
+        past its period is counted in part by an assigned-month statement, and the rest belongs to the next period).
+
+        A statement that counted the movement without crediting it (an assigned-month year closed the payment of an owner its roster
+        does not name, `uncredited`; #1164) holds nothing of it: it leaves the movement to the first later period that has no
+        finalized statement, as it does a payment booked after its finalization (#1002)."""
+        if not self.counts(statement, movement) or self.uncredited(statement, movement):
             return False
         if statement.has_record or statement.version >= BY_VALUE_DATE_FROM or movement.payment_type == LEVY:
             return True
         return not _reaches_past(movement, movement.payment_type, statement.period_end)
+
+    @staticmethod
+    def uncredited(statement: Statement, movement) -> bool:
+        """The statement, where it counts the movement, credits its owner nothing of it: an assigned-month year whose roster does not
+        name him (`Statement.credits`). A year before m4.10.0 has no levy block and credits no Sonderzahlung of anyone, but it closes
+        them all, so none of them is *un*credited in this sense (#1164)."""
+        return not statement.credits(movement.owner_profile_id) and (
+            movement.payment_type != LEVY or statement.credited_levy_payments)
 
     def credited_before(self, payment, storno, at: datetime | None = None) -> bool:
         """A statement finalized before the Storno was booked counts the payment, and the standing statement of its period
@@ -475,7 +488,8 @@ class Placement:
             for later in self.periods:
                 if later[0] > home[0]:
                     standing = self.standing(later, at)
-                    if standing is not None and not standing.placed and self.counts(standing, movement):
+                    if standing is not None and not standing.placed and self.counts(standing, movement) \
+                            and not self.uncredited(standing, movement):
                         return later
         if self._passed(root, movement):
             home = self.next_period(home)

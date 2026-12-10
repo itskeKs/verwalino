@@ -29,7 +29,9 @@ amount of its line on page, API and PDF (the cash the statement counts of the pa
 statement holds in part, the part that statement lacks; negative for a late refund, #1260); `{}` says the statement shows no such line.
 `refunded` (#1260) maps the name of a Storno of a refund that the statement gives back to the statements that charged the refund, as
 `lines` names those that credited, and the amount of its line on page, API and PDF (what the Storno gives back, a magnitude); `{}` says
-the statement shows no such line. `periods` (#1122) names the
+the statement shows no such line. `once` (#1164) names the movements that the standing statements of the world hold exactly once between
+them after the events (`exactly_once` over those movements, a reversed pair netting to nothing): the check that finds a payment no
+statement credits, which a statement's own figures never show. `periods` (#1122) names the
 statements whose period is not the calendar year of their number, a short fiscal year: the number is a label and the world keeps the
 period (in memory only; the API rows keep calendar years). `later` keeps the text of the table; a row with `c=False` has no column of
 #1118.
@@ -89,6 +91,7 @@ class Row:
                                     # in memory only: the API rows keep the plan)
     periods: tuple = ()             # (year, start, end) of the statements whose period is not the calendar year of that number
                                     # (#1122; in memory only: the API rows keep calendar years)
+    once: tuple = ()                # names of movements the standing statements hold exactly once together after the events (#1164)
 
 
 # ---------------------------------------------------------------------------------------------------------------- events
@@ -179,34 +182,40 @@ add("4", "a buyer's payment returned in the next year: the correction of the yea
     later="Bernd 2025' 600, 2026 -600; Σ 0")
 
 # Rows 4u: an assigned-month statement credits only an owner whose roster it froze. Bernd bought the unit on 01.01.2026, so the
-# year 2025 (m4.10.0) names Anna only (`paid_advances` 7.200,00): it closes his payment of December without crediting it.
+# year 2025 (m4.10.0) names Anna only (`paid_advances` 7.200,00): it closes his payment of December without crediting it. Neither
+# 2025 nor its correction holds the payment (#1164): the first statement after 2025 that is not finalized does, and the Storno of
+# such a payment is no take-back but lands where the payment does.
 _BUYER = dict(buyer=2026, older=True)
 _P_B = pay("p", H, 600, "2025-12-20", owner="b")
-_NETTED_B = Show(2025, idx=1, owner="b", lands={"p": ("netted", "600.00"), "q": ("netted", "-600.00")}, paid="0.00")
-add("4u", "a buyer's payment returned in the next year that the year before did not credit (not on its roster): the correction nets the pair",
+_NETTED_B = Show(2026, owner="b", lands={"p": ("netted", "600.00"), "q": ("netted", "-600.00")}, paid="0.00")
+_NO_PAIR_25 = Show(2025, idx=1, owner="b", absent=("p", "q"), paid="0.00")
+add("4u", "a buyer's payment returned in the next year that the year before did not credit (not on its roster): the pair nets where 2026 left it",
     (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), storno("p", "2026-02-10T13:00"),
      fin(2026, "2026-02-20", "m4.17.0"), cor(2025, "2026-03-01"), fin(2025, "2026-03-02")),
-    (_NETTED_B, Show(2026, owner="b", absent=("p", "q"), paid="0.00"), Show(2025, idx=1, paid="7200.00")),
-    later="Bernd 2025 not listed, 2025' 0 (p +600, q -600 netted), 2026 0; Σ 0 = bank (600 in, 600 out); Anna 2025' 7.200", **_BUYER)
+    (_NO_PAIR_25, Show(2026, owner="b", absent=("p", "q"), paid="0.00"), Show(2025, idx=1, paid="7200.00"),
+     Show(2027, live=True, owner="b", lands={"p": ("netted", "600.00"), "q": ("netted", "-600.00")}, paid="0.00", late={})),
+    later="Bernd 2025 not listed, 2025' 0, 2026 0 (its engine left both to the year before), 2027 0 (p +600, q -600 netted); "
+          "Σ 0 = bank (600 in, 600 out); Anna 2025' 7.200", **_BUYER)
 
-add("4u-new", "row 4u with a 2026 of this engine, finalized before the correction of 2025: the pair nets in 2025' all the same",
+add("4u-new", "row 4u with a 2026 of this engine, finalized after the Storno: the pair nets in 2026, the correction of 2025 holds nothing of it",
     (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), storno("p", "2026-02-10T13:00"),
      fin(2026, "2026-02-20"), cor(2025, "2026-03-01"), fin(2025, "2026-03-02")),
-    (_NETTED_B, Show(2026, owner="b", absent=("p", "q"), paid="0.00")),
-    later="Bernd 2025' 0 (netted), 2026 0, 2027 0; Σ 0 = bank", **_BUYER)
+    (_NO_PAIR_25, _NETTED_B),
+    later="Bernd 2025 and 2025' 0, 2026 0 (p +600, q -600 netted), 2027 0; Σ 0 = bank", **_BUYER, once=("p", "q"))
 
-add("4u-live", "row 4u, the year after: 2027 takes nothing back of a pair that 2025' netted",
+add("4u-live", "row 4u-new, the year after: 2027 takes nothing back of a pair that 2026 netted",
     (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), storno("p", "2026-02-10T13:00"),
      fin(2026, "2026-02-20"), cor(2025, "2026-03-01"), fin(2025, "2026-03-02")),
     (Show(2027, live=True, owner="b", absent=("p", "q"), paid="0.00"),),
     later="2027 Bernd 0; Σ 0 = bank", **_BUYER)
 
-add("4u-part", "row 4u with a second payment that stays: only the returned one nets, the other is credited by 2025'",
+add("4u-part", "row 4u with a second payment that stays: only the returned one nets, the other is credited once, by 2027",
     (*year_of(2025), pay("p2", H, 400, "2025-12-15", owner="b"), _P_B, fin(2025, "2026-01-20", "m4.10.0"),
      storno("p", "2026-02-10T13:00"), fin(2026, "2026-02-20", "m4.17.0"), cor(2025, "2026-03-01"), fin(2025, "2026-03-02")),
-    (Show(2025, idx=1, owner="b", lands={"p": ("netted", "600.00"), "q": ("netted", "-600.00"), "p2": ("received", "400.00")},
-          paid="400.00"), Show(2026, owner="b", absent=("p", "p2", "q"), paid="0.00")),
-    later="Bernd 2025' 400 (p2), 2026 0; Σ 400 = bank (1.000 in, 600 out)", **_BUYER)
+    (Show(2025, idx=1, owner="b", absent=("p", "p2", "q"), paid="0.00"), Show(2026, owner="b", absent=("p", "p2", "q"), paid="0.00"),
+     Show(2027, live=True, owner="b", lands={"p": ("netted", "600.00"), "q": ("netted", "-600.00"), "p2": ("carried", "400.00")},
+          paid="400.00", late={"p2": (R25, "400.00")})),
+    later="Bernd 2025' 0, 2026 0, 2027 400 (p2, the line names 2025 and 400,00); Σ 400 = bank (1.000 in, 600 out)", **_BUYER)
 
 add("4u-late", "row 4u, a payment of January assigned to December 2025: the transition year credited it, so 2025' does not",
     (*year_of(2025), pay("r", H, 600, "2026-01-05", "2026-01-10", owner="b", assigned=(2025, 12)),
@@ -220,6 +229,79 @@ add("4l", "a seller/buyer change inside 2025: Bernd is on the roster of the year
      fin(2026, "2026-02-20", "m4.17.0"), cor(2025, "2026-03-01"), fin(2025, "2026-03-02")),
     (Show(2025, idx=1, owner="b", lands={"p": ("kept", "600.00")}, paid="600.00"), Show(2026, owner="b", paid="-600.00")),
     older=True, buyer=2025, later="Bernd 2025 600, 2025' 600 (p kept), 2026 -600; Σ 0 = bank")
+
+# Rows 4v (#1164): the same payer, but the payment is not returned. The year 2025 (m4.10.0) closed it without crediting it, so no
+# statement of 2025 holds it: the first statement after 2025 that is not finalized carries it once, like a payment booked after its
+# year was finalized (#1002), and names 2025 as the year that was closed. Hausgeld 600,00 € a month for Anna (Soll 7.200,00 €).
+_NOV25 = dict(**_BUYER, once=("p",))
+add("4v", "#1164 user check: a buyer's payment of December that 2025 did not credit (not on its roster) is credited once, by 2026",
+    (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), fin(2026, "2026-02-20")),
+    (Show(2025, owner="b", absent=("p",), paid="0.00", late={}),
+     Show(2026, owner="b", lands={"p": ("carried", "600.00")}, paid="600.00", late={"p": (R25, "600.00")}),
+     Show(2027, live=True, owner="b", absent=("p",), paid="0.00", late={})),
+    later="Bernd 2025 not listed (0), 2026 600 (the line names 2025 and 600,00), 2027 0; Σ 600 = bank", **_NOV25)
+
+add("4v-live", "row 4v while 2026 is a draft: the draft counts the payment, a correction of 2025 does not",
+    (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), cor(2025, "2026-02-01"), fin(2025, "2026-02-02")),
+    (Show(2025, idx=1, owner="b", absent=("p",), paid="0.00"),
+     Show(2026, live=True, owner="b", lands={"p": ("carried", "600.00")}, paid="600.00", late={"p": (R25, "600.00")})),
+    later="Bernd 2025 and 2025' 0, the draft 2026 600 and names 2025", **_BUYER)
+
+add("4v-chain", "row 4v with 2025 corrected after 2026 and 2026 corrected after that: 2026 and its correction hold the payment, 2025' none",
+    (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), fin(2026, "2026-02-20"), cor(2025, "2026-03-01"),
+     fin(2025, "2026-03-02"), cor(2026, "2026-04-01"), fin(2026, "2026-04-02")),
+    (Show(2025, idx=1, owner="b", absent=("p",), paid="0.00"),
+     Show(2026, idx=0, owner="b", lands={"p": ("carried", "600.00")}, paid="600.00", late={"p": (R25, "600.00")}),
+     Show(2026, idx=1, owner="b", lands={"p": ("carried", "600.00")}, paid="600.00", late={"p": (R25, "600.00")})),
+    later="Bernd 2025' 0, 2026 and 2026' 600 and both name the root of 2025; Σ 600 = bank", **_NOV25)
+
+add("4v-refund", "row 4v with a refund of Bernd that 2025 did not charge him: it counts negative in 2026 and is named",
+    (*year_of(2025), pay("ref", H, 100, "2025-12-05", owner="b", direction="OUT"), fin(2025, "2026-01-20", "m4.10.0"),
+     fin(2026, "2026-02-20")),
+    (Show(2025, owner="b", absent=("ref",), paid="0.00"),
+     Show(2026, owner="b", lands={"ref": ("carried", "-100.00")}, paid="-100.00", late={"ref": (R25, "-100.00")})),
+    later="Bernd 2025 0, 2026 -100 and the line −100,00 naming 2025; Σ -100 = bank (100 out)", **_BUYER, once=("ref",))
+
+add("4v-nets", "row 4v with the payment returned before 2026 is finalized: the pair nets in 2026 and has no line",
+    (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), storno("p", "2026-02-10T13:00"), fin(2026, "2026-02-20")),
+    (Show(2026, owner="b", lands={"p": ("netted", "600.00"), "q": ("netted", "-600.00")}, paid="0.00", late={}, lines={}),),
+    later="Bernd 2026 0 (p +600, q -600 netted); Σ 0 = bank (600 in, 600 out)", **_BUYER, once=("p", "q"))
+
+add("4v-taken", "row 4v with the payment returned after 2026 was finalized: 2027 takes back what 2026 credited, naming 2026",
+    (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), fin(2026, "2026-02-20"), storno("p", "2027-02-10T13:00"),
+     fin(2027, "2027-03-20")),
+    (Show(2026, owner="b", lands={"p": ("carried", "600.00")}, paid="600.00", late={"p": (R25, "600.00")}),
+     Show(2027, owner="b", lands={"q": TAKEN}, paid="-600.00", late={}, lines={"q": (Y26, "600.00")})),
+    later="Bernd 2026 600, 2027 -600; Σ 0 = bank; the line of 2027 names 2026 (2025 credited nothing of it) and 600,00",
+    **_BUYER, once=("p", "q"))
+
+add("4v-kinds", "row 4v with a Rücklagenanteil and a Sonderzahlung of the same payer: each is carried once, the share covers what the Soll leaves",
+    (*year_of(2025), _P_B, pay("sh", R, 400, "2025-11-25", owner="b"), pay("lv", S, 1000, "2025-12-10", owner="b"),
+     fin(2025, "2026-01-20", "m4.10.0"), fin(2026, "2026-02-20")),
+    (Show(2025, owner="b", absent=("p", "sh", "lv"), paid="0.00", levy="0.00"),
+     Show(2026, owner="b", lands={"p": ("carried", "600.00"), "sh": ("carried", "400.00"), "lv": ("carried", "1000.00")},
+          paid="1000.00", levy="1000.00", parts={"sh": ("400.00", Z, "400.00")},
+          late={"p": (R25, "600.00"), "sh": (R25, "400.00"), "lv": (R25, "1000.00")})),
+    later="Bernd 2026 Hausgeld 600 + share covered 400 = 1.000, levy 1.000; Σ 2.000 = bank", **_SOLL12, **_BUYER, once=("p", "sh", "lv"))
+
+add("4v-early", "row 4v for a prepayment of December assigned to January 2026, which 2026 (m4.10.0, Anna only) counted before 2025 was "
+                "finalized: 2026 credited it to nobody, so 2025 counts it by its value date",
+    (*year_of(2025), pay("pre", H, 600, "2025-12-20", owner="b", assigned=(2026, 1)), *year_of(2026, months=range(1, 3)),
+     fin(2026, "2026-02-20", "m4.10.0"), fin(2025, "2026-03-01")),
+    (Show(2025, owner="b", lands={"pre": ("received", "600.00")}, paid="600.00", late={}),
+     Show(2026, owner="b", absent=("pre",), paid="0.00")),
+    later="Bernd 2025 600 (the payment is dated in 2025), 2026 not listed; Σ 600 = bank", **{**_NOV25, "once": ("pre",), "buyer": 2027})
+
+add("4v-seller", "row 4v for a payer who holds no unit in either year (he sold before 2025): 2026 credits his payment once too",
+    (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), fin(2026, "2026-02-20")),
+    (Show(2025, owner="b", absent=("p",), paid="0.00"),
+     Show(2026, owner="b", lands={"p": ("carried", "600.00")}, paid="600.00", late={"p": (R25, "600.00")})),
+    later="the former owner 2025 0, 2026 600 and the line names 2025; Σ 600 = bank", **{**_NOV25, "buyer": 2030})
+
+add("4v-listed", "row 4v where Bernd is on the roster of 2025 (a seller/buyer change inside the year): 2025 credited it, 2026 carries nothing",
+    (*year_of(2025), _P_B, fin(2025, "2026-01-20", "m4.10.0"), fin(2026, "2026-02-20")),
+    (Show(2025, owner="b", paid="600.00"), Show(2026, owner="b", absent=("p",), paid="0.00", late={})),
+    later="Bernd 2025 600, 2026 0; Σ 600 = bank", older=True, buyer=2025, once=("p",))
 
 for tag, booked in (("", "2025-12-28T10:00"), ("-2330", "2025-12-31T22:30"), ("-2350", "2025-12-31T22:50")):
     add("5" + tag, f"a Storno booked in the year its payment was finalized in lands after the finalized root ({booked} UTC)",

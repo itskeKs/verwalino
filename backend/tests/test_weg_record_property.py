@@ -273,6 +273,14 @@ def counts(world: World, statement, m, *, credit: bool = False) -> bool:
     return (m.period_year or m.value_date.year) > m.value_date.year or m.booked_at > read.finalized_at
 
 
+def closed(world: World, statement, m) -> bool:
+    """An older root that counts the movement closes it only where it credited it: an assigned-month year that did not name the
+    owner counted his payment and credited it to nobody (#1164), so it is left to a later year as a late booking is. A year before
+    m4.10.0 closes every Sonderzahlung of its period and credits none."""
+    return counts(world, statement, m) and (
+        counts(world, statement, m, credit=True) or (m.payment_type == "SONDERZAHLUNG" and v_of(statement) < (4, 10, 0)))
+
+
 def credited(world: World, p, q) -> bool:
     for chain in world.chains.values():
         for member in chain:
@@ -285,14 +293,15 @@ def credited(world: World, p, q) -> bool:
 
 def home(world: World, m) -> int:
     """The year a movement belongs to by the owner decisions: its value date, or for the Storno of a credited payment its
-    booking day; a root finalized before the booking is passed (#1002), as is one that does not count the movement."""
+    booking day; a root finalized before the booking is passed (#1002), as is one that does not count the movement or counted it
+    without crediting its owner (#1164)."""
     p = world.by_id[m.reverses_id] if m.reverses_id is not None else None
     if p is not None and not credited(world, p, m):
         return home(world, p)
     year = m.value_date.year if p is None else m.booked_at.year
     if world.chains.get(year) and world.chains[year][0].final is False or not world.chains.get(year):
         later = [y for y in sorted(world.chains) if y > year and world.standing(y) is not None
-                 and v_of(world.standing(y).statement) < (4, 19, 0) and counts(world, world.standing(y).statement, m)]
+                 and v_of(world.standing(y).statement) < (4, 19, 0) and closed(world, world.standing(y).statement, m)]
         if later:
             return later[0]
     while True:
@@ -301,10 +310,10 @@ def home(world: World, m) -> int:
             return year
         v = v_of(root.statement)
         if v < (4, 19, 0):
-            if counts(world, root.statement, m) and (v >= (4, 12, 0) or (m.period_year or m.value_date.year) <= year):
+            if closed(world, root.statement, m) and (v >= (4, 12, 0) or (m.period_year or m.value_date.year) <= year):
                 return year
         elif root.statement.finalized_at > m.booked_at and (
-                not any(v_of(x.statement) < (4, 19, 0) and counts(world, x.statement, m) for c in world.chains.values() for x in c if x.final)
+                not any(v_of(x.statement) < (4, 19, 0) and closed(world, x.statement, m) for c in world.chains.values() for x in c if x.final)
                 or any(e.movement_id == m.id for e in root.statement.entries)):
             return year
         year += 1
@@ -443,8 +452,10 @@ def generate(seed: int, path: str):
     buyer = random.Random(seed * 104729 + 3)
     owns = [("buyer", FIRST + buyer.randint(1, LAST - 2))] if path == "AN" and buyer.random() < 0.35 else []
     if path == "AN" and rnd.random() < 0.18:
-        # a quarter of the templates is the split pair (a stream of its own keeps every other sequence as it was)
-        return template(rnd, owns, split=random.Random(seed * 49999 + 7).random() < 0.25)
+        # a quarter of the templates is the split pair, a fifth of the others Bernd's payment that no year credited (a stream of its
+        # own keeps every other sequence as it was)
+        return template(rnd, owns, split=random.Random(seed * 49999 + 7).random() < 0.25,
+                        unlisted=random.Random(seed * 7919 + 5).random() < 0.2)
     if path == "N":
         events = [e for e in (event(False) for _ in range(rnd.randint(8, 26))) if e[0] not in plain]
     else:
@@ -459,21 +470,28 @@ def generate(seed: int, path: str):
     return owns + events
 
 
-def template(rnd: random.Random, owns=(), split: bool = False):
+def template(rnd: random.Random, owns=(), split: bool = False, unlisted: bool = False):
     """A short order of events that makes one rule matter, with random bookings around it: a levy a year without levy block
     closes (the late step reads facts), a credit a correction of the year drops (the take-back test reads the standing
     statement), a transition year that read nothing (its facts take no predecessor), a pair split over two older years that
     are corrected in either order (`split`: a take-back never defers, a credit is never pinned to an older take-back)."""
     y = FIRST
     extra = [("book", rnd.choice(("o", "b")), "H", rnd.choice((200, 600)), 0, rnd.randint(0, 2), 0) for _ in range(rnd.randint(0, 2))]
-    kind = "split" if split else rnd.choice(("levy", "dropped", "transition", "returned", "late", "share", "share", "deferral"))
-    if kind in ("returned", "late"):
+    kind = "split" if split else "unlisted" if unlisted else rnd.choice(
+        ("levy", "dropped", "transition", "returned", "late", "share", "share", "deferral"))
+    if kind in ("returned", "late", "unlisted"):
         owns = [("buyer", y + 1)]
     if kind == "returned":
         # Bernd's December payment of 2021, which 2021 (assigned month) closes without crediting him, is returned in 2022; the
         # transition year 2022 reads that year; 2021 is then corrected by the new engine
         events = [("engine", "m4.10.0"), ("book", "b", "H", 600, 0, 2, 0), ("fin", y), ("year",), ("storno", 0), ("upgrade",),
                   ("fin", y + 1), ("switch",), ("corr", y), ("fin", y), ("year",), ("fin", y + 2)]
+    elif kind == "unlisted":
+        # Bernd's December payment of 2021 is closed by 2021 (assigned month) without crediting him and never returned (#1164, row
+        # 4v): the first later year without a finalized statement carries it, 2022 by the new engine or, where `main` finalized 2022
+        # as a transition year that left it to the year before, 2023; the correction of 2021 in between counts none of it
+        events = [("engine", "m4.10.0"), ("book", "b", "H", 600, 0, 2, 0), ("fin", y), ("year",), rnd.choice((("switch",), ("upgrade",))),
+                  ("fin", y + 1), ("switch",), *([("corr", y), ("fin", y)] if rnd.random() < 0.5 else []), ("year",), ("fin", y + 2)]
     elif kind == "late":
         # a payment of February 2022 assigned to December 2021, booked before 2021 is finalized: the year closes it without
         # crediting Bernd, the transition year 2022 holds it whole, and the correction of 2021 must not count it too
@@ -706,7 +724,15 @@ def _leaves_out_what_a_year_that_did_not_list_the_owner_closed(self, statement, 
         return _COUNTS(self, statement, movement)
 
 
-_CREDITED_BEFORE, _COUNTS = Placement.credited_before, Placement.counts
+def _closes_what_it_counted_without_crediting(self, statement, movement):
+    """The late step that reads an assigned-month year as having closed the payment of an owner it did not list (#1164)."""
+    from unittest.mock import patch
+
+    with patch.object(Statement, "credits", lambda x, owner: True):
+        return _CLOSES(self, statement, movement)
+
+
+_CREDITED_BEFORE, _COUNTS, _CLOSES = Placement.credited_before, Placement.counts, Placement.closes
 _WITH_SPLIT = payment_record._with_split
 
 
@@ -783,6 +809,8 @@ def _correction_copies_its_chain(self, year, member, record, plan):
 
 MUTANTS = {
     "the late step reads holdings instead of facts": (Placement, "closes", _closes_by_holdings),
+    "the late step closes what a year counted without crediting the owner": (
+        Placement, "closes", _closes_what_it_counted_without_crediting),
     "the take-back test ignores the standing credit": (Placement, "credited_before", _credited_without_the_standing_statement),
     "the facts take the standing member for a transition year that read none": (Placement, "read", _read_the_standing_member),
     "the take-back test reads a year that did not list the owner as having credited him": (
