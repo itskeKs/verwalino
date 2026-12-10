@@ -1,15 +1,17 @@
 """Portable archive validation and transactional, tenant-scoped restoration."""
 import hashlib
+import importlib
 import io
 import json
 import re
 import tarfile
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from app.core.config import settings
 from tests.test_rent_changes import rent_db as rent_db, rent_world as rent_world, api_client
@@ -2963,3 +2965,185 @@ async def test_import_keeps_the_out_of_the_reserve_shares_and_a_correction_after
     restored_draft = (await rent_db.execute(text(draft), {'id': uuid.UUID(ids['settlement_run'][run_corrected])})).one()[0]
     await rent_db.rollback()
     assert parts(restored_draft) == [(ids['payment'][share], 'kept', '1000.00', '1000.00', '0.00', '1000.00')]
+
+
+# ---------------------------------------------------------------------------
+# Saved settings do not make an organization non-empty (issue #416, revision 0236)
+# ---------------------------------------------------------------------------
+NON_EMPTY = 'Daten können nur in eine leere Organisation importiert werden.'
+# Mahneinstellungen as the administrator enters them: fees of levels 1, 2 and 3 in euros, and default interest.
+ARCHIVED_POLICY = {'fee_level_1': '0.00', 'fee_level_2': '5.00', 'fee_level_3': '6.00', 'default_interest_enabled': False}
+SAVED_POLICY = {'fee_level_1': '0.00', 'fee_level_2': '3.00', 'fee_level_3': '4.00', 'default_interest_enabled': True}
+LATER_SOURCE_POLICY = {'fee_level_1': '0.00', 'fee_level_2': '7.00', 'fee_level_3': '8.00', 'default_interest_enabled': True}
+FOREIGN_POLICY = {'fee_level_1': '1.00', 'fee_level_2': '9.00', 'fee_level_3': '9.50', 'default_interest_enabled': False}
+AI_KEY = {'provider': 'openai', 'api_key': 'synthetic-ai-settings-key', 'model': 'gpt-5.6-luna',
+          'import_enabled': True, 'confirmation': True}
+
+
+def shown_policy(answer):
+    """The four values the Mahneinstellungen show."""
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    return {'fee_level_1': f"{Decimal(body['fee_level_1']):.2f}", 'fee_level_2': f"{Decimal(body['fee_level_2']):.2f}",
+            'fee_level_3': f"{Decimal(body['fee_level_3']):.2f}", 'default_interest_enabled': body['default_interest_enabled']}
+
+
+async def save_policy(api, policy):
+    answer = await api.put('/api/dunning/settings', json=policy)
+    assert answer.status_code == 200, answer.text
+
+
+async def save_ai_key(api, organization):
+    path = f'/api/organizations/{organization}/ai-settings'
+    answer = await api.put(path, json=AI_KEY)
+    assert answer.status_code == 200, answer.text
+    return path
+
+
+async def stored_ai_key(rent_db, organization):
+    key = await rent_db.scalar(text('SELECT encrypted_api_key FROM organization_ai_settings WHERE organization_id=:org'),
+                               {'org': organization})
+    await rent_db.rollback()
+    return key
+
+
+async def admission_of(target, identities):
+    """The admission answer as the importing administrator's runtime connection receives it."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from tests.conftest import APP_RW_URL
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with async_sessionmaker(engine)() as session, session.begin():
+            await session.execute(text("SELECT set_config('app.current_org_id', :org, false)"), {'org': str(target['org'])})
+            await session.execute(text("SELECT set_config('app.current_user_id', :user, false)"), {'user': str(target['admin'])})
+            return json.loads(await session.scalar(
+                text('SELECT public.organization_import_admission(:org, CAST(:ids AS jsonb))::text'),
+                {'org': str(target['org']), 'ids': json.dumps(identities)}))
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize('saved', ['dunning', 'ai', 'dunning_and_ai'])
+async def test_settings_saved_before_an_import_do_not_block_it_and_the_archived_policy_replaces_the_saved_one(
+        rent_world, import_target, rent_db, export_store, saved):
+    async with api_client(rent_world) as source:
+        await save_policy(source, ARCHIVED_POLICY)
+    archive = await exported(rent_world)
+    # After the export the source organization, which lives on, changes its policy, and another organization has its own.
+    async with api_client(rent_world) as source:
+        await save_policy(source, LATER_SOURCE_POLICY)
+    async with api_client(rent_world, foreign=True) as foreign:
+        await save_policy(foreign, FOREIGN_POLICY)
+    async with api_client(import_target) as target:
+        if saved in {'dunning', 'dunning_and_ai'}:
+            await save_policy(target, SAVED_POLICY)
+        ai_path = await save_ai_key(target, import_target['org']) if saved in {'ai', 'dunning_and_ai'} else None
+        ai_before = (await target.get(ai_path)).json() if ai_path else None
+        key_before = await stored_ai_key(rent_db, import_target['org'])
+        # The admission answers only the boolean and the collisions, also when settings are saved.
+        assert await admission_of(import_target, {'property': [str(rent_world['property'])]}) == {
+            'empty': True, 'collisions': {'property': [str(rent_world['property'])]}}
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()['row_counts']['dunning_settings'] == 1
+        assert shown_policy(await target.get('/api/dunning/settings')) == ARCHIVED_POLICY
+        if ai_path:
+            # „Ein Schlüssel ist gespeichert.“ remains: the same settings and the same stored key.
+            assert (await target.get(ai_path)).json() == ai_before
+            assert ai_before['key_set'] is True and ai_before['model'] == 'gpt-5.6-luna'
+        assert await stored_ai_key(rent_db, import_target['org']) == key_before
+        assert (key_before is not None) == (ai_path is not None)
+    async with api_client(rent_world) as source:
+        assert shown_policy(await source.get('/api/dunning/settings')) == LATER_SOURCE_POLICY
+    async with api_client(rent_world, foreign=True) as foreign:
+        assert shown_policy(await foreign.get('/api/dunning/settings')) == FOREIGN_POLICY
+
+
+async def test_an_archive_without_a_policy_keeps_the_policy_saved_before_the_import(
+        rent_world, import_target, rent_db, export_store):
+    archive = await exported(rent_world)
+    assert unpack(archive)['entities/dunning_settings.jsonl'] == b''
+    async with api_client(import_target) as target:
+        await save_policy(target, SAVED_POLICY)
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+        assert answer.status_code == 200, answer.text
+        assert shown_policy(await target.get('/api/dunning/settings')) == SAVED_POLICY
+
+
+async def test_a_refused_import_keeps_the_policy_saved_before_it(rent_world, import_target, rent_db, export_store):
+    """The saved policy is replaced in the import's own transaction: a refusal after the replacement leaves it as it was."""
+    async with api_client(rent_world) as source:
+        await save_policy(source, ARCHIVED_POLICY)
+    files = unpack(await exported(rent_world))
+    rows = files['entities/dunning_settings.jsonl'].splitlines()
+    assert len(rows) == 1
+    # The archive lists the organization's policy twice; the second row cannot be inserted.
+    files['entities/dunning_settings.jsonl'] = rows[0] + b'\n' + rows[0] + b'\n'
+    manifest = json.loads(files['manifest.json'])
+    manifest['row_counts']['dunning_settings'] = 2
+    files['manifest.json'] = json.dumps(manifest).encode()
+    async with api_client(import_target) as target:
+        await save_policy(target, SAVED_POLICY)
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', repack(files))})
+        assert answer.status_code == 422, answer.text
+        assert answer.json()['detail']['code'] == 'IMPORT_INTEGRITY_REFUSAL'
+        assert shown_policy(await target.get('/api/dunning/settings')) == SAVED_POLICY
+
+
+async def test_saved_settings_beside_a_property_still_refuse_an_import(rent_world, import_target, rent_db, export_store):
+    archive = await exported(rent_world)
+    async with api_client(import_target) as target:
+        await save_policy(target, SAVED_POLICY)
+        ai_path = await save_ai_key(target, import_target['org'])
+        created = await target.post('/api/properties', json={'name': 'Lindenhof', 'management_type': 'WEG'})
+        assert created.status_code == 201, created.text
+        assert await admission_of(import_target, {'property': [str(rent_world['property'])]}) == {
+            'empty': False, 'collisions': {}}
+        answer = await target.post('/api/organizations/import', files={'file': ('org.tar.gz', archive)})
+        assert (answer.status_code, answer.json()['detail']) == (409, NON_EMPTY)
+        assert shown_policy(await target.get('/api/dunning/settings')) == SAVED_POLICY
+        assert (await target.get(ai_path)).json()['key_set'] is True
+        assert [row['name'] for row in (await target.get('/api/properties')).json()] == ['Lindenhof']
+
+
+@contextmanager
+def migration_transaction():
+    """A rollback-only transaction of the migrator in which a revision's upgrade() and downgrade() can run."""
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from tests.conftest import MIGRATOR_SYNC_URL
+
+    engine = create_engine(MIGRATOR_SYNC_URL)
+    try:
+        with engine.connect() as connection, connection.begin() as transaction:
+            with Operations.context(MigrationContext.configure(connection)):
+                yield connection
+            transaction.rollback()
+    finally:
+        engine.dispose()
+
+
+ADMISSION_SOURCE = "SELECT prosrc FROM pg_proc WHERE oid='public.organization_import_admission(uuid,jsonb)'::regprocedure"
+EXCLUSIONS_0235 = "'user_second_factor','user_recovery_code','session_revocation')"
+EXCLUSIONS_0236 = "'user_second_factor','user_recovery_code','session_revocation','dunning_settings','organization_ai_settings')"
+
+
+def test_revision_0236_excludes_the_settings_and_its_downgrade_restores_the_exact_previous_admission(run_migrations):
+    migration = importlib.import_module('migrations.versions.0236_import_admission_settings')
+    assert migration.down_revision == '0235'
+    with migration_transaction() as connection:
+        head = connection.scalar(text(ADMISSION_SOURCE))
+        assert head.count(EXCLUSIONS_0236) == 1
+        with pytest.raises(RuntimeError, match='organization_import_admission'):
+            migration.upgrade()  # a second apply
+        migration.downgrade()
+        assert connection.scalar(text(ADMISSION_SOURCE)) == head.replace(EXCLUSIONS_0236, EXCLUSIONS_0235)
+        with pytest.raises(RuntimeError, match='organization_import_admission'):
+            migration.downgrade()  # a second downgrade
+        migration.upgrade()
+        assert connection.scalar(text(ADMISSION_SOURCE)) == head
+        # A text other than the one 0215 left is refused, not patched.
+        migration.downgrade()
+        importlib.import_module('migrations.versions.0215_session_revocation').patch_import_admission(reverse=True)
+        with pytest.raises(RuntimeError, match='organization_import_admission'):
+            migration.upgrade()
