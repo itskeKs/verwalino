@@ -313,7 +313,8 @@ def refuse_laufend_accounts_without_iban(entities):
 
     The rule is the one `POST /api/bank-accounts` applies when an account is created (`bank_account_iban.iban_refusal`);
     the facts come from the archive: the type and the IBAN of each `bank_account` row. An archive written by this
-    application carries such a row only for an account saved before that rule (#618). Another type without an IBAN is
+    application carries such a row for an account saved before that rule (#618) or one whose IBAN was emptied later by
+    an update. Another type without an IBAN is
     never refused, and no row is changed to make an archive pass. The sentence names the first account by label
     (alphabetical order) and counts the others; the refused rows are in `source_ids`. A label is cut to the 255
     characters of its column, so a damaged archive cannot make the answer long.
