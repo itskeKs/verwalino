@@ -1,6 +1,7 @@
 """Portable organization exports through the authenticated, RLS-bound API."""
 import errno
 import hashlib
+import inspect
 import io
 import json
 import logging
@@ -336,50 +337,36 @@ async def test_export_omits_second_factor_credentials(rent_world, export_store):
         )
 
 
-class TemporarySpace:
-    """A tmpfs of `limit` bytes behind tempfile's default directory.
+class FullTemporaryDirectory:
+    """A default temporary directory without any room: every creation there fails with ENOSPC.
 
     The hosted app container has a read-only root and a 128 MiB `/tmp`, while one staging organization
-    holds about 310 MB of originals (#1107). A temporary file created without an explicit directory lands
-    in that `/tmp` and fails with ENOSPC once the space is used up; one in another directory does not.
+    holds about 310 MB of originals (#1107). A file or directory that `tempfile` creates without an
+    explicit directory lands in that `/tmp`, and a copy of the originals fills it up. Every creator is
+    guarded (`TemporaryFile`, `NamedTemporaryFile`, `mkstemp`, `mkdtemp`; `TemporaryDirectory` and a
+    `SpooledTemporaryFile` that rolls over reach them), so no way of staging the archive there passes.
+    One created in another directory is allowed.
     """
 
-    def __init__(self, limit):
-        self.limit, self.used, self.peak = limit, 0, 0
-        self._temporary_file = tempfile.TemporaryFile
+    def __init__(self, monkeypatch):
+        self.refused = []
+        for name in ("TemporaryFile", "NamedTemporaryFile", "mkstemp", "mkdtemp"):
+            monkeypatch.setattr(tempfile, name, self._guard(name, getattr(tempfile, name)))
 
-    def temporary_file(self, *args, dir=None, **kwargs):
-        file = self._temporary_file(*args, dir=dir, **kwargs)
-        if dir is not None and os.path.realpath(dir) != os.path.realpath(tempfile.gettempdir()):
-            return file
-        return _FileInTemporarySpace(file, self)
+    def _guard(self, name, create):
+        signature = inspect.signature(create)
 
-
-class _FileInTemporarySpace:
-    def __init__(self, file, space):
-        self._file, self._space, self._extent = file, space, 0
-
-    def write(self, data):
-        grow = max(0, self._file.tell() + len(data) - self._extent)
-        if self._space.used + grow > self._space.limit:
-            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-        self._space.used += grow
-        self._space.peak = max(self._space.peak, self._space.used)
-        self._extent += grow
-        return self._file.write(data)
-
-    def close(self):
-        if not self._file.closed:
-            self._space.used -= self._extent
-            self._extent = 0
-        self._file.close()
-
-    def __getattr__(self, name):
-        return getattr(self._file, name)
+        def guarded(*args, **kwargs):
+            directory = signature.bind(*args, **kwargs).arguments.get("dir")
+            if directory is None or os.path.realpath(directory) == os.path.realpath(tempfile.gettempdir()):
+                self.refused.append(name)
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            return create(*args, **kwargs)
+        return guarded
 
 
 async def test_export_of_originals_beyond_the_temporary_space_uses_none_of_it(rent_world, export_store, monkeypatch):
-    """#1107 scaled down: originals of 12 MiB against a 128 KiB `/tmp` and an 8 KiB memory spool."""
+    """#1107 scaled down: originals of 12 MiB against a `/tmp` without room and an 8 KiB memory spool."""
     from app.api import organizations as routes
     from app.services import organization_export_service as service
     originals = [b"%PDF-1.4\n" + os.urandom(4 * 1024**2 - 9) for _ in range(3)]
@@ -390,7 +377,7 @@ async def test_export_of_originals_beyond_the_temporary_space_uses_none_of_it(re
                                       data={"property_id": str(rent_world["property"]), "title": f"Original {number}"})
             assert response.status_code == 201, response.text
             uploaded[response.json()["id"]] = content
-        space, measured = TemporarySpace(128 * 1024), {}
+        temporary, measured = FullTemporaryDirectory(monkeypatch), {}
 
         async def measured_export(*args, **kwargs):
             tracemalloc.start()
@@ -400,7 +387,6 @@ async def test_export_of_originals_beyond_the_temporary_space_uses_none_of_it(re
                 measured["peak"] = tracemalloc.get_traced_memory()[1]
                 tracemalloc.stop()
         monkeypatch.setattr(service, "SPOOL_BYTES", 8 * 1024)
-        monkeypatch.setattr(tempfile, "TemporaryFile", space.temporary_file)
         monkeypatch.setattr(routes, "create_export", measured_export)
         response = await api.post("/api/organizations/export")
         assert response.status_code == 200, response.text
@@ -410,7 +396,7 @@ async def test_export_of_originals_beyond_the_temporary_space_uses_none_of_it(re
     assert {member: files[f"documents/{member}"] for member in uploaded} == uploaded
     # Not one byte of the archive or of an original passes through the temporary directory, and no
     # buffer in memory grows with the originals: 12 MiB of them cost less than a single 4 MiB one.
-    assert space.peak == 0
+    assert temporary.refused == []
     assert measured["peak"] < 4 * 1024**2, measured
 
 
