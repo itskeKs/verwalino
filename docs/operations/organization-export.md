@@ -106,7 +106,11 @@ Existing source export capabilities apply in addition to read visibility.
 Foreign-key dependents are omitted when their required parent is not exported;
 this also prevents readable child text from circumventing a parent's export
 restriction. Audit subjects and the source identities in import/dunning receipts
-must also survive filtering. Audit events without an exported typed subject are
+must also survive filtering. A CSV import batch is the one receipt that is cut
+instead: it keeps the rows of the records the archive holds, without their CSV
+line numbers (whose gaps would count the others), and its counts are recounted
+from those rows, so a record outside the export grant shows neither its identity,
+nor its key, nor its count; a batch none of whose records is exported is left out. Audit events without an exported typed subject are
 omitted. Prepared mail originals are included only with their export-authorized
 document and original recipient. Recount-only paths do not grant file access.
 No privileged data connection or definer aggregation exports rows.
@@ -188,33 +192,67 @@ archive containing `entities/organization_ai_confirmation.jsonl` imports with
 collected, and an archive must not be able to plant or rewrite it. The table
 carries no key material and is erased with the organization.
 
-Property creation receipts (`property_creation_receipt`) and the batches of the
-CSV master-data import (`master_import_batch`) are the two retry records that
-complete the list. The property form always sends an `Idempotency-Key`, and the
-server keeps a receipt of it (organization, acting user, key, request digest,
-property); the CSV import keeps one batch per applied import and one receipt per
-property it created. Their insert policies (`property_creation_insert`,
-`master_import_insert`) accept only rows whose actor is the signed-in user, and
-the archived actor is an inactive placeholder after an import. They are exported
-for the customer's own portability, but an archive containing
-`entities/property_creation_receipt.jsonl` or `entities/master_import_batch.jsonl`
-imports with 200 while their rows are skipped. Nothing reads them after an
-import: they only answer a repeated request of the same user with the same key,
-no screen lists them, no other row refers to them, and restoring a batch as the
-importing administrator would record an import that person did not run. The
-restored property, units, persons and everything booked on them equal the
-source. In the source organization the same key still answers as before (the
-same property, or 409 for a changed request). One visible difference: the
-restored organization holds no receipt for those records, so deleting one that
-nothing else references is no longer refused with "An immutable creation or
-import receipt retains this record."; a record created through the API without
-a key was always deletable that way.
+**Creation receipts and CSV import batches.** Property creation receipts
+(`property_creation_receipt`) and the batches of the CSV master-data import
+(`master_import_batch`) are restored with their archived actor (#750). The
+property form always sends an `Idempotency-Key`, and the server keeps a receipt
+of it (organization, acting user, key, request digest, property); the CSV import
+keeps one batch per applied import (its result names every property, unit and
+person it created) and one receipt per property it created. A property, unit or
+person that a receipt or a batch names is refused for deletion with 409 "An
+immutable creation or import receipt retains this record.", in the source and,
+since the receipts are restored, in the restored organization too. The actor of a
+restored receipt or batch is the account the import maps the archived actor to:
+the importing administrator's own account when the archived actor carried that
+sign-in address (the source organization was deleted first), otherwise the
+inactive placeholder of the archived actor, which cannot sign in. The importing
+administrator is never recorded as the actor of a request they did not make.
+Normally the insert policies `property_creation_insert` and `master_import_insert`
+accept only rows whose actor is the signed-in user. For the one row an import is
+restoring they accept another actor: the import names that row's actor and request
+key (the two identify the row within the organization) in the transaction-local
+setting `app.organization_import_property_creation_receipt` or
+`app.organization_import_master_import_batch` around that one insert, and the
+policy accepts it only for an inactive account of the same organization whose
+password is the unusable `!` the import writes for an archived user, and only while
+the signed-in user is an active administrator of the organization. The organization,
+the role administrator or clerk and, for a creation receipt, the `prepare` right on
+its property are still required, and both tables stay immutable
+([ADR 0016](../adr/0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
+The property of a restored receipt and the identifiers in a restored batch's result
+are the restored records; request digest and creation time are the archived ones.
+The request key is renewed, as every request identifier of an import, so a request
+repeated with the old key in the restored organization is a new request; in a
+source organization that still exists the same key answers as before (the same
+property, or 409 for a changed request).
+
+The archive carries the receipts and batches of every member, not only the
+exporting administrator's: the source refuses the deletion whoever made the
+receipt, so a property a clerk or another administrator created in the form, and
+the records of a CSV import they ran, keep the refusal after a restore too, with
+that member's placeholder as the actor. Every request, screen and route reads a
+receipt or a batch of its own actor only (`property_creation_read`,
+`master_import_read`). The export, and its download check, read them all: for its
+one snapshot statement the export sets the transaction-local setting
+`app.organization_export` to the organization, and each read policy has exactly
+one more way in, `organization_export_reads(organization)`, which is true only
+while that setting names this organization and the signed-in user is an active
+administrator of it. A clerk, a reader, a deactivated administrator and a session
+of another organization read the same with or without the setting; only
+`organization_export_service.py` sets it, and a test fails when another file
+under `backend/app` names it. Under strict source security a batch can name a
+record the exporting administrator may not export; the batch is then carried
+with the rows of the records the archive holds (see "Visibility, credentials and
+limits"), and those keep their refusal. An archive written before this change
+holds the exporting administrator's own receipts and batches only, and leaves out
+a batch that names any record it does not hold; it restores what it holds the same
+way, and an import before #750 skipped both files.
 
 **What the import restores and what it leaves out.** Everything the manifest
-lists in `entity_order` is restored in dependency order, except the four
+lists in `entity_order` is restored in dependency order, except the two
 entities above (`NOT_RESTORED_ENTITIES` in `organization_import_service.py`,
-the one list the importer reads): legal assents, AI provider confirmations,
-property creation receipts and CSV master-data batches. Accounts other than
+the one list the importer reads): legal assents and AI provider confirmations.
+Accounts other than
 the importing administrator are restored as inactive placeholders without
 credentials; accounting scopes, scope bindings, scope grants and attachments
 that name such an account are refused (see "Importing accounting scopes and
