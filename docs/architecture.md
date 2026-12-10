@@ -2010,6 +2010,18 @@ unchanged. Revision 0160 shares the actual deadline path as well: the private
 `retention_source_until()` combines the governing dates of a voucher and its
 retained sources. A manual cost dated in 2020 for services in 2017 therefore
 binds its supplier through 2028 in both erasure paths, even without a document.
+Since revision 0235 (#1038) `retention_base_until()` reads `recorded_at` (German
+time) and then `resolution_date` after every other date and before today, and
+`retention_source_until()` keeps the link of a WEG statement to its resolution
+and the owners frozen with it (`settlement_run_recipient`) to the later of the
+end of the resolution's year plus eight years and the end of their statement,
+and a computation receipt (`financial_computation_receipt`) to the later of the
+end of its recording year plus eight years and the end of the statement or plan
+it computed; the statement, resolution and meeting the link requires are kept at
+least as long. The ends of the link, its owners and the receipt do not depend
+on the day the plan is read; a statement, resolution or meeting still does when
+an undated retained row (an allocation correction, a scope payment
+reconciliation, a special levy allocation) depends on it.
 Released originals with missing explicit deadlines keep the existing metadata
 fallback. Settlement/plan addressees use their own retained line dates and the
 parent period; another owner's line never extends that recipient's deadline.
