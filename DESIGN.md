@@ -3295,6 +3295,21 @@ message wraps inside the field's grid cell at 360 px.
 | Before | [view](docs/assets/design/bank-account-iban/before-1280.png) | [view](docs/assets/design/bank-account-iban/before-360.png) |
 | After | [view](docs/assets/design/bank-account-iban/after-1280.png) | [view](docs/assets/design/bank-account-iban/after-360.png) |
 
+The same sentence answers the „Bankkonto bearbeiten“ dialog when its IBAN is emptied on a Laufendes Konto
+(#1311): `PATCH /api/bank-accounts/{id}` applies the rule of create, the dialog stays open as it is (the
+generic `.error-text` `role="alert"` line above „Änderungen speichern“, no field-level wiring in this shared
+dialog), the emptied IBAN field and the other entries stay as typed, and the list keeps the stored IBAN until a
+save succeeds. No frontend code changed: the dialog already showed the message of a refused save. Synthetic
+account „Girokonto Mietobjekt“ (Laufendes Konto, IBAN DE89 3704 0044 0532 0130 00, Bank „Commerzbank“) on the test
+database; the IBAN field emptied and „Änderungen speichern“ pressed. Before: the dialog closes, „Bankkonto
+gespeichert.“ appears and the list shows „—“ in the IBAN column; after: the dialog stays open with the refusal and
+the list shows the IBAN.
+
+| Bank account edit, emptied IBAN | 1280 px | 360 px |
+| --- | --- | --- |
+| Before | [view](docs/assets/design/bank-account-iban/edit-before-1280.png) | [view](docs/assets/design/bank-account-iban/edit-before-360.png) |
+| After | [view](docs/assets/design/bank-account-iban/edit-after-1280.png) | [view](docs/assets/design/bank-account-iban/edit-after-360.png) |
+
 ### Property form: the PLZ (#611) and deleting a planned meeting (#529)
 
 In „Neues Objekt anlegen“ and „Objekt bearbeiten“ the PLZ must be five digits or empty. A refusal of the

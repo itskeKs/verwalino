@@ -23,9 +23,21 @@ entries. „Rücklage“ (`RUECKLAGE`) and „Kaution“ (`KAUTION`) accounts st
 
 For every type an IBAN that is sent is stored without leading and trailing whitespace, and one that
 is empty or only whitespace is refused on create and on update (`PATCH /api/bank-accounts/{id}`) with
-the same 422 shape. No checksum is checked here. Accounts saved before this rule, with no IBAN or with
-a whitespace-only one, stay readable and editable; the update path is otherwise unchanged, including
-the refusal of a changed IBAN once a payment or a bank transaction uses the account.
+the same 422 shape. No checksum is checked here.
+
+The update asks the same rule as create, with the type the account has (the type cannot be edited,
+so an update never turns an account into a Laufendes Konto): a request that names the IBAN of a
+`LAUFEND` account as `null`, empty or whitespace only is refused with the same code
+(`bank_account_iban_required`) and the same message, and nothing of that request is saved. The
+„Bankkonto bearbeiten“ dialog shows that message as its alert and keeps the entries; the stored IBAN
+stays. An IBAN of a `RUECKLAGE` or `KAUTION` account can still be emptied (`null`), and a blank one of
+those types is refused as before. The refusal comes before the database guard on bank details, so an
+emptied IBAN of a used Laufendes Konto reads „Ein laufendes Konto braucht eine IBAN.“ and not the
+409 below. A request that does not name the IBAN is never judged by this rule: accounts saved
+before it, with no IBAN or with a whitespace-only one, stay readable and editable (rename, end,
+bank name), and an IBAN can still be added to one. Otherwise the update path is unchanged, including
+the refusal of a changed IBAN once a payment, a bank transaction or a SEPA creditor or mandate uses
+the account.
 The organization import applies the rule of the Laufendes Konto to the accounts of an archive with the same function and
 refuses an archive that holds one without an IBAN ([organization export](organization-export.md)).
 Features: [bank_account_iban.feature](../../features/bank_account_iban.feature).

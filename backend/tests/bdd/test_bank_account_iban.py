@@ -51,6 +51,24 @@ def save_reserve_without_iban(world, label):
     assert answer.status_code == 201, world.describe_response()
 
 
+@when(parsers.parse('the manager saves the Rücklage account "{label}" with the IBAN "{iban}"'))
+def save_reserve_with_iban(world, label, iban):
+    answer = world.act("POST", "/api/bank-accounts", json=account_body(world, "Rücklage", label, iban))
+    assert answer.status_code == 201, world.describe_response()
+
+
+@when(parsers.parse('the manager empties the IBAN of the account "{label}"'))
+def empty_the_iban(world, label):
+    (account,) = [a for a in listed(world) if a["label"] == label]
+    world.act("PATCH", f"/api/bank-accounts/{account['id']}", json={"iban": None})
+
+
+@then("the edit is refused and the manager is told that a Laufendes Konto needs an IBAN")
+def edit_refused(world):
+    assert world.response.status_code == 422, world.describe_response()
+    assert world.response.json()["detail"]["message"] == REFUSAL, world.describe_response()
+
+
 @then("no account is saved and the manager is told that a Laufendes Konto needs an IBAN")
 def laufend_refused(world):
     assert world.response.status_code == 422, world.describe_response()

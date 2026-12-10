@@ -282,3 +282,38 @@ it("saves a Laufendes Konto with the IBAN and closes the form", async () => {
   expect(bodies).toEqual([expect.objectContaining({ iban: "DE89370400440532013000" })]);
   expect(screen.queryByRole("heading", { name: "Neues Bankkonto anlegen" })).toBeNull();
 });
+
+it("shows the refusal of an emptied IBAN in the edit dialog, keeps the stored IBAN and lets the correction through", async () => {
+  const account = { id: "konto", label: "Girokonto Mietobjekt", property_id: "property", property_name: "Testhaus", account_type: "LAUFEND", iban: "DE89370400440532013000", bic: null, bank_name: "Commerzbank", is_active: true, accounting_scope_label: null };
+  const bodies: unknown[] = [];
+  let answer: Response | null = new Response(JSON.stringify({ detail: { code: "bank_account_iban_required", field: "iban", message: REFUSAL } }), { status: 422, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", vi.fn(async (input: string, options?: RequestInit) => {
+    const url = new URL(input, "http://test");
+    if (options?.method === "PATCH") {
+      bodies.push(JSON.parse(String(options.body)));
+      const given = answer; answer = null;
+      return given ?? json({ ...account, iban: "DE02120300000000202051" });
+    }
+    if (url.pathname === "/api/bank-accounts") return json([account]);
+    return json({ items: [], next_cursor: null });
+  }));
+  render(<AuthCtx.Provider value={adminAuth}><MemoryRouter><BankAccountsPage /></MemoryRouter></AuthCtx.Provider>);
+  await screen.findByText("DE89 3704 0044 0532 0130 00");
+  fireEvent.click(screen.getByRole("button", { name: "Bankkonto bearbeiten" }));
+  const dialog = screen.getByRole("dialog", { name: "Bankkonto bearbeiten" });
+  fireEvent.change(within(dialog).getByLabelText("IBAN"), { target: { value: "" } });
+  fireEvent.change(within(dialog).getByLabelText("Bank"), { target: { value: "Postbank" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Änderungen speichern" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(REFUSAL);
+  expect(bodies).toEqual([{ iban: null, bank_name: "Postbank" }]);
+  expect(screen.getByRole("dialog", { name: "Bankkonto bearbeiten" })).toBeVisible();
+  expect(within(dialog).getByLabelText("IBAN")).toHaveValue("");
+  expect(within(dialog).getByLabelText("Bank")).toHaveValue("Postbank");
+  expect(screen.getByText("DE89 3704 0044 0532 0130 00")).toBeInTheDocument();
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText("IBAN"), { target: { value: "DE02120300000000202051" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Änderungen speichern" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Bankkonto gespeichert.");
+  expect(bodies[1]).toEqual({ iban: "DE02120300000000202051", bank_name: "Postbank" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

@@ -450,8 +450,9 @@ Konto braucht eine IBAN. Der Import wurde nicht ausgeführt; es wurde nichts ge�
 names the first one by label and counts the others („… und 2 weitere laufende Konten im Archiv haben keine IBAN.“); nothing
 is written, also not the sound accounts. A row is never rewritten to pass: the archive format has no other type to turn it
 into. A `RUECKLAGE` or `KAUTION` account without an IBAN imports as it is, and so does one with a blank IBAN, as before. An
-export of this application carries a refused row for a Laufendes Konto saved before the rule, and for one whose IBAN was
-emptied afterwards in „Bankkonto bearbeiten“ (the update route does not apply the rule to an emptied IBAN).
+export of this application carries a refused row for a Laufendes Konto saved before the rule; one whose IBAN is emptied in
+„Bankkonto bearbeiten“ no longer arises, because `PATCH /api/bank-accounts/{id}` applies the same rule (#1311) and refuses
+it, but a Laufendes Konto emptied before that change is in the same case.
 The administrator can add the IBAN in the source and export again, unless a payment, a bank transaction or a SEPA creditor
 or mandate already uses the account: the database then refuses a changed IBAN („Used bank account details cannot be
 rewritten; create a new account instead“), and the organization's archive stays refused.
