@@ -89,10 +89,23 @@ def export_organization_with_form_property(world, rent_world, export_client):
 
 @given("a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export")
 def export_organization_with_creation_receipts(world, rent_world, export_client):
+    receipted_records(world, rent_world, export_client, export_client)
+
+
+@given("a separate organization has a property from the property form and a property, a unit and a contact from the CSV import that its clerk made for export")
+def export_organization_with_clerk_receipts(world, rent_world, export_client):
+    clerk = api_client(rent_world, "clerk")
+    try:
+        receipted_records(world, rent_world, export_client, clerk)
+    finally:
+        world.run(clerk.aclose())
+
+
+def receipted_records(world, rent_world, export_client, creator):
     from tests.test_creation_receipt_restore import made_in_the_form_and_by_csv
     world.actor = export_client
     world.data["export_source"] = rent_world
-    made = world.run(made_in_the_form_and_by_csv(export_client, rent_world))
+    made = world.run(made_in_the_form_and_by_csv(creator, rent_world))
     # The records a receipt names: the form keeps one per property, the CSV import one batch for all it made.
     world.data["receipted"] = {label: made[label] for label in (
         "form property", "CSV property without unit", "CSV unit", "CSV person")}

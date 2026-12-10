@@ -91,7 +91,11 @@ Existing source export capabilities apply in addition to read visibility.
 Foreign-key dependents are omitted when their required parent is not exported;
 this also prevents readable child text from circumventing a parent's export
 restriction. Audit subjects and the source identities in import/dunning receipts
-must also survive filtering. Audit events without an exported typed subject are
+must also survive filtering. A CSV import batch is the one receipt that is cut
+instead: it keeps the rows of the records the archive holds, and its counts are
+recounted from those rows, so a record outside the export grant shows neither its
+identity, nor its key, nor its count; a batch none of whose records is exported is
+left out. Audit events without an exported typed subject are
 omitted. Prepared mail originals are included only with their export-authorized
 document and original recipient. Recount-only paths do not grant file access.
 No privileged data connection or definer aggregation exports rows.
@@ -194,13 +198,27 @@ repeated with the old key in the restored organization is a new request; in a
 source organization that still exists the same key answers as before (the same
 property, or 409 for a changed request).
 
-What the archive holds limits what is restored: a receipt is read only by its own
-actor (`property_creation_read`, `master_import_read`), so an export carries the
-exporting administrator's own receipts and batches only. A property created in the
-form by a clerk or another administrator, and the records of a CSV import they ran,
-are restored without their receipt and can be deleted in the restored organization
-unless something else holds them. An archive written before #750 holds the same
-two files and restores them the same way; an import before #750 skipped them.
+The archive carries the receipts and batches of every member, not only the
+exporting administrator's: the source refuses the deletion whoever made the
+receipt, so a property a clerk or another administrator created in the form, and
+the records of a CSV import they ran, keep the refusal after a restore too, with
+that member's placeholder as the actor. Every request, screen and route reads a
+receipt or a batch of its own actor only (`property_creation_read`,
+`master_import_read`). The export, and its download check, read them all: for its
+one snapshot statement the export sets the transaction-local setting
+`app.organization_export` to the organization, and each read policy has exactly
+one more way in, `organization_export_reads(organization)`, which is true only
+while that setting names this organization and the signed-in user is an active
+administrator of it. A clerk, a reader, a deactivated administrator and a session
+of another organization read the same with or without the setting; only
+`organization_export_service.py` sets it, and a test fails when another file
+under `backend/app` names it. Under strict source security a batch can name a
+record the exporting administrator may not export; the batch is then carried
+with the rows of the records the archive holds (see "Visibility, credentials and
+limits"), and those keep their refusal. An archive written before this change
+holds the exporting administrator's own receipts and batches only, and leaves out
+a batch that names any record it does not hold; it restores what it holds the same
+way, and an import before #750 skipped both files.
 
 **What the import restores and what it leaves out.** Everything the manifest
 lists in `entity_order` is restored in dependency order, except the two

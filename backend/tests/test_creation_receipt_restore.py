@@ -8,10 +8,16 @@ signed-in user, and the archived actor is an inactive placeholder whenever the i
 archived actor's address. The import names the very row it restores and its archived actor in a transaction-local setting,
 and each policy has one more way in for that row (revision 0234). That only the import sets the settings is checked beside
 the other markers in `test_dunning_context_restore.py`.
+
+The source refuses the deletion whoever made the receipt, but a receipt is read only by its own actor, and the export reads
+under the exporting administrator's row-level security; so the export, and only the export, reads every member's receipts
+and batches (the setting `app.organization_export`, revision 0234), and a batch is carried with the records of it that the
+archive holds.
 """
 import importlib
 import json
 import uuid
+from pathlib import Path
 
 import pytest
 from alembic.migration import MigrationContext
@@ -20,6 +26,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.core.config import settings
 from tests.conftest import APP_RW_URL, MIGRATOR_SYNC_URL, MIGRATOR_URL
 from tests.test_master_import import apply, body, preview
 from tests.test_organization_export import export_store as export_store, unpack
@@ -44,14 +51,14 @@ CSV_ROWS = [
 ]
 
 
-async def made_in_the_form_and_by_csv(api, world):
+async def made_in_the_form_and_by_csv(api, world, unit_number='W9'):
     """What a user does: "+ Neues Objekt" (the form always sends an Idempotency-Key), a Wohnung and a contact in their
     forms, and one CSV master-data import. Returns {label: (route, id)}."""
     made = {}
     created = await api.post('/api/properties', headers={'Idempotency-Key': str(uuid.uuid4())}, json=FORM_PROPERTY)
     assert created.status_code == 201, created.text
     made['form property'] = ('properties', created.json()['id'])
-    unit = await api.post('/api/units', json={'property_id': str(world['property']), 'number': 'W9', 'usage_type': 'WOHNUNG'})
+    unit = await api.post('/api/units', json={'property_id': str(world['property']), 'number': unit_number, 'usage_type': 'WOHNUNG'})
     assert unit.status_code == 201, unit.text
     made['form unit'] = ('units', unit.json()['id'])
     person = await api.post('/api/persons', json={'first_name': 'Fritz', 'last_name': 'Formular'})
@@ -150,6 +157,72 @@ async def test_restored_records_keep_the_deletion_refusal_of_their_receipts(
                 kind = {'properties': 'property', 'units': 'unit', 'persons': 'person'}[route]
                 assert (await foreign.delete(f'/api/{route}/{ids[kind][identity]}')).status_code == 404, label
     assert await foreign_count(rent_world, import_target['org']) == (0, 0)
+
+
+@pytest.fixture
+async def members(rent_db, rent_world, confirmed_second_factor):
+    """The organization of `rent_world` with a second administrator beside its administrator, clerk and reader."""
+    world = dict(rent_world)
+    world['second_admin'] = await add_user(rent_db, world['org'], active=True, password_hash='unused-synthetic-password',
+                                           role='OWNER_ADMIN')
+    await rent_db.commit()
+    if settings.deployment_mode == 'hosted':
+        confirmed_second_factor(world['org'], world['second_admin'])
+    return world
+
+
+@pytest.mark.parametrize('restore', ['source_deleted_same_address', 'beside_the_living_source'])
+async def test_records_a_clerk_or_another_administrator_made_keep_their_deletion_refusal(
+    members, import_target, rent_db, export_store, restore,
+):
+    """The source refuses the deletion whoever made the receipt; the archive the administrator exports holds the receipts
+    and batches of the clerk and of the second administrator too, and the restore refuses the same deletions."""
+    made = {}
+    # The Wohnung each makes in the form goes to the same property, so each gets its own number.
+    for creator, unit_number in (('clerk', 'W8'), ('second_admin', 'W9')):
+        async with api_client(members, creator) as api:
+            made.update({(creator, label): record
+                         for label, record in (await made_in_the_form_and_by_csv(api, members, unit_number)).items()})
+    expected = {(creator, label): EXPECTED[label] for creator, label in made}
+    async with api_client(members) as api:
+        archive = await api.post('/api/organizations/export')
+        assert archive.status_code == 200, archive.text
+        # The download compares the archive with what its administrator reads now: the same receipts.
+        downloaded = await api.get(f"/api/organizations/export/{archive.headers['X-Export-ID']}")
+        assert (downloaded.status_code, downloaded.content == archive.content) == (200, True)
+        assert await delete_answers(api, made) == expected
+    files = unpack(archive.content)
+    # Per creator one form receipt, one receipt per CSV property (two) and one batch.
+    archived = {table: [json.loads(line) for line in files[f'entities/{table}.jsonl'].splitlines()] for table in INSERTS}
+    assert sorted(row['actor_user_id'] for row in archived['property_creation_receipt']) == sorted(
+        [str(members['clerk'])] * 3 + [str(members['second_admin'])] * 3)
+    assert sorted(row['actor_user_id'] for row in archived['master_import_batch']) == sorted(
+        [str(members['clerk']), str(members['second_admin'])])
+    # Each batch whole: two properties, one unit, one contact.
+    assert [row['result']['counts'] for row in archived['master_import_batch']] == [
+        {'properties': 2, 'units': 1, 'persons': 1}] * 2
+    assert all(len(row['result']['rows']) == 4 for row in archived['master_import_batch'])
+    await rent_db.rollback()
+    if restore == 'source_deleted_same_address':
+        await source_organization_deleted(rent_db, members['org'], members['admin'], import_target)
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('members.tar.gz', archive.content)})
+        assert answer.status_code == 200, answer.text
+        ids = answer.json()['id_map']
+        assert (answer.json()['row_counts']['property_creation_receipt'], answer.json()['row_counts']['master_import_batch']) == (6, 2)
+        assert await delete_answers(api, made, ids) == expected
+    # The actor of each restored receipt and batch is the placeholder of the member who made it, never the importer.
+    placeholders = {ids['user'][str(members[creator])] for creator in ('clerk', 'second_admin')}
+    for placeholder in placeholders:
+        account = (await rent_db.execute(text('SELECT is_active,password_hash FROM "user" WHERE id=:id'), {'id': placeholder})).one()
+        assert (account.is_active, account.password_hash) == (False, '!')
+    assert str(import_target['admin']) not in placeholders
+    restored_receipts, restored_batches = await receipt_rows(rent_db, import_target['org'])
+    assert sorted(row['actor_user_id'] for row in restored_receipts) == sorted(
+        [ids['user'][str(members['clerk'])]] * 3 + [ids['user'][str(members['second_admin'])]] * 3)
+    assert sorted(row['actor_user_id'] for row in restored_batches) == sorted(placeholders)
+    await rent_db.rollback()
+    assert await foreign_count(members, import_target['org']) == (0, 0)
 
 
 async def foreign_count(world, org):
@@ -365,19 +438,131 @@ async def test_a_receipt_stays_immutable_with_the_marker(probe, table):
             await engine.dispose()
 
 
+# ---- the export's read path ---------------------------------------------------------------------------
+
+async def read_actors(ids, *, user, export=None, session_org=None, read_org=None):
+    """The actors of the receipts and batches of `read_org` (by default the organization) that a session of the runtime
+    role reads, signed in as `user` in `session_org`, with the export's setting naming `export` (None: not set)."""
+    engine = create_async_engine(APP_RW_URL)
+    try:
+        async with engine.connect() as connection, connection.begin():
+            await connection.execute(text("SELECT set_config('app.current_org_id',:org,true),set_config('app.current_user_id',:user,true)"),
+                                     {'org': str(session_org or ids['org']), 'user': str(ids[user])})
+            if export is not None:
+                await connection.execute(text("SELECT set_config('app.organization_export',:value,true)"), {'value': str(export)})
+            return {table: sorted(row[0] for row in await connection.execute(
+                text(f'SELECT actor_user_id::text FROM {table} WHERE organization_id=:org'), {'org': read_org or ids['org']}))
+                for table in INSERTS}
+    finally:
+        await engine.dispose()
+
+
+async def test_only_the_export_of_an_active_administrator_reads_the_receipts_of_every_member(probe, rent_db):
+    """While the export's setting names the organization, its active administrator reads every member's receipts and
+    batches. Without the setting, with a setting naming another organization or a malformed one, the administrator reads
+    their own only, as every request does; a clerk, a reader, a deactivated administrator and a session of another
+    organization read with the setting exactly what they read without it."""
+    probe['second_admin'] = await add_user(rent_db, probe['org'], active=True, password_hash='$argon2id$real', role='OWNER_ADMIN')
+    for org, actors, property_id in (
+            (probe['org'], ('admin', 'clerk', 'second_admin', 'placeholder'), probe['property']),
+            (probe['foreign_org'], ('foreign_admin', 'foreign_placeholder'), probe['foreign_property'])):
+        for actor in actors:
+            await rent_db.execute(INSERTS['property_creation_receipt'], {'org': org, 'actor': probe[actor], 'request': uuid.uuid4(),
+                                                                         'property': property_id})
+            await rent_db.execute(INSERTS['master_import_batch'], {'org': org, 'actor': probe[actor], 'request': uuid.uuid4()})
+    await rent_db.commit()
+
+    def actors(*names):
+        return {table: sorted(str(probe[name]) for name in names) for table in INSERTS}
+    everyone = actors('admin', 'clerk', 'second_admin', 'placeholder')
+    assert await read_actors(probe, user='admin', export=probe['org']) == everyone
+    assert await read_actors(probe, user='second_admin', export=probe['org']) == everyone
+    for setting in (None, '', probe['foreign_org'], 'not-a-uuid', str(probe['org']).upper(), f"{probe['org']} "):
+        assert await read_actors(probe, user='admin', export=setting) == actors('admin'), setting
+    # A clerk and a reader of the organization: what they read without the setting.
+    assert await read_actors(probe, user='clerk', export=probe['org']) == actors('clerk')
+    assert await read_actors(probe, user='reader', export=probe['org']) == actors()
+    # Another organization's administrator, in their own session or naming this organization, reads none of it.
+    for session_org in (probe['foreign_org'], probe['org']):
+        for setting in (probe['org'], probe['foreign_org']):
+            assert await read_actors(probe, user='foreign_admin', session_org=session_org, export=setting) == actors()
+    # This organization's administrator reads nothing of another organization, whatever the setting names.
+    for setting in (probe['org'], probe['foreign_org']):
+        assert await read_actors(probe, user='admin', export=setting, read_org=probe['foreign_org']) == actors()
+    # A deactivated administrator reads nothing, not even their own.
+    await rent_db.execute(text('UPDATE "user" SET is_active=false WHERE id=:id'), {'id': probe['second_admin']})
+    await rent_db.commit()
+    assert await read_actors(probe, user='second_admin', export=probe['org']) == actors()
+    assert await read_actors(probe, user='admin', export=probe['org']) == everyone
+    # The export itself is administrator-only.
+    for role in ('clerk', 'reader'):
+        async with api_client(probe, role) as api:
+            assert (await api.post('/api/organizations/export')).status_code == 403
+
+
+async def test_a_batch_is_exported_with_the_records_the_archive_holds(rent_world, rent_db, export_store):
+    """A CSV import batch names records the exporting administrator may not export (strict source security). The archive
+    carries the batch with the rows and counts of the records it holds, so these keep their deletion refusal, and shows
+    nothing of the others; a batch whose records are all outside the export is left out."""
+    from tests.test_person_source_access import audience
+    from tests.test_property_source_access import grant
+    from tests.test_property_source_enforcement import synthetic_enforcement
+    w = rent_world
+    seed = {'org_a_id': w['org'], 'user_a_admin_id': w['admin']}
+    statement = text('INSERT INTO master_import_batch(organization_id,actor_user_id,request_key,request_digest,result)'
+                     " VALUES (:org,:actor,:request,repeat('b',64),CAST(:result AS jsonb))")
+    mixed = {'rows': [
+        {'line': 2, 'kind': 'property', 'key': 'exported-property-key', 'id': str(w['property'])},
+        {'line': 3, 'kind': 'property', 'key': 'private-property-key', 'id': str(w['hidden_property'])},
+        {'line': 4, 'kind': 'person', 'key': 'private-person-key', 'id': str(w['person'])}],
+        'counts': {'properties': 2, 'units': 0, 'persons': 1}}
+    hidden = {'rows': [{'line': 2, 'kind': 'person', 'key': 'private-only-key', 'id': str(w['person'])}],
+              'counts': {'properties': 0, 'units': 0, 'persons': 1}}
+    for result in (mixed, hidden):
+        # The clerk ran both imports: the administrator reads them through the export only.
+        await rent_db.execute(statement, {'org': w['org'], 'actor': w['clerk'], 'request': uuid.uuid4(), 'result': json.dumps(result)})
+    await rent_db.commit()
+    async with api_client(w) as api, synthetic_enforcement(seed):
+        await grant(api, seed, w['property'])
+        await audience(api, str(w['person']), w['admin'], ('read',))
+        response = await api.post('/api/organizations/export')
+        assert response.status_code == 200, response.text
+        files = unpack(response.content)
+        assert [row['id'] for row in map(json.loads, files['entities/property.jsonl'].splitlines())] == [str(w['property'])]
+        assert files['entities/person.jsonl'] == b''
+        batch, = [json.loads(line) for line in files['entities/master_import_batch.jsonl'].splitlines()]
+        assert (batch['actor_user_id'], batch['result']) == (str(w['clerk']), {
+            'rows': [{'line': 2, 'kind': 'property', 'key': 'exported-property-key', 'id': str(w['property'])}],
+            'counts': {'properties': 1, 'units': 0, 'persons': 0}})
+        everything = b''.join(files.values())
+        assert not any(key in everything for key in (b'private-property-key', b'private-person-key', b'private-only-key'))
+        assert str(w['hidden_property']).encode() not in everything
+        # The download compares the archive with the same reading.
+        downloaded = await api.get(f"/api/organizations/export/{response.headers['X-Export-ID']}")
+        assert (downloaded.status_code, downloaded.content == response.content) == (200, True)
+
+
 # ---- the migration ---------------------------------------------------------------------------------
 
-def test_0234_adds_one_alternative_to_each_insert_policy_and_its_downgrade_restores_the_policies():
+def test_0234_adds_one_alternative_to_each_insert_and_read_policy_and_its_downgrade_restores_the_policies():
     migration = importlib.import_module('migrations.versions.0234_import_restores_creation_receipts')
     policies = text("""SELECT c.relname||'.'||polname,polcmd::text,pg_get_expr(polwithcheck,polrelid),pg_get_expr(polqual,polrelid),
         polroles::regrole[]::text FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid
         WHERE c.relname IN ('property_creation_receipt','master_import_batch') ORDER BY 1""")
     functions = text("""SELECT p.oid::regprocedure::text,pg_get_functiondef(p.oid),p.proacl::text,p.proconfig,p.proowner,p.prosecdef
         FROM pg_proc p WHERE p.pronamespace='public'::regnamespace ORDER BY 1""")
-    guard = 'import_restores_receipt(text,uuid,uuid,uuid)'
+    guard, export_guard = 'import_restores_receipt(text,uuid,uuid,uuid)', 'organization_export_reads(uuid)'
     actor = "(actor_user_id = (NULLIF(current_setting('app.current_user_id'::text, true), ''::text))::uuid)"
-    inserts = {'property_creation_receipt.property_creation_insert': 'property_creation_receipt',
-               'master_import_batch.master_import_insert': 'master_import_batch'}
+    export_reads = ' OR organization_export_reads(organization_id)'
+    # policy: (command, the expression that changes (1 WITH CHECK, 2 USING), the one alternative it gains)
+    changed = {
+        'property_creation_receipt.property_creation_insert': ('a', 1,
+            " OR import_restores_receipt('property_creation_receipt'::text, organization_id, actor_user_id, request_key)"),
+        'master_import_batch.master_import_insert': ('a', 1,
+            " OR import_restores_receipt('master_import_batch'::text, organization_id, actor_user_id, request_key)"),
+        'property_creation_receipt.property_creation_read': ('r', 2, export_reads),
+        'master_import_batch.master_import_read': ('r', 2, export_reads),
+    }
     engine = create_engine(MIGRATOR_SYNC_URL)
     try:
         with engine.begin() as db, Operations.context(MigrationContext.configure(db)):
@@ -388,27 +573,25 @@ def test_0234_adds_one_alternative_to_each_insert_policy_and_its_downgrade_resto
                 migration.downgrade()
                 older = {row[0]: tuple(row[1:]) for row in db.execute(functions)}
                 older_policies = {row[0]: tuple(row[1:]) for row in db.execute(policies)}
-                # Only the function goes with it, and only the two insert policies change.
-                assert set(head) - set(older) == {guard} and not set(older) - set(head)
+                # Only the two functions go with it; every policy of both tables changes by exactly one alternative.
+                assert set(head) - set(older) == {guard, export_guard} and not set(older) - set(head)
                 assert all(head[name] == older[name] for name in older)
-                assert sorted(head_policies) == sorted(older_policies) == sorted([
-                    'master_import_batch.master_import_insert', 'master_import_batch.master_import_read',
-                    'property_creation_receipt.property_creation_insert', 'property_creation_receipt.property_creation_read'])
-                for name, table in inserts.items():
-                    assert head_policies[name][0] == older_policies[name][0] == 'a'
-                    assert head_policies[name][2:] == older_policies[name][2:]
-                    alternative = f" OR import_restores_receipt('{table}'::text, organization_id, actor_user_id, request_key)"
+                assert sorted(head_policies) == sorted(older_policies) == sorted(changed)
+                for name, (command, column, alternative) in changed.items():
+                    assert head_policies[name][0] == older_policies[name][0] == command
+                    for other in {1, 2, 3} - {column}:
+                        assert head_policies[name][other] == older_policies[name][other], (name, other)
                     # The policy of 0061 or 0134: the signed-in user is the actor, and no other way in.
-                    assert ' OR ' not in older_policies[name][1] and actor in older_policies[name][1]
+                    assert ' OR ' not in older_policies[name][column] and actor in older_policies[name][column]
                     # Head: the same conditions with one more way for the actor; nothing else is let in.
-                    assert head_policies[name][1].count(' OR ') == 1 and alternative in head_policies[name][1]
-                    assert head_policies[name][1].replace(alternative, '').replace(f'({actor})', actor) == older_policies[name][1]
-                for name in set(head_policies) - set(inserts):
-                    assert head_policies[name] == older_policies[name]
-                # Definer rights with a fixed search path, executable by the runtime role only.
-                definition, acl, config, owner, definer = head[guard]
-                assert definer is True and config == ['search_path=pg_catalog, pg_temp']
-                assert sorted(acl.strip('{}').split(',')) == ['app_migrator=X/app_migrator', 'app_rw=X/app_migrator']
+                    assert head_policies[name][column].count(' OR ') == 1 and alternative in head_policies[name][column]
+                    assert head_policies[name][column].replace(alternative, '').replace(f'({actor})', actor) == older_policies[name][column]
+                # The import's guard: definer rights with a fixed search path. The export's: the caller's rights with a
+                # fixed search path. Both executable by the runtime role only.
+                for function, definer in ((guard, True), (export_guard, False)):
+                    definition, acl, config, owner, security_definer = head[function]
+                    assert security_definer is definer and config == ['search_path=pg_catalog, pg_temp']
+                    assert sorted(acl.strip('{}').split(',')) == ['app_migrator=X/app_migrator', 'app_rw=X/app_migrator']
                 migration.upgrade()
                 assert {row[0]: tuple(row[1:]) for row in db.execute(functions)} == head
                 assert {row[0]: tuple(row[1:]) for row in db.execute(policies)} == head_policies
@@ -416,3 +599,15 @@ def test_0234_adds_one_alternative_to_each_insert_policy_and_its_downgrade_resto
                 savepoint.rollback()
     finally:
         engine.dispose()
+
+
+# ---- the export's setting has one writer ------------------------------------------------------------
+
+@pytest.mark.no_db
+def test_only_the_organization_export_sets_its_read_setting():
+    """The read policies trust the setting, so no other code may set it: the UI and every other route read a receipt
+    of its own actor only."""
+    app_root = Path(__file__).resolve().parents[1] / 'app'
+    writers = sorted(str(path.relative_to(app_root)) for path in app_root.rglob('*.py')
+                     if "'app.organization_export'" in path.read_text())
+    assert writers == ['services/organization_export_service.py']

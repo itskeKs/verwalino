@@ -114,7 +114,16 @@ the archived address (owner decision of 2026-12-01 on #750: restore them with th
    empty or malformed setting answer false and never raise. Only `organization_import_service.py`
    sets either setting (the same test guards both). The receipt's property and the identifiers in the
    batch's result are the restored records; the request key is renewed like every request identifier
-   of an import.
+   of an import. The import can restore only what the archive holds, and a receipt is read only by its
+   own actor (`property_creation_read`, `master_import_read`) while the export reads under the
+   exporting administrator's row-level security. So migration 0234 gives the actor condition of each
+   read policy exactly one alternative as well, `organization_export_reads(organization)`: true only
+   while the transaction-local setting `app.organization_export` names this organization and the
+   signed-in user is an active administrator of it. Only the export sets it, around its one snapshot
+   statement (a test guards that); every request, screen and route still reads a receipt of its own
+   actor only. A batch that names a record the exporting administrator may not export is carried with
+   the rows, and recounted counts, of the records the archive holds, instead of being left out with
+   the refusal of all its records.
 
 ## What a guard must still check
 
@@ -135,12 +144,6 @@ The setting is a promise of the code, not of a user. A guard that accepts it che
   refused.
 
 ## What it does not cover
-
-- A receipt is read only by its actor (`property_creation_read`, `master_import_read`), and the export reads
-  under the exporting administrator's row-level security, so an archive holds that administrator's own receipts
-  and batches only. A property a clerk or another administrator created in the form, and the records of a CSV
-  import they ran, are restored without a receipt and lose its deletion refusal; widening what an administrator
-  reads is not decided here.
 
 - Scope grants and attachments still take only the importer's own account; each needs its own guard
   under the checks above.

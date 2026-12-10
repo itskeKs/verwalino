@@ -36,8 +36,9 @@ refused with `IMPORT_INTEGRITY_REFUSAL` for entity `task`.
 4. A row that only records a request (retry records nobody reads) is not written with the
    importer as actor but left out of the import (`NOT_RESTORED_ENTITIES`, #689). The two such
    rows, the property creation receipt and the CSV master-data import batch, also keep the
-   deletion refusal of the records they name, so they are restored with their archived actor
-   since #750 ([ADR 0016](0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
+   deletion refusal of the records they name, so the export carries them whoever made them and
+   the import restores them with their archived actor since #750
+   ([ADR 0016](0016-import-names-the-restored-dunning-context-for-its-preparer.md)).
 
 ## Consequences
 

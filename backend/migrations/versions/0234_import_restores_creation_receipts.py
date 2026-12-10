@@ -1,4 +1,4 @@
-"""The organization import restores creation receipts and CSV import batches for the actor the archive names (issue #750, ADR 0016).
+"""The organization export carries every creation receipt and CSV import batch, and the import restores them for their actor (#750, ADR 0016).
 
 A property created in the property form keeps a ``property_creation_receipt`` and a CSV master-data import keeps a
 ``master_import_batch`` (and a receipt for every property it created). ``master_delete_reference_kind`` (0137) refuses to
@@ -24,12 +24,23 @@ is an active administrator of it. A missing, empty or malformed setting, one of 
 answer false and never raise, so the policy refuses with its own error. Every other condition of each policy is unchanged
 and still holds for the signed-in user: the organization, the role administrator or clerk, and for a creation receipt the
 ``prepare`` right on its property. The function reads ``user`` with definer rights (like ``scope_actor_role``); only the
-runtime role may execute it. The read policies are unchanged: a receipt is read only by its own actor.
+runtime role may execute it.
+
+The import can only restore what the archive holds, and the read policies ``property_creation_read`` (0061) and
+``master_import_read`` (0134) show a row to its own actor only, while the export reads under the exporting administrator's
+row-level security. So the condition ``actor_user_id = signed-in user`` of each read policy gets exactly one alternative
+too: ``organization_export_reads(organization)``, true only while the transaction-local setting ``app.organization_export``
+names this organization and the signed-in user is an active administrator of it (``scope_actor_role``, which also requires
+the session's organization). Only the organization export sets it, around its one snapshot statement, and resets it right
+after. Every other condition of each read policy is unchanged; a clerk, a reader, a deactivated administrator and a session
+of another organization read what they read before, with or without the setting, and so does an administrator outside the
+export. The function runs with the caller's rights and only the runtime role may execute it.
 
 No table, trigger or column is added and no DELETE trigger changes, so the retention catalog of 0147 is unchanged. No row is
 read or rewritten by the migration and no data can be lost: ``downgrade()`` restores the policies of 0061 and 0134 and drops
-the function, and needs no data check (a restored receipt stays a valid row of its table); an import then refuses a receipt
-of another actor again. Existing receipts are unchanged.
+both functions, and needs no data check (a restored receipt stays a valid row of its table); an import then refuses a
+receipt of another actor again, and an export carries the exporting administrator's own receipts only. Existing receipts
+are unchanged.
 
 Revision ID: 0234
 Revises: 0233
@@ -66,6 +77,18 @@ REVOKE ALL ON FUNCTION import_restores_receipt(text,uuid,uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION import_restores_receipt(text,uuid,uuid,uuid) TO app_rw;
 """
 
+# The organization export reads every creation receipt and CSV import batch of its organization: the setting names the
+# organization, and the signed-in user is its active administrator.
+EXPORT_FUNCTION = """
+CREATE FUNCTION organization_export_reads(org uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+  SELECT COALESCE(current_setting('app.organization_export',true)=org::text
+    AND public.scope_actor_role(org)='OWNER_ADMIN',false)
+$$;
+REVOKE ALL ON FUNCTION organization_export_reads(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION organization_export_reads(uuid) TO app_rw;
+"""
+
 TENANT = "organization_id=NULLIF(current_setting('app.current_org_id',true),'')::uuid"
 ACTOR = "actor_user_id=NULLIF(current_setting('app.current_user_id',true),'')::uuid"
 # (table, policy, the conditions after the actor's as 0061 and 0134 wrote them)
@@ -74,17 +97,27 @@ POLICIES = (
      "scope_actor_role(organization_id) IN ('OWNER_ADMIN','CLERK') AND property_master_access(organization_id,property_id,'prepare')"),
     ('master_import_batch', 'master_import_insert', "scope_actor_role(organization_id) IN ('OWNER_ADMIN','CLERK')"),
 )
+READ_POLICIES = (
+    ('property_creation_receipt', 'property_creation_read', 'scope_actor_role(organization_id) IS NOT NULL'),
+    ('master_import_batch', 'master_import_read', "scope_actor_role(organization_id) IN ('OWNER_ADMIN','CLERK')"),
+)
 
 
 def upgrade() -> None:
     op.execute(FUNCTION)
+    op.execute(EXPORT_FUNCTION)
     for table, policy, rest in POLICIES:
         op.execute(f"""ALTER POLICY {policy} ON {table} WITH CHECK ({TENANT}
           AND ({ACTOR} OR import_restores_receipt('{table}',organization_id,actor_user_id,request_key)) AND {rest})""")
+    for table, policy, rest in READ_POLICIES:
+        op.execute(f"ALTER POLICY {policy} ON {table} USING ({TENANT} AND ({ACTOR} OR organization_export_reads(organization_id)) AND {rest})")
 
 
 def downgrade() -> None:
     # The texts of 0061 and 0134.
     for table, policy, rest in POLICIES:
         op.execute(f"ALTER POLICY {policy} ON {table} WITH CHECK ({TENANT} AND {ACTOR} AND {rest})")
+    for table, policy, rest in READ_POLICIES:
+        op.execute(f"ALTER POLICY {policy} ON {table} USING ({TENANT} AND {ACTOR} AND {rest})")
+    op.execute("DROP FUNCTION organization_export_reads(uuid)")
     op.execute("DROP FUNCTION import_restores_receipt(text,uuid,uuid,uuid)")

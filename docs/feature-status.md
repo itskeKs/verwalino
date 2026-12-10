@@ -191,7 +191,7 @@ and their grants are restored with the archived creator and grantor, and a grant
 has it: its grantee, a revocation and an expiry that has passed included; a grant to a
 deactivated placeholder gives no access until an administrator reactivates the account (#817,
 #851, [details](operations/organization-export.md)). Property creation receipts and CSV master-data
-import batches are restored with their archived actor, so a restored property, unit or contact they name
-keeps the deletion refusal of the source; an archive holds only the exporting administrator's own
-receipts (#750, [details](operations/organization-export.md)). A real fresh-install import is maintainer
+import batches of every member are exported and restored with their archived actor, so a restored
+property, unit or contact they name keeps the deletion refusal of the source (#750,
+[details](operations/organization-export.md)). A real fresh-install import is maintainer
 acceptance; local validation uses two synthetic organizations in the test DB.

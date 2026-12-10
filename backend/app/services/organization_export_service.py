@@ -19,6 +19,7 @@ from app.deployment import TARGET
 from app.core.storage import LocalFsDocumentStore, get_store, make_storage_key
 from app.models.audit_event import AuditEvent
 from app.repositories.audit_repo import AuditRepository
+from app.services.master_import_service import KIND_COUNTS
 from app.services.organization_archive import (
     ENTITY_ORDER, FORMAT, README, SECRET_COLUMNS, VERSION, add_bytes, add_member, json_bytes, without_credentials,
 )
@@ -190,10 +191,16 @@ def row_query(name, spec):
 async def visible_snapshot(db, org, specs):
     queries = [query for name, spec in specs.items() if (query := row_query(name, spec))]
     result = {name: [] for name in specs}
+    # A creation receipt and a CSV import batch keep the deletion refusal of the records they name, whoever made them, so
+    # the archive carries all of them (#750): their read policies show another member's row only while this setting
+    # names the organization and the signed-in user is its active administrator (migration 0234). Only this snapshot
+    # sets it, for its one statement.
+    await db.execute(text("SELECT set_config('app.organization_export',:org,true)"), {"org": str(org)})
     # One SQL statement means one PostgreSQL snapshot across all entities, even
     # while ordinary master-data writers commit in other transactions.
-    rows = await db.execute(text("SELECT * FROM (" + " UNION ALL ".join(queries)
-                                 + ") snapshot ORDER BY entity,data"), {"org": org})
+    rows = (await db.execute(text("SELECT * FROM (" + " UNION ALL ".join(queries)
+                                  + ") snapshot ORDER BY entity,data"), {"org": org})).all()
+    await db.execute(text("SELECT set_config('app.organization_export','',true)"))
     for name, row in rows:
         result[name].append(without_credentials(json.loads(row, parse_float=Decimal)))
     # A child's readable free text must not circumvent a parent's export grant.
@@ -239,17 +246,31 @@ async def visible_snapshot(db, org, specs):
                     return payload.get("storage_uri") in exported_uris
                 if row["action"] in {"mail_prepared", "mail_completed"} and payload.get("person_id"):
                     return subject_exported("person", payload["person_id"])
-            elif name == "master_import_batch":
-                return all(subject_exported(item["kind"], item["id"]) for item in row["result"]["rows"])
             elif name == "dunning_batch":
                 return all(subject_exported("dunning_notice", item["notice_id"])
                     and subject_exported("lease_agreement", item["lease_agreement_id"]) for item in row["result"])
             return True
-        for name in ("audit_event", "master_import_batch", "dunning_batch"):
+        for name in ("audit_event", "dunning_batch"):
             before = result.get(name, [])
             kept = [row for row in before if semantic_access(name, row)]
             if len(kept) != len(before):
                 result[name], changed = kept, True
+        # A CSV import batch keeps the deletion refusal of every record it names (#750). It is carried with the rows of
+        # the records the archive holds and their counts, so a record outside the export grant neither drops the refusal
+        # of the others nor shows its identity, key or count; a batch none of whose records is exported is left out.
+        batches = []
+        for batch in result.get("master_import_batch", []):
+            named = batch["result"]["rows"]
+            held = [item for item in named if subject_exported(item["kind"], item["id"])]
+            if len(held) == len(named):
+                batches.append(batch)
+                continue
+            changed = True
+            if held:
+                batches.append({**batch, "result": {**batch["result"], "rows": held, "counts": {
+                    plural: sum(item["kind"] == kind for item in held) for kind, plural in KIND_COUNTS.items()}}})
+        if "master_import_batch" in result:
+            result["master_import_batch"] = batches
     return result
 
 
