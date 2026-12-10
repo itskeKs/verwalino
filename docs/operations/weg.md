@@ -155,12 +155,15 @@ Known limits: correct the new year too if the previous year is corrected after t
 the new year count by value date alone; since #1118 a payment booked after the finalization of its year is credited once by
 the first later period without a finalized statement (`carried`), and the Storno of a payment that a finalized statement
 credited is taken back in the year of its booking day in Europe/Berlin (`taken_back`), whichever year it is, and not again by
-the correction of either year ([m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4). A year counted by the assigned month
-credited only the owners on its roster: the payment of a buyer who holds the unit from the next year (Hausgeld of 600,00 € dated
+the correction of either year ([m4-weg-abrechnung.md](../m4-weg-abrechnung.md) §2.4). A statement of any engine before `m4.12.0`
+that froze a roster (counted by the assigned month from `m4.4.0` to `m4.11.x`, and just so before `m4.4.0`, where the paid figure could
+be typed in, or without an engine version) credited only the owners on its roster: the payment of a buyer who holds the unit from the next year (Hausgeld of 600,00 € dated
 20.12.2025 and booked before 2025 was finalized with the seller on its roster only) was counted by that year and credited to nobody, so
 since #1164 the first later period without a finalized statement credits it once (2026 shows 600,00 € for him and names 2025, below;
 the sum over all years is the bank's 600,00 €), and the correction of 2025 shows him nothing of it. Where a year after it was finalized
-without the payment, the first period after that carries it. A payment of such an owner that is returned nets with its Storno in the
+without the payment, the first period after that carries it; where 2026 was finalized by an earlier build without the payment (an
+instance that ran `m4.19.0` before #1164), the draft of the correction of 2025 and the draft of 2027 both show the 600,00 €, the one
+finalized first keeps it and the other shows 0,00 €, so the sum stays the bank's. A payment of such an owner that is returned nets with its Storno in the
 statement that carries it (0,00 € for him), no year takes it back, and the same holds for a refund to him, a Rücklagenanteil and a
 Sonderumlage of a year with a levy block (a year before `m4.10.0` closes every Sonderzahlung of its period, as before). The statement that takes a credit back says so (#1121, from engine `m4.19.0`): the page and the PDF of the Jahresabrechnung
 of the year of the Storno list under „Zurückgenommene Gutschriften“ one line for each payment taken back, for example „Hausgeld,
@@ -173,7 +176,7 @@ payment) gives back what the refund of the earlier year charged the owner, so th
 paid Hausgeld of 2026 by 200,00 €).
 A statement finalized by an older program version names no credit, and its page and PDF are as they were. The statement that credits a
 payment, or the part of a payment, that the finalized statement of its year does not contain (booked after it was finalized, left to a
-later year by its engine, credited to nobody because its payer is not on the roster of an assigned-month year, or held by it only in
+later year by its engine, credited to nobody because its payer is not on the roster of a statement of an engine before `m4.12.0`, or held by it only in
 part) says so too (#1122, from engine `m4.19.0`): the page and the PDF of the
 Jahresabrechnung that carries it list under „Nachträglich gebuchte Zahlungen“ one line for each such payment, for example „Hausgeld,
 Zahlung vom 20.11.2025 (Abrechnung 01.01.2025 bis 31.12.2025 bereits abgeschlossen): 600,00 €“ (the value date of the payment, the period of

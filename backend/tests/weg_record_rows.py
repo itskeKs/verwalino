@@ -284,6 +284,12 @@ add("4v-kinds", "row 4v with a Rücklagenanteil and a Sonderzahlung of the same 
           late={"p": (R25, "600.00"), "sh": (R25, "400.00"), "lv": (R25, "1000.00")})),
     later="Bernd 2026 Hausgeld 600 + share covered 400 = 1.000, levy 1.000; Σ 2.000 = bank", **_SOLL12, **_BUYER, once=("p", "sh", "lv"))
 
+add("4v-nolevy", "row 4v for a Sonderzahlung when 2025 is of m4.4.0 (no levy block): it closes every Sonderzahlung of its period, so 2026 carries none",
+    (*year_of(2025), pay("lv", S, 1000, "2025-11-20", owner="b"), fin(2025, "2026-01-20", "m4.4.0"), fin(2026, "2026-02-20")),
+    (Show(2025, owner="b", absent=("lv",), levy="0.00"), Show(2026, owner="b", absent=("lv",), levy="0.00", late={}),
+     Show(2027, live=True, owner="b", absent=("lv",), levy="0.00", late={})),
+    later="Bernd 2025, 2026 and 2027 levy 0: a year of v0.4.0 closed the Sonderzahlung and credited none, as in row C5 (unchanged)", **_BUYER)
+
 add("4v-early", "row 4v for a prepayment of December assigned to January 2026, which 2026 (m4.10.0, Anna only) counted before 2025 was "
                 "finalized: 2026 credited it to nobody, so 2025 counts it by its value date",
     (*year_of(2025), pay("pre", H, 600, "2025-12-20", owner="b", assigned=(2026, 1)), *year_of(2026, months=range(1, 3)),
