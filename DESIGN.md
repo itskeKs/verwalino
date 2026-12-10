@@ -213,7 +213,10 @@ paragraph explains that only released data/originals are included, restricted
 data may be missing, and the archive must be protected. “Daten exportieren” is a
 large outline button. It makes no request on mount, disables while preparing,
 and reads “Export wird vorbereitet …” while busy. Server errors appear unchanged
-in a German `role="alert"`; failure keeps the button available for retry and
+in a German `role="alert"`; a creation that fails on the server reads
+„Der Export konnte nicht erstellt werden. Bitte versuchen Sie es später erneut.
+Besteht das Problem weiter, wenden Sie sich mit der Request-ID an den Betreiber.
+(Request-ID: …)“. Failure keeps the button available for retry and
 starts no download. Changing the organization, account or role cancels an active
 request. Successful responses download `verwalino-organisation.tar.gz`; there is
 no success claim about where the browser saved it. Text wraps at 360 px.

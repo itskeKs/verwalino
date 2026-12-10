@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import uuid
 import logging
+from contextlib import contextmanager
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 
@@ -287,6 +288,27 @@ def source_identity_maps(snapshot):
     return result
 
 
+@contextmanager
+def unpublished_artifact(store, organization_id):
+    """Write the archive straight into its artifact on the document volume, never into `/tmp`.
+
+    A hosted container's temporary directory (128 MiB) is far smaller than an organization's
+    originals (#1107). The artifact stays `.pending` until the audit commits; a failure removes it.
+    """
+    export_id = uuid.uuid4()
+    path = store._resolve_key(f"{organization_id}/{export_id}.pending")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store._root.chmod(0o700)
+    path.parent.chmod(0o700)
+    try:
+        with path.open("xb") as output:
+            path.chmod(0o600)
+            yield export_id, path, output
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 async def create_export(db, auth, *, app_version):
     locked = await db.scalar(text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key,0))"),
                              {"key": f"organization-export:{auth.organization_id}"})
@@ -311,8 +333,10 @@ async def create_export(db, auth, *, app_version):
                 "organization": None, "entity_order": [], "row_counts": {}, "sha256": {},
                 "documents": [], "excluded_entities": [], "excluded_columns": {}}
     hashes = manifest["sha256"]
-    with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES) as output:
-        with tarfile.open(fileobj=output, mode="w:gz") as archive:
+    with unpublished_artifact(store, auth.organization_id) as (export_id, path, output):
+        # An empty name keeps the artifact's file name out of the gzip header: the import accepts
+        # only a header without flags.
+        with tarfile.open(name="", fileobj=output, mode="w:gz") as archive:
             for name in order:
                 spec = specs[name]
                 readable = set(spec["readable"] or []) - SECRET_COLUMNS
@@ -345,7 +369,9 @@ async def create_export(db, auth, *, app_version):
                     member = f"documents/{row['id']}"
                     if member in hashes:
                         raise HTTPException(409, "Mehrdeutige Dokumentkennung. Bitte prüfen Sie die Quelldaten.")
-                    with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES) as original:
+                    # The checksum is verified before the bytes enter the archive. A copy larger than
+                    # the spool spills into an unnamed file next to the artifact, not into `/tmp`.
+                    with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=path.parent) as original:
                         sha, size = hashlib.sha256(), 0
                         try:
                             for chunk in get_store().iter_bytes(uri):
@@ -383,33 +409,19 @@ async def create_export(db, auth, *, app_version):
                     add_bytes(archive, f"csv/{name}.csv", render(items), hashes)
             add_bytes(archive, "README.md", README.encode(), hashes)
             add_bytes(archive, "manifest.json", json_bytes(manifest), {})
-        output.seek(0)
         # The response is streamed from disk. The export is separate from originals
         # and never contributes duplicate document bytes to the organization quota.
-        store, export_id = export_store(), uuid.uuid4()
         published = store._resolve_key(f"{auth.organization_id}/{export_id}.tar.gz")
         key = f"{auth.organization_id}/{export_id}.pending"
-        path = store._resolve_key(key)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        store._root.chmod(0o700)
-        path.parent.chmod(0o700)
-        try:
-            with path.open("xb") as target:
-                import shutil
-                shutil.copyfileobj(output, target)
-            path.chmod(0o600)
-            transaction = db.sync_session.get_transaction()
-            db.info.setdefault("uncommitted_storage", []).append((store, key, transaction))
-            db.info["replaced_organization_exports"] = [p for p in path.parent.glob("*.tar.gz") if p != path]
-            db.info["publishing_organization_export"] = (path, published)
-            await AuditRepository(db, auth.organization_id).create(AuditEvent(
-                id=export_id, actor_user_id=auth.user_id, entity_type="organization", entity_id=auth.organization_id,
-                action="organization.export.created", payload_diff={"expires_at": (now + EXPORT_LIFETIME).isoformat()},
-            ))
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        return export_id, path
+        transaction = db.sync_session.get_transaction()
+        db.info.setdefault("uncommitted_storage", []).append((store, key, transaction))
+        db.info["replaced_organization_exports"] = [p for p in path.parent.glob("*.tar.gz") if p != path]
+        db.info["publishing_organization_export"] = (path, published)
+        await AuditRepository(db, auth.organization_id).create(AuditEvent(
+            id=export_id, actor_user_id=auth.user_id, entity_type="organization", entity_id=auth.organization_id,
+            action="organization.export.created", payload_diff={"expires_at": (now + EXPORT_LIFETIME).isoformat()},
+        ))
+    return export_id, path
 
 
 async def download_export(db, auth, export_id):
