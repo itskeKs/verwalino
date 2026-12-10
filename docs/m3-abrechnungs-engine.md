@@ -575,7 +575,7 @@ unit_share_i (exact) = G * wᵢ / Σw          (Decimal, unrounded)
 - **Missing base quantity** (`area`/`mea` is NULL) for a participating unit → **hard error/escalation**, **no** silent 0 (that would redistribute costs unnoticed). The engine validates before calculating (§2.6).
 - **MEA with co-ownership:** If a unit with multiple fractional owners participates (`ownership_history.mea_share`), the **owner** sphere (M4) is split further by `mea_share`. For the **tenant BK** (M3), the addressee is the unit's tenant; the unit's MEA is its weight (fractional ownership is irrelevant here, because the tenant uses the whole unit).
 
-### 2.2a Exact cell weights, never a rounded quotient (#1265)
+### 2.2a Exact cell weights, never a rounded quotient (#1265, #1275)
 
 The cents of a position are cut by **exact** weights. `distribute_position` hands `distribute_amount` one
 `fractions.Fraction` per (unit, time-slice) cell: the unit's weight times the cell's time factor (the days of the slice
@@ -589,14 +589,26 @@ Until engine `m3.7.0` the weight of a cell was such a rounded quotient (1/18 as 
 equal units the floors of the cells then lost a cent each, more cents than the cells that could receive one, and
 „Berechnen“ was refused with „distribute_amount: remainder cents out of range …“: with the keys `MEA`, `WOHNFLAECHE`,
 `BEHEIZTE_FLAECHE`, `EINHEIT` and `VERBRAUCH`, a full-year factor and a total that divides evenly, it happened for 18, 19,
-24, 26, 35, 36, 38, 55, 56, 58, 60, 62, 63, 65 to 67, 69 to 72 and 77 equal units of the numbers 1 to 80. Rounding noise
-also decided exact ties of the remainders. From engine version `m3.8.0` 18 flats of 50,00 m² let for the whole of 2025
-and a cost of 21.600,00 € by `WOHNFLAECHE` give 1.200,00 € to each tenant, and an exact tie follows ADR-0005: the
-largest sub-cent remainder takes the cent, on a tie the larger exact share, then the earlier cell (units in the order of
-the cover, slices by their start). A draft computed again under `m3.8.0` can therefore move **one cent** between two
-parties of an exact tie, with the same sum; no party moves by more than one cent. A finalized statement keeps its frozen
-figures and its engine version and is not recomputed; a correction keeps the version of the statement it corrects until
-it is computed again.
+24, 26, 35, 36, 38, 55, 56, 58, 60, 62, 63, 65 to 67, 69 to 72 and 77 equal units of the numbers 1 to 80. From engine
+version `m3.9.0` the floors and the number of spare cents come from the exact weights: 18 flats of 50,00 m² let for the
+whole of 2025 and a cost of 21.600,00 € by `WOHNFLAECHE` give 1.200,00 € to each tenant.
+
+**Who takes a spare cent** of an exact tie of the sub-cent remainders is ranked as released up to `m3.7.0` (#1275, the
+amendment of 2026-12-10 to [ADR-0005](adr/0005-rounding-largest-remainder.md)): by the shares of the decimal cell weights
+that engine handed over (the unit's weight times its time factor, as `Cell.exact` shows it; for `PERSONENZAHL` the
+person-days), then the larger share, then the earlier cell (units in the order of the cover, slices by their start). The
+ranking is the `rank_weights` of `distribute_amount`; it never changes a floor or the number of spare cents, and a cell
+whose exact floor already holds a cent is not ranked for another. The economic plan, the special levy and every other
+distribution keep the exact order of ADR-0005 (the larger exact share). Reason: a cost over several statement periods
+is balanced once over its whole service period and every statement selects the day shares of its cells (§4); the
+statement of an earlier period stays frozen with the cents of the engine version that finalized it. All statements of
+one cost must therefore come from one split, or they total the cost plus or minus 0,01 €: `m3.8.0` (never released)
+ranked exact ties by exact shares and did not. A statement finalized under `m3.7.0` and one computed under `m3.9.0`
+add up to the cost to the cent; a finalized statement keeps its frozen figures and its engine version and is not
+recomputed; a correction keeps the version of the statement it corrects until it is computed again. A later change that
+moves a released figure beyond an exact tie is an owner decision with a Korrekturabrechnung for the statements it
+touches; `backend/tests/engine/test_released_tie_ranking.py` pins the cells of nine sources, among them credits, three
+windows, vacancies and a tenant of the first window only, and fails on any such change.
 
 ### 2.3 `PERSONENZAHL` — saved dated household sizes
 

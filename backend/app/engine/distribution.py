@@ -20,8 +20,11 @@ Adjacent windows select cumulative cents, preserving tenant/vacancy reconciliati
 
 The cents are cut by EXACT weights: every cell hands distribute_amount a Fraction (the unit's weight times its
 time or consumption factor, no quotient rounded to Decimal precision). A rounded quotient (1/18, say) made the
-floors of the cells lose a cent each, so a building of equal units was refused for remainder cents (#1265), and
-rounding noise decided exact ties of the remainders. The Decimal factors stay what Cell.exact shows.
+floors of the cells lose a cent each, so a building of equal units was refused for remainder cents (#1265). The
+Decimal factors stay what Cell.exact shows. Only the floors and the number of spare cents are exact: who takes a spare
+cent of an exact tie is ranked by the Decimal weights engine m3.7.0 handed over (rank_weights, #1275), so that every
+statement of a cost over several periods, an earlier one finalized under an older engine version included, comes from
+one split.
 """
 
 from __future__ import annotations
@@ -280,9 +283,16 @@ def distribute_position(
     if not cell_specs:
         return []
 
-    # Single Largest-Remainder pass over all cells (ADR-0005), by the exact weights: pre-normalized repeating
-    # decimals would make the floors lose cents and perturb exact remainder ties (#1265).
-    rounded = distribute_amount(total, [spec[5] for spec in cell_specs])
+    # Single Largest-Remainder pass over all cells (ADR-0005). The floors and the number of spare cents come from the
+    # exact weights: pre-normalized repeating decimals made the floors lose cents (#1265). WHO takes a spare cent is
+    # ranked by the shares of the weights engine m3.7.0 handed over (the Decimal cell weights; the person-days of
+    # PERSONENZAHL as fractions), so that an exact tie resolves as released up to m3.7.0 and every statement of one cost,
+    # whatever the engine version it was computed under, comes from the same split (#1275, ADR-0005 amendment).
+    rounded = distribute_amount(
+        total,
+        [spec[5] for spec in cell_specs],
+        rank_weights=[Fraction(spec[3]) if key == "PERSONENZAHL" else spec[2] for spec in cell_specs],
+    )
 
     sp_total = _sp_total_days(sp_from, sp_to)
     cells: list[Cell] = []

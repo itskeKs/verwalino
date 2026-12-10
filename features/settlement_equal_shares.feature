@@ -11,7 +11,7 @@ Feature: A Betriebskostenabrechnung of equal flats is never refused for remainde
     When the manager calculates the statement of every tenant
     Then every tenant owes 1200 euros for the cost
     And the statements add up to the cost of <total> euros
-    And every statement records the settlement engine version m3.8.0
+    And every statement records the settlement engine version m3.9.0
 
     Examples:
       | flats | total |
