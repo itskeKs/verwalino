@@ -207,8 +207,9 @@ rounds ([AGENTS.md](../../AGENTS.md), "Work comes from issues").
   GDPR.
 - **Everything else is recorded.** A finding outside those four categories, from a review or a
   blind run, goes to one place as in [AGENTS.md](../../AGENTS.md#work-comes-from-issues): a
-  comment line on its class's bundle, on the open issue that covers it, or on the inbox. It does
-  not start another round or run, and the merge comment names what was recorded where.
+  comment line on its class's bundle, on the open issue that covers it, or on the inbox. It is
+  not fixed in passing and does not start another round or run, and the merge comment names what
+  was recorded where.
 
 ## Mandatory last step: cleanup
 

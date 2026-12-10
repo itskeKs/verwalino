@@ -8,10 +8,17 @@ description: Issue cuts, recording findings, the three-round freeze, the merge a
   plus its evidence rules plus an import) is split into issues of one mechanism each, one PR per
   issue, before the first branch is created. The session that notices the size proposes the cut in
   the issue and waits for the owner's word only if the cut changes the acceptance.
-- A finding outside the scope is recorded, never extra code and not an issue of its own by
-  default. A finding is what a review or an acceptance run saw and the session confirmed against
-  code or logs; a class is a kind of defect that one mechanism fixes at many places. Record it in
-  exactly one place and say in the PR description where:
+- A finding outside the scope is fixed in the same PR, the only exception to "nothing unasked", when
+  all of these hold: it is a confirmed defect (a finding, defined below); it is in a file the PR
+  changes for its own acceptance; all fixes in passing of the PR together are at most about 20
+  changed lines including their tests; it needs no migration and no new route, field, parameter or
+  configuration key; it changes no existing route, API contract or visible behaviour beyond the
+  defect; it lies in no area that makes a PR risky (migrations, isolation or RLS, money, GoBD, GDPR,
+  auth, backup and restore, AI pipeline cost). The PR body lists it under "Fixed in passing". When
+  in doubt, and for every other finding, it is recorded, never extra code and not an issue of its
+  own by default. A finding is what a review or an acceptance run saw and the session confirmed
+  against code or logs; a class is a kind of defect that one mechanism fixes at many places. Record
+  it in exactly one place and say in the PR description where:
   - one comment line on the open bundle of its class (label `bundle`: one open issue per class, one
     acceptance box per place plus a guard);
   - one comment line on the open issue that already covers it;
@@ -33,19 +40,25 @@ description: Issue cuts, recording findings, the three-round freeze, the merge a
   journey that has no class.
 - Triage run: when the inbox holds 15 or more open lines, after five merged PRs, or on the owner's
   word. Every line gets a disposition next to it and is ticked: `issue #n`, `bundle #n` (a new
-  bundle when three or more lines share a class), `covered by #n` or `dismissed: <reason>`. A
-  blocker-category line is never dismissed. The run changes no code.
+  bundle when three or more lines share a class), `covered by #n` or `dismissed: <reason>`.
+  `issue #n` only for a tier 1 or tier 2 line (a blocker category, security, data loss, a step of
+  a core journey a user cannot finish, or something a user must not meet before launch); a tier 3
+  line never becomes an issue of its own. A blocker-category line is never dismissed. The run
+  changes no code.
 - A class is closed only with a guard (test, lint rule or check) that fails when it reappears; a
   bundle's acceptance names the guard or says why none is possible.
 - Pick work by tier and order, not by issue number: labels `tier:1` (launch blocker), `tier:2`
   (before launch), `tier:3` (after launch).
 - Before a question goes to the owner, read the recorded decisions (issue comments starting
   "Owner decision"); a question one of them settles is answered on the issue, not asked again.
+- A fresh review covers the PR's diff and the code the diff calls or whose behaviour it changes. A
+  finding outside that is reported only when it is in the four blocker categories, a security or
+  data-loss defect, or a step of a core journey a user cannot finish.
 - Three rounds, then freeze: a round is a fresh review of the open PR plus the push that fixes
   its findings; the implementer's own verifier pass before the PR does not count. After the third
   review the scope is frozen: only findings in the four blocker categories (wrong money amount,
   organization isolation, GoBD immutability, GDPR), red CI, a failed user check and conflicts are
-  still fixed; every other finding is recorded as above, not another round.
+  still fixed; every other finding is recorded as above, not fixed in passing, not another round.
   At most five rounds: a finding that still needs a push after the fifth means no merge. Blind
   acceptance runs at most twice per PR; a repeated run checks only the changed steps
   ([docs/acceptance/README.md](../../docs/acceptance/README.md#runs-and-rounds-per-pr)).
