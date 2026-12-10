@@ -27,6 +27,19 @@ Feature: Organization export import
     And the archive is imported into an empty organization
     Then the imported property list shows the form property and its payment of 700.00 on 15.03.2026
 
+  Scenario: Records made in the property form and by the CSV import keep their deletion refusal after a restore
+    Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization after its source organization was deleted
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+
+  Scenario: Records made in the property form and by the CSV import keep their deletion refusal when restored beside their source
+    Given a separate organization has a property from the property form and a property, a unit and a contact from the CSV import for export
+    When its administrator downloads the organization archive
+    And the archive is imported into an empty organization
+    Then deleting the form property and the CSV property, unit and contact in the imported organization is refused with "An immutable creation or import receipt retains this record."
+    And the restored receipts name the archived administrator's account, which cannot sign in, as their actor
+
   Scenario: An organization whose tasks were created in the task form is restored beside its source
     Given a separate organization has a task on its property and a task without a property from the task form for export
     When its administrator downloads the organization archive

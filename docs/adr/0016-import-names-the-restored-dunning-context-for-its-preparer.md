@@ -1,8 +1,8 @@
 # ADR 0016: The import names the row it restores, so its guard accepts the archived preparer, reviewer, creator or grantor
 
-- Status: accepted for the preparer of a dunning context, the reviewer of a scope binding, the creator of a contact data domain and the grantor of its grants, and the grantee, the revocation and the creation time of a contact data grant
-- Date: 2026-11-20 (reviewed scope bindings: 2026-11-22; contact data domains and grants: 2026-11-23; their grantee, revocation and creation time: 2026-11-23)
-- Issues: [#694](https://github.com/itskeKs/verwalino/issues/694) (dunning context), [#716](https://github.com/itskeKs/verwalino/issues/716) (scope binding), [#817](https://github.com/itskeKs/verwalino/issues/817) (contact data domain and grant, creator and grantor), [#851](https://github.com/itskeKs/verwalino/issues/851) (contact data grant, grantee, revocation and creation time); first bullet of "Where the rule does not carry over by itself" in [ADR 0015](0015-import-writes-the-importer-into-actor-bound-columns.md)
+- Status: accepted for the preparer of a dunning context, the reviewer of a scope binding, the creator of a contact data domain and the grantor of its grants, the grantee, the revocation and the creation time of a contact data grant, and the actor of a property creation receipt and of a CSV master-data import batch
+- Date: 2026-11-20 (reviewed scope bindings: 2026-11-22; contact data domains and grants: 2026-11-23; their grantee, revocation and creation time: 2026-11-23; creation receipts and CSV import batches: 2026-12-10)
+- Issues: [#694](https://github.com/itskeKs/verwalino/issues/694) (dunning context), [#716](https://github.com/itskeKs/verwalino/issues/716) (scope binding), [#817](https://github.com/itskeKs/verwalino/issues/817) (contact data domain and grant, creator and grantor), [#851](https://github.com/itskeKs/verwalino/issues/851) (contact data grant, grantee, revocation and creation time), [#750](https://github.com/itskeKs/verwalino/issues/750) (creation receipt and CSV import batch); first bullet of "Where the rule does not carry over by itself" in [ADR 0015](0015-import-writes-the-importer-into-actor-bound-columns.md)
 
 ## Context
 
@@ -31,6 +31,16 @@ insert. After an import the only active member is the importing administrator, s
 that was revoked again and a grant whose expiry had passed were refused at `person_data_grant` (sqlstate 42501; the
 expired grant through the table's `expires_at > created_at`, which the new stamp broke), also when the importing
 administrator made them.
+
+`property_creation_receipt` records which user's request created a property in the form, and
+`master_import_batch` which user's CSV master-data import created which properties, units and
+persons; `master_delete_reference_kind` (0137) refuses to delete a record one of them names ("An
+immutable creation or import receipt retains this record."). The insert policies
+`property_creation_insert` (0061) and `master_import_insert` (0134) require `actor_user_id` to be
+the signed-in user. The import left both tables out (#689), so the restored records could be
+deleted; restoring them as the importer would record a request the importing administrator did not
+make, and their archived actor is a placeholder whenever the importing administrator does not carry
+the archived address (owner decision of 2026-12-01 on #750: restore them with the archived actor).
 
 ## Decision
 
@@ -89,6 +99,23 @@ administrator made them.
    administrator of the organization; a missing, empty or malformed setting answers false and never raises. The
    access function `has_person_data_capability` is untouched (see "What a restored grant means").
 
+6. A property creation receipt and a CSV master-data import batch keep their archived actor in the
+   same way: `actor_user_id` of a restored row is the account the import maps the archived actor to
+   (the importing administrator when they carry the archived address, otherwise the inactive
+   placeholder), never the importer otherwise. Migration 0234 gives the condition
+   `actor_user_id = signed-in user` of each insert policy, `property_creation_insert` and
+   `master_import_insert`, exactly one alternative: the function
+   `import_restores_receipt(receipt, organization, actor, request_key)`. The import says so in one
+   transaction-local setting per table, `app.organization_import_property_creation_receipt` and
+   `app.organization_import_master_import_batch` (JSON `actor_user_id` and `request_key`), set around
+   that one insert and reset after it. Neither table has an `id` column; the actor and the request
+   key are its primary key within the organization, so the setting names one row. Each policy passes
+   its own table name, so a table's guard reads only its own setting; an unknown name, a missing,
+   empty or malformed setting answer false and never raise. Only `organization_import_service.py`
+   sets either setting (the same test guards both). The receipt's property and the identifiers in the
+   batch's result are the restored records; the request key is renewed like every request identifier
+   of an import.
+
 ## What a guard must still check
 
 The setting is a promise of the code, not of a user. A guard that accepts it checks that:
@@ -102,10 +129,18 @@ The setting is a promise of the code, not of a user. A guard that accepts it che
   administrator-only; a clerk's `prepare` grant is not enough); for a contact data domain the
   organization and an active administrator of it, for a grant in addition that its grantor is the signed-in
   user or the placeholder the setting names, and that its grantee is an active member or the placeholder the
-  setting names; a revoked grant and the archived `created_at` only for the row the setting names; UPDATE and
-  DELETE stay refused.
+  setting names; a revoked grant and the archived `created_at` only for the row the setting names; for a creation
+  receipt or a CSV import batch the organization, the role administrator or clerk and, for a receipt, the `prepare`
+  right on its property, and in addition that the signed-in user is an active administrator; UPDATE and DELETE stay
+  refused.
 
 ## What it does not cover
+
+- A receipt is read only by its actor (`property_creation_read`, `master_import_read`), and the export reads
+  under the exporting administrator's row-level security, so an archive holds that administrator's own receipts
+  and batches only. A property a clerk or another administrator created in the form, and the records of a CSV
+  import they ran, are restored without a receipt and lose its deletion refusal; widening what an administrator
+  reads is not decided here.
 
 - Scope grants and attachments still take only the importer's own account; each needs its own guard
   under the checks above.

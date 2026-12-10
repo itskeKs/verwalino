@@ -1921,8 +1921,8 @@ async def rented_form_property(api, world, payment_clock, key):
 async def test_import_restores_an_organization_whose_property_was_created_with_an_idempotency_key(
     rent_world, import_target, rent_db, export_store, payment_clock, restore,
 ):
-    """The creation receipt is a retry record bound to the acting user; the import does
-    not write it, so the property, its Wohnung and the booked payment come back."""
+    """The property, its Wohnung and the booked payment come back, and so does the creation
+    receipt, with the account the archived administrator maps to as its actor (#750)."""
     key = str(uuid.uuid4())
     async with api_client(rent_world) as api:
         property_id, unit_id, payment_id = await rented_form_property(api, rent_world, payment_clock, key)
@@ -1949,8 +1949,13 @@ async def test_import_restores_an_organization_whose_property_was_created_with_a
         payments = {row['id']: row for row in (await api.get('/api/payments')).json()}
         paid = payments[mapping['payment'][payment_id]]
         assert (paid['amount'], paid['value_date'], paid['status'], paid['payment_type']) == ('700.00', '2026-03-15', 'booked', 'KALTMIETE')
-    # The retry record of the source is not carried over; nothing of it exists in the target.
-    assert await rent_db.scalar(text('SELECT count(*) FROM property_creation_receipt WHERE organization_id=:org'), import_target) == 0
+    # The receipt of the source is restored for the property it names, with the importing administrator as actor where
+    # they carry the archived address and the archived administrator's placeholder otherwise.
+    actor = mapping['user'][str(rent_world['admin'])]
+    assert (actor == str(import_target['admin'])) == (restore == 'source_deleted_same_address')
+    receipts = (await rent_db.execute(text('SELECT actor_user_id::text,property_id::text FROM property_creation_receipt '
+                                           'WHERE organization_id=:org'), import_target)).all()
+    assert [tuple(row) for row in receipts] == [(actor, mapping['property'][property_id])]
     if restore == 'beside_the_living_source':
         # The source still answers a repeated creation as before: same key, same body, same property.
         async with api_client(rent_world) as api:
@@ -1966,9 +1971,8 @@ async def test_import_restores_an_organization_whose_property_was_created_with_a
 async def test_import_restores_an_organization_whose_master_data_came_from_the_csv_import(
     rent_world, import_target, rent_db, export_store, restore,
 ):
-    """The batch of a CSV master-data import and the receipts of the properties it created
-    are retry records of the importing user; the import leaves them out, and the master
-    data itself comes back equal."""
+    """The master data of a CSV master-data import comes back equal, and so do the batch of
+    the import and the receipt of the property it created (#750)."""
     from tests.test_master_import import apply, body, inventory, preview
     request_id = uuid.uuid4()
     async with api_client(rent_world) as api:
@@ -1998,7 +2002,7 @@ async def test_import_restores_an_organization_whose_master_data_came_from_the_c
     assert {kind: sorted(rows, key=lambda row: row['id']) for kind, rows in expected.items()} == after
     assert [row['name'] for row in after['properties']].count('T51 CSV Objekt') == 1
     for table in ('master_import_batch', 'property_creation_receipt'):
-        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 0
+        assert await rent_db.scalar(text(f'SELECT count(*) FROM {table} WHERE organization_id=:org'), import_target) == 1
     if restore == 'beside_the_living_source':
         # The source still answers a repeated request as before: same key and CSV, the stored result.
         async with api_client(rent_world) as api:
