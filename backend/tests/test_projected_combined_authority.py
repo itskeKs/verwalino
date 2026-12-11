@@ -32,7 +32,7 @@ async def projected(ids, expression, mode='ENFORCED', actor='clerk', selected=No
 async def test_projected_report_requires_same_actor_property_and_recipient(migrator_session,scope_seed):
     ids = await statement_fixture(migrator_session,scope_seed,'lease')
     expression = "report_scope_source_access_at_mode(:org,:scope,'read',:target,:mode)"
-    assert await read_value("SELECT report_scope_source_access(:org,:scope,'read')",ids,actor_key='clerk')
+    assert await read_value("SELECT report_scope_source_access(:org,:scope,'read',NULL,NULL,NULL)",ids,actor_key='clerk')
     assert not await projected(ids,expression)
     await property_for_clerk(ids,scope_seed)
     assert not await projected(ids,expression)
