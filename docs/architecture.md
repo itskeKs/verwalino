@@ -809,8 +809,8 @@ Segregation of funds is **not** implemented in M0 as a second RLS axis (that wou
 
 The [frozen ID guard](../backend/tests/test_frozen_row_ids.py) classifies enabled public user
 UPDATE triggers and checks the `app_rw` ID privilege for tables that freeze records or approval evidence.
-It probes confirmed costs and finalized settlement runs without dependent rows so their own
-immutability triggers must refuse the ID change (#920).
+It probes confirmed costs, finalized settlement runs and finalized economic plans without dependent
+rows so their own immutability triggers must refuse the ID change (#920).
 The declaration probes cover an unreferenced applied import and source links in both published
 and classified states. The catalog also verifies that `organization_deletion` has no `id` column.
 
