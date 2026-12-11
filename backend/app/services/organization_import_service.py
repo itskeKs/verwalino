@@ -689,10 +689,13 @@ async def import_organization(db, auth, source):
             {k: v for k, v in entities['organization'][0].items() if k not in {'id', 'source_id'}}, specs['organization'])
         columns = ','.join(f'"{c}"' for c in organization)
         projection = ','.join(f'(v)."{c}"' for c in organization)
+        # Keep one result key per archive entity, counting only writes of archived rows.
+        counts = dict.fromkeys(entities, 0)
         try:
-            await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
+            updated = await db.execute(text(f'UPDATE organization SET ({columns})=(SELECT {projection} '
                 'FROM json_populate_record(NULL::public.organization,CAST(:row AS json)) v) WHERE id=:org'),
                 {'org': auth.organization_id, 'row': json_bytes(organization).decode()})
+            counts['organization'] = updated.rowcount
         except DBAPIError:
             refuse('Die Organisationsdaten im Archiv sind ungültig.', entity='organization', source_ids=[source_org], count=1)
         if entities.get('dunning_settings'):
@@ -868,6 +871,7 @@ async def import_organization(db, auth, source):
                                                 {'org': auth.organization_id, 'source': uuid.UUID(flat[original[kind + '_id']])})
                     if generated is None or str(generated) != flat[original['id']]:
                         refuse('Die Originalreferenz konnte nicht wiederhergestellt werden.', entity=name)
+                    counts[name] += 1
                     continue
                 row = remap(without_generated_columns({k: v for k, v in original.items() if k != 'source_id'}, specs[name]),
                             identities)
@@ -937,9 +941,10 @@ async def import_organization(db, auth, source):
                 if marker:
                     await db.execute(text('SELECT set_config(:setting,:marker,true)'),
                                      {'setting': marker[0], 'marker': marker[1]})
-                await db.execute(text(f'INSERT INTO public."{name}" ({columns}) SELECT {projection} '
+                written = await db.execute(text(f'INSERT INTO public."{name}" ({columns}) SELECT {projection} '
                     f'FROM json_populate_record(NULL::public."{name}",CAST(:row AS json)) v'),
                     {'row': json_bytes(row).decode()})
+                counts[name] += written.rowcount
                 if marker:
                     await db.execute(text("SELECT set_config(:setting,'',true)"), {'setting': marker[0]})
                 if scope_column:
@@ -956,7 +961,6 @@ async def import_organization(db, auth, source):
                                code='IMPORT_PAYMENT_REVERSAL_CHAIN', entity=name, source_ids=[original['id']], count=1)
             if unresolved:
                 refuse('Das Archiv enthält zyklische oder nicht auflösbare Abhängigkeiten.')
-            counts = {name: len(rows) for name, rows in entities.items()}
             source_ids = {name: {id_map[name][r['id']]: r.get('source_id', r['id']) for r in rows if r.get('id')}
                           for name, rows in entities.items() if name in id_map}
             await db.execute(text('''INSERT INTO audit_event(organization_id,actor_user_id,entity_type,entity_id,action,payload_diff,occurred_at)
