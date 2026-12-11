@@ -592,9 +592,12 @@ async def import_organization(db, auth, source):
                     refuse('Das Archiv enthält nicht importierbare Systemdaten.', entity=name)
                 continue
             columns = set(specs[name]['columns'])
+            archive_columns = {'source_id'}
+            if name == 'legal_document_assent':
+                archive_columns.add('document_label')
             ids = set()
             for row in rows:
-                if set(row) - columns - {'source_id'} or set(row) & SECRET_COLUMNS:
+                if set(row) - columns - archive_columns or set(row) & SECRET_COLUMNS:
                     refuse('Das Archiv enthält unzulässige Spalten.', entity=name)
                 if name not in {'organization', 'cost_category'} and row.get('organization_id') != source_org:
                     refuse('Das Archiv enthält Daten einer anderen Organisation.')

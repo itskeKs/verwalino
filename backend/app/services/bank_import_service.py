@@ -26,7 +26,9 @@ from app.repositories.unit_repo import UnitRepository
 from app.repositories.economic_plan_repo import EconomicPlanRepository
 from app.services.authorization_service import AuthorizationService
 from app.services.financial_scope_service import FinancialScopeService
-from app.services.payment_service import PaymentService, TENANT_TYPES, validate_payment_counterparty
+from app.services.payment_service import (
+    PaymentService, TENANT_TYPES, payment_account_type_warning, validate_payment_counterparty,
+)
 from app.repositories.bank_account_repo import BankAccountRepository
 from app.repositories.bank_transaction_repo import BankTransactionRepository
 from app.repositories.cost_entry_repo import CostEntryRepository
@@ -372,18 +374,19 @@ class BankImportService:
             await payments.require_payment_unit(
                 payment_type=line["payment_type"], owner_profile_id=line.get("owner_profile_id"),
                 property_id=account.property_id, unit_id=line.get("unit_id"))
-        booked = []
+        assigned = []
         for line in lines:
             payment = await payments.create_draft(
                 **line, bank_account_id=account.id, bank_transaction_id=transaction.id,
                 direction="IN" if transaction.amount > 0 else "OUT", value_date=transaction.value_date)
-            if payment.payment_type == 'RUECKLAGENENTNAHME' and not (payment.reserve_cost_entry_id and payment.reserve_register_entry_id):
-                booked.append(payment)
-            else:
-                booked.append(await payments.book(payment.id))
+            needs_evidence = payment.payment_type == 'RUECKLAGENENTNAHME' and not (
+                payment.reserve_cost_entry_id and payment.reserve_register_entry_id)
+            if not needs_evidence:
+                payment = await payments.book(payment.id)
+            assigned.append((payment, payment_account_type_warning(payment.payment_type, account.account_type)))
         transaction.status = "ZUGEORDNET"
         await self._transactions.update(transaction)
-        return transaction, booked
+        return transaction, assigned
 
     async def ignore(self, transaction_id):
         transaction, account = await self._pending_transaction(transaction_id)

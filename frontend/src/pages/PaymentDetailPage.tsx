@@ -26,6 +26,7 @@ import {
 } from "../api/endpoints";
 import type {
   Payment,
+  PaymentMutationResult,
   BankAccount,
   Property,
   LeaseRecord,
@@ -36,6 +37,7 @@ import type {
   CostEntry,
   RegisterEntry,
 } from "../api/types";
+import { PaymentAccountWarning } from "../components/PaymentAccountWarning";
 import { ReserveEvidenceFields } from "../components/ReserveEvidenceFields";
 import { ApiError } from "../api/client";
 import { centsFromDecimal, formatDate, formatDateTime, formatMoney } from "../lib/format";
@@ -62,7 +64,7 @@ export function PaymentDetailPage() {
   const { paymentId } = useParams<{ paymentId: string }>();
   const navigate = useNavigate();
 
-  const [payment, setPayment] = useState<Payment | null>(null);
+  const [payment, setPayment] = useState<Payment | PaymentMutationResult | null>(null);
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [leases, setLeases] = useState<LeaseRecord[]>([]);
@@ -306,6 +308,7 @@ export function PaymentDetailPage() {
   if (loading) return <p>Lade…</p>;
   if (error && !payment) return <p className="error-text">{error}</p>;
   if (!payment) return <p className="error-text">Zahlung nicht gefunden.</p>;
+  const accountTypeWarning = "account_type_warning" in payment ? payment.account_type_warning : null;
 
   return (
     <div>
@@ -351,6 +354,12 @@ export function PaymentDetailPage() {
           )}
         </h1>
       </div>
+
+      {accountTypeWarning && (
+        <div role="status" className="mb-4">
+          <PaymentAccountWarning code={accountTypeWarning} />
+        </div>
+      )}
 
       {actionError && (
         <div

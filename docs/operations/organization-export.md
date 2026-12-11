@@ -226,7 +226,14 @@ archive manifest and admission limits still count incoming archive records.
 
 Legal document assents (`legal_document_assent`: terms and AV-Vertrag version,
 time and administrator recorded at hosted sign-up) are exported with the
-organization but never imported: an assent is evidence this installation
+organization. Each row in `entities/legal_document_assent.jsonl` includes a
+descriptive German `document_label` alongside the stored document code.
+`TERMS` carries “Nutzungsbedingungen” and `AV` carries
+“Auftragsverarbeitungsvertrag”. The original identifiers, version and assent
+time are preserved. The importer accepts earlier assent rows without the label
+and permits the additional field only on assent rows.
+
+Assents are never imported: an assent is evidence this installation
 collected from its own sign-up, and an archive — however well hashed — must not
 be able to plant or rewrite it. An archive containing
 `entities/legal_document_assent.jsonl` therefore still imports with 200 and the

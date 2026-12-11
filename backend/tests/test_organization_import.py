@@ -1325,7 +1325,10 @@ async def test_import_accepts_but_does_not_restore_forged_legal_assents(rent_wor
     assert stored == 0
 
 
-async def test_import_keeps_the_signup_assents_of_the_importing_organization(rent_world, import_target, rent_db, export_store):
+@pytest.mark.parametrize('labeled', [False, True], ids=['earlier-archive', 'labeled-archive'])
+async def test_import_keeps_the_signup_assents_of_the_importing_organization(
+    rent_world, import_target, rent_db, export_store, labeled,
+):
     """An organization created by a hosted sign-up keeps exactly its own assent
     records when an archive fills it; the archived assents are not taken over."""
     await rent_db.execute(text('''INSERT INTO legal_document_assent(organization_id,user_id,document,version,assented_at)
@@ -1338,15 +1341,35 @@ async def test_import_keeps_the_signup_assents_of_the_importing_organization(ren
         VALUES (:org,:admin,'TERMS','2026-10-01',:at),(:org,:admin,'AV','2026-10-01',:at)'''),
         {'org': import_target['org'], 'admin': import_target['admin'], 'at': own_at})
     await rent_db.commit()
+    stored_rows = text('SELECT * FROM legal_document_assent WHERE organization_id=:org ORDER BY document')
+    original = (await rent_db.execute(stored_rows, import_target)).all()
+    await rent_db.rollback()
+
+    def set_labels(rows):
+        for row in rows:
+            if labeled:
+                row['document_label'] = 'Forged description'
+            else:
+                row.pop('document_label', None)
+        return rows
+
     files = unpack(await exported(rent_world))
     async with api_client(import_target) as api:
-        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', repack(files))})
+        answer = await api.post('/api/organizations/import', files={
+            'file': ('organization.tar.gz', archive_with_entity_rows(files, 'legal_document_assent', set_labels))})
     assert answer.status_code == 200, answer.text
-    kept = (await rent_db.execute(text(
-        'SELECT document, version, assented_at FROM legal_document_assent WHERE organization_id=:org'),
-        {'org': import_target['org']})).mappings().all()
-    assert {(row['document'], row['version']) for row in kept} == {('TERMS', '2026-10-01'), ('AV', '2026-10-01')}
-    assert all(row['assented_at'] == own_at for row in kept)
+    assert answer.json()['row_counts']['legal_document_assent'] == 0
+    assert (await rent_db.execute(stored_rows, import_target)).all() == original
+
+
+async def test_import_refuses_a_document_label_outside_an_assent(rent_world, import_target, export_store):
+    files = unpack(await exported(rent_world))
+    archive = archive_with_entity_rows(files, 'organization', lambda rows: [
+        {**row, 'document_label': 'Unexpected field'} for row in rows])
+    async with api_client(import_target) as api:
+        answer = await api.post('/api/organizations/import', files={'file': ('organization.tar.gz', archive)})
+    assert answer.status_code == 422, answer.text
+    assert answer.json()['detail']['entity'] == 'organization'
 
 
 async def test_import_accepts_but_does_not_restore_forged_ai_confirmations(rent_world, import_target, rent_db, export_store):
