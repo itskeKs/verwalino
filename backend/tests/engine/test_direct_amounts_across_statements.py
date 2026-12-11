@@ -469,7 +469,7 @@ def test_the_actual_charge_uses_the_larger_pending_alternative_and_finalization_
 @pytest.mark.parametrize("sign", [1, -1])
 def test_finalizing_a_zero_replacement_checks_the_remaining_rounded_charges(sign):
     current = position("MANUELLER_BETRAG", gross=str(40 * sign))
-    pending = {THIS: [D("49.58") * sign], FIRST: [D("50.41") * sign, D("10.00") * sign], SECOND: [D(0)]}
+    pending = {THIS: [D("49.58") * sign], FIRST: [D("50.41") * sign, D("10.00") * sign], SECOND: [None]}
 
     require_charged_total_across_statements(current, THIS, D(0), pending)
     require_charged_total_across_statements(current, SECOND, D(0), pending, finalizing=True)
@@ -498,6 +498,20 @@ def test_non_recoverable_cost_refuses_retained_charges_and_credits_when_replaced
     opposite = {**pending, SECOND: [D("-50.41") * sign]}
     with pytest.raises(DirectAmountsAcrossStatementsExceedCostError):
         require_charged_total_across_statements(current, THIS, D(0), opposite, finalizing=True)
+
+
+@pytest.mark.parametrize("sign", [1, -1], ids=["charges", "credits"])
+def test_a_recorded_zero_cost_line_still_checks_the_remaining_cost_when_replaced(sign):
+    current = position("MANUELLER_BETRAG", gross=str(100 * sign), tenant_apportionable="NICHT_UMLAGEFAEHIG")
+    pending = {THIS: [D(0)], FIRST: [D(80 * sign)], SECOND: [None]}
+    require_charged_total_across_statements(current, THIS, D(0), pending)
+    require_charged_total_across_statements(current, SECOND, D(0), pending, finalizing=True)
+    require_charged_total_across_statements(current, THIS, D(0), {THIS: [D(0)]}, finalizing=True)
+
+    with pytest.raises(DirectAmountsAcrossStatementsExceedCostError) as refused:
+        require_charged_total_across_statements(current, THIS, D(0), pending, finalizing=True)
+    assert (refused.value.other_total, refused.value.own_total, refused.value.total, refused.value.cost_total) == (
+        D(80 * sign), D(0), D(80 * sign), D(0))
 
 
 def test_direct_amount_readers_and_tenant_engine_callers_use_the_reviewed_path():

@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 from app.engine.types import DIRECT_KEYS
 from app.repositories.settlement_repo import SettlementRunRepository
-from tests.direct_amounts_support import amounts_body, attest_statement, correct_cost, flats, statement_for
+from tests.direct_amounts_support import amounts_body, attest_statement, confirmed_cost, correct_cost, flats, statement_for
 from tests.financial_coverage_helpers import attest_fixture
 from tests.settlement_period_support import create
 from tests.settlement_period_support import period_data_cleanup as period_data_cleanup
@@ -653,6 +653,47 @@ async def test_replacing_a_charge_after_the_non_recoverable_version_moves_out_of
         assert (await api.get(endpoint)).json()["status"] == "draft"
     else:
         assert final.status_code == 200 and cost_lines(final.json()) == [], final.text
+        assert (await api.get(endpoint)).json()["status"] == "finalized"
+    assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
+
+
+@pytest.mark.parametrize(("has_zero_line", "has_retained_charge"), [
+    pytest.param(True, True, id="retained-charge"),
+    pytest.param(True, False, id="no-remaining-charge"),
+    pytest.param(False, True, id="unrelated-original"),
+])
+async def test_finalizing_an_explicit_zero_cost_correction_checks_the_non_recoverable_limit(
+    client_a_admin, period_data_cleanup, has_zero_line, has_retained_charge,
+):
+    api = client_a_admin
+    house = await flats(api, 100, cost_more=None if has_zero_line else {"tenant_distribution_key": "WOHNFLAECHE"})
+    amounts = [(0, "0.00"), (1, "80.00")] if has_zero_line else []
+    original = await post(api, house, 1, "finalize", amounts)
+    original_amount = Decimal("0.00") if has_zero_line else Decimal("50.00")
+    assert original.status_code == 200 and cost_lines(original.json()) == [original_amount], original.text
+    # In the unrelated control the affected cost was introduced after the first statement finalized.
+    affected = house["cost"] if has_zero_line else await confirmed_cost(api, house["home"], house["category"], 100)
+    if has_retained_charge:
+        await attest_statement(api, house["rows"][1]["run"])
+        sibling = await post(api, house, 2, "finalize", amounts or [(1, "80.00")], cost=affected)
+        assert sibling.status_code == 200, sibling.text
+        assert [Decimal(line["amount"]) for line in sibling.json()["lines"] if line["cost_entry_id"] == affected["id"]] == [
+            Decimal("80.00")]
+
+    latest = await correct_cost(api, affected, tenant_apportionable="NICHT_UMLAGEFAEHIG")
+    replacement = await create(api, f"/api/settlements/{original.json()['id']}/correction", {})
+    await attest_statement(api, replacement)
+    endpoint = f"/api/settlements/{replacement['id']}"
+    originals = [await run_of(api, house, tenant) for tenant in (1, 2)]
+    result = await api.post(f"{endpoint}/finalize", json={})
+    if has_zero_line and has_retained_charge:
+        assert result.status_code == 422, result.text
+        assert result.json()["detail"]["cost_entry_id"] == latest["id"]
+        assert totals(result) == tuple(map(Decimal, ("80.00", "0.00", "80.00", "0.00")))
+        assert (await api.get(endpoint)).json()["status"] == "draft"
+    else:
+        expected = [] if has_zero_line else [original_amount]
+        assert result.status_code == 200 and cost_lines(result.json()) == expected, result.text
         assert (await api.get(endpoint)).json()["status"] == "finalized"
     assert [await run_of(api, house, tenant) for tenant in (1, 2)] == originals
 

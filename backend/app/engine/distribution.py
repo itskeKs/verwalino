@@ -402,9 +402,9 @@ def require_direct_total_across_statements(
 
 def require_charged_total_across_statements(
     position: CostPositionInput, statement_id: uuid.UUID, own: Decimal,
-    others: Mapping[uuid.UUID, Sequence[Decimal]], *, finalizing: bool = False,
+    others: Mapping[uuid.UUID, Sequence[Decimal | None]], *, finalizing: bool = False,
 ) -> None:
-    """Check rounded charges independently of their input amounts or distribution keys."""
+    """Check rounded charges, with None for a version without a cost line."""
     cost_total = direct_amounts_cap(position)
     zero = Decimal(0)
     if cost_total == zero:
@@ -412,19 +412,20 @@ def require_charged_total_across_statements(
         directions = (min, max) if own < zero else (max, min)
     else:
         directions = (min,) if cost_total < zero else (max,)
-    own_original = others.get(statement_id, ())
-    # Replacing a charged original requires a valid remaining total even if the replacement contributes zero.
-    replacing_charge = finalizing and any(own_original)
+    own_original = tuple(amount for amount in others.get(statement_id, ()) if amount is not None)
+    # Replacing any recorded line checks the remaining total, including when that line is zero.
+    replacing_cost_line = finalizing and bool(own_original)
     for furthest in directions:
         baseline = zero if finalizing else furthest((zero, *own_original))
-        if not replacing_charge and furthest(baseline, own) == baseline:
+        if not replacing_cost_line and furthest(baseline, own) == baseline:
             continue
         # At a zero limit, a credit in one statement cannot cover a charge in another.
-        other_total = sum(
-            (furthest(versions if cost_total else (zero, *versions))
-             for key, versions in others.items() if key != statement_id),
-            zero,
-        )
+        other_total = zero
+        for key, versions in others.items():
+            if key == statement_id:
+                continue
+            amounts = tuple(zero if amount is None else amount for amount in versions)
+            other_total += furthest(amounts if cost_total else (zero, *amounts))
         total = other_total + own
         if furthest(total, cost_total) != cost_total:
             raise DirectAmountsAcrossStatementsExceedCostError(position, other_total, own, total, cost_total, charged=True)

@@ -1245,13 +1245,13 @@ class SettlementService:
 
         costs = CostEntryRepository(self._session, self._org_id)
         if finalizing:
-            # A correction can drop a charge, including a cost whose current version moved to another period.
+            # A correction can drop a recorded cost line when a cost moves or becomes non-recoverable.
             original = await self._runs.corrected_run(run.id)
             if original is not None:
                 original_lines = (original.snapshot_payload or {}).get("result", {}).get("lines")
-                charged_ids = {cost_id for cost_id, amount in _frozen_cost_charges(original_lines).items() if amount}
-                counted_ids = await costs.counted_entry_ids(charged_ids - available.keys())
-                current_ids = (charged_ids & available.keys()) | {cost_id for cost_id in counted_ids.values() if cost_id}
+                original_cost_ids = _frozen_cost_charges(original_lines).keys()
+                counted_ids = await costs.counted_entry_ids(original_cost_ids - available.keys())
+                current_ids = (original_cost_ids & available.keys()) | {cost_id for cost_id in counted_ids.values() if cost_id}
                 for cost_id in sorted(current_ids & available.keys()):
                     positions.setdefault(cost_id, available[cost_id])
                 for entry, category in await costs.cost_entries_with_categories(run.property_id, current_ids - available.keys()):
@@ -1269,7 +1269,7 @@ class SettlementService:
             run.property_id, run.id,
             min(member.service_period_from for member in versions), max(member.service_period_to for member in versions))
         other_inputs: dict[uuid.UUID, dict[uuid.UUID, list[DirectAmountFacts]]] = {cost_id: {} for cost_id in chains}
-        other_charges: dict[uuid.UUID, dict[uuid.UUID, list[Decimal]]] = {cost_id: {} for cost_id in chains}
+        other_charges: dict[uuid.UUID, dict[uuid.UUID, list[Decimal | None]]] = {cost_id: {} for cost_id in chains}
         uncertain_costs: set[uuid.UUID] = set()
         for row in standing:
             legacy_reset = row.result_lines is None and row.cost_positions is None and row.reset_computation is None
@@ -1289,7 +1289,8 @@ class SettlementService:
                 ])
             charges = _frozen_cost_charges(row.result_lines)
             for cost_id, chain in chains.items():
-                charged = sum((charges.get(member.id, Decimal(0)) for member in chain), Decimal(0))
+                amounts = [charges[member.id] for member in chain if member.id in charges]
+                charged = sum(amounts, Decimal(0)) if amounts else None
                 other_charges[cost_id].setdefault(row.statement_id, []).append(charged)
                 if saved is None or cost_id not in own_inputs:
                     continue
@@ -1340,7 +1341,7 @@ class SettlementService:
             for statement_id, versions in charges.items():
                 if statement_id not in finalized_chains:
                     # An independent draft may never be finalized. It cannot offset a committed amount.
-                    versions.append(Decimal(0))
+                    versions.append(None)
                     if statement_id in reserved:
                         reserved[statement_id].append({})
             require_charged_total_across_statements(
